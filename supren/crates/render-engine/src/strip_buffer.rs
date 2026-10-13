@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! `StripBuffer` — see `rendering_overhaul_design.md` Sections 5-6. A
-//! small, fixed-size RGB565 byte buffer sized to one DMA window (16 rows
-//! today, `STRIP_HEIGHT` in the display task — not hardcoded here, see
-//! this type's own doc comment), not a full-screen framebuffer. Two
+//! small, fixed-size RGB565 byte buffer sized to one DMA window (firmware
+//! uses [`crate::STRIP_HEIGHT`]; this type also supports other heights),
+//! not a full-screen framebuffer. Two
 //! instances, ping-ponged the same way `FRAMEBUF_A`/`FRAMEBUF_B` already
 //! are today, let CPU-render-next-window and DMA-transmit-previous-window
 //! overlap — the same `embassy_futures::join` pattern already proven at
@@ -22,10 +22,9 @@ use supren_no_panic::no_panic;
 /// `u16`-to-bytes conversion step this doesn't need.
 ///
 /// Deliberately generic over `WIDTH`/`HEIGHT` rather than hardcoding
-/// screen width and a strip height: the display task picks both (screen
-/// width, and whatever `STRIP_HEIGHT` it's tuned to — see Section 5's
-/// "a strip is one DMA-window choice, not the design" framing), and nothing
-/// in this crate needs to know either concrete value.
+/// screen width and a strip height: firmware uses the shared
+/// [`crate::STRIP_WIDTH`] and [`crate::STRIP_HEIGHT`], while callers can
+/// choose other dimensions.
 ///
 /// `BYTES` must equal `WIDTH * HEIGHT * 2` — stable Rust can't compute
 /// that product from `WIDTH`/`HEIGHT` inside the array length itself

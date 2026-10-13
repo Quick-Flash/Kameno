@@ -25,7 +25,7 @@ use crate::platform::rp2350::{
     enable_raster_doorbell, paint_core1_stack, usb_task,
 };
 use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
-use crate::tasks::audio::{audio_playback_task, audio_sd_client_task, split_audio_pool};
+use crate::tasks::audio::audio_task;
 use crate::tasks::display::display_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
@@ -108,7 +108,6 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
     } = resources;
     let ((playback_requests_tx, playback_requests_rx), (playback_replies_tx, playback_replies_rx)) =
         split_playback_channels();
-    let (audio_producer, audio_consumer) = split_audio_pool();
 
     spawn_all_tasks_core!(
         spawner = spawner,
@@ -134,12 +133,8 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
             },
             { name = "NEOPIXEL", task = neopixel_task(neopixel) },
             {
-                name = "AUDIO_PLAYBACK",
-                task = audio_playback_task(audio.i2s, audio_consumer)
-            },
-            {
-                name = "AUDIO_SD_CLIENT",
-                task = audio_sd_client_task(playback_requests_tx, playback_replies_rx, audio_producer)
+                name = "AUDIO",
+                task = audio_task(playback_requests_tx, playback_replies_rx, audio.i2s)
             },
             { name = "USB", task = usb_task(usb, Irqs, None) },
             { name = "STORAGE", task = storage_task() },

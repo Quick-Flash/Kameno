@@ -4,14 +4,15 @@
 
 //! One flyable map. `cargo xtask drone-city` generates every world in
 //! `worlds/` from `assets/drone_city/*.blend`.
+use super::movers::Mover;
 use super::renderer::{Chunk, IndexedPolygon};
 use supren_no_panic::no_panic;
 
 /// Chunk side, meters.
 pub const CHUNK_SIZE: f32 = 10.0;
 /// Stored vertex units per meter along X, Y, Z: heights are coarser so
-/// they reach 128 m in an i16.
-pub const UNITS: [f32; 3] = [1024.0, 256.0, 1024.0];
+/// they reach 256 m in an i16.
+pub const UNITS: [f32; 3] = [1024.0, 128.0, 1024.0];
 
 pub struct World {
     /// Shown in the settings.
@@ -39,6 +40,93 @@ pub struct World {
     pub orbit: [f32; 4],
     /// Race tracks, by name; empty when the world has no race.
     pub tracks: &'static [Track],
+    /// Seamless ways into other worlds.
+    pub portals: &'static [Portal],
+    /// All inside rock (caves, tunnels): no clouds, no boundary fence.
+    pub enclosed: bool,
+    /// Things moving on the world clock.
+    pub movers: &'static [Mover],
+    /// Volumes that fill the view with one color: spray, smoke, a
+    /// waterfall's curtain. A portal inside one needs no matching
+    /// surroundings.
+    pub fogs: &'static [Fog],
+    /// Sky and cloud colors, and whether the sun shows.
+    pub sky: u16,
+    pub clouds: u16,
+    pub sun: bool,
+}
+
+/// A box (center and three half-size axes) that fills the view with
+/// `color` while the camera is inside it.
+pub struct Fog {
+    pub center: [f32; 3],
+    pub axes: [[f32; 3]; 3],
+    pub color: u16,
+}
+impl Fog {
+    #[no_panic]
+    pub fn contains(&self, point: [f32; 3]) -> bool {
+        let offset = [0, 1, 2].map(|k| point[k] - self.center[k]);
+        self.axes
+            .iter()
+            .all(|axis| dot(offset, *axis).abs() <= dot(*axis, *axis))
+    }
+}
+
+/// A seamless way into another world: the middle of a tunnel (or a
+/// curtain or cloud) that both worlds model the same way around it.
+/// Crossing the opening either way moves the drone to the same spot
+/// around the matching portal in `to`.
+pub struct Portal {
+    /// The crossing rectangle; `through` points the same way in both
+    /// worlds relative to the shared surroundings. `point` is unused.
+    pub opening: Gate,
+    pub to: &'static World,
+    /// The matching portal's index in `to.portals`.
+    pub exit: usize,
+}
+impl Portal {
+    /// The matching portal in `to`.
+    #[no_panic]
+    pub fn exit(&self) -> Option<&'static Portal> {
+        self.to.portals.get(self.exit)
+    }
+
+    /// `vector` turned from this opening's frame into the exit's.
+    #[no_panic]
+    pub fn carry_vector(&self, vector: [f32; 3]) -> [f32; 3] {
+        let Some(exit) = self.exit() else {
+            return vector;
+        };
+        let (from, to) = (frame(&self.opening), frame(&exit.opening));
+        let local = from.map(|axis| dot(vector, axis));
+        [0, 1, 2].map(|k| local[0] * to[0][k] + local[1] * to[1][k] + local[2] * to[2][k])
+    }
+
+    /// `point` moved from around this opening to around the exit's.
+    #[no_panic]
+    pub fn carry_point(&self, point: [f32; 3]) -> [f32; 3] {
+        let Some(exit) = self.exit() else {
+            return point;
+        };
+        let center = self.opening.center;
+        let offset = self.carry_vector([0, 1, 2].map(|k| point[k] - center[k]));
+        [0, 1, 2].map(|k| exit.opening.center[k] + offset[k])
+    }
+}
+
+/// An opening's unit axes: across, up, through.
+#[no_panic]
+fn frame(opening: &Gate) -> [[f32; 3]; 3] {
+    [opening.across, opening.up, opening.through].map(|axis| {
+        let length = supren_math::sqrt(dot(axis, axis)).max(1e-9);
+        axis.map(|value| value / length)
+    })
+}
+
+#[no_panic]
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// One race through a world's gates.
@@ -95,5 +183,134 @@ impl World {
     pub fn cell(&self, x: f32, z: f32) -> (i32, i32) {
         let cell = |value: f32| supren_math::floor((value + self.half()) / CHUNK_SIZE) as i32;
         (cell(z), cell(x))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn world(name: &'static str, portals: &'static [Portal]) -> World {
+        World {
+            name,
+            size: 0,
+            chunks: &[],
+            reach: 0,
+            vertices: &[],
+            polygons: &[],
+            ground: 0,
+            ceiling: 60.0,
+            far: 160.0,
+            spawn: [0.0; 3],
+            spawn_forward: [0.0, 0.0, -1.0],
+            orbit: [0.0; 4],
+            tracks: &[],
+            portals,
+            enclosed: false,
+            movers: &[],
+            fogs: &[],
+            sky: 0x8dfb,
+            clouds: 0xef7d,
+            sun: true,
+        }
+    }
+    // A tunnel along -Z in A, its copy in B turned to run along +X and
+    // set 50 m higher.
+    static A: World = world(
+        "A",
+        &[Portal {
+            opening: Gate {
+                center: [10.0, 5.0, -20.0],
+                across: [3.0, 0.0, 0.0],
+                up: [0.0, 2.0, 0.0],
+                through: [0.0, 0.0, -1.0],
+                point: 0,
+            },
+            to: &B,
+            exit: 0,
+        }],
+    );
+    static B: World = world(
+        "B",
+        &[Portal {
+            opening: Gate {
+                center: [-40.0, 55.0, 7.0],
+                across: [0.0, 0.0, 3.0],
+                up: [0.0, 2.0, 0.0],
+                through: [1.0, 0.0, 0.0],
+                point: 0,
+            },
+            to: &A,
+            exit: 0,
+        }],
+    );
+
+    #[test]
+    fn portals_carry_the_drone_into_the_same_spot_and_back() {
+        let portal = &A.portals[0];
+        // 1 m past the opening, 1 m right, 0.5 m up.
+        let point = [11.0, 5.5, -21.0];
+        let carried = portal.carry_point(point);
+        let expect = [-39.0, 55.5, 8.0];
+        assert!((0..3).all(|k| (carried[k] - expect[k]).abs() < 1e-5), "{carried:?}");
+        // Flying through: still through.
+        assert_eq!(portal.carry_vector([0.0, 0.0, -2.0]), [2.0, 0.0, 0.0]);
+        assert_eq!(portal.carry_vector([0.0, 1.0, 0.0]), [0.0, 1.0, 0.0]);
+        let back = B.portals[0].carry_point(carried);
+        assert!((0..3).all(|k| (back[k] - point[k]).abs() < 1e-5), "{back:?}");
+        assert!(core::ptr::eq(portal.to, &B));
+    }
+
+    /// Around every generated portal, both worlds hold the same geometry:
+    /// a sphere anywhere near the opening is pushed the same way in each.
+    /// Samples stay inside the opening's cross-section, where the drone
+    /// can fly, clear of the floor, where the ground clamp holds it. Faces may be split into triangles differently in each
+    /// world, and a sphere touching a flat face near an inner diagonal
+    /// gets a slightly sideways push, hence the tolerance.
+    #[test]
+    fn generated_portals_have_the_same_surroundings_in_both_worlds() {
+        use super::super::{collide, worlds};
+        let mut checked = 0;
+        for world in worlds::ALL {
+            for portal in world.portals {
+                let exit = portal.exit().expect("paired portal");
+                assert!(core::ptr::eq(exit.exit().expect("paired back"), portal));
+                let center = portal.opening.center;
+                if world.fogs.iter().any(|fog| fog.contains(center)) {
+                    // Hidden in fog: both sides only need room to fly.
+                    assert!(portal.to.fogs.iter().any(|fog| fog.contains(exit.opening.center)));
+                    continue;
+                }
+                let [ax, up, th] = frame(&portal.opening);
+                let half = [portal.opening.across, portal.opening.up]
+                    .map(|axis| supren_math::sqrt(dot(axis, axis)));
+                for a in -7..=7 {
+                    for b in -7..=8 {
+                        for c in -14..=14 {
+                            let (a, b, c) = (a as f32 * 0.13 * half[0], b as f32 * 0.12 * half[1], c as f32);
+                            let p = [0, 1, 2].map(|k| {
+                                portal.opening.center[k] + a * ax[k] + b * up[k] + c * th[k]
+                            });
+                            let moved = |world: &World, p: [f32; 3]| {
+                                let mut q = p;
+                                collide::resolve(world, p, &mut q, &mut [0.0; 3]);
+                                q
+                            };
+                            let here = portal.carry_point(moved(world, p));
+                            let there = moved(portal.to, portal.carry_point(p));
+                            let gap = (0..3).map(|k| (here[k] - there[k]).abs()).fold(0.0, f32::max);
+                            assert!(
+                                gap < 0.1,
+                                "{} -> {} at {p:?}: {here:?} vs {there:?}",
+                                world.name,
+                                portal.to.name
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 0);
     }
 }

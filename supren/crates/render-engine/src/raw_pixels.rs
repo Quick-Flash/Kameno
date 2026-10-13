@@ -29,6 +29,10 @@ use supren_no_panic::no_panic;
 /// `x` to `0..STRIP_WIDTH` needs no "is the buffer long enough" branch.
 pub const STRIP_WIDTH: usize = 240;
 
+/// Firmware display window height. DMA color buffers and game depth scratch
+/// use the same capacity; individual draws may still use shorter windows.
+pub const STRIP_HEIGHT: usize = 32;
+
 /// One buffer row: exactly [`STRIP_WIDTH`] big-endian RGB565 pixels.
 pub type PixelRow = [[u8; 2]; STRIP_WIDTH];
 

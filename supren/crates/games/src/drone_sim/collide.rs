@@ -109,7 +109,15 @@ fn push_out(
     if distance >= RADIUS {
         return false;
     }
-    let projected = sub(*position, scale(normal, distance));
+    // Past the plane: test where the step crossed it. The end point's own
+    // projection can miss a steep polygon the step went straight through.
+    let projected = if distance < 0.0 {
+        let before = dot(normal, sub(previous, *p0));
+        let t = before / (before - distance).max(1e-9);
+        [0, 1, 2].map(|k| previous[k] + (position[k] - previous[k]) * t)
+    } else {
+        sub(*position, scale(normal, distance))
+    };
     // Direction to push and the surface point the sphere rests against.
     let (push, contact) = if inside(points, projected, winding) {
         (normal, projected)
@@ -134,13 +142,18 @@ fn push_out(
     push[1] > FLOOR_NORMAL_Y
 }
 
-/// Whether `point` (on the polygon's plane) lies inside the convex polygon.
+/// Whether `point` (on the polygon's plane) lies inside the convex
+/// polygon, or within a millimeter of it: a point on an edge two polygons
+/// share must count for one of them despite rounding.
 #[no_panic]
 fn inside(points: &[[f32; 3]], point: [f32; 3], winding: [f32; 3]) -> bool {
+    let size = supren_math::sqrt(dot(winding, winding));
     let mut previous = points.last().copied().unwrap_or_default();
     for &current in points {
-        let edge = cross(sub(current, previous), sub(point, previous));
-        if dot(edge, winding) < 0.0 {
+        let side = sub(current, previous);
+        let edge = cross(side, sub(point, previous));
+        let slack = 1e-3 * supren_math::sqrt(dot(side, side)) * size;
+        if dot(edge, winding) < -slack {
             return false;
         }
         previous = current;
@@ -200,4 +213,21 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[no_panic]
 fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
     a.map(|value| value * s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A step straight up through a steep face: the end point projects
+    /// outside the triangle, but the step went through it.
+    #[test]
+    fn steep_faces_stop_a_step_through_them() {
+        let face = [[6.25, 2.19, 25.0], [0.0, 9.91, 18.75], [6.25, 2.0, 18.75]];
+        let mut position = [2.0, 9.8, 20.0];
+        let mut velocity = [0.0, 3.0, 0.0];
+        push_out(&face, [2.0, 6.8, 20.0], &mut position, &mut velocity);
+        assert!(position[1] < 8.0, "{position:?}");
+        assert!(velocity[1] < 3.0, "{velocity:?}");
+    }
 }

@@ -5,11 +5,10 @@
 //! Flat-shaded perspective renderer. No allocation or per-pixel division.
 use super::world::{CHUNK_SIZE, Gate, UNITS, World};
 use supren_no_panic::no_panic;
-use supren_render::raw_pixels::PixelRow;
+use supren_render::{PixelRow, STRIP_HEIGHT};
 
 pub const WIDTH: usize = 240;
 pub const HEIGHT: usize = 320;
-const STRIP_ROWS: usize = 32;
 const CAPACITY: usize = 2048;
 /// Each core's share of `CAPACITY`.
 const PART_CAPACITY: usize = CAPACITY / 2;
@@ -27,12 +26,27 @@ const MAX_CHUNK_VERTICES: usize = 256;
 /// right and up axes instead.
 pub const FOCAL: f32 = 160.0;
 const DEPTH_SCALE: f32 = NEAR * 65535.0;
-const SKY_COLOR: u16 = 0x8dfb;
+pub(super) const SKY_COLOR: u16 = 0x8dfb;
+
+/// Tests can show the sky in enclosed worlds, to find holes.
+#[cfg(test)]
+pub(super) static SHOW_SKY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+fn show_sky() -> bool {
+    SHOW_SKY.load(core::sync::atomic::Ordering::Relaxed)
+}
+#[cfg(not(test))]
+#[no_panic]
+fn show_sky() -> bool {
+    false
+}
 /// Sign of a front face's screen-space `edge` area.
 const FRONT_SIGN: i32 = -1;
 /// Fence box around the flyable space. Tall posts cost a span per row, so
 /// they stay sparse; rails and ceiling grid lines are cheap.
 const FENCE_COLOR: u16 = 0xfbe0;
+/// The boundary at night: dim, so it doesn't outshine the lights.
+const FENCE_NIGHT: u16 = 0x51a2;
 const FENCE_POST_SPACING: f32 = 30.0;
 const FENCE_RAIL_SPACING: f32 = 10.0;
 const CEILING_GRID_SPACING: f32 = 20.0;
@@ -55,7 +69,6 @@ const COURSE_PIECE: f32 = 8.0;
 const DECK_ABOVE: f32 = 30.0;
 const DECK_TILE: f32 = 256.0;
 const DECK_WIND: f32 = 0.6;
-const DECK_COLOR: u16 = 0xef7d;
 /// Hexagons: center x, z within the tile, half length along x (the
 /// wind), half width along z.
 const DECK: [[f32; 4]; 26] = [
@@ -280,6 +293,8 @@ pub(super) struct Part {
     /// The fence and course are seen from both sides; world polygons and
     /// clouds only from the front, as Pico3D drew them.
     two_sided: bool,
+    /// The boundary's color this frame.
+    fence: u16,
     /// Polygons that did not fit.
     dropped: u32,
 }
@@ -291,6 +306,7 @@ impl Part {
         chunk_vertices: [Vertex::ZERO; MAX_CHUNK_VERTICES],
         projected_vertices: [ProjectedVertex::ZERO; MAX_CHUNK_VERTICES],
         two_sided: false,
+        fence: FENCE_COLOR,
         dropped: 0,
     };
 
@@ -332,10 +348,12 @@ impl Part {
                 let step = if gx == x0 || gx == x1 { 1 } else { y1 - y0 };
                 let mut gy = y0;
                 while gy <= y1 {
-                    let (x, z) = world.origin(gx, gy);
-                    let (dx, dz) = (x - camera.x, z - camera.z);
-                    if (gx + gy) & 1 == parity && dx * dx + dz * dz <= reach * reach {
-                        self.prepare_chunk(world, gx, gy, camera, basis);
+                    if (gx + gy) & 1 == parity {
+                        let (x, z) = world.origin(gx, gy);
+                        let (dx, dz) = (x - camera.x, z - camera.z);
+                        if dx * dx + dz * dz <= reach * reach {
+                            self.prepare_chunk(world, gx, gy, camera, basis);
+                        }
                     }
                     gy += step.max(1);
                 }
@@ -394,7 +412,7 @@ impl Part {
             }
         }
         self.prepare_grid(edge, top, camera, basis);
-        if world.ground == SKY_COLOR {
+        if world.ground == world.sky {
             self.prepare_grid(edge, 0.0, camera, basis);
         }
     }
@@ -440,7 +458,7 @@ impl Part {
 
     #[no_panic]
     fn push_world_quad(&mut self, corners: [[f32; 3]; 4], camera: Vertex, basis: &[[f32; 3]; 3]) {
-        self.push_world_polygon(corners, camera, basis, FENCE_COLOR);
+        self.push_world_polygon(corners, camera, basis, self.fence);
     }
 
     /// The race course as a ribbon through the path points (a closed
@@ -560,6 +578,36 @@ impl Part {
         );
     }
 
+    /// The world's movers posed at `clock`, those within the draw distance.
+    #[no_panic]
+    fn prepare_movers(&mut self, world: &World, clock: f32, camera: Vertex, basis: &[[f32; 3]; 3]) {
+        for mover in world.movers {
+            let pose = mover.pose(clock);
+            let [x, y, z] = pose.position;
+            let (dx, dy, dz) = (x - camera.x, y - camera.y, z - camera.z);
+            let reach = world.far + mover.radius;
+            if dx * dx + dy * dy + dz * dz > reach * reach {
+                continue;
+            }
+            for polygon in mover.polygons {
+                let count = if polygon.vertices[3] == polygon.vertices[2] {
+                    3
+                } else {
+                    4
+                };
+                let corners = polygon.vertices.map(|index| {
+                    let local = mover
+                        .vertices
+                        .get(usize::from(index))
+                        .copied()
+                        .unwrap_or_default();
+                    view_space(pose.point(local), camera, basis)
+                });
+                self.clip_polygon_with_codes(corners, count, polygon.color, corners.map(outcode));
+            }
+        }
+    }
+
     #[no_panic]
     fn push_world_polygon(
         &mut self,
@@ -577,6 +625,9 @@ impl Part {
     /// downward-facing sheet of two quads.
     #[no_panic]
     fn prepare_deck(&mut self, world: &World, clock: f32, camera: Vertex, basis: &[[f32; 3]; 3]) {
+        if world.enclosed {
+            return;
+        }
         let y = world.ceiling + DECK_ABOVE;
         let drift = wrap(clock * DECK_WIND, DECK_TILE);
         let reach = world.far;
@@ -597,8 +648,8 @@ impl Part {
                     if outside([h0, h1, h2, h3, h4, h5], camera, basis) {
                         continue;
                     }
-                    self.push_facing([h0, h1, h2, h3], down, DECK_COLOR, camera, basis);
-                    self.push_facing([h3, h4, h5, h0], down, DECK_COLOR, camera, basis);
+                    self.push_facing([h0, h1, h2, h3], down, world.clouds, camera, basis);
+                    self.push_facing([h3, h4, h5, h0], down, world.clouds, camera, basis);
                 }
             }
         }
@@ -652,22 +703,23 @@ impl Part {
             if chunk.count == 0 || chunk_outside_frustum(chunk, offset, basis) {
                 return;
             }
-            for (vertex, xyz) in self.chunk_vertices.iter_mut().zip(
-                world
-                    .vertices
-                    .iter()
-                    .skip(chunk.vertex_start)
-                    .take(chunk.vertex_count),
-            ) {
-                *vertex = transform(*xyz, offset, basis);
-            }
-            for (projected, vertex) in self
-                .projected_vertices
+            // Project while the transformed vertex is still in registers;
+            // retain camera-space vertices for polygons that need clipping.
+            for ((vertex, projected), xyz) in self
+                .chunk_vertices
                 .iter_mut()
-                .zip(self.chunk_vertices.iter())
-                .take(chunk.vertex_count)
+                .zip(self.projected_vertices.iter_mut())
+                .zip(
+                    world
+                        .vertices
+                        .iter()
+                        .skip(chunk.vertex_start)
+                        .take(chunk.vertex_count),
+                )
             {
-                *projected = project_vertex(*vertex);
+                let transformed = transform(*xyz, offset, basis);
+                *vertex = transformed;
+                *projected = project_vertex(transformed);
             }
             for polygon in world.polygons.iter().skip(chunk.start).take(chunk.count) {
                 let indices = polygon.vertices.map(usize::from);
@@ -899,23 +951,25 @@ impl Part {
 pub struct Scratch {
     /// Even and odd chunks; the second may be prepared on the other core.
     parts: [Part; 2],
-    depth: [[u16; WIDTH]; STRIP_ROWS],
+    depth: [[u16; WIDTH]; STRIP_HEIGHT],
     /// World-up component of the view basis rows (right, up, forward);
     /// splits each row's background into sky and ground.
     view_up: [f32; 3],
     /// Sun disc center on screen; offscreen far away when behind the camera.
     sun: [f32; 2],
-    /// The world's ground color, below the horizon.
+    /// The world's ground color, below the horizon, and its sky's.
     ground: u16,
+    sky: u16,
     pub stats: FrameStats,
 }
 impl Scratch {
     pub const EMPTY: Self = Self {
         parts: [Part::EMPTY, Part::EMPTY],
-        depth: [[0; WIDTH]; STRIP_ROWS],
+        depth: [[0; WIDTH]; STRIP_HEIGHT],
         view_up: [0.0; 3],
         sun: [0.0; 2],
         ground: 0,
+        sky: SKY_COLOR,
         stats: FrameStats {
             triangles: 0,
             dropped: 0,
@@ -960,22 +1014,44 @@ impl Scratch {
         self.view_up = view_up;
         self.sun = project_direction(SUN_DIRECTION, &basis);
         self.ground = world.ground;
+        self.sky = world.sky;
+        if !world.sun {
+            self.sun = [-1.0e4; 2];
+        }
         let [even, odd] = &mut self.parts;
         for part in [&mut *even, &mut *odd] {
             part.len = 0;
             part.dropped = 0;
             part.two_sided = false;
         }
+        if world.enclosed && !show_sky() {
+            // All inside rock: no sky, and specks too small to draw show
+            // the floor's color, not daylight.
+            self.view_up = [0.0, 0.0, -1.0];
+            self.sun = [-1.0e4; 2];
+        }
+        if let Some(fog) = world.fogs.iter().find(|fog| fog.contains(camera.position)) {
+            // Inside a fog nothing shows: every row reads as ground, in
+            // the fog's color, with no sun.
+            self.view_up = [0.0, 0.0, -1.0];
+            self.sun = [-1.0e4; 2];
+            self.ground = fog.color;
+            return;
+        }
         // SAFETY: `odd` stays borrowed here, untouched, until `finish`.
         let offer = shared
             .then(|| unsafe { super::parallel::offer_prepare(odd, world, clock, position, basis) });
         even.prepare_chunks(world, 0, position, &basis);
         even.two_sided = true;
-        even.prepare_fence(world, position, &basis);
+        if !world.enclosed {
+            even.fence = if world.sun { FENCE_COLOR } else { FENCE_NIGHT };
+            even.prepare_fence(world, position, &basis);
+        }
         if let Some(course) = course {
             even.prepare_course(course, position, &basis);
         }
         even.two_sided = false;
+        even.prepare_movers(world, clock, position, &basis);
         if !offer.is_some_and(super::parallel::finish) {
             odd.prepare_odd(world, clock, position, &basis);
         }
@@ -989,30 +1065,30 @@ impl Scratch {
         self.parts[0].len + self.parts[1].len
     }
 
-    /// Accepts arbitrary strip offsets/heights, splitting depth scratch into 32-row blocks.
+    /// Accepts arbitrary strip offsets/heights, using display-strip-sized depth scratch.
     #[no_panic]
     pub fn draw(&mut self, rows: &mut [PixelRow], window_y0: i32) {
         let mut counts = RasterCounts::default();
-        let frame = Frame::new(&self.parts, self.view_up, self.sun, self.ground);
-        for (block, pixels) in rows.chunks_mut(STRIP_ROWS).enumerate() {
-            let y0 = window_y0 + (block * STRIP_ROWS) as i32;
+        let frame = Frame::new(&self.parts, self.view_up, self.sun, self.ground, self.sky);
+        for (block, pixels) in rows.chunks_mut(STRIP_HEIGHT).enumerate() {
+            let y0 = window_y0 + (block * STRIP_HEIGHT) as i32;
             counts.add(draw_band(&frame, pixels, &mut self.depth, y0));
         }
         self.stats.spans = self.stats.spans.wrapping_add(counts.spans);
         self.stats.pixels = self.stats.pixels.wrapping_add(counts.pixels);
     }
 
-    /// One strip (at most 32 rows) on both cores: this core draws the top
+    /// One display strip on both cores: this core draws the top
     /// half, and the other core the bottom half if it claims it before this
     /// core gets there; otherwise this core draws both. Same pixels as
     /// [`Self::draw`].
     #[no_panic]
     pub fn draw_shared(&mut self, rows: &mut [PixelRow], window_y0: i32) {
-        if rows.len() > STRIP_ROWS || rows.len() < 2 || !super::parallel::helper_ready() {
+        if rows.len() > STRIP_HEIGHT || rows.len() < 2 || !super::parallel::helper_ready() {
             self.draw(rows, window_y0);
             return;
         }
-        let frame = Frame::new(&self.parts, self.view_up, self.sun, self.ground);
+        let frame = Frame::new(&self.parts, self.view_up, self.sun, self.ground, self.sky);
         let split = rows.len() / 2;
         let (top_rows, bottom_rows) = rows.split_at_mut(split);
         let (top_depth, bottom_depth) = self.depth.split_at_mut(split);
@@ -1045,11 +1121,12 @@ pub(super) struct Frame<'a> {
     view_up: [f32; 3],
     sun: [f32; 2],
     ground: u16,
+    sky: u16,
 }
 impl<'a> Frame<'a> {
     /// From `Scratch` fields, borrowed apart from its depth scratch.
     #[no_panic]
-    fn new(parts: &'a [Part; 2], view_up: [f32; 3], sun: [f32; 2], ground: u16) -> Self {
+    fn new(parts: &'a [Part; 2], view_up: [f32; 3], sun: [f32; 2], ground: u16, sky: u16) -> Self {
         let filled = |part: &'a Part| {
             let len = part.len.min(PART_CAPACITY);
             (
@@ -1062,6 +1139,7 @@ impl<'a> Frame<'a> {
             view_up,
             sun,
             ground,
+            sky,
         }
     }
 }
@@ -1074,7 +1152,7 @@ impl RasterCounts {
     }
 }
 
-/// Draws rows `y0..` (within one 32-row band) with their depth rows.
+/// Draws rows `y0..` with their depth rows, selecting all touched 32-row mask bands.
 // Hot per-strip path, run by both cores: RAM keeps it off the shared XIP
 // cache, and a standalone function keeps its registers apart from callers.
 #[inline(never)]
@@ -1094,6 +1172,7 @@ pub(super) fn draw_band(
             frame.view_up,
             frame.sun,
             frame.ground,
+            frame.sky,
         );
         depth.fill(0);
     }
@@ -1157,11 +1236,12 @@ fn fill_background(
     view_up: [f32; 3],
     sun: [f32; 2],
     ground: u16,
+    sky: u16,
 ) {
     let [right_y, up_y, forward_y] = view_up;
     // World-up component of the ray through this row's center column.
     let center = up_y * (160.0 - (screen_y as f32 + 0.5)) / FOCAL + forward_y;
-    let sky = SKY_COLOR.to_be_bytes();
+    let sky = sky.to_be_bytes();
     let ground = ground.to_be_bytes();
     if right_y.abs() < 1e-6 {
         row.fill(if center < 0.0 { ground } else { sky });
@@ -1507,7 +1587,7 @@ mod tests {
             for d in [[0.3, 0.0, -1.0], [-0.4, 0.0, -1.0]] {
                 let [sx, sy] = project_direction(d, &projecting);
                 let mut row = [[0u8; 2]; WIDTH];
-                fill_background(&mut row, sy as i32, view_up, [-1e3, -1e3], 0);
+                fill_background(&mut row, sy as i32, view_up, [-1e3, -1e3], 0, SKY_COLOR);
                 let level = row.iter().position(|&pixel| pixel != row[0]).unwrap();
                 assert!(
                     (level as f32 - sx).abs() < 3.0,
@@ -1593,9 +1673,9 @@ mod tests {
             [DEPTH_SCALE / FAR, 65535.0, DEPTH_SCALE / FAR],
         ] {
             let triangle = screen_triangle([[0, 0], [960, 0], [0, 1280]], depths, [0xff; 2]);
-            for y0 in (0..HEIGHT).step_by(STRIP_ROWS) {
-                let mut rows = vec![[[0u8; 2]; WIDTH]; STRIP_ROWS];
-                let mut depth = [[0u16; WIDTH]; STRIP_ROWS];
+            for y0 in (0..HEIGHT).step_by(STRIP_HEIGHT) {
+                let mut rows = vec![[[0u8; 2]; WIDTH]; STRIP_HEIGHT];
+                let mut depth = [[0u16; WIDTH]; STRIP_HEIGHT];
                 rasterize(
                     &triangle,
                     &mut rows,
@@ -1742,15 +1822,15 @@ mod tests {
         let mut row = [[0u8; 2]; WIDTH];
         // Level: horizon between rows 159 and 160.
         let level = [0.0, 1.0, 0.0];
-        fill_background(&mut row, 159, level, [-1000.0; 2], ground_color);
+        fill_background(&mut row, 159, level, [-1000.0; 2], ground_color, SKY_COLOR);
         assert!(row.iter().all(|&pixel| pixel == sky));
-        fill_background(&mut row, 160, level, [-1000.0; 2], ground_color);
+        fill_background(&mut row, 160, level, [-1000.0; 2], ground_color, SKY_COLOR);
         assert!(row.iter().all(|&pixel| pixel == ground));
         // Rolled 90 degrees right: world up is screen left, so the right
         // half of every row is ground.
         let rolled = [-1.0, 0.0, 0.0];
         for y in [0, 160, 319] {
-            fill_background(&mut row, y, rolled, [-1000.0; 2], ground_color);
+            fill_background(&mut row, y, rolled, [-1000.0; 2], ground_color, SKY_COLOR);
             assert!(row[..120].iter().all(|&pixel| pixel == sky), "row {y}");
             assert!(row[120..].iter().all(|&pixel| pixel == ground), "row {y}");
         }
@@ -1845,7 +1925,7 @@ mod tests {
                 "at {time} ms, {} triangles",
                 scratch.polygon_count()
             );
-            assert!(scratch.polygon_count() > 10, "at {time} ms");
+            assert!(scratch.polygon_count() > 10, "{} at {time} ms", world.name);
             if frame % 10 == 0 {
                 scratch.draw(&mut rows, 0);
                 pixels += u64::from(scratch.stats.pixels);
@@ -2054,7 +2134,7 @@ mod span_tests {
         t: &ScreenPolygon,
         vertex_depths: [f32; 3],
         rows: &mut [PixelRow],
-        depth: &mut [[u16; WIDTH]; STRIP_ROWS],
+        depth: &mut [[u16; WIDTH]; STRIP_HEIGHT],
         y0: i32,
     ) {
         let [a, b, c, _] = t.xy;
@@ -2141,7 +2221,7 @@ mod span_tests {
         let triangle = screen_triangle(xy, vertex_depths, [0xab, 0xcd]);
         let mut expected = vec![[[0u8; 2]; WIDTH]; rows];
         let mut actual = expected.clone();
-        let mut expected_depth = [[0u16; WIDTH]; STRIP_ROWS];
+        let mut expected_depth = [[0u16; WIDTH]; STRIP_HEIGHT];
         let mut actual_depth = expected_depth;
         rasterize_reference(
             &triangle,
@@ -2268,7 +2348,7 @@ mod quad_tests {
         ];
         let mut quad_rows = vec![[[0u8; 2]; WIDTH]; rows];
         let mut pair_rows = quad_rows.clone();
-        let mut quad_depth = [[0u16; WIDTH]; STRIP_ROWS];
+        let mut quad_depth = [[0u16; WIDTH]; STRIP_HEIGHT];
         let mut pair_depth = quad_depth;
         rasterize(
             &polygon,
@@ -2376,8 +2456,8 @@ mod quad_tests {
                     "{} at {time} ms",
                     world.name
                 );
-                for (strip, rows) in shared.chunks_mut(STRIP_ROWS).enumerate() {
-                    both.draw_shared(rows, (strip * STRIP_ROWS) as i32);
+                for (strip, rows) in shared.chunks_mut(STRIP_HEIGHT).enumerate() {
+                    both.draw_shared(rows, (strip * STRIP_HEIGHT) as i32);
                 }
                 assert!(single == shared, "{} at {time} ms", world.name);
             }

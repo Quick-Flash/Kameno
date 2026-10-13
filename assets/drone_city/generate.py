@@ -6,7 +6,8 @@
 
     blender -b --factory-startup --python assets/drone_city/generate.py -- <world> <out.blend>
 
-<world> is one of town, mountains, canyon, archipelago, skylands, garage.
+<world> is one of town, mountains, canyon, archipelago, skylands, garage,
+journey_city, journey_subway, journey_caves.
 Each is seeded, so the same script makes the same world. Then run
 `cargo xtask drone-city` to convert the .blend files for the game.
 
@@ -18,7 +19,7 @@ names its unnamed course `Streets` and adds `Reverse`, the same gates flown
 the other way. It leaves a city whose tracks are already named alone.
 """
 import bpy, bmesh, math, random, sys
-from mathutils import Vector
+from mathutils import Matrix, Vector
 args = sys.argv[sys.argv.index('--') + 1:]
 kind, out = args[0], args[-1]
 random.seed(11)
@@ -50,6 +51,14 @@ def shade(color, normal):
 def srgb_to_linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
+class Lit(list):
+    """A color that glows: drawn as is, even at night."""
+
+# While set, everything built is turned to night but `Lit` colors.
+NIGHT = [False]
+def night(c):
+    return [min(1.0, ch * 0.3 + t) for ch, t in zip(c, (0.015, 0.025, 0.07))]
+
 class Builder:
     def __init__(self, name, collection='Map'):
         self.name, self.collection = name, collection
@@ -62,7 +71,12 @@ class Builder:
         face.normal_update()
         if outward is not None and face.normal.dot(Vector(outward)) < 0:
             face.normal_flip()
-        c = color if flat else shade(color, face.normal)
+        if isinstance(color, Lit):
+            c = color
+        else:
+            c = color if flat else shade(color, face.normal)
+            if NIGHT[0]:
+                c = night(c)
         linear = [srgb_to_linear(x) for x in c]
         for loop in face.loops:
             loop[self.layer] = (*linear, 1.0)
@@ -271,6 +285,40 @@ def marker(track, number, x, y, z, heading, half_w, half_h, dive=False):
     m.rotation_euler = ((-math.pi / 2 if dive else 0.0), 0.0, heading - math.pi / 2)
     m.scale = (half_w, 0.5, half_h)
     collections['Gates'].objects.link(m)
+
+def stage_track(name, stops, frame_color=None):
+    """A race through tunnels and halls: each stop (x, y, z, way, half
+    width, half height) is a gate frame round its opening, `way` a
+    heading in radians or 'up' or 'down' for a gate in a shaft. The
+    opening's center is (x, y, z)."""
+    frames = Builder(f'Gate frames {name}')
+    color = frame_color or GATE_COLOR
+    for n, (x, y, z, way, hw, hh, *via) in enumerate(stops, 1):
+        # Points the drawn course passes after this gate (stairs, corners).
+        for k, (vx, vy, vz) in enumerate(via[0] if via else [], 1):
+            v = bpy.data.objects.new(f'Via {name} {n:02d}.{k}', None)
+            v.empty_display_type = 'SPHERE'
+            v.location = (vx, vy, vz)
+            collections['Gates'].objects.link(v)
+        m = bpy.data.objects.new(f'Gate {name} {n:02d}', None)
+        m.empty_display_type = 'CUBE'
+        m.location = (x, y, z)
+        heading = way if isinstance(way, float) else 0.0
+        tilt = {'up': math.pi / 2, 'down': -math.pi / 2}.get(way, 0.0)
+        m.rotation_euler = (tilt, 0.0, heading - math.pi / 2)
+        m.scale = (hw, 0.5, hh)
+        collections['Gates'].objects.link(m)
+        if isinstance(way, float):
+            ax = Vector((math.sin(heading), -math.cos(heading), 0.0)) * hw
+            up = Vector((0.0, 0.0, hh))
+        else:
+            ax = Vector((hw, 0.0, 0.0))
+            up = Vector((0.0, hh, 0.0))
+        c = Vector((x, y, z))
+        corners = [c - ax - up, c + ax - up, c + ax + up, c - ax + up]
+        for k in range(4):
+            beam(frames, tuple(corners[k]), tuple(corners[(k + 1) % 4]), 0.35, color if k % 2 else GATE_DARK)
+    frames.finish()
 
 def rope(g, x, y, z0, z1, facing):
     """A thin rope: one two-sided strip, turned across `facing`."""
@@ -563,7 +611,8 @@ def town():
         u = a
         dash = True
         while u < b - 1e-6:
-            step = min(2.0, b - u)
+            # 2 m dashes, 4 m gaps.
+            step = min(2.0 if dash else 4.0, b - u)
             rect(u, u + step, c - 0.15, c + 0.15, LINE if dash and step > 1.0 else ROAD)
             u += step
             dash = not dash
@@ -573,27 +622,49 @@ def town():
             stretch(c, a, b, False)
     roads.finish()
 
-    # Lots: a raised sidewalk ring; inside is the ground.
+    # Lots: a raised sidewalk ring; inside is the ground. One ring per lot:
+    # four top faces and the outer and inner curbs, nothing hidden inside.
     walks = Builder('Sidewalks')
     lots = {}
+    CURB = 0.15
+    def rect_ring(x0, y0, x1, y1, z0, z1, inward):
+        """The four walls of a rectangle, facing out (or in)."""
+        sign = -1 if inward else 1
+        for a, b, out in (((x0, y0), (x1, y0), (0, -1)), ((x1, y0), (x1, y1), (1, 0)),
+                          ((x1, y1), (x0, y1), (0, 1)), ((x0, y1), (x0, y0), (-1, 0))):
+            walks.face([(*a, z0), (*b, z0), (*b, z1), (*a, z1)], SIDEWALK,
+                       (out[0] * sign, out[1] * sign, 0))
     for i, (x0, x1) in enumerate(stretches):
         for j, (y0, y1) in enumerate(stretches):
-            walks.box(x0, y0, x1, y0 + W, 0.0, 0.15, SIDEWALK)
-            walks.box(x0, y1 - W, x1, y1, 0.0, 0.15, SIDEWALK)
-            walks.box(x0, y0 + W, x0 + W, y1 - W, 0.0, 0.15, SIDEWALK)
-            walks.box(x1 - W, y0 + W, x1, y1 - W, 0.0, 0.15, SIDEWALK)
+            for a0, b0, a1, b1 in ((x0, y0, x1, y0 + W), (x0, y1 - W, x1, y1),
+                                   (x0, y0 + W, x0 + W, y1 - W), (x1 - W, y0 + W, x1, y1 - W)):
+                walks.face([(a0, b0, CURB), (a1, b0, CURB), (a1, b1, CURB), (a0, b1, CURB)],
+                           SIDEWALK, (0, 0, 1))
+            rect_ring(x0, y0, x1, y1, 0.0, CURB, False)
+            rect_ring(x0 + W, y0 + W, x1 - W, y1 - W, 0.0, CURB, True)
             lots[(i, j)] = (x0 + W, y0 + W, x1 - W, y1 - W)
     walks.finish()
 
     POST, LAMP = hexcolor('#2f3236'), hexcolor('#fff3b0')
     lamps = Builder('Lamps')
+    def lamp(x, y):
+        """A three-sided post under a three-sided head: 7 faces, 12 corners."""
+        def ring(r, z):
+            return [(x + r * math.cos(a), y + r * math.sin(a), z)
+                    for a in (math.pi / 2, math.pi / 2 + 2 * math.pi / 3, math.pi / 2 + 4 * math.pi / 3)]
+        for r, z0, z1, color in ((0.1, 0.15, 4.2, POST), (0.3, 4.2, 4.6, LAMP)):
+            lo, hi = ring(r, z0), ring(r, z1)
+            for k in range(3):
+                a, b = k, (k + 1) % 3
+                out = ((lo[a][0] + lo[b][0]) / 2 - x, (lo[a][1] + lo[b][1]) / 2 - y, 0)
+                lamps.face([lo[a], lo[b], hi[b], hi[a]], color, out)
+        lamps.face(ring(0.3, 4.6), LAMP, (0, 0, 1))
     for c in LINES:
-        for k in range(-int(EDGE) + 8, int(EDGE) - 7, 20):
+        for k in range(-int(EDGE) + 8, int(EDGE) - 7, 40):
             if any(abs(k - l) < R + 3 for l in LINES):
                 continue
             for x, y in ((k, c + R + 0.5), (k, c - R - 0.5), (c + R + 0.5, k), (c - R - 0.5, k)):
-                lamps.box(x - 0.08, y - 0.08, x + 0.08, y + 0.08, 0.15, 4.2, POST)
-                lamps.box(x - 0.25, y - 0.25, x + 0.25, y + 0.25, 4.2, 4.6, LAMP)
+                lamp(x, y)
     lamps.finish()
 
     WALLS = ['#c9c2b8', '#b8c4cc', '#d9b38c', '#9fa8b3', '#c7a9a0', '#e0d6c3', '#8f9ba6', '#a3b8a0', '#cdb4c9']
@@ -2274,5 +2345,2325 @@ def citytracks():
         reverse.rotation_euler.z += math.pi
         collections['Gates'].objects.link(reverse)
 
-{'town': town, 'mountains': mountains, 'canyon': canyon, 'archipelago': archipelago, 'skylands': skylands, 'garage': garage, 'citytracks': citytracks}[kind]()
+# ---------------------------------------------------------------- movers
+# Things that move on the world clock (drone_sim::movers): a mesh named
+# `Mover <name>` with custom properties `motion` (path, slide, spin,
+# swing), `period` (s), `phase` (0..1), `axis` (x, y, z: the object's own),
+# `amplitude` (degrees); `Path <name> NN` empties give a path's points or
+# a slide's far end; `Collider <name> NN` cube empties make it block.
+
+def mover(b, name, origin, motion, period, phase=0.0, axis='z', amplitude=None):
+    """Finishes builder `b` (faces in world meters) as a mover whose
+    origin, the point it slides from or turns about, is `origin`. A path
+    mover is built at its origin facing +Y."""
+    obj = b.finish()
+    obj.data.transform(Matrix.Translation(-Vector(origin)))
+    obj.location = origin
+    obj.name = f'Mover {name}'
+    obj['motion'] = motion
+    obj['period'] = float(period)
+    obj['phase'] = float(phase)
+    obj['axis'] = axis
+    if amplitude is not None:
+        obj['amplitude'] = float(amplitude)
+    return obj
+
+def mover_path(name, points):
+    for k, p in enumerate(points):
+        e = bpy.data.objects.new(f'Path {name} {k + 1:02d}', None)
+        e.empty_display_type = 'SPHERE'
+        e.empty_display_size = 1.0
+        e.location = p
+        collections['Gates'].objects.link(e)
+
+def collider(name, number, center, half, yaw=0.0):
+    """A box the drone can't pass: `half` sizes along its X, Y, Z."""
+    e = bpy.data.objects.new(f'Collider {name} {number:02d}', None)
+    e.empty_display_type = 'CUBE'
+    e.location = center
+    e.rotation_euler = (0.0, 0.0, yaw)
+    e.scale = half
+    collections['Gates'].objects.link(e)
+
+def loop_points(corners, spacing):
+    """Points every `spacing` m round a closed polygon of corners."""
+    out = []
+    for (ax, ay, az), (bx, by, bz) in zip(corners, corners[1:] + corners[:1]):
+        n = max(1, round(math.hypot(bx - ax, by - ay) / spacing))
+        out += [(ax + (bx - ax) * k / n, ay + (by - ay) * k / n, az + (bz - az) * k / n) for k in range(n)]
+    return out
+
+def car_mesh(b, color):
+    """A car at the origin facing +Y."""
+    b.box(-0.9, -2.1, 0.9, 2.1, 0.25, 1.05, color)
+    b.box(-0.8, -1.0, 0.8, 1.0, 1.05, 1.6, hexcolor('#2b3a4a'), color)
+
+def blimp_mesh(b, body, fin):
+    """A blimp at the origin facing +Y, 30 m long: an eight-sided spindle
+    and three fins."""
+    sides, r, half = 8, 4.0, 15.0
+    ring = [(r * math.cos(2 * math.pi * k / sides), r * math.sin(2 * math.pi * k / sides)) for k in range(sides)]
+    nose, mid0, mid1, tail = (0.0, half, 0.0), half * 0.45, -half * 0.5, (0.0, -half, 0.0)
+    for k in range(sides):
+        (ax, az), (bx, bz) = ring[k], ring[(k + 1) % sides]
+        a0, b0 = (ax, mid0, az), (bx, mid0, bz)
+        a1, b1 = (ax, mid1, az), (bx, mid1, bz)
+        out = ((ax + bx) / 2, 0.0, (az + bz) / 2)
+        b.face([a0, b0, nose], body, out)
+        b.face([a1, b1, b0, a0], body, out)
+        b.face([b1, a1, tail], body, out)
+    for (dx, dz) in ((0.0, 1.0), (1.0, 0.0), (-1.0, 0.0)):
+        p0 = (dx * 2.5, -half * 0.55, dz * 2.5)
+        p1 = (dx * 2.5, -half * 0.95, dz * 2.5)
+        p2 = (dx * 6.0, -half * 1.0, dz * 6.0)
+        p3 = (dx * 6.0, -half * 0.75, dz * 6.0)
+        b.face([p0, p1, p2, p3], fin, (dz, 0.0, -dx), flat=True, two=True)
+    b.box(-1.2, -2.5, 1.2, 2.5, -r - 1.4, -r + 0.3, hexcolor('#d8d2c4'))
+
+# ---------------------------------------------------------------- journey
+# The world network (docs/drone-world-network.md): regions and the small
+# stages between them, joined by portals. A portal sits in the middle of a
+# piece that both worlds model the same way (an S-bend tunnel); `Portal
+# <name>` empties of the same name pair up, and crossing one moves the
+# drone to the same spot in the other world.
+
+def enclosed():
+    """Marks a world that is all inside rock: no clouds, no fence."""
+    obj = bpy.data.objects.new('Enclosed', None)
+    scene.collection.objects.link(obj)
+
+def portal_marker(name, x, y, z, heading, half_w, half_h):
+    """Like a gate marker: local X across, +Y the way through (from the
+    piece's A end to its B end), Z up."""
+    m = bpy.data.objects.new(f'Portal {name}', None)
+    m.empty_display_type = 'CUBE'
+    m.location = (x, y, z)
+    m.rotation_euler = (0.0, 0.0, heading - math.pi / 2)
+    m.scale = (half_w, 0.5, half_h)
+    collections['Gates'].objects.link(m)
+
+CELL = 4.0
+def turn_cell(i, j, turns):
+    """Cell (i, j) turned a quarter turn counterclockwise `turns` times."""
+    for _ in range(turns % 4):
+        i, j = -j - 1, i
+    return i, j
+
+def turn_vec(x, y, turns):
+    for _ in range(turns % 4):
+        x, y = -y, x
+    return x, y
+
+class Cells:
+    """Man-made passages on a grid of CELL m columns. Each column holds
+    open spans, one above another with rock between: (bottom, top, wall,
+    ceiling, floor colors); a span from 0 with no floor color stands on
+    the ground fill. Walls stand wherever a span meets rock, beside it or
+    in a neighbor's column (except on opened edges), floors and ceilings
+    close every span: so levels stack, and a tall span is a shaft between
+    them."""
+    def __init__(self):
+        self.cells = {}
+        self.opened = set()
+    def add(self, i0, j0, i1, j1, height, wall, ceiling, floor=None, z0=0.0):
+        """Open `z0`..`height` in these columns, joining what is already
+        open there that it touches."""
+        for i in range(min(i0, i1), max(i0, i1) + 1):
+            for j in range(min(j0, j1), max(j0, j1) + 1):
+                spans = self.cells.setdefault((i, j), [])
+                lo, hi = z0, height
+                keep = []
+                for span in spans:
+                    if span[1] < lo or span[0] > hi:
+                        keep.append(span)
+                    else:
+                        lo, hi = min(lo, span[0]), max(hi, span[1])
+                keep.append((lo, hi, wall, ceiling, floor))
+                self.cells[(i, j)] = sorted(keep)
+    def remove(self, i0, j0, i1, j1, z0=None, z1=None):
+        """Fill these columns with rock (only between `z0` and `z1`, if
+        given, cutting spans there)."""
+        for i in range(min(i0, i1), max(i0, i1) + 1):
+            for j in range(min(j0, j1), max(j0, j1) + 1):
+                if z0 is None:
+                    self.cells.pop((i, j), None)
+                    continue
+                out = []
+                for lo, hi, *rest in self.cells.get((i, j), []):
+                    if hi <= z0 or lo >= z1:
+                        out.append((lo, hi, *rest))
+                        continue
+                    if lo < z0:
+                        out.append((lo, z0, *rest))
+                    if hi > z1:
+                        out.append((z1, hi, *rest))
+                if out:
+                    self.cells[(i, j)] = out
+                else:
+                    self.cells.pop((i, j), None)
+    def stairs(self, i, j, di, dj, steps, z0, z1, width, clear, wall, ceiling, floor=None):
+        """A flight of `steps` steps of one column each from (i, j) along
+        (di, dj), `width` columns across (to the left of the way up),
+        floors rising from `z0` to `z1`, `clear` high. Where a step meets a
+        level's span it opens into it."""
+        for k in range(steps):
+            lo = z0 + (z1 - z0) * k / (steps - 1)
+            for w in range(width):
+                ai, aj = i + di * k - dj * w, j + dj * k + di * w
+                self.add(ai, aj, ai, aj, lo + clear, wall, ceiling, floor, z0=lo)
+    def merge(self, other):
+        """Adds another grid's spans (on the same grid), joining any they
+        touch; where they overlap, this grid's colors stay."""
+        for (i, j), spans in other.cells.items():
+            for lo, hi, wall, ceiling, floor in spans:
+                mine = self.cells.get((i, j), [])
+                if any(m[0] <= hi and m[1] >= lo for m in mine):
+                    keep = [m for m in mine if not (m[0] <= hi and m[1] >= lo)]
+                    joined = [m for m in mine if m[0] <= hi and m[1] >= lo]
+                    first = joined[0]
+                    keep.append((min([lo] + [m[0] for m in joined]), max([hi] + [m[1] for m in joined]), *first[2:]))
+                    self.cells[(i, j)] = sorted(keep)
+                else:
+                    self.cells[(i, j)] = sorted(mine + [(lo, hi, wall, ceiling, floor)])
+        self.opened |= other.opened
+    def light(self, color, every=3):
+        """Every `every`th column (by position) gets lit ceilings."""
+        for (i, j), spans in self.cells.items():
+            if (i + 2 * j) % every == 0:
+                self.cells[(i, j)] = [(lo, hi, wall, color, floor) for lo, hi, wall, ceiling, floor in spans]
+    def open(self, i, j, di, dj):
+        self.opened.add((i, j, di, dj))
+    def stamp(self, piece, turns, oi, oj, dz=0.0):
+        """Adds `piece` turned and moved by whole cells (and `dz` up);
+        returns a map from its local meters to this grid's meters."""
+        for (i, j), spans in piece.cells.items():
+            ti, tj = turn_cell(i, j, turns)
+            self.cells[(ti + oi, tj + oj)] = [(lo + dz, hi + dz, *rest) for lo, hi, *rest in spans]
+        for i, j, di, dj in piece.opened:
+            ti, tj = turn_cell(i, j, turns)
+            self.opened.add((ti + oi, tj + oj) + turn_vec(di, dj, turns))
+        def point(x, y):
+            tx, ty = turn_vec(x, y, turns)
+            return tx + oi * CELL, ty + oj * CELL
+        return point
+    def build(self, b, x0=0.0, y0=0.0):
+        """Faces in world meters, cell (0, 0) at (x0, y0)."""
+        for (i, j), spans in self.cells.items():
+            xa, ya = x0 + i * CELL, y0 + j * CELL
+            xb, yb = xa + CELL, ya + CELL
+            for lo, hi, wall, ceiling, floor in spans:
+                b.face([(xa, ya, hi), (xb, ya, hi), (xb, yb, hi), (xa, yb, hi)], ceiling, (0, 0, -1), flat=True)
+                if floor or lo > 0.0:
+                    fz = max(lo, 0.02)
+                    b.face([(xa, ya, fz), (xb, ya, fz), (xb, yb, fz), (xa, yb, fz)], floor or [c * 0.6 for c in wall], (0, 0, 1), flat=True)
+                for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    if (i, j, di, dj) in self.opened:
+                        continue
+                    # The parts of this span the neighbor's spans leave as rock.
+                    parts = [(lo, hi)]
+                    for n0, n1, *_ in self.cells.get((i + di, j + dj), []):
+                        cut = []
+                        for a, c in parts:
+                            if n1 <= a or n0 >= c:
+                                cut.append((a, c))
+                                continue
+                            if a < n0:
+                                cut.append((a, n0))
+                            if c > n1:
+                                cut.append((n1, c))
+                        parts = cut
+                    if di:
+                        ex = xb if di > 0 else xa
+                        (ax, ay), (bx, by) = (ex, ya), (ex, yb)
+                    else:
+                        ey = yb if dj > 0 else ya
+                        (ax, ay), (bx, by) = (xa, ey), (xb, ey)
+                    for a, c in parts:
+                        if c - a > 1e-3:
+                            b.face([(ax, ay, a), (bx, by, a), (bx, by, c), (ax, ay, c)], wall, (-di, -dj, 0))
+
+BEND_H = 6.5
+def s_bend(keep_a, keep_b, wall, ceiling, floor, light, stub=6):
+    """The piece around a portal, in local cells: two cells wide, the A
+    leg entered at row 0 going +j, a middle run along +i with the portal
+    across it, the B leg leaving past row 17 along +j. Seen from the
+    portal both ends are around a corner. A world keeps its own leg whole
+    and only `stub` cells of the other, sealed; the seal is out of sight
+    from everywhere the drone can be in that world. The floor is part of
+    the piece, so it looks the same in both worlds. Returns the cells and
+    the portal as (x, y, z, heading, half width, half height) local."""
+    c = Cells()
+    c.add(0, 8, 9, 9, BEND_H, wall, ceiling, floor)
+    c.add(0, 0 if keep_a else 8 - stub, 1, 7, BEND_H, wall, ceiling, floor)
+    c.add(8, 10, 9, 17 if keep_b else 9 + stub, BEND_H, wall, ceiling, floor)
+    c.light(light, 4)
+    return c, (5 * CELL, 9 * CELL, BEND_H / 2, 0.0, CELL, BEND_H / 2)
+
+def place_portal(name, portal, point, turns, x0, y0):
+    x, y, z, heading, half_w, half_h = portal
+    px, py = point(x, y)
+    portal_marker(name, x0 + px, y0 + py, z, heading + turns * math.pi / 2, half_w, half_h)
+
+# The subway's tunnels: the city end in concrete, the cave end grown
+# through with crystal.
+CONCRETE, CONCRETE_TOP, CONCRETE_FLOOR = hexcolor('#8a8c88'), hexcolor('#5f615e'), hexcolor('#3e403f')
+TUNNEL_LIGHT = hexcolor('#e8d48a')
+CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR = hexcolor('#4a3a74'), hexcolor('#2f2552'), hexcolor('#2a2238')
+CRYSTAL_LIGHT = hexcolor('#7fe8ff')
+CRYSTALS = [hexcolor(c) for c in ('#6fe3ff', '#b46cff', '#ff7ad9', '#8ffff0')]
+
+def crystal(b, x, y, z, direction, length, radius, color):
+    """A three-sided crystal from (x, y, z) along `direction` (unit)."""
+    d = Vector(direction).normalized()
+    side = d.cross(Vector((0, 0, 1)))
+    if side.length < 1e-3:
+        side = Vector((1, 0, 0))
+    side.normalize()
+    up = side.cross(d).normalized()
+    base = Vector((x, y, z))
+    ring = [base + radius * (math.cos(a) * side + math.sin(a) * up) for a in (0.3, 0.3 + 2.094, 0.3 + 4.189)]
+    tip = base + d * length
+    for k in range(3):
+        a, c = ring[k], ring[(k + 1) % 3]
+        mid = (a + c) / 2 - base
+        b.face([tuple(a), tuple(c), tuple(tip)], color, tuple(mid + d * 0.3), flat=True)
+
+def journey_city(at_night=False):
+    """Region: the city, by day or (`at_night`) by night: the same city,
+    lit windows, lamps and neon at night. Towers of every shape round a
+    central avenue, a canal with low bridges to fly under, an elevated
+    metro loop on pillars, a fountain plaza, and to the north a park hill
+    whose cliff holds the mouths of the subway and the freight line. By
+    day the subway is open (the journey starts there); by night the
+    freight line (it ends there); the other is barred."""
+    random.seed(21)
+    NIGHT[0] = at_night
+    if at_night:
+        sky = bpy.data.objects.new('Sky', None)
+        sky['color'], sky['clouds'], sky['sun'] = '#0c1430', '#1b2238', False
+        scene.collection.objects.link(sky)
+    WINDOWS = [Lit(hexcolor(c)) for c in ('#f2c25a', '#ffd98a', '#bcd8ff', '#f5e6c0')]
+    NEON = [Lit(hexcolor(c)) for c in ('#ff3fa4', '#3ff0ff', '#ffb02e', '#8a5bff', '#5bff8a')]
+    HALF = 220.0
+    ASPHALT, SIDEWALK = hexcolor('#4a4d52'), hexcolor('#a7a9ac')
+    ground(HALF, ASPHALT)
+    WALLS = ['#c9c2b8', '#b8c4cc', '#d9b38c', '#9fa8b3', '#c7a9a0', '#e0d6c3', '#8f9ba6', '#a3b8a0', '#cdb4c9', '#e6e1d8']
+    ROOFS = ['#5b5f66', '#6d7178', '#4f545b']
+    GLASS = [hexcolor(c) for c in ('#2b3a4a', '#30455c', '#273443', '#3a4e63')]
+    HILL_Y = 110.0
+    CANAL = (-88.0, -68.0)
+    XS = (-189, -135, -81, -27, 27, 81, 135, 189)
+    YS = (-170, -116, -27, 27, 81)
+    B = 20.0
+
+    def banded(b, ring, z0, z1, wall, glass, spacing):
+        """Walls round a convex `ring` of (x, y) as strips: wall, windows..."""
+        cuts, level = [z0], z0 + 3.0
+        while level + 2.5 < z1 - 1.0:
+            cuts += [level, level + 2.5]
+            level += spacing
+        cuts.append(z1)
+        cx, cy = sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring)
+        for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1]):
+            out = ((ax + bx) / 2 - cx, (ay + by) / 2 - cy, 0)
+            for n, (za, zb) in enumerate(zip(cuts, cuts[1:])):
+                color = glass if n % 2 else wall
+                if n % 2 and at_night and random.random() < 0.38:
+                    color = random.choice(WINDOWS)
+                b.face([(ax, ay, za), (bx, by, za), (bx, by, zb), (ax, ay, zb)], color, out)
+    def rect(xa, ya, xb, yb):
+        return [(xa, ya), (xb, ya), (xb, yb), (xa, yb)]
+    def octagon(cx, cy, r):
+        return [(cx + r * math.cos(a), cy + r * math.sin(a)) for a in (math.pi / 8 + k * math.pi / 4 for k in range(8))]
+    def roof(b, ring, z, color):
+        b.face([(x, y, z) for x, y in ring], color, (0, 0, 1))
+
+    count = [0]
+    def tower(xa, ya, xb, yb, height, style):
+        b = Builder(f'Tower {count[0]}'); count[0] += 1
+        wall, glass = hexcolor(random.choice(WALLS)), random.choice(GLASS)
+        top_color = hexcolor(random.choice(ROOFS))
+        cx, cy = (xa + xb) / 2, (ya + yb) / 2
+        if style == 'octagon':
+            r = min(xb - xa, yb - ya) / 2
+            ring = octagon(cx, cy, r)
+            banded(b, ring, 0.0, height, wall, glass, 9.0)
+            roof(b, ring, height, top_color)
+            prism(b, cx, cy, r * 0.5, height, height + 0.01, top_color, sides=8, tip=r * 1.2)
+        elif style == 'stepped':
+            levels = [(0.0, height * 0.45, 0.0), (height * 0.45, height * 0.8, 3.0), (height * 0.8, height, 6.0)]
+            for z0, z1, inset in levels:
+                ring = rect(xa + inset, ya + inset, xb - inset, yb - inset)
+                banded(b, ring, z0, z1, wall, glass, 8.0)
+                roof(b, ring, z1, top_color)
+            beam(b, (cx, cy, height), (cx, cy, height + 18.0), 0.5, hexcolor('#b0b5ba'))
+        else:  # podium and slab
+            podium = random.uniform(6.0, 10.0)
+            banded(b, rect(xa, ya, xb, yb), 0.0, podium, wall, glass, 5.0)
+            roof(b, rect(xa, ya, xb, yb), podium, top_color)
+            inset = 3.0
+            if xb - xa > yb - ya:
+                ring = rect(xa + inset, cy - 5, xb - inset, cy + 5)
+            else:
+                ring = rect(cx - 5, ya + inset, cx + 5, yb - inset)
+            upper = hexcolor(random.choice(WALLS))
+            banded(b, ring, podium, height, upper, glass, 10.0)
+            roof(b, ring, height, top_color)
+            if at_night:
+                # A neon sign along the podium's south face.
+                sign = random.choice(NEON)
+                b.face([(xa + 2, ya - 0.15, podium - 3.2), (xb - 2, ya - 0.15, podium - 3.2),
+                        (xb - 2, ya - 0.15, podium - 0.8), (xa + 2, ya - 0.15, podium - 0.8)], sign, (0, -1, 0), flat=True)
+            if height > 70:
+                b.box(cx - 2.5, cy - 2.5, cx + 2.5, cy + 2.5, height, height + 3.5, hexcolor('#8a8f96'))
+        b.finish()
+
+    walks = Builder('Sidewalks')
+    def sidewalk(x0, y0, x1, y1, w=3.0, curb=0.15):
+        for a0, b0, a1, b1 in ((x0, y0, x1, y0 + w), (x0, y1 - w, x1, y1),
+                               (x0, y0 + w, x0 + w, y1 - w), (x1 - w, y0 + w, x1, y1 - w)):
+            walks.face([(a0, b0, curb), (a1, b0, curb), (a1, b1, curb), (a0, b1, curb)], SIDEWALK, (0, 0, 1))
+        for ring, inward in (((x0, y0, x1, y1), False), ((x0 + w, y0 + w, x1 - w, y1 - w), True)):
+            xa, ya, xb, yb = ring
+            sign = -1 if inward else 1
+            for a, c, out in (((xa, ya), (xb, ya), (0, -1)), ((xb, ya), (xb, yb), (1, 0)),
+                              ((xb, yb), (xa, yb), (0, 1)), ((xa, yb), (xa, ya), (-1, 0))):
+                walks.face([(*a, 0.0), (*c, 0.0), (*c, curb), (*a, curb)], SIDEWALK, (out[0] * sign, out[1] * sign, 0))
+
+    LEAVES = [hexcolor('#2e7d32'), hexcolor('#388e3c'), hexcolor('#1b5e20')]
+    TRUNK = hexcolor('#6d4c2f')
+    GRASS = hexcolor('#4a9a34')
+    WATER = hexcolor('#2f7fb0')
+    park = Builder('Parks')
+    def tall_for(cx, cy):
+        reach = math.hypot(cx, cy + 20)
+        return 34 + 100 * math.exp(-(reach / 95) ** 2)
+    twin = [(-27, 27), (27, 27)]
+    for cx in XS:
+        for cy in YS:
+            x0, y0, x1, y1 = cx - B, cy - B, cx + B, cy + B
+            sidewalk(x0, y0, x1, y1)
+            ix0, iy0, ix1, iy1 = x0 + 4, y0 + 4, x1 - 4, y1 - 4
+            if (cx, cy) == (-27, -27):
+                # The plaza: paving round a fountain, trees at the corners.
+                park.flat(x0 + 3, y0 + 3, x1 - 3, y1 - 3, 0.16, hexcolor('#c8bfae'))
+                park.box(cx - 6, cy - 6, cx + 6, cy + 6, 0.16, 0.9, hexcolor('#9aa0a6'), WATER)
+                prism(park, cx, cy, 1.0, 0.9, 5.0, hexcolor('#d8d2c4'), sides=6, tip=1.5)
+                for tx, ty in ((x0 + 6, y0 + 6), (x1 - 6, y0 + 6), (x0 + 6, y1 - 6), (x1 - 6, y1 - 6)):
+                    park.tree(tx, ty, 0.16, 1.1, random.choice(LEAVES), TRUNK)
+                continue
+            if (cx, cy) in ((135, -170), (-189, 81)):
+                park.flat(x0 + 3, y0 + 3, x1 - 3, y1 - 3, 0.16, GRASS)
+                for _ in range(9):
+                    park.tree(random.uniform(ix0, ix1), random.uniform(iy0, iy1), 0.16, random.uniform(0.9, 1.4),
+                              random.choice(LEAVES), TRUNK)
+                continue
+            tall = tall_for(cx, cy)
+            if (cx, cy) in twin:
+                tower(cx - 10, iy0, cx + 10, iy0 + 20, 118.0, 'octagon')
+                continue
+            style = random.choice(['slab', 'slab', 'stepped', 'octagon'])
+            split = 1 if style != 'slab' else random.choice([1, 2])
+            if split == 1:
+                tower(ix0, iy0, ix1, iy1, round(random.uniform(0.6, 1.0) * tall / 2) * 2, style)
+            else:
+                mid = (ix0 + ix1) / 2
+                tower(ix0, iy0, mid - 1.5, iy1, round(random.uniform(0.5, 1.0) * tall / 2) * 2, 'slab')
+                tower(mid + 1.5, iy0, ix1, iy1, round(random.uniform(0.5, 1.0) * tall / 2) * 2, 'slab')
+    walks.finish()
+    if at_night:
+        lamps = Builder('Lamps')
+        POST, GLOW = hexcolor('#2f3236'), Lit(hexcolor('#ffe9a8'))
+        def lamp(x, y):
+            for r, z0, z1, color in ((0.12, 0.15, 6.0, POST), (0.45, 6.0, 6.6, GLOW)):
+                ring = [(x + r * math.cos(a), y + r * math.sin(a)) for a in (math.pi / 2, math.pi / 2 + 2.094, math.pi / 2 + 4.189)]
+                for k in range(3):
+                    (ax, ay), (bx, by) = ring[k], ring[(k + 1) % 3]
+                    lamps.face([(ax, ay, z0), (bx, by, z0), (bx, by, z1), (ax, ay, z1)], color, ((ax + bx) / 2 - x, (ay + by) / 2 - y, 0))
+            lamps.face([(x + 0.45 * math.cos(a), y + 0.45 * math.sin(a), 6.6) for a in (math.pi / 2, math.pi / 2 + 2.094, math.pi / 2 + 4.189)],
+                       GLOW, (0, 0, 1))
+        for y in range(-200, 100, 24):
+            if not (CANAL[0] - 4 < y < CANAL[1] + 4):
+                lamp(-8.5, y + 0.0)
+                lamp(8.5, y + 12.0)
+        for x in range(-210, 211, 30):
+            lamp(x, CANAL[0] - 4.0)
+            lamp(x + 15.0, CANAL[1] + 4.0)
+        lamps.finish()
+    # The skybridge between the twin towers, over the avenue.
+    sky = Builder('Skybridge')
+    sky.box(-17.0, 18.0, 17.0, 22.0, 78.0, 82.0, hexcolor('#9fb3c4'), hexcolor('#6d7178'), bottom=True)
+    sky.finish()
+
+    # The canal, its quays and bridges low enough to fly under.
+    canal = Builder('Canal')
+    canal.flat(-HALF, CANAL[0], HALF, CANAL[1], 0.02, WATER)
+    STONE = hexcolor('#9a958a')
+    for sx in (-162.0, -108.0, -54.0, 0.0, 54.0, 108.0, 162.0):
+        w = 10.0 if sx == 0.0 else 7.0
+        canal.box(sx - w, CANAL[0] - 2, sx + w, CANAL[1] + 2, 3.2, 4.0, STONE, hexcolor('#5b5f66'), bottom=True)
+    canal.finish()
+    park.finish()
+
+    # The elevated metro: a viaduct round the middle of town, and its train.
+    via = Builder('Viaduct')
+    CONC = hexcolor('#b8b4aa')
+    LOOP = [(-108.0, -143.0), (108.0, -143.0), (108.0, 54.0), (-108.0, 54.0)]
+    DECK = 13.0
+    for (ax, ay), (bx, by) in zip(LOOP, LOOP[1:] + LOOP[:1]):
+        length = math.hypot(bx - ax, by - ay)
+        steps = int(length / 18)
+        for k in range(steps):
+            t0, t1 = k / steps, (k + 1) / steps
+            px0, py0 = ax + (bx - ax) * t0, ay + (by - ay) * t0
+            px1, py1 = ax + (bx - ax) * t1, ay + (by - ay) * t1
+            if abs(bx - ax) > abs(by - ay):
+                via.box(min(px0, px1), py0 - 2.2, max(px0, px1), py0 + 2.2, DECK - 1.0, DECK, CONC, bottom=True)
+            else:
+                via.box(px0 - 2.2, min(py0, py1), px0 + 2.2, max(py0, py1), DECK - 1.0, DECK, CONC, bottom=True)
+            if not (CANAL[0] - 1 < py0 < CANAL[1] + 1):
+                via.box(px0 - 0.8, py0 - 0.8, px0 + 0.8, py0 + 0.8, 0.0, DECK - 1.0, CONC)
+    via.finish()
+    metro = Builder('metro')
+    for k in range(3):
+        metro.box(-1.5, -4.6 + 9.4 * k - 9.4, 1.5, 4.6 + 9.4 * k - 9.4, 0.3, 3.4, hexcolor('#e8e4da'), hexcolor('#4a90c2'))
+        if at_night:
+            for side in (-1.55, 1.5):
+                metro.box(side, -4.0 + 9.4 * k - 9.4, side + 0.05, 4.0 + 9.4 * k - 9.4, 1.6, 2.6, Lit(hexcolor('#ffe2a0')))
+    mover(metro, 'metro', (0.0, 0.0, 0.0), 'path', 70.0)
+    mover_path('metro', loop_points([(x, y, DECK) for x, y in LOOP], 12.0))
+    collider('metro', 1, (0.0, -9.4, 1.8), (1.6, 14.0, 1.6))
+
+    # The park hill: a cliff along its south face holds the tunnels.
+    cells = Cells()
+    # The 4 m cell grid offset to put the hill's face on a cell edge.
+    GX, GY = 0.0, HILL_Y - 4 * 27
+    if at_night:
+        exit_piece(cells, 'freight city', 'B', (-56.0, HILL_Y), 'n', RAILWAY, GX, GY)
+    else:
+        exit_piece(cells, 'subway city', 'A', (0.0, HILL_Y), 'n', RAILWAY, GX, GY)
+    # Tunnels look the same in the world beyond the portal: never night.
+    NIGHT[0] = False
+    tunnels = Builder('Tunnels')
+    cells.build(tunnels, GX, GY)
+    tunnels.finish()
+    NIGHT[0] = at_night
+    # The tunnel not taken is barred.
+    grille = Builder('Grille')
+    barred = 0.0 if at_night else -56.0
+    IRON = hexcolor('#2c2e30')
+    grille.face([(barred - 4, HILL_Y - 0.05, 0), (barred + 4, HILL_Y - 0.05, 0), (barred + 4, HILL_Y - 0.05, BEND_H),
+                 (barred - 4, HILL_Y - 0.05, BEND_H)], IRON, (0, -1, 0))
+    for k in range(5):
+        x = barred - 3.2 + 1.6 * k
+        beam(grille, (x, HILL_Y - 0.4, 0.0), (x, HILL_Y - 0.4, BEND_H), 0.25, hexcolor('#5a5e62'))
+    grille.finish()
+    HILL_ROCK = hexcolor('#8b8173')
+    def hill(x, y):
+        if y < HILL_Y - 1e-6:
+            return 0.0
+        # A rock face about 14 m high, the hill rising behind it.
+        rise = 14 + 30 * smooth((y - HILL_Y - 10) / 70)
+        return rise + 6 * noise2(x, y, 37.0, 4) - 2
+    STRATA = [hexcolor(c) for c in ('#8b8173', '#9c9384', '#7d7466', '#a39886')]
+    def hill_color(avg, normal):
+        if normal.z > 0.7:
+            return shade(hexcolor('#5c8f3a') if avg > 6 else hexcolor('#6f8f4a'), normal)
+        return shade(STRATA[int(avg / 3.5) % len(STRATA)], normal)
+    portal = [(-4.0, 0.0), (4.0, 0.0), (4.0, BEND_H), (-4.0, BEND_H)]
+    terrain_mouths('Hill', HALF, 10.0, hill, hill_color, [
+        # One retaining wall the hill's whole width, with both portals.
+        {'axis': 'y', 'at': HILL_Y, 'out': -1, 'span': (-30.0, HALF), 'hole': portal, 'rock': hexcolor('#b0a899')},
+        {'axis': 'y', 'at': HILL_Y, 'out': -1, 'span': (-HALF, -30.0), 'hole': [(u - 56.0, z) for u, z in portal], 'rock': hexcolor('#b0a899')},
+    ])
+    top = Builder('Hilltop')
+    for _ in range(40):
+        x, y = random.uniform(-210, 210), random.uniform(HILL_Y + 15, 210)
+        if abs(x) < 60 and y < 190:
+            continue
+        top.tree(x, y, hill(x, y) - 0.3, random.uniform(1.0, 1.6), random.choice(LEAVES), TRUNK)
+    mast_z = hill(120.0, 170.0)
+    beam(top, (120.0, 170.0, mast_z), (120.0, 170.0, mast_z + 70.0), 1.4, hexcolor('#c0392b'))
+    beam(top, (120.0, 170.0, mast_z + 70.0), (120.0, 170.0, mast_z + 95.0), 0.6, hexcolor('#ecf0f1'))
+    octahedron_at = lambda b, x, y, z, r, c: [b.face([tuple(Vector(v) + Vector((x, y, z))) for v in tri], c, (0, 0, 1), flat=True)
+                                              for tri in ((( r, 0, 0), (0, r, 0), (0, 0, r)), ((0, r, 0), (-r, 0, 0), (0, 0, r)),
+                                                          ((-r, 0, 0), (0, -r, 0), (0, 0, r)), ((0, -r, 0), (r, 0, 0), (0, 0, r)))]
+    if at_night:
+        octahedron_at(top, 120.0, 170.0, mast_z + 96.0, 1.4, Lit(hexcolor('#ff3030')))
+    for u, w in ((0.0, 4.0), (-56.0, 4.0)):
+        # Portal frames round the tunnel mouths.
+        top.box(u - w - 1.0, HILL_Y - 0.6, u - w, HILL_Y, 0.0, BEND_H + 1.0, hexcolor('#7d776c'))
+        top.box(u + w, HILL_Y - 0.6, u + w + 1.0, HILL_Y, 0.0, BEND_H + 1.0, hexcolor('#7d776c'))
+        top.box(u - w - 1.0, HILL_Y - 0.6, u + w + 1.0, HILL_Y, BEND_H, BEND_H + 1.0, hexcolor('#7d776c'))
+    top.finish()
+    rail = Builder('Railways')
+    BALLAST, RAIL = hexcolor('#7a6a58'), hexcolor('#3a3b3d')
+    for u, y0 in ((0.0, 62.0), (-56.0, 52.0)):
+        rail.flat(u - 3.0, y0, u + 3.0, HILL_Y, 0.02, BALLAST)
+        rail.box(u - 2.0, y0, u - 1.6, HILL_Y, 0.02, 0.25, RAIL)
+        rail.box(u + 1.6, y0, u + 2.0, HILL_Y, 0.02, 0.25, RAIL)
+        rail.box(u - 2.6, y0 - 1.5, u + 2.6, y0, 0.0, 1.2, hexcolor('#b0402c'))
+    rail.finish()
+
+    # Traffic: cars round three loops of streets, keeping right, over the
+    # canal's bridges.
+    CAR_COLORS = [hexcolor(c) for c in ('#c0392b', '#2e86c1', '#f1c40f', '#ecf0f1', '#27ae60', '#7f8c8d')]
+    def lane(corners):
+        pts = loop_points(corners, 10.0)
+        return [(x, y, 4.0 if CANAL[0] - 3 < y < CANAL[1] + 3 else 0.0) for x, y, _ in pts]
+    lanes = [lane([(-57, -57, 0), (57, -57, 0), (57, 51, 0), (-57, 51, 0)]),
+             lane([(-105, -140, 0), (-105, 51, 0), (-51, 51, 0), (-51, -140, 0)]),
+             lane([(51, -140, 0), (165, -140, 0), (165, 51, 0), (51, 51, 0)])]
+    for k, points in enumerate(lanes):
+        length = sum(math.dist(a, c) for a, c in zip(points, points[1:] + points[:1]))
+        for n in range(3):
+            name = f'car {k}{n}'
+            b = Builder(name)
+            car_mesh(b, CAR_COLORS[(k * 3 + n) % len(CAR_COLORS)])
+            if at_night:
+                b.box(-0.8, 2.1, -0.4, 2.2, 0.55, 0.85, Lit(hexcolor('#fff4c8')))
+                b.box(0.4, 2.1, 0.8, 2.2, 0.55, 0.85, Lit(hexcolor('#fff4c8')))
+                b.box(-0.8, -2.2, 0.8, -2.1, 0.6, 0.8, Lit(hexcolor('#ff3030')))
+            mover(b, name, (0.0, 0.0, 0.0), 'path', length / 11.0, phase=n / 3 + k * 0.1)
+            mover_path(name, points)
+    b = Builder('blimp')
+    blimp_mesh(b, hexcolor('#d9dde2'), hexcolor('#c0392b'))
+    if at_night:
+        b.box(-4.1, -6.0, -4.0, 6.0, -0.8, 0.8, Lit(hexcolor('#3ff0ff')))
+        b.box(4.0, -6.0, 4.1, 6.0, -0.8, 0.8, Lit(hexcolor('#3ff0ff')))
+    mover(b, 'blimp', (0.0, 0.0, 0.0), 'path', 180.0)
+    mover_path('blimp', [(130 * math.cos(a), -40 + 120 * math.sin(a), 125 + 8 * math.sin(3 * a))
+                         for a in (2 * math.pi * k / 24 for k in range(24))])
+    collider('blimp', 1, (0.0, 0.0, -0.5), (4.2, 15.0, 4.8))
+    spawn(0.0, 30.0, 0.0, math.pi / 2)
+    orbit(0.0, -40.0, 70.0, 100.0)
+    NIGHT[0] = False
+
+def journey_subway():
+    """Stage S1: the abandoned subway, on three levels joined by stairs.
+    The platform level: the old station, two bores with crossovers, a
+    works train in the east bore and a collapse in the west one, with a
+    detour through the old ticket hall. Two stair banks climb from the
+    station into the concourse, with its barriers and dead shops; a
+    corridor runs north from it over the bores, past a dead-end control
+    room and a stair down behind the collapse, to a stair up to the upper
+    line. The junction at the bores' north end has its own stair up (a
+    loop). On the upper line: a ghost station with a parked train, and the
+    tunnel east, grown through with crystal, to the caves."""
+    random.seed(22)
+    HALF = 170.0
+    ground(HALF, hexcolor('#26272b'))
+    enclosed()
+    X0, Y0 = -80.0, -150.0
+    L1, L2 = 13.0, 24.0
+    cells = Cells()
+    city, city_portal = s_bend(False, True, CONCRETE, CONCRETE_TOP, CONCRETE_FLOOR, TUNNEL_LIGHT)
+    city_point = cells.stamp(city, 0, 0, 0)
+    TILE, TILE_TOP = hexcolor('#b9b2a0'), hexcolor('#5e5a52')
+    BORE, BORE_TOP = hexcolor('#6b6f68'), hexcolor('#4d504c')
+    MEZZ, MEZZ_TOP = hexcolor('#a8927a'), hexcolor('#56493d')
+    STEP, STEP_TOP = hexcolor('#8e8a80'), hexcolor('#4f4c46')
+    DIM = hexcolor('#c8b46a')
+    cells.add(8, 18, 9, 22, BEND_H, CONCRETE, CONCRETE_TOP)
+    level = Cells()
+    # Platform level.
+    level.add(4, 23, 13, 34, 9.0, TILE, TILE_TOP)
+    for i in (6, 11):
+        for j in (25, 29, 33):
+            level.remove(i, j, i, j)
+    level.add(4, 35, 5, 70, 6.0, BORE, BORE_TOP)
+    level.add(12, 35, 13, 70, 6.0, BORE, BORE_TOP)
+    level.add(6, 45, 11, 45, 5.0, BORE, BORE_TOP)
+    level.add(6, 66, 11, 66, 5.0, BORE, BORE_TOP)
+    level.remove(4, 50, 5, 52)
+    level.add(-1, 47, 3, 47, 3.5, BORE, BORE_TOP)
+    level.add(-1, 54, 3, 54, 3.5, BORE, BORE_TOP)
+    level.add(-9, 44, -2, 57, 8.0, TILE, TILE_TOP)
+    level.add(4, 71, 13, 77, 7.0, BORE, BORE_TOP)
+    # Concourse, its north corridor, the control room, a dead shop.
+    level.add(-3, 22, 15, 33, L1 + 7.0, MEZZ, MEZZ_TOP, z0=L1)
+    level.add(-3, 34, 1, 38, L1 + 4.0, MEZZ, MEZZ_TOP, z0=L1)
+    level.add(7, 34, 8, 64, L1 + 5.0, MEZZ, MEZZ_TOP, z0=L1)
+    level.add(9, 49, 11, 52, L1 + 5.0, MEZZ, MEZZ_TOP, z0=L1)
+    level.add(2, 61, 6, 62, L1 + 5.0, MEZZ, MEZZ_TOP, z0=L1)
+    # Upper line and the ghost station.
+    level.add(7, 74, 19, 75, L2 + BEND_H, BORE, BORE_TOP, z0=L2)
+    level.add(20, 74, 30, 75, L2 + BEND_H, CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR, z0=L2)
+    level.add(9, 76, 18, 84, L2 + 9.0, TILE, TILE_TOP, z0=L2)
+    level.add(7, 71, 8, 73, L2 + BEND_H, BORE, BORE_TOP, z0=L2)
+    level.light(DIM, 6)
+    cells.merge(level)
+    # Stairs between the levels.
+    cells.stairs(3, 29, -1, 0, 6, 0.0, L1 - 2.0, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(7, 35, 0, 1, 6, 0.0, L1 - 2.0, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(2, 55, 0, 1, 6, 0.0, L1 - 2.0, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(7, 65, 0, 1, 6, L1, L2 - 2.0, 2, 7.0, STEP, STEP_TOP)
+    cells.stairs(14, 73, 1, 0, 10, 0.0, L2 - 2.4, 2, 7.0, STEP, STEP_TOP)
+    caves, caves_portal = s_bend(True, False, CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR, CRYSTAL_LIGHT)
+    caves_point = cells.stamp(caves, 3, 31, 76, dz=L2)
+    tunnels = Builder('Subway')
+    cells.build(tunnels, X0, Y0)
+    tunnels.finish()
+    place_portal('subway city', city_portal, city_point, 0, X0, Y0)
+    x, y, z, heading, hw, hh = caves_portal
+    place_portal('subway caves', (x, y, z + L2, heading, hw, hh), caves_point, 3, X0, Y0)
+
+    props = Builder('Subway props')
+    at = lambda i, j: (X0 + i * CELL, Y0 + j * CELL)
+    for i0 in (6, 10):
+        xa, ya = at(i0, 24)
+        xb, yb = at(i0 + 2, 34)
+        props.box(xa, ya, xb, yb, 0.0, 1.2, hexcolor('#8f887a'), hexcolor('#a39b8a'))
+    # The ghost station's platform and its train.
+    xa, ya = at(9, 77)
+    xb, yb = at(19, 79)
+    props.box(xa, ya, xb, yb, L2, L2 + 1.2, hexcolor('#8f887a'), hexcolor('#a39b8a'))
+    gx0, gy0 = at(9, 80)
+    for k in range(3):
+        props.box(gx0 + 1 + 13 * k, gy0 + 0.8, gx0 + 12.5 + 13 * k, gy0 + 6.2, L2 + 0.4, L2 + 4.2, hexcolor('#7a8a6a'), hexcolor('#4a4a46'))
+    # An old carriage in the west bore, room above it.
+    cx0, cy0 = at(4, 36)
+    props.box(cx0 + 1.0, cy0 + 0.5, cx0 + 7.0, cy0 + 15.0, 0.35, 2.9, hexcolor('#7a6f5c'), hexcolor('#4a4a46'))
+    # Ticket barriers across the concourse; the dead shop's counter.
+    for i in range(0, 15, 2):
+        x, y = at(i, 33)
+        props.box(x + 0.4, y + 1.6, x + 1.4, y + 2.4, L1, L1 + 1.1, hexcolor('#9aa0a6'))
+    x, y = at(-3, 37)
+    props.box(x + 0.5, y + 0.5, x + 15.0, y + 1.5, L1, L1 + 1.0, hexcolor('#7a5a3a'))
+    ROCK = [hexcolor(c) for c in ('#6b625a', '#7a7066', '#5a524b')]
+    for j, side in ((50, -1), (53, 1)):
+        for _ in range(6):
+            x, y = at(random.uniform(4.2, 5.8), j)
+            y += side * random.uniform(0.0, 3.0)
+            props.oriented_box((x, y), random.uniform(0, math.pi), (random.uniform(0.8, 1.6), random.uniform(0.8, 1.6)),
+                               0.0, random.uniform(1.0, 3.5), random.choice(ROCK))
+    for i, j in ((9, 50), (10, 51)):
+        x, y = at(i, j)
+        props.box(x + 0.6, y + 0.6, x + 3.0, y + 1.6, L1, L1 + 1.0, hexcolor('#5f6a72'))
+    for i in range(20, 31):
+        for wall_j, direction in ((74, (0.15, 1.0, 0.25)), (76, (0.15, -1.0, 0.25))):
+            if random.random() < 0.3 + 0.6 * (i - 20) / 10:
+                x, y = at(i + random.uniform(0.2, 0.8), wall_j)
+                crystal(props, x, y, L2 + random.uniform(0.5, 4.5), direction, random.uniform(1.0, 2.2), 0.35,
+                        random.choice(CRYSTALS))
+    props.finish()
+    t = Builder('train')
+    TRAIN, BAND, ROOF = hexcolor('#c4b78f'), hexcolor('#2b3a4a'), hexcolor('#6d6a62')
+    tx, ty = X0 + 13 * CELL, Y0 + 40 * CELL
+    for cy in (ty - 7.6, ty + 7.6):
+        t.box(tx - 3.0, cy - 7.4, tx + 3.0, cy + 7.4, 0.35, 1.8, TRAIN)
+        t.box(tx - 3.0, cy - 7.4, tx + 3.0, cy + 7.4, 1.8, 3.0, BAND)
+        t.box(tx - 3.0, cy - 7.4, tx + 3.0, cy + 7.4, 3.0, 4.1, TRAIN, ROOF)
+    t.box(tx - 2.2, ty + 15.0, tx + 2.2, ty + 15.4, 0.6, 3.4, hexcolor('#e8d48a'))
+    mover(t, 'train', (tx, ty, 0.0), 'slide', 34.0)
+    mover_path('train', [(tx, ty + 95.0, 0.0)])
+    collider('train', 1, (tx, ty, 2.2), (3.1, 15.4, 2.0))
+    north, south, east, west = math.pi / 2, -math.pi / 2, 0.0, math.pi
+    stage_track('Station run', [
+        (-44.0, -46.0, 3.0, north, 3.0, 2.2, [(-46.0, -30.0, 3.5), (-50.0, -16.0, 3.5), (-51.0, -7.0, 4.0), (-52.0, 2.0, 9.0), (-50.0, 12.0, 15.5)]),
+        (-48.0, 30.0, 15.5, north, 3.0, 1.8),
+        (-48.0, 90.0, 15.5, north, 3.0, 1.8, [(-50.0, 108.0, 16.0), (-52.0, 120.0, 20.5), (-50.0, 132.0, 26.5)]),
+        (-48.0, 138.0, 27.0, north, 3.0, 2.4),
+        (-16.0, 150.0, 27.0, east, 3.0, 2.4),
+        (-24.0, 160.0, 28.0, north, 4.0, 3.0, [(-24.0, 152.0, 27.0), (10.0, 148.0, 27.0), (5.0, 146.0, 22.0), (-4.0, 146.0, 15.5), (-14.0, 146.0, 9.0), (-21.0, 146.0, 4.0)]),
+        (-30.0, 146.0, 3.0, west, 3.0, 2.2),
+        (-28.0, 70.0, 3.0, south, 3.0, 2.2),
+        (-44.0, 32.0, 2.5, west, 1.6, 2.0),
+        (-60.0, 22.0, 3.0, south, 3.0, 2.2, [(-60.0, 14.0, 4.4), (-60.0, -2.0, 4.4), (-60.0, -24.0, 3.5), (-60.0, -50.0, 3.5), (-52.0, -56.0, 3.5)]),
+    ])
+    hx, hy = at(9, 28)
+    spawn(hx, hy, 0.0, math.pi / 2)
+    orbit(hx, hy, 4.0, 1.0)
+
+def lattice(i, j, seed=0):
+    return (math.sin(i * 12.9898 + j * 78.233 + seed * 37.719) * 43758.5453) % 1.0
+
+def noise2(x, y, cell, seed=0):
+    """Smooth value noise in 0..1."""
+    gx, gy = x / cell, y / cell
+    i, j = math.floor(gx), math.floor(gy)
+    u, v = gx - i, gy - j
+    u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)
+    a, b2, c, d = lattice(i, j, seed), lattice(i + 1, j, seed), lattice(i, j + 1, seed), lattice(i + 1, j + 1, seed)
+    return a + (b2 - a) * u + (c - a) * v + (a - b2 - c + d) * u * v
+
+def spline_points(points, step):
+    """Points every `step` m along a Catmull-Rom curve through `points`."""
+    pts = [Vector(p) for p in points]
+    ext = [pts[0] * 2 - pts[1]] + pts + [pts[-1] * 2 - pts[-2]]
+    dense = []
+    for k in range(1, len(ext) - 2):
+        p0, p1, p2, p3 = ext[k - 1:k + 3]
+        for n in range(16):
+            t = n / 16
+            dense.append(0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                                + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t))
+    dense.append(pts[-1])
+    total = sum((b2 - a).length for a, b2 in zip(dense, dense[1:]))
+    count = max(1, round(total / step))
+    out, walked, k = [], 0.0, 0
+    for n in range(count + 1):
+        target = total * n / count
+        while k < len(dense) - 2 and walked + (dense[k + 1] - dense[k]).length < target:
+            walked += (dense[k + 1] - dense[k]).length
+            k += 1
+        seg = dense[k + 1] - dense[k]
+        u = 0.0 if seg.length == 0 else min(1.0, (target - walked) / seg.length)
+        out.append(dense[k] + seg * u)
+    return out
+
+# A tube's cross-section: ten corners of the box tunnel's rectangle (floor
+# at 0), from the floor round to the left wall.
+def box_ring(w, h):
+    return [(-w, 0.0), (-w / 3, 0.0), (w / 3, 0.0), (w, 0.0), (w, h / 2),
+            (w, h), (w / 3, h), (-w / 3, h), (-w, h), (-w, h / 2)]
+
+def tube(b, points, color, width=4.0, height=BEND_H, wild=lambda t: 1.0, size=lambda t: (6.0, 5.5),
+         seed=0, step=4.0):
+    """A passage swept along `points` (floor center; walls stay upright).
+    Its cross-section morphs from the box tunnel's rectangle (`width`
+    half, `height`), where `wild(t)` is 0, to rough rock, where it is 1:
+    an uneven floor and an ellipse of `size(t)` (half width, half height)
+    bent by noise. t runs 0..1 along the passage. `color(normal, z)`.
+    Returns the rings (lists of points), first and last for joins."""
+    centers = spline_points(points, step)
+    box = box_ring(width, height)
+    rings = []
+    for k, c in enumerate(centers):
+        t = k / (len(centers) - 1)
+        a = centers[min(k + 1, len(centers) - 1)] - centers[max(k - 1, 0)]
+        a.z = 0
+        a.normalize()
+        side = Vector((a.y, -a.x, 0.0))  # right of the way along
+        w = wild(t)
+        rx, ry = size(t)
+        ring = []
+        for n, (u, v) in enumerate(box):
+            angle = math.atan2(v - height / 2, u)
+            bump = 1.0 + 0.28 * (noise2(k * 1.7, n * 2.3, 1.0, seed) - 0.5) * 2
+            ou, ov = rx * math.cos(angle) * bump, ry * (1.0 + math.sin(angle)) * bump
+            if v == 0.0:  # floor corners: uneven, never below the ground
+                ov = 0.3 + 1.2 * noise2(k * 0.9, n * 1.9, 1.0, seed + 5)
+            pu, pv = u + (ou - u) * w, v + (ov - v) * w
+            p = c + side * pu
+            p.z = max(0.02, c.z + pv) if v == 0.0 else c.z + pv
+            ring.append(p)
+        rings.append(ring)
+    for r0, r1 in zip(rings, rings[1:]):
+        mid = (sum(r0, Vector()) + sum(r1, Vector())) / (2 * len(r0))
+        for n in range(len(r0)):
+            m = (n + 1) % len(r0)
+            quad = [r0[n], r0[m], r1[m], r1[n]]
+            center = sum(quad, Vector()) / 4
+            inward = mid - center
+            normal = (quad[1] - quad[0]).cross(quad[3] - quad[0])
+            if normal.dot(inward) < 0:
+                normal = -normal
+            if normal.length:
+                normal.normalize()
+            b.face([tuple(p) for p in quad], color(normal, center.z), tuple(inward), flat=True)
+    return rings
+
+def mouth(b, ring, scale, color, back=False, build=True):
+    """A rock wall in the plane of a tube's end ring, from the ring out to
+    `scale` times its size: where the tube opens into a cave, it hides
+    everything around the tube behind the cave's edge."""
+    center = sum(ring, Vector()) / len(ring)
+    outer = []
+    for p in ring:
+        q = center + (p - center) * scale
+        q.z = max(0.0, q.z)
+        outer.append(q)
+    a, b2 = ring[0], ring[3]
+    facing = Vector((0, 0, 1)).cross(b2 - a)  # out of the tube's end
+    if back:  # the tube's start: facing back the way it came
+        facing = -facing
+    if build:
+        for n in range(len(ring)):
+            m = (n + 1) % len(ring)
+            b.face([tuple(ring[n]), tuple(ring[m]), tuple(outer[m]), tuple(outer[n])], color, tuple(facing), flat=True)
+    # For `cave_shell`: the wall's plane, facing the cave, its reach, and
+    # the hole (the tube's end) it walls around.
+    facing.z = 0
+    facing.normalize()
+    radius = max((p - center).length for p in ring) * scale
+    return (center.x, center.y, facing.x, facing.y, radius, [Vector(p) for p in ring])
+
+# ---------------------------------------------------------------- network builders
+# Shared by the journey's worlds: tunnel pieces at a given spot, caves as
+# two height fields, tubes from a cave to a tunnel piece, fog volumes,
+# still scenery, floating islands and rock blocks.
+
+HEADING = {'n': (0.0, 1.0), 'w': (-1.0, 0.0), 's': (0.0, -1.0), 'e': (1.0, 0.0)}
+TURNS_A = {'n': 0, 'w': 1, 's': 2, 'e': 3}
+TURNS_B = {'s': 0, 'e': 1, 'n': 2, 'w': 3}
+WET = (hexcolor('#3e5a5e'), hexcolor('#2c4246'), hexcolor('#24363a'), hexcolor('#9fe8ff'))
+LAVA_ROCK = (hexcolor('#4a2f2a'), hexcolor('#2e1d1a'), hexcolor('#3a2622'), hexcolor('#ff9a3c'))
+TIMBER = (hexcolor('#6b5236'), hexcolor('#4a3a28'), hexcolor('#3b3026'), hexcolor('#ffd27a'))
+SEAM = (hexcolor('#4b4038'), hexcolor('#2f2823'), hexcolor('#2a2420'), hexcolor('#ffb347'))
+RAILWAY = (CONCRETE, CONCRETE_TOP, CONCRETE_FLOOR, TUNNEL_LIGHT)
+CRYSTAL = (CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR, CRYSTAL_LIGHT)
+
+def exit_piece(cells, name, side, at, heading, colors, x0, y0, dz=0.0):
+    """An S-bend piece (see `s_bend`) on `cells` (cell 0 at x0, y0), for
+    the world on its `side` ('A' or 'B'; the other world uses the other
+    side and the same `name`). Its own end opens at `at`, the middle of
+    the end's edge, on the 4 m grid; `heading` ('n', 'e', 's', 'w') is the
+    way in from this world. The piece jogs 40 m to the right."""
+    wall, top, floor, light = colors
+    piece, portal = s_bend(side == 'A', side == 'B', wall, top, floor, light)
+    if side == 'A':
+        turns, end, ends = TURNS_A[heading], (CELL, 0.0), ((0, 0, 0, -1), (1, 0, 0, -1))
+    else:
+        turns, end, ends = TURNS_B[heading], (9 * CELL, 18 * CELL), ((8, 17, 0, 1), (9, 17, 0, 1))
+    for e in ends:
+        piece.open(*e)
+    ex, ey = turn_vec(*end, turns)
+    gx, gy = at[0] - x0 - ex, at[1] - y0 - ey
+    oi, oj = round(gx / CELL), round(gy / CELL)
+    assert abs(oi * CELL - gx) < 1e-6 and abs(oj * CELL - gy) < 1e-6, (name, at)
+    point = cells.stamp(piece, turns, oi, oj, dz)
+    x, y, z, h, hw, hh = portal
+    place_portal(name, (x, y, z + dz, h, hw, hh), point, turns, x0, y0)
+
+def fog(name, center, half, color, yaw=0.0):
+    """A box that fills the view with `color` from inside."""
+    e = bpy.data.objects.new(f'Fog {name}', None)
+    e.empty_display_type = 'CUBE'
+    e.location = center
+    e.rotation_euler = (0.0, 0.0, yaw)
+    e.scale = half
+    e['color'] = color
+    collections['Gates'].objects.link(e)
+
+def fog_portal(name, center, heading, half_w, half_h, dive=False):
+    """A portal inside a fog: no matching surroundings needed."""
+    m = bpy.data.objects.new(f'Portal {name}', None)
+    m.empty_display_type = 'CUBE'
+    m.location = center
+    m.rotation_euler = ((-math.pi / 2 if dive else 0.0), 0.0, heading - math.pi / 2)
+    m.scale = (half_w, 0.5, half_h)
+    collections['Gates'].objects.link(m)
+
+def still(b, name):
+    """Scenery drawn but never collided with (spray, waterfalls, smoke):
+    a mover that stays where it is."""
+    mover(b, name, (0.0, 0.0, 0.0), 'slide', 1.0)
+    mover_path(name, [(0.0, 0.0, 0.0)])
+
+def sheet(b, a, c, z0, z1, color):
+    """A two-sided upright sheet from (x, y) `a` to `c`."""
+    b.face([(a[0], a[1], z0), (c[0], c[1], z0), (c[0], c[1], z1), (a[0], a[1], z1)], color,
+           (c[1] - a[1], a[0] - c[0], 0.0), flat=True, two=True)
+
+def cave_rock(base, lamp=(0.35, 0.45, -0.82), floor=(0.82, 0.82, 0.78)):
+    """Shading for cave faces: walls and ceilings lit by a lamp below,
+    floors darker."""
+    L = Vector(lamp).normalized()
+    up = Vector((-0.3, -0.4, 0.86)).normalized()
+    def color(normal, z):
+        if normal.z > 0.3:
+            k = 0.45 + 0.35 * max(0.0, normal.dot(up))
+            return [min(1.0, c * k * f) for c, f in zip(base, floor)]
+        k = 0.5 + 0.85 * max(0.0, normal.dot(L)) + 0.15 * min(z / 60.0, 1.0)
+        return [min(1.0, c * k) for c in base]
+    return color
+
+def behind_mouth(mouths, x, y, on=False):
+    """Behind a mouth's wall (or on it, with `on`) and within its reach."""
+    for mx, my, nx, ny, r, *_ in mouths:
+        dx, dy = x - mx, y - my
+        ahead = dx * nx + dy * ny
+        if -r < ahead < (1e-6 if on else -1e-6) and abs(dx * ny - dy * nx) < r:
+            return True
+    return False
+
+def cave_shell(name, half, step, space, floor, rock, mouths=(), water=None, floors=True):
+    """A cave as two height fields: the floor, and the ceiling `space(x, y)`
+    above it; they meet where the space is 0. `mouths` (x, y, nx, ny,
+    radius): nothing behind the plane through (x, y) facing (nx, ny) within
+    `radius`, where a tube opens. `water` (level, inside(x, y)): the floor
+    under it is left out. `floors` False: the ground fill is the floor."""
+    n = int(round(2 * half / step))
+    for mx, my, nx, ny, r, _ in mouths:
+        # A mouth's wall stands on a grid line, square to it, so the shell
+        # ends exactly at the wall.
+        along = (mx + half) / step if abs(nx) > 0.99 else (my + half) / step
+        assert (abs(nx) > 0.99 or abs(ny) > 0.99) and abs(along - round(along)) < 0.01, (name, mx, my, nx, ny)
+    def open_space(x, y):
+        # Nothing of the cave behind a mouth: the tube is there.
+        if any(behind_mouth([(mx, my, nx, ny, r)], x, y) for mx, my, nx, ny, r, _ in mouths):
+            return 0.0
+        return space(x, y)
+    S = [[open_space(-half + i * step, -half + j * step) for j in range(n + 1)] for i in range(n + 1)]
+    def level_floor(x, y):
+        # Flat at the ground by a mouth, where the tube's floor comes in.
+        near = min((math.hypot(x - mx, y - my) for mx, my, *_ in mouths), default=1e9)
+        return floor(x, y) * smooth((near - 12.0) / 20.0)
+    F = [[level_floor(-half + i * step, -half + j * step) if floors else 0.0 for j in range(n + 1)] for i in range(n + 1)]
+    b = Builder(name)
+    for i in range(n):
+        for j in range(n):
+            corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+            tris = [(0, 1, 2), (0, 2, 3)] if (i + j) % 2 else [(0, 1, 3), (1, 2, 3)]
+            for tri in tris:
+                ids = [corners[k] for k in tri]
+                if all(S[a][c] == 0 for a, c in ids):
+                    continue
+                # Only what lies wholly behind a mouth goes: the rest runs on
+                # past the mouth's wall, which hides it, so no gap opens
+                # between the cave's edge and the wall.
+                if any(all(behind_mouth([m], -half + a * step, -half + c * step, on=True) for a, c in ids) for m in mouths):
+                    continue
+                for ceiling in (True, False):
+                    pts = [(-half + a * step, -half + c * step, F[a][c] + (S[a][c] if ceiling else 0.0)) for a, c in ids]
+                    if not ceiling:
+                        if not floors and all(p[2] == 0 for p in pts):
+                            continue
+                        if water and all(p[2] < water[0] and water[1](p[0], p[1]) for p in pts):
+                            continue
+                    va, vb, vc = (Vector(p) for p in pts)
+                    normal = (vb - va).cross(vc - va)
+                    if normal.length == 0:
+                        continue
+                    normal.normalize()
+                    if (normal.z > 0) == ceiling:
+                        pts = [pts[0], pts[2], pts[1]]; normal = -normal
+                    b.face(pts, rock(normal, sum(p[2] for p in pts) / 3), (0, 0, -1 if ceiling else 1), flat=True)
+    for mx, my, nx, ny, r, ring in mouths:
+        mouth_wall(b, half, step, n, S, F, mx, my, nx, ny, ring, rock)
+    b.finish()
+
+def fill_between(b, outline, hole, at, color, facing, where):
+    """Fills a plane between an outer loop and a hole inside it, both
+    (u, z) in the plane; `at(u, z)` gives world points."""
+    outline, hole = list(outline), list(hole)
+    def area(loop):
+        return sum(a[0] * c[1] - c[0] * a[1] for a, c in zip(loop, loop[1:] + loop[:1]))
+    if area(outline) < 0:
+        outline.reverse()
+    if area(hole) < 0:
+        hole.reverse()
+    def inside(p, loop):
+        hit = False
+        for (ax, ay), (cx, cy) in zip(loop, loop[1:] + loop[:1]):
+            if (ay > p[1]) != (cy > p[1]) and p[0] < ax + (p[1] - ay) * (cx - ax) / (cy - ay):
+                hit = not hit
+        return hit
+    assert all(inside(p, outline) for p in hole), ('the hole is bigger than the wall around it', where)
+    cu, cz = sum(p[0] for p in hole) / len(hole), sum(p[1] for p in hole) / len(hole)
+    angle = lambda p: math.atan2(p[1] - cz, p[0] - cu)
+    def unwrapped(loop):
+        start = min(range(len(loop)), key=lambda k: abs(math.remainder(angle(loop[k]) - math.pi / 2, 2 * math.pi)))
+        out, last = [], None
+        for k in range(len(loop) + 1):
+            p = loop[(start + k) % len(loop)]
+            a = angle(p)
+            if last is not None:
+                while a < last - math.pi:
+                    a += 2 * math.pi
+                while a > last + math.pi:
+                    a -= 2 * math.pi
+            out.append((a, p))
+            last = a
+        return out
+    inner, outer = unwrapped(hole), unwrapped(outline)
+    i = o = 0
+    while i < len(inner) - 1 or o < len(outer) - 1:
+        if o == len(outer) - 1 or (i < len(inner) - 1 and inner[i + 1][0] < outer[o + 1][0]):
+            tri = (inner[i][1], inner[i + 1][1], outer[o][1]); i += 1
+        else:
+            tri = (inner[i][1], outer[o + 1][1], outer[o][1]); o += 1
+        b.face([at(*p) for p in tri], color, facing, flat=True)
+
+def terrain_mouths(name, half, step, height, color, mouths):
+    """A height field like `terrain`, with tunnels opening in it. Each
+    mouth: a dict with `axis` ('x' or 'y': the wall stands on the grid line
+    x or y = `at`), `out` (+1 or -1: the way the wall faces), `span` (u0,
+    u1: the wall's extent along the line, on grid lines), `hole` (loop of
+    (u, z): the tunnel's end in the wall) and `rock` (a color). The
+    ground in front of a wall is flat at 0; the hill behind it stands up
+    to the heights `height` gives on the line, which the wall reaches."""
+    n = int(round(2 * half / step))
+    coord = lambda k: -half + k * step
+    H = [[height(coord(i), coord(j)) for j in range(n + 1)] for i in range(n + 1)]
+    cut = set()
+    walls = []
+    for m in mouths:
+        line = round((m['at'] + half) / step)
+        assert abs(coord(line) - m['at']) < 1e-6, ('mouth off the grid', name, m['at'])
+        front = line + m['out']
+        k0, k1 = (round((u + half) / step) for u in m['span'])
+        for k in range(k0, k1 + 1):
+            if m['axis'] == 'x':
+                H[front][k] = 0.0
+            else:
+                H[k][front] = 0.0
+        for k in range(k0, k1):
+            cells = (min(line, front), k) if m['axis'] == 'x' else (k, min(line, front))
+            cut.add(cells)
+        walls.append((m, line, front, k0, k1))
+    b = Builder(name)
+    for i in range(n):
+        for j in range(n):
+            if (i, j) in cut:
+                continue
+            x0, y0 = coord(i), coord(j)
+            p = [(x0, y0, H[i][j]), (x0 + step, y0, H[i + 1][j]), (x0 + step, y0 + step, H[i + 1][j + 1]), (x0, y0 + step, H[i][j + 1])]
+            tris = [(p[0], p[1], p[2]), (p[0], p[2], p[3])] if (i + j) % 2 else [(p[0], p[1], p[3]), (p[1], p[2], p[3])]
+            for tri in tris:
+                if all(v[2] == 0 for v in tri):
+                    continue
+                a, bb, c = (Vector(v) for v in tri)
+                normal = (bb - a).cross(c - a)
+                if normal.length == 0:
+                    continue
+                normal.normalize()
+                if normal.z < 0:
+                    tri = (tri[0], tri[2], tri[1]); normal = -normal
+                b.face(list(tri), color(sum(v[2] for v in tri) / 3, normal), (0, 0, 1))
+    for m, line, front, k0, k1 in walls:
+        x_wall = m['axis'] == 'x'
+        hl = lambda k: H[line][k] if x_wall else H[k][line]
+        at = (lambda u, z: (m['at'], u, z)) if x_wall else (lambda u, z: (u, m['at'], z))
+        facing = (m['out'], 0.0, 0.0) if x_wall else (0.0, m['out'], 0.0)
+        outline = [(coord(k), 0.0) for k in range(k0, k1 + 1)] + [(coord(k), hl(k)) for k in range(k1, k0 - 1, -1)]
+        fill_between(b, outline, m['hole'], at, m['rock'], facing, (name, m['at']))
+        # Cheeks: the triangles between each end of the wall and the slope
+        # beside it, down to the ground in front.
+        fpos = coord(front)
+        for k, side in ((k0, 1.0), (k1, -1.0)):
+            u = coord(k)
+            # No cheek where another wall on the same line carries on.
+            if any(o is not m and o['axis'] == m['axis'] and abs(o['at'] - m['at']) < 1e-6
+                   and (abs(o['span'][0] - u) < 1e-6 or abs(o['span'][1] - u) < 1e-6) for o in mouths):
+                continue
+            if x_wall:
+                pts = [(fpos, u, 0.0), (m['at'], u, 0.0), (m['at'], u, hl(k))]
+                inward = (0.0, side, 0.0)
+            else:
+                pts = [(u, fpos, 0.0), (u, m['at'], 0.0), (u, m['at'], hl(k))]
+                inward = (side, 0.0, 0.0)
+            b.face(pts, m['rock'], inward, flat=True)
+    b.finish()
+    def sample(x, y):
+        i, j = (x + half) / step, (y + half) / step
+        i0, j0 = min(max(int(math.floor(i)), 0), n - 1), min(max(int(math.floor(j)), 0), n - 1)
+        u, v = i - i0, j - j0
+        return (H[i0][j0] * (1 - u) * (1 - v) + H[i0 + 1][j0] * u * (1 - v)
+                + H[i0][j0 + 1] * (1 - u) * v + H[i0 + 1][j0 + 1] * u * v)
+    return sample
+
+def mouth_wall(b, half, step, n, S, F, mx, my, nx, ny, ring, rock):
+    """The wall where a tube opens into a cave shell: the cave's own
+    outline on the mouth's grid line (floor along the bottom, ceiling
+    along the top), filled in around the tube's end ring."""
+    across_x = abs(nx) > 0.99
+    line = round(((mx if across_x else my) + half) / step)
+    u_of = lambda p: p.y if across_x else p.x
+    at = lambda u, z: (mx, u, z) if across_x else (u, my, z)
+    column = [(S[line][k], F[line][k]) if across_x else (S[k][line], F[k][line]) for k in range(n + 1)]
+    center = sum(ring, Vector()) / len(ring)
+    k0 = round((u_of(center) + half) / step)
+    assert column[k0][0] > 0, ('mouth outside the cave', mx, my)
+    lo, hi = k0, k0
+    while lo > 0 and column[lo][0] > 0:
+        lo -= 1
+    while hi < n and column[hi][0] > 0:
+        hi += 1
+    u = lambda k: -half + k * step
+    bottom = [(u(k), column[k][1]) for k in range(lo, hi + 1)]
+    top = [(u(k), column[k][1] + column[k][0]) for k in range(hi - 1, lo, -1)]
+    outline = bottom + top
+    fill_between(b, outline, [(u_of(p), p.z) for p in ring], at, rock(Vector((nx, ny, 0.0)), 8.0), (nx, ny, 0.0), (mx, my))
+
+def cave_exit(b, points, color, seed=0, size=(6.5, 5.5)):
+    """A tube from a cave (`points[0]`, rough rock) to a tunnel piece's end
+    (`points[-1]`, the box), with a mouth walling the cave end. Returns the
+    mouth for `cave_shell`."""
+    rx, ry = size
+    rings = tube(b, points, color, wild=lambda t: 1.0 - smooth((t - 0.3) / 0.55),
+                 size=lambda t: (rx, ry), seed=seed)
+    way = (Vector(points[1]) - Vector(points[0]))
+    way.z = 0
+    way.normalize()
+    return mouth(b, rings[0], 3.4, None, back=True, build=False)
+
+def rock_block(b, x0, y0, x1, y1, top, wall, roof, holes=()):
+    """A solid block with tunnel openings: `holes` are (side, center,
+    half width, height), side 'n', 'e', 's' or 'w', center along it."""
+    sides = {'s': ((x0, y0), (x1, y0), (0, -1, 0)), 'e': ((x1, y0), (x1, y1), (1, 0, 0)),
+             'n': ((x1, y1), (x0, y1), (0, 1, 0)), 'w': ((x0, y1), (x0, y0), (-1, 0, 0))}
+    for side, ((ax, ay), (cx, cy), out) in sides.items():
+        length = math.hypot(cx - ax, cy - ay)
+        ux, uy = (cx - ax) / length, (cy - ay) / length
+        at = lambda u, z: (ax + ux * u, ay + uy * u, z)
+        cut = sorted(((hx - ax) * ux + (hy - ay) * uy, w, h) for s2, (hx, hy), w, h in holes if s2 == side)
+        u = 0.0
+        for mid, w, h in cut:
+            b.face([at(u, 0), at(mid - w, 0), at(mid - w, top), at(u, top)], wall, out)
+            b.face([at(mid - w, h), at(mid + w, h), at(mid + w, top), at(mid - w, top)], wall, out)
+            u = mid + w
+        b.face([at(u, 0), at(length, 0), at(length, top), at(u, top)], wall, out)
+    b.flat(x0, y0, x1, y1, top, roof)
+
+def sky_island(b, cx, cy, top, r, grass, rock, seed=0):
+    """A floating island: a grassy top, a short cliff, a rock cone below."""
+    ring = []
+    for k in range(10):
+        a = 2 * math.pi * k / 10
+        rr = r * (0.85 + 0.3 * noise2(cx + k * 3.1, cy, 1.0, seed))
+        ring.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    b.face([(x, y, top) for x, y in ring], grass, (0, 0, 1), flat=True)
+    tip = (cx, cy, top - 3 - r * 1.2)
+    for k in range(10):
+        (ax, ay), (bx, by) = ring[k], ring[(k + 1) % 10]
+        out = ((ax + bx) / 2 - cx, (ay + by) / 2 - cy, 0)
+        b.face([(ax, ay, top - 3), (bx, by, top - 3), (bx, by, top), (ax, ay, top)], rock, out)
+        b.face([(bx, by, top - 3), (ax, ay, top - 3), tip], rock, (out[0], out[1], -0.6))
+    return ring
+
+def journey_caves():
+    """Region: the crystal caves, the hub. The subway's tunnel turns to rock
+    and opens into a winding gallery; beyond it the cathedral, a huge
+    chamber with a crystal forest on a mound and a 200 m chimney. East, a
+    low lake chamber to skim, and from it a squeeze past a turning slab
+    into a hidden chamber; west, terraced ledges, and south from them the
+    lava tube (S7); north-east, the way to the waterfall grotto (S2). Two
+    ways link the gallery, the lake and the cathedral."""
+    random.seed(23)
+    HALF = 200.0
+    ground(HALF, hexcolor('#2b2533'))
+    enclosed()
+    X0, Y0 = -36.0, -184.0
+    cells = Cells()
+    piece, portal = s_bend(False, True, CRYSTAL_WALL, CRYSTAL_TOP, CRYSTAL_FLOOR, CRYSTAL_LIGHT)
+    point = cells.stamp(piece, 0, 0, 0)
+    cells.open(8, 17, 0, 1); cells.open(9, 17, 0, 1)
+    place_portal('subway caves', portal, point, 0, X0, Y0)
+    exit_piece(cells, 'grotto caves', 'A', (96.0, 168.0), 'e', WET, X0, Y0)
+    exit_piece(cells, 'lavatube caves', 'A', (-112.0, 4.0), 's', LAVA_ROCK, X0, Y0)
+    tunnel = Builder('Cave tunnels')
+    cells.build(tunnel, X0, Y0)
+
+    ROCK = (0.36, 0.31, 0.46)
+    rock = cave_rock(ROCK)
+    def crystal_rock(normal, z):
+        c = rock(normal, z)
+        return [ch * 0.8 + t * 0.2 for ch, t in zip(c, (0.42, 0.33, 0.75))]
+    def wet_rock(normal, z):
+        c = rock(normal, z)
+        return [ch * 0.7 + t * 0.3 for ch, t in zip(c, (0.24, 0.36, 0.38))]
+    def hot_rock(normal, z):
+        c = rock(normal, z)
+        return [ch * 0.7 + t * 0.3 for ch, t in zip(c, (0.45, 0.24, 0.2))]
+
+    def segment(px, py, ax, ay, bx, by):
+        vx, vy = bx - ax, by - ay
+        t = max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)))
+        return math.hypot(px - ax - t * vx, py - ay - t * vy)
+    def dome(x, y, cx, cy, rx, ry, height):
+        d = (x - cx) ** 2 / rx ** 2 + (y - cy) ** 2 / ry ** 2
+        return height * math.sqrt(1 - d) if d < 1 else 0.0
+    def passage(x, y, way, half, height):
+        d = min(segment(x, y, *a, *b2) for a, b2 in zip(way, way[1:]))
+        return height * math.sqrt(max(0.0, min(1.0, (half - d) / (0.45 * half))))
+    def bump(x, y, cx, cy, r, h):
+        d = math.hypot(x - cx, y - cy) / r
+        return h * smooth(1 - d) if d < 1 else 0.0
+
+    MOUTH_Y = -43.75  # on the 6.25 m grid
+    GALLERY = [(0, MOUTH_Y), (0, MOUTH_Y + 12), (-14, -20), (-16, 10), (0, 34), (15, 48)]
+    LAKE = (120.0, 15.0)
+    def space(x, y):
+        """Open height above the floor."""
+        rough = 0.82 + 0.36 * noise2(x, y, 21.0, 1)
+        h = max(
+            passage(x, y, GALLERY, 16.0, 24.0) * (0.9 + 0.2 * noise2(x, y, 13.0, 2)),
+            dome(x, y, 20, 85, 75, 58, 66) * rough,
+            dome(x, y, 55, 112, 13, 13, 205),
+            dome(x, y, *LAKE, 46, 36, 13) * rough,
+            passage(x, y, [(4, 2), (40, 4), (78, 10)], 8.5, 6.0),
+            passage(x, y, [(104, 44), (92, 60), (72, 72)], 10.0, 14.0),
+            passage(x, y, [(130, -14), (138, -30), (146, -44)], 6.0, 5.5),
+            dome(x, y, 152, -66, 26, 22, 26) * rough,
+            passage(x, y, [(-40, 82), (-75, 88)], 13.0, 20.0),
+            dome(x, y, -112, 92, 42, 36, 40) * rough,
+            passage(x, y, [(-112, 64), (-112, 25)], 14.0, 22.0),
+            passage(x, y, [(20, 138), (42, 160), (68.75, 168)], 14.0, 22.0),
+        )
+        return h if h > 1.0 else 0.0
+    def floor(x, y):
+        base = 2.5 * noise2(x, y, 17.0, 4) + 1.5 * noise2(x, y, 7.0, 6)
+        lake = dome(x, y, *LAKE, 40, 30, 1.0)
+        base = base * (1 - lake)
+        mound = bump(x, y, 20, 80, 30, 7.0)
+        # Ledges: terraces stepping up toward the west wall.
+        ledge = 0.0
+        if x < -70 and y > 56:
+            ledge = 4.0 * math.floor(min(1.0, (-70 - x) / 70) * 5.0)
+        return base + mound + ledge
+
+    # From the subway's box tunnel to rock over 70 m, crystals thickening.
+    rings = tube(tunnel, [(0, -112, 0), (0, -100, 0), (5, -86, 0), (1, -72, 0), (0, -60, 0), (0, -52, 0), (0, MOUTH_Y - 4, 0), (0, MOUTH_Y, 0)],
+                 crystal_rock, wild=lambda t: smooth((t - 0.1) / 0.6),
+                 size=lambda t: (4.5 + 2.5 * smooth(t), 4.0 + 2.0 * smooth(t)), seed=3)
+    mouths = [mouth(tunnel, rings[-1], 3.4, None, build=False)]
+    mouths.append(cave_exit(tunnel, [(68.75, 168, floor(68.75, 168)), (72.75, 168, 1.0), (84, 168, 0), (96, 168, 0)], wet_rock, seed=7))
+    mouths.append(cave_exit(tunnel, [(-112, 25, floor(-112, 25)), (-112, 21, 1.0), (-112, 12, 0), (-112, 4, 0)], hot_rock, seed=8))
+    tunnel.finish()
+    deco = Builder('Crystals')
+    for k, ring in enumerate(rings[4:-1], 4):
+        if random.random() < 0.3 + 0.6 * k / len(rings):
+            n = random.choice((0, 4, 5, 8, 9, 6))
+            p, q = ring[n], ring[(n + 1) % len(ring)]
+            center = sum(ring, Vector()) / len(ring)
+            base = p + (q - p) * random.uniform(0.2, 0.8)
+            inward = (center - base).normalized()
+            crystal(deco, base.x, base.y, base.z, tuple(inward + Vector((0, 0, 0.3))), random.uniform(1.0, 2.5),
+                    random.uniform(0.25, 0.45), random.choice(CRYSTALS))
+
+    WATER = 1.4
+    cave_shell('Cave', HALF, 6.25, space, floor, rock, mouths)
+    pool = Builder('Lake')
+    pool.disc(LAKE[0], LAKE[1], 36, WATER, hexcolor('#1f6f86'), sides=14)
+    pool.finish()
+
+    # The crystal forest on the cathedral's mound.
+    placed = 0
+    while placed < 40:
+        x, y = random.uniform(-10, 50), random.uniform(55, 110)
+        if math.hypot(x - 20, y - 80) > 30 or space(x, y) < 25:
+            continue
+        lean = (random.uniform(-0.3, 0.3), random.uniform(-0.3, 0.3), 1.0)
+        crystal(deco, x, y, floor(x, y) - 0.3, lean, random.uniform(4.0, 18.0), random.uniform(0.6, 1.5),
+                random.choice(CRYSTALS))
+        placed += 1
+    # Hanging crystals over the cathedral and gallery, clusters elsewhere.
+    for _ in range(30):
+        x, y = random.uniform(-50, 90), random.uniform(-30, 130)
+        top = space(x, y)
+        if top > 18:
+            crystal(deco, x, y, floor(x, y) + top + 0.5, (random.uniform(-0.2, 0.2), random.uniform(-0.2, 0.2), -1.0),
+                    random.uniform(3.0, 9.0), random.uniform(0.4, 0.9), random.choice(CRYSTALS))
+    for cx, cy, r in ((152, -66, 18), (-112, 92, 30), (120, 15, 40)):
+        for _ in range(10):
+            a, d = random.uniform(0, 2 * math.pi), random.uniform(0, r)
+            x, y = cx + d * math.cos(a), cy + d * math.sin(a)
+            if space(x, y) > 9 and floor(x, y) > WATER:
+                crystal(deco, x, y, floor(x, y) - 0.2, (math.cos(a) * 0.3, math.sin(a) * 0.3, 1.0),
+                        random.uniform(2.0, 6.0), random.uniform(0.4, 0.9), random.choice(CRYSTALS))
+    deco.finish()
+
+    # A crystal slab turning in the squeeze to the hidden chamber: through
+    # beside it while it lies along the way.
+    sx, sy = 138.0, -30.0
+    base = floor(sx, sy) - 0.3
+    slab = Builder('slab')
+    slab.oriented_box((sx, sy), 0.0, (4.6, 0.45), base, base + 6.0, hexcolor('#8f6cff'))
+    mover(slab, 'slab', (sx, sy, base), 'spin', 14.0)
+    collider('slab', 1, (sx, sy, base + 3.0), (4.6, 0.45, 3.0))
+    # A wisp drifting round the cathedral, and bats along the gallery roof.
+    wisp = Builder('wisp')
+    r = 0.9
+    tips = [(0, 0, r), (0, 0, -r)]
+    ring = [(r * math.cos(a), r * math.sin(a), 0.0) for a in (0, math.pi / 2, math.pi, 1.5 * math.pi)]
+    for k in range(4):
+        a, c = ring[k], ring[(k + 1) % 4]
+        for tip in tips:
+            wisp.face([a, c, tip], hexcolor('#e9fbff'), tuple((Vector(a) + Vector(c) + Vector(tip)) / 3), flat=True)
+    mover(wisp, 'wisp', (0.0, 0.0, 0.0), 'path', 45.0)
+    mover_path('wisp', [(20 + 36 * math.cos(a), 85 + 28 * math.sin(a), floor(20 + 36 * math.cos(a), 85 + 28 * math.sin(a)) + 12 + 8 * math.sin(2 * a))
+                        for a in (2 * math.pi * k / 14 for k in range(14))])
+    bats = Builder('bats')
+    for _ in range(9):
+        cx, cy, cz = random.uniform(-3, 3), random.uniform(-3, 3), random.uniform(-1, 1)
+        span = random.uniform(0.5, 0.8)
+        bats.face([(cx - span, cy, cz), (cx, cy + 0.25, cz + 0.15), (cx + span, cy, cz)], hexcolor('#151219'), (0, 0, 1), flat=True, two=True)
+    mover(bats, 'bats', (0.0, 0.0, 0.0), 'path', 26.0)
+    mover_path('bats', [(x, y, floor(x, y) + space(x, y) * 0.75) for x, y in
+                        ((0, -40), (-12, -22), (-15, 4), (-6, 28), (12, 44), (6, 22), (-4, -2), (-6, -24))])
+    spawn(0.0, -30.0, 0.0, math.pi / 2)
+    orbit(20.0, 70.0, 30.0, 40.0)
+
+def beam(b, p0, p1, w, color):
+    """A square beam `w` thick from `p0` to `p1`."""
+    a, c = Vector(p0), Vector(p1)
+    d = (c - a).normalized()
+    side = d.cross(Vector((0, 0, 1)))
+    if side.length < 1e-3:
+        side = Vector((1, 0, 0))
+    side = side.normalized() * (w / 2)
+    up = side.cross(d).normalized() * (w / 2)
+    corners = [side + up, -side + up, -side - up, side - up]
+    for k in range(4):
+        e, f = corners[k], corners[(k + 1) % 4]
+        out = (e + f) / 2
+        b.face([tuple(a + e), tuple(a + f), tuple(c + f), tuple(c + e)], color, tuple(out))
+    b.face([tuple(c + e) for e in corners], color, tuple(d))
+    b.face([tuple(a + e) for e in reversed(corners)], color, tuple(-d))
+
+def prism(b, x, y, r, z0, z1, color, sides=6, tip=0.0):
+    """An upright prism, with a pointed top `tip` m high if given."""
+    ring = [(x + r * math.cos(2 * math.pi * k / sides + 0.3), y + r * math.sin(2 * math.pi * k / sides + 0.3)) for k in range(sides)]
+    for k in range(sides):
+        (ax, ay), (cx, cy) = ring[k], ring[(k + 1) % sides]
+        b.face([(ax, ay, z0), (cx, cy, z0), (cx, cy, z1), (ax, ay, z1)], color, ((ax + cx) / 2 - x, (ay + cy) / 2 - y, 0))
+        if tip:
+            b.face([(ax, ay, z1), (cx, cy, z1), (x, y, z1 + tip)], color, ((ax + cx) / 2 - x, (ay + cy) / 2 - y, 0.5))
+    if not tip:
+        b.face([(px, py, z1) for px, py in ring], color, (0, 0, 1))
+
+def hip_roof(b, x0, y0, x1, y1, z, h, color, overhang=0.6):
+    """A pyramid roof on a rectangle, its eaves `overhang` out."""
+    x0, y0, x1, y1 = x0 - overhang, y0 - overhang, x1 + overhang, y1 + overhang
+    apex = ((x0 + x1) / 2, (y0 + y1) / 2, z + h)
+    corners = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+    for k in range(4):
+        a, c = corners[k], corners[(k + 1) % 4]
+        out = ((a[0] + c[0]) / 2 - apex[0], (a[1] + c[1]) / 2 - apex[1], 0.6)
+        b.face([a, c, apex], color, out)
+    b.face(list(reversed(corners)), color, (0, 0, -1))
+
+def octahedron(b, r, color):
+    tips = [(0, 0, r), (0, 0, -r)]
+    ring = [(r * math.cos(a), r * math.sin(a), 0.0) for a in (0, math.pi / 2, math.pi, 1.5 * math.pi)]
+    for k in range(4):
+        a, c = ring[k], ring[(k + 1) % 4]
+        for tip in tips:
+            b.face([a, c, tip], color, tuple((Vector(a) + Vector(c) + Vector(tip)) / 3), flat=True)
+
+def segment_distance(px, py, ax, ay, bx, by):
+    vx, vy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)))
+    return math.hypot(px - ax - t * vx, py - ay - t * vy)
+
+def dome_at(x, y, cx, cy, rx, ry, height):
+    d = (x - cx) ** 2 / rx ** 2 + (y - cy) ** 2 / ry ** 2
+    return height * math.sqrt(1 - d) if d < 1 else 0.0
+
+def passage_at(x, y, way, half, height):
+    d = min(segment_distance(x, y, *a, *b2) for a, b2 in zip(way, way[1:]))
+    return height * math.sqrt(max(0.0, min(1.0, (half - d) / (0.45 * half))))
+
+def column_at(x, y, cx, cy, r, height):
+    """A shaft with steep walls."""
+    d = math.hypot(x - cx, y - cy)
+    return height * math.sqrt(max(0.0, min(1.0, (r - d) / (0.35 * r))))
+
+WATER_FOG, SPRAY, SMOKE = '#a8d8ea', '#e6f0f3', '#2d2a2b'
+WATERFALL, SPRAY_SHEET = hexcolor('#b9e3f2'), hexcolor('#eef5f7')
+
+def journey_grotto():
+    """Stage S2: wet chambers from the crystal caves to the canyon. An
+    entry chamber, a pool chamber with an old mill's water wheel, then a
+    chimney to climb into the high chamber, whose way out runs behind
+    the waterfall into the canyon."""
+    random.seed(31)
+    HALF = 140.0
+    ground(HALF, hexcolor('#1d2a2c'))
+    enclosed()
+    X0 = Y0 = -120.0
+    cells = Cells()
+    exit_piece(cells, 'grotto caves', 'B', (-40.0, -76.0), 'w', WET, X0, Y0)
+    tunnels = Builder('Grotto tunnel')
+    cells.build(tunnels, X0, Y0)
+    rock = cave_rock((0.27, 0.38, 0.4))
+    HIGH = 32.0
+    CHIMNEY = (50.0, 30.0)
+    def high(x, y):
+        # The high chamber and its way out, on a shelf HIGH up; the chimney
+        # comes up through the shelf's edge.
+        d = ((x - 30) / 40) ** 2 + ((y - 62) / 40) ** 2
+        chamber = smooth((1 - d) / 0.12) if d < 1 else 0.0
+        way = smooth((16 - abs(x - 25)) / 4.0) * smooth((y - 60) / 6.0)
+        shaft = smooth((math.hypot(x - CHIMNEY[0], y - CHIMNEY[1]) - 13.0) / 3.0)
+        return HIGH * max(chamber, way) * shaft
+    def floor(x, y):
+        pool = dome_at(x, y, 40, -28, 24, 20, 1.0)
+        return (2.0 * noise2(x, y, 13.0, 2) + 0.8) * (1 - pool) + high(x, y)
+    def space(x, y):
+        rough = 0.85 + 0.3 * noise2(x, y, 17.0, 1)
+        h = max(
+            passage_at(x, y, [(-15, -76), (-5, -76), (5, -68)], 14.0, 20.0),
+            dome_at(x, y, 5, -68, 30, 26, 18) * rough,
+            passage_at(x, y, [(10, -55), (32, -40)], 15.0, 17.0),
+            dome_at(x, y, 40, -28, 36, 32, 22) * rough,
+            passage_at(x, y, [(48, -10), (50, 22)], 15.0, 18.0),
+            column_at(x, y, *CHIMNEY, 17, 80),
+            dome_at(x, y, 30, 48, 40, 34, 26) * rough,
+            passage_at(x, y, [(25, 70), (25, 112)], 14.0, 18.0),
+        )
+        return h if h > 1.0 else 0.0
+    mouths = [cave_exit(tunnels, [(-15, -76, floor(-15, -76)), (-19, -76, 1.0), (-30, -76, 0), (-40, -76, 0)], rock, seed=4)]
+    tunnels.finish()
+    cave_shell('Grotto', HALF, 6.25, space, floor, rock, mouths)
+    w = Builder('Pool')
+    w.disc(40, -28, 22, 1.2, hexcolor('#2c7f8f'), sides=12)
+    w.finish()
+    # The way out: behind the waterfall, into the canyon.
+    fog('grotto canyon', (25.0, 104.0, HIGH + 8.0), (10.0, 9.0, 8.0), WATER_FOG)
+    fog_portal('grotto canyon', (25.0, 104.0, HIGH + 7.0), math.pi / 2, 9.0, 7.0)
+    sheet_b = Builder('Curtain')
+    sheet(sheet_b, (14.0, 95.0), (36.0, 95.0), HIGH, HIGH + 16.0, WATERFALL)
+    still(sheet_b, 'curtain')
+    # The water wheel, turning about the east-west axis.
+    wheel = Builder('wheel')
+    ox, oy, oz = 40.0, -28.0, 7.0
+    WOOD = hexcolor('#7a5a3a')
+    for k in range(4):
+        a = math.pi / 2 * k
+        tip = Vector((0, math.cos(a), math.sin(a)))
+        beam(wheel, (ox - 2, oy + tip.y * 1.0, oz + tip.z * 1.0), (ox - 2, oy + tip.y * 6.0, oz + tip.z * 6.0), 0.5, WOOD)
+        wheel.oriented_box((ox, oy + tip.y * 4.2), 0.0, (2.2, 0.2 + abs(tip.y) * 1.6), oz + tip.z * 4.2 - 0.2 - abs(tip.z) * 1.6,
+                           oz + tip.z * 4.2 + 0.2 + abs(tip.z) * 1.6, WOOD)
+        rot = bpy.data.objects.new(f'Collider wheel {k + 1:02d}', None)
+        rot.empty_display_type = 'CUBE'
+        rot.location = (ox, oy + tip.y * 3.6, oz + tip.z * 3.6)
+        rot.rotation_euler = (a, 0.0, 0.0)
+        rot.scale = (2.2, 2.6, 0.3)
+        collections['Gates'].objects.link(rot)
+    beam(wheel, (ox - 3, oy, oz), (ox + 3, oy, oz), 0.8, WOOD)
+    mover(wheel, 'wheel', (ox, oy, oz), 'spin', 9.0, axis='x')
+    spawn(5.0, -68.0, 0.0, math.pi / 2)
+    orbit(5.0, -68.0, 6.0, 1.0)
+
+def journey_canyon():
+    """Region: the river canyon. The grotto's waterfall pours into its
+    south end; the river splits round a mesa (the east channel dammed,
+    with a sluice gate to fly through or a dam to fly over) and joins
+    again; a narrow slot canyon twists off west and back, under a natural
+    bridge; arches span the main channel, hoodoos stand on the plateau;
+    at the north end the river runs off the edge of the world."""
+    random.seed(32)
+    HALF = 280.0
+    ground(HALF, hexcolor('#3d7ea6'))
+    P = 74.0
+    MAIN = [(-20, -232), (-12, -180), (28, -125), (10, -60), (-38, -12), (-30, 48), (18, 100), (40, 160), (6, 214), (0, 262)]
+    EAST = [(10, -60), (62, -18), (56, 44), (18, 100)]
+    SLOT = [(-38, -12), (-104, -30), (-150, 18), (-118, 70), (-56, 74), (-30, 48)]
+    def distance(x, y, way):
+        return min(segment_distance(x, y, *a, *b2) for a, b2 in zip(way, way[1:]))
+    def height(x, y):
+        if y > 252:
+            return 0.0
+        top = P + 16 * noise2(x, y, 45.0, 3) - 8
+        if y < -232:
+            # The canyon ends in a cliff; a slot runs into it behind the falls.
+            d = abs(x + 20) - (7.0 if y > -268 else -100)
+            return top * smooth(d / 6.0) if d > 0 else 0.0
+        cut = min(
+            smooth((distance(x, y, MAIN) - 24 - 6 * math.sin(y / 40)) / 16.0),
+            smooth((distance(x, y, EAST) - 15) / 12.0),
+            smooth((distance(x, y, SLOT) - 6.5) / 4.0),
+        )
+        return top * cut
+    BANDS = [hexcolor(c) for c in ('#b5654a', '#c97b52', '#a85a43', '#d49a6a', '#9c4f3d')]
+    TOP = hexcolor('#8f8a5a')
+    def color(avg, normal):
+        if normal.z > 0.85 and avg > P - 14:
+            return shade(TOP, normal)
+        return shade(BANDS[int(avg / 8) % len(BANDS)], normal)
+    terrain('Canyon', HALF, 8.0, height, color)
+    rocks = Builder('Rocks')
+    def point_on(way, t):
+        lengths = [math.dist(a, b2) for a, b2 in zip(way, way[1:])]
+        left = t * sum(lengths)
+        for (a, b2), l in zip(zip(way, way[1:]), lengths):
+            if left <= l:
+                u = left / l
+                return (a[0] + (b2[0] - a[0]) * u, a[1] + (b2[1] - a[1]) * u), math.atan2(b2[1] - a[1], b2[0] - a[0])
+            left -= l
+        return way[-1], 0.0
+    for t, rise in ((0.18, 36.0), (0.62, 30.0), (0.84, 40.0)):
+        (x, y), heading = point_on(MAIN, t)
+        rock_arch(rocks, x, y, heading, 66.0, rise, 9.0, 12.0, 0.0, BANDS)
+    (x, y), heading = point_on(SLOT, 0.5)
+    rock_arch(rocks, x, y, heading, 20.0, 50.0, 8.0, 10.0, 0.0, BANDS)
+    for _ in range(30):
+        x, y = random.uniform(-260, 260), random.uniform(-220, 240)
+        if height(x, y) < P - 12:
+            continue
+        base = height(x, y) - 1.0
+        h = random.uniform(8, 22)
+        prism(rocks, x, y, random.uniform(2.0, 3.5), base, base + h, random.choice(BANDS))
+        prism(rocks, x, y, random.uniform(3.5, 5.0), base + h, base + h + 2.0, hexcolor('#7a4a36'))
+    for _ in range(18):
+        (x, y), heading = point_on(MAIN, random.uniform(0.05, 0.95))
+        x += random.uniform(-12, 12)
+        y += random.uniform(-12, 12)
+        prism(rocks, x, y, random.uniform(1.5, 3.0), 0.0, random.uniform(1.0, 3.0), hexcolor('#6f5a4a'), sides=5)
+    # The dam across the east channel; its spillway behind a sluice gate.
+    (dx, DY), heading = point_on(EAST, 0.45)
+    DH = 50.0
+    CON = hexcolor('#b8b4aa')
+    rocks.box(dx - 50, DY - 4, dx - 7, DY + 4, 0.0, DH, CON)
+    rocks.box(dx + 7, DY - 4, dx + 50, DY + 4, 0.0, DH, CON)
+    rocks.box(dx - 7, DY - 4, dx + 7, DY + 4, 14.0, DH, CON)
+    rocks.finish()
+    gate = Builder('gate')
+    gate.box(dx - 7, DY - 4.8, dx + 7, DY - 4.2, 0.0, 14.0, hexcolor('#5f6a72'))
+    mover(gate, 'gate', (dx, DY - 4.5, 0.0), 'slide', 12.0)
+    mover_path('gate', [(dx, DY - 4.5, 13.0)])
+    collider('gate', 1, (dx, DY - 4.5, 7.0), (7.0, 0.4, 7.0))
+    # The grotto's waterfall, with the way in behind it.
+    falls = Builder('Waterfall')
+    sheet(falls, (-27.0, -235.0), (-13.0, -235.0), 0.0, P, WATERFALL)
+    still(falls, 'waterfall')
+    fog('grotto canyon', (-20.0, -252.0, 15.0), (10.0, 14.0, 15.0), WATER_FOG)
+    fog_portal('grotto canyon', (-20.0, -252.0, 8.0), math.pi / 2, 9.0, 7.0)
+    # The edge of the world: spray where the river runs off.
+    spray = Builder('Spray')
+    sheet(spray, (-70.0, 254.0), (70.0, 254.0), 0.0, 75.0, SPRAY_SHEET)
+    still(spray, 'spray')
+    fog('falls canyon', (0.0, 266.0, 35.0), (72.0, 12.0, 35.0), SPRAY)
+    fog_portal('falls canyon', (0.0, 266.0, 22.0), math.pi / 2, 40.0, 20.0)
+    # A courier glider down the canyon and back, eagles, a raft.
+    glider = Builder('glider')
+    glider.face([(0, 2.5, 0), (-6, -1.5, 0), (0, -0.5, 0.2), (6, -1.5, 0)], hexcolor('#f2f2f2'), (0, 0, 1), flat=True, two=True)
+    glider.box(-0.3, -2.0, 0.3, 2.0, -0.6, 0.0, hexcolor('#e04a2f'))
+    mover(glider, 'glider', (0.0, 0.0, 0.0), 'path', 90.0)
+    mover_path('glider', [(x + 6, y, 26) for x, y in MAIN[1:-1]] + [(x - 6, y, 34) for x, y in reversed(MAIN[1:-1])])
+    eagles = Builder('eagles')
+    for k in range(3):
+        a = 2 * math.pi * k / 3
+        ex, ey = 5 * math.cos(a), 5 * math.sin(a)
+        eagles.face([(ex - 1.2, ey, 0), (ex, ey + 0.6, 0.3), (ex + 1.2, ey, 0)], hexcolor('#3b2a1e'), (0, 0, 1), flat=True, two=True)
+    mover(eagles, 'eagles', (0.0, 0.0, 0.0), 'path', 40.0)
+    mover_path('eagles', [(30 + 50 * math.cos(a), 10 + 50 * math.sin(a), 110) for a in (2 * math.pi * k / 10 for k in range(10))])
+    raft = Builder('raft')
+    raft.box(-1.4, -2.4, 1.4, 2.4, 0.05, 0.45, hexcolor('#8a6a45'))
+    mover(raft, 'raft', (0.0, 0.0, 0.0), 'path', 130.0)
+    mover_path('raft', [(x + 5, y, 0.0) for x, y in MAIN[1:-1]] + [(x - 5, y, 0.0) for x, y in reversed(MAIN[1:-1])])
+    spawn(-12.0, -200.0, 0.0, math.pi / 2)
+    orbit(10.0, -60.0, 40.0, 40.0)
+
+def journey_falls():
+    """Stage S3: over the edge, down a 230 m pit of spray past rock spires
+    and a turning ring of rock, into the sky."""
+    random.seed(33)
+    HALF = 130.0
+    ground(HALF, hexcolor('#d6e6ec'))
+    def height(x, y):
+        r = math.hypot(x, y)
+        return 222 * smooth((r - 74) / 22) * (0.95 + 0.07 * noise2(x, y, 30.0, 5))
+    ROCKS = [hexcolor(c) for c in ('#6f7a80', '#7d878c', '#5f696f')]
+    def color(avg, normal):
+        return shade(ROCKS[int(avg / 25) % 3], normal)
+    terrain('Pit', HALF, 13.0, height, color)
+    fog('falls canyon', (0.0, -55.0, 214.0), (44.0, 12.0, 22.0), SPRAY)
+    fog_portal('falls canyon', (0.0, -55.0, 214.0), math.pi / 2, 40.0, 20.0)
+    water = Builder('Falling water')
+    sheet(water, (-14.0, 74.0), (14.0, 74.0), 0.0, 228.0, WATERFALL)
+    still(water, 'falling water')
+    spires = Builder('Spires')
+    for k in range(11):
+        a = 2 * math.pi * k / 11 + 0.4
+        d = random.uniform(24, 60)
+        x, y = d * math.cos(a), d * math.sin(a)
+        top = random.uniform(70, 190)
+        prism(spires, x, y, random.uniform(4, 7), 0.0, top, random.choice(ROCKS), tip=random.uniform(8, 16))
+        # A ledge or two jutting from the spire.
+        for z in (top * 0.45, top * 0.75):
+            spires.oriented_box((x + 5 * math.cos(a + 1.3), y + 5 * math.sin(a + 1.3)), a, (5.0, 3.0), z, z + 2.5,
+                                random.choice(ROCKS))
+    spires.finish()
+    # A second ring lower down, turning the other way.
+    low = Builder('low ring')
+    for k in range(5):
+        a = 2 * math.pi * k / 5
+        x, y = 30 * math.cos(a), 30 * math.sin(a)
+        low.oriented_box((x, y), a + math.pi / 2, (7.0, 2.5), 58.0, 66.0, random.choice(ROCKS))
+        collider('low ring', k + 1, (x, y, 62.0), (7.0, 2.5, 4.0), a + math.pi / 2)
+    mover(low, 'low ring', (0.0, 0.0, 62.0), 'spin', -18.0)
+    # Boulders tumbling down the spray, and up again on the updraft.
+    for k in range(4):
+        rock = Builder(f'boulder {k}')
+        octahedron(rock, 2.4 + k * 0.5, random.choice(ROCKS))
+        a = 2 * math.pi * k / 4 + 0.7
+        x, y = 48 * math.cos(a), 48 * math.sin(a)
+        mover(rock, f'boulder {k}', (x, y, 205.0), 'slide', 9.0 + 2 * k, phase=0.25 * k)
+        mover_path(f'boulder {k}', [(x, y, 25.0)])
+    ring = Builder('ring')
+    for k in range(6):
+        a = 2 * math.pi * k / 6
+        x, y = 42 * math.cos(a), 42 * math.sin(a)
+        ring.oriented_box((x, y), a + math.pi / 2, (8.0, 3.0), 108.0, 118.0, random.choice(ROCKS))
+        collider('ring', k + 1, (x, y, 113.0), (8.0, 3.0, 5.0), a + math.pi / 2)
+    mover(ring, 'ring', (0.0, 0.0, 113.0), 'spin', 24.0)
+    fog('falls skylands', (0.0, 0.0, 14.0), (26.0, 26.0, 12.0), SPRAY)
+    fog_portal('falls skylands', (0.0, 0.0, 10.0), 0.0, 20.0, 20.0, dive=True)
+    spawn(0.0, -45.0, 0.0, math.pi / 2)
+    orbit(0.0, 0.0, 150.0, 50.0)
+
+def journey_skylands():
+    """Region: the sky islands at sunset. You arrive falling through the
+    spray under the big island's waterfall. Eighteen islands: ponds
+    pouring off their rims, rope bridges between neighbors, ruins, rock
+    rings floating to fly through, a castle with a portcullis on the
+    middle island; balloons, an airship, birds and a drifting rock. Down
+    the dark smoke column to the volcano."""
+    random.seed(34)
+    HALF = 260.0
+    ground(HALF, hexcolor('#8cbede'))
+    GRASS, ROCK = hexcolor('#5e9a45'), hexcolor('#7a6a5c')
+    POND = hexcolor('#3a8fc4')
+    STONE = hexcolor('#c9c2b0')
+    isles = Builder('Islands')
+    ISLANDS = [(0, -150, 140, 36), (0, 40, 110, 48), (-130, -50, 80, 26), (120, -70, 95, 24), (-100, 120, 130, 22),
+               (130, 120, 70, 28), (-190, 50, 50, 18), (70, -180, 60, 16), (-40, -70, 175, 14), (190, -10, 150, 16),
+               (-200, -140, 110, 20), (200, -150, 40, 22), (-60, 200, 90, 20), (60, 200, 160, 18), (-180, 190, 60, 16),
+               (190, 200, 120, 14), (-70, -200, 30, 18), (110, 30, 30, 15)]
+    rims = []
+    for k, (x, y, top, r) in enumerate(ISLANDS):
+        ring = sky_island(isles, x, y, top, r, GRASS, ROCK, seed=k)
+        rims.append(ring)
+        if k == 1:
+            continue
+        for _ in range(int(r / 6)):
+            a, d = random.uniform(0, 2 * math.pi), random.uniform(0, r * 0.55)
+            isles.cone(x + d * math.cos(a), y + d * math.sin(a), top, random.uniform(5, 9), random.uniform(1.5, 2.4),
+                       hexcolor(random.choice(['#2f6b3a', '#367a40'])))
+        if k % 3 == 2:
+            # Ruins: a ring of broken columns.
+            for n in range(6):
+                a = 2 * math.pi * n / 6
+                prism(isles, x + r * 0.35 * math.cos(a), y + r * 0.35 * math.sin(a), 0.9, top,
+                      top + random.uniform(3, 9), STONE, sides=6)
+    isles.finish()
+    # Ponds, and their streams pouring off the rims.
+    falls = Builder('Island falls')
+    ponds = Builder('Ponds')
+    for k in (0, 2, 4, 5, 9, 12, 13):
+        x, y, top, r = ISLANDS[k]
+        a = 1.1 * k
+        px, py = x + r * 0.25 * math.cos(a), y + r * 0.25 * math.sin(a)
+        ponds.disc(px, py, r * 0.22, top + 0.03, POND, sides=8)
+        ex, ey = x + r * 0.92 * math.cos(a), y + r * 0.92 * math.sin(a)
+        tx, ty = -math.sin(a) * 3, math.cos(a) * 3
+        sheet(falls, (ex - tx, ey - ty), (ex + tx, ey + ty), max(0.0, top - 70.0), top, WATERFALL)
+    ponds.finish()
+    still(falls, 'island falls')
+    # Rope bridges between near neighbors.
+    bridges = Builder('Bridges')
+    PLANK, ROPE_C = hexcolor('#8a6a45'), hexcolor('#5a4636')
+    for a, c in ((1, 2), (1, 3), (2, 6), (4, 12), (5, 15), (3, 9), (0, 16), (1, 17)):
+        ax, ay, at_, ar = ISLANDS[a]
+        cx, cy, ct, cr = ISLANDS[c]
+        d = math.hypot(cx - ax, cy - ay)
+        if abs(at_ - ct) > 45 or d > 140:
+            continue
+        ux, uy = (cx - ax) / d, (cy - ay) / d
+        p0 = (ax + ux * ar * 0.8, ay + uy * ar * 0.8, at_)
+        p1 = (cx - ux * cr * 0.8, cy - uy * cr * 0.8, ct)
+        sx, sy = -uy * 1.5, ux * 1.5
+        mid = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, min(p0[2], p1[2]) - 6)
+        for q0, q1 in ((p0, mid), (mid, p1)):
+            bridges.face([(q0[0] - sx, q0[1] - sy, q0[2]), (q1[0] - sx, q1[1] - sy, q1[2]),
+                          (q1[0] + sx, q1[1] + sy, q1[2]), (q0[0] + sx, q0[1] + sy, q0[2])], PLANK, (0, 0, 1), flat=True, two=True)
+            for side in (-1, 1):
+                beam(bridges, (q0[0] + side * sx, q0[1] + side * sy, q0[2] + 1.2),
+                     (q1[0] + side * sx, q1[1] + side * sy, q1[2] + 1.2), 0.15, ROPE_C)
+    bridges.finish()
+    # Rock rings floating in the open, to fly through.
+    rings = Builder('Rings')
+    for cx, cy, z, heading in ((-60, -10, 95, 0.4), (60, 90, 120, 1.9), (150, -110, 75, 0.0), (-150, 120, 90, 2.4), (20, -100, 155, 1.2)):
+        rock_arch(rings, cx, cy, heading, 18.0, 18.0, 4.0, 5.0, z - 9.0, [ROCK, hexcolor('#6a5a4c')], segments=6, full=True)
+    rings.finish()
+    # The castle on the middle island.
+    castle = Builder('Castle')
+    ROOF = hexcolor('#8a3b2e')
+    cx, cy, base = 0.0, 40.0, 110.0
+    H = 24.0
+    castle.box(cx - 25, cy - 25, cx - 5, cy - 23, base, base + 12, STONE)
+    castle.box(cx + 5, cy - 25, cx + 25, cy - 23, base, base + 12, STONE)
+    castle.box(cx - 5, cy - 25, cx + 5, cy - 23, base + 9, base + 12, STONE)
+    castle.box(cx - 25, cy + 23, cx + 25, cy + 25, base, base + 12, STONE)
+    castle.box(cx - 25, cy - 23, cx - 23, cy + 23, base, base + 12, STONE)
+    castle.box(cx + 23, cy - 23, cx + 25, cy + 23, base, base + 12, STONE)
+    for tx, ty in ((cx - 25, cy - 25), (cx + 25, cy - 25), (cx - 25, cy + 25), (cx + 25, cy + 25)):
+        castle.box(tx - 4, ty - 4, tx + 4, ty + 4, base, base + 20, STONE)
+        hip_roof(castle, tx - 4, ty - 4, tx + 4, ty + 4, base + 20, 8.0, ROOF)
+    castle.box(cx - 8, cy - 2, cx + 8, cy + 14, base, base + H, STONE)
+    hip_roof(castle, cx - 8, cy - 2, cx + 8, cy + 14, base + H, 9.0, ROOF)
+    castle.finish()
+    port = Builder('portcullis')
+    port.box(cx - 5, cy - 24.4, cx + 5, cy - 23.8, base, base + 9, hexcolor('#3a3b3d'))
+    mover(port, 'portcullis', (cx, cy - 24.1, base), 'slide', 10.0)
+    mover_path('portcullis', [(cx, cy - 24.1, base + 8.5)])
+    collider('portcullis', 1, (cx, cy - 24.1, base + 4.5), (5.0, 0.4, 4.5))
+    # The big island's waterfall, and the spray you arrive in under it.
+    big = Builder('Big falls')
+    sheet(big, (-8.0, -187.0), (8.0, -187.0), 30.0, 140.0, WATERFALL)
+    still(big, 'big falls')
+    fog('falls skylands', (0.0, -200.0, 82.0), (22.0, 22.0, 18.0), SPRAY)
+    fog_portal('falls skylands', (0.0, -200.0, 82.0), 0.0, 20.0, 20.0, dive=True)
+    # The smoke column: down it to the volcano.
+    smoke = Builder('Smoke column')
+    prism(smoke, 190.0, 110.0, 13.0, 0.0, 140.0, hexcolor('#3a3637'), sides=8)
+    still(smoke, 'smoke column')
+    fog('smoke skylands', (190.0, 110.0, 70.0), (14.0, 14.0, 66.0), SMOKE)
+    fog_portal('smoke skylands', (190.0, 110.0, 60.0), 0.0, 12.0, 12.0, dive=True)
+    # The airship, balloons, a windmill, a drifting rock, birds.
+    ship = Builder('airship')
+    blimp_mesh(ship, hexcolor('#a37a4a'), hexcolor('#5b3a21'))
+    mover(ship, 'airship', (0.0, 0.0, 0.0), 'path', 200.0)
+    mover_path('airship', [(x * 0.85, y * 0.85, top + 28) for x, y, top, r in (ISLANDS[2], ISLANDS[4], ISLANDS[12], ISLANDS[13], ISLANDS[5], ISLANDS[3], ISLANDS[7])])
+    collider('airship', 1, (0.0, 0.0, -0.5), (4.2, 15.0, 4.8))
+    BAL = [(hexcolor('#e0533d'), hexcolor('#f2c14e')), (hexcolor('#3d8be0'), hexcolor('#f2f2f2')), (hexcolor('#5bbf5b'), hexcolor('#f2e05b')),
+           (hexcolor('#b05bd0'), hexcolor('#f2f2f2'))]
+    for k, (bx, by, bz) in enumerate(((-60.0, 20.0, 120.0), (70.0, 40.0, 140.0), (-20.0, -110.0, 100.0), (150.0, 40.0, 110.0))):
+        bb = Builder(f'balloon {k}')
+        balloon(bb, bx, by, bz, BAL[k])
+        mover(bb, f'balloon {k}', (bx, by, bz), 'slide', 22.0 + 6 * k, phase=0.3 * k)
+        mover_path(f'balloon {k}', [(bx, by, bz + 22.0)])
+        collider(f'balloon {k}', 1, (bx, by, bz), (4.5, 4.5, 5.0))
+    mx, my, mz = 130.0, 120.0, 70.0
+    mill = Builder('Windmill')
+    mill.box(mx - 3, my - 3, mx + 3, my + 3, mz, mz + 14, hexcolor('#e8e0cc'))
+    hip_roof(mill, mx - 3, my - 3, mx + 3, my + 3, mz + 14, 4.0, ROOF)
+    mill.finish()
+    blades = Builder('blades')
+    for k in range(4):
+        a = math.pi / 2 * k
+        beam(blades, (mx, my - 3.4, mz + 12), (mx + 9 * math.cos(a), my - 3.4, mz + 12 + 9 * math.sin(a)), 1.2, hexcolor('#f5f0e0'))
+    mover(blades, 'blades', (mx, my - 3.4, mz + 12), 'spin', 8.0, axis='y')
+    drift = Builder('drift')
+    sky_island(drift, 55.0, -20.0, 105.0, 9.0, GRASS, ROCK, seed=40)
+    mover(drift, 'drift', (55.0, -20.0, 105.0), 'slide', 30.0)
+    mover_path('drift', [(85.0, -20.0, 105.0)])
+    collider('drift', 1, (55.0, -20.0, 100.0), (9.0, 9.0, 6.0))
+    birds = Builder('birds')
+    for k in range(7):
+        bx, by, bz = random.uniform(-6, 6), random.uniform(-6, 6), random.uniform(-2, 2)
+        birds.face([(bx - 0.9, by, bz), (bx, by + 0.5, bz + 0.25), (bx + 0.9, by, bz)], hexcolor('#2d2a2b'), (0, 0, 1), flat=True, two=True)
+    mover(birds, 'birds', (0.0, 0.0, 0.0), 'path', 60.0)
+    mover_path('birds', [(90 * math.cos(a), -20 + 70 * math.sin(a), 135 + 10 * math.sin(2 * a)) for a in (2 * math.pi * k / 12 for k in range(12))])
+    spawn(0.0, 30.0, 110.0, math.pi / 2)
+    orbit(0.0, 0.0, 130.0, 130.0)
+
+def journey_smoke():
+    """Stage S4: down the volcano's smoke chimney, 230 m, past rock
+    outcrops, into a chamber of pistons, out through a vent."""
+    random.seed(35)
+    HALF = 110.0
+    ground(HALF, hexcolor('#24130f'))
+    enclosed()
+    rock = cave_rock((0.33, 0.27, 0.26))
+    def space(x, y):
+        h = max(
+            column_at(x, y, 0, 0, 16, 228),
+            passage_at(x, y, [(0, 0), (30, 0)], 14.0, 24.0),
+            dome_at(x, y, 45, 0, 40, 32, 30),
+            passage_at(x, y, [(70, 0), (92, 0)], 10.0, 14.0),
+            column_at(x, y, -28, 34, 7, 180),
+            column_at(x, y, 22, -42, 6, 160),
+        )
+        return h if h > 1.0 else 0.0
+    def floor(x, y):
+        return 1.5 * noise2(x, y, 9.0, 3)
+    cave_shell('Smoke', HALF, 5.0, space, floor, rock)
+    outcrops = Builder('Outcrops')
+    for k, z in enumerate((40, 70, 100, 130, 160, 190)):
+        a = 2.4 * k
+        outcrops.oriented_box((10 * math.cos(a), 10 * math.sin(a)), a, (5.0, 3.0), z, z + 4, hexcolor('#4a3530'))
+    outcrops.finish()
+    fog('smoke skylands', (0.0, 0.0, 214.0), (13.0, 13.0, 12.0), SMOKE)
+    fog_portal('smoke skylands', (0.0, 0.0, 214.0), 0.0, 12.0, 12.0, dive=True)
+    for k, (px, py) in enumerate(((35.0, -12.0), (48.0, 10.0), (60.0, -6.0))):
+        p = Builder(f'piston {k}')
+        p.box(px - 3, py - 3, px + 3, py + 3, -24.0, 1.0, hexcolor('#3a2a26'), hexcolor('#ff7a2a'))
+        mover(p, f'piston {k}', (px, py, 0.0), 'slide', 6.0, phase=k / 3)
+        mover_path(f'piston {k}', [(px, py, 24.0)])
+        collider(f'piston {k}', 1, (px, py, -11.5), (3.0, 3.0, 12.5))
+    fog('smoke volcano', (88.0, 0.0, 8.0), (8.0, 9.0, 7.0), SMOKE)
+    fog_portal('smoke volcano', (88.0, 0.0, 7.0), 0.0, 8.0, 6.0)
+    spawn(40.0, 18.0, 0.0, 0.0)
+    orbit(40.0, 0.0, 15.0, 10.0)
+
+def journey_volcano():
+    """Region: the volcano's crater, a lava lake under a rim 150 m high.
+    You arrive in the smoke over the central cone; a spiral of basalt
+    platforms climbs round it; lava falls pour down the crater wall, rock
+    arches stand over the lava, a rock bridge turns over it, and two
+    tunnels open in cliffs of the crater wall: west to the lava tube, east
+    to the mineral seam."""
+    random.seed(36)
+    HALF = 200.0
+    ground(HALF, hexcolor('#e8501c'))
+    X0 = Y0 = -200.0
+    cells = Cells()
+    exit_piece(cells, 'lavatube volcano', 'B', (-120.0, 20.0), 'w', LAVA_ROCK, X0, Y0)
+    exit_piece(cells, 'seam volcano', 'A', (120.0, -20.0), 'e', SEAM, X0, Y0)
+    tunnels = Builder('Volcano tunnels')
+    cells.build(tunnels, X0, Y0)
+    tunnels.finish()
+    def height(x, y):
+        r = math.hypot(x, y)
+        rim = 150 + 15 * noise2(x, y, 50.0, 2)
+        if r < 112:
+            h = 0.0
+        elif r < 155:
+            h = rim * smooth((r - 112) / 43)
+        else:
+            h = rim - (rim - 60) * smooth((r - 160) / 40)
+        # Cliffs where the tunnels come out: the wall stands up steep.
+        for cx, cy in ((-120.0, 20.0), (120.0, -20.0)):
+            d = math.hypot(x - cx, y - cy)
+            if abs(x) >= 120 - 1e-6:
+                h = max(h, 34.0 * smooth((40 - d) / 18))
+        return h
+    BASALT = [hexcolor(c) for c in ('#3a2c2a', '#4a3632', '#2f2422')]
+    GLOW = hexcolor('#8a3a22')
+    def color(avg, normal):
+        return shade(GLOW if avg < 12 else BASALT[int(avg / 25) % 3], normal)
+    hole = lambda c: [(c - 4.0, 0.0), (c + 4.0, 0.0), (c + 4.0, BEND_H), (c - 4.0, BEND_H)]
+    terrain_mouths('Crater', HALF, 10.0, height, color, [
+        {'axis': 'x', 'at': -120.0, 'out': 1, 'span': (-10.0, 50.0), 'hole': hole(20.0), 'rock': BASALT[1]},
+        {'axis': 'x', 'at': 120.0, 'out': -1, 'span': (-50.0, 10.0), 'hole': hole(-20.0), 'rock': BASALT[1]},
+    ])
+    rocks = Builder('Basalt')
+    # The central cone, its vent smoking; you arrive in the smoke.
+    CONE = 44.0
+    ring = [(26 * math.cos(a), 26 * math.sin(a)) for a in (2 * math.pi * k / 10 for k in range(10))]
+    top = [(9 * math.cos(a), 9 * math.sin(a)) for a in (2 * math.pi * k / 10 for k in range(10))]
+    for k in range(10):
+        (ax, ay), (bx, by) = ring[k], ring[(k + 1) % 10]
+        (cx, cy), (dx, dy) = top[k], top[(k + 1) % 10]
+        rocks.face([(ax, ay, 0), (bx, by, 0), (dx, dy, CONE), (cx, cy, CONE)], random.choice(BASALT),
+                   ((ax + bx) / 2, (ay + by) / 2, 6.0))
+    rocks.face([(x, y, CONE) for x, y in top], hexcolor('#ff7a2a'), (0, 0, 1), flat=True)
+    # A spiral of basalt platforms up round the cone.
+    for k in range(9):
+        a = 0.8 * k + 0.6
+        d = 42 + 3 * k
+        prism(rocks, d * math.cos(a), d * math.sin(a), 6.0, 0.0, 4.0 + 5.2 * k, random.choice(BASALT))
+    # Columns along the shore, arches over the lava.
+    for _ in range(14):
+        a = random.uniform(0, 2 * math.pi)
+        d = random.uniform(88, 106)
+        x, y = d * math.cos(a), d * math.sin(a)
+        if min(math.hypot(x + 120, y - 20), math.hypot(x - 120, y + 20)) < 45:
+            continue
+        for _ in range(4):
+            prism(rocks, x + random.uniform(-4, 4), y + random.uniform(-4, 4), random.uniform(1.5, 2.6), 0.0,
+                  random.uniform(6, 22), random.choice(BASALT))
+    for cx, cy, heading in ((0.0, 85.0, 0.0), (-70.0, -60.0, 0.9)):
+        rock_arch(rocks, cx, cy, heading, 26.0, 22.0, 6.0, 8.0, 0.0, BASALT)
+    rocks.finish()
+    falls = Builder('Lava falls')
+    LAVA_FALL = hexcolor('#ff8a2a')
+    for a in (1.3, 2.4, 4.4, 5.6):
+        x, y = 117 * math.cos(a), 117 * math.sin(a)
+        tx, ty = -math.sin(a) * 5, math.cos(a) * 5
+        sheet(falls, (x - tx, y - ty), (x + tx, y + ty), 0.0, 60.0, LAVA_FALL)
+    still(falls, 'lava falls')
+    smoke = Builder('Vent smoke')
+    prism(smoke, 0.0, 0.0, 8.0, CONE, CONE + 70.0, hexcolor('#3a3637'), sides=8)
+    still(smoke, 'vent smoke')
+    fog('smoke volcano', (0.0, 0.0, CONE + 10.0), (9.0, 9.5, 8.0), SMOKE)
+    fog_portal('smoke volcano', (0.0, 0.0, CONE + 9.0), 0.0, 8.0, 6.0)
+    bridge = Builder('bridge')
+    bridge.oriented_box((0.0, -70.0), 0.0, (30.0, 3.0), 16.0, 20.0, BASALT[1])
+    mover(bridge, 'bridge', (0.0, -70.0, 18.0), 'spin', 30.0)
+    collider('bridge', 1, (0.0, -70.0, 18.0), (30.0, 3.0, 2.0))
+    for k, (fx, fy) in enumerate(((40.0, 10.0), (-40.0, -20.0), (20.0, 90.0), (-90.0, 10.0), (60.0, -60.0))):
+        f = Builder(f'fireball {k}')
+        octahedron(f, 1.6, hexcolor('#ffcf3a'))
+        mover(f, f'fireball {k}', (fx, fy, -2.0), 'slide', 5.0 + k, phase=0.25 * k)
+        mover_path(f'fireball {k}', [(fx, fy, 40.0 + 8 * k)])
+    ember = Builder('ember')
+    octahedron(ember, 1.2, hexcolor('#ffe9a8'))
+    mover(ember, 'ember', (0.0, 0.0, 0.0), 'path', 50.0)
+    mover_path('ember', [(90 * math.cos(a), 90 * math.sin(a), 90 + 20 * math.sin(3 * a)) for a in (2 * math.pi * k / 16 for k in range(16))])
+    a = 0.6
+    spawn(42 * math.cos(a), 42 * math.sin(a), 4.0, a + math.pi / 2)
+    orbit(0.0, 0.0, 90.0, 80.0)
+
+def journey_seam():
+    """Stage S5: mine workings along a glowing seam, on three levels, from
+    the volcano (in at the bottom) to the mine (out at the top). The
+    bottom level: a junction room and a dead end; up a shaft to the
+    middle level, with a turntable room whose wall turns to join
+    different ways, a long dead-end drift, and a shaft back down (a loop);
+    up again to the top level and its way out."""
+    random.seed(37)
+    HALF = 140.0
+    ground(HALF, hexcolor('#2a2420'))
+    enclosed()
+    X0 = Y0 = -140.0
+    L1, L2 = 12.0, 24.0
+    cells = Cells()
+    exit_piece(cells, 'seam volcano', 'B', (-56.0, -20.0), 'w', SEAM, X0, Y0)
+    exit_piece(cells, 'seam mine', 'A', (56.0, 20.0), 'e', SEAM, X0, Y0, dz=L2)
+    wall, top, floor, light = SEAM
+    SHAFT = hexcolor('#3e342c')
+    maze = Cells()
+    # Bottom level.
+    maze.add(21, 29, 30, 30, 6.0, wall, top)
+    maze.add(28, 25, 33, 33, 8.0, wall, top)
+    maze.add(30, 18, 31, 24, 6.0, wall, top)
+    maze.add(34, 29, 44, 30, 6.0, wall, top)
+    # Middle level.
+    maze.add(21, 34, 48, 35, L1 + 6.0, wall, top, z0=L1)
+    maze.add(33, 31, 38, 38, L1 + 9.0, wall, top, z0=L1)
+    maze.add(25, 36, 26, 47, L1 + 6.0, wall, top, z0=L1)
+    maze.add(40, 36, 41, 44, L1 + 6.0, wall, top, z0=L1)
+    # Top level.
+    maze.add(47, 36, 48, 41, L2 + 6.0, wall, top, z0=L2)
+    maze.add(30, 39, 46, 40, L2 + 6.0, wall, top, z0=L2)
+    maze.add(30, 41, 31, 46, L2 + 6.0, wall, top, z0=L2)
+    maze.add(32, 45, 48, 46, L2 + 6.0, wall, top, z0=L2)
+    maze.light(light, 5)
+    cells.merge(maze)
+    # Shafts.
+    cells.add(43, 29, 44, 30, L1 + 6.0, SHAFT, top)
+    cells.add(21, 34, 22, 35, L1 + 6.0, SHAFT, top)
+    cells.add(21, 29, 22, 33, 6.0, wall, top)
+    cells.add(47, 36, 48, 37, L2 + 6.0, SHAFT, top, z0=L1)
+    cells.add(40, 43, 41, 44, L2 + 6.0, SHAFT, top, z0=L1)
+    tunnels = Builder('Seam')
+    cells.build(tunnels, X0, Y0)
+    tunnels.finish()
+    at = lambda i, j: (X0 + i * CELL, Y0 + j * CELL)
+    # The seam itself: glowing bands along the walls, level by level.
+    vein = Builder('Vein')
+    GLOW = hexcolor('#ffb347')
+    for (i0, j, i1), z in (((21, 29, 30), 2.0), ((21, 34, 48), L1 + 2.5), ((30, 39, 46), L2 + 3.0)):
+        x0, y = at(i0, j)
+        x1, _ = at(i1 + 1, j)
+        vein.face([(x0, y + 0.05, z), (x1, y + 0.05, z + 1.2), (x1, y + 0.05, z + 1.8), (x0, y + 0.05, z + 0.6)], GLOW, (0, 1, 0), flat=True)
+    vein.finish()
+    tx, ty = at(36, 35)
+    tt = Builder('turntable')
+    tt.oriented_box((tx, ty), 0.0, (11.0, 0.5), L1, L1 + 8.5, hexcolor('#6a5a48'))
+    mover(tt, 'turntable', (tx, ty, L1), 'spin', 16.0)
+    collider('turntable', 1, (tx, ty, L1 + 4.25), (11.0, 0.5, 4.25))
+    cart = Builder('cart')
+    cart.box(-1.2, -2.0, 1.2, 2.0, 0.3, 1.6, hexcolor('#5a4636'), hexcolor('#ffb347'))
+    sx, sy = at(22, 30)
+    mover(cart, 'cart', (sx, sy - 2.0, 0.0), 'slide', 12.0)
+    mover_path('cart', [(at(29, 30)[0], sy - 2.0, 0.0)])
+    north, south, east, west = math.pi / 2, -math.pi / 2, 0.0, math.pi
+    stage_track('Seam climb', [
+        (-36.0, -20.0, 3.0, west, 3.0, 2.2),
+        (-52.0, -12.0, 3.0, north, 3.0, 2.2),
+        (-52.0, 0.0, 8.0, 'up', 3.5, 3.5),
+        (-30.0, 0.0, 15.0, east, 3.0, 2.2),
+        (12.0, 0.0, 15.5, east, 3.0, 2.5),
+        (52.0, 8.0, 19.0, 'up', 3.5, 3.5),
+        (40.0, 20.0, 27.0, west, 3.0, 2.4),
+        (-16.0, 34.0, 27.0, north, 3.0, 2.4),
+        (20.0, 44.0, 27.0, east, 3.0, 2.4),
+        (24.0, 36.0, 18.0, 'down', 3.5, 3.5),
+        (24.0, 10.0, 15.0, south, 3.0, 2.2),
+        (-20.0, 0.0, 15.0, west, 3.0, 2.2),
+        (-52.0, 0.0, 8.0, 'down', 3.5, 3.5),
+    ])
+    spawn(*at(25, 30), 0.0, 0.0)
+    orbit(*at(30, 29), 4.0, 2.0)
+
+def journey_mine():
+    """Region: the mine, worked down from the top. You come in from the
+    seam on the top level, by the big shaft; the middle level's galleries
+    open into a timbered stope and drop down a winze; the bottom level's
+    haulage runs past a blast door (or round the ventilation loop with its
+    fans) to the freight line. The shaft, 110 m tall with ledges round its
+    walls and an elevator, joins all three."""
+    random.seed(38)
+    HALF = 150.0
+    ground(HALF, hexcolor('#2f261f'))
+    enclosed()
+    X0 = Y0 = -148.0
+    LB, LC = 16.0, 32.0
+    cells = Cells()
+    exit_piece(cells, 'seam mine', 'B', (-60.0, 0.0), 'w', SEAM, X0, Y0, dz=LC)
+    exit_piece(cells, 'freight mine', 'A', (60.0, 0.0), 'e', TIMBER, X0, Y0)
+    wall, top, floor, light = TIMBER
+    ROCKW = hexcolor('#5a4a3a')
+    mine = Cells()
+    # Top level: in from the seam, round to the shaft.
+    mine.add(22, 36, 29, 37, LC + 6.0, wall, top, z0=LC)
+    mine.add(28, 38, 29, 41, LC + 6.0, wall, top, z0=LC)
+    mine.add(22, 38, 23, 46, LC + 6.0, wall, top, z0=LC)
+    # The shaft.
+    mine.add(30, 40, 35, 45, 110.0, ROCKW, top)
+    # Middle level: east galleries, the stope, a winze down.
+    mine.add(36, 42, 47, 43, LB + 6.0, wall, top, z0=LB)
+    mine.add(38, 44, 43, 50, LB + 14.0, ROCKW, top, z0=LB)
+    mine.add(44, 36, 45, 41, LB + 6.0, wall, top, z0=LB)
+    mine.add(24, 42, 29, 43, LB + 6.0, wall, top, z0=LB)
+    mine.add(24, 44, 25, 52, LB + 6.0, wall, top, z0=LB)
+    # Bottom level: the haulage, the vent loop.
+    mine.add(22, 36, 51, 37, 6.0, wall, top)
+    mine.add(31, 38, 32, 39, 6.0, wall, top)
+    mine.add(40, 26, 41, 35, 6.0, wall, top)
+    mine.add(40, 26, 49, 27, 6.0, wall, top)
+    mine.add(48, 28, 49, 35, 6.0, wall, top)
+    mine.light(light, 6)
+    cells.merge(mine)
+    cells.add(44, 36, 45, 37, LB + 6.0, ROCKW, top)
+    tunnels = Builder('Mine')
+    cells.build(tunnels, X0, Y0)
+    tunnels.finish()
+    at = lambda i, j: (X0 + i * CELL, Y0 + j * CELL)
+    props = Builder('Timbers')
+    WOOD = hexcolor('#7a5a3a')
+    def frames(i0, i1, j0, j1, z, along_x=True):
+        ga, gb = at(i0, j0)
+        gc, gd = at(i1 + 1, j1 + 1)
+        if along_x:
+            for x in range(int(ga) + 6, int(gc), 12):
+                beam(props, (x, gb + 0.3, z + 5.6), (x, gd - 0.3, z + 5.6), 0.5, WOOD)
+                beam(props, (x, gb + 0.3, z), (x, gb + 0.3, z + 5.6), 0.5, WOOD)
+                beam(props, (x, gd - 0.3, z), (x, gd - 0.3, z + 5.6), 0.5, WOOD)
+        else:
+            for y in range(int(gb) + 6, int(gd), 12):
+                beam(props, (ga + 0.3, y, z + 5.6), (gc - 0.3, y, z + 5.6), 0.5, WOOD)
+                beam(props, (ga + 0.3, y, z), (ga + 0.3, y, z + 5.6), 0.5, WOOD)
+                beam(props, (gc - 0.3, y, z), (gc - 0.3, y, z + 5.6), 0.5, WOOD)
+    frames(22, 51, 36, 37, 0.0)
+    frames(22, 29, 36, 37, LC)
+    frames(36, 47, 42, 43, LB)
+    frames(24, 25, 44, 52, LB, along_x=False)
+    gx0, gy0 = at(22, 36)
+    gx1, gy1 = at(52, 38)
+    for y in (gy0 + 2.6, gy1 - 2.6):
+        props.box(gx0, y - 0.15, gx1, y + 0.15, 0.0, 0.25, hexcolor('#4a4a4e'))
+    # Timber pillars holding up the stope.
+    for i, j in ((39, 46), (42, 46), (39, 49), (42, 49)):
+        x, y = at(i, j)
+        props.box(x + 1.4, y + 1.4, x + 2.6, y + 2.6, LB, LB + 14.0, WOOD)
+    sx0, sy0 = at(30, 40)
+    sx1, sy1 = at(36, 46)
+    for k in range(8):
+        z = 10 + 12 * k
+        if abs(z - LB) < 7 or abs(z - LC) < 7:
+            continue
+        side = k % 4
+        if side == 0:
+            props.box(sx0, sy0, sx1, sy0 + 4, z, z + 1, WOOD)
+        elif side == 1:
+            props.box(sx1 - 4, sy0, sx1, sy1, z, z + 1, WOOD)
+        elif side == 2:
+            props.box(sx0, sy1 - 4, sx1, sy1, z, z + 1, WOOD)
+        else:
+            props.box(sx0, sy0, sx0 + 4, sy1, z, z + 1, WOOD)
+    props.finish()
+    lift = Builder('elevator')
+    ex, ey = (sx0 + sx1) / 2, (sy0 + sy1) / 2
+    lift.box(ex - 4, ey - 4, ex + 4, ey + 4, 0.6, 1.2, hexcolor('#8a8f96'), bottom=True)
+    mover(lift, 'elevator', (ex, ey, 0.0), 'slide', 24.0)
+    mover_path('elevator', [(ex, ey, 94.0)])
+    collider('elevator', 1, (ex, ey, 0.9), (4.0, 4.0, 0.3))
+    for k, i in enumerate((43, 46)):
+        fx, fy = at(i, 27)
+        fan = Builder(f'fan {k}')
+        for n in range(3):
+            a = 2 * math.pi * n / 3
+            beam(fan, (fx, fy, 3.0), (fx, fy + 3.4 * math.cos(a), 3.0 + 3.0 * math.sin(a)), 0.9, hexcolor('#9aa0a6'))
+            c = bpy.data.objects.new(f'Collider fan {k} {n + 1:02d}', None)
+            c.empty_display_type = 'CUBE'
+            c.location = (fx, fy + 1.7 * math.cos(a), 3.0 + 1.5 * math.sin(a))
+            c.rotation_euler = (a, 0.0, 0.0)
+            c.scale = (0.5, 1.8, 0.45)
+            collections['Gates'].objects.link(c)
+        mover(fan, f'fan {k}', (fx, fy, 3.0), 'spin', 3.0 + k, axis='x')
+    door = Builder('door')
+    dx, _ = at(42, 36)
+    door.box(dx - 0.4, gy0, dx + 0.4, gy1, 0.0, 6.0, hexcolor('#6f7378'))
+    mover(door, 'door', (dx, (gy0 + gy1) / 2, 0.0), 'slide', 14.0)
+    mover_path('door', [(dx, (gy0 + gy1) / 2, 6.0)])
+    collider('door', 1, (dx, (gy0 + gy1) / 2, 3.0), (0.4, 4.0, 3.0))
+    cart = Builder('minecart')
+    cart.box(-1.2, -2.0, 1.2, 2.0, 0.3, 1.6, hexcolor('#5a4636'), hexcolor('#3a3a3a'))
+    loop = [at(23, 37), at(41, 37), at(41, 27), at(49, 27), at(49, 37), at(51, 37)]
+    loop = [(x, y - 1.5, 0.0) for x, y in loop] + [(x, y + 1.5, 0.0) for x, y in reversed(loop)]
+    mover(cart, 'minecart', (0.0, 0.0, 0.0), 'path', 40.0)
+    mover_path('minecart', loop)
+    north, south, east, west = math.pi / 2, -math.pi / 2, 0.0, math.pi
+    stage_track('Shaft race', [
+        (-44.0, 0.0, LC + 3.0, east, 3.0, 2.2),
+        (-32.0, 10.0, LC + 3.0, north, 3.0, 2.2),
+        (-16.0, 24.0, 28.0, 'down', 6.0, 6.0),
+        (10.0, 24.0, LB + 3.0, east, 3.0, 2.2),
+        (16.0, 44.0, LB + 5.0, north, 6.0, 4.0),
+        (32.0, 10.0, LB + 3.0, south, 3.0, 2.2),
+        (32.0, 0.0, 10.0, 'down', 3.5, 3.5),
+        (40.0, 0.0, 3.0, east, 3.0, 2.2),
+        (48.0, -20.0, 3.0, south, 3.0, 2.2),
+        (30.0, -40.0, 3.0, west, 2.5, 2.2),
+        (16.0, -20.0, 3.0, north, 3.0, 2.2),
+        (-10.0, 0.0, 3.0, west, 3.0, 2.2),
+        (-20.0, 8.0, 3.0, north, 3.0, 2.2),
+        (-16.0, 24.0, 9.0, 'up', 6.0, 6.0),
+    ])
+    spawn(*at(26, 37), LC, 0.0)
+    orbit(*at(33, 43), 50.0, 1.0)
+
+def journey_freight():
+    """Stage S6: the freight hall from the mine to the city. A low hall
+    packed with container stacks (a maze: the aisles, or the gap over the
+    stacks), a gantry crane sweeping across it, a shunting engine, and up
+    in the north corner a shaft to the loading gallery and the city line."""
+    random.seed(39)
+    HALF = 140.0
+    ground(HALF, hexcolor('#33363a'))
+    enclosed()
+    X0 = Y0 = -140.0
+    UP = 18.0
+    cells = Cells()
+    exit_piece(cells, 'freight mine', 'B', (-64.0, -40.0), 'w', TIMBER, X0, Y0)
+    exit_piece(cells, 'freight city', 'A', (64.0, 48.0), 'e', RAILWAY, X0, Y0, dz=UP)
+    STEEL, STEEL_TOP = hexcolor('#6a6e72'), hexcolor('#3e4246')
+    hall = Cells()
+    hall.add(19, 15, 50, 54, 12.0, STEEL, STEEL_TOP)
+    hall.add(36, 46, 50, 49, UP + 6.0, STEEL, STEEL_TOP, z0=UP)
+    hall.add(36, 50, 37, 63, UP + 6.0, STEEL, STEEL_TOP, z0=UP)
+    hall.light(hexcolor('#e8e0b0'), 7)
+    cells.merge(hall)
+    # A stair from the hall's north side up to the loading gallery.
+    cells.stairs(36, 55, 0, 1, 9, 0.0, UP - 2.0, 2, 7.0, hexcolor('#585c60'), STEEL_TOP)
+    tunnels = Builder('Hall')
+    cells.build(tunnels, X0, Y0)
+    tunnels.finish()
+    stacks = Builder('Containers')
+    COLORS = [hexcolor(c) for c in ('#b5432f', '#2f6db5', '#3d8f4a', '#c9a227', '#7a4fa0', '#8a8f96')]
+    for x in range(-48, 49, 16):
+        for y in range(-66, 67, 8):
+            if random.random() < 0.25 or (abs(y + 40) < 6 and x < -30) or (abs(y - 75) < 8 and x < -10):
+                continue
+            h = 2.6 * random.choice([2, 3, 3, 4])
+            stacks.box(x - 6, y - 1.25, x + 6, y + 1.25, 0.0, h, random.choice(COLORS))
+    stacks.finish()
+    crane = Builder('crane')
+    STEEL_Y = hexcolor('#d9a521')
+    crane.box(-62.0, -60.0 - 1.0, 62.0, -60.0 + 1.0, 10.6, 11.6, STEEL_Y)
+    crane.box(-6.0, -60.0 - 1.25, 6.0, -60.0 + 1.25, 6.4, 9.0, hexcolor('#b5432f'))
+    beam(crane, (0.0, -60.0, 9.0), (0.0, -60.0, 10.6), 0.3, hexcolor('#3a3b3d'))
+    mover(crane, 'crane', (0.0, -60.0, 0.0), 'slide', 40.0)
+    mover_path('crane', [(0.0, 60.0, 0.0)])
+    collider('crane', 1, (0.0, -60.0, 11.1), (62.0, 1.0, 0.5))
+    collider('crane', 2, (0.0, -60.0, 7.7), (6.0, 1.25, 1.3))
+    engine = Builder('engine')
+    engine.box(-1.6, -5.0, 1.6, 5.0, 0.4, 3.6, hexcolor('#2d5a3a'), hexcolor('#3a3b3d'))
+    mover(engine, 'engine', (0.0, 0.0, 0.0), 'path', 60.0)
+    mover_path('engine', loop_points([(-58, -74, 0), (58, -74, 0), (58, 74, 0), (-58, 74, 0)], 10.0))
+    north, south, east, west = math.pi / 2, -math.pi / 2, 0.0, math.pi
+    stage_track('Container sprint', [
+        (-58.0, -60.0, 3.0, north, 2.6, 2.2),
+        (0.0, 74.0, 3.0, east, 2.6, 2.2, [(4.0, 78.0, 3.5), (4.0, 86.0, 6.0)]),
+        (4.0, 96.0, 10.5, north, 3.0, 2.5, [(5.0, 108.0, 17.0), (8.0, 100.0, 21.0), (8.0, 64.0, 21.0)]),
+        (40.0, 56.0, 21.0, east, 3.0, 2.2),
+        (20.0, 48.0, 21.0, west, 3.0, 2.2, [(8.0, 60.0, 21.0), (8.0, 108.0, 21.0), (5.0, 113.0, 20.0)]),
+        (4.0, 106.0, 15.5, south, 3.0, 2.5, [(4.0, 88.0, 7.5), (4.0, 78.0, 3.5), (40.0, 72.0, 3.0)]),
+        (58.0, 0.0, 3.0, south, 2.6, 2.2),
+        (0.0, -74.0, 3.0, west, 2.6, 2.2),
+    ])
+    spawn(-56.0, -40.0, 0.0, 0.0)
+    orbit(0.0, -74.0, 10.5, 3.0)
+
+def cave_link(b, points, color, seed=0, size=(6.5, 5.5)):
+    """A rough tube from one part of a cave to another (both ends square
+    to a grid line, with a straight lead in), walled round at both ends.
+    Returns both mouths for `cave_shell`."""
+    rx, ry = size
+    rings = tube(b, points, color, wild=lambda t: 1.0, size=lambda t: (rx, ry), seed=seed)
+    return [mouth(b, rings[0], 3.4, None, back=True, build=False), mouth(b, rings[-1], 3.4, None, build=False)]
+
+def journey_lavatube():
+    """Stage S7: lava tubes from the crystal caves to the volcano, over a
+    river of lava. Five chambers: the west, the great magma hall, the
+    east, the north and a dead end south. The low way runs west, hall,
+    east, through a passage the lava slowly rises to seal; the high ways
+    are tubes up and over, west to north to east (over the low passage),
+    and up from the hall to the north. Lava falls pour from the
+    ceilings; basalt islands stand in the lava."""
+    random.seed(40)
+    HALF = 180.0
+    ground(HALF, hexcolor('#ff6a1f'))
+    enclosed()
+    X0 = Y0 = -180.0
+    cells = Cells()
+    exit_piece(cells, 'lavatube caves', 'B', (-108.0, -52.0), 's', LAVA_ROCK, X0, Y0)
+    exit_piece(cells, 'lavatube volcano', 'A', (108.0, 52.0), 'n', LAVA_ROCK, X0, Y0)
+    tunnels = Builder('Tubes')
+    cells.build(tunnels, X0, Y0)
+    rock = cave_rock((0.42, 0.25, 0.2))
+    WEST, MID, EAST, NORTH, SOUTH = (-110.0, -20.0), (0.0, 0.0), (110.0, 20.0), (10.0, 110.0), (-20.0, -112.0)
+    def space(x, y):
+        rough = 0.85 + 0.3 * noise2(x, y, 15.0, 3)
+        h = max(
+            dome_at(x, y, *WEST, 32, 28, 24) * rough,
+            dome_at(x, y, *MID, 44, 38, 34) * rough,
+            dome_at(x, y, *EAST, 32, 28, 24) * rough,
+            dome_at(x, y, *NORTH, 34, 30, 26) * rough,
+            dome_at(x, y, *SOUTH, 24, 20, 16) * rough,
+            passage_at(x, y, [(-82, -18), (-38, -6)], 13.0, 17.0) * rough,
+            passage_at(x, y, [(40, 2), (82, 14)], 12.0, 13.0),
+            passage_at(x, y, [(-6, -34), (-18, -92)], 11.0, 14.0) * rough,
+        )
+        return h if h > 1.0 else 0.0
+    mouths = [
+        cave_exit(tunnels, [(-108, -35, 0.5), (-108, -39, 0.5), (-108, -46, 0), (-108, -52, 0)], rock, seed=5),
+        cave_exit(tunnels, [(108, 35, 0.5), (108, 39, 0.5), (108, 46, 0), (108, 52, 0)], rock, seed=6),
+    ]
+    mouths += cave_link(tunnels, [(-110, 0, 4), (-110, 4, 4), (-110, 8, 4), (-100, 38, 18), (-62, 82, 26), (-30, 110, 10),
+                                  (-13, 110, 4), (-9, 110, 4), (-5, 110, 4)], rock, seed=7)
+    mouths += cave_link(tunnels, [(30, 110, 4), (34, 110, 4), (38, 110, 4), (80, 114, 26), (130, 92, 30), (152, 52, 24),
+                                  (150, 16, 8), (142, 15, 4), (138, 15, 4), (134, 15, 4), (130, 15, 4)], rock, seed=8)
+    mouths += cave_link(tunnels, [(0, 30, 4), (0, 34, 4), (0, 38, 4), (6, 60, 14), (10, 78, 6), (10, 82, 4), (10, 86, 4), (10, 90, 4)],
+                        rock, seed=9)
+    tunnels.finish()
+    cave_shell('Lava tube', HALF, 5.0, space, lambda x, y: 0.0, rock, mouths, floors=False)
+    rocks = Builder('Basalt')
+    BASALT = [hexcolor(c) for c in ('#3a2c2a', '#4a3632', '#2f2422')]
+    for cx, cy, r, n in ((0, 0, 30, 9), (-110, -20, 18, 4), (10, 110, 18, 4), (-20, -112, 14, 3)):
+        for _ in range(n):
+            a, d = random.uniform(0, 2 * math.pi), random.uniform(0, r)
+            x, y = cx + d * math.cos(a), cy + d * math.sin(a)
+            if space(x, y) > 10:
+                prism(rocks, x, y, random.uniform(2.0, 4.5), 0.0, random.uniform(1.0, 5.0), random.choice(BASALT))
+    rocks.finish()
+    # Lava falls from cracks in the ceilings.
+    falls = Builder('Lava falls')
+    LAVA_FALL = hexcolor('#ffa23a')
+    for x, y, a in ((18, -18, 0.3), (-22, 14, 1.9), (-104, -4, 0.8), (18, 120, 2.6), (116, 8, 1.2), (-26, -104, 0.4)):
+        top = space(x, y) - 0.5
+        if top > 4:
+            tx, ty = math.cos(a) * 3, math.sin(a) * 3
+            sheet(falls, (x - tx, y - ty), (x + tx, y + ty), 0.0, top, LAVA_FALL)
+    still(falls, 'lava falls')
+    # The lava rising in the low passage, then draining.
+    plate = Builder('lava')
+    plate.flat(36.0, -14.0, 86.0, 30.0, -0.5, hexcolor('#ff6a1f'))
+    mover(plate, 'lava', (0.0, 0.0, 0.0), 'slide', 18.0)
+    mover_path('lava', [(0.0, 0.0, 9.0)])
+    collider('lava', 1, (61.0, 8.0, -1.5), (25.0, 22.0, 1.0))
+    for k in range(6):
+        e = Builder(f'ember {k}')
+        octahedron(e, 0.5, hexcolor('#ffd27a'))
+        x, y = random.choice((MID, NORTH, WEST))
+        x, y = x + random.uniform(-15, 15), y + random.uniform(-15, 15)
+        mover(e, f'ember {k}', (x, y, 1.0), 'slide', 4.0 + k, phase=0.2 * k)
+        mover_path(f'ember {k}', [(x, y, 14.0)])
+    stage_track('Magma loop', [
+        (-70.0, -15.0, 6.0, 0.27, 4.0, 4.0),
+        (60.0, 8.0, 5.0, 0.28, 4.0, 3.5),
+        (138.0, 15.0, 9.5, 0.0, 4.0, 4.0),
+        (24.0, 110.0, 6.0, math.pi, 4.0, 4.0),
+        (10.0, 84.0, 9.5, -math.pi / 2, 4.0, 4.0),
+        (0.0, 20.0, 6.0, -math.pi / 2, 5.0, 4.0),
+        (-48.0, -9.0, 6.0, math.pi + 0.27, 4.0, 4.0),
+    ])
+    spawn(-100.0, -20.0, 0.0, 0.0)
+    orbit(0.0, 0.0, 14.0, 20.0)
+
+
+{'town': town, 'mountains': mountains, 'canyon': canyon, 'archipelago': archipelago, 'skylands': skylands, 'garage': garage, 'citytracks': citytracks,
+ 'journey_city': journey_city, 'journey_city_night': lambda: journey_city(at_night=True), 'journey_subway': journey_subway, 'journey_caves': journey_caves,
+ 'journey_grotto': journey_grotto, 'journey_canyon': journey_canyon, 'journey_falls': journey_falls,
+ 'journey_skylands': journey_skylands, 'journey_smoke': journey_smoke, 'journey_volcano': journey_volcano,
+ 'journey_seam': journey_seam, 'journey_mine': journey_mine, 'journey_freight': journey_freight,
+ 'journey_lavatube': journey_lavatube}[kind]()
 finish_file()

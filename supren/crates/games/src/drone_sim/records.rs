@@ -17,7 +17,7 @@ pub const TOP: usize = 3;
 pub const STREAK_TOP: usize = 3;
 /// Tracks with records at once. Every copy of the records costs stack in
 /// the save path, so slots stay small and near the number of tracks.
-const SLOTS: usize = 22;
+const SLOTS: usize = 32;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
 pub struct Records {
@@ -25,12 +25,45 @@ pub struct Records {
 }
 
 /// One track's tables, in tenths of a second, fastest first; 0 is empty.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, MaxSize)]
+/// Saved as 14 fixed bytes rather than varints, which would take up to
+/// 21: every byte here is paid for many times over in the USB request
+/// buffers sized to the largest game's scores.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TrackRecords {
     /// `key` of the track; 0 is a free slot.
     track: u16,
     pub laps: [u16; TOP],
     pub streaks: [u16; STREAK_TOP],
+}
+
+const PACKED: usize = 2 * (1 + TOP + STREAK_TOP);
+
+impl Serialize for TrackRecords {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut bytes = [0u8; PACKED];
+        let words = [self.track].into_iter().chain(self.laps).chain(self.streaks);
+        for (pair, word) in bytes.chunks_exact_mut(2).zip(words) {
+            pair.copy_from_slice(&word.to_le_bytes());
+        }
+        bytes.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TrackRecords {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes = <[u8; PACKED]>::deserialize(deserializer)?;
+        let mut words = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        let mut next = || words.next().unwrap_or(0);
+        Ok(Self {
+            track: next(),
+            laps: core::array::from_fn(|_| next()),
+            streaks: core::array::from_fn(|_| next()),
+        })
+    }
+}
+
+impl MaxSize for TrackRecords {
+    const POSTCARD_MAX_SIZE: usize = PACKED;
 }
 
 impl Records {
@@ -183,5 +216,16 @@ mod tests {
         );
         assert_eq!(records.get("W", "NEW").laps, [60, 0, 0]);
         assert_eq!(records.get("W", "T1").laps[0], 50);
+    }
+
+    #[test]
+    fn records_round_trip_as_fixed_bytes() {
+        let mut records = Records::default();
+        records.submit("W", "T", |_| true, 1234.5, Some(4321.0));
+        let mut buffer = [0u8; Records::POSTCARD_MAX_SIZE];
+        let used = postcard::to_slice(&records, &mut buffer).unwrap().len();
+        assert_eq!(used, SLOTS * PACKED);
+        let back: Records = postcard::from_bytes(&buffer[..used]).unwrap();
+        assert_eq!(back, records);
     }
 }

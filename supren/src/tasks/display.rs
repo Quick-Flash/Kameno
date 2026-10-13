@@ -25,6 +25,7 @@ use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_core::ui::renderer::{GlyphCache, UiRenderer};
 use supren_protocol::entity::EntityValue;
 use supren_protocol::messages::CalibrationTarget;
+use supren_render::STRIP_HEIGHT;
 use task_runtime::event_task;
 use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
 use task_runtime::task_handle::TaskHandle;
@@ -37,7 +38,6 @@ use task_runtime::task_handle::TaskHandle;
 // 320 % STRIP_HEIGHT must equal 0 for even division. 32 rows = 10 strips
 // per frame. Smaller strips reduce cooperative poll latency but measured
 // 29fps versus 42fps, so scheduler work stealing handles latency instead.
-const STRIP_HEIGHT: usize = 32;
 type AboutStrip = supren_render::StripBuffer<
     { DISPLAY_WIDTH as usize },
     STRIP_HEIGHT,

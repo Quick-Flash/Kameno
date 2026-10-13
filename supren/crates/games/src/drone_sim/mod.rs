@@ -12,9 +12,12 @@
 mod collide;
 mod depth;
 mod menu;
+mod movers;
 pub mod options;
 mod parallel;
 pub mod physics;
+#[cfg(test)]
+mod qa;
 mod race;
 mod records;
 pub mod renderer;
@@ -94,9 +97,11 @@ pub struct DroneSim {
     menu_nav: MenuNav,
     pick_nav: MenuNav,
     track_nav: MenuNav,
-    /// The world being flown, raced or benchmarked.
+    /// The world being flown, raced or benchmarked; portals change it.
     world: &'static World,
-    /// The track raced, in `world.tracks`.
+    /// The world picked: where the flight started and the track is.
+    home: &'static World,
+    /// The track raced, in `home.tracks`.
     track: usize,
     race: Race,
     settings_sel: usize,
@@ -178,21 +183,28 @@ impl DroneSim {
     /// The track being raced.
     #[no_panic]
     fn track(&self) -> Option<&'static Track> {
-        self.world.tracks.get(self.track)
+        self.home.tracks.get(self.track)
+    }
+
+    /// Whether the drone is in the picked world, where the track is.
+    #[no_panic]
+    fn at_home(&self) -> bool {
+        core::ptr::eq(self.world, self.home)
     }
 
     /// Back to the start of the track being raced.
     #[no_panic]
     fn race_start(&self) -> Drone {
         match self.track() {
-            Some(track) => Drone::race_start(self.world, track),
-            None => Drone::spawn(self.world),
+            Some(track) => Drone::race_start(self.home, track),
+            None => Drone::spawn(self.home),
         }
     }
 
     #[no_panic]
     fn start(&mut self, mode: Mode, world: &'static World, track: usize) {
         self.world = world;
+        self.home = world;
         self.track = track;
         self.page = match mode {
             Mode::Fly => {
@@ -224,7 +236,7 @@ impl DroneSim {
         };
         let (rank, streak_rank) =
             data.scores
-                .submit(self.world.name, track.name, exists, lap.time, lap.streak);
+                .submit(self.home.name, track.name, exists, lap.time, lap.streak);
         if rank.is_some() || streak_rank.is_some() {
             data.mark_scores_dirty();
         }
@@ -335,6 +347,7 @@ impl GamePlugin for DroneSim {
             pick_nav: MenuNav::new(),
             track_nav: MenuNav::new(),
             world: worlds::ALL[0],
+            home: worlds::ALL[0],
             track: 0,
             race: Race::default(),
             settings_sel: 0,
@@ -382,11 +395,12 @@ impl GamePlugin for DroneSim {
                 if c.cancel_pressed() || c.pause_pressed() {
                     self.page = Page::Menu;
                 } else if c.a == ButtonAction::Pressed {
+                    self.world = self.home;
                     if self.page == Page::Race {
                         self.drone = self.race_start();
                         self.race.restart();
                     } else {
-                        self.drone = Drone::spawn(self.world);
+                        self.drone = Drone::spawn(self.home);
                     }
                 }
                 GameRequest::None
@@ -426,9 +440,19 @@ impl GamePlugin for DroneSim {
             while self.frame < target {
                 let from = self.drone.position;
                 let t0 = self.now();
-                self.drone.frame(self.sticks, &tuning, self.world);
+                self.drone.frame_at(self.sticks, &tuning, self.world, t0);
                 self.frame += 1;
+                let to = self.drone.position;
+                if let Some(portal) = self.world.portals.iter().find(|portal| {
+                    race::crossing(&portal.opening, from, to).is_some()
+                        || race::crossing(&portal.opening, to, from).is_some()
+                }) {
+                    self.drone.carry(portal);
+                    self.world = portal.to;
+                    continue;
+                }
                 if self.page == Page::Race
+                    && self.at_home()
                     && let Some(track) = self.track()
                 {
                     let (to, t1) = (self.drone.position, self.now());
@@ -488,7 +512,7 @@ impl GamePlugin for DroneSim {
         let clock = self.clock();
         let course = self
             .track()
-            .filter(|_| self.page == Page::Race)
+            .filter(|_| self.page == Page::Race && self.at_home())
             .map(|track| Course {
                 gates: track.gates,
                 path: track.path,
@@ -595,7 +619,7 @@ impl GamePlugin for DroneSim {
                 }
                 if race_hud && let Some(track) = self.track() {
                     let elapsed = self.race.elapsed(self.now());
-                    let record = data.scores.get(self.world.name, track.name).laps[0];
+                    let record = data.scores.get(self.home.name, track.name).laps[0];
                     menu::render_race_hud(
                         &mut target,
                         &self.race,

@@ -46,6 +46,42 @@ fn play() {
         shuffle: false,
     });
 }
+/// What the client wrote: played words, drains, stops. `room` words fit
+/// before `space` waits forever.
+#[derive(Default)]
+struct OutLog {
+    words: Vec<u32>,
+    drains: usize,
+    stops: usize,
+}
+struct FakeOut {
+    log: std::rc::Rc<std::cell::RefCell<OutLog>>,
+    scratch: Vec<u32>,
+    room: usize,
+}
+impl audio_client::PcmOut for FakeOut {
+    async fn space(&mut self) -> &mut [u32] {
+        if self.room == 0 {
+            std::future::pending::<()>().await;
+        }
+        let words = self.room.min(self.scratch.len());
+        &mut self.scratch[..words]
+    }
+    fn commit(&mut self, words: usize) {
+        self.room -= words;
+        self.log
+            .borrow_mut()
+            .words
+            .extend_from_slice(&self.scratch[..words]);
+    }
+    async fn drain(&mut self) {
+        self.log.borrow_mut().drains += 1;
+    }
+    async fn stop(&mut self) {
+        self.log.borrow_mut().stops += 1;
+    }
+}
+
 fn stopped() {
     assert!(matches!(
         NOW_PLAYING.try_take().expect("status expected").status,
@@ -281,11 +317,17 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
         });
     }
 
-    let (audio_producer, mut audio_consumer) = audio_client::split_audio_pool();
+    let log = std::rc::Rc::new(std::cell::RefCell::new(OutLog::default()));
+    // Two reads' worth of mono frames fit; the third waits.
+    let out = FakeOut {
+        log: log.clone(),
+        scratch: vec![0; 4096],
+        room: 2 + 2 + AUDIO_READ_BYTES,
+    };
     let mut client = Box::pin(audio_client::run(
         requests_tx,
         replies_rx,
-        audio_producer,
+        out,
         || {},
         || 100,
     ));
@@ -334,14 +376,12 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     ));
     reply(&mut replies_tx, SdPlaybackReply::Complete);
     pending(client.as_mut());
-    let end_marker = audio_consumer.try_receive().unwrap();
-    assert_eq!(end_marker.get().frames, 0);
-    audio_consumer.release(end_marker);
+    assert_eq!(log.borrow().drains, 1);
     stopped();
     pending(client.as_mut());
     assert!(requests_rx.try_receive().is_none());
 
-    // Last PCM reply precedes exactly one end marker; no extra read beyond EOF.
+    // Last PCM reply precedes exactly one drain; no extra read beyond EOF.
     play();
     pending(client.as_mut());
     assert!(matches!(
@@ -362,23 +402,18 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
         },
     );
     pending(client.as_mut());
-    let chunk = audio_consumer.try_receive().unwrap();
-    assert_eq!(chunk.get().frames, 2);
-    assert_eq!(&chunk.get().data[..2], &[0x0001_0001, 0x0002_0002]);
-    audio_consumer.release(chunk);
+    assert_eq!(log.borrow().words, [0x0001_0001, 0x0002_0002]);
     assert!(matches!(
         request(&mut requests_rx),
         SdPlaybackRequest::Close
     ));
+    assert_eq!(log.borrow().drains, 1);
     reply(&mut replies_tx, SdPlaybackReply::Complete);
     pending(client.as_mut());
-    let end_marker = audio_consumer.try_receive().unwrap();
-    assert_eq!(end_marker.get().frames, 0);
-    audio_consumer.release(end_marker);
+    assert_eq!(log.borrow().drains, 2);
     stopped();
     pending(client.as_mut());
     assert!(requests_rx.try_receive().is_none());
-    assert!(audio_consumer.try_receive().is_none());
 
     // Empty music directory leaves shuffle stopped rather than reading closed file.
     PLAYBACK_CONTROL.signal(PlaybackCommand::ShuffleNext);
@@ -391,10 +426,8 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     pending(client.as_mut());
     stopped();
     assert!(requests_rx.try_receive().is_none());
-    // Stop bumps the generation once the in-flight SD exchange completes;
-    // a chunk already published for the old generation is left in place
-    // (not actively drained — see audio_client::run's comment) for the
-    // real consumer's own generation check to discard.
+    // Stop cuts off queued audio once the in-flight SD exchange completes;
+    // the block that exchange returned is still written first.
     play();
     pending(client.as_mut());
     assert!(matches!(
@@ -404,7 +437,7 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     reply(&mut replies_tx, SdPlaybackReply::Opened { channels: 1 });
     pending(client.as_mut());
     assert!(matches!(request(&mut requests_rx), SdPlaybackRequest::Read));
-    let generation = audio_client::AUDIO_GENERATION.load(core::sync::atomic::Ordering::Acquire);
+    let stops = log.borrow().stops;
     PLAYBACK_CONTROL.signal(PlaybackCommand::Stop);
     let mut data = PcmBuffer::acquire().unwrap();
     data.bytes_mut()[..4].copy_from_slice(&[1, 0, 2, 0]);
@@ -417,26 +450,19 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
         },
     );
     pending(client.as_mut());
+    assert_eq!(log.borrow().words.len(), 4);
+    assert_eq!(log.borrow().stops, stops + 1);
     assert!(matches!(
         request(&mut requests_rx),
         SdPlaybackRequest::Close
     ));
-    let stale = audio_consumer
-        .try_receive()
-        .expect("chunk published before Stop bumped the generation");
-    assert_eq!(stale.get().generation, generation);
-    audio_consumer.release(stale);
-    assert_ne!(
-        generation,
-        audio_client::AUDIO_GENERATION.load(core::sync::atomic::Ordering::Acquire)
-    );
     reply(&mut replies_tx, SdPlaybackReply::Complete);
     pending(client.as_mut());
     stopped();
-    assert!(audio_consumer.try_receive().is_none());
     assert!(requests_rx.try_receive().is_none());
-    // Fill both decoded chunks, then cancel while third PCM reply waits for
-    // a free chunk. Lease must survive backpressure and release on cancellation.
+    // Fill the output, then cancel while the third PCM reply waits for room.
+    // The SD buffer lease must survive backpressure and release on
+    // cancellation.
     play();
     pending(client.as_mut());
     assert!(matches!(
@@ -468,17 +494,10 @@ fn unavailable_sd_and_playback_failures_reply_then_wait_for_user() {
     assert!(requests_rx.try_receive().is_none());
     drop(client);
     assert!(PcmBuffer::acquire().is_some());
-    for sample in 1..=2 {
-        let chunk = audio_consumer.try_receive().unwrap();
-        assert_eq!(chunk.get().frames, AUDIO_READ_BYTES / 2);
-        assert!(
-            chunk
-                .get()
-                .data
-                .iter()
-                .all(|&word| word == sample * 0x0001_0001)
-        );
-        audio_consumer.release(chunk);
+    let log = log.borrow();
+    let words = &log.words[4..];
+    assert_eq!(words.len(), AUDIO_READ_BYTES);
+    for (sample, read) in (1..=2).zip(words.chunks(AUDIO_READ_BYTES / 2)) {
+        assert!(read.iter().all(|&word| word == sample * 0x0001_0001));
     }
-    assert!(audio_consumer.try_receive().is_none());
 }

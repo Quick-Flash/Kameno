@@ -933,3 +933,38 @@ Tuned on the device against Liftoff, matching throttle-up, the stop after a punc
 - The check looks at the gate's own island only. Including neighbors raised one gate onto 50 m legs and dropped another to the floor.
 - Where a rope bridge joins two islands one after the other on the tour, the bridge underpass is the first island's gate. Its own gate would have stood in the bridge.
 - Skylands now converts with no warnings, and draws 200 m.
+
+### Taller worlds, portals, the first journey worlds (2026-10-12)
+
+- Heights stored at 1/128 m (was 1/256 m): geometry to 240 m, ceilings to 255 m. All worlds regenerated; polygon counts move by a few from quad merging.
+- `World::portals`: a `Portal` is an opening (a `Gate`) linked to the matching portal in another world. Crossing it either way carries position, velocity and attitude through the two openings' frames (`Portal::carry_point`/`carry_vector`, `Drone::carry`) and switches the world drawn and flown. The race keeps its track in the picked world (`home`); gates count only there.
+- Converter: `Portal <name>` empties pair across worlds by name (exactly two, same size, else an error). `Enclosed` empty: no clouds or fence.
+- Generator: `Cells` (4 m cell tunnels and rooms), `s_bend` (the shared piece around a portal: each world keeps its own leg and a sealed stub of the other, out of sight from the portal), cave ceilings as a height field over the floor with a frame wall where a cell tunnel breaks into a cave.
+- Worlds: `journey_city` (6,457 polygons), `journey_subway` (1,537), `journey_caves` (2,739). Release flash 3.53 -> 3.77 MB; RAM unchanged.
+- Test: around every portal, a sphere is pushed the same way in both worlds (0.1 m tolerance: faces split into different triangles in each world give a sphere touching a flat face near an inner diagonal a small sideways push). Host renders from the same spot relative to the portal match pixel for pixel.
+
+### Cave floors, tubes, movers (2026-10-13)
+
+- Caves have rock floors: a floor height field under the ceiling one (ceiling = floor + open height), meeting where the open height falls to 0. Grid 6.25 m: at 5 m a view down the gallery overflowed the 2,048-polygon frame (4,545 polygons now, peak 1,697 in a sweep of every 10 m at three heights and eight headings; city 1,794).
+- `tube` sweeps a passage along a spline with a ten-corner cross-section that morphs from the box tunnel's rectangle (joining a cell tunnel exactly) to rough rock; `mouth` walls its end where it opens into a cave. The subway's tunnel turns to rock over 70 m into the caves.
+- `movers.rs`: `Mover` (f32 mesh, motion, period, phase, box colliders), poses for path (closed, by distance, upright, facing along), slide (eased), spin and swing (Rodrigues). Drawn in the even part after the course; pushed out of colliders each physics step after the map, shoved by the box's own velocity. `Drone::frame_at` takes the clock.
+- Converter: `Mover <name>` meshes leave the map's triangles; custom properties via `export_extras`; `Path`/`Collider` empties; path loops smoothed to 2 m points.
+- First movers: city cars on three loops and a blimp (collider), the subway's works train (slide, collider), the caves' turning crystal slab (spin, collider), a wisp and bats. Release flash 3.84 MB; RAM unchanged.
+
+### The whole journey network, first versions (2026-10-13)
+
+- `World::fogs`: boxes that fill the view with one color while the camera is inside (prepare skips everything; the background reads as ground in the fog's color, no sun). Portals inside a fog need no matching surroundings; the portal test only checks the other end is in fog too. Converter: `Fog <name>` empties with a `color` property.
+- Generator builders: `exit_piece` (an S-bend piece at a given edge and heading, for either side), `cave_shell` (floor and ceiling height fields with mouths cut out), `cave_exit` (tube from cave rock to a tunnel piece, with a mouth), `rock_block` (a block with tunnel openings), `sky_island`, `still` (scenery drawn, never collided), `fog`/`fog_portal`.
+- Ten new worlds, all linked: grotto, canyon, falls, skylands, smoke, volcano, seam, mine, freight, lava tube; the caves gained the grotto and lava tube exits, the city the freight line. Portals: four S-bend tunnels more, five fog links.
+- Sweep (every 10 m, five heights, eight headings) of all thirteen: worst 1,665 polygons (caves), no drops after thinning the city towers' window bands (5,966 polygons).
+- Ceiling check: the ceiling rounds up to 10 m, so geometry may reach 235 m, not 241 m; the converter's message now says so.
+- Release flash 4.41 MB; RAM unchanged.
+
+### Journey QA, collision fixes, second pass on the worlds (2026-10-13)
+
+- `qa.rs` (ignored tests, run on demand): `journey_qa` searches each journey world from its spawn on a 3 m grid (steps checked with the real collision code), checks every portal is reached, in enclosed worlds checks nothing reached has open sky overhead and renders around (with the sky shown) for holes; `journey_budget` sweeps polygons and spans; `journey_trace_check` lists the triangles a path crosses.
+- Collision fixes found by it, both affecting every map: (1) a step that crosses a polygon's plane was tested at the end point's projection, which misses steep faces the step went straight through; it is now tested where it crosses; (2) a point on an edge two triangles share could fall outside both by rounding; the inside test has 1 mm of slack.
+- Cave holes found and fixed: tube mouths tilted by the spline; shells trimmed a grid row short of mouths; passages running behind a mouth; floors skipped under water beyond the water disc; a passage off the map's edge. Mouths now stand on grid lines, square, the cave's space zeroed behind them, and the wall around a tube is the cave's own outline on that line filled round the tube's end (`mouth_wall`, `fill_between`).
+- Enclosed worlds fill the background with the floor color (tests can show the sky): sub-pixel polygons skipped far away no longer let daylight through.
+- Movers: a negative period runs backwards.
+- Second pass: multi-level `Cells` (spans per column); `terrain_mouths` (tunnel mouths in a wall on a grid line of a height field, cheeks at its ends); city, subway, seam, mine, freight, canyon, skylands, volcano and falls rebuilt. Release flash 4.70 MB; RAM unchanged.

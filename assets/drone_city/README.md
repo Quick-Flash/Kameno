@@ -64,6 +64,31 @@ several.
     through the Garage track's last frames.
   300 m.
 
+- The journey (`journey_*.blend`): thirteen worlds joined by portals into one network (see
+  `docs/drone-world-network.md`).
+  - Regions:
+    - `journey_city`: towers, a canal with low bridges, an elevated metro, a fountain plaza, and a
+      park hill whose retaining wall holds the subway and freight tunnels.
+    - `journey_caves`: the crystal hub.
+    - `journey_canyon`: a river split round a mesa, a dam, a slot-canyon loop, arches, hoodoos;
+      the river runs off the edge of the world.
+    - `journey_skylands`: eighteen islands, waterfalls, bridges, ruins, rock rings, a castle.
+    - `journey_volcano`: a lava lake round a smoking cone, basalt spirals, lava falls; tunnels in
+      the crater wall's cliffs.
+    - `journey_mine`: three levels round a 110 m shaft.
+  - Stages between them:
+    - `journey_subway`: three levels.
+    - `journey_grotto`.
+    - `journey_falls`.
+    - `journey_smoke`.
+    - `journey_seam`: three levels.
+    - `journey_freight`: a container maze and a loading gallery.
+    - `journey_lavatube`.
+
+  `cargo test -p supren-games --release journey_qa -- --ignored --nocapture` flies a search from
+  each journey world's spawn to every portal and looks for sky showing inside caves and tunnels;
+  `journey_budget` sweeps the polygons and spans drawn.
+
 To add a world, save a new `.blend` here with a lowercase name; the name shown in the game is the
 file name. After editing any world, run `cargo xtask drone-city`. It exports every `.blend` with
 Blender (which must be on PATH) and writes `supren/crates/games/src/drone_sim/worlds/`. Then
@@ -77,7 +102,8 @@ Every world but the city is made by `generate.py`, a Blender script:
 blender -b --factory-startup --python assets/drone_city/generate.py -- town assets/drone_city/town.blend
 ```
 
-The world names are `town`, `mountains`, `canyon`, `archipelago`, `skylands` and `garage`. Each
+The world names are `town`, `mountains`, `canyon`, `archipelago`, `skylands`, `garage`,
+`journey_city`, `journey_subway` and `journey_caves`. Each
 world is seeded, so the script remakes the same file. Edit the script rather than the generated
 `.blend`: a hand edit is lost the next time the world is generated.
 
@@ -87,6 +113,11 @@ It is also a worked example of everything below:
 - keeping chunks under the vertex limit (the garage's `pieces`);
 - laying out tracks with `track()`, which takes a list of stops and makes the frames, flags,
   ladders, natural openings, repeats and the `Gate`/`Spawn` empties.
+- tunnels and rooms on a grid of 4 m columns, each holding spans at any height, so levels stack
+  and tall spans are shafts between them (`Cells`); caves as a ceiling height field over a floor
+  one (`cave_shell`), with tubes from cave rock to tunnels (`cave_exit`) and walls fitted to the
+  cave's own outline where they meet; hills and cliffs with tunnel mouths in a wall on a grid line
+  (`terrain_mouths`); the shared S-bend around a portal (`s_bend`, `exit_piece`).
 
 The city is the Pico3D city patched by hand. `citytracks` only named its course and added the
 reversed track.
@@ -129,6 +160,30 @@ reversed track.
   cannot, it prints a warning with the spot. To steer it, add empties named
   `Via <track> 03.1`, `Via <track> 03.2`, ... : points the line passes after that track's gate
   03, in order.
+- **Portal empties (optional).** A Cube empty named `Portal <name>` joins this world to the one
+  other world with a `Portal <name>`: crossing its rectangle either way moves the drone to the same
+  spot around the other one. Place it like a gate (X half the width, Z half the height, +Y the way
+  through), the same way round in both worlds, in the middle of a piece both worlds model exactly
+  alike, such as an S-bend tunnel whose ends are out of sight from the portal. Both must be the
+  same size. The generator's `s_bend` builds such a piece, and a test checks that the
+  surroundings match.
+- **Fog empties (optional).** A Cube empty named `Fog <name>` with a custom property `color`
+  (`#rrggbb`) fills the view with that color while the camera is inside it: spray, smoke, a
+  waterfall's curtain. A portal inside a fog needs no matching surroundings, only room to fly
+  through the fog in both worlds. The generator's `fog` and `fog_portal` place them.
+- **Enclosed empty (optional).** An empty named `Enclosed` marks a world that is all inside rock
+  (caves, tunnels): the game draws no clouds and no boundary fence there.
+- **Movers (optional).** A mesh named `Mover <name>` moves on the world clock instead of being
+  part of the map. Its custom properties: `motion` (`path`, `slide`, `spin` or `swing`), `period`
+  (seconds per loop, turn, swing, or there and back), `phase` (0-1, where it starts), `axis` (`x`,
+  `y` or `z`, the object's own, for spin and swing) and `amplitude` (degrees, for swing). Its
+  origin is the point it turns about or slides from.
+  - A path: empties `Path <name> 01`, `02`, ... around a closed loop (smoothed); model the mover at
+    its origin facing +Y, and it faces along the path, upright.
+  - A slide: one empty `Path <name> 01`, where it slides to.
+  - Cube empties `Collider <name> 01`, ... make it block the drone, pushing it along when it moves
+    into it. Without them it is scenery the drone flies through.
+  At most 256 vertices each; keep them small, as every mover in range is drawn every frame.
 - **Orbit empty (optional).** Sets the benchmark's circle: an empty named `Orbit` at the circle's
   center and height, its X scale the radius. Without one the benchmark circles x -25, z 0 at 26 m
   with a 28 m radius (made for the city), which can end up inside the scenery of other maps.
@@ -169,12 +224,12 @@ Modifiers are applied on export.
 
 - **Vertices per chunk.** At most 256 vertices per 10 m chunk, counting each unique position once.
   The converter names the chunk that goes over.
-- **Height.** Everything must stay within 113 m of the ground. The flight ceiling is 60 m, or 15 m
+- **Height.** Everything must stay within 235 m of the ground. The flight ceiling is 60 m, or 15 m
   above the tallest geometry or gate if that is higher (in 10 m steps); the game's clouds drift
   30 m above it, out of reach.
 - **Ground color.** Give the Ground the sky's color (`#8cbede`) for a world over open sky: the
   game then draws the boundary grid on the floor as well as the ceiling.
-- **Units.** Positions are rounded to 1/1024 m across and 1/256 m in height, and colors to RGB565.
+- **Units.** Positions are rounded to 1/1024 m across and 1/128 m in height, and colors to RGB565.
 - **Draw distance.** The game draws at least 160 m around the drone, and farther (up to 250 m)
   in sparse worlds: the converter picks the farthest distance at which no spot has more polygons
   within reach than the whole city (3,813, which runs at 30 fps). It skips polygons smaller than a

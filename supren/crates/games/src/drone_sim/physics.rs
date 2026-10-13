@@ -5,7 +5,7 @@
 //! Rate-mode (acro) quadcopter flight model. Fixed steps driven by frame
 //! count, never wall time: identical stick input gives an identical flight.
 //! World Y is up; body axes are kept as world-space unit vectors.
-use super::world::{Track, World};
+use super::world::{Portal, Track, World};
 use crate::input::Sticks;
 use supren_no_panic::no_panic;
 
@@ -114,6 +114,17 @@ pub struct Drone {
     pub spin: f32,
 }
 impl Drone {
+    /// Moved through `portal` into its world, keeping speed and attitude
+    /// relative to the shared surroundings.
+    #[no_panic]
+    pub fn carry(&mut self, portal: &Portal) {
+        self.position = portal.carry_point(self.position);
+        self.velocity = portal.carry_vector(self.velocity);
+        self.right = portal.carry_vector(self.right);
+        self.up = portal.carry_vector(self.up);
+        self.forward = portal.carry_vector(self.forward);
+    }
+
     /// Landed at the world's spawn point, level, facing its heading.
     #[no_panic]
     pub fn spawn(world: &World) -> Self {
@@ -150,16 +161,23 @@ impl Drone {
         }
     }
 
-    /// Advances one display frame.
-    #[no_panic]
+    /// Advances one display frame at clock 0, for worlds without movers.
+    #[cfg(test)]
     pub fn frame(&mut self, sticks: Sticks, tuning: &Tuning, world: &World) {
-        for _ in 0..STEPS_PER_FRAME {
-            self.step(sticks, tuning, world);
+        self.frame_at(sticks, tuning, world, 0.0);
+    }
+
+    /// Advances one display frame starting `clock` seconds into the
+    /// session, where the world's movers stand.
+    #[no_panic]
+    pub fn frame_at(&mut self, sticks: Sticks, tuning: &Tuning, world: &World, clock: f32) {
+        for step in 0..STEPS_PER_FRAME {
+            self.step(sticks, tuning, world, clock + step as f32 * STEP_S);
         }
     }
 
     #[no_panic]
-    fn step(&mut self, sticks: Sticks, tuning: &Tuning, world: &World) {
+    fn step(&mut self, sticks: Sticks, tuning: &Tuning, world: &World, clock: f32) {
         let [roll, pitch, yaw] = tuning.rates;
         let angle = |stick: f32, rates: &Rates| rate(stick, rates) * STEP_S;
         // Stick forward tips the nose down.
@@ -210,6 +228,15 @@ impl Drone {
 
         let on_floor =
             super::collide::resolve(world, previous, &mut self.position, &mut self.velocity);
+        for mover in world.movers {
+            mover.push(
+                clock + STEP_S,
+                STEP_S,
+                super::collide::RADIUS,
+                &mut self.position,
+                &mut self.velocity,
+            );
+        }
         if self.position[1] < GROUND_Y {
             self.position[1] = GROUND_Y;
             self.velocity[1] = self.velocity[1].max(0.0);
@@ -783,7 +810,7 @@ mod tests {
             };
             // One step: drag from exactly this velocity.
             let no_gravity = drone.velocity[1] - GRAVITY * STEP_S;
-            drone.step(Sticks::default(), tuning, city());
+            drone.step(Sticks::default(), tuning, city(), 0.0);
             let gained = [
                 drone.velocity[0] - velocity[0],
                 drone.velocity[1] - no_gravity,

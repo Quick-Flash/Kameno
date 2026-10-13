@@ -13,7 +13,9 @@ remain reproducible under display/game load. Audio moves after ADC validation.
   affine executor, excluded from worker placement and stealing.
 - Affine polling consumes one ready batch. Tasks still need bounded polls.
 - ADC service runs on **core 1, SWI_IRQ_0, P1**. Peripheral initialization runs
-  in thread mode before interrupt executor start. No audio IRQ executor exists.
+  in thread mode before interrupt executor start. No audio IRQ executor exists:
+  the audio task decodes straight into a 23 ms I2S DMA ring, so the whole
+  ring is slack against late polls (Drone City keeps both cores drawing).
 - ADC IRQ copies at most one complete 256-sample (512-byte) block per
   activation and publishes it overwrite-latest (`Signal`, own dedicated
   hardware spinlock — not a FIFO; see design correction in
@@ -83,7 +85,7 @@ Current firmware already has:
 - Work stealing while peer runs long poll.
 - Atomic exclusion preventing concurrent polls of one task.
 - Boot pinning for sensitive hardware initialization.
-- Migratable audio producer and I2S playback tasks after audited setup.
+- Migratable audio task after audited setup.
 - Stable audio under current hardware stress testing.
 
 Plan does not replace those mechanisms unless tests expose defect.

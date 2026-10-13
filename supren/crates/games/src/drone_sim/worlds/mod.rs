@@ -8,14 +8,42 @@ mod archipelago;
 mod canyon;
 mod city;
 mod garage;
+mod journey_canyon;
+mod journey_caves;
+mod journey_city;
+mod journey_city_night;
+mod journey_falls;
+mod journey_freight;
+mod journey_grotto;
+mod journey_lavatube;
+mod journey_mine;
+mod journey_seam;
+mod journey_skylands;
+mod journey_smoke;
+mod journey_subway;
+mod journey_volcano;
 mod mountains;
 mod skylands;
 mod town;
-pub static ALL: [&World; 7] = [
+pub static ALL: [&World; 21] = [
     &archipelago::WORLD,
     &canyon::WORLD,
     &city::WORLD,
     &garage::WORLD,
+    &journey_canyon::WORLD,
+    &journey_caves::WORLD,
+    &journey_city::WORLD,
+    &journey_city_night::WORLD,
+    &journey_falls::WORLD,
+    &journey_freight::WORLD,
+    &journey_grotto::WORLD,
+    &journey_lavatube::WORLD,
+    &journey_mine::WORLD,
+    &journey_seam::WORLD,
+    &journey_skylands::WORLD,
+    &journey_smoke::WORLD,
+    &journey_subway::WORLD,
+    &journey_volcano::WORLD,
     &mountains::WORLD,
     &skylands::WORLD,
     &town::WORLD,

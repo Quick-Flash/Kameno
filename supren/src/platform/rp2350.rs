@@ -22,7 +22,7 @@ use task_runtime::define_cpu_monitor_task;
 
 use crate::define_usb_task;
 
-pub const TOTAL_TASKS: usize = 12;
+pub const TOTAL_TASKS: usize = 11;
 pub const TOTAL_CORES: usize = 2;
 pub(crate) const CORE1_STACK_SIZE: usize = 64 * 1024;
 const GAME_ENTRY_STACK_RESERVE: usize = 8 * 1024;

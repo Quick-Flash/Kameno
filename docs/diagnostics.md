@@ -137,9 +137,10 @@ executor on core 1), so treat small shares as upper bounds.
 
 Current probes (audio path): `sd_read_rtt` (request to reply, including
 time queued behind file ops), `sd_read_pcm` (SD work alone), `sd_open_rtt`,
-`sd_file_op`, `sd_music_list`, `audio_pool_wait` (producer blocked on a
-full pool), `audio_ring_frames` and `audio_ready_chunks` (buffered audio
-after each playback refill), `audio_underruns` (per window),
+`sd_file_op`, `sd_music_list`, `audio_ring_wait` (audio task waiting for
+room in the full I2S ring), `audio_ring_frames` (audio queued in the ring
+before each write; the minimum is the low-water mark), `audio_underruns`
+(per window),
 `wav_data_offset_mod512` (recorded per track open; 0 means sector-aligned PCM,
 read with multi-block SD commands).
 

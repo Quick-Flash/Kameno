@@ -32,8 +32,8 @@ use std::process::Command;
 use supren_build::DynError;
 
 /// Stored units per meter along X, Y, Z (as `drone_sim::world::UNITS`):
-/// heights are coarser so they reach 128 m in an i16.
-const UNITS: [f64; 3] = [1024.0, 256.0, 1024.0];
+/// heights are coarser so they reach 256 m in an i16.
+const UNITS: [f64; 3] = [1024.0, 128.0, 1024.0];
 /// Highest the drawn course line runs over the bottom of an opening, m.
 const LINE_HEIGHT: f64 = 4.0;
 /// The flight ceiling: the lowest, and how far above the tallest geometry
@@ -81,13 +81,19 @@ pub fn convert(root: &Path) -> Result<(), DynError> {
     }
     // Every world converts before any file changes, so a failure leaves
     // the last good worlds in place.
-    let mut modules = Vec::new();
+    let mut scenes = Vec::new();
     for name in &names {
-        println!("{name}:");
         let glb = glb_dir.join(format!("{name}.glb"));
         export(&assets.join(format!("{name}.blend")), &glb)?;
-        let scene = read_glb(&fs::read(&glb)?)?;
-        modules.push(pack(name, &scene).map_err(|e| format!("{name}.blend: {e}"))?);
+        let mut scene = read_glb(&fs::read(&glb)?)?;
+        scene.portals.sort_by(|a, b| a.0.cmp(&b.0));
+        scenes.push(scene);
+    }
+    let links = link_portals(&names, &scenes)?;
+    let mut modules = Vec::new();
+    for ((name, scene), links) in names.iter().zip(&scenes).zip(&links) {
+        println!("{name}:");
+        modules.push(pack(name, scene, links).map_err(|e| format!("{name}.blend: {e}"))?);
     }
     // Generated modules only: drop worlds whose .blend is gone.
     for entry in fs::read_dir(&worlds_dir)? {
@@ -126,8 +132,53 @@ pub fn convert(root: &Path) -> Result<(), DynError> {
     Ok(())
 }
 
-/// One world's module source.
-fn pack(name: &str, scene: &Scene) -> Result<String, DynError> {
+/// Each world's portals, in name order: the world (module name) each
+/// leads to and the matching portal's index there. A portal's name pairs
+/// it with the one portal of the same name in another world.
+fn link_portals(names: &[String], scenes: &[Scene]) -> Result<Vec<Vec<(String, usize)>>, DynError> {
+    let mut found: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+    for (w, scene) in scenes.iter().enumerate() {
+        for (p, (portal, _)) in scene.portals.iter().enumerate() {
+            found.entry(portal.as_str()).or_default().push((w, p));
+        }
+    }
+    let mut links = Vec::new();
+    for (w, scene) in scenes.iter().enumerate() {
+        let mut ours = Vec::new();
+        for (portal, matrix) in &scene.portals {
+            let ends = &found[portal.as_str()];
+            let [a, b] = ends.as_slice() else {
+                let worlds: Vec<&str> = ends.iter().map(|&(w, _)| names[w].as_str()).collect();
+                return Err(format!(
+                    "{portal:?} is in {worlds:?}; each portal name must be in exactly two worlds"
+                )
+                .into());
+            };
+            let &(other, exit) = if a.0 == w { b } else { a };
+            if other == w {
+                return Err(format!("{}.blend has two {portal:?}", names[w]).into());
+            }
+            let size = |m: &Matrix| {
+                [0, 1].map(|c| (0..3).map(|r| m[r][c] * m[r][c]).sum::<f64>().sqrt())
+            };
+            let (here, there) = (size(matrix), size(&scenes[other].portals[exit].1));
+            if (0..2).any(|k| (here[k] - there[k]).abs() > 0.01) {
+                return Err(format!(
+                    "{portal:?} is {here:?} m in {} but {there:?} m in {}; make both the same",
+                    names[w], names[other]
+                )
+                .into());
+            }
+            ours.push((names[other].clone(), exit));
+        }
+        links.push(ours);
+    }
+    Ok(links)
+}
+
+/// One world's module source. `links` are its portals' destinations, as
+/// `link_portals` returns them.
+fn pack(name: &str, scene: &Scene, links: &[(String, usize)]) -> Result<String, DynError> {
     // Nothing hides geometry below the ground (it is only a background
     // color), so it is cut off there.
     let triangles: Vec<(bool, Triangle)> = scene
@@ -185,7 +236,7 @@ fn pack(name: &str, scene: &Scene) -> Result<String, DynError> {
     for (xyz, color) in pieces {
         let (index, local) = grid.local(xyz).ok_or_else(|| {
             format!(
-                "triangle at {:?} m is more than 128 m above or below the ground",
+                "triangle at {:?} m is more than 256 m above or below the ground",
                 meters(xyz)
             )
         })?;
@@ -280,7 +331,7 @@ fn pack(name: &str, scene: &Scene) -> Result<String, DynError> {
     // Gate directions can land near constants such as 1/sqrt(2).
     out += "#![allow(clippy::approx_constant)]\n";
     out += "use super::super::renderer::{Chunk, IndexedPolygon};\n";
-    out += "use super::super::world::{Gate, Track, World};\n";
+    out += "use super::super::world::{Gate, Portal, Track, World};\n";
     out += &format!(
         "static VERTICES: [[i16; 3]; {}] = [\n",
         packed_vertices.len()
@@ -340,11 +391,9 @@ fn pack(name: &str, scene: &Scene) -> Result<String, DynError> {
         );
     let ceiling = CEILING.max(((top + HEADROOM) / 10.0).ceil() * 10.0);
     if ceiling * UNITS[1] > f64::from(i16::MAX) {
-        return Err(format!(
-            "geometry reaches {top:.0} m; at most {:.0} m fit",
-            f64::from(i16::MAX) / UNITS[1] - HEADROOM
-        )
-        .into());
+        // The ceiling goes up in 10 m steps and must fit an i16.
+        let highest = (f64::from(i16::MAX) / UNITS[1] / 10.0).floor() * 10.0 - HEADROOM;
+        return Err(format!("geometry reaches {top:.0} m; at most {highest:.0} m fit").into());
     }
     let obstacles = Obstacles::new(&triangles, grid.size);
     let mut added = 0;
@@ -424,9 +473,49 @@ fn pack(name: &str, scene: &Scene) -> Result<String, DynError> {
         out += &format!("    {entry},\n");
     }
     out += "];\n";
+    // Portals: the marker box like a gate's, its +Y the same way through
+    // in both worlds.
+    out += &format!("static PORTALS: [Portal; {}] = [\n", links.len());
+    for ((_, m), (to, exit)) in scene.portals.iter().zip(links) {
+        let column = |c: usize| [m[0][c], m[1][c], m[2][c]];
+        let through = column(2).map(|v| -v);
+        let length = through.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+        out += &format!(
+            "    Portal {{ opening: Gate {{ center: {}, across: {}, up: {}, through: {}, point: 0 }}, to: &super::{to}::WORLD, exit: {exit} }},\n",
+            vector([m[0][3], m[1][3], m[2][3]]),
+            vector(column(0)),
+            vector(column(1)),
+            vector(through.map(|v| v / length)),
+        );
+    }
+    out += "];\n";
+    let mover_count = scene.movers.len();
+    if mover_count > 0 {
+        out += "use super::super::movers::{Collider, Motion, Mover};\n";
+    }
+    out += &movers(scene)?;
+    out += &format!(
+        "static FOGS: [super::super::world::Fog; {}] = [\n",
+        scene.fogs.len()
+    );
+    for (m, color) in &scene.fogs {
+        let hex = u32::from_str_radix(color.trim_start_matches('#'), 16)
+            .map_err(|_| format!("fog color {color:?}: write it #rrggbb"))?;
+        let [r, g, b] = [hex >> 16, (hex >> 8) & 0xff, hex & 0xff];
+        let rgb565 = (r * 31 / 255) << 11 | (g * 63 / 255) << 5 | (b * 31 / 255);
+        let column = |c: usize| [m[0][c], m[1][c], m[2][c]];
+        out += &format!(
+            "    super::super::world::Fog {{ center: {}, axes: [{}, {}, {}], color: 0x{rgb565:04x} }},\n",
+            vector([m[0][3], m[1][3], m[2][3]]),
+            vector(column(0)),
+            vector(column(1)),
+            vector(column(2))
+        );
+    }
+    out += "];\n";
     let far = draw_distance(&grid, &counts);
     out += &format!(
-        "pub static WORLD: World = World {{ name: {:?}, size: {}, chunks: &CHUNKS, vertices: &VERTICES, polygons: &POLYGONS, reach: {reach}, ground: 0x{ground:04x}, ceiling: {}, far: {}, spawn: {}, spawn_forward: {}, orbit: {}, tracks: &TRACKS }};\n",
+        "pub static WORLD: World = World {{ name: {:?}, size: {}, chunks: &CHUNKS, vertices: &VERTICES, polygons: &POLYGONS, reach: {reach}, ground: 0x{ground:04x}, ceiling: {}, far: {}, spawn: {}, spawn_forward: {}, orbit: {}, tracks: &TRACKS, portals: &PORTALS, enclosed: {}, movers: &MOVERS, fogs: &FOGS, sky: 0x{:04x}, clouds: 0x{:04x}, sun: {} }};\n",
         name.to_uppercase().replace('_', " "),
         grid.size,
         float(ceiling),
@@ -446,15 +535,210 @@ fn pack(name: &str, scene: &Scene) -> Result<String, DynError> {
             }
             None => "[-25.0, 26.0, 0.0, 28.0]".to_string(),
         },
+        scene.enclosed,
+        sky_color(scene, "color", 0x8dfb)?,
+        sky_color(scene, "clouds", 0xef7d)?,
+        scene.sky.as_ref().and_then(|s| s["sun"].as_bool()).unwrap_or(true),
     );
     let quads = packed_polygons.iter().filter(|(v, _)| v[3] != v[2]).count();
     println!(
-        "  {} m square, {} polygons ({quads} quads), {} vertices, max {max_chunk_vertices} vertices/chunk, {shared} chunks shared, {} tracks, {gate_count} gates, {added} course bends added, ceiling {ceiling} m, draws {far} m",
+        "  {} m square, {} polygons ({quads} quads), {} vertices, max {max_chunk_vertices} vertices/chunk, {shared} chunks shared, {} tracks, {gate_count} gates, {added} course bends added, {mover_count} movers, ceiling {ceiling} m, draws {far} m",
         grid.size * 10,
         packed_polygons.len(),
         packed_vertices.len(),
         track_entries.len(),
     );
+    Ok(out)
+}
+
+/// An RGB565 color from the `Sky` object's property `key`, or `default`.
+fn sky_color(scene: &Scene, key: &str, default: u16) -> Result<u16, DynError> {
+    let Some(value) = scene.sky.as_ref().and_then(|s| s[key].as_str()) else {
+        return Ok(default);
+    };
+    rgb565(value)
+}
+
+/// `#rrggbb` as RGB565.
+fn rgb565(value: &str) -> Result<u16, DynError> {
+    let hex = u32::from_str_radix(value.trim_start_matches('#'), 16)
+        .map_err(|_| format!("color {value:?}: write it #rrggbb"))?;
+    let [r, g, b] = [hex >> 16, (hex >> 8) & 0xff, hex & 0xff];
+    Ok(((r * 31 / 255) << 11 | (g * 63 / 255) << 5 | (b * 31 / 255)) as u16)
+}
+
+// ---- Movers ----
+
+/// The `MOVERS` static and its parts, as `world::Mover`s: vertices in
+/// meters from the object's origin (in the object's own frame for a path,
+/// so it can face along it; world axes otherwise), paths smoothed into
+/// points every 2 m, colliders in the same frame as the vertices.
+fn movers(scene: &Scene) -> Result<String, DynError> {
+    let float = |v: f64| format!("{:?}", v as f32);
+    let vector = |v: [f64; 3]| format!("[{}, {}, {}]", float(v[0]), float(v[1]), float(v[2]));
+    let mut out = String::new();
+    let mut entries = Vec::new();
+    for (k, mover) in scene.movers.iter().enumerate() {
+        let name = &mover.name;
+        let m = &mover.matrix;
+        let origin = [m[0][3], m[1][3], m[2][3]];
+        let column = |c: usize| [m[0][c], m[1][c], m[2][c]];
+        let unit = |v: [f64; 3]| {
+            let length = v.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-9);
+            v.map(|x| x / length)
+        };
+        let motion = mover.extras["motion"].as_str().unwrap_or("");
+        let period = mover.extras["period"].as_f64().unwrap_or(8.0);
+        let phase = mover.extras["phase"].as_f64().unwrap_or(0.0);
+        // Blender's object X, Y, Z are glTF's X, -Z, Y.
+        let axis = match mover.extras["axis"].as_str().unwrap_or("z") {
+            "x" => unit(column(0)),
+            "y" => unit(column(2)).map(|v| -v),
+            _ => unit(column(1)),
+        };
+        // A path mover's frame: the object's rotation, to undo.
+        let frame = [unit(column(0)), unit(column(1)), unit(column(2))];
+        let local = |p: [f64; 3]| {
+            let d = [0, 1, 2].map(|i| p[i] - origin[i]);
+            if motion == "path" {
+                frame.map(|axis| axis[0] * d[0] + axis[1] * d[1] + axis[2] * d[2])
+            } else {
+                d
+            }
+        };
+        let markers = |list: &[(String, Matrix)], kind: &str| -> Vec<Matrix> {
+            let prefix = format!("{kind} {name} ");
+            let mut found: Vec<(&String, Matrix)> = list
+                .iter()
+                .filter(|(n, _)| n.starts_with(&prefix))
+                .map(|(n, m)| (n, *m))
+                .collect();
+            found.sort_by(|a, b| a.0.cmp(b.0));
+            found.into_iter().map(|(_, m)| m).collect()
+        };
+        let path: Vec<[f64; 3]> = markers(&scene.paths, "Path")
+            .iter()
+            .map(|m| [m[0][3], m[1][3], m[2][3]])
+            .collect();
+
+        // Vertices shared by position, polygons merged into quads.
+        let mut points: Vec<[i64; 3]> = Vec::new();
+        let mut index: HashMap<[i64; 3], usize> = HashMap::new();
+        let mut triangles = Vec::new();
+        for (xyz, color) in &mover.triangles {
+            let mut corners = [0; 3];
+            for (c, slot) in corners.iter_mut().enumerate() {
+                let p = [xyz[c * 3], xyz[c * 3 + 1], xyz[c * 3 + 2]];
+                *slot = *index.entry(p).or_insert_with(|| {
+                    points.push(p);
+                    points.len() - 1
+                });
+            }
+            triangles.push((corners, *color));
+        }
+        if points.len() > 0x100 {
+            return Err(format!("mover {name:?} has {} vertices; at most 256", points.len()).into());
+        }
+        let polygons = merge_quads(&triangles, &points);
+        let meters: Vec<[f64; 3]> = points
+            .iter()
+            .map(|p| local([0, 1, 2].map(|i| p[i] as f64 / UNITS[i])))
+            .collect();
+        let colliders: Vec<([f64; 3], [[f64; 3]; 3])> = markers(&scene.colliders, "Collider")
+            .iter()
+            .map(|c| {
+                let center = local([c[0][3], c[1][3], c[2][3]]);
+                let axes = [0, 1, 2].map(|a| {
+                    let v = [c[0][a], c[1][a], c[2][a]];
+                    if motion == "path" {
+                        frame.map(|f| f[0] * v[0] + f[1] * v[1] + f[2] * v[2])
+                    } else {
+                        v
+                    }
+                });
+                (center, axes)
+            })
+            .collect();
+        let length = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let radius = meters
+            .iter()
+            .map(|&p| length(p))
+            .chain(colliders.iter().map(|(c, axes)| {
+                length(*c) + axes.iter().map(|&a| length(a)).sum::<f64>()
+            }))
+            .fold(0.0, f64::max);
+        let motion_source = match motion {
+            "path" => {
+                if path.len() < 3 {
+                    return Err(format!("mover {name:?} follows a path: give it 3 or more Path {name} NN empties").into());
+                }
+                let mut smooth = Vec::new();
+                let n = path.len();
+                for i in 0..n {
+                    let p = [path[(i + n - 1) % n], path[i], path[(i + 1) % n], path[(i + 2) % n]];
+                    let steps = (distance(p[1], p[2]) / 2.0).ceil().max(1.0) as usize;
+                    for s in 0..steps {
+                        smooth.push(catmull_rom(p, s as f64 / steps as f64));
+                    }
+                }
+                out += &format!("static MOVER_{k}_PATH: [[f32; 3]; {}] = [\n", smooth.len());
+                for p in &smooth {
+                    out += &format!("    {},\n", vector(*p));
+                }
+                out += "];\n";
+                format!("Motion::Path(&MOVER_{k}_PATH)")
+            }
+            "slide" => {
+                let to = path.first().ok_or_else(|| format!("mover {name:?} slides: give it an empty Path {name} 01 where it slides to"))?;
+                format!("Motion::Slide {{ from: {}, to: {} }}", vector(origin), vector(*to))
+            }
+            "spin" => format!("Motion::Spin {{ origin: {}, axis: {} }}", vector(origin), vector(axis)),
+            "swing" => format!(
+                "Motion::Swing {{ origin: {}, axis: {}, amplitude: {} }}",
+                vector(origin),
+                vector(axis),
+                float(mover.extras["amplitude"].as_f64().unwrap_or(30.0).to_radians())
+            ),
+            other => {
+                return Err(format!("mover {name:?}: motion {other:?}; use path, slide, spin or swing").into());
+            }
+        };
+        out += &format!("static MOVER_{k}_VERTICES: [[f32; 3]; {}] = [\n", meters.len());
+        for p in &meters {
+            out += &format!("    {},\n", vector(*p));
+        }
+        out += "];\n";
+        out += &format!("static MOVER_{k}_POLYGONS: [IndexedPolygon; {}] = [\n", polygons.len());
+        for ([a, b, c, d], color) in &polygons {
+            out += &format!("    IndexedPolygon {{ vertices: [{a}, {b}, {c}, {d}], color: 0x{color:04x} }},\n");
+        }
+        out += "];\n";
+        out += &format!("static MOVER_{k}_COLLIDERS: [Collider; {}] = [\n", colliders.len());
+        for (center, axes) in &colliders {
+            out += &format!(
+                "    Collider {{ center: {}, axes: [{}, {}, {}] }},\n",
+                vector(*center),
+                vector(axes[0]),
+                vector(axes[1]),
+                vector(axes[2])
+            );
+        }
+        out += "];\n";
+        entries.push(format!(
+            "Mover {{ vertices: &MOVER_{k}_VERTICES, polygons: &MOVER_{k}_POLYGONS, radius: {}, motion: {motion_source}, period: {}, phase: {}, colliders: &MOVER_{k}_COLLIDERS }}",
+            float(radius),
+            float(period),
+            float(phase)
+        ));
+    }
+    out += &format!(
+        "static MOVERS: [super::super::movers::Mover; {}] = [\n",
+        entries.len()
+    );
+    for entry in &entries {
+        out += &format!("    {entry},\n");
+    }
+    out += "];\n";
     Ok(out)
 }
 
@@ -976,7 +1260,8 @@ fn export(blend: &Path, glb: &Path) -> Result<(), DynError> {
     let script = format!(
         "import bpy; bpy.ops.export_scene.gltf(filepath={:?}, export_format='GLB', \
          export_vertex_color='ACTIVE', export_normals=False, export_texcoords=False, \
-         export_materials='EXPORT', export_apply=True, export_hierarchy_full_collections=True)",
+         export_materials='EXPORT', export_apply=True, export_hierarchy_full_collections=True, \
+         export_extras=True)",
         glb.to_str().ok_or("non-UTF-8 path")?
     );
     let _ = fs::remove_file(glb);
@@ -1146,11 +1431,34 @@ fn chunk_entry(
 
 /// Every triangle in the scene, in world `UNITS`, with whether it belongs
 /// to the Ground collection; and the Spawn object's transform.
+/// A `Mover <name>` object: its world matrix, triangles in map units, and
+/// custom properties (`motion`, `period`, `phase`, `axis`, `amplitude`).
+struct MoverMesh {
+    name: String,
+    matrix: Matrix,
+    triangles: Vec<Triangle>,
+    extras: Value,
+}
+
 struct Scene {
     triangles: Vec<(bool, Triangle)>,
     spawn: Option<Matrix>,
     /// Gate markers by name.
     gates: Vec<(String, Matrix)>,
+    /// Portal markers by their name after `Portal `.
+    portals: Vec<(String, Matrix)>,
+    /// An object named `Enclosed`: the world is all inside rock.
+    enclosed: bool,
+    /// `Mover <name>` meshes, kept out of the map's triangles.
+    movers: Vec<MoverMesh>,
+    /// `Path <name> NN` and `Collider <name> NN` markers by full name.
+    paths: Vec<(String, Matrix)>,
+    colliders: Vec<(String, Matrix)>,
+    /// `Fog <name>` boxes and their `color` property (`#rrggbb`).
+    fogs: Vec<(Matrix, String)>,
+    /// An object named `Sky`: its properties `color`, `clouds` (`#rrggbb`)
+    /// and `sun` (true or false).
+    sky: Option<Value>,
     orbit: Option<Matrix>,
 }
 
@@ -1173,6 +1481,13 @@ fn read_glb(data: &[u8]) -> Result<Scene, DynError> {
         triangles: Vec::new(),
         spawn: None,
         gates: Vec::new(),
+        portals: Vec::new(),
+        enclosed: false,
+        movers: Vec::new(),
+        paths: Vec::new(),
+        colliders: Vec::new(),
+        fogs: Vec::new(),
+        sky: None,
         orbit: None,
     };
     let scene = &json["scenes"][json["scene"].as_u64().unwrap_or(0) as usize];
@@ -1287,10 +1602,34 @@ impl Gltf<'_> {
         if name == "Orbit" {
             out.orbit = Some(matrix);
         }
+        if name == "Enclosed" {
+            out.enclosed = true;
+        }
+        if name == "Sky" {
+            out.sky = Some(node["extras"].clone());
+        }
         if (name.starts_with("Gate ") || name.starts_with("Via ")) && node.get("mesh").is_none() {
             out.gates.push((name.to_string(), matrix));
         }
+        if let Some(portal) = name.strip_prefix("Portal ")
+            && node.get("mesh").is_none()
+        {
+            out.portals.push((portal.trim().to_string(), matrix));
+        }
+        if node.get("mesh").is_none() {
+            if name.starts_with("Path ") {
+                out.paths.push((name.to_string(), matrix));
+            }
+            if name.starts_with("Collider ") {
+                out.colliders.push((name.to_string(), matrix));
+            }
+            if name.starts_with("Fog ") {
+                let color = node["extras"]["color"].as_str().unwrap_or("#ffffff");
+                out.fogs.push((matrix, color.to_string()));
+            }
+        }
         if let Some(mesh) = node["mesh"].as_u64() {
+            let start = out.triangles.len();
             self.mesh(
                 name,
                 &self.json["meshes"][mesh as usize],
@@ -1298,6 +1637,15 @@ impl Gltf<'_> {
                 ground,
                 out,
             )?;
+            if let Some(mover) = name.strip_prefix("Mover ") {
+                let triangles = out.triangles.split_off(start).into_iter().map(|(_, t)| t).collect();
+                out.movers.push(MoverMesh {
+                    name: mover.trim().to_string(),
+                    matrix,
+                    triangles,
+                    extras: node["extras"].clone(),
+                });
+            }
         }
         for child in node["children"].as_array().into_iter().flatten() {
             self.visit(index(child)?, matrix, ground, out)?;
