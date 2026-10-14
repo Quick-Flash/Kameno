@@ -1,7 +1,9 @@
 [alias]
 xtask = "run --package xtask --"
 
-[target.thumbv8m.main-none-eabihf]
+# Match the bare-metal hard-float ARM target by cfg. Older Cargo versions
+# resolve dotted target names differently; this works on Linux and Windows.
+[target.'cfg(all(target_arch = "arm", target_os = "none", target_abi = "eabihf"))']
 # probe-rs 0.31.0 is required. Version 0.32.x loses SWD while flashing this
 # 2+ MiB RP235x image. supren-build checks version before using this runner.
 runner = "probe-rs run --chip RP235x --speed 10000 --disable-double-buffering --preverify"

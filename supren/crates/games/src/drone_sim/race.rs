@@ -68,6 +68,7 @@ impl Race {
     /// One frame of flight from `from` to `to`, between times `t0` and
     /// `t1` seconds. Crossing the next gate advances the race; finishing a
     /// lap returns it.
+    #[cfg(test)]
     #[no_panic]
     pub fn advance(
         &mut self,
@@ -82,6 +83,7 @@ impl Race {
     }
 
     /// Advance an explicitly selected checkpoint, including portal crossings.
+    #[cfg(test)]
     #[no_panic]
     pub fn advance_gate(
         &mut self,
@@ -96,6 +98,7 @@ impl Race {
     }
 
     /// One-way timing ends at the final checkpoint and requires a restart.
+    #[cfg(test)]
     #[no_panic]
     pub fn advance_sprint(
         &mut self,
@@ -109,6 +112,7 @@ impl Race {
         self.advance_checkpoint(gate, count, from, to, [t0, t1], true)
     }
 
+    #[cfg(test)]
     #[no_panic]
     fn advance_checkpoint(
         &mut self,
@@ -119,10 +123,25 @@ impl Race {
         times: [f32; 2],
         sprint: bool,
     ) -> Option<Lap> {
+        self.advance_with_radius(gate, count, [from, to], times, sprint, RADIUS)
+    }
+
+    /// Race checkpoint tolerance follows the active aircraft's collision envelope.
+    #[no_panic]
+    pub fn advance_with_radius(
+        &mut self,
+        gate: &Gate,
+        count: usize,
+        segment: [[f32; 3]; 2],
+        times: [f32; 2],
+        sprint: bool,
+        radius: f32,
+    ) -> Option<Lap> {
         if self.finished {
             return None;
         }
-        let fraction = crossing(gate, from, to)?;
+        let [from, to] = segment;
+        let fraction = crossing_with_radius(gate, from, to, radius)?;
         let time = times[0] + (times[1] - times[0]) * fraction;
         let crossed = self.next;
         self.next = if crossed + 1 < count { crossed + 1 } else { 0 };
@@ -168,6 +187,11 @@ impl Race {
 /// a fraction; `None` if it does not. The drone's radius counts as inside.
 #[no_panic]
 pub fn crossing(gate: &Gate, from: [f32; 3], to: [f32; 3]) -> Option<f32> {
+    crossing_with_radius(gate, from, to, RADIUS)
+}
+
+#[no_panic]
+pub fn crossing_with_radius(gate: &Gate, from: [f32; 3], to: [f32; 3], radius: f32) -> Option<f32> {
     let before = dot(sub(from, gate.center), gate.through);
     let after = dot(sub(to, gate.center), gate.through);
     if !(before < 0.0 && after >= 0.0) {
@@ -180,7 +204,7 @@ pub fn crossing(gate: &Gate, from: [f32; 3], to: [f32; 3]) -> Option<f32> {
     );
     let within = |half: [f32; 3]| {
         let length = supren_math::sqrt(dot(half, half));
-        length > 0.0 && dot(hit, half).abs() / length <= length + RADIUS
+        length > 0.0 && dot(hit, half).abs() / length <= length + radius
     };
     (within(gate.across) && within(gate.up)).then_some(fraction)
 }
@@ -198,6 +222,20 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_tolerance_uses_the_aircraft_radius() {
+        let g = gate([0.0, 2.0, 0.0]);
+        let from = [2.10, 2.0, 1.0];
+        let to = [2.10, 2.0, -1.0];
+        assert!(crossing_with_radius(&g, from, to, 0.17).is_some());
+        assert!(crossing_with_radius(&g, from, to, 0.05).is_none());
+        let mut race = Race::default();
+        race.advance_with_radius(&g, 2, [from, to], [0.0, 1.0], false, 0.05);
+        assert_eq!(race.next, 0);
+        race.advance_with_radius(&g, 2, [from, to], [0.0, 1.0], false, 0.17);
+        assert_eq!(race.next, 1);
+    }
 
     #[test]
     fn journey_courses_form_connected_loops_and_keep_lap_time_across_worlds() {
@@ -385,13 +423,17 @@ mod tests {
             // openings up to 30 m wide, all of them counting.
             for gate in track.gates {
                 let half = |v: [f32; 3]| supren_math::sqrt(dot(v, v));
-                let (width, height) = if track.gate_worlds.is_empty() {
+                let (width, height) = if super::super::race_field::is_field(
+                    super::super::worlds::find(world).unwrap(),
+                ) {
+                    (30.001, 30.001)
+                } else if track.gate_worlds.is_empty() {
                     (15.0, 10.0)
                 } else {
                     (40.0, 20.0)
                 };
-                assert!((1.5..=width).contains(&half(gate.across)), "{world}");
-                assert!((1.0..=height).contains(&half(gate.up)), "{world}");
+                assert!((0.762..=width).contains(&half(gate.across)), "{world}");
+                assert!((0.762..=height).contains(&half(gate.up)), "{world}");
             }
         }
         assert!(raced >= 2);

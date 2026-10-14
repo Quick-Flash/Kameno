@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Rate-mode (acro) quadcopter flight model. Fixed steps driven by frame
-//! count, never wall time: identical stick input gives an identical flight.
+//! count; the game loop catches up against wall time with a bounded backlog.
 //! World Y is up; body axes are kept as world-space unit vectors.
 use super::world::{Portal, Track, World};
 use crate::input::Sticks;
@@ -43,9 +43,11 @@ pub const BRAKE: f32 = discs(0.5);
 /// a flat plate or parachute, Cd about 1.2.
 pub const FALL: f32 = discs(1.2);
 /// Camera height when resting on the ground.
-const GROUND_Y: f32 = 0.3;
+#[cfg(test)]
+const GROUND_Y: f32 = super::collide::RADIUS;
 /// Closest the drone's center gets to the map edge.
-const EDGE_MARGIN: f32 = 0.3;
+#[cfg(test)]
+const EDGE_MARGIN: f32 = super::collide::RADIUS;
 /// Horizontal velocity kept per step while touching the ground.
 const GROUND_FRICTION: f32 = 0.9;
 /// Betaflight `RC_RATE_INCREMENTAL`: RC rate above 2.0 grows faster.
@@ -56,6 +58,9 @@ const RATE_LIMIT: f32 = 1998.0;
 /// Player-tunable flight feel, from `DroneOptions::tuning`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
+    /// Conservative spherical clearance envelope, metres; also the landed center height.
+    pub collision_radius: f32,
+    pub dynamics: Dynamics,
     /// Full-throttle thrust in g, in sea-level air.
     pub thrust_to_weight: f32,
     /// Throttle to thrust: 0 is linear, 1 is throttle squared (throttle
@@ -94,6 +99,30 @@ pub struct Tuning {
     pub focal: f32,
 }
 
+/// Optional extensions to our existing RPM/inflow model. Zero effects and
+/// unit forward drag preserve the original custom aircraft.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dynamics {
+    pub forward_drag_ratio: f32,
+    /// Maximum edgewise thrust gain; half reached at `lift_speed`.
+    pub lift: f32,
+    pub lift_speed: f32,
+    /// Sideways prop drag using the existing collective RPM, 1/s at full RPM.
+    pub prop_side_drag: f32,
+    pub rate_time: f32,
+    pub yaw_time: f32,
+}
+impl Dynamics {
+    pub const LEGACY: Self = Self {
+        forward_drag_ratio: 1.0,
+        lift: 0.0,
+        lift_speed: 8.0,
+        prop_side_drag: 0.0,
+        rate_time: 0.0,
+        yaw_time: 0.0,
+    };
+}
+
 /// Betaflight-type rates for one axis, as configurator numbers
 /// (RC rate 1.00, super rate 0.70, expo 0.00 = 666 deg/s).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,6 +141,8 @@ pub struct Drone {
     pub forward: [f32; 3],
     /// Prop speed, a share of full rpm; it lags the throttle.
     pub spin: f32,
+    /// Actual body angular rates: roll, pitch, yaw, in radians/second.
+    pub angular_rates: [f32; 3],
 }
 impl Drone {
     /// Moved through `portal` into its world, keeping speed and attitude
@@ -127,37 +158,38 @@ impl Drone {
 
     /// Landed at the world's spawn point, level, facing its heading.
     #[no_panic]
-    pub fn spawn(world: &World) -> Self {
-        Self::landed(world.spawn, world.spawn_forward)
+    pub fn spawn(world: &World, radius: f32) -> Self {
+        Self::landed(world.spawn, world.spawn_forward, radius)
     }
 
     /// Landed 10 m before `track`'s start gate, facing through it.
     #[no_panic]
-    pub fn race_start(world: &World, track: &Track) -> Self {
+    pub fn race_start(world: &World, track: &Track, radius: f32) -> Self {
         let Some(gate) = track.gates.first() else {
-            return Self::spawn(world);
+            return Self::spawn(world, radius);
         };
         let [x, _, z] = gate.through;
         let length = supren_math::sqrt(x * x + z * z);
         if length < 1e-6 {
-            return Self::spawn(world);
+            return Self::spawn(world, radius);
         }
-        Self::landed(track.start, [x / length, 0.0, z / length])
+        Self::landed(track.start, [x / length, 0.0, z / length], radius)
     }
 
     /// Resting on the ground at `at` (its height is the ground's), level,
     /// facing horizontal unit `forward`.
     #[no_panic]
-    fn landed(at: [f32; 3], forward: [f32; 3]) -> Self {
+    fn landed(at: [f32; 3], forward: [f32; 3], radius: f32) -> Self {
         let [x, y, z] = at;
         let up = [0.0, 1.0, 0.0];
         Self {
-            position: [x, y + GROUND_Y, z],
+            position: [x, y + radius, z],
             velocity: [0.0; 3],
             right: cross(forward, up),
             up,
             forward,
             spin: 0.0,
+            angular_rates: [0.0; 3],
         }
     }
 
@@ -179,13 +211,24 @@ impl Drone {
     #[no_panic]
     fn step(&mut self, sticks: Sticks, tuning: &Tuning, world: &World, clock: f32) {
         let [roll, pitch, yaw] = tuning.rates;
-        let angle = |stick: f32, rates: &Rates| rate(stick, rates) * STEP_S;
-        // Stick forward tips the nose down.
-        rotate(&mut self.forward, &mut self.up, angle(sticks.pitch, &pitch));
-        // Right roll dips the right side.
-        rotate(&mut self.right, &mut self.up, angle(sticks.roll, &roll));
-        // Right yaw swings the nose right.
-        rotate(&mut self.right, &mut self.forward, angle(sticks.yaw, &yaw));
+        let target = [
+            rate(sticks.roll, &roll),
+            rate(sticks.pitch, &pitch),
+            rate(sticks.yaw, &yaw),
+        ];
+        let times = [
+            tuning.dynamics.rate_time,
+            tuning.dynamics.rate_time,
+            tuning.dynamics.yaw_time,
+        ];
+        for ((actual, target), time) in self.angular_rates.iter_mut().zip(target).zip(times) {
+            *actual = response(*actual, target, time);
+        }
+        let [roll, pitch, yaw] = self.angular_rates.map(|rate| rate * STEP_S);
+        // Stick forward tips the nose down; right roll dips the right side.
+        rotate(&mut self.forward, &mut self.up, pitch);
+        rotate(&mut self.right, &mut self.up, roll);
+        rotate(&mut self.right, &mut self.forward, yaw);
         self.orthonormalize();
 
         // Throttle sets thrust in still air; thrust goes with rpm squared.
@@ -210,6 +253,22 @@ impl Drone {
             air * tuning.prop_brake,
             air * tuning.prop_fall,
         );
+        let sideways = sub(self.velocity, scale(self.up, inflow));
+        let sideways_squared = dot(sideways, sideways);
+        // Fresh edgewise air increases lift, saturating smoothly with speed.
+        // Axial inflow reduces the gain. Never amplify windmilling braking.
+        let lift = edgewise_lift(
+            sideways_squared,
+            inflow,
+            tuning.pitch_speed,
+            &tuning.dynamics,
+        );
+        let axial = axial + axial.max(0.0) * lift;
+        let along_forward = dot(self.velocity, self.forward);
+        let forward_drag = tuning.drag_xy * (tuning.dynamics.forward_drag_ratio - 1.0);
+        // Extend the existing prop model across the prop plane. Reuse the same
+        // RPM state as axial inflow, unloading, braking and fall cushioning.
+        let prop_side_drag = air * tuning.dynamics.prop_side_drag * self.spin;
         // Frame drag grows with the square of airspeed, the same at any
         // throttle, with its own coefficient along the up axis.
         let speed = supren_math::sqrt(dot(self.velocity, self.velocity));
@@ -219,37 +278,49 @@ impl Drone {
             let along_up = self.up[axis] * inflow;
             let drag = air
                 * speed
-                * (tuning.drag_xy * (self.velocity[axis] - along_up) + tuning.drag_z * along_up);
+                * (tuning.drag_xy * (self.velocity[axis] - along_up)
+                    + tuning.drag_z * along_up
+                    + forward_drag * self.forward[axis] * along_forward)
+                + prop_side_drag * sideways[axis];
             let acceleration = self.up[axis] * axial - gravity - drag;
             // Semi-implicit Euler: new velocity moves the position.
             self.velocity[axis] += acceleration * STEP_S;
             self.position[axis] += self.velocity[axis] * STEP_S;
         }
 
-        let on_floor =
-            super::collide::resolve(world, previous, &mut self.position, &mut self.velocity);
+        let on_floor = super::collide::resolve_with_radius(
+            world,
+            tuning.collision_radius,
+            previous,
+            &mut self.position,
+            &mut self.velocity,
+        );
         for mover in world.movers {
             mover.push(
                 clock + STEP_S,
                 STEP_S,
-                super::collide::RADIUS,
+                tuning.collision_radius,
                 &mut self.position,
                 &mut self.velocity,
             );
         }
-        if self.position[1] < GROUND_Y {
-            self.position[1] = GROUND_Y;
+        if self.position[1] < tuning.collision_radius {
+            self.position[1] = tuning.collision_radius;
             self.velocity[1] = self.velocity[1].max(0.0);
         }
-        if on_floor || self.position[1] <= GROUND_Y {
+        if on_floor || self.position[1] <= tuning.collision_radius {
             self.velocity[0] *= GROUND_FRICTION;
             self.velocity[2] *= GROUND_FRICTION;
         }
         // Invisible wall: stop at the map edge and the ceiling.
-        let limit = world.half() - EDGE_MARGIN;
+        let limit = world.half() - tuning.collision_radius;
         for (axis, low, high) in [
             (0, -limit, limit),
-            (1, GROUND_Y, world.ceiling),
+            (
+                1,
+                tuning.collision_radius,
+                world.ceiling - tuning.collision_radius,
+            ),
             (2, -limit, limit),
         ] {
             let position = self.position[axis];
@@ -278,6 +349,24 @@ impl Drone {
         rotate(&mut forward, &mut up, -tilt);
         [self.right, up, forward]
     }
+}
+
+/// A zero lag preserves direct requested rates for legacy custom aircraft.
+#[no_panic]
+fn response(actual: f32, target: f32, time: f32) -> f32 {
+    if time <= 0.0 {
+        target
+    } else {
+        actual + (target - actual) * (STEP_S / (time + STEP_S))
+    }
+}
+
+#[no_panic]
+fn edgewise_lift(speed_squared: f32, inflow: f32, pitch_speed: f32, dynamics: &Dynamics) -> f32 {
+    let speed = dynamics.lift_speed.max(1.0);
+    dynamics.lift * speed_squared
+        / (speed_squared + speed * speed)
+        / (1.0 + inflow.max(0.0) / pitch_speed.max(1.0))
 }
 
 /// The props' push along the drone's up axis, m/s^2, for `still_air`
@@ -381,8 +470,33 @@ fn normalize(a: [f32; 3]) -> [f32; 3] {
 }
 
 #[cfg(test)]
+mod calibration;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aircraft_clearance_controls_spawn_floor_edges_and_ceiling() {
+        for aircraft in 0..=5 {
+            let mut options = super::super::options::DroneOptions::default();
+            options.flight.aircraft = aircraft;
+            let tuning = options.tuning();
+            let radius = tuning.collision_radius;
+            let world = &super::super::race_field::WORLD;
+            let mut drone = Drone::spawn(world, radius);
+            assert_eq!(drone.position[1], radius);
+            drone.frame(Sticks::default(), &tuning, world);
+            assert_eq!(drone.position[1], radius);
+            let start = Drone::race_start(world, &world.tracks[0], radius);
+            assert_eq!(start.position[1], radius);
+            drone.position = [world.half() + 1.0, world.ceiling + 1.0, -world.half() - 1.0];
+            drone.frame(Sticks::default(), &tuning, world);
+            assert_eq!(drone.position[0], world.half() - radius);
+            assert_eq!(drone.position[2], -world.half() + radius);
+            assert!(drone.position[1] <= world.ceiling - radius);
+        }
+    }
 
     /// RC rate 1.50 with super rate 0.50: 600 deg/s at full stick.
     const RATES: Rates = Rates {
@@ -391,6 +505,8 @@ mod tests {
         expo: 0.4,
     };
     const TUNING: Tuning = Tuning {
+        collision_radius: super::super::collide::RADIUS,
+        dynamics: Dynamics::LEGACY,
         thrust_to_weight: 4.0,
         thrust_curve: 0.0,
         idle: 0.0,
@@ -429,11 +545,138 @@ mod tests {
             forward: [0.0, 0.0, -1.0],
             // Props at hover speed for `HOVER` with `TUNING`.
             spin: 0.5,
+            angular_rates: [0.0; 3],
         }
     }
 
     fn close(a: f32, b: f32, tolerance: f32) -> bool {
         (a - b).abs() <= tolerance
+    }
+
+    #[test]
+    fn optional_side_lift_increases_hover_thrust_without_changing_stationary_hover() {
+        let tuning = Tuning {
+            dynamics: Dynamics {
+                lift: 0.5,
+                ..Dynamics::LEGACY
+            },
+            ..TUNING
+        };
+        let mut stationary = airborne();
+        stationary.frame(HOVER, &tuning, city());
+        assert!(stationary.velocity[1].abs() < 1e-5);
+        let mut original = Drone {
+            velocity: [6.0, 0.0, 0.0],
+            ..airborne()
+        };
+        let mut lifted = original;
+        original.frame(HOVER, &TUNING, city());
+        lifted.frame(HOVER, &tuning, city());
+        assert!(lifted.velocity[1] > original.velocity[1] + 0.04);
+        let dynamics = tuning.dynamics;
+        assert!(edgewise_lift(1e6, 0.0, 55.0, &dynamics) < dynamics.lift);
+        assert!(
+            edgewise_lift(36.0, 20.0, 55.0, &dynamics) < edgewise_lift(36.0, 0.0, 55.0, &dynamics)
+        );
+    }
+
+    #[test]
+    fn directional_drag_and_existing_rpm_state_control_sideways_prop_braking() {
+        let tuning = Tuning {
+            dynamics: Dynamics {
+                forward_drag_ratio: 0.5,
+                ..Dynamics::LEGACY
+            },
+            ..TUNING
+        };
+        let mut side = Drone {
+            velocity: [15.0, 0.0, 0.0],
+            ..airborne()
+        };
+        let mut forward = Drone {
+            velocity: [0.0, 0.0, -15.0],
+            ..airborne()
+        };
+        let mut rotor = side;
+        side.frame(HOVER, &tuning, city());
+        forward.frame(HOVER, &tuning, city());
+        assert!(-forward.velocity[2] > side.velocity[0]);
+        rotor.frame(
+            HOVER,
+            &Tuning {
+                dynamics: Dynamics {
+                    prop_side_drag: 0.4,
+                    ..Dynamics::LEGACY
+                },
+                ..TUNING
+            },
+            city(),
+        );
+        assert!(rotor.velocity[0] < side.velocity[0]);
+    }
+
+    #[test]
+    fn angular_response_delays_both_roll_and_yaw_then_decays_after_stick_release() {
+        let tuning = Tuning {
+            dynamics: Dynamics {
+                rate_time: 0.03,
+                yaw_time: 0.06,
+                ..Dynamics::LEGACY
+            },
+            ..TUNING
+        };
+        let mut drone = airborne();
+        let sticks = Sticks {
+            roll: 1.0,
+            yaw: 1.0,
+            ..HOVER
+        };
+        drone.frame(sticks, &tuning, city());
+        let [roll, _, yaw] = drone.angular_rates;
+        assert!(yaw > 0.0 && yaw < roll && roll < rate(1.0, &RATES));
+        drone.frame(HOVER, &tuning, city());
+        assert!(drone.angular_rates[0] > 0.0 && drone.angular_rates[0] < roll);
+        assert!(drone.angular_rates[2] > 0.0 && drone.angular_rates[2] < yaw);
+        assert_eq!(response(0.0, 3.0, 0.0), 3.0);
+    }
+
+    #[test]
+    fn every_aircraft_preset_stays_finite_and_replays_deterministically() {
+        for aircraft in 1..=5 {
+            let mut options = super::super::options::DroneOptions::default();
+            options.flight.aircraft = aircraft;
+            let tuning = options.tuning();
+            let fly = || {
+                let mut drone = airborne();
+                for frame in 0..900 {
+                    let t = frame as f32 / 30.0;
+                    drone.frame(
+                        Sticks {
+                            throttle: 0.4 + 0.3 * supren_math::sin(t),
+                            roll: 0.5 * supren_math::sin(t * 0.7),
+                            pitch: 0.4 * supren_math::cos(t * 1.1),
+                            yaw: 0.6 * supren_math::sin(t * 0.3),
+                        },
+                        &tuning,
+                        city(),
+                    );
+                }
+                drone
+            };
+            let drone = fly();
+            assert_eq!(drone, fly(), "aircraft {aircraft}");
+            assert!(
+                drone
+                    .position
+                    .iter()
+                    .chain(drone.velocity.iter())
+                    .chain(drone.angular_rates.iter())
+                    .all(|v| v.is_finite())
+            );
+            for axis in [drone.right, drone.up, drone.forward] {
+                assert!(close(dot(axis, axis), 1.0, 1e-5));
+            }
+        }
     }
 
     #[test]
@@ -622,7 +865,11 @@ mod tests {
             );
         }
         let limit = city().half() - EDGE_MARGIN;
-        assert_eq!(drone.position, [limit, city().ceiling, -limit], "{drone:?}");
+        assert_eq!(
+            drone.position,
+            [limit, city().ceiling - TUNING.collision_radius, -limit],
+            "{drone:?}"
+        );
         // Thrust and gravity reload velocity each step; it stays small.
         assert!(drone.velocity.iter().all(|v| v.abs() < 1.0), "{drone:?}");
     }

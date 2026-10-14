@@ -13,11 +13,24 @@ pub const RADIUS: f32 = 0.3;
 /// Surfaces whose normal points this far up hold the drone like ground.
 const FLOOR_NORMAL_Y: f32 = 0.7;
 
-/// Resolves contacts after a step from `previous` to `position`. Returns
-/// whether a floor holds the drone.
+/// Legacy envelope for scene-clearance regression tests and Custom aircraft.
+#[cfg(test)]
 #[no_panic]
 pub fn resolve(
     world: &World,
+    previous: [f32; 3],
+    position: &mut [f32; 3],
+    velocity: &mut [f32; 3],
+) -> bool {
+    resolve_with_radius(world, RADIUS, previous, position, velocity)
+}
+
+/// Resolves contacts after a step from `previous` to `position`. Returns
+/// whether a floor holds the drone.
+#[no_panic]
+pub fn resolve_with_radius(
+    world: &World,
+    radius: f32,
     previous: [f32; 3],
     position: &mut [f32; 3],
     velocity: &mut [f32; 3],
@@ -38,8 +51,8 @@ pub fn resolve(
             let from = sub(previous, origin);
             let mut to = sub(*position, origin);
             // Swept sphere bounds in map units.
-            let low = [0, 1, 2].map(|axis| (from[axis].min(to[axis]) - RADIUS) * UNITS[axis]);
-            let high = [0, 1, 2].map(|axis| (from[axis].max(to[axis]) + RADIUS) * UNITS[axis]);
+            let low = [0, 1, 2].map(|axis| (from[axis].min(to[axis]) - radius) * UNITS[axis]);
+            let high = [0, 1, 2].map(|axis| (from[axis].max(to[axis]) + radius) * UNITS[axis]);
             let overlaps = |lower: [i16; 3], upper: [i16; 3]| {
                 (0..3).all(|axis| {
                     f32::from(lower[axis]) <= high[axis] && f32::from(upper[axis]) >= low[axis]
@@ -75,7 +88,7 @@ pub fn resolve(
                 let points = corners
                     .map(|corner| [0, 1, 2].map(|axis| f32::from(corner[axis]) / UNITS[axis]));
                 if let Some(points) = points.get(..count) {
-                    floor |= push_out(points, from, &mut to, velocity);
+                    floor |= push_out(points, radius, from, &mut to, velocity);
                 }
             }
             *position = add(to, origin);
@@ -88,6 +101,7 @@ pub fn resolve(
 #[no_panic]
 fn push_out(
     points: &[[f32; 3]],
+    radius: f32,
     previous: [f32; 3],
     position: &mut [f32; 3],
     velocity: &mut [f32; 3],
@@ -106,7 +120,7 @@ fn push_out(
         normal = scale(normal, -1.0);
     }
     let distance = dot(normal, sub(*position, *p0));
-    if distance >= RADIUS {
+    if distance >= radius {
         return false;
     }
     // Past the plane: test where the step crossed it. The end point's own
@@ -135,12 +149,12 @@ fn push_out(
         let closest = closest_on_edges(points, *position);
         let offset = sub(*position, closest);
         let gap = supren_math::sqrt(dot(offset, offset));
-        if !(1e-6..RADIUS).contains(&gap) {
+        if !(1e-6..radius).contains(&gap) {
             return false;
         }
         (scale(offset, 1.0 / gap), closest)
     };
-    *position = add(contact, scale(push, RADIUS));
+    *position = add(contact, scale(push, radius));
     let into = dot(*velocity, push);
     if into < 0.0 {
         *velocity = sub(*velocity, scale(push, into));
@@ -225,6 +239,31 @@ fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
 mod tests {
     use super::*;
 
+    #[test]
+    fn small_aircraft_clear_real_gate_posts_and_large_aircraft_touch_them() {
+        let world = &super::super::race_field::WORLD;
+        let gate = &world.tracks[0].gates[0];
+        let near_post = [gate.center[0] + 0.60, gate.center[1], gate.center[2]];
+        let mut whoop = near_post;
+        let mut racer = near_post;
+        resolve_with_radius(world, 0.05, near_post, &mut whoop, &mut [0.0; 3]);
+        resolve_with_radius(world, 0.17, near_post, &mut racer, &mut [0.0; 3]);
+        assert_eq!(whoop, near_post);
+        assert!(racer[0] < near_post[0] - 0.005, "{racer:?}");
+        // A smaller envelope must still stop a fast crossing of a solid face.
+        let face = [
+            [0.0, -2.0, -2.0],
+            [0.0, 2.0, -2.0],
+            [0.0, 2.0, 2.0],
+            [0.0, -2.0, 2.0],
+        ];
+        let mut position = [1.0, 0.0, 0.0];
+        let mut velocity = [120.0, 0.0, 0.0];
+        push_out(&face, 0.05, [-1.0, 0.0, 0.0], &mut position, &mut velocity);
+        assert!((position[0] + 0.05).abs() < 1e-6);
+        assert_eq!(velocity[0], 0.0);
+    }
+
     /// A step straight up through a steep face: the end point projects
     /// outside the triangle, but the step went through it.
     #[test]
@@ -240,7 +279,7 @@ mod tests {
         for faces in [[left, right], [right, left]] {
             let mut position = start;
             for face in faces {
-                push_out(&face, start, &mut position, &mut [0.; 3]);
+                push_out(&face, RADIUS, start, &mut position, &mut [0.; 3]);
             }
             assert!((position[0] - start[0]).abs() < 1e-5);
             assert!((position[1] - 6.2).abs() < 1e-5);
@@ -249,7 +288,7 @@ mod tests {
         let side = [[0., -2., -1.], [0., 0., -1.], [0., 0., 1.], [0., -2., 1.]];
         let start = [0.1, 0.1, 0.];
         let mut position = start;
-        push_out(&side, start, &mut position, &mut [0.; 3]);
+        push_out(&side, RADIUS, start, &mut position, &mut [0.; 3]);
         assert!(position[0] > 0.2 && position[1] > 0.2);
     }
 
@@ -258,7 +297,13 @@ mod tests {
         let face = [[6.25, 2.19, 25.0], [0.0, 9.91, 18.75], [6.25, 2.0, 18.75]];
         let mut position = [2.0, 9.8, 20.0];
         let mut velocity = [0.0, 3.0, 0.0];
-        push_out(&face, [2.0, 6.8, 20.0], &mut position, &mut velocity);
+        push_out(
+            &face,
+            RADIUS,
+            [2.0, 6.8, 20.0],
+            &mut position,
+            &mut velocity,
+        );
         assert!(position[1] < 8.0, "{position:?}");
         assert!(velocity[1] < 3.0, "{velocity:?}");
     }

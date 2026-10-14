@@ -17,6 +17,302 @@ use std::collections::VecDeque;
 use std::vec::Vec;
 use std::{println, vec};
 
+#[test]
+fn race_field_selection_uses_matching_preview_and_physical_course() {
+    let _serial = super::parallel::test_support::SERIAL.lock().unwrap();
+    use super::{DroneSim, Mode, Page, choices, race_field};
+    use crate::plugin::{GameData, GamePlugin, SessionContext};
+    let data = GameData::<DroneSim>::default();
+    let mut session = DroneSim::new_session(SessionContext { now_ms: 0, seed: 0 }, &data);
+    let place = choices(Mode::Race)
+        .position(|world| race_field::is_field(world))
+        .unwrap();
+    for index in 0..race_field::WORLD.tracks.len() {
+        session.page = Page::PickTrack(Mode::Race, place);
+        session.track_nav.sel = index;
+        let (preview, track) = session.preview_scene().unwrap();
+        assert!(core::ptr::eq(
+            track.unwrap(),
+            &race_field::WORLD.tracks[index]
+        ));
+        session.start(Mode::Race, &race_field::WORLD, index);
+        assert!(core::ptr::eq(session.world, preview));
+        assert!(core::ptr::eq(session.home_scene(), preview));
+        assert_eq!(session.drone.position[0], track.unwrap().start[0]);
+        session.start(Mode::Fly, &race_field::WORLD, index);
+        assert!(core::ptr::eq(session.world, preview));
+        assert_eq!(session.drone.position[0], track.unwrap().start[0]);
+        session.page = Page::PickTrack(Mode::Race, place);
+        session.frame = 180;
+        session.prepare_draw();
+        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        session.draw_raw(
+            crate::plugin::StripBuf {
+                rows: &mut rows,
+                window_y0: 0,
+                display_w: WIDTH as i32,
+                display_h: HEIGHT as i32,
+                back_idx: 0,
+            },
+            &data,
+        );
+        if let Ok(dir) = std::env::var("DRONE_PREVIEW_DIR") {
+            std::fs::write(
+                std::format!("{dir}/RACE-FIELD-{index}.raw"),
+                rows.iter().flatten().flatten().copied().collect::<Vec<_>>(),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn preview_navigation_timing_and_strip_rendering() {
+    let _serial = super::parallel::test_support::SERIAL.lock().unwrap();
+    use super::{DroneSim, Mode, Page, choices, tracks};
+    use crate::plugin::{GameData, GamePlugin, SessionContext, StripBuf};
+    let mut data = GameData::<DroneSim>::default();
+    let mut session = DroneSim::new_session(SessionContext { now_ms: 0, seed: 0 }, &data);
+    assert!(session.scratch.is_some());
+    let original_position = session.drone.position;
+    let original_key = session.visual_key(0);
+    session.tick(34, &mut data);
+    assert_eq!(session.visual_key(34), original_key);
+    session.tick(67, &mut data);
+    assert_ne!(session.visual_key(67), original_key);
+    assert_eq!(session.drone.position, original_position);
+    assert!(session.stats().is_none());
+
+    let journey = choices(Mode::Race)
+        .position(|world| world.name == "JOURNEY CITY")
+        .unwrap();
+    let journey_world = choices(Mode::Race).nth(journey).unwrap();
+    let cave = tracks(journey_world)
+        .position(|(world, _, track)| world.name == "JOURNEY CAVES" && track.gate_worlds.is_empty())
+        .unwrap();
+    let city = choices(Mode::Fly)
+        .position(|world| world.name == "CITY")
+        .unwrap();
+    let garage = choices(Mode::Fly)
+        .position(|world| world.name == "GARAGE")
+        .unwrap();
+    for (label, page, selection) in [
+        ("TITLE", Page::Menu, 0),
+        ("CITY", Page::Pick(Mode::Fly), city),
+        ("GARAGE", Page::Pick(Mode::Fly), garage),
+        ("JOURNEY-CAVES", Page::PickTrack(Mode::Race, journey), cave),
+        ("SETTINGS", Page::Settings, 0),
+        ("PAUSED", Page::Paused(Mode::Fly), 0),
+    ] {
+        session.page = page;
+        session.pick_nav.sel = selection;
+        session.track_nav.sel = selection;
+        session.frame = 180;
+        if label == "PAUSED" {
+            session.world = worlds::find("CITY").unwrap();
+            let camera = super::preview::camera(6000, session.world, None);
+            session.drone.position = camera.position;
+            [session.drone.right, session.drone.up, session.drone.forward] = camera.basis;
+            session.options.camera_tilt_degrees = 0;
+        }
+        session.prepare_draw();
+        if label == "JOURNEY-CAVES" {
+            assert_eq!(session.preview_scene().unwrap().0.name, "JOURNEY CAVES");
+        }
+        let mut full = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut strips = full.clone();
+        session.draw_raw(
+            StripBuf {
+                rows: &mut full,
+                window_y0: 0,
+                display_w: WIDTH as i32,
+                display_h: HEIGHT as i32,
+                back_idx: 0,
+            },
+            &data,
+        );
+        for (index, rows) in strips.chunks_mut(7).enumerate() {
+            session.draw_raw(
+                StripBuf {
+                    rows,
+                    window_y0: (index * 7) as i32,
+                    display_w: WIDTH as i32,
+                    display_h: HEIGHT as i32,
+                    back_idx: 0,
+                },
+                &data,
+            );
+        }
+        assert!(full == strips, "{label} strip seams");
+        if let Ok(dir) = std::env::var("DRONE_PREVIEW_DIR") {
+            std::fs::write(
+                std::format!("{dir}/UI-{label}.raw"),
+                full.iter().flatten().flatten().copied().collect::<Vec<_>>(),
+            )
+            .unwrap();
+        }
+    }
+    session.page = Page::Bench(session.frame);
+    assert!(session.stats().is_some());
+    assert!(session.preview_scene().is_none());
+    session.page = Page::Settings;
+    assert!(session.rendering_world());
+}
+
+#[test]
+fn pause_preserves_flight_clock_checkpoint_and_settings_return() {
+    let _serial = super::parallel::test_support::SERIAL.lock().unwrap();
+    use super::{DroneSim, Mode, Page, menu};
+    use crate::input::{ButtonAction, GameControls, Sticks};
+    use crate::plugin::{GameData, GamePlugin, SessionContext};
+    let mut data = GameData::<DroneSim>::default();
+    let mut session = DroneSim::new_session(SessionContext { now_ms: 0, seed: 0 }, &data);
+    let world = worlds::find("CITY").unwrap();
+    session.start(Mode::Race, world, 0);
+    let gate = &session.track().unwrap().gates[0];
+    session.drone.position = [0, 1, 2].map(|i| gate.center[i] - 0.5 * gate.through[i]);
+    session.drone.velocity = gate.through.map(|v| v * 30.0);
+    session.tick(34, &mut data);
+    assert_eq!(session.race.next, 1);
+    assert_eq!(session.respawn.position, session.drone.position);
+    assert_eq!(session.respawn.velocity, [0.0; 3]);
+    session.drone.position[1] += 10.0;
+    session.set_sticks(Sticks {
+        throttle: 0.4,
+        ..Sticks::default()
+    });
+    session.tick(1000, &mut data);
+    session.race.lap_start = Some(0.25);
+    session.race.best = Some(12.0);
+    session.remember_respawn();
+    let position = session.drone.position;
+    let velocity = session.drone.velocity;
+    let spin = session.drone.spin;
+    let rates = session.drone.angular_rates;
+    let race = session.race;
+    let clock = session.clock();
+    let elapsed = race.elapsed(session.now());
+    session.handle_input(
+        &GameControls {
+            start: ButtonAction::Pressed,
+            now_ms: 1000,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    assert!(session.is_frozen());
+    let key = session.visual_key(1000);
+    session.tick(20_000, &mut data);
+    assert_eq!(session.visual_key(20_000), key);
+    assert_eq!(session.drone.position, position);
+    assert_eq!(session.drone.velocity, velocity);
+    assert_eq!(session.drone.spin, spin);
+    assert_eq!(session.drone.angular_rates, rates);
+    assert_eq!(session.race, race);
+    assert_eq!(session.clock(), clock);
+    assert_eq!(session.race.elapsed(session.now()), elapsed);
+
+    session.pause_nav.sel = menu::PAUSE_SETTINGS;
+    session.handle_input(
+        &GameControls {
+            center: ButtonAction::Pressed,
+            now_ms: 20_000,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    assert!(session.page == Page::Settings && session.is_frozen());
+    session.tick(40_000, &mut data);
+    session.handle_input(
+        &GameControls {
+            back: ButtonAction::Pressed,
+            now_ms: 40_000,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    assert!(session.page == Page::Paused(Mode::Race));
+    assert_eq!(session.pause_nav.sel, menu::PAUSE_SETTINGS);
+    assert_eq!(session.clock(), clock);
+    session.handle_input(
+        &GameControls {
+            start: ButtonAction::Pressed,
+            now_ms: 60_000,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    assert!(session.page == Page::Race && !session.is_frozen());
+    assert_eq!(session.frame, 1800);
+    assert_eq!(session.drone.velocity, velocity);
+    session.tick(60_034, &mut data);
+    assert!((session.race.elapsed(session.now()) - elapsed - 1.0 / 30.0).abs() < 0.0001);
+
+    session.handle_input(
+        &GameControls {
+            back: ButtonAction::Pressed,
+            now_ms: 60_034,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    session.pause_nav.sel = menu::PAUSE_RESPAWN;
+    session.handle_input(
+        &GameControls {
+            center: ButtonAction::Pressed,
+            now_ms: 60_034,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    assert_eq!(session.drone.position, position);
+    assert_eq!(session.drone.velocity, [0.0; 3]);
+    assert_eq!(session.race.lap_start, race.lap_start);
+
+    session.handle_input(
+        &GameControls {
+            start: ButtonAction::Pressed,
+            now_ms: 60_034,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    session.pause_nav.sel = menu::PAUSE_RESTART;
+    session.handle_input(
+        &GameControls {
+            center: ButtonAction::Pressed,
+            now_ms: 60_034,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    assert!(session.page == Page::Race);
+    assert_eq!(session.race.lap_start, None);
+    assert_eq!(session.race.next, 0);
+    assert_eq!(session.race.best, Some(12.0));
+    assert_eq!(session.clock(), 0.0);
+    assert_eq!(session.drone.position, session.race_start().position);
+
+    session.handle_input(
+        &GameControls {
+            start: ButtonAction::Pressed,
+            now_ms: 60_034,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    session.pause_nav.sel = menu::PAUSE_COUNT - 1;
+    session.handle_input(
+        &GameControls {
+            center: ButtonAction::Pressed,
+            now_ms: 60_034,
+            ..GameControls::default()
+        },
+        &mut data,
+    );
+    assert!(session.page == Page::Menu);
+}
+
 /// Search grid spacing, meters.
 const STEP: f32 = 3.0;
 
@@ -69,7 +365,7 @@ fn reach(world: &World) -> (Grid, Vec<[usize; 3]>) {
     let mut seen = vec![false; grid.size.iter().product()];
     let mut parent: std::collections::HashMap<[usize; 3], [usize; 3]> =
         std::collections::HashMap::new();
-    let spawn = Drone::spawn(world).position;
+    let spawn = Drone::spawn(world, super::collide::RADIUS).position;
     let mut start = grid.nearest([spawn[0], spawn[1] + 1.0, spawn[2]]);
     while grid.point(start)[1] < spawn[1] + 1.0 {
         start[1] += 1;
@@ -158,7 +454,7 @@ fn sky_seen(
 fn journey_race_starts_and_vertical_vent_are_clear() {
     let caves = worlds::find("JOURNEY CAVES").unwrap();
     for track in caves.tracks {
-        let start = Drone::race_start(caves, track).position;
+        let start = Drone::race_start(caves, track, collide::RADIUS).position;
         assert!(
             clear(caves, start, start),
             "{} starts in scenery",

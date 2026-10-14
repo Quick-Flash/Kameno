@@ -3,7 +3,7 @@ Supren comes from Esperanto meaning upwards.
 
 
 ## Requirements
-- Rust
+- Rust nightly (required for `build-std` and immediate-abort panic profiles)
   - `thumbv8m.main-none-eabihf` target installed
 - elf2uf2-rs
   - Install elf2uf2-rs the repo lives at https://github.com/JoNil/elf2uf2-rs
@@ -40,6 +40,29 @@ Detailed controller wiring plan: [docs/hardware-wiring.md](docs/hardware-wiring.
     defmt RTT output through probe-rs 0.31.0.
   - `cargo xtask run-probe-release` performs the same flow using optimized
     firmware with symbols retained for defmt and backtraces.
+
+### Linux and Windows Cargo configuration
+
+Keep the same `.cargo/config.toml` on both systems. Embedded linker flags and
+probe runner use a [Cargo target cfg section](https://doc.rust-lang.org/cargo/reference/config.html#target):
+
+```toml
+[target.'cfg(all(target_arch = "arm", target_os = "none", target_abi = "eabihf"))']
+```
+
+This matches the firmware target while excluding native host tools. It avoids
+Cargo-version differences in resolving the dotted `thumbv8m.main-none-eabihf`
+name: the tested older versions apply the unquoted table, whereas the tested
+newer nightly applies the quoted table. This is the upstream
+[dotted-target configuration regression (#17529)](https://github.com/rust-lang/cargo/issues/17529),
+following a fix for [quoted target lookup (#15901)](https://github.com/rust-lang/cargo/issues/15901).
+Do not switch the configuration when switching operating systems.
+
+Verified against actual compiler invocations on Windows Cargo 1.97/1.101 nightly
+and Ubuntu Cargo 1.94 stable/1.98 nightly: embedded linker flags are present,
+native host builds do not receive them, and there are no target-table warnings.
+The stable Cargo probe verifies configuration only; building Supren still needs
+nightly. If nightly is not the default, use `cargo +nightly xtask build-release`.
 
 ### Debug Probe flashing
 

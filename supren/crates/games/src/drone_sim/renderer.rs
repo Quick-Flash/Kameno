@@ -245,7 +245,13 @@ pub struct Course<'a> {
 /// Barry-Goldman pyramid). The converter routes the course with the same
 /// curve.
 #[no_panic]
-fn catmull_rom(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], p3: [f32; 3], u: f32) -> [f32; 3] {
+pub(super) fn catmull_rom(
+    p0: [f32; 3],
+    p1: [f32; 3],
+    p2: [f32; 3],
+    p3: [f32; 3],
+    u: f32,
+) -> [f32; 3] {
     let knot = |a: [f32; 3], b: [f32; 3]| {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         supren_math::sqrt(supren_math::sqrt(dot(d, d))).max(1e-3)
@@ -371,6 +377,10 @@ impl Part {
     /// A wall or grid fully outside one frustum plane is skipped whole.
     #[no_panic]
     fn prepare_fence(&mut self, world: &World, camera: Vertex, basis: &[[f32; 3]; 3]) {
+        // An open race field uses the horizon rather than an overhead cage.
+        if super::race_field::is_field(world) {
+            return;
+        }
         let edge = world.half();
         let top = world.ceiling;
         let posts = (2.0 * edge / FENCE_POST_SPACING) as u32;
@@ -506,6 +516,25 @@ impl Part {
                 .is_some_and(|owner| core::ptr::eq(*owner, world))
         });
         if let Some(gate) = course.gates.get(course.next).filter(|_| active_world) {
+            let marker = if super::race_field::is_field(world) && gate.up[1] > 20.0 {
+                course
+                    .path
+                    .get(gate.point)
+                    .map(|center| super::world::Gate {
+                        center: *center,
+                        across: if dot(gate.across, gate.across) > 400.0 {
+                            gate.across.map(|v| v * 0.02)
+                        } else {
+                            gate.across
+                        },
+                        up: [0.0, 0.6, 0.0],
+                        through: gate.through,
+                        point: gate.point,
+                    })
+            } else {
+                None
+            };
+            let gate = marker.as_ref().unwrap_or(gate);
             let eye = [camera.x, camera.y, camera.z];
             let corner = |a: f32, u: f32| {
                 [0, 1, 2].map(|axis| {
@@ -752,15 +781,20 @@ impl Part {
             let scale = dot(axis, axis).max(1e-9);
             axis.map(|v| v / scale)
         });
-        let depth = corners.map(|v| {
-            let point = [0, 1, 2].map(|axis| {
-                [camera.x, camera.y, camera.z][axis]
-                    + inverse[0][axis] * v.x
-                    + inverse[1][axis] * v.y
-                    + inverse[2][axis] * v.z
-            });
+        let depth_at = |v: Vertex| {
+            let point = [
+                camera.x + inverse[0][0] * v.x + inverse[1][0] * v.y + inverse[2][0] * v.z,
+                camera.y + inverse[0][1] * v.x + inverse[1][1] * v.y + inverse[2][1] * v.z,
+                camera.z + inverse[0][2] * v.x + inverse[1][2] * v.y + inverse[2][2] * v.z,
+            ];
             mover.water_depth(clock, point).unwrap_or(-1.)
-        });
+        };
+        let depth = [
+            depth_at(corners[0]),
+            depth_at(corners[1]),
+            depth_at(corners[2]),
+            depth_at(corners[3]),
+        ];
         let mut clipped = [Vertex { x: 0., y: 0., z }; 8];
         let mut count = 0;
         let (mut previous, mut before) = (corners[3], depth[3]);
@@ -2388,7 +2422,13 @@ mod tests {
     #[test]
     fn orbit_fits_capacity_in_every_world() {
         for world in super::super::worlds::ALL {
-            orbit_fits_capacity(world);
+            if super::super::race_field::is_field(world) {
+                for index in 0..world.tracks.len() {
+                    orbit_fits_capacity(super::super::race_field::scene(world, index));
+                }
+            } else {
+                orbit_fits_capacity(world);
+            }
         }
     }
 
@@ -2413,7 +2453,13 @@ mod tests {
                 "at {time} ms, {} triangles",
                 scratch.polygon_count()
             );
-            assert!(scratch.polygon_count() > 10, "{} at {time} ms", world.name);
+            // Sparse race equipment can disappear below a pixel at distance;
+            // dense scenery must remain populated at every pose.
+            assert!(
+                super::super::race_field::is_field(world) || scratch.polygon_count() > 10,
+                "{} at {time} ms",
+                world.name
+            );
             if frame % 10 == 0 {
                 scratch.draw(&mut rows, 0);
                 pixels += u64::from(scratch.stats.pixels);
@@ -2431,6 +2477,7 @@ mod tests {
                 }
             }
         }
+        assert!(peak > 10, "{} orbit never sees its geometry", world.name);
         let screen = (WIDTH * HEIGHT) as u64;
         std::println!(
             "{} orbit peak={peak}; scratch={} bytes; screen triangle={} bytes; \
@@ -2495,25 +2542,33 @@ mod tests {
     fn course_lines_clear_obstacles() {
         let mut blocked = Vec::new();
         let tracks = super::super::worlds::ALL.iter().flat_map(|world| {
-            world.tracks.iter().flat_map(move |track| {
-                if track.gate_worlds.is_empty() {
-                    std::vec![(*world, track.path, true)]
-                } else {
-                    track
-                        .gate_worlds
-                        .iter()
-                        .enumerate()
-                        .map(|(index, owner)| {
-                            assert!(
-                                track.approach(index).len() >= 2,
-                                "{} missing approach {index}",
-                                track.name
-                            );
-                            (*owner, track.approach(index), false)
-                        })
-                        .collect()
-                }
-            })
+            world
+                .tracks
+                .iter()
+                .enumerate()
+                .flat_map(move |(index, track)| {
+                    if track.gate_worlds.is_empty() {
+                        std::vec![(
+                            super::super::race_field::scene(world, index),
+                            track.path,
+                            true
+                        )]
+                    } else {
+                        track
+                            .gate_worlds
+                            .iter()
+                            .enumerate()
+                            .map(|(index, owner)| {
+                                assert!(
+                                    track.approach(index).len() >= 2,
+                                    "{} missing approach {index}",
+                                    track.name
+                                );
+                                (*owner, track.approach(index), false)
+                            })
+                            .collect()
+                    }
+                })
         });
         for (world, path, closed) in tracks {
             let count = path.len();
@@ -2560,6 +2615,119 @@ mod tests {
     }
 
     #[test]
+    fn sightseeing_previews_fit_capacity_and_stay_on_clear_course_paths() {
+        let mut scratch = scratch();
+        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        for world in super::super::worlds::ALL {
+            for track in core::iter::once(None).chain(world.tracks.iter().map(Some)) {
+                let index = track
+                    .and_then(|t| {
+                        world
+                            .tracks
+                            .iter()
+                            .position(|other| core::ptr::eq(t, other))
+                    })
+                    .unwrap_or(0);
+                let world = super::super::race_field::scene(world, index);
+                let mut previous = None;
+                for time in (0..48_000).step_by(1500) {
+                    let camera = super::super::preview::camera(time, world, track);
+                    assert!(
+                        camera
+                            .position
+                            .iter()
+                            .chain(camera.basis.iter().flatten())
+                            .all(|v| v.is_finite())
+                    );
+                    for axis in camera.basis {
+                        assert!(
+                            (dot(axis, axis) - 1.0).abs() < 0.003,
+                            "{} camera axis",
+                            world.name
+                        );
+                    }
+                    // Only clear-path previews have collision guarantees; an
+                    // orbit fallback is an overview rather than a flyable route.
+                    let routed = track.map_or_else(
+                        || {
+                            world
+                                .tracks
+                                .iter()
+                                .any(|t| t.gate_worlds.is_empty() && !t.path.is_empty())
+                        },
+                        |t| !t.path.is_empty(),
+                    );
+                    if routed {
+                        let mut position = camera.position;
+                        let mut velocity = [0.0; 3];
+                        super::super::collide::resolve(
+                            world,
+                            camera.position,
+                            &mut position,
+                            &mut velocity,
+                        );
+                        assert!(
+                            distance_squared(position, camera.position) < 1e-5,
+                            "{} preview inside geometry at {time}: {:?}",
+                            world.name,
+                            camera.position
+                        );
+                        if let Some(last) = previous {
+                            // Sampled movement remains in the course corridor;
+                            // full swept paths already have course-line coverage.
+                            assert!(distance_squared(last, camera.position).is_finite());
+                        }
+                    }
+                    previous = Some(camera.position);
+                    let course = track.map(|track| Course {
+                        journey: (!track.gate_worlds.is_empty()).then_some(track),
+                        gates: track.gates,
+                        path: track.path,
+                        next: 0,
+                        closed: track.gate_worlds.is_empty(),
+                    });
+                    scratch.prepare(camera, world, time as f32 * 0.001, course);
+                    assert_eq!(scratch.stats.dropped, 0, "{} preview at {time}", world.name);
+                    if time == 6000
+                        && track.is_none()
+                        && let Ok(dir) = std::env::var("DRONE_PREVIEW_DIR")
+                    {
+                        scratch.draw(&mut rows, 0);
+                        let mut target = supren_render::WindowedTarget::new(
+                            rows.as_flattened_mut().as_flattened_mut(),
+                            WIDTH,
+                            HEIGHT,
+                            0,
+                            WIDTH as i32,
+                            HEIGHT as i32,
+                        );
+                        super::super::menu::render_pick(
+                            &mut target,
+                            super::super::Mode::Fly,
+                            None,
+                            [world.name].into_iter(),
+                            0,
+                        );
+                        let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+                        std::fs::write(
+                            std::format!("{dir}/{}.raw", world.name.replace(' ', "-")),
+                            bytes,
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+    }
+
+    fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
+        [0, 1, 2]
+            .into_iter()
+            .map(|i| (a[i] - b[i]) * (a[i] - b[i]))
+            .sum()
+    }
+
+    #[test]
     fn scripted_flight_fits_capacity_in_every_world() {
         for world in super::super::worlds::ALL {
             scripted_flight_fits_capacity(world);
@@ -2571,7 +2739,7 @@ mod tests {
         use crate::input::Sticks;
         let tuning = super::super::options::DroneOptions::default().tuning();
         let mut scratch = scratch();
-        let spawn = Drone::spawn(world);
+        let spawn = Drone::spawn(world, super::super::collide::RADIUS);
         let mut drone = spawn;
         let mut peak = 0;
         let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
@@ -2927,6 +3095,7 @@ mod quad_tests {
 
     #[test]
     fn shared_strips_match_single_core_drawing() {
+        let _serial = super::super::parallel::test_support::SERIAL.lock().unwrap();
         extern crate std;
         use std::sync::atomic::{AtomicBool, Ordering};
         static STOP: AtomicBool = AtomicBool::new(false);

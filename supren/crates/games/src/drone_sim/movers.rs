@@ -75,7 +75,11 @@ impl Pose {
     #[no_panic]
     fn unturn(&self, world: [f32; 3]) -> [f32; 3] {
         let r = &self.rotation;
-        [0, 1, 2].map(|k| r[0][k] * world[0] + r[1][k] * world[1] + r[2][k] * world[2])
+        [
+            r[0][0] * world[0] + r[1][0] * world[1] + r[2][0] * world[2],
+            r[0][1] * world[0] + r[1][1] * world[1] + r[2][1] * world[2],
+            r[0][2] * world[0] + r[1][2] * world[1] + r[2][2] * world[2],
+        ]
     }
 }
 

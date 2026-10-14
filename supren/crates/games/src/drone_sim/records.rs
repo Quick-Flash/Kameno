@@ -17,7 +17,7 @@ pub const TOP: usize = 3;
 pub const STREAK_TOP: usize = 3;
 /// Tracks with records at once. Every copy of the records costs stack in
 /// the save path, so slots stay small and near the number of tracks.
-const SLOTS: usize = 40;
+const SLOTS: usize = 48;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Records {
@@ -25,15 +25,15 @@ pub struct Records {
 }
 
 impl MaxSize for Records {
-    const POSTCARD_MAX_SIZE: usize = SLOTS * PACKED + 1;
+    const POSTCARD_MAX_SIZE: usize = SLOTS * PACKED + 2;
 }
 impl Serialize for Records {
     #[no_panic]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeTuple as _;
-        let mut tuple = serializer.serialize_tuple(SLOTS + 1)?;
+        let mut tuple = serializer.serialize_tuple(SLOTS + 2)?;
         for (index, slot) in self.tracks.iter().flatten().enumerate() {
-            if index == 32 {
+            if index == 32 || index == 40 {
                 tuple.serialize_element(&8u8)?;
             }
             tuple.serialize_element(slot)?;
@@ -41,8 +41,8 @@ impl Serialize for Records {
         tuple.end()
     }
 }
-// Older firmware wrote exactly 32 fixed-size records. Accept that complete
-// legacy payload while requiring all 40 entries once extension bytes begin.
+// Accept complete 32- and 40-record legacy payloads. Once an extension
+// marker begins, all eight records of that extension must be present.
 impl<'de> Deserialize<'de> for Records {
     #[no_panic]
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -51,7 +51,7 @@ impl<'de> Deserialize<'de> for Records {
             type Value = Records;
             #[no_panic]
             fn expecting(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
-                formatter.write_str("32 legacy or 40 track records")
+                formatter.write_str("32, 40 or 48 track records")
             }
             #[no_panic]
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
@@ -60,7 +60,7 @@ impl<'de> Deserialize<'de> for Records {
             ) -> Result<Records, A::Error> {
                 let mut records = Records::default();
                 for (index, slot) in records.tracks.iter_mut().flatten().enumerate() {
-                    if index == 32 {
+                    if index == 32 || index == 40 {
                         // Reading a single byte cannot consume a partial record:
                         // EOF here is precisely the complete legacy boundary.
                         match sequence.next_element::<u8>() {
@@ -84,7 +84,7 @@ impl<'de> Deserialize<'de> for Records {
                 Ok(records)
             }
         }
-        deserializer.deserialize_tuple(SLOTS + 1, Visitor)
+        deserializer.deserialize_tuple(SLOTS + 2, Visitor)
     }
 }
 
@@ -234,6 +234,19 @@ const _: () = assert!(STREAK > 1);
 mod tests {
     extern crate std;
     use super::*;
+
+    #[test]
+    fn forty_record_saves_keep_their_extension() {
+        let mut original = Records::default();
+        original.tracks[4][7].track = 123;
+        original.tracks[4][7].laps = [100, 200, 300];
+        let mut buffer = [0u8; Records::POSTCARD_MAX_SIZE];
+        let bytes = postcard::to_slice(&original, &mut buffer).unwrap();
+        let boundary = 40 * PACKED + 1;
+        let restored = postcard::from_bytes::<Records>(&bytes[..boundary]).unwrap();
+        assert_eq!(restored, original);
+        assert!(postcard::from_bytes::<Records>(&bytes[..boundary + 1]).is_err());
+    }
 
     #[test]
     fn tables_rank_fastest_first_per_track() {

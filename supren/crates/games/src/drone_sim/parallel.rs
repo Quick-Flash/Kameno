@@ -54,6 +54,14 @@ static STATE: AtomicU8 = AtomicU8::new(DONE);
 /// Both cores run [`help`] on the doorbell; set once the board enabled it.
 static READY: AtomicBool = AtomicBool::new(false);
 
+/// Host tests can run concurrently, but the hardware job slot belongs to one
+/// active game session. Serialize tests that exercise that shared slot.
+#[cfg(test)]
+pub(super) mod test_support {
+    extern crate std;
+    pub static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+}
+
 /// Board: the doorbell interrupt is enabled on both cores and runs [`help`];
 /// from now on strips split.
 #[no_panic]

@@ -7,7 +7,7 @@
 //! Benchmark (48-second orbit), Settings; all but Settings pick a world
 //! next, then a track for worlds with several. Races run lap after lap;
 //! each track keeps its fastest laps and fastest three laps in a row. In flight, A resets to spawn (in a race, to
-//! the start line); Back or Start returns to the menu. The city world is based on Pico3D's (MIT, see
+//! the start line); Back or Start opens a resumable pause menu. The city world is based on Pico3D's (MIT, see
 //! LICENSE-Pico3D.txt).
 mod collide;
 mod depth;
@@ -16,9 +16,11 @@ mod movers;
 pub mod options;
 mod parallel;
 pub mod physics;
+mod preview;
 #[cfg(test)]
 mod qa;
 mod race;
+mod race_field;
 mod records;
 pub mod renderer;
 mod world;
@@ -61,6 +63,7 @@ enum Page {
     /// Track picker for a mode, in the world at this place in the picker.
     PickTrack(Mode, usize),
     Settings,
+    Paused(Mode),
     Fly,
     Race,
     /// Orbit benchmark; holds the frame it started.
@@ -146,11 +149,18 @@ pub struct DroneSim {
     start_ms: u64,
     /// Frames elapsed since session start.
     frame: u64,
+    /// Flight time excludes menus and pause/settings time.
+    flight_frame: u64,
+    field_maneuver: bool,
+    /// Restart the sightseeing camera when the highlighted destination changes.
+    preview_start: u64,
     stamp: u32,
     page: Page,
     menu_nav: MenuNav,
     pick_nav: MenuNav,
     track_nav: MenuNav,
+    pause_nav: MenuNav,
+    settings_return: Page,
     /// The world being flown, raced or benchmarked; portals change it.
     world: &'static World,
     /// The world picked: where the flight started and the track is.
@@ -161,6 +171,8 @@ pub struct DroneSim {
     settings_sel: usize,
     settings_editing: bool,
     drone: Drone,
+    respawn: Drone,
+    respawn_world: &'static World,
     /// Latest sticks, mapped by the global stick mode.
     sticks: Sticks,
     /// Settings copy; refreshed whenever the settings page edits them.
@@ -198,6 +210,13 @@ impl DroneSim {
 
     #[no_panic]
     fn camera(&self) -> Camera {
+        if let Some((world, track)) = self.preview_scene() {
+            return preview::camera(
+                self.frame.saturating_sub(self.preview_start) * 1000 / FPS,
+                world,
+                track,
+            );
+        }
         match self.page {
             Page::Bench(start) => {
                 Camera::orbit(self.frame.saturating_sub(start) * 1000 / FPS, self.world)
@@ -219,19 +238,135 @@ impl DroneSim {
     fn clock(&self) -> f32 {
         match self.page {
             Page::Bench(start) => self.frame.saturating_sub(start) as f32 / FPS as f32,
+            _ if self.preview_scene().is_some() => self.frame as f32 / FPS as f32,
             _ => self.now(),
         }
     }
 
     #[no_panic]
     fn rendering_world(&self) -> bool {
-        matches!(self.page, Page::Fly | Page::Race | Page::Bench(_))
+        matches!(
+            self.page,
+            Page::Menu
+                | Page::Pick(_)
+                | Page::PickTrack(..)
+                | Page::Fly
+                | Page::Race
+                | Page::Bench(_)
+                | Page::Paused(_)
+                | Page::Settings
+                | Page::Records(..)
+        )
+    }
+
+    #[no_panic]
+    fn preview_scene(&self) -> Option<(&'static World, Option<&'static Track>)> {
+        let (world, track) = match self.page {
+            Page::Menu => Some((self.home, None)),
+            Page::Settings if !self.paused() => Some((self.home, None)),
+            Page::Records(place, index) => {
+                let world = choices(Mode::Records).nth(place).unwrap_or(self.home);
+                Some(
+                    tracks(world)
+                        .nth(index)
+                        .map_or((world, None), |(stage, _, track)| (stage, Some(track))),
+                )
+            }
+            Page::Pick(mode) => Some((
+                choices(mode).nth(self.pick_nav.sel).unwrap_or(self.home),
+                None,
+            )),
+            Page::PickTrack(mode, place) => {
+                let world = choices(mode).nth(place).unwrap_or(self.home);
+                Some(
+                    tracks(world)
+                        .nth(self.track_nav.sel)
+                        .map_or((world, None), |(stage, _, track)| (stage, Some(track))),
+                )
+            }
+            _ => None,
+        }?;
+        let index = track
+            .and_then(|track| world.tracks.iter().position(|t| core::ptr::eq(t, track)))
+            .unwrap_or(0);
+        Some((race_field::scene(world, index), track))
+    }
+
+    #[no_panic]
+    fn home_scene(&self) -> &'static World {
+        race_field::scene(self.home, self.track)
     }
 
     /// Seconds into the session at the current frame.
     #[no_panic]
     fn now(&self) -> f32 {
-        self.frame as f32 / FPS as f32
+        self.flight_frame as f32 / FPS as f32
+    }
+
+    #[no_panic]
+    fn paused(&self) -> bool {
+        matches!(self.page, Page::Paused(_))
+            || (self.page == Page::Settings && matches!(self.settings_return, Page::Paused(_)))
+    }
+
+    #[no_panic]
+    fn racing(&self) -> bool {
+        self.page == Page::Race
+            || self.page == Page::Paused(Mode::Race)
+            || (self.page == Page::Settings && self.settings_return == Page::Paused(Mode::Race))
+    }
+
+    #[no_panic]
+    fn resume(&mut self, mode: Mode, now_ms: u64) {
+        // The host may reduce ticks while frozen. Never catch up paused time.
+        self.frame = self
+            .frame
+            .max(frame_index(now_ms.saturating_sub(self.start_ms)));
+        self.page = if mode == Mode::Race {
+            Page::Race
+        } else {
+            Page::Fly
+        };
+    }
+
+    #[no_panic]
+    fn input_pause(&mut self, c: &crate::GameControls, mode: Mode) {
+        self.pause_nav.step(c, menu::PAUSE_COUNT);
+        if c.cancel_pressed() || c.pause_pressed() {
+            self.resume(mode, c.now_ms);
+        } else if c.confirm_pressed() {
+            match self.pause_nav.sel {
+                menu::PAUSE_RESUME => self.resume(mode, c.now_ms),
+                menu::PAUSE_RESPAWN => {
+                    self.field_maneuver = false;
+                    self.world = self.respawn_world;
+                    self.drone = self.respawn;
+                    self.resume(mode, c.now_ms);
+                }
+                menu::PAUSE_RESTART => {
+                    let best = (self.race.best, self.race.best_streak);
+                    self.start(mode, self.home, self.track);
+                    self.race.best = best.0;
+                    self.race.best_streak = best.1;
+                    self.resume(mode, c.now_ms);
+                }
+                menu::PAUSE_SETTINGS => {
+                    self.settings_sel = 0;
+                    self.settings_editing = false;
+                    self.settings_return = self.page;
+                    self.page = Page::Settings;
+                }
+                _ => self.page = Page::Menu,
+            }
+        }
+    }
+
+    #[no_panic]
+    fn remember_respawn(&mut self) {
+        self.respawn = self.drone;
+        self.respawn.velocity = [0.0; 3];
+        self.respawn.angular_rates = [0.0; 3];
+        self.respawn_world = self.world;
     }
 
     /// The track being raced.
@@ -244,19 +379,27 @@ impl DroneSim {
     #[no_panic]
     fn race_start(&self) -> Drone {
         match self.track() {
-            Some(track) => Drone::race_start(self.home, track),
-            None => Drone::spawn(self.home),
+            Some(track) => {
+                Drone::race_start(self.home, track, self.options.tuning().collision_radius)
+            }
+            None => Drone::spawn(self.home, self.options.tuning().collision_radius),
         }
     }
 
     #[no_panic]
     fn start(&mut self, mode: Mode, world: &'static World, track: usize) {
-        self.world = world;
+        self.flight_frame = 0;
+        self.field_maneuver = false;
+        self.world = race_field::scene(world, track);
         self.home = world;
         self.track = track;
         self.page = match mode {
             Mode::Fly => {
-                self.drone = Drone::spawn(world);
+                self.drone = if race_field::is_field(world) {
+                    self.race_start()
+                } else {
+                    Drone::spawn(world, self.options.tuning().collision_radius)
+                };
                 Page::Fly
             }
             Mode::Race => {
@@ -268,6 +411,7 @@ impl DroneSim {
             // Picked in `input_pick`; never started.
             Mode::Records => Page::Menu,
         };
+        self.remember_respawn();
     }
 
     /// Enters a finished lap in the track's records, saving any that place,
@@ -308,6 +452,7 @@ impl DroneSim {
                 menu::MENU_RECORDS => self.page = pick(Mode::Records),
                 menu::MENU_BENCH => self.page = pick(Mode::Bench),
                 menu::MENU_SETTINGS => {
+                    self.settings_return = Page::Menu;
                     self.settings_sel = 0;
                     self.settings_editing = false;
                     self.page = Page::Settings;
@@ -330,7 +475,9 @@ impl DroneSim {
             let place = self.pick_nav.sel;
             match choices(mode).nth(place) {
                 Some(world)
-                    if matches!(mode, Mode::Race | Mode::Records) && tracks(world).count() > 1 =>
+                    if (matches!(mode, Mode::Race | Mode::Records)
+                        || race_field::is_field(world))
+                        && tracks(world).count() > 1 =>
                 {
                     self.track_nav.reset();
                     self.page = Page::PickTrack(mode, place);
@@ -391,18 +538,25 @@ impl GamePlugin for DroneSim {
             scratch,
             start_ms: ctx.now_ms,
             frame: 0,
+            flight_frame: 0,
+            field_maneuver: false,
+            preview_start: 0,
             stamp: 0,
             page: Page::Menu,
             menu_nav: MenuNav::new(),
             pick_nav: MenuNav::new(),
             track_nav: MenuNav::new(),
+            pause_nav: MenuNav::new(),
+            settings_return: Page::Menu,
             world: worlds::ALL[0],
             home: worlds::ALL[0],
             track: 0,
             race: Race::default(),
             settings_sel: 0,
             settings_editing: false,
-            drone: Drone::spawn(worlds::ALL[0]),
+            drone: Drone::spawn(worlds::ALL[0], data.options.val.tuning().collision_radius),
+            respawn: Drone::spawn(worlds::ALL[0], data.options.val.tuning().collision_radius),
+            respawn_world: worlds::ALL[0],
             sticks: Sticks::default(),
             options: data.options.val,
             fps: 0,
@@ -416,6 +570,12 @@ impl GamePlugin for DroneSim {
         c: &crate::GameControls,
         data: &mut GameData<Self>,
     ) -> (bool, GameRequest) {
+        let before = (
+            self.page,
+            self.pick_nav.sel,
+            self.track_nav.sel,
+            self.pause_nav.sel,
+        );
         let request = match self.page {
             Page::Menu => self.input_menu(c),
             Page::Pick(mode) => {
@@ -427,15 +587,16 @@ impl GamePlugin for DroneSim {
                 GameRequest::None
             }
             Page::Settings => {
+                let count = data.options.val.item_count();
                 if crate::ui::controls::edit_options(
                     c,
                     &mut self.settings_sel,
                     &mut self.settings_editing,
-                    options::ITEM_COUNT,
+                    count,
                     &mut data.options,
-                    |options, row, increase| options.adjust(row, increase),
+                    |options, row, increase| options.adjust(options.item(row), increase),
                 ) {
-                    self.page = Page::Menu;
+                    self.page = self.settings_return;
                 }
                 // Live while editing; cancel restores, and this copy follows.
                 self.options = data.options.val;
@@ -443,15 +604,26 @@ impl GamePlugin for DroneSim {
             }
             Page::Fly | Page::Race => {
                 if c.cancel_pressed() || c.pause_pressed() {
-                    self.page = Page::Menu;
+                    self.page = Page::Paused(if self.page == Page::Race {
+                        Mode::Race
+                    } else {
+                        Mode::Fly
+                    });
+                    self.pause_nav.reset();
                 } else if c.a == ButtonAction::Pressed {
-                    self.world = self.home;
+                    self.field_maneuver = false;
+                    self.world = self.home_scene();
                     if self.page == Page::Race {
                         self.drone = self.race_start();
                         self.race.restart();
                     } else {
-                        self.drone = Drone::spawn(self.home);
+                        self.drone = if race_field::is_field(self.home) {
+                            self.race_start()
+                        } else {
+                            Drone::spawn(self.home, self.options.tuning().collision_radius)
+                        };
                     }
+                    self.remember_respawn();
                 }
                 GameRequest::None
             }
@@ -475,7 +647,22 @@ impl GamePlugin for DroneSim {
                 }
                 GameRequest::None
             }
+            Page::Paused(mode) => {
+                self.input_pause(c, mode);
+                GameRequest::None
+            }
         };
+        if before
+            != (
+                self.page,
+                self.pick_nav.sel,
+                self.track_nav.sel,
+                self.pause_nav.sel,
+            )
+        {
+            self.preview_start = self.frame;
+            self.stamp = self.stamp.wrapping_add(1);
+        }
         (true, request)
     }
     #[no_panic]
@@ -484,19 +671,37 @@ impl GamePlugin for DroneSim {
         if target <= self.frame {
             return GameRequest::None;
         }
+        let preview_tick = target / 2 != self.frame / 2;
+        let from_frame = self.frame;
         self.frame = self.frame.max(target.saturating_sub(MAX_CATCH_UP));
         if matches!(self.page, Page::Fly | Page::Race) {
+            // Preserve elapsed active time across a slow frame while limiting
+            // the number of physics steps, as before pause support.
+            self.flight_frame += self.frame - from_frame;
             let tuning = self.options.tuning();
             while self.frame < target {
+                let checkpoint = (self.race.next, self.race.laps, self.race.finished);
                 let from = self.drone.position;
                 let t0 = self.now();
                 self.drone.frame_at(self.sticks, &tuning, self.world, t0);
                 self.frame += 1;
+                self.flight_frame += 1;
                 let to = self.drone.position;
                 if self.page == Page::Race
                     && let Some(track) = self.track()
                 {
-                    if let Some(gate) = track.checkpoint(self.world, self.home, self.race.next) {
+                    let allowed = !race_field::is_field(self.home)
+                        || race_field::allow_checkpoint(
+                            self.track,
+                            self.race.next,
+                            from,
+                            to,
+                            &mut self.field_maneuver,
+                        );
+                    if let Some(gate) = track
+                        .checkpoint(self.world, self.home_scene(), self.race.next)
+                        .filter(|_| allowed)
+                    {
                         let mut oriented = Gate {
                             center: gate.center,
                             across: gate.across,
@@ -512,42 +717,46 @@ impl GamePlugin for DroneSim {
                                 .portals
                                 .iter()
                                 .any(|portal| portal.opening.center == gate.center)
-                            && race::crossing(gate, to, from).is_some()
+                            && race::crossing_with_radius(gate, to, from, tuning.collision_radius)
+                                .is_some()
                         {
                             oriented.through = oriented.through.map(|v| -v);
                         }
-                        let lap = if track.sprint {
-                            self.race.advance_sprint(
-                                &oriented,
-                                track.gates.len(),
-                                from,
-                                to,
-                                t0,
-                                self.now(),
-                            )
-                        } else if track.gate_worlds.is_empty() {
-                            self.race.advance(track.gates, from, to, t0, self.now())
-                        } else {
-                            self.race.advance_gate(
-                                &oriented,
-                                track.gates.len(),
-                                from,
-                                to,
-                                t0,
-                                self.now(),
-                            )
-                        };
+                        let lap = self.race.advance_with_radius(
+                            &oriented,
+                            track.gates.len(),
+                            [from, to],
+                            [t0, self.now()],
+                            track.sprint,
+                            tuning.collision_radius,
+                        );
                         if let Some(lap) = lap {
                             self.record(track, lap, data);
                         }
                     }
                 }
                 if let Some(portal) = self.world.portals.iter().find(|portal| {
-                    race::crossing(&portal.opening, from, to).is_some()
-                        || race::crossing(&portal.opening, to, from).is_some()
+                    race::crossing_with_radius(&portal.opening, from, to, tuning.collision_radius)
+                        .is_some()
+                        || race::crossing_with_radius(
+                            &portal.opening,
+                            to,
+                            from,
+                            tuning.collision_radius,
+                        )
+                        .is_some()
                 }) {
                     self.drone.carry(portal);
                     self.world = portal.to;
+                    if self.page == Page::Fly {
+                        self.remember_respawn();
+                    }
+                }
+                if self.page == Page::Race
+                    && checkpoint != (self.race.next, self.race.laps, self.race.finished)
+                {
+                    self.field_maneuver = false;
+                    self.remember_respawn();
                 }
             }
         }
@@ -557,14 +766,17 @@ impl GamePlugin for DroneSim {
         {
             self.page = Page::Menu;
         }
-        if self.rendering_world() {
+        if self.rendering_world()
+            && !self.paused()
+            && (self.preview_scene().is_none() || preview_tick)
+        {
             self.stamp = self.stamp.wrapping_add(1);
         }
         GameRequest::None
     }
     #[no_panic]
     fn is_frozen(&self) -> bool {
-        false
+        self.paused()
     }
     #[no_panic]
     fn visual_key(&self, _: u64) -> u64 {
@@ -578,6 +790,7 @@ impl GamePlugin for DroneSim {
             Page::Race => 6,
             Page::Records(..) => 7,
             Page::PickTrack(..) => 8,
+            Page::Paused(_) => 9,
         };
         tag << 32 | u64::from(self.stamp)
     }
@@ -599,23 +812,34 @@ impl GamePlugin for DroneSim {
             self.fps_window_us = now;
         }
         let clock = self.clock();
-        let course = self
-            .track()
-            .filter(|track| {
-                self.page == Page::Race
-                    && !self.race.finished
-                    && (!track.gate_worlds.is_empty() || core::ptr::eq(self.world, self.home))
+        let preview_scene = self.preview_scene();
+        let world = preview_scene.map_or(self.world, |(world, _)| world);
+        let preview_track = preview_scene.and_then(|(_, track)| track);
+        // A camera on the course line would look through its own ribbon.
+        let course = preview_track
+            .filter(|_| !race_field::is_field(world))
+            .or_else(|| {
+                self.track().filter(|track| {
+                    self.racing()
+                        && !self.race.finished
+                        && (!track.gate_worlds.is_empty()
+                            || core::ptr::eq(self.world, self.home_scene()))
+                })
             })
             .map(|track| Course {
                 journey: (!track.gate_worlds.is_empty()).then_some(track),
                 gates: track.gates,
                 path: track.path,
                 closed: track.gate_worlds.is_empty(),
-                next: self.race.next,
+                next: if preview_scene.is_some() {
+                    0
+                } else {
+                    self.race.next
+                },
             });
         if let Some(scratch) = self.scratch.as_mut() {
             let start = embassy_time::Instant::now().as_micros();
-            scratch.prepare(camera, self.world, clock, course);
+            scratch.prepare(camera, world, clock, course);
             scratch.stats.prepare_us = embassy_time::Instant::now()
                 .as_micros()
                 .saturating_sub(start);
@@ -628,78 +852,38 @@ impl GamePlugin for DroneSim {
                 Color = embedded_graphics::pixelcolor::Rgb565,
             > + supren_render::RawPixelBytes,
     {
-        match self.page {
-            Page::Menu => {
-                target.clear(crate::ui::display::TOKYO_BG).ok();
-                menu::render_menu(target, self.menu_nav.sel);
-                true
-            }
-            Page::Pick(mode) => {
-                target.clear(crate::ui::display::TOKYO_BG).ok();
-                let names = choices(mode).map(pick_name);
-                menu::render_pick(target, mode, None, names, self.pick_nav.sel);
-                true
-            }
-            Page::PickTrack(mode, place) => {
-                target.clear(crate::ui::display::TOKYO_BG).ok();
-                if let Some(world) = choices(mode).nth(place) {
-                    menu::render_track_pick(
-                        target,
-                        mode,
-                        pick_name(world),
-                        tracks(world),
-                        self.track_nav.sel,
-                    );
-                }
-                true
-            }
-            Page::Records(place, track) => {
-                target.clear(crate::ui::display::TOKYO_BG).ok();
-                if let Some(world) = choices(Mode::Records).nth(place)
-                    && let Some((world, _, track)) = tracks(world).nth(track)
-                {
-                    let records = data.scores.get(world.name, track.name);
-                    menu::render_records(target, world.name, track.name, &records);
-                }
-                true
-            }
-            Page::Settings => {
-                target.clear(crate::ui::display::TOKYO_BG).ok();
-                menu::render_settings(
-                    target,
-                    &data.options.val,
-                    self.settings_sel,
-                    self.settings_editing,
-                );
-                true
-            }
-            // World pages use `draw_raw`.
-            Page::Fly | Page::Race | Page::Bench(_) => false,
-        }
+        let _ = (target, data);
+        false
     }
     #[no_panic]
     fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
         if let Some(scratch) = self.scratch.as_mut() {
             let start = embassy_time::Instant::now().as_micros();
             scratch.draw_shared(buf.rows, buf.window_y0);
+            menu::shade_strip(buf.rows, buf.window_y0, self.page);
             let elapsed = embassy_time::Instant::now()
                 .as_micros()
                 .saturating_sub(start);
             scratch.stats.raster_us += elapsed;
             scratch.stats.max_strip_us = scratch.stats.max_strip_us.max(elapsed);
             let height = buf.rows.len() as i32;
-            let racing = self.page == Page::Race;
+            let racing = self.page == Page::Race || self.page == Page::Paused(Mode::Race);
             let banner = self
                 .race
                 .last
-                .filter(|lap| racing && self.now() - lap.at < menu::BANNER_SECONDS)
+                .filter(|lap| self.page == Page::Race && self.now() - lap.at < menu::BANNER_SECONDS)
                 .filter(|_| {
                     buf.window_y0 < menu::BANNER_BOTTOM && buf.window_y0 + height > menu::BANNER_TOP
                 });
             let flight_hud =
                 self.page == Page::Fly && self.options.hud && buf.window_y0 < menu::HUD_BOTTOM;
             let race_hud = racing && buf.window_y0 < menu::RACE_HUD_BOTTOM;
-            if flight_hud || race_hud || banner.is_some() {
+            if flight_hud
+                || race_hud
+                || banner.is_some()
+                || self.preview_scene().is_some()
+                || self.paused()
+            {
                 let mut target = supren_render::WindowedTarget::new(
                     buf.rows.as_flattened_mut().as_flattened_mut(),
                     buf.display_w as usize,
@@ -708,6 +892,45 @@ impl GamePlugin for DroneSim {
                     buf.display_w,
                     buf.display_h,
                 );
+                match self.page {
+                    Page::Menu => menu::render_menu(&mut target, self.menu_nav.sel),
+                    Page::Pick(mode) => {
+                        menu::render_pick(
+                            &mut target,
+                            mode,
+                            None,
+                            choices(mode).map(pick_name),
+                            self.pick_nav.sel,
+                        );
+                    }
+                    Page::PickTrack(mode, place) => {
+                        if let Some(world) = choices(mode).nth(place) {
+                            menu::render_track_pick(
+                                &mut target,
+                                mode,
+                                pick_name(world),
+                                tracks(world),
+                                self.track_nav.sel,
+                            );
+                        }
+                    }
+                    Page::Paused(_) => menu::render_pause(&mut target, self.pause_nav.sel),
+                    Page::Settings => menu::render_settings(
+                        &mut target,
+                        &data.options.val,
+                        self.settings_sel,
+                        self.settings_editing,
+                    ),
+                    Page::Records(place, index) => {
+                        if let Some(world) = choices(Mode::Records).nth(place)
+                            && let Some((stage, _, track)) = tracks(world).nth(index)
+                        {
+                            let records = data.scores.get(stage.name, track.name);
+                            menu::render_records(&mut target, stage.name, track.name, &records);
+                        }
+                    }
+                    _ => {}
+                }
                 if flight_hud {
                     let velocity = self.drone.velocity;
                     let speed = supren_math::sqrt(
@@ -739,7 +962,7 @@ impl GamePlugin for DroneSim {
                                 .unwrap_or(self.world)
                         };
                         let bearing = track
-                            .checkpoint(self.world, self.home, self.race.next)
+                            .checkpoint(self.world, self.home_scene(), self.race.next)
                             .map_or("", |gate| {
                                 gate.bearing(
                                     self.drone.position,

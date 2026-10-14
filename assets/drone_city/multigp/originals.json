@@ -1,0 +1,1893 @@
+{
+  "units": "feet",
+  "metres_per_foot": 0.3048,
+  "scale": 1.0,
+  "courses": [
+    {
+      "id": "utt-v003",
+      "name": "UTT V003",
+      "origin": [
+        -46,
+        69
+      ],
+      "sources": [
+        {
+          "url": "https://www.multigp.com/wp-content/uploads/2017/05/MultiGP-universal-time-trial-track1.pdf",
+          "sha256": "df29312606e4dfe8f33fa7ae131b3a6a5cfa69e44289de060f1ffc232d021ed4"
+        }
+      ],
+      "notes": "Exact imperial setup dimensions; 5x5 foot clear apertures. Published course v003, labelled 2015 in the document (not a new 2017 design). Only gate sequence is mandatory; curved turn points are guidance.",
+      "obstacles": [
+        {
+          "id": "finish",
+          "kind": "gate",
+          "legs": [
+            [
+              -2.5,
+              0
+            ],
+            [
+              2.5,
+              0
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g2",
+          "kind": "gate",
+          "legs": [
+            [
+              -2.5,
+              184
+            ],
+            [
+              2.5,
+              184
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g3",
+          "kind": "gate",
+          "legs": [
+            [
+              -48.5,
+              92
+            ],
+            [
+              -43.5,
+              92
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g4",
+          "kind": "gate",
+          "legs": [
+            [
+              -94.5,
+              184
+            ],
+            [
+              -89.5,
+              184
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g5",
+          "kind": "gate",
+          "legs": [
+            [
+              -46,
+              -48.5
+            ],
+            [
+              -46,
+              -43.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        }
+      ],
+      "route": [
+        {
+          "obstacle": "finish",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              -46,
+              2.5,
+              -62
+            ],
+            [
+              -12,
+              2.5,
+              -46
+            ],
+            [
+              0,
+              2.5,
+              -18
+            ]
+          ]
+        },
+        {
+          "obstacle": "g2",
+          "direction": [
+            0,
+            1
+          ]
+        },
+        {
+          "obstacle": "g3",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              0,
+              2.5,
+              200
+            ],
+            [
+              -22,
+              2.5,
+              208
+            ],
+            [
+              -46,
+              2.5,
+              184
+            ],
+            [
+              -46,
+              2.5,
+              110
+            ]
+          ]
+        },
+        {
+          "obstacle": "g4",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              -46,
+              2.5,
+              76
+            ],
+            [
+              -69,
+              2.5,
+              68
+            ],
+            [
+              -92,
+              2.5,
+              92
+            ],
+            [
+              -92,
+              2.5,
+              166
+            ]
+          ]
+        },
+        {
+          "obstacle": "g5",
+          "direction": [
+            1,
+            0
+          ],
+          "via": [
+            [
+              -92,
+              2.5,
+              200
+            ],
+            [
+              -100,
+              2.5,
+              211
+            ],
+            [
+              -122,
+              2.5,
+              200
+            ],
+            [
+              -138,
+              2.5,
+              155
+            ],
+            [
+              -138,
+              2.5,
+              -10
+            ],
+            [
+              -120,
+              2.5,
+              -38
+            ],
+            [
+              -80,
+              2.5,
+              -46
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ursa-2025-spring",
+      "name": "2025 GQ URSA",
+      "origin": [
+        45,
+        85
+      ],
+      "sources": [
+        {
+          "url": "https://www.multigp.com/wp-content/uploads/2025/03/Ursa_survey_ft.txt",
+          "sha256": "ed67a5b4c5428ab3eaae99b1976b34bc38e74221b98fb41fe923fafa7a735783"
+        },
+        {
+          "url": "https://www.multigp.com/wp-content/uploads/2025/03/Ursa-Build-Instructions-ft.pdf",
+          "sha256": "eb41222c4a6bc89ea5e8db3e59d58c7f4fa6630d8961fe0073ee299badcf9187"
+        }
+      ],
+      "notes": "Survey stake coordinates in feet. 7x6 foot gates; 10x5 foot hurdle. Original same-direction side-by-side power-loop traversal restored; top then bottom tower. Upper opening begins one pipe diameter above the lower opening. Route shape between fixed obstacles is a guide, not an exact pilot trajectory.",
+      "obstacles": [
+        {
+          "id": "finish",
+          "kind": "gate",
+          "legs": [
+            [
+              45.0,
+              0.0
+            ],
+            [
+              45.0,
+              7.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "g2",
+          "kind": "gate",
+          "legs": [
+            [
+              75.0,
+              50.0
+            ],
+            [
+              82.0,
+              50.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "f3",
+          "kind": "flag",
+          "at": [
+            73.0,
+            50.0
+          ]
+        },
+        {
+          "id": "g4",
+          "kind": "gate",
+          "legs": [
+            [
+              47.0,
+              50.0
+            ],
+            [
+              54.0,
+              50.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "g5",
+          "kind": "gate",
+          "legs": [
+            [
+              38.0,
+              50.0
+            ],
+            [
+              45.0,
+              50.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "tower-top",
+          "kind": "gate",
+          "legs": [
+            [
+              28.0,
+              105.0
+            ],
+            [
+              35.0,
+              105.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 6
+        },
+        {
+          "id": "g7",
+          "kind": "gate",
+          "legs": [
+            [
+              60.0,
+              105.0
+            ],
+            [
+              67.0,
+              105.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "f8",
+          "kind": "flag",
+          "at": [
+            58.0,
+            105.0
+          ]
+        },
+        {
+          "id": "hurdle",
+          "kind": "hurdle",
+          "legs": [
+            [
+              70.317787,
+              163.598156
+            ],
+            [
+              78.0,
+              170.0
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "f10",
+          "kind": "flag",
+          "at": [
+            68.781344,
+            162.317787
+          ]
+        },
+        {
+          "id": "angled",
+          "kind": "gate",
+          "legs": [
+            [
+              51.240292,
+              156.812201
+            ],
+            [
+              55.721583,
+              151.434652
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "g12",
+          "kind": "gate",
+          "legs": [
+            [
+              11.0,
+              170.0
+            ],
+            [
+              18.0,
+              170.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "f13",
+          "kind": "flag",
+          "at": [
+            9.0,
+            170.0
+          ]
+        },
+        {
+          "id": "g14",
+          "kind": "gate",
+          "legs": [
+            [
+              0.0,
+              170.0
+            ],
+            [
+              7.0,
+              170.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "tower-bottom",
+          "kind": "gate",
+          "legs": [
+            [
+              28.0,
+              105.0
+            ],
+            [
+              35.0,
+              105.0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "f16",
+          "kind": "flag",
+          "at": [
+            10.0,
+            35.0
+          ]
+        }
+      ],
+      "route": [
+        {
+          "obstacle": "finish",
+          "direction": [
+            1,
+            0
+          ]
+        },
+        {
+          "obstacle": "g2",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              85,
+              3,
+              7
+            ],
+            [
+              88,
+              3,
+              25
+            ],
+            [
+              85,
+              3,
+              58
+            ],
+            [
+              78.5,
+              3,
+              58
+            ]
+          ]
+        },
+        {
+          "obstacle": "f3",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              78.5,
+              3,
+              44
+            ]
+          ],
+          "aim": [
+            73,
+            47
+          ]
+        },
+        {
+          "obstacle": "g4",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              61,
+              3,
+              44
+            ],
+            [
+              50.5,
+              3,
+              44
+            ]
+          ]
+        },
+        {
+          "obstacle": "g5",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              50.5,
+              3,
+              55
+            ],
+            [
+              50,
+              8,
+              57
+            ],
+            [
+              46,
+              11,
+              51
+            ],
+            [
+              43,
+              8,
+              45
+            ],
+            [
+              41.5,
+              3,
+              44
+            ]
+          ]
+        },
+        {
+          "obstacle": "tower-top",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              31.5,
+              9.13,
+              78
+            ]
+          ]
+        },
+        {
+          "obstacle": "g7",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              31.5,
+              10,
+              118
+            ],
+            [
+              50,
+              7,
+              125
+            ],
+            [
+              63.5,
+              3,
+              115
+            ]
+          ]
+        },
+        {
+          "obstacle": "f8",
+          "direction": [
+            -0.5,
+            -0.8660254
+          ],
+          "via": [
+            [
+              63.5,
+              3,
+              100
+            ]
+          ],
+          "aim": [
+            57,
+            102
+          ]
+        },
+        {
+          "obstacle": "hurdle",
+          "direction": [
+            -0.6401843898284149,
+            0.7682212877940966
+          ],
+          "via": [
+            [
+              53,
+              5,
+              117
+            ],
+            [
+              66,
+              8,
+              145
+            ]
+          ]
+        },
+        {
+          "obstacle": "f10",
+          "direction": [
+            -0.9396926,
+            -0.3420201
+          ],
+          "via": [
+            [
+              68,
+              8,
+              173
+            ],
+            [
+              64,
+              7,
+              167
+            ],
+            [
+              65,
+              4,
+              159
+            ],
+            [
+              69,
+              3,
+              157
+            ]
+          ],
+          "aim": [
+            69.8,
+            159.5
+          ]
+        },
+        {
+          "obstacle": "angled",
+          "direction": [
+            -0.768221267887773,
+            -0.6401844137160031
+          ]
+        },
+        {
+          "obstacle": "g12",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              30,
+              3,
+              145
+            ],
+            [
+              17,
+              3,
+              153
+            ],
+            [
+              14.5,
+              3,
+              164
+            ]
+          ]
+        },
+        {
+          "obstacle": "f13",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              14.5,
+              3,
+              176
+            ]
+          ],
+          "aim": [
+            9,
+            173
+          ]
+        },
+        {
+          "obstacle": "g14",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              2,
+              3,
+              174
+            ],
+            [
+              3.5,
+              3,
+              176
+            ]
+          ]
+        },
+        {
+          "obstacle": "tower-bottom",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              3.5,
+              3,
+              150
+            ],
+            [
+              20,
+              3,
+              127
+            ],
+            [
+              31.5,
+              3,
+              113
+            ]
+          ]
+        },
+        {
+          "obstacle": "f16",
+          "direction": [
+            0.3420201,
+            -0.9396926
+          ],
+          "via": [
+            [
+              31.5,
+              3,
+              70
+            ]
+          ],
+          "aim": [
+            12.8,
+            11.0
+          ]
+        }
+      ],
+      "maneuvers": [
+        {
+          "before": 4,
+          "point": [
+            46,
+            11,
+            51
+          ],
+          "through": [
+            0,
+            0,
+            -1
+          ],
+          "half_width": 4,
+          "half_height": 2
+        }
+      ]
+    },
+    {
+      "id": "cdra-2025-26",
+      "name": "2026 CDRA",
+      "origin": [
+        32,
+        -6
+      ],
+      "sources": [
+        {
+          "url": "https://www.multigp.com/wp-content/uploads/2025/08/2026-CDRA-Track-Diagram.pdf",
+          "sha256": "eab525a7b712cfb41015389a0ddaf1da970c220d02ef15f8c15b978963fa95e3"
+        }
+      ],
+      "notes": "Imperial stake dimensions from pages 2-3. Uses the allowed maximum 7x6 foot clear gate opening and 8 foot flags. Full flag circuits at gates 4 and 5 include the repeated physical gate crossing and far-side maneuver checks; not the single-turn StickTime adaptation.",
+      "obstacles": [
+        {
+          "id": "finish",
+          "kind": "gate",
+          "legs": [
+            [
+              57,
+              0
+            ],
+            [
+              64,
+              0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "g2",
+          "kind": "gate",
+          "legs": [
+            [
+              0,
+              0
+            ],
+            [
+              7,
+              0
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "g3",
+          "kind": "gate",
+          "legs": [
+            [
+              0,
+              33
+            ],
+            [
+              7,
+              33
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "f3",
+          "kind": "flag",
+          "at": [
+            9,
+            33
+          ]
+        },
+        {
+          "id": "g4",
+          "kind": "gate",
+          "legs": [
+            [
+              30,
+              16
+            ],
+            [
+              37,
+              16
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "f4",
+          "kind": "flag",
+          "at": [
+            28,
+            16
+          ]
+        },
+        {
+          "id": "g5",
+          "kind": "gate",
+          "legs": [
+            [
+              28,
+              -45
+            ],
+            [
+              28,
+              -38
+            ]
+          ],
+          "height": 6,
+          "bottom": 0
+        },
+        {
+          "id": "f5",
+          "kind": "flag",
+          "at": [
+            28,
+            -36
+          ]
+        }
+      ],
+      "route": [
+        {
+          "obstacle": "finish",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              40,
+              3,
+              -55
+            ],
+            [
+              60.5,
+              3,
+              -35
+            ]
+          ]
+        },
+        {
+          "obstacle": "g2",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              60.5,
+              3,
+              18
+            ],
+            [
+              42,
+              3,
+              23
+            ],
+            [
+              20,
+              3,
+              12
+            ],
+            [
+              3.5,
+              3,
+              -8
+            ]
+          ]
+        },
+        {
+          "obstacle": "g3",
+          "direction": [
+            0,
+            1
+          ]
+        },
+        {
+          "obstacle": "f3",
+          "direction": [
+            1,
+            0
+          ],
+          "via": [
+            [
+              3.5,
+              3,
+              38
+            ]
+          ],
+          "aim": [
+            9,
+            36
+          ]
+        },
+        {
+          "obstacle": "g4",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              17,
+              3,
+              35
+            ],
+            [
+              33.5,
+              3,
+              24
+            ]
+          ]
+        },
+        {
+          "obstacle": "f4",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              33.5,
+              3,
+              10
+            ]
+          ],
+          "aim": [
+            28,
+            13
+          ]
+        },
+        {
+          "obstacle": "g4",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              24.5,
+              3,
+              13
+            ],
+            [
+              25,
+              3,
+              16
+            ],
+            [
+              26,
+              3,
+              20
+            ],
+            [
+              33.5,
+              3,
+              22
+            ]
+          ]
+        },
+        {
+          "obstacle": "g5",
+          "direction": [
+            1,
+            0
+          ],
+          "via": [
+            [
+              33.5,
+              3,
+              -4
+            ],
+            [
+              20,
+              3,
+              -24
+            ],
+            [
+              21,
+              3,
+              -41.5
+            ]
+          ]
+        },
+        {
+          "obstacle": "f5",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              34,
+              3,
+              -41.5
+            ]
+          ],
+          "aim": [
+            31,
+            -36
+          ]
+        },
+        {
+          "obstacle": "g5",
+          "direction": [
+            1,
+            0
+          ],
+          "via": [
+            [
+              31,
+              3,
+              -32
+            ],
+            [
+              28,
+              3,
+              -33
+            ],
+            [
+              24,
+              3,
+              -34
+            ],
+            [
+              23,
+              3,
+              -41.5
+            ]
+          ]
+        }
+      ],
+      "maneuvers": [
+        {
+          "before": 6,
+          "point": [
+            25,
+            3,
+            16
+          ],
+          "through": [
+            0,
+            0,
+            1
+          ],
+          "half_width": 1.5,
+          "half_height": 2
+        },
+        {
+          "before": 9,
+          "point": [
+            28,
+            3,
+            -33
+          ],
+          "through": [
+            -1,
+            0,
+            0
+          ],
+          "half_width": 1.5,
+          "half_height": 2
+        }
+      ]
+    },
+    {
+      "id": "utt-2",
+      "name": "UTT 2 TSUNAMI",
+      "origin": [
+        0,
+        31
+      ],
+      "sources": [
+        {
+          "url": "https://www.multigp.com/wp-content/uploads/2017/05/MultiGP-universal-time-trial-track-2-Tsnuami-001.pdf",
+          "sha256": "3783043924880b62bc7ee3cefbffb2ad353e808291aa52e0cbe0eb8fa1883b96"
+        }
+      ],
+      "notes": "Original UTT 2 setup diagram (page 3), imperial dimension grid and required numbered arrows; 5x5 foot clear gates, no flags. Guide turns are authored, not the red measurement lines. Scale 1.0; positions refer to gate centers on the dimension grid.",
+      "obstacles": [
+        {
+          "id": "g1",
+          "kind": "gate",
+          "legs": [
+            [
+              0.0,
+              -2.5
+            ],
+            [
+              0.0,
+              2.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g2",
+          "kind": "gate",
+          "legs": [
+            [
+              -92.0,
+              -2.5
+            ],
+            [
+              -92.0,
+              2.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g3",
+          "kind": "gate",
+          "legs": [
+            [
+              0.0,
+              43.5
+            ],
+            [
+              0.0,
+              48.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g4",
+          "kind": "gate",
+          "legs": [
+            [
+              0.0,
+              64.5
+            ],
+            [
+              0.0,
+              59.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g5",
+          "kind": "gate",
+          "legs": [
+            [
+              92.0,
+              -2.5
+            ],
+            [
+              92.0,
+              2.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        }
+      ],
+      "route": [
+        {
+          "obstacle": "g1",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              70,
+              2.5,
+              -6
+            ],
+            [
+              20,
+              2.5,
+              -6
+            ],
+            [
+              8,
+              2.5,
+              -4
+            ]
+          ]
+        },
+        {
+          "obstacle": "g2",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": []
+        },
+        {
+          "obstacle": "g3",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              -105,
+              2.5,
+              0
+            ],
+            [
+              -115,
+              2.5,
+              15
+            ],
+            [
+              -100,
+              2.5,
+              32
+            ],
+            [
+              -50,
+              2.5,
+              35
+            ],
+            [
+              15,
+              2.5,
+              35
+            ],
+            [
+              24,
+              2.5,
+              43
+            ],
+            [
+              16,
+              2.5,
+              46
+            ]
+          ]
+        },
+        {
+          "obstacle": "g4",
+          "direction": [
+            1,
+            0
+          ],
+          "via": [
+            [
+              -12,
+              2.5,
+              46
+            ],
+            [
+              -20,
+              2.5,
+              52
+            ],
+            [
+              -14,
+              2.5,
+              62
+            ]
+          ]
+        },
+        {
+          "obstacle": "g5",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              30,
+              2.5,
+              66
+            ],
+            [
+              80,
+              2.5,
+              58
+            ],
+            [
+              110,
+              2.5,
+              32
+            ],
+            [
+              112,
+              2.5,
+              10
+            ],
+            [
+              104,
+              2.5,
+              0
+            ]
+          ]
+        }
+      ],
+      "maneuvers": []
+    },
+    {
+      "id": "utt-3",
+      "name": "UTT 3 BESSEL RUN",
+      "origin": [
+        0,
+        23
+      ],
+      "sources": [
+        {
+          "url": "https://www.multigp.com/wp-content/uploads/2017/05/MultiGP-universal-time-trial-track-3-BesselRun-002.pdf",
+          "sha256": "5a82f283ac894f8734a4ac5b3e5b8926a1dd56124be0bf1ab3c4769a56812792"
+        }
+      ],
+      "notes": "Original UTT 3 setup diagram (page 3), imperial dimension grid and required numbered arrows; 5x5 foot clear gates, no flags. Guide turns are authored, not the red measurement lines. Scale 1.0; positions refer to gate centers on the dimension grid.",
+      "obstacles": [
+        {
+          "id": "g1",
+          "kind": "gate",
+          "legs": [
+            [
+              0.0,
+              48.5
+            ],
+            [
+              0.0,
+              43.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g2",
+          "kind": "gate",
+          "legs": [
+            [
+              89.5,
+              0.0
+            ],
+            [
+              94.5,
+              0.0
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g3",
+          "kind": "gate",
+          "legs": [
+            [
+              2.5,
+              0.0
+            ],
+            [
+              -2.5,
+              0.0
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g4",
+          "kind": "gate",
+          "legs": [
+            [
+              -66.5,
+              0.0
+            ],
+            [
+              -71.5,
+              0.0
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g5",
+          "kind": "gate",
+          "legs": [
+            [
+              -94.5,
+              0.0
+            ],
+            [
+              -89.5,
+              0.0
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        }
+      ],
+      "route": [
+        {
+          "obstacle": "g1",
+          "direction": [
+            1,
+            0
+          ],
+          "via": [
+            [
+              -108,
+              2.5,
+              28
+            ],
+            [
+              -86,
+              2.5,
+              46
+            ],
+            [
+              -20,
+              2.5,
+              46
+            ]
+          ]
+        },
+        {
+          "obstacle": "g2",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              50,
+              2.5,
+              45
+            ],
+            [
+              80,
+              2.5,
+              28
+            ],
+            [
+              96,
+              2.5,
+              8
+            ],
+            [
+              103,
+              2.5,
+              -12
+            ],
+            [
+              96,
+              2.5,
+              -18
+            ],
+            [
+              92,
+              2.5,
+              -12
+            ]
+          ]
+        },
+        {
+          "obstacle": "g3",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              88,
+              2.5,
+              15
+            ],
+            [
+              65,
+              2.5,
+              24
+            ],
+            [
+              20,
+              2.5,
+              20
+            ],
+            [
+              0,
+              2.5,
+              12
+            ]
+          ]
+        },
+        {
+          "obstacle": "g4",
+          "direction": [
+            0,
+            -1
+          ],
+          "via": [
+            [
+              -10,
+              2.5,
+              -15
+            ],
+            [
+              -35,
+              2.5,
+              -18
+            ],
+            [
+              -58,
+              2.5,
+              -10
+            ],
+            [
+              -58,
+              2.5,
+              10
+            ],
+            [
+              -69,
+              2.5,
+              14
+            ]
+          ]
+        },
+        {
+          "obstacle": "g5",
+          "direction": [
+            0,
+            1
+          ],
+          "via": [
+            [
+              -77,
+              2.5,
+              -14
+            ],
+            [
+              -92,
+              2.5,
+              -16
+            ]
+          ]
+        }
+      ],
+      "maneuvers": []
+    },
+    {
+      "id": "utt-4",
+      "name": "UTT 4 HIGH VOLTAGE",
+      "origin": [
+        46,
+        46
+      ],
+      "sources": [
+        {
+          "url": "https://www.multigp.com/wp-content/uploads/2017/05/MultiGP-universal-time-trial-track-4-high-voltage-001.pdf",
+          "sha256": "5337a6e437e370fb0c5ed8389730849686e1116933ef86b93cb05a66d4a9473f"
+        }
+      ],
+      "notes": "Original UTT 4 setup diagram (page 3), imperial dimension grid and required numbered arrows; 5x5 foot clear gates, no flags. Guide turns are authored, not the red measurement lines. Scale 1.0; positions refer to gate centers on the dimension grid.",
+      "obstacles": [
+        {
+          "id": "g1",
+          "kind": "gate",
+          "legs": [
+            [
+              0.0,
+              2.5
+            ],
+            [
+              0.0,
+              -2.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g2",
+          "kind": "gate",
+          "legs": [
+            [
+              46.0,
+              48.5
+            ],
+            [
+              46.0,
+              43.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g3",
+          "kind": "gate",
+          "legs": [
+            [
+              92.0,
+              89.5
+            ],
+            [
+              92.0,
+              94.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g4",
+          "kind": "gate",
+          "legs": [
+            [
+              -46.0,
+              89.5
+            ],
+            [
+              -46.0,
+              94.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        },
+        {
+          "id": "g5",
+          "kind": "gate",
+          "legs": [
+            [
+              138.0,
+              -2.5
+            ],
+            [
+              138.0,
+              2.5
+            ]
+          ],
+          "height": 5,
+          "bottom": 0
+        }
+      ],
+      "route": [
+        {
+          "obstacle": "g1",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              95,
+              2.5,
+              -15
+            ],
+            [
+              40,
+              2.5,
+              -18
+            ],
+            [
+              12,
+              2.5,
+              -10
+            ],
+            [
+              12,
+              2.5,
+              0
+            ]
+          ]
+        },
+        {
+          "obstacle": "g2",
+          "direction": [
+            1,
+            0
+          ],
+          "via": [
+            [
+              -12,
+              2.5,
+              10
+            ],
+            [
+              18,
+              2.5,
+              30
+            ],
+            [
+              30,
+              2.5,
+              40
+            ]
+          ]
+        },
+        {
+          "obstacle": "g3",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              80,
+              2.5,
+              58
+            ],
+            [
+              105,
+              2.5,
+              75
+            ],
+            [
+              110,
+              2.5,
+              90
+            ],
+            [
+              104,
+              2.5,
+              92
+            ]
+          ]
+        },
+        {
+          "obstacle": "g4",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": []
+        },
+        {
+          "obstacle": "g5",
+          "direction": [
+            -1,
+            0
+          ],
+          "via": [
+            [
+              -60,
+              2.5,
+              85
+            ],
+            [
+              -62,
+              2.5,
+              70
+            ],
+            [
+              -40,
+              2.5,
+              55
+            ],
+            [
+              90,
+              2.5,
+              15
+            ],
+            [
+              145,
+              2.5,
+              12
+            ],
+            [
+              152,
+              2.5,
+              0
+            ]
+          ]
+        }
+      ],
+      "maneuvers": []
+    }
+  ]
+}
