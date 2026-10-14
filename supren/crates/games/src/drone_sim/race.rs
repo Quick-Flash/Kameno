@@ -208,7 +208,7 @@ mod tests {
             .filter(|track| !track.gate_worlds.is_empty());
         assert_eq!(loops.clone().count(), 2);
         for track in loops {
-            assert_eq!(track.gates.len(), 8);
+            assert!(track.gates.len() >= 40);
             assert_eq!(track.gate_worlds.len(), track.gates.len());
             let mut race = Race::default();
             for step in 0..=track.gates.len() {
@@ -217,14 +217,17 @@ mod tests {
                 let owner = track.gate_worlds[index];
                 let next_world = track.gate_worlds[(index + 1) % track.gates.len()];
                 assert!(track.checkpoint(owner, world, index).is_some());
-                assert!(track.checkpoint(next_world, world, index).is_none());
+                if !core::ptr::eq(owner, next_world) {
+                    assert!(track.checkpoint(next_world, world, index).is_none());
+                }
 
                 assert!(
-                    owner
-                        .portals
-                        .iter()
-                        .any(|portal| core::ptr::eq(portal.to, next_world)
-                            && portal.opening.center == gate.center)
+                    core::ptr::eq(owner, next_world)
+                        || owner
+                            .portals
+                            .iter()
+                            .any(|portal| core::ptr::eq(portal.to, next_world)
+                                && portal.opening.center == gate.center)
                 );
                 let from = [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis]);
                 let to = [0, 1, 2].map(|axis| gate.center[axis] + gate.through[axis]);
@@ -237,7 +240,7 @@ mod tests {
                     step as f32 * 10. + 2.,
                 );
                 if step == track.gates.len() {
-                    assert_eq!(lap.unwrap().time, 80.);
+                    assert_eq!(lap.unwrap().time, track.gates.len() as f32 * 10.);
                     assert_eq!(race.laps, 1);
                 } else {
                     assert!(lap.is_none());

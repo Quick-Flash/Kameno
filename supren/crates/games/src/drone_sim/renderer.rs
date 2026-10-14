@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Flat-shaded perspective renderer. No allocation or per-pixel division.
-use super::world::{CHUNK_SIZE, Gate, UNITS, World};
+use super::world::{CHUNK_SIZE, Gate, Track, UNITS, World};
 use supren_no_panic::no_panic;
 use supren_render::{PixelRow, STRIP_HEIGHT};
 
@@ -229,10 +229,14 @@ impl Camera {
 /// What the race overlay draws: the course line and the gate to fly next.
 #[derive(Clone, Copy)]
 pub struct Course<'a> {
+    /// Multi-world track whose separate approaches belong to different worlds.
+    pub journey: Option<&'a Track>,
     pub gates: &'a [Gate],
-    /// The line's points; see `World::path`.
+    /// The line's points; see `Track::path`.
     pub path: &'a [[f32; 3]],
     pub next: usize,
+    /// Journey approaches are open polylines; local courses are smooth loops.
+    pub closed: bool,
 }
 
 /// Point `u` (0..1) of the centripetal Catmull-Rom curve from `p1` to
@@ -463,46 +467,46 @@ impl Part {
     }
 
     /// The race course as a ribbon through the path points (a closed
-    /// Catmull-Rom curve through the gate centers and the points between
-    /// them), facing the camera and widening with distance so it stays
+    /// Catmull-Rom curve for local races, an open polyline for Journey
+    /// approaches), facing the camera and widening with distance so it stays
     /// visible; the stretch into the next gate and that gate's outline
     /// stand out. Drawn two-sided.
     #[no_panic]
-    fn prepare_course(&mut self, course: Course<'_>, camera: Vertex, basis: &[[f32; 3]; 3]) {
-        let (gates, path) = (course.gates, course.path);
-        let count = path.len();
-        let eye = [camera.x, camera.y, camera.z];
-        let point = |k: usize| {
-            let k = if k >= count { k - count } else { k };
-            path.get(k).copied().unwrap_or([0.0; 3])
-        };
-        // Path points from the gate before the next one up to the next one;
-        // the stretch into the start gate runs from the last gate around.
-        let next_point = gates.get(course.next).map_or(0, |gate| gate.point);
-        let previous_point = match course.next.checked_sub(1) {
-            Some(previous) => gates.get(previous).map_or(0, |gate| gate.point),
-            None => gates.last().map_or(0, |gate| gate.point),
-        };
-        for k in 0..count {
-            // Stretch from point k to point k + 1.
-            let [p0, p1, p2, p3] = [point(k + count - 1), point(k), point(k + 1), point(k + 2)];
-            let into_next = if previous_point < next_point {
-                (previous_point..next_point).contains(&k)
-            } else {
-                k >= previous_point || k < next_point
-            };
-            let color = if into_next { NEXT_COLOR } else { COURSE_COLOR };
-            let mut previous = p1;
-            let chord = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-            let steps = ((supren_math::sqrt(dot(chord, chord)) / COURSE_PIECE) as usize + 1)
-                .min(COURSE_STEPS);
-            for step in 1..=steps {
-                let point = catmull_rom(p0, p1, p2, p3, step as f32 / steps as f32);
-                self.push_ribbon(previous, point, eye, 1.0, color, into_next, camera, basis);
-                previous = point;
+    fn prepare_course(
+        &mut self,
+        course: Course<'_>,
+        world: &World,
+        camera: Vertex,
+        basis: &[[f32; 3]; 3],
+    ) {
+        if let Some(track) = course.journey {
+            for (index, owner) in track.gate_worlds.iter().enumerate() {
+                if core::ptr::eq(*owner, world) {
+                    self.prepare_course_path(
+                        &Course {
+                            journey: None,
+                            gates: course.gates,
+                            path: track.approach(index),
+                            next: course.next,
+                            closed: false,
+                        },
+                        index == course.next,
+                        camera,
+                        basis,
+                    );
+                }
             }
+        } else {
+            self.prepare_course_path(&course, true, camera, basis);
         }
-        if let Some(gate) = gates.get(course.next) {
+        let active_world = course.journey.is_none_or(|track| {
+            track
+                .gate_worlds
+                .get(course.next)
+                .is_some_and(|owner| core::ptr::eq(*owner, world))
+        });
+        if let Some(gate) = course.gates.get(course.next).filter(|_| active_world) {
+            let eye = [camera.x, camera.y, camera.z];
             let corner = |a: f32, u: f32| {
                 [0, 1, 2].map(|axis| {
                     gate.center[axis] + gate.across[axis] * a * 1.15 + gate.up[axis] * u * 1.15
@@ -517,6 +521,60 @@ impl Part {
             for (k, &a) in ring.iter().enumerate() {
                 let b = ring.get(k + 1).copied().unwrap_or(ring[0]);
                 self.push_ribbon(a, b, eye, 1.5, NEXT_COLOR, true, camera, basis);
+            }
+        }
+    }
+
+    #[no_panic]
+    fn prepare_course_path(
+        &mut self,
+        course: &Course<'_>,
+        active: bool,
+        camera: Vertex,
+        basis: &[[f32; 3]; 3],
+    ) {
+        let (gates, path) = (course.gates, course.path);
+        let count = path.len();
+        let eye = [camera.x, camera.y, camera.z];
+        let point = |k: usize| {
+            let k = if k >= count { k - count } else { k };
+            path.get(k).copied().unwrap_or([0.0; 3])
+        };
+        // Path points from the gate before the next one up to the next one;
+        // the stretch into the start gate runs from the last gate around.
+        let next_point = gates.get(course.next).map_or(0, |gate| gate.point);
+        let previous_point = match course.next.checked_sub(1) {
+            Some(previous) => gates.get(previous).map_or(0, |gate| gate.point),
+            None => gates.last().map_or(0, |gate| gate.point),
+        };
+        for k in 0..if course.closed {
+            count
+        } else {
+            count.saturating_sub(1)
+        } {
+            // Stretch from point k to point k + 1.
+            let [p0, p1, p2, p3] = [point(k + count - 1), point(k), point(k + 1), point(k + 2)];
+            let into_next = if !course.closed {
+                active
+            } else if previous_point < next_point {
+                (previous_point..next_point).contains(&k)
+            } else {
+                k >= previous_point || k < next_point
+            };
+            let color = if into_next { NEXT_COLOR } else { COURSE_COLOR };
+            let mut previous = p1;
+            let chord = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+            let steps = ((supren_math::sqrt(dot(chord, chord)) / COURSE_PIECE) as usize + 1)
+                .min(COURSE_STEPS);
+            for step in 1..=steps {
+                let u = step as f32 / steps as f32;
+                let point = if course.closed {
+                    catmull_rom(p0, p1, p2, p3, u)
+                } else {
+                    [0, 1, 2].map(|axis| p1[axis] + (p2[axis] - p1[axis]) * u)
+                };
+                self.push_ribbon(previous, point, eye, 1.0, color, into_next, camera, basis);
+                previous = point;
             }
         }
     }
@@ -1185,7 +1243,7 @@ impl Scratch {
             even.prepare_fence(world, position, &basis);
         }
         if let Some(course) = course {
-            even.prepare_course(course, position, &basis);
+            even.prepare_course(course, world, position, &basis);
         }
         even.two_sided = false;
         even.prepare_movers(world, clock, position, &basis);
@@ -1759,7 +1817,7 @@ mod tests {
                     let (s, c) = angle.sin_cos();
                     scratch.prepare(
                         Camera {
-                            position: [-12., level + 0.301, 180.],
+                            position: [62., level + 0.301, 18.],
                             basis: [[1., 0., 0.], [0., c, -s], [0., -s, -c]],
                             focal,
                         },
@@ -1793,7 +1851,7 @@ mod tests {
             .unwrap();
         let mut scratch = scratch();
         let camera = Camera {
-            position: [-12., 5., 180.],
+            position: [62., 5., 18.],
             basis: [[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]],
             focal: 120.,
         };
@@ -2011,15 +2069,126 @@ mod tests {
             world,
             0.,
             Some(Course {
+                journey: None,
                 gates: core::slice::from_ref(gate),
                 path: &[],
                 next: 0,
+                closed: false,
             }),
         );
         assert!(
             scratch.stats.triangles > scenery,
             "checkpoint ring was omitted"
         );
+    }
+
+    #[test]
+    fn journey_draws_future_sections_only_in_their_world() {
+        let home = super::super::worlds::find("JOURNEY CITY").unwrap();
+        let track = home
+            .tracks
+            .iter()
+            .find(|track| track.name == "GRAND JOURNEY")
+            .unwrap();
+        let owner = super::super::worlds::find("JOURNEY CANYON").unwrap();
+        let next = track
+            .gate_worlds
+            .iter()
+            .position(|world| core::ptr::eq(*world, owner))
+            .unwrap();
+        let gate = &track.gates[next];
+        let unit = |v: [f32; 3]| {
+            let length = supren_math::sqrt(dot(v, v));
+            v.map(|n| n / length)
+        };
+        let camera = Camera {
+            position: [0, 1, 2].map(|axis| gate.center[axis] - gate.through[axis] * 10.),
+            basis: [unit(gate.across), unit(gate.up), gate.through],
+            focal: 120.,
+        };
+        let mut scratch = scratch();
+        scratch.prepare(
+            camera,
+            owner,
+            3.,
+            Some(Course {
+                journey: Some(track),
+                gates: track.gates,
+                path: track.path,
+                next,
+                closed: false,
+            }),
+        );
+        assert!(
+            scratch.parts.iter().any(|part| part.polygons[..part.len]
+                .iter()
+                .any(|polygon| polygon.color == COURSE_COLOR.to_be_bytes())),
+            "future path sections were omitted"
+        );
+        scratch.parts[0].len = 0;
+        scratch.parts[1].len = 0;
+        let unrelated = super::super::worlds::find("MOUNTAINS").unwrap();
+        scratch.parts[0].prepare_course(
+            Course {
+                journey: Some(track),
+                gates: track.gates,
+                path: track.path,
+                next,
+                closed: false,
+            },
+            unrelated,
+            Vertex {
+                x: camera.position[0],
+                y: camera.position[1],
+                z: camera.position[2],
+            },
+            &camera.basis,
+        );
+        assert_eq!(scratch.parts[0].len, 0, "another world's path was drawn");
+    }
+
+    #[test]
+    fn journey_approaches_fit_render_capacity() {
+        let mut scratch = scratch();
+        let unit = |v: [f32; 3]| {
+            let length = supren_math::sqrt(dot(v, v));
+            v.map(|component| component / length)
+        };
+        for home in super::super::worlds::ALL {
+            for track in home
+                .tracks
+                .iter()
+                .filter(|track| !track.gate_worlds.is_empty())
+            {
+                for (index, (gate, owner)) in track.gates.iter().zip(track.gate_worlds).enumerate()
+                {
+                    let path = track.approach(index);
+                    for &position in path {
+                        scratch.prepare(
+                            Camera {
+                                position,
+                                basis: [unit(gate.across), unit(gate.up), gate.through],
+                                focal: 120.,
+                            },
+                            owner,
+                            3.,
+                            Some(Course {
+                                journey: Some(track),
+                                gates: track.gates,
+                                path: track.path,
+                                next: index,
+                                closed: false,
+                            }),
+                        );
+                        assert_eq!(
+                            scratch.stats.dropped, 0,
+                            "{} approach {index} overflows renderer at {position:?}",
+                            track.name
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -2325,13 +2494,35 @@ mod tests {
     #[test]
     fn course_lines_clear_obstacles() {
         let mut blocked = Vec::new();
-        let tracks = super::super::worlds::ALL
-            .iter()
-            .flat_map(|world| world.tracks.iter().map(move |track| (*world, track.path)));
-        for (world, path) in tracks {
+        let tracks = super::super::worlds::ALL.iter().flat_map(|world| {
+            world.tracks.iter().flat_map(move |track| {
+                if track.gate_worlds.is_empty() {
+                    std::vec![(*world, track.path, true)]
+                } else {
+                    track
+                        .gate_worlds
+                        .iter()
+                        .enumerate()
+                        .map(|(index, owner)| {
+                            assert!(
+                                track.approach(index).len() >= 2,
+                                "{} missing approach {index}",
+                                track.name
+                            );
+                            (*owner, track.approach(index), false)
+                        })
+                        .collect()
+                }
+            })
+        });
+        for (world, path, closed) in tracks {
             let count = path.len();
             let point = |k: usize| path[k % count];
-            for k in 0..count {
+            for k in 0..if closed {
+                count
+            } else {
+                count.saturating_sub(1)
+            } {
                 let [p0, p1, p2, p3] = [point(k + count - 1), point(k), point(k + 1), point(k + 2)];
                 let mut previous = p1;
                 // Steps of about a quarter meter.
@@ -2341,7 +2532,12 @@ mod tests {
                 ));
                 let steps = (length * 4.0) as usize + 1;
                 for step in 1..=steps {
-                    let next = catmull_rom(p0, p1, p2, p3, step as f32 / steps as f32);
+                    let u = step as f32 / steps as f32;
+                    let next = if closed {
+                        catmull_rom(p0, p1, p2, p3, u)
+                    } else {
+                        [0, 1, 2].map(|axis| p1[axis] + (p2[axis] - p1[axis]) * u)
+                    };
                     let mut position = next;
                     let mut velocity = [0.0; 3];
                     super::super::collide::resolve(world, previous, &mut position, &mut velocity);
@@ -2749,9 +2945,11 @@ mod quad_tests {
         let mut shared = std::vec![[[0u8; 2]; WIDTH]; HEIGHT];
         for world in super::super::worlds::ALL {
             let course = world.tracks.first().map(|track| Course {
+                journey: None,
                 gates: track.gates,
                 path: track.path,
                 next: 1,
+                closed: true,
             });
             for time in (0..48_000).step_by(3_000) {
                 alone.prepare_with(

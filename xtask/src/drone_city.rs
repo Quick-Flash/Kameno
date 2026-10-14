@@ -177,8 +177,241 @@ fn link_portals(names: &[String], scenes: &[Scene]) -> Result<Vec<Vec<(String, u
     Ok(links)
 }
 
-/// One world's module source. `links` are its portals' destinations, as
-/// `link_portals` returns them.
+/// Reuse physical frames from the stage's first local course.
+fn local_gates(scene: &Scene) -> Result<Vec<Matrix>, DynError> {
+    let mut gates = scene
+        .gates
+        .iter()
+        .map(|(name, matrix)| Ok((course_order(name)?, *matrix)))
+        .collect::<Result<Vec<_>, DynError>>()?;
+    gates.retain(|(order, _)| order.2 == 0);
+    gates.sort_by(|a, b| a.0.cmp(&b.0));
+    let track = gates
+        .first()
+        .ok_or("journey stage needs local gates")?
+        .0
+        .0
+        .clone();
+    Ok(gates
+        .into_iter()
+        .filter(|(order, _)| order.0 == track)
+        .map(|(_, matrix)| matrix)
+        .collect())
+}
+
+/// Reuse a stage's physical frames along its exit route, rather than
+/// forcing a full local lap. Negative numbers cross a frame backwards.
+fn leg_gates(scene: &Scene, owner: &str, exit: Option<&str>) -> Result<Vec<Matrix>, DynError> {
+    let route: &[i32] = match (owner, exit) {
+        ("journey_city", Some("subway city")) => &[1, 2, 12],
+        ("journey_subway", Some("subway caves")) => &[1, 2, 3, 4, 5],
+        ("journey_caves", Some("grotto caves")) => &[2, 3, 4, 5],
+        ("journey_caves", Some("lavatube caves")) => &[6, 7, 8],
+        ("journey_grotto", Some("grotto canyon")) => &[1, 2, 3, 4, 5, 6],
+        ("journey_grotto", Some("grotto caves")) => &[7, 8, 9, 10],
+        ("journey_canyon", Some("falls canyon")) => &[1, 2, 3, 4, 5, 6, 7],
+        ("journey_canyon", Some("grotto canyon")) => &[-7, -6, -5, -4, -3, -2, -1],
+        ("journey_falls", Some("falls skylands")) => &[1, 2, 3],
+        ("journey_falls", Some("falls canyon")) => &[4, 5, 6],
+        ("journey_skylands", Some("smoke skylands")) => &[1, 2, 3, 4, 5, 6, 7],
+        ("journey_skylands", Some("falls skylands")) => &[-7, -6, -5, -4, -3, -2, -1],
+        ("journey_smoke", Some("smoke volcano")) => &[5, 6, -9],
+        ("journey_smoke", Some("smoke skylands")) => &[2, 3, 4],
+        ("journey_volcano", Some("lavatube volcano")) => &[2, 3],
+        ("journey_volcano", Some("smoke volcano")) => &[-3, -2, -1],
+        ("journey_volcano", Some("seam volcano")) => &[3, 4, 1],
+        ("journey_lavatube", Some("lavatube caves")) => &[5, 6, 7],
+        ("journey_lavatube", Some("lavatube volcano")) => &[1, 2, 3],
+        ("journey_seam", Some("seam mine")) => &[1, 2, 3, 4, 5, 6, 7],
+        ("journey_mine", Some("freight mine")) => &[1, 2, 3, 4, 5, 6, 7, 8],
+        ("journey_freight", Some("freight city")) => &[1, 2, 3, 4],
+        ("journey_city_night", None) => &[1, 2, 12, 13, 14, 15, 16, 17],
+        _ => return Err(format!("missing journey leg for {owner} to {exit:?}").into()),
+    };
+    let local = local_gates(scene)?;
+    route
+        .iter()
+        .map(|&number| {
+            let mut matrix = *local
+                .get(number.unsigned_abs() as usize - 1)
+                .ok_or_else(|| format!("{owner}: missing leg gate {number}"))?;
+            if number < 0 {
+                for row in &mut matrix {
+                    row[2] = -row[2];
+                }
+            }
+            Ok(matrix)
+        })
+        .collect()
+}
+
+/// Each checkpoint owns an open, obstacle-routed approach in its world.
+/// Gate.point ends that approach; the preceding gate's point starts it.
+fn journey_track(
+    out: &mut String,
+    id: &str,
+    title: &str,
+    checkpoints: &[(&str, Matrix)],
+    sprint: bool,
+    names: &[String],
+    scenes: &[Scene],
+) -> Result<String, DynError> {
+    let vector = |v: [f64; 3]| format!("{:?}", v.map(|v| v as f32));
+    let center = |m: &Matrix| [m[0][3], m[1][3], m[2][3]];
+    let through = |m: &Matrix| {
+        let t = [m[0][2], m[1][2], m[2][2]].map(|v| -v);
+        let length = distance(t, [0.; 3]).max(1e-9);
+        t.map(|v| v / length)
+    };
+    let mut path = Vec::new();
+    let mut gates = String::new();
+    let mut owners = Vec::new();
+    let mut start = [0.; 3];
+    let mut obstacles = HashMap::new();
+    for (k, &(owner, matrix)) in checkpoints.iter().enumerate() {
+        let stage = &scenes[names
+            .iter()
+            .position(|name| name == owner)
+            .ok_or("unknown journey world")?];
+        let c = line_point(&matrix);
+        let t = through(&matrix);
+        let obstacle = obstacles.entry(owner).or_insert_with(|| {
+            let reach = stage
+                .triangles
+                .iter()
+                .filter(|(ground, _)| *ground)
+                .flat_map(|(_, (xyz, _))| [xyz[0], xyz[2], xyz[3], xyz[5], xyz[6], xyz[8]])
+                .map(i64::abs)
+                .max()
+                .unwrap_or(CHUNK);
+            Obstacles::new(&stage.triangles, 2 * ((reach + CHUNK / 2) / CHUNK).max(1))
+        });
+        let previous = k
+            .checked_sub(1)
+            .or_else(|| (!sprint).then_some(checkpoints.len() - 1));
+        let mut anchors = Vec::new();
+        if let Some(previous) = previous {
+            let (from_world, from) = &checkpoints[previous];
+            if *from_world == owner {
+                let c = line_point(from);
+                let t = through(from);
+                anchors.push(c);
+                let after = [0, 1, 2].map(|axis| c[axis] + t[axis] * 4.);
+                if clear(obstacle, c, after) {
+                    anchors.push(after);
+                }
+                // Preserve authored corners and stair climbs after reused gates.
+                if let Some((name, physical)) =
+                    stage.gates.iter().find(|(_, m)| center(m) == center(from))
+                {
+                    let order = course_order(name)?;
+                    let mut vias = stage
+                        .gates
+                        .iter()
+                        .filter_map(|(name, matrix)| {
+                            let via = course_order(name).ok()?;
+                            (via.0 == order.0 && via.1 == order.1 && via.2 != 0)
+                                .then_some((via.2, line_point(matrix)))
+                        })
+                        .collect::<Vec<_>>();
+                    vias.sort_by_key(|(index, _)| *index);
+                    if through(from) == through(physical) {
+                        anchors.extend(vias.into_iter().map(|(_, point)| point));
+                    }
+                }
+            } else {
+                let source = &scenes[names
+                    .iter()
+                    .position(|name| name == from_world)
+                    .ok_or("unknown journey source")?];
+                let (link, _) = source
+                    .portals
+                    .iter()
+                    .find(|(_, m)| center(m) == center(from))
+                    .ok_or_else(|| format!("{title}: world change must follow a portal"))?;
+                let (_, exit) = stage
+                    .portals
+                    .iter()
+                    .find(|(name, _)| name == link)
+                    .ok_or("missing journey entry")?;
+                // Portals are bidirectional. Begin at the matching opening;
+                // geometry routes into the destination's modeled side.
+                anchors.push(line_point(exit));
+            }
+        } else {
+            anchors.push([0, 1, 2].map(|axis| c[axis] - t[axis] * 10.));
+        }
+        if !stage
+            .portals
+            .iter()
+            .any(|(_, portal)| center(portal) == center(&matrix))
+        {
+            let before = [0, 1, 2].map(|axis| c[axis] - t[axis] * 4.);
+            if clear(obstacle, before, c) {
+                anchors.push(before);
+            } else {
+                let before = [0, 1, 2].map(|axis| c[axis] - t[axis]);
+                if clear(obstacle, before, c) {
+                    anchors.push(before);
+                }
+            }
+        }
+        anchors.push(c);
+        path.push(anchors[0]);
+        for pair in anchors.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            if distance(a, b) < 1e-6 {
+                continue;
+            }
+            if !clear(obstacle, a, b) {
+                let detour = detour(obstacle, a, b, 240., PLAN, obstacle.half)
+                    .or_else(|| detour(obstacle, a, b, 240., CLEARANCE, obstacle.half))
+                    .ok_or_else(|| {
+                        format!("{title}: blocked approach in {owner} from {a:?} to {b:?}")
+                    })?;
+                path.extend(detour);
+            }
+            path.push(b);
+        }
+        if k == 0 {
+            let back = [10., 5., 2.]
+                .into_iter()
+                .find(|&back| {
+                    let before = [0, 1, 2].map(|axis| c[axis] - t[axis] * back);
+                    clear(obstacle, before, c)
+                })
+                .ok_or_else(|| format!("{title}: no clear race start"))?;
+            start = [0, 1, 2].map(|axis| center(&matrix)[axis] - t[axis] * back);
+            // A small lift keeps the resting sphere off sloped/quantized floors.
+            start[1] = surface(&stage.triangles, start[0], start[2], center(&matrix)[1]) + 0.05;
+        }
+
+        gates += &format!(
+            "Gate {{ center: {}, across: {}, up: {}, through: {}, point: {} }},\n",
+            vector(center(&matrix)),
+            vector([matrix[0][0], matrix[1][0], matrix[2][0]]),
+            vector([matrix[0][1], matrix[1][1], matrix[2][1]]),
+            vector(t),
+            path.len() - 1
+        );
+        owners.push(format!("&super::{owner}::WORLD"));
+    }
+    *out += &format!("static {id}_PATH: [[f32; 3]; {}] = [\n", path.len());
+    for point in path {
+        *out += &format!("{},\n", vector(point));
+    }
+    *out += &format!(
+        "];\nstatic {id}_GATES: [Gate; {}] = [\n{gates}];\n",
+        checkpoints.len()
+    );
+    Ok(format!(
+        "Track {{ name: {title:?}, gates: &{id}_GATES, gate_worlds: &[{}], sprint: {sprint}, path: &{id}_PATH, start: {} }}",
+        owners.join(", "),
+        vector(start)
+    ))
+}
+
+/// One world's module source. `links` are its portals' destinations.
 fn pack(
     name: &str,
     scene: &Scene,
@@ -514,43 +747,33 @@ fn pack(
                     .ok_or_else(|| format!("journey race portal {portal} missing in {world}"))?;
                 checkpoints.push((world, matrix));
             }
-            out += &format!("static {id}_GATES: [Gate; {}] = [\n", checkpoints.len());
-            let mut start = [0.0; 3];
-            for (k, (_, m)) in checkpoints.iter().enumerate() {
-                let column = |c: usize| [m[0][c], m[1][c], m[2][c]];
-                let center = [m[0][3], m[1][3], m[2][3]];
-                let direction = column(2).map(|v| -v);
-                let length = direction
+            let mut expanded = Vec::new();
+            for (world, portal) in checkpoints {
+                let stage = &scenes[names.iter().position(|name| name == world).unwrap()];
+                let exit = stage
+                    .portals
                     .iter()
-                    .map(|v| v * v)
-                    .sum::<f64>()
-                    .sqrt()
-                    .max(1e-9);
-                let through = direction.map(|v| v / length);
-                if k == 0 {
-                    start = [
-                        center[0] - through[0] * 10.0,
-                        center[1] - 3.25,
-                        center[2] - through[2] * 10.0,
-                    ];
-                    start[1] = surface(&triangles, start[0], start[2], center[1]);
+                    .find(|(_, matrix)| matrix == portal)
+                    .map(|(name, _)| name.as_str())
+                    .ok_or("missing leg exit")?;
+                for matrix in leg_gates(stage, world, Some(exit))? {
+                    expanded.push((world, matrix));
                 }
-                out += &format!(
-                    "Gate {{ center: {}, across: {}, up: {}, through: {}, point: 0 }},\n",
-                    vector(center),
-                    vector(column(0)),
-                    vector(column(1)),
-                    vector(through)
-                );
+                expanded.push((world, *portal));
             }
-            out += "];\n";
-            let owners = checkpoints
-                .iter()
-                .map(|(world, _)| format!("&super::{world}::WORLD"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            track_entries.push(format!("Track {{ name: {:?}, gates: &{id}_GATES, gate_worlds: &[{owners}], sprint: false, path: &[], start: {} }}",
-                if reverse { "FIRE TO SKY" } else { "SKY TO FIRE" }, vector(start)));
+            track_entries.push(journey_track(
+                &mut out,
+                id,
+                if reverse {
+                    "FIRE TO SKY"
+                } else {
+                    "SKY TO FIRE"
+                },
+                &expanded,
+                false,
+                names,
+                scenes,
+            )?);
         }
     }
 
@@ -583,67 +806,27 @@ fn pack(
                 .position(|name| name == owner)
                 .and_then(|index| scenes.get(index))
                 .ok_or_else(|| format!("expedition stage {owner} missing"))?;
-            let mut local = stage
-                .gates
-                .iter()
-                .map(|(name, m)| Ok((course_order(name)?, name, m)))
-                .collect::<Result<Vec<_>, DynError>>()?;
-            local.retain(|(order, _, _)| order.2 == 0);
-            local.sort_by(|a, b| a.0.cmp(&b.0));
-            let (_, _, interior) = local
-                .first()
-                .ok_or_else(|| format!("expedition needs local gates in {owner}"))?;
-            checkpoints.push((owner, *interior));
+            for matrix in leg_gates(stage, owner, exit)? {
+                checkpoints.push((owner, matrix));
+            }
             if let Some(exit) = exit {
                 let (_, matrix) = stage
                     .portals
                     .iter()
                     .find(|(link, _)| link == exit)
                     .ok_or_else(|| format!("expedition exit {exit} missing in {owner}"))?;
-                checkpoints.push((owner, matrix));
-            } else {
-                let (_, _, finish) = local.last().ok_or("expedition finish missing")?;
-                checkpoints.push((owner, *finish));
+                checkpoints.push((owner, *matrix));
             }
         }
-        out += &format!(
-            "static EXPEDITION_GATES: [Gate; {}] = [\n",
-            checkpoints.len()
-        );
-        let mut start = [0.; 3];
-        for (k, (_, matrix)) in checkpoints.iter().enumerate() {
-            let column = |axis: usize| [matrix[0][axis], matrix[1][axis], matrix[2][axis]];
-            let center = column(3);
-            let direction = column(2).map(|v| -v);
-            let length = direction
-                .iter()
-                .map(|v| v * v)
-                .sum::<f64>()
-                .sqrt()
-                .max(1e-9);
-            let through = direction.map(|v| v / length);
-            if k == 0 {
-                start = [
-                    center[0] - through[0] * 10.,
-                    center[1],
-                    center[2] - through[2] * 10.,
-                ];
-            }
-            out += &format!(
-                "Gate {{ center: {}, across: {}, up: {}, through: {}, point: 0 }},\n",
-                vector(center),
-                vector(column(0)),
-                vector(column(1)),
-                vector(through)
-            );
-        }
-        out += "];\n";
-        let owners = checkpoints
-            .iter()
-            .map(|(world, _)| format!("&super::{world}::WORLD"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        track_entries.push(format!("Track {{ name: \"GRAND JOURNEY\", gates: &EXPEDITION_GATES, gate_worlds: &[{owners}], sprint: true, path: &[], start: {} }}",vector(start)));
+        track_entries.push(journey_track(
+            &mut out,
+            "EXPEDITION",
+            "GRAND JOURNEY",
+            &checkpoints,
+            true,
+            names,
+            scenes,
+        )?);
         gate_count += checkpoints.len();
     }
     let mut sprint_names = scene
@@ -669,10 +852,8 @@ fn pack(
             })
             .collect::<Vec<_>>();
         checkpoints.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut owners = Vec::new();
-        let mut start = [0.; 3];
-        out += &format!("static SPRINT_{index}: [Gate; {}] = [\n", checkpoints.len());
-        for (k, (_, marker, extras)) in checkpoints.iter().enumerate() {
+        let mut resolved = Vec::new();
+        for (_, marker, extras) in &checkpoints {
             let owner = extras["world"]
                 .as_str()
                 .ok_or("sprint checkpoint needs a world")?;
@@ -680,56 +861,40 @@ fn pack(
                 .iter()
                 .position(|name| name == owner)
                 .and_then(|index| scenes.get(index))
-                .ok_or_else(|| format!("unknown sprint world {owner}"))?;
-            let matrix = if let Some(link) = extras["portal"].as_str() {
-                &stage
+                .ok_or("unknown sprint world")?;
+            let mut matrix = if let Some(link) = extras["portal"].as_str() {
+                stage
                     .portals
                     .iter()
                     .find(|(name, _)| name == link)
                     .ok_or_else(|| format!("sprint portal {link} missing in {owner}"))?
                     .1
+            } else if let Some(gate) = extras["gate"].as_str() {
+                stage
+                    .gates
+                    .iter()
+                    .find(|(name, _)| name == gate)
+                    .ok_or_else(|| format!("sprint gate {gate} missing in {owner}"))?
+                    .1
             } else {
-                marker
+                *marker
             };
-            let column = |axis: usize| [matrix[0][axis], matrix[1][axis], matrix[2][axis]];
-            let center = [matrix[0][3], matrix[1][3], matrix[2][3]];
-            let direction = column(2).map(|v| {
-                if extras["reverse"].as_bool().unwrap_or(false) {
-                    v
-                } else {
-                    -v
+            if extras["reverse"].as_bool().unwrap_or(false) {
+                for row in &mut matrix {
+                    row[2] = -row[2];
                 }
-            });
-            let length = direction
-                .iter()
-                .map(|v| v * v)
-                .sum::<f64>()
-                .sqrt()
-                .max(1e-9);
-            let through = direction.map(|v| v / length);
-            if k == 0 {
-                if owner != name {
-                    return Err(format!("sprint {title} must start in {name}").into());
-                }
-                start = [
-                    center[0] - through[0] * 10.,
-                    center[1],
-                    center[2] - through[2] * 10.,
-                ];
             }
-            owners.push(format!("&super::{owner}::WORLD"));
-            out += &format!(
-                "Gate {{ center: {}, across: {}, up: {}, through: {}, point: 0 }},\n",
-                vector(center),
-                vector(column(0)),
-                vector(column(1)),
-                vector(through)
-            );
+            resolved.push((owner, matrix));
         }
-        out += "];\n";
-        let owners = owners.join(", ");
-        track_entries.push(format!("Track {{ name: {:?}, gates: &SPRINT_{index}, gate_worlds: &[{owners}], sprint: true, path: &[], start: {} }}",
-            title.to_uppercase(),vector(start)));
+        track_entries.push(journey_track(
+            &mut out,
+            &format!("SPRINT_{index}"),
+            &title.to_uppercase(),
+            &resolved,
+            true,
+            names,
+            scenes,
+        )?);
         gate_count += checkpoints.len();
     }
     out += &format!("static TRACKS: [Track; {}] = [\n", track_entries.len());
@@ -968,9 +1133,29 @@ fn movers(scene: &Scene) -> Result<String, DynError> {
                         smooth.push(catmull_rom(p, s as f64 / steps as f64));
                     }
                 }
-                out += &format!("static MOVER_{k}_PATH: [[f32; 3]; {}] = [\n", smooth.len());
-                for p in &smooth {
-                    out += &format!("    {},\n", vector(*p));
+                // Include the closing endpoint; runtime binary-searches
+                // cumulative distances instead of measuring every segment.
+                let mut distance = 0.0f32;
+                let points = smooth
+                    .iter()
+                    .map(|p| p.map(|v| v as f32))
+                    .collect::<Vec<_>>();
+                out += &format!(
+                    "static MOVER_{k}_PATH: [[f32; 4]; {}] = [\n",
+                    points.len() + 1
+                );
+                for (index, point) in points.iter().chain(points.first()).enumerate() {
+                    if index != 0 {
+                        let before = points[index - 1];
+                        distance += (0..3)
+                            .map(|axis| (point[axis] - before[axis]).powi(2))
+                            .sum::<f32>()
+                            .sqrt();
+                    }
+                    out += &format!(
+                        "    [{:?}, {:?}, {:?}, {distance:?}],\n",
+                        point[0], point[1], point[2]
+                    );
                 }
                 out += "];\n";
                 let variant = if motion == "rail" { "Rail" } else { "Path" };
@@ -1243,6 +1428,7 @@ fn detour(
     b: [f64; 3],
     ceiling: f64,
     plan: f64,
+    search: f64,
 ) -> Option<Vec<[f64; 3]>> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
@@ -1254,8 +1440,8 @@ fn detour(
             k as f64 * GRID,
         ]
     };
-    let low = [0, 1, 2].map(|axis| a[axis].min(b[axis]) - SEARCH);
-    let high = [0, 1, 2].map(|axis| a[axis].max(b[axis]) + SEARCH);
+    let low = [0, 1, 2].map(|axis| a[axis].min(b[axis]) - search);
+    let high = [0, 1, 2].map(|axis| a[axis].max(b[axis]) + search);
     let inside = |p: [f64; 3]| {
         (0..3).all(|axis| p[axis] >= low[axis] && p[axis] <= high[axis])
             && p[1] <= ceiling - CLEARANCE
@@ -1330,11 +1516,9 @@ fn detour(
                     if !inside(q) || !is_free(next) {
                         continue;
                     }
-                    // Diagonal steps pass between nodes: check the middle.
-                    let axes = [di, dj, dk].iter().filter(|&&d| d != 0).count();
-                    if axes > 1
-                        && obstacles.within([0, 1, 2].map(|axis| (p[axis] + q[axis]) / 2.0), plan)
-                    {
+                    // Every step can cross a thin floor or wall between
+                    // free nodes, including axis-aligned steps.
+                    if obstacles.within([0, 1, 2].map(|axis| (p[axis] + q[axis]) / 2.0), plan) {
                         continue;
                     }
                     let g2 = g + score(cost(p, q));
@@ -1420,8 +1604,8 @@ fn route(
         routed.push(path[k]);
         if !clear(obstacles, a, b) {
             // Tight spaces, like a garage deck, only fit the curve's margin.
-            let found = detour(obstacles, a, b, ceiling, PLAN)
-                .or_else(|| detour(obstacles, a, b, ceiling, CLEARANCE));
+            let found = detour(obstacles, a, b, ceiling, PLAN, SEARCH)
+                .or_else(|| detour(obstacles, a, b, ceiling, CLEARANCE, SEARCH));
             match found {
                 Some(points) => routed.extend(points.into_iter().map(|p| (p, None))),
                 None => println!(
@@ -1591,6 +1775,7 @@ fn export(blend: &Path, glb: &Path) -> Result<(), DynError> {
     let _ = fs::remove_file(glb);
     let output = Command::new("blender")
         .arg("--background")
+        .arg("-noaudio")
         .arg(blend)
         .args(["--python-exit-code", "1", "--python-expr", &script])
         .output()

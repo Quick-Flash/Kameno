@@ -74,13 +74,17 @@ several.
       and freight entrance buildings. Night lighting uses a separate seed, preserving the
       daytime building layout.
     - `journey_caves`: the crystal hub.
-    - `journey_canyon`: a river split round a mesa, a dam, a slot-canyon loop, arches, hoodoos;
-      the river runs off the edge of the world. One continuous water surface rises through
-      the main river, east channel, western slot, and the hidden survey galleries. Draining
-      exposes the entrance; a loop and stairs lead to a larger upper chamber that stays dry.
+    - `journey_canyon`: a river split round a mesa, a bank-to-bank dam with a western
+      river opening, eastern sluice, broad deck and gated service balcony, a slot-canyon loop, arches, hoodoos;
+      a short rock cave behind the southern waterfall frames the grotto crossing;
+      the river runs off the edge of the world. A bounded upstream east-channel reservoir and hidden survey galleries rise together
+      behind the dam and natural terrain bank. Main river, western slot, and downstream water stay level. Draining
+      exposes the survey entrance; a loop and stairs lead to a larger upper chamber that stays dry.
       The cycle takes 60 seconds; water lags the gate by 6 seconds. The grotto crossing is
       above the maximum water level.
-    - `journey_skylands`: eighteen islands, waterfalls, bridges, ruins, rock rings, a castle.
+    - `journey_skylands`: eighteen islands, waterfalls, suspension boardwalks with anchored
+      landings, ruins, rock rings, a castle. Cloud circuit uses five rock hoops, bridge
+      openings, the castle gateway, and an island flag.
     - `journey_volcano`: a lava lake round a smoking cone, basalt spirals, lava falls; tunnels in
       the crater wall's cliffs.
     - `journey_mine`: three levels round a 110 m shaft; the top survey drift and middle
@@ -97,9 +101,25 @@ several.
       connects to the city.
     - `journey_lavatube`: upper and lower loops plus a southern passage into the east chamber.
 
+  Multi-world loops and Grand Journey reuse selected local frames in authored exit
+  order, including reverse crossings. Each leg uses part of a course; local races keep full loops. Commuter chase,
+  River run and Ash dive also reference local gates instead of overlapping checkpoint openings.
+  Every multi-world checkpoint draws an open approach line in its assigned world, routed around
+  static geometry and through authored stair/corner points. Lines stop at portals; their next
+  segment starts at the matching destination opening. All sections assigned to the current
+  world render together, including return legs, with the next approach and gate highlighted.
+  Lines never join across portal breaks. Only portal checkpoints accept crossings
+  in either direction. City day/night loops have seventeen checkpoints each: outer rooftop frames, hanging facade gates with roof-verified mounts, narrow building alleys,
+  three alternating ladder rungs on a roof, plaza/roof flags, the skybridge roof, and a street dive.
+
+  Moving paths store cumulative distances at export time. Runtime finds each car/train segment
+  with binary search, avoiding per-frame path-length measurements. City facades use fewer window
+  bands; viaduct supports stay clear of the descending branches and freight siding; compact metro cars clear the return bend.
+
   `cargo test -p supren-games --release journey_qa -- --ignored --nocapture` flies a search from
   each journey world's spawn to every portal and looks for sky showing inside caves and tunnels;
-  `journey_budget` sweeps the polygons and spans drawn.
+  `journey_budget` sweeps the polygons and spans drawn;
+  `journey_mover_budget` compares the baked path lookup with the former per-pose scan on the host.
 
 To add a world, save a new `.blend` here with a lowercase name; the name shown in the game is the
 file name. After editing any world, run `cargo xtask drone-city`. It exports every `.blend` with
@@ -111,7 +131,7 @@ build and flash. The generated worlds are committed, so only world edits need Bl
 Every world but the city is made by `generate.py`, a Blender script:
 
 ```sh
-blender -b --factory-startup --python assets/drone_city/generate.py -- town assets/drone_city/town.blend
+blender -b -noaudio --factory-startup --python assets/drone_city/generate.py -- town assets/drone_city/town.blend
 ```
 
 The world names are `town`, `mountains`, `canyon`, `archipelago`, `skylands`, `garage`,
@@ -292,15 +312,21 @@ keep the result on screen, and restart with A. The eight-world lap courses
 continue to work as before. Sprint empties carry a world and optionally a
 paired portal name, so entrances remain the authoritative checkpoint location.
 
-Canyon water is a closed, two-sided moving volume with a deep collider and
-bounds beyond the playable edge; legal low drone positions are pushed to its
-upper surface. Its water metadata supplies underwater tint and a clipped
+Canyon reservoir uses bounded, closed, two-sided volumes with deep colliders.
+Separate steady volumes cover the remaining river. Water contact lifts drones to
+the surface without sideways pushes at internal volume seams. Its water metadata supplies underwater tint and a clipped
 near-plane surface cap, preventing close views from exposing the riverbed.
 Underwater views retain tinted geometry. Dam status windows follow the sluice:
-amber when shut, green when open. Foam follows the water cycle. Low gravel bars
-and driftwood disappear under high water, and an ancient pump turns in the dry
-survey refuge. Shared tunnel signs name both destinations; a broken halo marks
-the skylands smoke descent and basalt spikes frame the volcanic vent.
+amber when shut, green when open. Downstream foam stays level. Reservoir water floods and reveals the survey
+entrance while an ancient pump turns in the dry survey refuge. Shared tunnel signs name both destinations. Skylands waterfall and smoke crossings
+have glowing purple segmented rims rotating in opposite directions around deep
+fly-through violet vortices, spiral streams and bright central irises; basalt spikes frame the volcanic vent.
+
+Journey outdoor crossings use physical entrance geometry around their fog:
+canyon/falls has a rock spillway and matching cliff mouth; falls/skylands has
+paired open rock funnels; skylands/smoke descends through a ruined island crater
+and basalt throat; smoke/volcano uses paired scorched vent throats. Openings
+retain portal clearance and existing race approaches.
 
 Every Journey world has a local gate course. Tunnel stair flights use
 continuous sloping floors, meet the destination floor without a final ledge,

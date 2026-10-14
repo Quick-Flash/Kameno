@@ -197,6 +197,45 @@ fn journey_race_starts_and_vertical_vent_are_clear() {
 }
 
 #[test]
+fn outdoor_transition_openings_clear_full_flight_corridors() {
+    for (name, other) in [
+        ("JOURNEY CANYON", "JOURNEY FALLS"),
+        ("JOURNEY FALLS", "JOURNEY CANYON"),
+        ("JOURNEY FALLS", "JOURNEY SKYLANDS"),
+        ("JOURNEY SKYLANDS", "JOURNEY FALLS"),
+        ("JOURNEY SKYLANDS", "JOURNEY SMOKE"),
+        ("JOURNEY SMOKE", "JOURNEY SKYLANDS"),
+        ("JOURNEY SMOKE", "JOURNEY VOLCANO"),
+        ("JOURNEY VOLCANO", "JOURNEY SMOKE"),
+    ] {
+        let world = worlds::find(name).unwrap();
+        let gate = &world
+            .portals
+            .iter()
+            .find(|p| p.to.name == other)
+            .unwrap()
+            .opening;
+        for across in [-0.85, 0., 0.85] {
+            for up in [-0.85, 0., 0.85] {
+                let center = [0, 1, 2].map(|axis| {
+                    gate.center[axis] + gate.across[axis] * across + gate.up[axis] * up
+                });
+                let from = [0, 1, 2].map(|axis| center[axis] - gate.through[axis] * 6.);
+                let to = [0, 1, 2].map(|axis| center[axis] + gate.through[axis] * 6.);
+                assert!(
+                    clear(world, from, to),
+                    "{name} to {other}: blocked entrance at {center:?}"
+                );
+                assert!(
+                    clear(world, to, from),
+                    "{name} to {other}: blocked exit at {center:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore]
 fn journey_qa() {
     SHOW_SKY.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -517,7 +556,7 @@ fn journey_sprint_checkpoints_are_reachable_in_their_assigned_worlds() {
 }
 
 #[test]
-fn rising_water_lifts_low_drones_everywhere_in_the_playable_map() {
+fn reservoir_lifts_low_drones_only_inside_its_regions() {
     let world = worlds::find("JOURNEY CANYON").unwrap();
     let water = world
         .movers
@@ -525,8 +564,8 @@ fn rising_water_lifts_low_drones_everywhere_in_the_playable_map() {
         .find(|mover| mover.water.is_some())
         .unwrap();
     for clock in 0..60 {
-        for x in [-279., -12., 0., 279.] {
-            for z in [-279., 180., 0., 279.] {
+        for x in [40., 62., 104., 160.] {
+            for z in [18., 48., 96.] {
                 let mut position = [x, 0.3, z];
                 let before = position;
                 assert!(water.push(
@@ -548,6 +587,35 @@ fn rising_water_lifts_low_drones_everywhere_in_the_playable_map() {
             }
         }
     }
+}
+
+#[test]
+fn downstream_water_stays_level_and_tile_seams_never_push_sideways() {
+    let world = worlds::find("JOURNEY CANYON").unwrap();
+    let river = world
+        .movers
+        .iter()
+        .find(|m| m.water.is_some() && m.period == 1.)
+        .unwrap();
+    for clock in [0., 6., 16., 30., 36., 59.] {
+        for point in [
+            [-12., 0.3, 180.],
+            [-150., 0.3, -18.],
+            [40., 0.3, -160.],
+            [32., 0.3, -160.],
+            [88., 0.3, -160.],
+            [176., 0.3, -160.],
+        ] {
+            assert!((river.water_depth(clock, point).unwrap() - 0.7).abs() < 0.001);
+            let mut moved = point;
+            let mut velocity = [0.; 3];
+            assert!(river.push(clock, 1. / 120., collide::RADIUS, &mut moved, &mut velocity));
+            assert!((moved[1] - 1.3).abs() < 0.001);
+            assert_eq!(moved[0], point[0]);
+            assert_eq!(moved[2], point[2]);
+        }
+    }
+    assert!(river.water_depth(6., [62., 5., 18.]).is_none());
 }
 
 #[test]
@@ -638,8 +706,8 @@ fn journey_rail_cars_clear_scenery() {
                 let clock = mover.period.abs() * n as f32 / 600.0;
                 let pose = mover.pose(clock);
                 for collider in mover.colliders {
-                    for a in [-0.7, 0.0, 0.7] {
-                        for c in [-0.8, 0.0, 0.8] {
+                    for a in [-0.95, 0.0, 0.95] {
+                        for c in [-0.95, 0.0, 0.95] {
                             let local = [0, 1, 2].map(|k| {
                                 collider.center[k]
                                     + a * collider.axes[0][k]
@@ -661,6 +729,24 @@ fn journey_rail_cars_clear_scenery() {
         blocked.is_empty(),
         "rail cars hit static scenery: {blocked:?}"
     );
+}
+
+#[test]
+fn journey_freight_siding_clears_metro_piers() {
+    for name in ["JOURNEY CITY", "JOURNEY CITY NIGHT"] {
+        let world = worlds::find(name).unwrap();
+        for x in [-59., -58., -57., -56., -55., -54., -53.] {
+            for y in [7.7, 10., 15.] {
+                for z in [-53., -54., -55.] {
+                    let point = [x, y, z];
+                    assert!(
+                        clear(world, point, point),
+                        "{name}: metro pier blocks freight siding at {point:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// Check the new routes themselves, beyond existing race gates/portals.
@@ -754,26 +840,18 @@ fn canyon_reservoir_reveals_the_survey_cave() {
         &mut [0.; 3]
     ));
     for point in [[-12., 5., 180.], [-150., 5., -18.], [40., 5., -160.]] {
-        assert!(
-            water.push(
-                6.,
-                1. / 120.,
-                collide::RADIUS,
-                &mut point.clone(),
-                &mut [0.; 3]
-            ),
-            "high water does not cover {point:?}"
-        );
-        assert!(
-            !water.push(
-                36.,
-                1. / 120.,
-                collide::RADIUS,
-                &mut point.clone(),
-                &mut [0.; 3]
-            ),
-            "low water still blocks {point:?}"
-        );
+        for clock in [6., 36.] {
+            assert!(
+                !water.push(
+                    clock,
+                    1. / 120.,
+                    collide::RADIUS,
+                    &mut point.clone(),
+                    &mut [0.; 3]
+                ),
+                "reservoir floods river outside dam at {point:?}"
+            );
+        }
     }
     assert!(
         !water.push(
@@ -874,6 +952,94 @@ fn journey_picker_and_expedition_cover_every_stage() {
                     .iter()
                     .any(|portal| core::ptr::eq(portal.to, next)
                         && portal.opening.center == expedition.gates[index].center)
+            );
+        }
+    }
+}
+
+#[test]
+fn journey_legs_use_partial_local_courses() {
+    for home in worlds::ALL {
+        for track in home
+            .tracks
+            .iter()
+            .filter(|track| matches!(track.name, "GRAND JOURNEY" | "SKY TO FIRE" | "FIRE TO SKY"))
+        {
+            let mut start = 0;
+            while start < track.gates.len() {
+                let owner = track.gate_worlds[start];
+                let mut end = start + 1;
+                while end < track.gates.len() && core::ptr::eq(owner, track.gate_worlds[end]) {
+                    end += 1;
+                }
+                let frames = track.gates[start..end]
+                    .iter()
+                    .filter(|gate| {
+                        !owner
+                            .portals
+                            .iter()
+                            .any(|p| p.opening.center == gate.center)
+                    })
+                    .count();
+                let local = owner
+                    .tracks
+                    .iter()
+                    .find(|t| t.gate_worlds.is_empty())
+                    .unwrap();
+                assert!(
+                    frames >= 2 && frames < local.gates.len(),
+                    "{} forces a full lap or skips racing in {}: {frames}/{}",
+                    track.name,
+                    owner.name,
+                    local.gates.len()
+                );
+                start = end;
+            }
+        }
+    }
+}
+
+#[test]
+fn journey_approaches_cross_shared_frames_in_course_direction() {
+    for home in worlds::ALL {
+        for track in home
+            .tracks
+            .iter()
+            .filter(|track| !track.gate_worlds.is_empty())
+        {
+            let mut shared = 0;
+            for (index, (gate, owner)) in track.gates.iter().zip(track.gate_worlds).enumerate() {
+                let path = track.approach(index);
+                assert!(path.len() >= 2, "{} missing approach {index}", track.name);
+                let portal = owner
+                    .portals
+                    .iter()
+                    .any(|portal| portal.opening.center == gate.center);
+                if !portal {
+                    assert!(
+                        super::race::crossing(gate, path[path.len() - 2], *path.last().unwrap())
+                            .is_some(),
+                        "{} approach {index} crosses its frame backwards",
+                        track.name
+                    );
+                    shared += usize::from(
+                        owner
+                            .tracks
+                            .iter()
+                            .filter(|local| local.gate_worlds.is_empty())
+                            .flat_map(|local| local.gates)
+                            .any(|frame| {
+                                frame.center == gate.center
+                                    && frame.across == gate.across
+                                    && frame.up == gate.up
+                            }),
+                    );
+                }
+            }
+            assert!(
+                shared >= track.gates.len() / 2,
+                "{} does not reuse enough frames",
+                track.name
             );
         }
     }

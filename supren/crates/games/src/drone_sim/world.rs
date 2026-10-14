@@ -153,13 +153,29 @@ pub struct Track {
     /// A one-way run finishes at its last checkpoint.
     pub sprint: bool,
     /// The drawn course line's points: every gate center, with points
-    /// between gates that bend the line around obstacles. A closed loop.
+    /// between gates that bend the line around obstacles. Local paths loop;
+    /// journey paths concatenate open approaches ending at each Gate.point.
     pub path: &'static [[f32; 3]],
-    /// Where a race starts, 10 m before the start gate.
+    /// Where a race starts: normally 10 m before the start gate;
+    /// Journey uses a closer spot when a neighboring frame blocks that approach.
     pub start: [f32; 3],
 }
 
 impl Track {
+    /// Open approach to a journey checkpoint, in that checkpoint's world.
+    #[no_panic]
+    pub fn approach(&self, next: usize) -> &'static [[f32; 3]] {
+        let begin = next
+            .checked_sub(1)
+            .and_then(|previous| self.gates.get(previous))
+            .map_or(0, |gate| gate.point.saturating_add(1));
+        let end = self
+            .gates
+            .get(next)
+            .map_or(0, |gate| gate.point.saturating_add(1));
+        self.path.get(begin..end).unwrap_or(&[])
+    }
+
     /// The next checkpoint is only active in its assigned world.
     #[no_panic]
     pub fn checkpoint(&self, world: &World, home: &World, next: usize) -> Option<&'static Gate> {

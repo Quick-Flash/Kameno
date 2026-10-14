@@ -504,9 +504,15 @@ impl GamePlugin for DroneSim {
                             through: gate.through,
                             point: gate.point,
                         };
-                        // Journey checkpoints sit in bidirectional openings. Only the
-                        // expected world and checkpoint may advance the course.
-                        if !track.gate_worlds.is_empty() && race::crossing(gate, to, from).is_some()
+                        // Portal checkpoints are bidirectional; reused race frames
+                        // retain their course direction.
+                        if !track.gate_worlds.is_empty()
+                            && self
+                                .world
+                                .portals
+                                .iter()
+                                .any(|portal| portal.opening.center == gate.center)
+                            && race::crossing(gate, to, from).is_some()
                         {
                             oriented.through = oriented.through.map(|v| -v);
                         }
@@ -598,30 +604,14 @@ impl GamePlugin for DroneSim {
             .filter(|track| {
                 self.page == Page::Race
                     && !self.race.finished
-                    && core::ptr::eq(
-                        self.world,
-                        track
-                            .gate_worlds
-                            .get(self.race.next)
-                            .copied()
-                            .unwrap_or(self.home),
-                    )
+                    && (!track.gate_worlds.is_empty() || core::ptr::eq(self.world, self.home))
             })
             .map(|track| Course {
-                gates: if track.gate_worlds.is_empty() {
-                    track.gates
-                } else {
-                    track
-                        .gates
-                        .get(self.race.next..self.race.next.saturating_add(1))
-                        .unwrap_or(&[])
-                },
+                journey: (!track.gate_worlds.is_empty()).then_some(track),
+                gates: track.gates,
                 path: track.path,
-                next: if track.gate_worlds.is_empty() {
-                    self.race.next
-                } else {
-                    0
-                },
+                closed: track.gate_worlds.is_empty(),
+                next: self.race.next,
             });
         if let Some(scratch) = self.scratch.as_mut() {
             let start = embassy_time::Instant::now().as_micros();
@@ -737,10 +727,16 @@ impl GamePlugin for DroneSim {
                         } else {
                             track
                                 .gate_worlds
-                                .get(self.race.next + 1)
-                                .or(track.gate_worlds.first())
+                                .iter()
+                                .skip(self.race.next + 1)
+                                .chain(track.gate_worlds.iter().take(if track.sprint {
+                                    0
+                                } else {
+                                    self.race.next
+                                }))
                                 .copied()
-                                .unwrap_or(self.home)
+                                .find(|world| !core::ptr::eq(*world, self.world))
+                                .unwrap_or(self.world)
                         };
                         let bearing = track
                             .checkpoint(self.world, self.home, self.race.next)

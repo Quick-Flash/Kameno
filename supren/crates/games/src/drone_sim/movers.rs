@@ -27,10 +27,11 @@ pub struct Mover {
 }
 
 pub enum Motion {
-    /// Round a closed path at even speed, facing along it, upright.
-    Path(&'static [[f32; 3]]),
+    /// Closed path: [x, y, z, cumulative meters], including closing endpoint.
+    /// Even speed, facing along it, upright.
+    Path(&'static [[f32; 4]]),
     /// Along a railway, pitching each carriage to follow gradients.
-    Rail(&'static [[f32; 3]]),
+    Rail(&'static [[f32; 4]]),
     /// From `from` to `to` and back, easing at each end.
     Slide { from: [f32; 3], to: [f32; 3] },
     /// Turning about the unit `axis` through `origin`.
@@ -122,19 +123,21 @@ impl Mover {
     #[no_panic]
     pub fn water_depth(&self, clock: f32, position: [f32; 3]) -> Option<f32> {
         self.water?;
-        let collider = self.colliders.first()?;
         let pose = self.pose(clock);
         let local = pose.unturn(sub(position, pose.position));
-        let offset = sub(local, collider.center);
-        if ![0, 2].into_iter().all(|axis| {
-            let half = collider.axes[axis];
-            dot(offset, half).abs() <= dot(half, half)
-        }) {
-            return None;
+        for collider in self.colliders {
+            let offset = sub(local, collider.center);
+            if ![0, 2].into_iter().all(|axis| {
+                let half = collider.axes[axis];
+                dot(offset, half).abs() <= dot(half, half)
+            }) {
+                continue;
+            }
+            let half = collider.axes[1];
+            let length = supren_math::sqrt(dot(half, half)).max(1e-9);
+            return Some(length - dot(offset, half) / length);
         }
-        let half = collider.axes[1];
-        let length = supren_math::sqrt(dot(half, half)).max(1e-9);
-        Some(length - dot(offset, half) / length)
+        None
     }
 
     /// Pushes a sphere of `radius` at `position` out of this mover's
@@ -150,6 +153,22 @@ impl Mover {
         position: &mut [f32; 3],
         velocity: &mut [f32; 3],
     ) -> bool {
+        if self.water.is_some() {
+            // Exported water volumes are horizontal, vertically sliding boxes.
+            // Their boxes delimit wet regions; internal tile edges never push
+            // sideways. Only the shared top surface supports the drone.
+            let Some(depth) = self.water_depth(clock, *position) else {
+                return false;
+            };
+            if depth <= -radius {
+                return false;
+            }
+            position[1] += depth + radius;
+            let now = self.pose(clock).position[1];
+            let before = self.pose(clock - dt).position[1];
+            velocity[1] = velocity[1].max((now - before) / dt.max(1e-6));
+            return true;
+        }
         if self.colliders.is_empty() {
             return false;
         }
@@ -254,32 +273,36 @@ fn nearest_face(collider: &Collider, local: [f32; 3]) -> Option<([f32; 3], f32)>
 /// Pose `t` (0..1) of the way round a closed path, by distance, facing
 /// along it (local -Z forward), upright.
 #[no_panic]
-fn along(points: &'static [[f32; 3]], t: f32, pitch: bool) -> Pose {
-    let segment = |k: usize| {
-        let a = points.get(k).copied().unwrap_or_default();
-        let b = points
-            .get((k + 1) % points.len().max(1))
-            .copied()
-            .unwrap_or_default();
-        (a, b, length(sub(b, a)))
-    };
-    let total: f32 = (0..points.len()).map(|k| segment(k).2).sum();
-    let mut left = t * total;
-    for k in 0..points.len() {
-        let (a, b, length) = segment(k);
-        if left <= length || k + 1 == points.len() {
-            let u = (left / length.max(1e-6)).clamp(0.0, 1.0);
-            let position = [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * u);
-            return Pose {
-                position,
-                rotation: facing(sub(b, a), pitch),
-            };
-        }
-        left -= length;
-    }
-    Pose {
-        position: points.first().copied().unwrap_or_default(),
+fn along(points: &'static [[f32; 4]], t: f32, pitch: bool) -> Pose {
+    let fallback = Pose {
+        position: [0.; 3],
         rotation: IDENTITY,
+    };
+    let [_, .., last] = points else {
+        return fallback;
+    };
+    let at = t * last[3];
+    let mut low = 1;
+    let mut high = points.len() - 1;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        // SAFETY: 1 <= low <= high < points.len(); middle lies between them.
+        // Updating either bound preserves that interval.
+        let point = unsafe { points.get_unchecked(middle) };
+        if point[3] < at {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    // SAFETY: the search ends with 1 <= low < points.len(), so both
+    // endpoints belong to the same valid segment.
+    let (a, b) = unsafe { (points.get_unchecked(low - 1), points.get_unchecked(low)) };
+    let u = ((at - a[3]) / (b[3] - a[3]).max(1e-6)).clamp(0., 1.);
+    let direction = [0, 1, 2].map(|axis| b[axis] - a[axis]);
+    Pose {
+        position: [0, 1, 2].map(|axis| a[axis] + direction[axis] * u),
+        rotation: facing(direction, pitch),
     }
 }
 
@@ -328,6 +351,7 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
+#[cfg(test)]
 #[no_panic]
 fn length(a: [f32; 3]) -> f32 {
     supren_math::sqrt(dot(a, a))
@@ -335,6 +359,7 @@ fn length(a: [f32; 3]) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     static DOOR_BOX: [Collider; 1] = [Collider {
@@ -361,11 +386,12 @@ mod tests {
         assert_eq!(DOOR.pose(0.0).position, [0.0, 0.0, 0.0]);
         let half = DOOR.pose(2.0).position;
         assert!((half[0] - 6.0).abs() < 1e-4, "{half:?}");
-        static LOOP: [[f32; 3]; 4] = [
-            [0.0, 0.0, 0.0],
-            [10.0, 0.0, 0.0],
-            [10.0, 0.0, -10.0],
-            [0.0, 0.0, -10.0],
+        static LOOP: [[f32; 4]; 5] = [
+            [0.0, 0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0, 10.0],
+            [10.0, 0.0, -10.0, 20.0],
+            [0.0, 0.0, -10.0, 30.0],
+            [0.0, 0.0, 0.0, 40.0],
         ];
         let train = Mover {
             motion: Motion::Path(&LOOP),
@@ -393,7 +419,12 @@ mod tests {
 
     #[test]
     fn rail_cars_follow_slopes_without_tilting_ordinary_paths() {
-        static GRADE: [[f32; 3]; 3] = [[0., 0., 0.], [0., 6., -8.], [10., 6., -8.]];
+        static GRADE: [[f32; 4]; 4] = [
+            [0., 0., 0., 0.],
+            [0., 6., -8., 10.],
+            [10., 6., -8., 20.],
+            [0., 0., 0., 34.142136],
+        ];
         let rail = Mover {
             motion: Motion::Rail(&GRADE),
             ..DOOR
@@ -409,6 +440,98 @@ mod tests {
             ..DOOR
         };
         assert_eq!(ordinary.pose(0.).turn([0., 1., 0.]), [0., 1., 0.]);
+    }
+
+    /// Reference to the former per-pose measurement and linear scan.
+    fn measured_pose(points: &[[f32; 4]], t: f32, pitch: bool) -> Pose {
+        let length =
+            |pair: &[[f32; 4]]| super::length([0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]));
+        let mut left = t * points.windows(2).map(length).sum::<f32>();
+        for pair in points.windows(2) {
+            let size = length(pair);
+            if left <= size {
+                let u = (left / size.max(1e-6)).clamp(0., 1.);
+                let direction = [0, 1, 2].map(|axis| pair[1][axis] - pair[0][axis]);
+                return Pose {
+                    position: [0, 1, 2].map(|axis| pair[0][axis] + direction[axis] * u),
+                    rotation: facing(direction, pitch),
+                };
+            }
+            left -= size;
+        }
+        panic!("reference path has no segment");
+    }
+
+    #[test]
+    fn baked_paths_preserve_motion_and_constant_speed() {
+        for world in super::super::worlds::ALL {
+            for mover in world.movers {
+                let (points, pitch) = match mover.motion {
+                    Motion::Path(points) => (points, false),
+                    Motion::Rail(points) => (points, true),
+                    _ => continue,
+                };
+                assert!(points.len() >= 4);
+                assert_eq!(points.first().unwrap()[3], 0.);
+                assert_eq!(&points.first().unwrap()[..3], &points.last().unwrap()[..3]);
+                assert!(points.windows(2).all(|pair| pair[0][3] <= pair[1][3]));
+                for step in 0..256 {
+                    let t = (step as f32 + 0.37) / 256.;
+                    let expected = measured_pose(points, t, pitch);
+                    let got = along(points, t, pitch);
+                    assert!(
+                        length(sub(expected.position, got.position)) < 0.005,
+                        "{} motion changed at {t}: {:?} != {:?}",
+                        world.name,
+                        expected.position,
+                        got.position
+                    );
+                    for axis in 0..3 {
+                        assert!(
+                            length(sub(expected.rotation[axis], got.rotation[axis])) < 0.005,
+                            "{} heading changed at {t}: {:?} != {:?}",
+                            world.name,
+                            expected.rotation,
+                            got.rotation
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "host timing comparison, run explicitly"]
+    fn journey_mover_budget() {
+        use std::{hint::black_box, time::Instant};
+        let world = super::super::worlds::find("JOURNEY CITY").unwrap();
+        let paths = world
+            .movers
+            .iter()
+            .filter_map(|mover| match mover.motion {
+                Motion::Path(points) => Some((points, false)),
+                Motion::Rail(points) => Some((points, true)),
+                _ => None,
+            })
+            .collect::<std::vec::Vec<_>>();
+        let begin = Instant::now();
+        for step in 0..4096 {
+            for &(points, pitch) in &paths {
+                black_box(measured_pose(black_box(points), step as f32 / 4096., pitch));
+            }
+        }
+        let measured = begin.elapsed();
+        let begin = Instant::now();
+        for step in 0..4096 {
+            for &(points, pitch) in &paths {
+                black_box(along(black_box(points), step as f32 / 4096., pitch));
+            }
+        }
+        let baked = begin.elapsed();
+        std::println!(
+            "city mover poses: measured {measured:?}, baked {baked:?}, {:.1}x faster on host",
+            measured.as_secs_f64() / baked.as_secs_f64()
+        );
     }
 
     #[test]
