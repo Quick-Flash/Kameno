@@ -41,12 +41,23 @@ Existing worlds are unchanged. Course records are separate.
 
 The guide line is an authored smooth suggested flight path, not a surveyed
 trajectory. Required loop sections include an intermediate crossing plane so
-simply weaving between the gates cannot satisfy the race. These planes enforce
+simply weaving between the gates cannot satisfy the race. Each plane covers
+the whole side the loop must pass (from the flag outward, or over both gate
+tops for the power loop) from the ground up: a real line need not thread a
+narrow hidden window. The route test flies every course off its line too. These planes enforce
 the route, not an exact aircraft attitude or roll angle. Flag timing areas are
 virtual; their small highlighted markers indicate the intended side to pass.
 The hurdle blocks the area below its top. Physical frames use a modeled 40 mm
 pipe thickness, rounded by the engine's normal geometry quantization. Published
 maximum gate dimensions and minimum pole heights are used where allowed.
+
+Gate frames are 10 cm bars, standing outside the published clear opening so
+the aperture keeps its size. Bare 40 mm pipe shrank below a pixel at race
+distance. The renderer also draws every gate of the course as a thin outline
+along its bars: hidden inside the bars up close, it keeps distant gates in
+sight. Flags carry a feather flag. Every course shares the surroundings:
+mowed stripes over the field, a pit row of pop-up tents and a ring of pine
+trees (`scenery()` in the build script), inside the usual boundary cage.
 
 This recreates the course layouts, not the competition venue, wind, inflatable
 fabric deformation, electronic timer behavior or an officially certified event.

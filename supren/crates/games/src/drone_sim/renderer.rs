@@ -41,6 +41,12 @@ fn show_sky() -> bool {
 fn show_sky() -> bool {
     false
 }
+/// Tests can paint the background below the horizon in this color: where
+/// the world should cover everything below the horizon, any of it showing
+/// is a hole.
+#[cfg(test)]
+pub(super) static MARK_GROUND: core::sync::atomic::AtomicU16 =
+    core::sync::atomic::AtomicU16::new(0);
 /// Sign of a front face's screen-space `edge` area.
 const FRONT_SIGN: i32 = -1;
 /// Fence box around the flyable space. Tall posts cost a span per row, so
@@ -60,6 +66,8 @@ const SUN_COLOR: u16 = 0xffd3;
 /// Race course ribbon, and the stretch into the next gate with its outline.
 const COURSE_COLOR: u16 = 0xa015;
 const NEXT_COLOR: u16 = 0xffe0;
+/// Race field gate outlines: thin frames that would vanish at distance.
+const FIELD_GATE_COLOR: u16 = 0xf79c;
 /// Ribbon pieces per stretch between two path points: one per this many
 /// meters, up to `COURSE_STEPS`.
 const COURSE_STEPS: usize = 6;
@@ -308,6 +316,8 @@ pub(super) struct Part {
     fence: u16,
     /// Polygons that did not fit.
     dropped: u32,
+    /// Draw distance this frame.
+    far: f32,
 }
 impl Part {
     const EMPTY: Self = Self {
@@ -319,6 +329,7 @@ impl Part {
         two_sided: false,
         fence: FENCE_COLOR,
         dropped: 0,
+        far: FAR,
     };
 
     /// The odd chunks, then the clouds: the share offered to the other core.
@@ -346,10 +357,10 @@ impl Part {
         basis: &[[f32; 3]; 3],
     ) {
         let (grid_x, grid_y) = world.cell(camera.x, camera.z);
-        let rings = (world.far.min(FAR) / CHUNK_SIZE) as i32 + 1;
+        let rings = (self.far.min(FAR) / CHUNK_SIZE) as i32 + 1;
         // Chunks whose centers are past the draw distance plus half a
         // chunk diagonal hold nothing to draw.
-        let reach = world.far + CHUNK_SIZE * 0.71;
+        let reach = self.far + CHUNK_SIZE * 0.71;
         for radius in 0..=rings {
             let x0 = grid_x - radius;
             let x1 = grid_x + radius;
@@ -377,10 +388,6 @@ impl Part {
     /// A wall or grid fully outside one frustum plane is skipped whole.
     #[no_panic]
     fn prepare_fence(&mut self, world: &World, camera: Vertex, basis: &[[f32; 3]; 3]) {
-        // An open race field uses the horizon rather than an overhead cage.
-        if super::race_field::is_field(world) {
-            return;
-        }
         let edge = world.half();
         let top = world.ceiling;
         let posts = (2.0 * edge / FENCE_POST_SPACING) as u32;
@@ -549,7 +556,7 @@ impl Part {
             ];
             for (k, &a) in ring.iter().enumerate() {
                 let b = ring.get(k + 1).copied().unwrap_or(ring[0]);
-                self.push_ribbon(a, b, eye, 1.5, NEXT_COLOR, true, camera, basis);
+                self.push_ribbon(a, b, eye, (0.009, 0.18), NEXT_COLOR, true, camera, basis);
             }
         }
     }
@@ -602,13 +609,76 @@ impl Part {
                 } else {
                     [0, 1, 2].map(|axis| p1[axis] + (p2[axis] - p1[axis]) * u)
                 };
-                self.push_ribbon(previous, point, eye, 1.0, color, into_next, camera, basis);
+                self.push_ribbon(
+                    previous,
+                    point,
+                    eye,
+                    (0.006, 0.12),
+                    color,
+                    into_next,
+                    camera,
+                    basis,
+                );
                 previous = point;
             }
         }
     }
 
-    /// Camera-facing strip from `a` to `b`, `scale` times the course width.
+    /// Every real gate of the race field course as a camera-facing outline
+    /// along its frame. Up close it hides inside the frame bars; far away,
+    /// where the bars shrink below a pixel, it keeps the gate in sight. The
+    /// next gate of a race is left to the course overlay.
+    #[no_panic]
+    fn prepare_field_gates(
+        &mut self,
+        track: &super::world::Track,
+        next: Option<usize>,
+        camera: Vertex,
+        basis: &[[f32; 3]; 3],
+    ) {
+        let eye = [camera.x, camera.y, camera.z];
+        for (index, gate) in track.gates.iter().enumerate() {
+            // Flags and hurdles time through tall virtual planes.
+            if Some(index) == next || gate.up[1] > 20.0 {
+                continue;
+            }
+            // On the bars' center lines: the bars, 10 cm thick
+            // (`PIPE` in build_race_field.py), sit just outside the clear
+            // opening.
+            const HALF_BAR: f32 = 0.05;
+            let a = 1.0 + HALF_BAR / supren_math::sqrt(dot(gate.across, gate.across)).max(0.1);
+            let u = 1.0 + HALF_BAR / gate.up[1].max(0.1);
+            let corner = |x: f32, y: f32| {
+                [0, 1, 2].map(|axis| {
+                    gate.center[axis] + gate.across[axis] * x * a + gate.up[axis] * y * u
+                })
+            };
+            let ring = [
+                corner(-1.0, -1.0),
+                corner(-1.0, 1.0),
+                corner(1.0, 1.0),
+                corner(1.0, -1.0),
+            ];
+            // The bottom is open: the posts stand on the ground.
+            for pair in ring.windows(2) {
+                if let [a, b] = pair {
+                    self.push_ribbon(
+                        *a,
+                        *b,
+                        eye,
+                        (0.006, HALF_BAR),
+                        FIELD_GATE_COLOR,
+                        false,
+                        camera,
+                        basis,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Camera-facing strip from `a` to `b`: half `width.0` of the distance
+    /// wide, at least `width.1` meters.
     /// With `front`, its corners are pulled toward the eye along their view
     /// rays: the same place on screen, but nearer, so it shows over course
     /// line drawn in the same place (a track doubling back over itself).
@@ -619,7 +689,7 @@ impl Part {
         a: [f32; 3],
         b: [f32; 3],
         eye: [f32; 3],
-        scale: f32,
+        width: (f32, f32),
         color: u16,
         front: bool,
         camera: Vertex,
@@ -632,10 +702,9 @@ impl Part {
         if length < 1e-6 {
             return;
         }
-        // About two pixels wide at any distance, at least 12 cm.
         let half = |p: [f32; 3]| {
             let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-            (supren_math::sqrt(dot(d, d)) * 0.006).max(0.12) * scale / length
+            (supren_math::sqrt(dot(d, d)) * width.0).max(width.1) / length
         };
         let (ha, hb) = (half(a), half(b));
         let offset = |p: [f32; 3], h: f32, sign: f32| {
@@ -725,7 +794,7 @@ impl Part {
             let pose = mover.pose(clock);
             let [x, y, z] = pose.position;
             let (dx, dy, dz) = (x - camera.x, y - camera.y, z - camera.z);
-            let reach = world.far + mover.radius;
+            let reach = self.far + mover.radius;
             if dx * dx + dy * dy + dz * dz > reach * reach {
                 continue;
             }
@@ -851,7 +920,7 @@ impl Part {
         }
         let y = world.ceiling + DECK_ABOVE;
         let drift = wrap(clock * DECK_WIND, DECK_TILE);
-        let reach = world.far;
+        let reach = self.far;
         let tile = |value: f32| supren_math::floor(value / DECK_TILE) as i32;
         let down = [0.0, -1.0, 0.0];
         for tz in tile(camera.z - reach)..=tile(camera.z + reach) {
@@ -1181,6 +1250,10 @@ pub struct Scratch {
     /// The world's ground color, below the horizon, and its sky's.
     ground: u16,
     sky: u16,
+    /// Menu preview: no boundary cage, and part of the world's draw
+    /// distance: a preview looks over a whole world from above, more than
+    /// the polygon capacity holds at the full distance.
+    pub preview: bool,
     pub stats: FrameStats,
 }
 impl Scratch {
@@ -1191,6 +1264,7 @@ impl Scratch {
         sun: [0.0; 2],
         ground: 0,
         sky: SKY_COLOR,
+        preview: false,
         stats: FrameStats {
             triangles: 0,
             dropped: 0,
@@ -1236,6 +1310,10 @@ impl Scratch {
         self.sun = project_direction(SUN_DIRECTION, &basis);
         self.ground = world.ground;
         self.sky = world.sky;
+        #[cfg(test)]
+        if let mark @ 1.. = MARK_GROUND.load(core::sync::atomic::Ordering::Relaxed) {
+            self.ground = mark;
+        }
         if !world.sun {
             self.sun = [-1.0e4; 2];
         }
@@ -1243,6 +1321,11 @@ impl Scratch {
         for part in [&mut *even, &mut *odd] {
             part.len = 0;
             part.dropped = 0;
+            part.far = if self.preview {
+                world.far * super::preview::PREVIEW_FAR
+            } else {
+                world.far
+            };
             part.two_sided = false;
         }
         if world.enclosed && !show_sky() {
@@ -1272,9 +1355,12 @@ impl Scratch {
             .then(|| unsafe { super::parallel::offer_prepare(odd, world, clock, position, basis) });
         even.prepare_chunks(world, 0, position, &basis);
         even.two_sided = true;
-        if !world.enclosed {
+        if !world.enclosed && !self.preview {
             even.fence = if world.sun { FENCE_COLOR } else { FENCE_NIGHT };
             even.prepare_fence(world, position, &basis);
+        }
+        if let Some(track) = super::race_field::track_of(world) {
+            even.prepare_field_gates(track, course.map(|c| c.next), position, &basis);
         }
         if let Some(course) = course {
             even.prepare_course(course, world, position, &basis);
@@ -2615,9 +2701,11 @@ mod tests {
     }
 
     #[test]
-    fn sightseeing_previews_fit_capacity_and_stay_on_clear_course_paths() {
+    fn menu_previews_fit_capacity_and_stay_clear_of_geometry() {
         let mut scratch = scratch();
+        scratch.preview = true;
         let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut problems = Vec::new();
         for world in super::super::worlds::ALL {
             for track in core::iter::once(None).chain(world.tracks.iter().map(Some)) {
                 let index = track
@@ -2629,16 +2717,9 @@ mod tests {
                     })
                     .unwrap_or(0);
                 let world = super::super::race_field::scene(world, index);
-                let mut previous = None;
-                for time in (0..48_000).step_by(1500) {
-                    let camera = super::super::preview::camera(time, world, track);
-                    assert!(
-                        camera
-                            .position
-                            .iter()
-                            .chain(camera.basis.iter().flatten())
-                            .all(|v| v.is_finite())
-                    );
+                let name = track.map_or("", |track| track.name);
+                for time in (0..60_000).step_by(1500) {
+                    let (camera, shows_course) = super::super::preview::camera(time, world, track);
                     for axis in camera.basis {
                         assert!(
                             (dot(axis, axis) - 1.0).abs() < 0.003,
@@ -2646,40 +2727,21 @@ mod tests {
                             world.name
                         );
                     }
-                    // Only clear-path previews have collision guarantees; an
-                    // orbit fallback is an overview rather than a flyable route.
-                    let routed = track.map_or_else(
-                        || {
-                            world
-                                .tracks
-                                .iter()
-                                .any(|t| t.gate_worlds.is_empty() && !t.path.is_empty())
-                        },
-                        |t| !t.path.is_empty(),
+                    let mut position = camera.position;
+                    super::super::collide::resolve(
+                        world,
+                        camera.position,
+                        &mut position,
+                        &mut [0.0; 3],
                     );
-                    if routed {
-                        let mut position = camera.position;
-                        let mut velocity = [0.0; 3];
-                        super::super::collide::resolve(
-                            world,
-                            camera.position,
-                            &mut position,
-                            &mut velocity,
-                        );
-                        assert!(
-                            distance_squared(position, camera.position) < 1e-5,
-                            "{} preview inside geometry at {time}: {:?}",
+                    if distance_squared(position, camera.position) > 1e-5 {
+                        problems.push(std::format!(
+                            "{} {name}: inside geometry at {time}: {:?}",
                             world.name,
                             camera.position
-                        );
-                        if let Some(last) = previous {
-                            // Sampled movement remains in the course corridor;
-                            // full swept paths already have course-line coverage.
-                            assert!(distance_squared(last, camera.position).is_finite());
-                        }
+                        ));
                     }
-                    previous = Some(camera.position);
-                    let course = track.map(|track| Course {
+                    let course = track.filter(|_| shows_course).map(|track| Course {
                         journey: (!track.gate_worlds.is_empty()).then_some(track),
                         gates: track.gates,
                         path: track.path,
@@ -2687,30 +2749,24 @@ mod tests {
                         closed: track.gate_worlds.is_empty(),
                     });
                     scratch.prepare(camera, world, time as f32 * 0.001, course);
-                    assert_eq!(scratch.stats.dropped, 0, "{} preview at {time}", world.name);
-                    if time == 6000
-                        && track.is_none()
+                    if scratch.stats.dropped > 0 {
+                        problems.push(std::format!(
+                            "{} {name}: {} dropped at {time}",
+                            world.name,
+                            scratch.stats.dropped
+                        ));
+                    }
+                    if time % 15_000 == 6000
                         && let Ok(dir) = std::env::var("DRONE_PREVIEW_DIR")
                     {
                         scratch.draw(&mut rows, 0);
-                        let mut target = supren_render::WindowedTarget::new(
-                            rows.as_flattened_mut().as_flattened_mut(),
-                            WIDTH,
-                            HEIGHT,
-                            0,
-                            WIDTH as i32,
-                            HEIGHT as i32,
-                        );
-                        super::super::menu::render_pick(
-                            &mut target,
-                            super::super::Mode::Fly,
-                            None,
-                            [world.name].into_iter(),
-                            0,
-                        );
                         let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
                         std::fs::write(
-                            std::format!("{dir}/{}.raw", world.name.replace(' ', "-")),
+                            std::format!(
+                                "{dir}/{}-{}-{time}.raw",
+                                world.name.replace(' ', "-"),
+                                name.replace(' ', "-")
+                            ),
                             bytes,
                         )
                         .unwrap();
@@ -2718,6 +2774,7 @@ mod tests {
                 }
             }
         }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 
     fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {

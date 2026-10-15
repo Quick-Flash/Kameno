@@ -38,6 +38,11 @@ pub struct World {
     pub spawn_forward: [f32; 3],
     /// Benchmark circle: center X, height, center Z, radius.
     pub orbit: [f32; 4],
+    /// Menu preview standpoint where no circle round a course will do:
+    /// X, height, Z, and the heading it looks along (radians from +X
+    /// toward +Z). The converter picks the point on a course line with the
+    /// longest views.
+    pub view: [f32; 4],
     /// Race tracks, by name; empty when the world has no race.
     pub tracks: &'static [Track],
     /// Seamless ways into other worlds.
@@ -270,6 +275,7 @@ mod tests {
             spawn: [0.0; 3],
             spawn_forward: [0.0, 0.0, -1.0],
             orbit: [0.0; 4],
+            view: [0.0; 4],
             tracks: &[],
             portals,
             enclosed: false,

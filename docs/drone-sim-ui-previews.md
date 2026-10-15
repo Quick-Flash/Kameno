@@ -4,47 +4,65 @@
 
 # Moving destination previews
 
-The drone title, world selector and track selector now have a moving 3D view above
-a translucent selection panel. The portrait layout takes inspiration from StickTime's
-clear scene above an instrument panel, using Supren's existing menu palette, font
-and renderer. Three visible choices scroll around the selected entry. Back and
-the existing confirm/navigation controls retain their behavior. Settings and
-records use translucent full-screen overlays.
+The title, world and course pickers follow StickTime's portrait menu. The
+scene fills the top 180 rows with the title over it and a line about the
+selection at its foot. Below is a dark translucent panel (75% tint over the
+scene) with an orange rule, and a list whose focused row is filled orange
+(yellow while a setting is being edited). Settings and records darken the whole scene behind their lists;
+pause darkens it less.
 
 ## Camera and rendering
 
-`drone_sim/preview.rs` tours authored course paths instead of simulating sticks or
-running an autopilot. This keeps previews independent of aircraft settings and
-avoids a demo drone crashing after a physics change. Closed courses use the same
-centripetal Catmull–Rom interpolation as the rendered course line, with segment
-timing based on chord distance and a short forward look-ahead. The camera stays
-upright and uses a fixed 90° horizontal field of view. Camera positions remain
-on the existing obstacle-cleared line, without a height offset that could place
-an enclosed-world camera in a ceiling.
+`drone_sim/preview.rs` circles the course, as StickTime's `orbitCamera`
+does. No physics runs in a menu.
 
-World previews use a local course when available, otherwise the existing orbit.
-Track previews use the highlighted track. Journey courses use an open approach
-owned by the selected stage, traveling out and back with eased speed; they do not
-join coordinates from different worlds. Journey local courses preview their own
-stage and show its name in the panel. The selection camera restarts when the
-highlighted destination changes. Main-menu previews use the last home world.
+- **Open worlds.** The circle goes round the bounds of the course's flown
+  line, with radius `0.35 × (width + depth) + 18 m`. It sits low, 9 m above
+  the course's top with a slow 3 m bob, at 0.12 rad/s.
+  - The camera rises over anything between it and the course centre, using
+    the chunk bounds. The clearance needed a little ahead and behind is
+    weighted less, so the climb is smooth.
+  - The view is tipped down so the course sits in the middle of the 180
+    visible rows.
+- **Large courses.** A course too big to take in within the preview's draw
+  distance is circled around its start instead.
+- **Walled-in courses.** Where the course can't be seen from under the
+  ceiling anywhere on the circle, the world's standpoint is used instead.
+- **Enclosed worlds and journey courses.** The camera stands at the world's
+  standpoint (`World::view`) and swings ±0.3 rad either side of its
+  heading. The course line is not drawn there. A journey course runs on
+  through other stages, so its stage's own view shows it.
+  - The converter picks the standpoint: of the points on the world's course
+    lines (and the spawn), the one with the roomiest 90° view. Rays at
+    three pitches are scored by the square roots of their reach, so a
+    chamber open all round beats one long tunnel. Points with under 3 m of
+    room, or anything within 8 m in view, count only when nothing better
+    exists.
+  - A stage can name its shot instead with `preview(x, y, z, heading)` in
+    `generate.py` (a `Preview` empty). The caves, mine, seam, canyon and
+    freight hall do, chosen from the converter's picks:
+    `DRONE_VIEWS=<world> cargo xtask drone-city` lists them.
+- **Draw distance.** Previews draw 55% of the world's draw distance and no
+  boundary cage. Tipped down over a whole world, the view holds more than
+  the polygon capacity at full distance; the test checks every world and
+  course for drops and for a camera inside geometry.
 
-The preview uses the existing scene preparation, depth buffer, strip rasterizer
-and moving-world clock. Selected tracks show their course/gate overlay. Menus
-invalidate their animated scene at 15 Hz rather than the flight loop's 30 Hz;
-selection changes invalidate immediately. The full scene is rendered underneath
-menus, then the RGB565 strips are tinted in component space. Header/selection,
-settings and records panels use 50% dark theme color; pause uses a 25% screen tint
-and a 50% central panel. Unfocused rows retain the underlying scene; the selected
-row uses a solid accent. Blending uses integer shifts and no extra framebuffer.
-Translucency restores raster work behind the panels; the earlier opaque-panel
-pixel saving no longer applies. Animated menus cost more CPU than the previous
-static lists; on-device measurements remain necessary.
+Performance:
 
-The existing deterministic 48-second benchmark orbit is unchanged. Preview
-frames never qualify as benchmark stats, and no menu ticks integrate the drone or
-advance its race. The camera is also usable by host render-capacity tests, while
-preserving the old orbit and scripted-flight tests for baseline comparison.
+- Menu text is drawn only into the strips it overlaps, not glyph-scanned in
+  every 32-row strip.
+- List pages animate at 15 Hz; settings and records hold still and redraw
+  only when they change.
+- Pause shows a still frame.
+
+Button presses: the display task reads only the latest `UI_CONTROLS` value.
+While it was busy with a long frame, a quick tap's `Pressed` could be
+overwritten by its `Released` and lost. The button task now merges a new poll
+into an unread one (`UIControls::absorb`), so the stronger event per button
+survives.
+
+Free flight in the race field and the Journey also goes through the course
+list: the chosen course sets where you start.
 
 ## Validation and captures
 

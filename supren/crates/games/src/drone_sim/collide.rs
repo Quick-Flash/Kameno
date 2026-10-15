@@ -243,7 +243,12 @@ mod tests {
     fn small_aircraft_clear_real_gate_posts_and_large_aircraft_touch_them() {
         let world = &super::super::race_field::WORLD;
         let gate = &world.tracks[0].gates[0];
-        let near_post = [gate.center[0] + 0.60, gate.center[1], gate.center[2]];
+        // 16 cm inside the clear opening, beside a post.
+        let near_post = [
+            gate.center[0] + gate.across[0].abs() - 0.16,
+            gate.center[1],
+            gate.center[2],
+        ];
         let mut whoop = near_post;
         let mut racer = near_post;
         resolve_with_radius(world, 0.05, near_post, &mut whoop, &mut [0.0; 3]);

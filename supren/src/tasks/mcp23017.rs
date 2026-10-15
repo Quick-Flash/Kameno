@@ -162,7 +162,16 @@ async fn mcp23017_task_impl(
         // with no activity produce no UI_CONTROLS signal, avoiding spurious
         // renders on static screens.
         if current_state != previous_state || radio_state.ui.is_active() {
-            UI_CONTROLS.signal(radio_state.ui);
+            // Merge into a value the display task has not read yet, so an
+            // edge survives a long frame.
+            let ui = match UI_CONTROLS.try_take() {
+                Some(mut pending) => {
+                    pending.absorb(radio_state.ui);
+                    pending
+                }
+                None => radio_state.ui,
+            };
+            UI_CONTROLS.signal(ui);
         }
 
         // RAW_IO is NOT edge-gated: the calibration wizard must observe the

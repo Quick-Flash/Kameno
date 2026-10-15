@@ -803,7 +803,7 @@
           "before": 4,
           "point": [
             46,
-            11,
+            33,
             51
           ],
           "through": [
@@ -811,8 +811,8 @@
             0,
             -1
           ],
-          "half_width": 4,
-          "half_height": 2
+          "half_width": 10,
+          "half_height": 27
         }
       ]
     },
@@ -1152,8 +1152,8 @@
         {
           "before": 6,
           "point": [
-            25,
-            3,
+            8,
+            30,
             16
           ],
           "through": [
@@ -1161,23 +1161,23 @@
             0,
             1
           ],
-          "half_width": 1.5,
-          "half_height": 2
+          "half_width": 20,
+          "half_height": 30
         },
         {
           "before": 9,
           "point": [
             28,
-            3,
-            -33
+            30,
+            -16
           ],
           "through": [
             -1,
             0,
             0
           ],
-          "half_width": 1.5,
-          "half_height": 2
+          "half_width": 20,
+          "half_height": 30
         }
       ]
     },

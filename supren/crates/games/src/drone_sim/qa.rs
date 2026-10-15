@@ -67,6 +67,39 @@ fn race_field_selection_uses_matching_preview_and_physical_course() {
 }
 
 #[test]
+fn flying_the_journey_picks_a_course_and_starts_on_it() {
+    let _serial = super::parallel::test_support::SERIAL.lock().unwrap();
+    use super::{DroneSim, Mode, Page, choices, tracks};
+    use crate::plugin::{GameData, GamePlugin, SessionContext};
+    let data = GameData::<DroneSim>::default();
+    let mut session = DroneSim::new_session(SessionContext { now_ms: 0, seed: 0 }, &data);
+    let confirm = crate::GameControls {
+        center: crate::input::ButtonAction::Pressed,
+        ..Default::default()
+    };
+    let place = choices(Mode::Fly)
+        .position(|world| world.name.starts_with("JOURNEY "))
+        .unwrap();
+    session.page = Page::Pick(Mode::Fly);
+    session.pick_nav.sel = place;
+    session.input_pick(&confirm, Mode::Fly);
+    assert!(session.page == Page::PickTrack(Mode::Fly, place));
+    let journey = choices(Mode::Fly).nth(place).unwrap();
+    for (index, (stage, _, track)) in tracks(journey).enumerate() {
+        session.page = Page::PickTrack(Mode::Fly, place);
+        session.track_nav.sel = index;
+        session.input_pick_track(&confirm, Mode::Fly, place);
+        assert!(session.page == Page::Fly, "{}", track.name);
+        assert!(core::ptr::eq(session.home, stage));
+        let start = track.start;
+        let d = (0..3)
+            .map(|k| (session.drone.position[k] - start[k]).powi(2))
+            .sum::<f32>();
+        assert!(d < 4.0, "{} starts {d} m^2 from its start", track.name);
+    }
+}
+
+#[test]
 fn preview_navigation_timing_and_strip_rendering() {
     let _serial = super::parallel::test_support::SERIAL.lock().unwrap();
     use super::{DroneSim, Mode, Page, choices, tracks};
@@ -110,7 +143,7 @@ fn preview_navigation_timing_and_strip_rendering() {
         session.frame = 180;
         if label == "PAUSED" {
             session.world = worlds::find("CITY").unwrap();
-            let camera = super::preview::camera(6000, session.world, None);
+            let (camera, _) = super::preview::camera(6000, session.world, None);
             session.drone.position = camera.position;
             [session.drone.right, session.drone.up, session.drone.forward] = camera.basis;
             session.options.camera_tilt_degrees = 0;
@@ -1093,13 +1126,14 @@ fn canyon_reservoir_reveals_the_survey_cave() {
         .movers
         .iter()
         .find(|m| {
-            matches!(
-                m.motion,
-                Motion::Slide {
-                    from: [0.0, 0.0, 0.0],
-                    to: [0.0, 10.0, 0.0]
-                }
-            )
+            m.water.is_some()
+                && matches!(
+                    m.motion,
+                    Motion::Slide {
+                        from: [0.0, 0.0, 0.0],
+                        to: [0.0, 10.0, 0.0]
+                    }
+                )
         })
         .expect("reservoir");
     let gate = world
@@ -1509,4 +1543,158 @@ fn ramp_sidewalls_keep_the_rock_sealed_below_the_incline() {
     // still seals the rock underneath, below the sloping floor's edge.
     assert!(!clear(world, [-49.5, 3.83, 2.61], [-46.5, 3.83, 2.61]));
     assert!(!clear(world, [-48.63, 3.83, 2.61], [-48.63, 0.83, 2.61]));
+}
+
+/// Renders one view to a raw RGB565 file, for looking at a world:
+/// `VIEW_WORLD`, `VIEW_TRACK` (course index for the race field),
+/// `VIEW_EYE` and `VIEW_AT` ("x,y,z"), `VIEW_OUT` (file).
+#[test]
+#[ignore]
+fn view_capture() {
+    let parse = |key: &str| -> [f32; 3] {
+        let text = std::env::var(key).unwrap();
+        let v: Vec<f32> = text.split(',').map(|v| v.trim().parse().unwrap()).collect();
+        [v[0], v[1], v[2]]
+    };
+    let world = worlds::find(&std::env::var("VIEW_WORLD").unwrap()).unwrap();
+    let track = std::env::var("VIEW_TRACK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let world = super::race_field::scene(world, track);
+    let (eye, at) = (parse("VIEW_EYE"), parse("VIEW_AT"));
+    // `VIEW_MARK` paints the background below the horizon magenta;
+    // `VIEW_CLOCK` sets the movers' clock, seconds.
+    let mark = std::env::var("VIEW_MARK").is_ok();
+    super::renderer::MARK_GROUND.store(
+        if mark { 0xf81f } else { 0 },
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    let clock = std::env::var("VIEW_CLOCK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let norm = |a: [f32; 3]| {
+        let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        a.map(|v| v / l)
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let forward = norm([at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]]);
+    let right = norm(cross(forward, [0.0, 1.0, 0.0]));
+    let mut scratch = std::boxed::Box::new(Scratch::EMPTY);
+    let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+    // `VIEW_HEADING` frames a menu preview standpoint at `VIEW_EYE`.
+    let camera = match std::env::var("VIEW_HEADING")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        Some(heading) => super::preview::framed(eye, [heading.cos(), -0.12, heading.sin()]),
+        None => Camera {
+            position: eye,
+            basis: [right, cross(right, forward), forward],
+            focal: 120.0,
+        },
+    };
+    scratch.prepare(camera, world, clock, None);
+    scratch.draw(&mut rows, 0);
+    super::renderer::MARK_GROUND.store(0, core::sync::atomic::Ordering::Relaxed);
+    println!(
+        "{} triangles, {} dropped",
+        scratch.polygon_count(),
+        scratch.stats.dropped
+    );
+    let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+    std::fs::write(std::env::var("VIEW_OUT").unwrap(), bytes).unwrap();
+}
+
+/// Looks for holes in an open world: from points spread over the space
+/// reachable from the spawn, low enough to be below the terrain's rim,
+/// looks around with the background below the horizon painted magenta.
+/// Water and terrain cover everything below the horizon, so magenta
+/// showing is a hole. `HOLE_WORLD` names the world; `HOLE_OUT` saves the
+/// worst views.
+#[test]
+#[ignore]
+fn hole_hunt() {
+    use super::renderer::MARK_GROUND;
+    const MARK: u16 = 0xf81f;
+    MARK_GROUND.store(MARK, core::sync::atomic::Ordering::Relaxed);
+    let world = worlds::find(&std::env::var("HOLE_WORLD").unwrap()).unwrap();
+    let mut scratch = std::boxed::Box::new(Scratch::EMPTY);
+    let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+    let (grid, reached) = reach(world);
+    let stride = (reached.len() / 3000).max(1);
+    let mut found = Vec::new();
+    for &node in reached.iter().step_by(stride) {
+        let p = grid.point(node);
+        // Low down, the lower screen rows reach the ground well inside the
+        // draw distance: magenta there is not just the far plane.
+        let limit = std::env::var("HOLE_HEIGHT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(40.0);
+        if world.fogs.iter().any(|fog| fog.contains(p)) || p[1] > limit {
+            continue;
+        }
+        for forward in [
+            [1.0f32, -0.3, 0.0],
+            [-1.0, -0.3, 0.0],
+            [0.0, -0.3, 1.0],
+            [0.0, -0.3, -1.0],
+        ] {
+            let norm =
+                (forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2])
+                    .sqrt();
+            let forward = forward.map(|v| v / norm);
+            let right = {
+                let r = [-forward[2], 0.0, forward[0]];
+                let l = (r[0] * r[0] + r[2] * r[2]).sqrt();
+                r.map(|v| v / l)
+            };
+            let up = [
+                right[1] * forward[2] - right[2] * forward[1],
+                right[2] * forward[0] - right[0] * forward[2],
+                right[0] * forward[1] - right[1] * forward[0],
+            ];
+            scratch.prepare(
+                Camera {
+                    position: p,
+                    basis: [right, up, forward],
+                    focal: 120.0,
+                },
+                world,
+                0.0,
+                None,
+            );
+            scratch.draw(&mut rows, 0);
+            let mark = MARK.to_be_bytes();
+            let from: usize = std::env::var("HOLE_ROW")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(200);
+            let count = rows[from..]
+                .iter()
+                .flatten()
+                .filter(|&&pixel| pixel == mark)
+                .count();
+            if count > 30 {
+                found.push((count, p, forward));
+                if let Ok(dir) = std::env::var("HOLE_OUT") {
+                    let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+                    std::fs::write(std::format!("{dir}/hole-{}.raw", found.len()), bytes).unwrap();
+                }
+            }
+        }
+    }
+    MARK_GROUND.store(0, core::sync::atomic::Ordering::Relaxed);
+    for (count, p, forward) in &found {
+        println!("{count:6} px from {p:?} looking {forward:?}");
+    }
+    println!("{} views with holes", found.len());
 }

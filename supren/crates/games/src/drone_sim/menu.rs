@@ -13,11 +13,7 @@ use super::options::{
 };
 use super::race::{Lap, Race, STREAK};
 use super::records::TrackRecords;
-use crate::Color;
-use crate::ui::display::{
-    ACCENT_TITLE, BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_COMMENT, UiFont,
-};
-use crate::ui::game_theme::{cell_shades, draw_title_text};
+use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, UiFont, rgb565};
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -35,7 +31,6 @@ pub const MENU_RACE: usize = 1;
 pub const MENU_RECORDS: usize = 2;
 pub const MENU_BENCH: usize = 3;
 pub const MENU_SETTINGS: usize = 4;
-pub const MENU_BACK: usize = 5;
 pub const MENU_COUNT: usize = 6;
 
 pub const PAUSE_RESUME: usize = 0;
@@ -44,19 +39,34 @@ pub const PAUSE_RESTART: usize = 2;
 pub const PAUSE_SETTINGS: usize = 3;
 pub const PAUSE_COUNT: usize = 5;
 
+/// Menu look, after StickTime's: the scene clear above, a tinted panel
+/// below with an orange rule, the focused row filled orange.
+const PANEL: Rgb565 = rgb565(0x0E121C);
+const ACCENT: Rgb565 = rgb565(0xFF8A00);
+const ACCENT2: Rgb565 = rgb565(0xFFD640);
+const DIM: Rgb565 = rgb565(0xAAB2C0);
+
+/// Rows of the scene left clear above the menu panel; the preview camera
+/// frames the course in them.
+pub const VIEW_BOTTOM: i32 = 180;
+const LIST_X: i32 = 10;
+const LIST_W: i32 = 220;
+const ROW_H: i32 = 24;
+
 /// Blend in component space; the quarter fractions need only integer shifts.
 #[no_panic]
 fn shade(pixel: [u8; 2], weight: u16) -> [u8; 2] {
     let source = u16::from_be_bytes(pixel);
-    let panel = crate::ui::display::TOKYO_BG.into_storage();
+    let panel = PANEL.into_storage();
     let mix = |shift: u32, mask: u16| -> u16 {
         (((source >> shift) & mask) * (4 - weight) + ((panel >> shift) & mask) * weight) >> 2
     };
     ((mix(11, 31) << 11) | (mix(5, 63) << 5) | mix(0, 31)).to_be_bytes()
 }
 
-/// Tint freshly rendered pixels once, before drawing opaque text and accents.
-/// Screen coordinates make blending identical across arbitrary strip boundaries.
+/// Darken freshly rendered pixels under the menu panels, before their
+/// text: the scene stays visible through them. Screen coordinates make
+/// blending identical across strip boundaries.
 #[no_panic]
 pub(super) fn shade_strip(
     rows: &mut [supren_render::raw_pixels::PixelRow],
@@ -64,287 +74,448 @@ pub(super) fn shade_strip(
     page: super::Page,
 ) {
     for (index, row) in rows.iter_mut().enumerate() {
-        let y = y0 + index as i32;
-        match page {
+        let weight = match page {
+            super::Page::Settings | super::Page::Records(..) => 3,
+            super::Page::Paused(_) => 2,
             super::Page::Menu | super::Page::Pick(_) | super::Page::PickTrack(..)
-                if !(PREVIEW_TOP..PREVIEW_BOTTOM).contains(&y) =>
+                if y0 + index as i32 >= VIEW_BOTTOM =>
             {
-                for pixel in row {
-                    *pixel = shade(*pixel, 2);
-                }
+                3
             }
-            super::Page::Settings | super::Page::Records(..) => {
-                for pixel in row {
-                    *pixel = shade(*pixel, 2);
-                }
-            }
-            super::Page::Paused(_) => {
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    let weight = if (52..272).contains(&y) && (12..228).contains(&x) {
-                        2
-                    } else {
-                        1
-                    };
-                    *pixel = shade(*pixel, weight);
-                }
-            }
-            _ => {}
+            _ => continue,
+        };
+        for pixel in row {
+            *pixel = shade(*pixel, weight);
         }
     }
 }
 
-/// Unfocused rows reveal the tinted scene. Focus remains a solid color accent.
+/// The screen rows this target draws: text elsewhere is skipped whole,
+/// rather than glyph by glyph in every strip.
+#[derive(Clone, Copy)]
+struct Rows(i32, i32);
+impl Rows {
+    #[no_panic]
+    fn of<D: supren_render::RawPixelBytes>(target: &D) -> Self {
+        target
+            .window_rows()
+            .map_or(Self(i32::MIN, i32::MAX), |(y0, rows)| Self(y0, y0 + rows))
+    }
+    #[no_panic]
+    fn shows(self, top: i32, bottom: i32) -> bool {
+        top < self.1 && bottom > self.0
+    }
+}
+
+/// Text at baseline `at`, with a drop shadow when `shadow`.
 #[no_panic]
-fn draw_menu_button<D: DrawTarget<Color = Rgb565>>(
+#[allow(clippy::too_many_arguments)]
+fn text<D: DrawTarget<Color = Rgb565>>(
     target: &mut D,
-    rect: Rectangle,
-    label: &str,
-    color: Color,
-    focused: bool,
+    rows: Rows,
+    text: &str,
+    at: Point,
+    font: UiFont<'static>,
+    color: Rgb565,
+    alignment: Alignment,
+    shadow: bool,
 ) {
-    if focused {
-        crate::ui::game_theme::draw_menu_button(target, rect, label, color, true);
-    } else {
-        rect.into_styled(embedded_graphics::primitives::PrimitiveStyle::with_stroke(
-            cell_shades(color).0,
-            1,
-        ))
-        .draw(target)
-        .ok();
-        shadowed_with(
+    if !rows.shows(at.y - 20, at.y + 8) {
+        return;
+    }
+    if shadow {
+        draw_text(
             target,
-            label,
-            Point::new(
-                rect.top_left.x + rect.size.width as i32 / 2,
-                rect.top_left.y + (rect.size.height as i32 + 14) / 2,
+            text,
+            at + Point::new(1, 1),
+            MultiMonoTextStyle::new(font, Rgb565::BLACK),
+            alignment,
+        );
+    }
+    draw_text(
+        target,
+        text,
+        at,
+        MultiMonoTextStyle::new(font, color),
+        alignment,
+    );
+}
+
+#[no_panic]
+fn fill<D: DrawTarget<Color = Rgb565>>(
+    target: &mut D,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: Rgb565,
+) {
+    target
+        .fill_solid(
+            &Rectangle::new(
+                Point::new(x, y),
+                Size::new(w.max(0) as u32, h.max(0) as u32),
             ),
-            TITLE_FONT,
-            Rgb565::WHITE,
-        );
-    }
+            color,
+        )
+        .ok();
 }
 
+/// Title and subtitle over the scene, a line about the selection at the
+/// scene's foot, and the panel's rule below (`shade_strip` tints the panel).
 #[no_panic]
-fn draw_option_row<D: DrawTarget<Color = Rgb565>>(
+fn header<D: DrawTarget<Color = Rgb565>>(
     target: &mut D,
-    rect: Rectangle,
-    label: &str,
-    value: &str,
-    color: Color,
-    focused: bool,
+    rows: Rows,
+    title: &str,
+    subtitle: &str,
+    info: &str,
 ) {
-    if focused {
-        crate::ui::game_theme::draw_option_row(target, rect, label, value, color, true);
-    } else {
-        rect.into_styled(embedded_graphics::primitives::PrimitiveStyle::with_stroke(
-            cell_shades(color).0,
-            1,
-        ))
-        .draw(target)
-        .ok();
-        let y = rect.top_left.y + (rect.size.height as i32 + 14) / 2;
-        for (offset, shade) in [(1, Rgb565::BLACK), (0, Rgb565::WHITE)] {
-            let style = MultiMonoTextStyle::new(TITLE_FONT, shade);
-            draw_text(
+    text(
+        target,
+        rows,
+        title,
+        Point::new(10, 24),
+        TITLE_FONT,
+        Rgb565::WHITE,
+        Alignment::Left,
+        true,
+    );
+    text(
+        target,
+        rows,
+        subtitle,
+        Point::new(11, 38),
+        BODY_FONT,
+        ACCENT2,
+        Alignment::Left,
+        true,
+    );
+    text(
+        target,
+        rows,
+        info,
+        Point::new(10, VIEW_BOTTOM - 8),
+        BODY_FONT,
+        Rgb565::WHITE,
+        Alignment::Left,
+        true,
+    );
+    fill(target, 0, VIEW_BOTTOM, 240, 2, ACCENT);
+}
+
+/// A scrolling list of `count` rows, `visible` at a time from `top`;
+/// `item` gives a row's label and value.
+#[no_panic]
+#[allow(clippy::too_many_arguments)]
+fn list<D: DrawTarget<Color = Rgb565>>(
+    target: &mut D,
+    rows: Rows,
+    top: i32,
+    visible: usize,
+    count: usize,
+    selected: usize,
+    editing: bool,
+    item: impl Fn(usize) -> (&'static str, String<16>),
+) {
+    let shown = visible.min(count);
+    let first = selected
+        .saturating_sub(visible / 2)
+        .min(count.saturating_sub(visible));
+    let height = shown as i32 * ROW_H;
+    if !rows.shows(top - 12, top + height + 12) {
+        return;
+    }
+    fill(target, LIST_X, top - 2, LIST_W, 1, ACCENT);
+    for slot in 0..shown {
+        let row = first + slot;
+        let y = top + slot as i32 * ROW_H;
+        if !rows.shows(y, y + ROW_H) {
+            continue;
+        }
+        let focused = row == selected;
+        if focused {
+            fill(
                 target,
-                label,
-                Point::new(rect.top_left.x + 10 + offset, y + offset),
-                style,
-                Alignment::Left,
+                LIST_X + 2,
+                y,
+                LIST_W - 4,
+                ROW_H,
+                if editing { ACCENT2 } else { ACCENT },
             );
-            draw_text(
+        }
+        let color = match (focused, editing) {
+            (true, true) => Rgb565::BLACK,
+            (true, false) => Rgb565::WHITE,
+            _ => DIM,
+        };
+        let (label, value) = item(row);
+        let baseline = y + 17;
+        text(
+            target,
+            rows,
+            label,
+            Point::new(LIST_X + 10, baseline),
+            TITLE_FONT,
+            color,
+            Alignment::Left,
+            false,
+        );
+        if !value.is_empty() {
+            let mut shown: String<20> = String::new();
+            if focused && editing {
+                shown.put("< ").put(&value).put(" >");
+            } else {
+                shown.put(&value);
+            }
+            text(
                 target,
-                value,
-                Point::new(
-                    rect.top_left.x + rect.size.width as i32 - 10 + offset,
-                    y + offset,
-                ),
-                style,
+                rows,
+                &shown,
+                Point::new(LIST_X + LIST_W - 10, baseline),
+                TITLE_FONT,
+                if focused { color } else { Rgb565::WHITE },
                 Alignment::Right,
+                false,
             );
         }
     }
-}
-
-#[no_panic]
-pub fn render_pause<D: DrawTarget<Color = Rgb565>>(target: &mut D, selected: usize) {
-    shadowed_with(
-        target,
-        "PAUSED",
-        Point::new(120, 78),
-        TITLE_FONT,
-        ACCENT_TITLE,
-    );
-    for (row, label) in ["RESUME", "RESPAWN", "RESTART", "SETTINGS", "MAIN MENU"]
-        .into_iter()
-        .enumerate()
-    {
-        draw_menu_button(
+    let right = Point::new(LIST_X + LIST_W - 2, 0);
+    if first > 0 {
+        text(
             target,
-            Rectangle::new(Point::new(24, 94 + row as i32 * 32), Size::new(192, 26)),
-            label,
-            Color::Cyan,
-            selected == row,
+            rows,
+            "^",
+            right + Point::new(0, top - 5),
+            BODY_FONT,
+            DIM,
+            Alignment::Right,
+            false,
         );
     }
-    hint(target, "back/start: resume   ^v: nav");
+    if first + shown < count {
+        text(
+            target,
+            rows,
+            "v",
+            right + Point::new(0, top + height + 10),
+            BODY_FONT,
+            DIM,
+            Alignment::Right,
+            false,
+        );
+    }
 }
 
-/// The scene occupies the whole display; tinted panels keep selection readable.
-pub const PREVIEW_TOP: i32 = 32;
-pub const PREVIEW_BOTTOM: i32 = 192;
-
 #[no_panic]
-fn preview_panel<D: DrawTarget<Color = Rgb565>>(target: &mut D, title: &str, subtitle: &str) {
-    use embedded_graphics::primitives::PrimitiveStyle;
-    Rectangle::new(Point::new(0, PREVIEW_BOTTOM), Size::new(240, 2))
-        .into_styled(PrimitiveStyle::with_fill(ACCENT_TITLE))
-        .draw(target)
-        .ok();
-    shadowed_with(target, title, Point::new(120, 24), TITLE_FONT, ACCENT_TITLE);
-    shadowed(target, subtitle, Point::new(120, 207), Alignment::Center);
-    shadowed(
+fn hint<D: DrawTarget<Color = Rgb565>>(target: &mut D, rows: Rows, hint: &str) {
+    text(
         target,
-        "LEVEL PREVIEW",
-        Point::new(120, 184),
+        rows,
+        hint,
+        Point::new(120, 312),
+        BODY_FONT,
+        DIM,
         Alignment::Center,
+        false,
     );
 }
 
 #[no_panic]
-pub fn render_menu<D: DrawTarget<Color = Rgb565>>(target: &mut D, selected: usize) {
-    preview_panel(target, "DRONE CITY", "CHOOSE YOUR FLIGHT");
-    let first = selected.saturating_sub(1).min(MENU_COUNT - 3);
-    for (row, label, color) in [
-        (MENU_FLY, "FLY", Color::Green),
-        (MENU_RACE, "RACE", Color::Purple),
-        (MENU_RECORDS, "RECORDS", Color::Yellow),
-        (MENU_BENCH, "BENCHMARK", Color::Orange),
-        (MENU_SETTINGS, "SETTINGS", Color::Cyan),
-        (MENU_BACK, "BACK", Color::Blue),
-    ]
-    .into_iter()
-    .skip(first)
-    .take(3)
-    {
-        let rect = Rectangle::new(
-            Point::new(20, 216 + (row - first) as i32 * 28),
-            Size::new(200, 24),
-        );
-        draw_menu_button(target, rect, label, color, selected == row);
-    }
-    hint(target, "back   ^v: nav   ctr: select");
+fn plain(label: &'static str) -> (&'static str, String<16>) {
+    (label, String::new())
 }
 
-/// Compact destination list keeps the selected world's view visible.
+/// Rows the list pages show under the scene.
+const PANEL_ROWS: usize = 4;
+const PANEL_TOP: i32 = VIEW_BOTTOM + 12;
+
 #[no_panic]
-pub fn render_pick<D: DrawTarget<Color = Rgb565>>(
+pub fn render_pause<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+    target: &mut D,
+    selected: usize,
+) {
+    let rows = Rows::of(target);
+    text(
+        target,
+        rows,
+        "PAUSED",
+        Point::new(LIST_X, 96),
+        TITLE_FONT,
+        ACCENT,
+        Alignment::Left,
+        true,
+    );
+    const ITEMS: [&str; PAUSE_COUNT] = ["RESUME", "RESPAWN", "RESTART", "SETTINGS", "MAIN MENU"];
+    list(
+        target,
+        rows,
+        110,
+        PAUSE_COUNT,
+        PAUSE_COUNT,
+        selected,
+        false,
+        |row| plain(ITEMS.get(row).copied().unwrap_or("")),
+    );
+    hint(target, rows, "back/start: resume   ^v: nav");
+}
+
+#[no_panic]
+pub fn render_menu<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+    target: &mut D,
+    selected: usize,
+    showing: &str,
+) {
+    let rows = Rows::of(target);
+    header(target, rows, "DRONE CITY", "FPV SIMULATOR", showing);
+    const ITEMS: [&str; MENU_COUNT] = ["FLY", "RACE", "RECORDS", "BENCHMARK", "SETTINGS", "BACK"];
+    list(
+        target,
+        rows,
+        PANEL_TOP,
+        PANEL_ROWS,
+        MENU_COUNT,
+        selected,
+        false,
+        |row| plain(ITEMS.get(row).copied().unwrap_or("")),
+    );
+    hint(target, rows, "back   ^v: nav   ctr: select");
+}
+
+#[no_panic]
+fn mode_title(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Fly => "FLY",
+        Mode::Race => "RACE",
+        Mode::Records => "RECORDS",
+        Mode::Bench => "BENCHMARK",
+    }
+}
+
+/// World list under the selected world's view.
+#[no_panic]
+pub fn render_pick<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
     target: &mut D,
     mode: Mode,
     within: Option<&str>,
     names: impl Iterator<Item = &'static str> + Clone,
     selected: usize,
 ) {
-    let (title, color) = match mode {
-        Mode::Fly => ("FLY", Color::Green),
-        Mode::Race => ("RACE", Color::Purple),
-        Mode::Records => ("RECORDS", Color::Yellow),
-        Mode::Bench => ("BENCHMARK", Color::Orange),
-    };
+    let rows = Rows::of(target);
     let names = names.chain(["BACK"]);
     let count = names.clone().count();
-    preview_panel(
+    header(
         target,
-        names.clone().nth(selected).unwrap_or("BACK"),
-        within.unwrap_or(title),
+        rows,
+        within.unwrap_or(mode_title(mode)),
+        "CHOOSE A WORLD",
+        names.clone().nth(selected).unwrap_or(""),
     );
-    let first = selected.saturating_sub(1).min(count.saturating_sub(3));
-    for (slot, (row, name)) in names.enumerate().skip(first).take(3).enumerate() {
-        let rect = Rectangle::new(Point::new(20, 216 + slot as i32 * 28), Size::new(200, 24));
-        draw_menu_button(
-            target,
-            rect,
-            name,
-            if row + 1 == count { Color::Blue } else { color },
-            selected == row,
-        );
-    }
-    hint(target, "back   ^v: nav   ctr: select");
+    list(
+        target,
+        rows,
+        PANEL_TOP,
+        PANEL_ROWS,
+        count,
+        selected,
+        false,
+        |row| plain(names.clone().nth(row).unwrap_or("")),
+    );
+    hint(target, rows, "back   ^v: nav   ctr: select");
 }
 
-/// Journey entries show their stage while previewing that stage's approach.
+/// Course list under the selected course's view; `best` is its record lap
+/// in tenths, 0 for none. Journey entries name the stage they run in.
 #[no_panic]
-pub fn render_track_pick<D: DrawTarget<Color = Rgb565>>(
+pub fn render_track_pick<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
     target: &mut D,
     mode: Mode,
     title: &str,
     tracks: impl Iterator<Item = (&'static super::World, usize, &'static super::Track)> + Clone,
     selected: usize,
+    best: u16,
 ) {
+    let rows = Rows::of(target);
     let count = tracks.clone().count() + 1;
-    let current = tracks.clone().nth(selected);
-    preview_panel(
-        target,
-        title,
-        current.map_or("BACK", |(world, _, _)| {
-            world.name.strip_prefix("JOURNEY ").unwrap_or(world.name)
-        }),
-    );
-    let first = selected.saturating_sub(1).min(count.saturating_sub(3));
-    let color = if mode == Mode::Records {
-        Color::Yellow
-    } else {
-        Color::Purple
-    };
-    for (slot, row) in (first..count).take(3).enumerate() {
-        let entry = tracks.clone().nth(row);
-        draw_menu_button(
-            target,
-            Rectangle::new(Point::new(20, 216 + slot as i32 * 28), Size::new(200, 24)),
-            entry.map_or("BACK", |(_, _, track)| track.name),
-            if entry.is_some() { color } else { Color::Blue },
-            selected == row,
-        );
+    let mut info: String<40> = String::new();
+    if let Some((world, _, track)) = tracks.clone().nth(selected) {
+        info.put(world.name.strip_prefix("JOURNEY ").unwrap_or(world.name))
+            .put("  ")
+            .put_u32(track.gates.len() as u32)
+            .put(" GATES  BEST ");
+        if best == 0 {
+            info.put("--");
+        } else {
+            lap_time(&mut info, f32::from(best) / 10.0);
+        }
     }
-    hint(target, "back   ^v: nav   ctr: select");
+    let _ = mode;
+    header(target, rows, title, "CHOOSE A COURSE", &info);
+    list(
+        target,
+        rows,
+        PANEL_TOP,
+        PANEL_ROWS,
+        count,
+        selected,
+        false,
+        |row| {
+            plain(
+                tracks
+                    .clone()
+                    .nth(row)
+                    .map_or("BACK", |(_, _, track)| track.name),
+            )
+        },
+    );
+    hint(target, rows, "back   ^v: nav   ctr: select");
 }
 
 /// Settings rows on screen at once; the list scrolls to keep the selection
 /// visible.
-const VISIBLE_ROWS: usize = 8;
+const VISIBLE_ROWS: usize = 11;
 
 #[no_panic]
-pub fn render_settings<D: DrawTarget<Color = Rgb565>>(
+pub fn render_settings<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
     target: &mut D,
     options: &DroneOptions,
     selected: usize,
     editing: bool,
 ) {
-    draw_title_text(target, "SETTINGS", 44, ACCENT_TITLE);
+    let rows = Rows::of(target);
+    text(
+        target,
+        rows,
+        "SETTINGS",
+        Point::new(LIST_X, 24),
+        TITLE_FONT,
+        ACCENT,
+        Alignment::Left,
+        true,
+    );
     let count = options.item_count();
-    let first = selected
-        .saturating_sub(VISIBLE_ROWS - 1)
-        .min(count.saturating_sub(VISIBLE_ROWS));
-    for (slot, row) in (first..count).take(VISIBLE_ROWS).enumerate() {
-        let item = options.item(row);
-        let rect = Rectangle::new(Point::new(4, 58 + slot as i32 * 30), Size::new(232, 26));
-        if item == ITEM_BACK {
-            draw_menu_button(target, rect, "BACK", Color::Blue, selected == row);
-            continue;
-        }
-        let (label, color) = row_label(item);
-        let value = options.value_label(item);
-        let mut shown: String<16> = String::new();
-        if editing && selected == row {
-            shown.put("< ").put(&value).put(" >");
-        } else {
-            shown.put(&value);
-        }
-        draw_option_row(target, rect, label, &shown, color, selected == row);
-    }
+    list(
+        target,
+        rows,
+        38,
+        VISIBLE_ROWS,
+        count,
+        selected,
+        editing,
+        |row| {
+            let item = options.item(row);
+            if item == ITEM_BACK {
+                return plain("BACK");
+            }
+            let mut value: String<16> = String::new();
+            value.put(&options.value_label(item));
+            (row_label(item), value)
+        },
+    );
     const _: () = assert!(ITEM_BACK + 1 == ITEM_COUNT && VISIBLE_ROWS <= ITEM_COUNT);
     hint(
         target,
+        rows,
         if editing {
             "^v: change   ctr: done   back: cancel"
         } else {
@@ -354,7 +525,7 @@ pub fn render_settings<D: DrawTarget<Color = Rgb565>>(
 }
 
 #[no_panic]
-fn row_label(row: usize) -> (&'static str, Color) {
+fn row_label(row: usize) -> &'static str {
     const RATES: [&str; 9] = [
         "ROLL RATE",
         "ROLL SUPER",
@@ -366,37 +537,33 @@ fn row_label(row: usize) -> (&'static str, Color) {
         "YAW SUPER",
         "YAW EXPO",
     ];
-    const AXIS_COLORS: [Color; 3] = [Color::Purple, Color::Yellow, Color::Green];
     match row {
-        ITEM_AIRCRAFT => ("AIRCRAFT", Color::Green),
-        ITEM_FORWARD_DRAG => ("FWD DRAG %", Color::Red),
-        ITEM_LIFT => ("SIDE LIFT", Color::Cyan),
-        ITEM_LIFT_SPEED => ("LIFT SPEED", Color::Cyan),
-        ITEM_PROP_SIDE => ("PROP SIDE", Color::Red),
-        ITEM_RATE_LAG => ("RP RESPONSE", Color::Purple),
-        ITEM_YAW_LAG => ("YAW RESPONSE", Color::Green),
-        ITEM_HUD => ("HUD", Color::Blue),
-        ITEM_CAMERA_TILT => ("CAMERA", Color::Cyan),
-        ITEM_FOV => ("FOV", Color::Cyan),
-        ITEM_THRUST => ("THRUST", Color::Orange),
-        ITEM_THRUST_CURVE => ("THR CURVE", Color::Orange),
-        ITEM_IDLE => ("IDLE", Color::Orange),
-        ITEM_MOTOR_TIME => ("MOTOR LAG", Color::Orange),
-        ITEM_UNLOAD => ("UNLOAD", Color::Orange),
-        ITEM_PITCH_SPEED => ("PITCH SPD", Color::Cyan),
-        ITEM_INFLOW_CURVE => ("INFLOW CURVE", Color::Cyan),
-        ITEM_DRAG_XY => ("XY DRAG", Color::Red),
-        ITEM_DRAG_Z => ("Z DRAG", Color::Red),
-        ITEM_PROP_BRAKE => ("PROP BRAKE", Color::Red),
-        ITEM_PROP_FALL => ("PROP FALL", Color::Red),
-        ITEM_AIR_DENSITY => ("AIR", Color::Blue),
-        _ => {
-            let index = row.saturating_sub(ITEM_RATES);
-            (
-                RATES.get(index).copied().unwrap_or(""),
-                AXIS_COLORS.get(index / 3).copied().unwrap_or(Color::Blue),
-            )
-        }
+        ITEM_AIRCRAFT => "AIRCRAFT",
+        ITEM_FORWARD_DRAG => "FWD DRAG %",
+        ITEM_LIFT => "SIDE LIFT",
+        ITEM_LIFT_SPEED => "LIFT SPEED",
+        ITEM_PROP_SIDE => "PROP SIDE",
+        ITEM_RATE_LAG => "RP RESPONSE",
+        ITEM_YAW_LAG => "YAW RESPONSE",
+        ITEM_HUD => "HUD",
+        ITEM_CAMERA_TILT => "CAMERA",
+        ITEM_FOV => "FOV",
+        ITEM_THRUST => "THRUST",
+        ITEM_THRUST_CURVE => "THR CURVE",
+        ITEM_IDLE => "IDLE",
+        ITEM_MOTOR_TIME => "MOTOR LAG",
+        ITEM_UNLOAD => "UNLOAD",
+        ITEM_PITCH_SPEED => "PITCH SPD",
+        ITEM_INFLOW_CURVE => "INFLOW CURVE",
+        ITEM_DRAG_XY => "XY DRAG",
+        ITEM_DRAG_Z => "Z DRAG",
+        ITEM_PROP_BRAKE => "PROP BRAKE",
+        ITEM_PROP_FALL => "PROP FALL",
+        ITEM_AIR_DENSITY => "AIR",
+        _ => RATES
+            .get(row.saturating_sub(ITEM_RATES))
+            .copied()
+            .unwrap_or(""),
     }
 }
 
@@ -562,56 +729,91 @@ pub fn render_lap_banner<D: DrawTarget<Color = Rgb565>>(target: &mut D, number: 
 
 /// A world's record tables.
 #[no_panic]
-pub fn render_records<D: DrawTarget<Color = Rgb565>>(
+pub fn render_records<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
     target: &mut D,
     world: &str,
     track: &str,
     records: &TrackRecords,
 ) {
-    draw_title_text(target, world, 44, ACCENT_TITLE);
-    let style = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
-    draw_text(
+    let rows = Rows::of(target);
+    text(
         target,
+        rows,
+        world,
+        Point::new(LIST_X, 24),
+        TITLE_FONT,
+        ACCENT,
+        Alignment::Left,
+        true,
+    );
+    text(
+        target,
+        rows,
         track,
-        Point::new(DISPLAY_WIDTH / 2, 62),
-        style,
-        Alignment::Center,
+        Point::new(LIST_X + 1, 38),
+        BODY_FONT,
+        ACCENT2,
+        Alignment::Left,
+        true,
     );
     let mut header: String<40> = String::new();
     header.put("BEST ").put_u32(STREAK as u32).put(" LAPS");
     for (y, title, table) in [
-        (88, "BEST LAP", &records.laps[..]),
-        (186, header.as_str(), &records.streaks[..]),
+        (70, "BEST LAP", &records.laps[..]),
+        (176, header.as_str(), &records.streaks[..]),
     ] {
-        let style = MultiMonoTextStyle::new(TITLE_FONT, ACCENT_TITLE);
-        draw_text(
+        text(
             target,
+            rows,
             title,
-            Point::new(DISPLAY_WIDTH / 2, y),
-            style,
-            Alignment::Center,
+            Point::new(LIST_X + 10, y),
+            TITLE_FONT,
+            Rgb565::WHITE,
+            Alignment::Left,
+            false,
         );
+        let height = table.len() as i32 * 16 + 8;
+        if rows.shows(y + 4, y + 8 + height) {
+            fill(target, LIST_X, y + 6, LIST_W, 1, ACCENT);
+        }
         for (rank, &tenths) in table.iter().enumerate() {
-            let y = y + 22 + rank as i32 * 16;
+            let y = y + 24 + rank as i32 * 16;
             let color = if rank == 0 && tenths > 0 {
-                Rgb565::YELLOW
+                ACCENT2
             } else {
                 Rgb565::WHITE
             };
-            let style = MultiMonoTextStyle::new(BODY_FONT, color);
             let mut place: String<40> = String::new();
             place.put_u32(rank as u32 + 1).put(".");
-            draw_text(target, &place, Point::new(60, y), style, Alignment::Left);
+            text(
+                target,
+                rows,
+                &place,
+                Point::new(LIST_X + 14, y),
+                BODY_FONT,
+                DIM,
+                Alignment::Left,
+                false,
+            );
             let mut time: String<40> = String::new();
             if tenths == 0 {
                 time.put("-:--.-");
             } else {
                 lap_time(&mut time, f32::from(tenths) / 10.0);
             }
-            draw_text(target, &time, Point::new(180, y), style, Alignment::Right);
+            text(
+                target,
+                rows,
+                &time,
+                Point::new(LIST_X + LIST_W - 14, y),
+                BODY_FONT,
+                color,
+                Alignment::Right,
+                false,
+            );
         }
     }
-    hint(target, "back");
+    hint(target, rows, "back");
 }
 
 /// `m:ss.s`.
@@ -670,15 +872,4 @@ fn shadowed_with<D: DrawTarget<Color = Rgb565>>(
 fn tenths(text: &mut String<40>, value: f32) {
     let tenths = (value.max(0.0) * 10.0 + 0.5) as u32;
     text.put_u32(tenths / 10).put(".").put_u32(tenths % 10);
-}
-
-#[no_panic]
-fn hint<D: DrawTarget<Color = Rgb565>>(target: &mut D, text: &str) {
-    draw_text(
-        target,
-        text,
-        Point::new(DISPLAY_WIDTH / 2, 312),
-        MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT),
-        Alignment::Center,
-    );
 }

@@ -230,6 +230,7 @@ const AIR: World = World {
     spawn: [0.0; 3],
     spawn_forward: [0.0, 0.0, 1.0],
     orbit: [0.0; 4],
+    view: [0.0; 4],
     tracks: &[],
     portals: &[],
     enclosed: false,

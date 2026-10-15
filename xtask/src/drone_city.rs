@@ -636,6 +636,8 @@ fn pack(
         return Err(format!("geometry reaches {top:.0} m; at most {highest:.0} m fit").into());
     }
     let obstacles = Obstacles::new(&triangles, grid.size);
+    // Where the menu preview may stand: the courses' lines and the spawn.
+    let mut vantages = vec![[spawn_at[0], spawn_at[1] + 1.5, spawn_at[2]]];
     let mut added = 0;
     let mut gate_count = 0;
     let mut track_entries = Vec::new();
@@ -662,6 +664,7 @@ fn pack(
         let matrices: Vec<Matrix> = gates.iter().map(|(_, m)| **m).collect();
         added += route(&obstacles, &mut points, &matrices, ceiling);
         let mut path = Vec::new();
+        vantages.extend(points.iter().map(|(point, _)| *point));
         for (point, gate) in points {
             if let Some(gate) = gate {
                 gates[gate].0 = path.len();
@@ -943,8 +946,20 @@ fn pack(
     }
     out += "];\n";
     let far = draw_distance(&grid, &counts);
+    // Blender's +Y is glTF's -Z.
+    let view = match scene.preview {
+        Some(m) => [m[0][3], m[1][3], m[2][3], (-m[2][2]).atan2(-m[0][2])],
+        None => vantage(&obstacles, &vantages, name),
+    };
+    let view_text = format!(
+        "[{}, {}, {}, {}]",
+        float(view[0]),
+        float(view[1]),
+        float(view[2]),
+        float(view[3])
+    );
     out += &format!(
-        "pub static WORLD: World = World {{ name: {:?}, size: {}, chunks: &CHUNKS, vertices: &VERTICES, polygons: &POLYGONS, reach: {reach}, ground: 0x{ground:04x}, ceiling: {}, far: {}, spawn: {}, spawn_forward: {}, orbit: {}, tracks: &TRACKS, portals: &PORTALS, enclosed: {}, movers: &MOVERS, fogs: &FOGS, sky: 0x{:04x}, clouds: 0x{:04x}, sun: {} }};\n",
+        "pub static WORLD: World = World {{ name: {:?}, size: {}, chunks: &CHUNKS, vertices: &VERTICES, polygons: &POLYGONS, reach: {reach}, ground: 0x{ground:04x}, ceiling: {}, far: {}, spawn: {}, spawn_forward: {}, orbit: {}, view: {}, tracks: &TRACKS, portals: &PORTALS, enclosed: {}, movers: &MOVERS, fogs: &FOGS, sky: 0x{:04x}, clouds: 0x{:04x}, sun: {} }};\n",
         name.to_uppercase().replace('_', " "),
         grid.size,
         float(ceiling),
@@ -964,6 +979,7 @@ fn pack(
             }
             None => "[-25.0, 26.0, 0.0, 28.0]".to_string(),
         },
+        view_text,
         scene.enclosed,
         sky_color(scene, "color", 0x8dfb)?,
         sky_color(scene, "clouds", 0xef7d)?,
@@ -1313,6 +1329,139 @@ impl Obstacles {
             (0..3).map(|axis| (p[axis] - q[axis]).powi(2)).sum::<f64>() < margin * margin
         })
     }
+}
+
+impl Obstacles {
+    /// Distance along the unit ray from `p` to the first triangle, the
+    /// ground or the map's edge, at most `limit`.
+    fn ray(&self, p: [f64; 3], d: [f64; 3], limit: f64) -> f64 {
+        let mut best = limit;
+        if d[1] < 0.0 {
+            best = best.min(-p[1] / d[1]);
+        }
+        for axis in [0, 2] {
+            if d[axis] != 0.0 {
+                let edge = self.half * d[axis].signum();
+                best = best.min(((edge - p[axis]) / d[axis]).max(0.0));
+            }
+        }
+        // The cells the ray passes, in 5 m steps.
+        let mut seen = std::collections::HashSet::new();
+        let mut t = 0.0;
+        while t <= best + 5.0 {
+            let cell = (
+                ((p[0] + d[0] * t) / 10.0).floor() as i64,
+                ((p[2] + d[2] * t) / 10.0).floor() as i64,
+            );
+            for &k in self.bins.get(&cell).into_iter().flatten() {
+                if seen.insert(k)
+                    && let Some(hit) = ray_triangle(p, d, &self.triangles[k])
+                {
+                    best = best.min(hit);
+                }
+            }
+            t += 5.0;
+        }
+        best
+    }
+}
+
+/// The menu preview's standpoint: of the candidate points, the one with
+/// the roomiest 90 degree view, and the heading (radians from +X toward
+/// +Z) it looks along. X, Y, Z, heading. A view is scored by the square
+/// roots of its rays' reaches at three pitches, so a chamber open all
+/// round beats one long tunnel; points with less than 3 m round them, or
+/// anything within 8 m in view, count only when nothing better exists.
+fn vantage(obstacles: &Obstacles, candidates: &[[f64; 3]], name: &str) -> [f64; 4] {
+    const DIRECTIONS: usize = 24;
+    const LIMIT: f64 = 60.0;
+    const PITCHES: [f64; 3] = [-0.35, -0.1, 0.25];
+    let mut best = (f64::MIN, [0.0; 4]);
+    let mut all = Vec::new();
+    for p in candidates {
+        let reach: Vec<[f64; 3]> = (0..DIRECTIONS)
+            .map(|k| {
+                let a = k as f64 * std::f64::consts::TAU / DIRECTIONS as f64;
+                PITCHES.map(|pitch| {
+                    let flat = (1.0 - pitch * pitch).sqrt();
+                    obstacles.ray(*p, [a.cos() * flat, pitch, a.sin() * flat], LIMIT)
+                })
+            })
+            .collect();
+        let room = reach.iter().map(|r| r[1]).fold(LIMIT, f64::min);
+        for k in 0..DIRECTIONS {
+            let window: Vec<[f64; 3]> = (-3..=3_i64)
+                .map(|o| reach[(k as i64 + o).rem_euclid(DIRECTIONS as i64) as usize])
+                .collect();
+            let nearest = window.iter().flatten().fold(LIMIT, |a, &b| a.min(b));
+            let mut score: f64 = window.iter().flatten().map(|r| r.sqrt()).sum();
+            if room < 3.0 {
+                score -= 1000.0;
+            }
+            if nearest < 8.0 {
+                score -= 500.0;
+            }
+            let a = k as f64 * std::f64::consts::TAU / DIRECTIONS as f64;
+            all.push((score, [p[0], p[1], p[2], a]));
+            if score > best.0 {
+                best = (score, [p[0], p[1], p[2], a]);
+            }
+        }
+    }
+    // `DRONE_VIEWS=<world>` lists the best few distinct standpoints, for
+    // choosing a `Preview` by eye.
+    if std::env::var("DRONE_VIEWS").is_ok_and(|w| w == name) {
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut shown: Vec<[f64; 4]> = Vec::new();
+        for (score, v) in all {
+            if shown
+                .iter()
+                .all(|s| (0..3).map(|k| (s[k] - v[k]).powi(2)).sum::<f64>() > 400.0)
+            {
+                println!(
+                    "view {name} {score:.0}: {:.1},{:.1},{:.1} heading {:.3}",
+                    v[0], v[1], v[2], v[3]
+                );
+                shown.push(v);
+                if shown.len() == 8 {
+                    break;
+                }
+            }
+        }
+    }
+    best.1
+}
+
+/// Distance along the unit ray from `p` to triangle `t`, either side
+/// (Moller-Trumbore).
+fn ray_triangle(p: [f64; 3], d: [f64; 3], t: &[[f64; 3]; 3]) -> Option<f64> {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (e1, e2) = (sub(t[1], t[0]), sub(t[2], t[0]));
+    let h = cross(d, e2);
+    let det = dot(e1, h);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let s = sub(p, t[0]);
+    let u = dot(s, h) / det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = dot(d, q) / det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let distance = dot(e2, q) / det;
+    (distance > 0.0).then_some(distance)
 }
 
 /// Closest point to `p` on triangle `t` (Ericson, Real-Time Collision
@@ -1970,6 +2119,8 @@ struct Scene {
     /// and `sun` (true or false).
     sky: Option<Value>,
     orbit: Option<Matrix>,
+    /// `Preview`: where the menu preview stands and looks (its +Y axis).
+    preview: Option<Matrix>,
 }
 
 fn read_glb(data: &[u8]) -> Result<Scene, DynError> {
@@ -2000,6 +2151,7 @@ fn read_glb(data: &[u8]) -> Result<Scene, DynError> {
         fogs: Vec::new(),
         sky: None,
         orbit: None,
+        preview: None,
     };
     let scene = &json["scenes"][json["scene"].as_u64().unwrap_or(0) as usize];
     for root in scene["nodes"].as_array().into_iter().flatten() {
@@ -2112,6 +2264,9 @@ impl Gltf<'_> {
         }
         if name == "Orbit" {
             out.orbit = Some(matrix);
+        }
+        if name == "Preview" {
+            out.preview = Some(matrix);
         }
         if name == "Enclosed" {
             out.enclosed = true;

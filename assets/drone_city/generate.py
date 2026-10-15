@@ -180,6 +180,15 @@ def spawn(x, y, z, heading):
     obj.rotation_euler = (0.0, 0.0, heading - math.pi / 2)
     scene.collection.objects.link(obj)
 
+def preview(x, y, z, heading):
+    """Where the menu preview stands, looking along `heading` (radians
+    from +X); without one the converter picks the most open spot."""
+    obj = bpy.data.objects.new('Preview', None)
+    obj.empty_display_type = 'ARROWS'
+    obj.location = (x, y, z)
+    obj.rotation_euler = (0.0, 0.0, heading - math.pi / 2)
+    scene.collection.objects.link(obj)
+
 GATE_COLOR, GATE_DARK = hexcolor('#ff7a1a'), hexcolor('#2a2d33')
 CHECK = [hexcolor('#f2f2f2'), hexcolor('#1e1e1e')]
 def gates(points, width=4.0, height=3.0, bar=0.3, markers=True, place_spawn=True, legs=True, floor=lambda x, y: 0.0, track=None):
@@ -4059,6 +4068,8 @@ def journey_caves():
     mover(bats, 'bats', (0.0, 0.0, 0.0), 'path', 26.0)
     mover_path('bats', [(x, y, floor(x, y) + space(x, y) * 0.75) for x, y in
                         ((0, -40), (-12, -22), (-15, 4), (-6, 28), (12, 44), (6, 22), (-4, -2), (-6, -24))])
+    # The menu preview's shot, chosen by eye from the converter's picks.
+    preview(-12.0, 14.0, 12.0, 1.047)
     spawn(0.0, -30.0, 0.0, math.pi / 2)
     orbit(20.0, 70.0, 30.0, 40.0)
 
@@ -4079,8 +4090,9 @@ def beam(b, p0, p1, w, color):
     b.face([tuple(c + e) for e in corners], color, tuple(d))
     b.face([tuple(a + e) for e in reversed(corners)], color, tuple(-d))
 
-def prism(b, x, y, r, z0, z1, color, sides=6, tip=0.0):
-    """An upright prism, with a pointed top `tip` m high if given."""
+def prism(b, x, y, r, z0, z1, color, sides=6, tip=0.0, bottom=False):
+    """An upright prism, with a pointed top `tip` m high if given, and a
+    bottom face if `bottom` (when it can be seen from below)."""
     ring = [(x + r * math.cos(2 * math.pi * k / sides + 0.3), y + r * math.sin(2 * math.pi * k / sides + 0.3)) for k in range(sides)]
     for k in range(sides):
         (ax, ay), (cx, cy) = ring[k], ring[(k + 1) % sides]
@@ -4089,6 +4101,8 @@ def prism(b, x, y, r, z0, z1, color, sides=6, tip=0.0):
             b.face([(ax, ay, z1), (cx, cy, z1), (x, y, z1 + tip)], color, ((ax + cx) / 2 - x, (ay + cy) / 2 - y, 0.5))
     if not tip:
         b.face([(px, py, z1) for px, py in ring], color, (0, 0, 1))
+    if bottom:
+        b.face([(px, py, z0) for px, py in reversed(ring)], color, (0, 0, -1))
 
 def hip_roof(b, x0, y0, x1, y1, z, h, color, overhang=0.6):
     """A pyramid roof on a rectangle, its eaves `overhang` out."""
@@ -4239,29 +4253,40 @@ def journey_canyon():
     at the north end the river runs off the edge of the world."""
     random.seed(32)
     HALF = 280.0
-    ground(HALF, hexcolor('#3d7ea6'))
+    # Past the terrain's edge and draw distance the background shows: the
+    # plateau's color reads as more plateau, where water read as a hole.
+    ground(HALF, hexcolor('#8f8a5a'))
     P = 74.0
     MAIN = [(-20, -232), (-12, -180), (28, -125), (10, -60), (-38, -12), (-30, 48), (18, 100), (40, 160), (6, 214), (0, 262)]
     EAST = [(10, -60), (62, -18), (56, 44), (18, 100)]
     SLOT = [(-38, -12), (-104, -30), (-150, 18), (-118, 70), (-56, 74), (-30, 48)]
     def distance(x, y, way):
         return min(segment_distance(x, y, *a, *b2) for a, b2 in zip(way, way[1:]))
+    # On a terrain grid line, so the channel's bottom is where the water is.
+    FEED_Y = -16.
     def height(x, y):
-        if y > 252:
-            return 0.0
         top = P + 16 * noise2(x, y, 45.0, 3) - 8
-        if y < -232:
-            # The canyon ends in a cliff; a slot runs into it behind the falls.
-            d = abs(x + 20) - (11.0 if y > -280 else -100)
-            return top * smooth(d / 6.0) if d > 0 else 0.0
+        if y <= -232:
+            # The canyon ends in a sheer cliff; the cave behind the falls
+            # runs into it (the mouth below).
+            return top
         cut = min(
             smooth((distance(x, y, MAIN) - 24 - 6 * math.sin(y / 40)) / 16.0),
             smooth((distance(x, y, EAST) - 15) / 12.0),
             smooth((distance(x, y, SLOT) - 6.5) / 4.0),
         )
         cover = 25*smooth((x-72)/8)*smooth((116-x)/12)*smooth((20-abs(y+24))/8)
-        # Natural bank bounds the cycling east reservoir; no concrete spur.
-        bank = 14*smooth((10-abs(x-32))/5)*smooth((y+108)/8)*smooth((8-y)/8)
+        # A rock spit bounds the cycling east reservoir: wandering, of
+        # uneven height, sloping into the water, always above high water
+        # (11 m) along x = 32 where the reservoir meets the river.
+        # The reservoir's feed: a stream channel across the east plateau
+        # that pours off the rim just upstream of the dam.
+        if x > 79:
+            top -= 4 * smooth((10 - abs(y - FEED_Y)) / 6)
+        middle = 32 + 3 * math.sin(y / 17.0)
+        crest = 17 + 6 * noise2(x, y, 20.0, 2)
+        bank = (crest * smooth((10 - abs(x - middle)) / 7)
+                * smooth((y + 108) / 10) * smooth((8 - y) / 6))
         return max(top*cut,cover,bank)
     BANDS = [hexcolor(c) for c in ('#b5654a', '#c97b52', '#a85a43', '#d49a6a', '#9c4f3d')]
     TOP = hexcolor('#8f8a5a')
@@ -4269,10 +4294,37 @@ def journey_canyon():
         if normal.z > 0.85 and avg > P - 14:
             return shade(TOP, normal)
         return shade(BANDS[int(avg / 8) % len(BANDS)], normal)
+    # The cave behind the waterfall: a rock tube into the cliff, its
+    # mouth the tube's outer outline cut in the cliff wall, so the tube's
+    # front rim lies in the wall's plane exactly.
+    CAVE = dict(cx=-20., y=-232., span=22., rise=18., thick=4., base=-3., depth=30., segments=8)
+    def cave_mouth():
+        a, rise, thick = CAVE['span'] / 2, CAVE['rise'], CAVE['thick']
+        center = CAVE['base'] + rise / 2
+        ring = [2 * math.pi * k / (2 * CAVE['segments']) for k in range(2 * CAVE['segments'])]
+        outer = [(CAVE['cx'] + (a + thick) * math.cos(t), center + (rise / 2 + thick) * math.sin(t)) for t in ring]
+        # Above the waterline only: the ring's points, cut where they cross
+        # z = 0.2, counter-clockwise from the right foot.
+        z0 = 0.2
+        loop = []
+        n = len(outer)
+        for k in range(n):
+            p, q = outer[k], outer[(k + 1) % n]
+            if p[1] >= z0:
+                loop.append(p)
+            if (p[1] - z0) * (q[1] - z0) < 0:
+                t = (z0 - p[1]) / (q[1] - p[1])
+                loop.append((p[0] + (q[0] - p[0]) * t, z0))
+        start = min(range(len(loop)), key=lambda k: (loop[k][1] > z0 + 1e-6, -loop[k][0]))
+        loop = loop[start:] + loop[:start]
+        # Wall coordinates run along -x seen from the north: u is x.
+        return loop
     terrain_mouths('Canyon',HALF,8.,height,color,[
         {'axis':'x','at':80.,'out':-1,'span':(-40.,-8.),
          'hole':[(-28.,3.),(-20.,3.),(-20.,9.),(-28.,9.)],
-         'rock':hexcolor('#a85a43')}])
+         'rock':hexcolor('#a85a43')},
+        {'axis':'y','at':CAVE['y'],'out':1,'span':(-64.,24.),
+         'hole':cave_mouth(),'rock':hexcolor('#9c4f3d')}])
     # Reuse the terrain's doorway wall from both sides instead of
     # layering a second facade over the same plane.
     cliff = bpy.data.objects['Canyon'].data
@@ -4343,10 +4395,14 @@ def journey_canyon():
         x, y = random.uniform(-260, 260), random.uniform(-220, 240)
         if height(x, y) < P - 12:
             continue
-        base = height(x, y) - 1.0
+        # Down to the lowest ground under its foot, so no gap shows on a
+        # slope.
+        base = min(height(x + 4 * math.cos(a), y + 4 * math.sin(a))
+                   for a in (k * math.tau / 8 for k in range(8))) - 1.0
+        base = min(base, height(x, y) - 1.0)
         h = random.uniform(8, 22)
         prism(rocks, x, y, random.uniform(2.0, 3.5), base, base + h, random.choice(BANDS))
-        prism(rocks, x, y, random.uniform(3.5, 5.0), base + h, base + h + 2.0, hexcolor('#7a4a36'))
+        prism(rocks, x, y, random.uniform(3.5, 5.0), base + h, base + h + 2.0, hexcolor('#7a4a36'), bottom=True)
     for _ in range(18):
         (x, y), heading = point_on(MAIN, random.uniform(0.05, 0.95))
         x += random.uniform(-12, 12)
@@ -4358,16 +4414,23 @@ def journey_canyon():
         rocks.oriented_box((x+9,y),heading,(4.,.5),2.4,2.9,hexcolor('#79624b'))
     # The dam across the east channel; its spillway behind a sluice gate.
     (dx, DY), heading = point_on(EAST, 0.45)
-    DH = 84.0
+    DH = 60.0
     RX0, RX1, RY0, RY1 = 32., 176., -100., DY-4.2
     CON = hexcolor('#b8b4aa')
-    # One continuous dam ties both canyon banks together. The western
-    # river remains open beneath a high spillway; only the east sluice cycles.
-    rocks.box(-80.,DY-4,-65.,DY+4,0.,DH,CON)
-    rocks.box(-65.,DY-4,-5.,DY+4,35.,DH,CON)
-    rocks.box(-5., DY - 4, dx - 7, DY + 4, 0.0, DH, CON)
-    rocks.box(dx + 7, DY - 4, 94., DY + 4, 0.0, DH, CON)
+    CON_DARK = hexcolor('#9c988e')
+    # The dam spans the east channel only, its ends buried in the rock
+    # walls, its top below the rim; the west river runs free.
+    DX0, DX1 = 26., 94.
+    rocks.box(DX0, DY - 4, dx - 7, DY + 4, 0.0, DH, CON)
+    rocks.box(dx + 7, DY - 4, DX1, DY + 4, 0.0, DH, CON)
     rocks.box(dx - 7, DY - 4, dx + 7, DY + 4, 14.0, DH, CON)
+    # Buttresses step down the downstream face, a parapet runs the top.
+    for x in (dx - 22., dx - 12., dx + 12., dx + 22.):
+        for k, (depth, top) in enumerate(((3., DH - 4.), (6., DH * 0.6), (9., DH * 0.3))):
+            rocks.box(x - 1.6, DY + 4 + depth - 3., x + 1.6, DY + 4 + depth, 0.0, top, CON_DARK)
+    # Parapet, open where the course crosses the top.
+    for x0, x1 in ((DX0, dx - 6.), (dx + 6., DX1)):
+        rocks.box(x0, DY + 3.4, x1, DY + 4, DH, DH + 1.2, CON_DARK)
     rocks.finish()
     gate = Builder('gate')
     gate.box(dx - 7, DY - 4.8, dx + 7, DY - 4.2, 0.0, 14.0, hexcolor('#5f6a72'))
@@ -4375,31 +4438,41 @@ def journey_canyon():
     mover_path('gate', [(dx, DY - 4.5, 13.0)])
     collider('gate', 1, (dx, DY - 4.5, 7.0), (7.0, 0.4, 7.0))
     control=Builder('Dam control deck')
-    control.box(-80.,DY-2,94.,DY+2,DH,DH+.5,hexcolor('#687f85'))
-    control.box(36.,DY-12,86.,DY-3,23.,24.,hexcolor('#687f85'))
-    for x in (40.,56.,72.,82.):
+    control.box(DX0,DY-2,DX1,DY+2,DH,DH+.5,hexcolor('#687f85'))
+    # The deck spans the gap between the channel walls, its gates in the
+    # middle of it, well clear of the rock.
+    KX0, KX1 = 40., 78.
+    control.box(KX0,DY-12,KX1,DY-3,22.,24.,hexcolor('#687f85'),bottom=True)
+    # A railing along the deck's front.
+    for x in range(int(KX0)+2, int(KX1), 4):
+        control.box(x-.1,DY-11.9,x+.1,DY-11.7,24.,25.,hexcolor('#5f6a72'))
+    control.box(KX0,DY-11.9,KX1,DY-11.7,25.,25.2,hexcolor('#5f6a72'),bottom=True)
+    for x in (42.,52.,62.,72.):
         beam(control,(x,DY-3,12.),(x,DY-11,23.),.5,hexcolor('#5f6a72'))
     for y in (DY-1.8,DY+1.8):
-        for x0,x1 in ((-79.,dx-4),(dx+4,93.)):
+        for x0,x1 in ((DX0+1,dx-4),(dx+4,DX1-1)):
             beam(control,(x0,y,DH+1.8),(x1,y,DH+1.8),.18,hexcolor('#5f6a72'))
-        for x in range(-76,94,10):
+        for x in range(int(DX0)+4,int(DX1),10):
             if abs(x-dx)>4:
                 beam(control,(x,y,DH+.5),(x,y,DH+1.8),.18,hexcolor('#5f6a72'))
-    for x in (dx-12,dx+12):
+    # Signal towers at the deck's ends, against the channel walls, clear
+    # of its gates.
+    SIGNALS = (KX0+1., KX1-1.)
+    for x in SIGNALS:
         control.box(x-1.8,DY-6.4,x+1.8,DY-6.25,0,15,hexcolor('#3c505b'))
         control.box(x-1.8,DY-6.4,x+1.8,DY-6.25,16,41,hexcolor('#3c505b'))
     control.finish()
     track('Reservoir circuit',[
         {'at':(-12.,-180.),'z':1.5,'width':8.,'height':5.,'heading':math.pi/2},
         arch_gates[0],
-        {'at':(44.,DY-9),'z':24.5,'width':5.,'height':5.,'heading':0.,'floor':lambda x,y:24.},
-        {'at':(72.,DY-9),'z':24.5,'width':5.,'height':5.,'heading':0.,'floor':lambda x,y:24.,
-         'via':[(76.,DY-9,28.),(76.,DY-9,DH+4),(dx,DY-9,DH+4)]},
+        {'at':(48.,DY-9),'z':24.5,'width':5.,'height':5.,'heading':0.,'floor':lambda x,y:24.},
+        {'at':(63.,DY-9),'z':24.5,'width':5.,'height':5.,'heading':0.,'floor':lambda x,y:24.,
+         'via':[(71.,DY-9,28.),(71.,DY-9,DH+4),(dx,DY-9,DH+4)]},
         {'at':(dx,DY),'z':DH+1,'width':6.,'height':4.,'heading':math.pi/2,'floor':lambda x,y:DH+.5},
         arch_gates[1],arch_gates[2],slot_gate,
     ])
     signal=Builder('sluice signal')
-    for x in (dx-12,dx+12):
+    for x in SIGNALS:
         for lo,hi,color in ((1,14,'#64d291'),(14,27,'#f6b344')):
             signal.face([(x-1.5,DY-6.2,lo),(x+1.5,DY-6.2,lo),
                          (x+1.5,DY-6.2,hi),(x-1.5,DY-6.2,hi)],
@@ -4409,8 +4482,8 @@ def journey_canyon():
     beacon=Builder('dam beacon')
     octahedron(beacon,1.2,Lit(hexcolor('#f6b344')))
     for vertex in beacon.bm.verts:
-        vertex.co += Vector((dx,DY,DH+4))
-    mover(beacon,'dam beacon',(dx,DY,DH+4),'spin',6.)
+        vertex.co += Vector((dx,DY,DH+9))
+    mover(beacon,'dam beacon',(dx,DY,DH+9),'spin',6.)
     # Only the enclosed east reservoir and survey galleries cycle.
     # Steady river regions meet it underneath the dam/retaining wall.
     basin = Builder('reservoir')
@@ -4435,6 +4508,39 @@ def journey_canyon():
     water=mover(river,'river',(0,0,0),'slide',1.)
     water['water']='#3d7ea6'
     mover_path('river',[(0.,0.,0.)])
+    # The stream down its channel in steps, then over the rim beside the
+    # survey cave's cliff into the reservoir, foam rising and falling with
+    # the water.
+    stream = Builder('feed stream')
+    WATER = Lit(hexcolor('#3d7ea6'))
+    steps = []
+    for x0 in range(80, 232, 8):
+        steps.append((x0, min(height(x0, FEED_Y), height(x0 + 8, FEED_Y)) + 1.5))
+    for (x0, z), (x1, z1) in zip(steps, steps[1:] + [(232, None)]):
+        stream.flat(x0, FEED_Y - 2.4, x1, FEED_Y + 2.4, z, WATER)
+        if z1 is not None and abs(z1 - z) > 0.05:
+            sheet(stream, (x1, FEED_Y - 2.4), (x1, FEED_Y + 2.4), min(z, z1), max(z, z1), WATERFALL)
+    lip = steps[0][1]
+    sheet(stream, (79.6, FEED_Y - 2.8), (79.6, FEED_Y + 2.8), 0., lip, WATERFALL)
+    for y0, y1 in ((FEED_Y - 2.4, FEED_Y - 1.2), (FEED_Y + 0.2, FEED_Y + 1.6)):
+        sheet(stream, (79.3, y0), (79.3, y1), 0., lip - 1.5, SPRAY_SHEET)
+    still(stream, 'feed stream')
+    landing = Builder('feed landing')
+    landing.flat(70., FEED_Y - 5., 79., FEED_Y + 5., 1.06, Lit(hexcolor('#d7ecf0')))
+    mover(landing, 'feed landing', (0., 0., 0.), 'slide', 60., phase=0.4)
+    mover_path('feed landing', [(0., 0., 10.)])
+    # A second feed: a fall down its east wall into the south arm,
+    # foam where it lands; the arm fills and drains with the sluice.
+    feed=Builder('reservoir feed')
+    sheet(feed,(46.5,-74.),(46.5,-88.),0.,72.,WATERFALL)
+    for y0,y1 in ((-86.,-83.),(-80.,-76.)):
+        sheet(feed,(46.1,y0),(46.1,y1),0.,68.,SPRAY_SHEET)
+    feed.flat(46.,-88.5,47.5,-73.5,72.05,Lit(hexcolor('#eef5f7')))
+    still(feed,'reservoir feed')
+    splash=Builder('feed foam')
+    splash.flat(38.,-90.,46.,-72.,1.06,Lit(hexcolor('#d7ecf0')))
+    mover(splash,'feed foam',(0.,0.,0.),'slide',60.,phase=0.4)
+    mover_path('feed foam',[(0.,0.,10.)])
     foam=Builder('sluice foam')
     for offset in (-4.,0.,4.):
         foam.flat(dx+offset-1.1,DY+4.5,dx+offset+1.1,DY+8.5,1.06,Lit(hexcolor('#bad8dd')))
@@ -4444,23 +4550,116 @@ def journey_canyon():
     # Enclose the existing slot: fly through a cave behind the falls,
     # rather than across an exposed strip ending at a fog plane.
     throat = Builder('Waterfall cave')
-    for y,span,rise in ((-240.,32.,40.),(-248.,28.,38.),(-256.,26.,36.)):
-        rock_arch(throat,-20.,y,math.pi/2,span,rise,5.,8.,0.,
-                  [hexcolor(c) for c in ('#a85a43','#b5654a','#805441')],full=True)
+    # Flown south into the cliff: the tube's north rim sits in the wall.
+    rock_arch(throat, CAVE['cx'], CAVE['y'] - CAVE['depth'] / 2, -math.pi / 2,
+              CAVE['span'], CAVE['rise'], CAVE['thick'], CAVE['depth'], CAVE['base'],
+              [hexcolor(c) for c in ('#6e4537', '#805441', '#5e3a2f')],
+              segments=CAVE['segments'], full=True)
+    # The tube's far end is closed: past the mist there is only rock.
+    a_, c_ = CAVE['span'] / 2, CAVE['base'] + CAVE['rise'] / 2
+    end = CAVE['y'] - CAVE['depth']
+    throat.face([(CAVE['cx'] + a_ * math.cos(t), end, c_ + CAVE['rise'] / 2 * math.sin(t))
+                 for t in (2 * math.pi * k / 16 for k in range(16))],
+                hexcolor('#4e3128'), (0, 1, 0))
+    # Glistening drips on the cave roof and crystal clusters along its
+    # walls lead in to the mist; the far end glows with it.
+    GLOW = Lit(hexcolor('#93d8df'))
+    for k, yy in enumerate((-238., -244., -250.)):
+        for xx in (-25., -15.):
+            prism(throat, xx + (k % 2) * 2., yy, 0.5, 11., 12.5, GLOW, sides=4, bottom=True)
+    crystal = random.Random(5)
+    for yy in (-236., -241., -246., -251., -256.):
+        for side in (-1, 1):
+            for _ in range(2):
+                cx = CAVE['cx'] + side * crystal.uniform(8.0, 9.6)
+                cy = yy + crystal.uniform(-1.5, 1.5)
+                prism(throat, cx, cy, crystal.uniform(0.3, 0.6), 0.5, crystal.uniform(1.5, 3.5),
+                      Lit(hexcolor(crystal.choice(('#93d8df', '#b6f0ff', '#7fc7e8')))), sides=4,
+                      tip=crystal.uniform(0.8, 1.6))
+    throat.face([(CAVE['cx'] + (CAVE['span'] / 2 - 0.3) * math.cos(t), end + 0.3,
+                  CAVE['base'] + CAVE['rise'] / 2 + (CAVE['rise'] / 2 - 0.3) * math.sin(t))
+                 for t in (2 * math.pi * k / 16 for k in range(16))],
+                Lit(hexcolor(WATER_FOG)), (0, 1, 0))
     throat.finish()
+    # Fluted rock ribs, overlapping and of uneven height, break up the
+    # cliff either side of the falls, half sunk in its face.
+    ledges = Builder('Cliff ledges')
+    ledge = random.Random(9)
+    RIB = [hexcolor(c) for c in ('#805441', '#9c4f3d', '#8a4a39', '#a85a43')]
+    for x in [-63. + 4.5 * k for k in range(6)] + [1. + 4.5 * k for k in range(6)]:
+        rim = height(x, -232.)
+        top_ = rim * ledge.uniform(0.45, 0.95)
+        prism(ledges, x + ledge.uniform(-1., 1.), -232.8 + ledge.uniform(0., 1.),
+              ledge.uniform(2.6, 3.8), 0., top_, ledge.choice(RIB), sides=5,
+              tip=ledge.uniform(3., 8.))
+    ledges.finish()
     falls = Builder('Waterfall')
-    sheet(falls, (-27.0, -235.0), (-13.0, -235.0), 0.0, P, WATERFALL)
+    # The curtain over the cave mouth, from the rim: streaks in front of
+    # the sheet, a lip of white water, foam where it lands.
+    top = height(-20., -232.)
+    sheet(falls, (-38.0, -230.6), (-2.0, -230.6), 0.0, top, WATERFALL)
+    # Streaks of white water of uneven width and length, at uneven depths.
+    streak = random.Random(11)
+    x = -37.5
+    while x < -3.:
+        w = streak.uniform(0.6, 2.4)
+        sheet(falls, (x, -230.3 + streak.uniform(0., 0.25)), (x + w, -230.3 + streak.uniform(0., 0.25)),
+              0.0, top - streak.uniform(0.5, 9.), streak.choice((SPRAY_SHEET, hexcolor('#d3eef7'))))
+        x += w + streak.uniform(0.6, 2.8)
+    falls.flat(-39., -231.5, -1., -229.5, top + 0.05, Lit(hexcolor('#eef5f7')))
+    # The plunge pool: a ring of foam round the foot of the falls.
+    for k in range(9):
+        a0, a1 = math.pi * (0.05 + 0.1 * k), math.pi * (0.15 + 0.1 * k)
+        ring = [(-20. + r * math.cos(a), -231. + r * math.sin(a)) for r, a in ((18., a0), (24., a0), (24., a1), (18., a1))]
+        falls.face([(x_, y_, 1.06) for x_, y_ in ring], Lit(hexcolor('#d7ecf0')), (0, 0, 1), flat=True)
+    falls.flat(-39., -230., -1., -224., 1.07, Lit(hexcolor('#eef5f7')))
     still(falls, 'waterfall')
-    fog('grotto canyon', (-20.0, -252.0, 18.0), (10.0, 1.2, 7.0), WATER_FOG)
-    fog_portal('grotto canyon', (-20.0, -252.0, 18.0), math.pi / 2, 9.0, 6.0)
+    # Spray hangs at the foot of the falls: flying in, a moment of white.
+    fog('falls spray', (-20.0, -229.0, 8.0), (18.0, 1.5, 8.0), WATER_FOG)
+    fog('grotto canyon', (-20.0, -252.0, 7.0), (10.0, 1.2, 7.0), WATER_FOG)
+    fog_portal('grotto canyon', (-20.0, -252.0, 7.0), math.pi / 2, 9.0, 6.0)
     outlet = Builder('Rock spillway')
-    rock_arch(outlet,0.,260.,math.pi/2,88.,52.,6.,24.,0.,BANDS)
-    for x in (-62.,62.):
-        prism(outlet,x,252.,12.,0.,65.,BANDS[2],tip=8.)
+    # A natural bridge over the last bend, before the river runs off.
+    rock_arch(outlet,0.,238.,math.pi/2,74.,44.,8.,14.,0.,BANDS)
+    # Boulders on the lip.
+    for x in (-34., -22., -9., 7., 19., 31.):
+        prism(outlet, x, 252. + (x % 3), 2.4, 0., 2.6, hexcolor('#6f5a4a'), sides=5)
+    # Buttresses narrow the canyon into a gorge at the lip.
+    gorge = random.Random(13)
+    for side in (-1, 1):
+        for y, x in ((222., 44.), (234., 40.), (246., 36.), (256., 34.)):
+            prism(outlet, side * (x + gorge.uniform(-2., 2.)), y, gorge.uniform(5., 8.), 0.,
+                  gorge.uniform(30., 60.), gorge.choice(BANDS), sides=6, bottom=True)
     outlet.finish()
-    # The edge of the world: spray where the river runs off.
+    # Rapids: foam streaks along the last stretch, thicker toward the lip.
+    rapids = Builder('Rapids')
+    foam = random.Random(17)
+    for _ in range(46):
+        y = foam.uniform(196., 250.)
+        x = 3. * (262. - y) / 48. + foam.uniform(-22., 22.) * (0.6 + 0.4 * (y - 196.) / 54.)
+        rapids.flat(x - 0.5, y - foam.uniform(2., 5.), x + 0.5, y, 1.06,
+                    Lit(hexcolor(foam.choice(('#d7ecf0', '#eef5f7', '#b9dbe6')))))
+    still(rapids, 'rapids')
+    # The edge of the world: white water over the lip, then a wall of
+    # spray between the canyon walls, white at the foot, fading to sky.
     spray = Builder('Spray')
-    sheet(spray, (-70.0, 254.0), (70.0, 254.0), 0.0, 75.0, SPRAY_SHEET)
+    for y0, y1, color in ((246., 251., '#d7ecf0'), (251., 254., '#eef5f7')):
+        spray.flat(-44., y0, 44., y1, 1.06, Lit(hexcolor(color)))
+    FADE = ('#f2f8fa', '#e7f2f6', '#d9ecf3', '#cae4f0', '#bcdcec', '#aed4e9', '#a2cde7', '#97c7e5')
+    for y, height_ in ((256., 30.), (259., 80.)):
+        for k in range(len(FADE)):
+            z0, z1 = height_ * k / len(FADE), height_ * (k + 1) / len(FADE)
+            sheet(spray, (-60.0, y), (60.0, y), z0, z1, Lit(hexcolor(FADE[k])))
+    # A rainbow in the spray.
+    for k, color in enumerate(('#e8504a', '#f39a3c', '#f5d84a', '#69c86c', '#4f9fe0', '#8a6ad6')):
+        r0, r1 = 40. - k * 1.4, 40. - (k + 1) * 1.4
+        for n in range(14):
+            a0, a1 = math.pi * (0.12 + 0.76 * n / 14), math.pi * (0.12 + 0.76 * (n + 1) / 14)
+            spray.face([(r0 * math.cos(a0), 255.4, r0 * math.sin(a0) - 6.),
+                        (r0 * math.cos(a1), 255.4, r0 * math.sin(a1) - 6.),
+                        (r1 * math.cos(a1), 255.4, r1 * math.sin(a1) - 6.),
+                        (r1 * math.cos(a0), 255.4, r1 * math.sin(a0) - 6.)],
+                       Lit(hexcolor(color)), (0, -1, 0), flat=True, two=True)
     still(spray, 'spray')
     fog('falls canyon', (0.0, 266.0, 22.0), (30.0, 3.0, 20.0), SPRAY)
     fog_portal('falls canyon', (0.0, 266.0, 22.0), math.pi / 2, 26.0, 16.0)
@@ -4494,6 +4693,8 @@ def journey_canyon():
         ('journey_falls','Gate Spray spiral 02','forward',6.,6.),
         ('journey_falls','Gate Spray spiral 03','forward',5.,5.),
     ])
+    # The menu preview's shot, chosen by eye from the converter's picks.
+    preview(-42.0, -14.0, 13.0, 1.309)
     spawn(-12.0, -200.0, 0.0, math.pi / 2)
     orbit(10.0, -60.0, 40.0, 40.0)
 
@@ -5105,6 +5306,8 @@ def journey_seam():
         (-20.0, 0.0, 15.0, west, 3.0, 2.2),
         (-52.0, 0.0, 8.0, 'down', 3.5, 3.5),
     ])
+    # The menu preview's shot, chosen by eye from the converter's picks.
+    preview(-32.0, -20.0, 3.0, 0.0)
     spawn(*at(25, 30), 0.0, 0.0)
     orbit(*at(30, 29), 4.0, 2.0)
 
@@ -5247,6 +5450,8 @@ def journey_mine():
         (-20.0, 8.0, 3.0, north, 3.0, 2.2),
         (-16.0, 24.0, 9.0, 'up', 6.0, 6.0),
     ], natural=(3, 14))
+    # The menu preview's shot, chosen by eye from the converter's picks.
+    preview(44.0, 0.0, 3.0, -0.524)
     spawn(*at(26, 37), LC, 0.0)
     orbit(*at(33, 43), 50.0, 1.0)
 
@@ -5343,6 +5548,8 @@ def journey_freight():
         (58.0, 0.0, 3.0, south, 2.6, 2.2),
         (0.0, -74.0, 3.0, west, 2.6, 2.2),
     ])
+    # The menu preview's shot, chosen by eye from the converter's picks.
+    preview(4.0, 78.0, 3.5, -0.785)
     spawn(-56.0, -40.0, 0.0, 0.0)
     orbit(0.0, -74.0, 10.5, 3.0)
 

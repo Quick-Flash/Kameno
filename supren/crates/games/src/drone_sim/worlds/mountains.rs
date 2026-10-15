@@ -36635,6 +36635,7 @@ pub static WORLD: World = World {
     spawn: [-27.99363, 0.0, 16.356915],
     spawn_forward: [0.9993629, 0.0, -0.035691246],
     orbit: [-25.0, 26.0, 0.0, 28.0],
+    view: [90.0, 31.0, -80.0, 2.3561945],
     tracks: &TRACKS,
     portals: &PORTALS,
     enclosed: false,

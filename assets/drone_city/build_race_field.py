@@ -13,6 +13,7 @@ import argparse
 import collections
 import json
 import math
+import random
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,7 +22,10 @@ OUTPUT = ROOT / "supren/crates/games/src/drone_sim/race_field/data.rs"
 SIZE = 24
 HALF = SIZE * 5
 FT = 0.3048
-PIPE = 0.04
+# Visible frame section: padded banner frames read at race distance where
+# bare 40 mm pipe shrinks below a pixel. Bars sit outside the clear
+# aperture, so the opening keeps its size.
+PIPE = 0.10
 HEADER = """/* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -51,6 +55,11 @@ ORANGE = rgb(255, 106, 28)
 DARK = rgb(35, 40, 47)
 RED = rgb(240, 46, 78)
 BLUE = rgb(36, 150, 230)
+STRIPE = rgb(70, 128, 62)
+PINE = rgb(34, 92, 46)
+TRUNK = rgb(96, 64, 40)
+TENTS = [rgb(36, 110, 220), rgb(220, 50, 50), rgb(250, 200, 40)]
+SUN = (0.45, 0.8, 0.4)
 
 
 def unit(v):
@@ -84,6 +93,78 @@ def box(faces, center, axes, color):
             faces.append((points, shaded))
 
 
+def shade(color, light):
+    r, g, b = (color >> 11) & 31, (color >> 5) & 63, color & 31
+    return (min(31, int(r*light)) << 11) | (min(63, int(g*light)) << 5) | min(31, int(b*light))
+
+
+def face(faces, points, color):
+    """A triangle or quad, counter-clockwise seen from its front, lit by its
+    normal."""
+    a, b, c = points[0], points[1], points[2]
+    u = [b[i]-a[i] for i in range(3)]
+    v = [c[i]-a[i] for i in range(3)]
+    n = unit([u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]])
+    light = 0.72 + 0.4*max(0.0, sum(x*y for x, y in zip(n, unit(SUN))))
+    faces.append((points, shade(color, light)))
+
+
+def tree(faces, x, z, height, radius):
+    sides = 5
+    turn = random.random()*math.tau
+    trunk = 0.9
+    ring = [[x+radius*math.cos(turn+k*math.tau/sides), trunk,
+             z+radius*math.sin(turn+k*math.tau/sides)] for k in range(sides)]
+    top = [x, trunk+height, z]
+    for k in range(sides):
+        face(faces, [ring[(k+1) % sides], ring[k], top], PINE)
+    w = 0.22
+    base = [[x+w*math.cos(turn+k*math.tau/3), 0.0, z+w*math.sin(turn+k*math.tau/3)] for k in range(3)]
+    for k in range(3):
+        a, b = base[k], base[(k+1) % 3]
+        face(faces, [b, a, [a[0], trunk, a[2]], [b[0], trunk, b[2]]], TRUNK)
+
+
+def tent(faces, x, z, color):
+    # A pop-up canopy: valance box and a pyramid roof on four legs.
+    h, half = 2.1, 1.5
+    for sx in [-1, 1]:
+        for sz in [-1, 1]:
+            box(faces, [x+sx*(half-0.05), h/2, z+sz*(half-0.05)],
+                [[0.05, 0, 0], [0, h/2, 0], [0, 0, 0.05]], WHITE)
+    box(faces, [x, h+0.12, z], [[half, 0, 0], [0, 0.12, 0], [0, 0, half]], color)
+    corners = [[x-half, h+0.24, z-half], [x+half, h+0.24, z-half],
+               [x+half, h+0.24, z+half], [x-half, h+0.24, z+half]]
+    peak = [x, h+1.1, z]
+    for k in range(4):
+        face(faces, [corners[k], corners[(k+1) % 4], peak][::-1], color)
+
+
+def scenery():
+    """Shared surroundings: mowed stripes over the field, a pit row and a
+    tree line inside the boundary cage."""
+    random.seed(7)
+    faces = []
+    for i in range(-6, 6):
+        if i % 2:
+            continue
+        for j in range(-6, 6):
+            x0, z0 = i*10, j*10
+            face(faces, [[x0, 0.0, z0], [x0, 0.0, z0+10], [x0+10, 0.0, z0+10], [x0+10, 0.0, z0]], STRIPE)
+    for k, x in enumerate([-12, -6, 0, 6, 12]):
+        tent(faces, x, -56.0, TENTS[k % 3])
+    placed = 0
+    while placed < 110:
+        angle = random.random()*math.tau
+        r = random.uniform(62, 112)
+        x, z = r*math.cos(angle), r*math.sin(angle)
+        if z < -50 and abs(x) < 22:
+            continue
+        tree(faces, x, z, random.uniform(6, 12), random.uniform(1.8, 3.0))
+        placed += 1
+    return faces
+
+
 def obstacle(item, center):
     kind = item["kind"]
     if kind == "flag":
@@ -104,9 +185,9 @@ def obstacle(item, center):
 def physical(faces, ob, start):
     if ob["kind"] == "flag":
         p = ob["center"]
-        box(faces, add(p, [0, 4*FT, 0]), [[PIPE/2, 0, 0], [0, 4*FT, 0], [0, 0, PIPE/2]], WHITE)
-        # A narrow colored sleeve makes the pole visible at race speed.
-        box(faces, add(p, [0, 6.5*FT, 0]), [[0.06, 0, 0], [0, 1.5*FT, 0], [0, 0, 0.06]], RED)
+        box(faces, add(p, [0, 4*FT, 0]), [[0.04, 0, 0], [0, 4*FT, 0], [0, 0, 0.04]], WHITE)
+        # A feather flag on the pole's upper half.
+        box(faces, add(p, [0.3, 5.5*FT, 0]), [[0.26, 0, 0], [0, 2.4*FT, 0], [0, 0, 0.02]], RED)
         return
     right = ob["across"]
     forward = [-right[2], 0, right[0]]
@@ -134,8 +215,8 @@ def physical(faces, ob, start):
 def pack(faces, prefix):
     groups = collections.defaultdict(list)
     for points, color in faces:
-        cx = math.floor((sum(p[0] for p in points)/4 + HALF)/10)
-        cz = math.floor((sum(p[2] for p in points)/4 + HALF)/10)
+        cx = math.floor((sum(p[0] for p in points)/len(points) + HALF)/10)
+        cz = math.floor((sum(p[2] for p in points)/len(points) + HALF)/10)
         assert 0 <= cx < SIZE and 0 <= cz < SIZE
         groups[cz*SIZE+cx].append((points, color))
     vertices, polygons, chunks = [], [], []
@@ -153,8 +234,10 @@ def pack(faces, prefix):
                     indices[v] = len(local)
                     local.append(v)
                 face.append(indices[v])
-            if len(set(face)) != 4:
+            if len(set(face)) != len(points):
                 raise ValueError("quantized degenerate face")
+            if len(face) == 3:
+                face.append(face[2])
             polygons.append((face, color))
         assert len(local) <= 256, (prefix, cell, len(local))
         lo = [min(v[i] for v in local) for i in range(3)]
@@ -182,7 +265,7 @@ def build(config):
         names.add(course["name"])
         center = [x*FT for x in course.get("origin", [0, 0])]
         obs = {item["id"]: obstacle(item, center) for item in course["obstacles"]}
-        faces = []
+        faces = scenery()
         for key, ob in obs.items():
             physical(faces, ob, key == course["route"][0]["obstacle"])
         packed, reach = pack(faces, prefix)
@@ -226,7 +309,7 @@ def build(config):
         spawn[1] = 0.0
         tracks.append(f"    Track {{ name: {json.dumps(course['name'])}, gates: &{prefix}_GATES, gate_worlds: &[], sprint: false, path: &{prefix}_PATH, start: {vector(spawn)} }},\n")
         world = "WORLD" if index == 0 else f"{prefix}_WORLD"
-        out += f"pub(crate) static {world}: World = World {{ name: \"RACE FIELD\", size: {SIZE}, chunks: &{prefix}_CHUNKS, reach: {reach}, vertices: &{prefix}_VERTICES, polygons: &{prefix}_POLYGONS, ground: 0x3b67, ceiling: 60.0, far: 190.0, spawn: {vector(spawn)}, spawn_forward: {vector(first[3])}, orbit: [0.0, 30.0, 0.0, 36.0], tracks: &TRACKS, portals: &[], enclosed: false, movers: &[], fogs: &[], sky: 0x8dfb, clouds: 0xef7d, sun: true }};\n"
+        out += f"pub(crate) static {world}: World = World {{ name: \"RACE FIELD\", size: {SIZE}, chunks: &{prefix}_CHUNKS, reach: {reach}, vertices: &{prefix}_VERTICES, polygons: &{prefix}_POLYGONS, ground: 0x3b67, ceiling: 60.0, far: 190.0, spawn: {vector(spawn)}, spawn_forward: {vector(first[3])}, orbit: [0.0, 30.0, 0.0, 36.0], view: [{number(spawn[0])}, 2.0, {number(spawn[2])}, {number(math.atan2(first[3][2], first[3][0]))}], tracks: &TRACKS, portals: &[], enclosed: false, movers: &[], fogs: &[], sky: 0x8dfb, clouds: 0xef7d, sun: true }};\n"
         maneuvers = []
         for m in course.get("maneuvers", []):
             p = m["point"]
