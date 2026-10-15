@@ -28,8 +28,9 @@ use crate::board_settings::get_cached_hardware_settings;
 // ceiling, split 8 ways) once that board's pins are wired in; everything
 // below scales off these two constants.
 use supren_core::adc_ring::{
-    ADC_DIVIDER, BLOCK_SAMPLES, CHANNEL_COUNT, RING_MASK, RING_SAMPLES, SAMPLES_PER_AXIS,
-    SampleBlock, SequencedBlock, copy_is_valid, newest_complete_block_start, select_block,
+    ADC_DIVIDER, ADC_DIVIDER_FRAC, BLOCK_SAMPLES, CHANNEL_COUNT, RING_MASK, RING_SAMPLES,
+    SAMPLES_PER_AXIS, SampleBlock, SequencedBlock, copy_is_valid, newest_complete_block_start,
+    select_block,
 };
 const RING_BYTES: usize = RING_SAMPLES * core::mem::size_of::<u16>();
 
@@ -67,6 +68,7 @@ pub static STICK_VALUES: Signal<CriticalSectionRawMutex, StickValues> = Signal::
 static HID_AXES_01: AtomicU32 = AtomicU32::new(0);
 static HID_AXES_23: AtomicU32 = AtomicU32::new(0);
 
+#[inline(always)]
 pub fn hid_axes() -> [i16; 4] {
     let first = HID_AXES_01.load(Ordering::Acquire);
     let second = HID_AXES_23.load(Ordering::Acquire);
@@ -92,6 +94,13 @@ fn publish_hid_axes(normalized: [f32; CHANNEL_COUNT]) {
     slot[0].store(first, Ordering::Relaxed);
     slot[1].store(second, Ordering::Relaxed);
     STICK_HISTORY_COUNT.store(count.wrapping_add(1), Ordering::Release);
+}
+
+/// Increments once per published stick sample (~1 kHz). Unchanged count
+/// means the stick pipeline stalled.
+#[inline(always)]
+pub fn stick_publish_count() -> u32 {
+    STICK_HISTORY_COUNT.load(Ordering::Acquire)
 }
 
 const STICK_HISTORY_LEN: usize = 64;
@@ -210,7 +219,10 @@ pub fn init_adc(
         w.set_err(false);
     });
 
-    adc.div().modify(|w| w.set_int(ADC_DIVIDER));
+    adc.div().modify(|w| {
+        w.set_int(ADC_DIVIDER);
+        w.set_frac(ADC_DIVIDER_FRAC);
+    });
 
     // DMA_CH3: ADC FIFO -> aligned 2048-byte ring. ENDLESS never decrements
     // the count and never triggers another channel; ring_size wraps the

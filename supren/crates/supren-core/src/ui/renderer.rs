@@ -10,6 +10,8 @@ use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 use super::session::ScreenSession;
 use crate::EncoderAction;
 use crate::cpu_stats::CpuStats;
+use crate::crsf::{LinkState, TxFrame};
+use crate::elrs_menu::{ElrsMenu, MenuPage};
 use crate::io::{Active, ButtonAction, InputConfig, UIControls};
 use crate::playback::{NowPlaying, PlaybackCommand, PlaybackStatus};
 use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
@@ -19,7 +21,7 @@ use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_ca
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 pub use crate::ui::pages::common::GlyphCache;
 use crate::ui::pages::{
-    about, calibration as page_cal, common, games, hid_outputs, main_menu, music, nav_menu,
+    about, calibration as page_cal, common, elrs, games, hid_outputs, main_menu, music, nav_menu,
     profile_select, raw_inputs, settings, settings_group, settings_group_data, startup,
     stick_inputs,
 };
@@ -367,11 +369,23 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// Set on entering `ProfileSelect` — tells the display task to reload
     /// `profile_names` from flash.
     request_profile_names: bool,
+
+    // ELRS pages. The menu lives in a static owned by the display task: it
+    // holds a 4 KB field arena that must not pass through the task stack.
+    elrs: &'static mut ElrsMenu,
+    elrs_link: LinkState,
+    /// Open folder field id; 0 = root.
+    elrs_folder: u8,
+    /// Field being edited and its pending value.
+    elrs_edit: Option<(u8, i32)>,
+    elrs_revision: u32,
+    elrs_bytes: [u8; 16],
+    elrs_bytes_len: usize,
 }
 
 impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     #[no_panic]
-    pub fn new(glyph_cache: &'static mut GlyphCache) -> Self {
+    pub fn new(glyph_cache: &'static mut GlyphCache, elrs: &'static mut ElrsMenu) -> Self {
         common::warm_glyph_cache(glyph_cache);
         Self {
             menu_system: MenuSystem::new(),
@@ -429,6 +443,145 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             psel_return_page: MenuState::Settings,
             profile_names: [[0; 16]; crate::settings::NUM_PROFILES],
             request_profile_names: false,
+
+            elrs,
+            elrs_link: LinkState::default(),
+            elrs_folder: 0,
+            elrs_edit: None,
+            elrs_revision: 0,
+            elrs_bytes: [0; 16],
+            elrs_bytes_len: 0,
+        }
+    }
+
+    #[no_panic]
+    fn on_elrs_page(&self) -> bool {
+        matches!(
+            self.menu_system.current_page,
+            MenuState::Elrs | MenuState::ElrsConfig
+        )
+    }
+
+    #[no_panic]
+    pub fn update_elrs_settings_snapshot(&mut self, bytes: &[u8]) {
+        let len = bytes.len().min(self.elrs_bytes.len());
+        if let (Some(dst), Some(src)) = (self.elrs_bytes.get_mut(..len), bytes.get(..len)) {
+            dst.copy_from_slice(src);
+        }
+        self.elrs_bytes_len = len;
+        if matches!(self.menu_system.current_page, MenuState::SettingsGroup(4)) {
+            self.buffer_page_kind = None;
+        }
+    }
+
+    #[no_panic]
+    pub fn update_elrs_link(&mut self, link: LinkState) {
+        if link != self.elrs_link {
+            self.elrs_link = link;
+            if self.on_elrs_page() {
+                self.buffer_page_kind = None;
+            }
+        }
+    }
+
+    /// One CRC-valid frame from the module (device info, parameters, status).
+    #[no_panic]
+    pub fn elrs_frame(&mut self, frame: &[u8], now_ms: u64) {
+        self.elrs.on_frame(frame, now_ms);
+    }
+
+    /// Next ELRS request for the module, while an ELRS page is open.
+    #[no_panic]
+    pub fn elrs_poll(&mut self, now_ms: u64) -> Option<TxFrame> {
+        self.elrs.poll(now_ms)
+    }
+
+    #[no_panic]
+    fn elrs_item_count(&self) -> usize {
+        elrs::item_count(self.elrs, self.elrs_folder, &self.elrs_link)
+    }
+
+    /// Up one folder, or out to the status page from the root.
+    #[no_panic]
+    fn elrs_back(&mut self) {
+        if self.elrs_folder == 0 {
+            self.menu_system.goto_page(MenuState::Elrs);
+            return;
+        }
+        self.elrs_folder = self.elrs.field(self.elrs_folder).map_or(0, |f| f.parent);
+        self.menu_anim = common::MenuAnim::new(self.elrs_item_count());
+    }
+
+    #[no_panic]
+    fn elrs_config_input(&mut self, action: MenuAction) {
+        let now = Instant::now().as_millis();
+        self.buffer_page_kind = None;
+        if self.elrs.command().is_some() {
+            match action {
+                MenuAction::FocusTrigger => self.elrs.confirm(now),
+                MenuAction::MenuBack => self.elrs.cancel(now),
+                _ => {}
+            }
+            return;
+        }
+        if let Some((id, value)) = self.elrs_edit {
+            match action {
+                MenuAction::FocusNext | MenuAction::FocusPrev => {
+                    let direction = if matches!(action, MenuAction::FocusNext) {
+                        1
+                    } else {
+                        -1
+                    };
+                    let value = self
+                        .elrs
+                        .field(id)
+                        .map_or(value, |f| elrs::step_value(&f.kind, value, direction));
+                    self.elrs_edit = Some((id, value));
+                }
+                MenuAction::FocusTrigger => {
+                    self.elrs.write_value(id, value, now);
+                    self.elrs_edit = None;
+                }
+                MenuAction::MenuBack => self.elrs_edit = None,
+                _ => {}
+            }
+            return;
+        }
+        enum Target {
+            Open(u8),
+            Click(u8),
+            Edit(u8, i32),
+            Other,
+        }
+        match action {
+            MenuAction::FocusNext => self.menu_anim.focus_next(),
+            MenuAction::FocusPrev => self.menu_anim.focus_prev(),
+            MenuAction::MenuBack => self.elrs_back(),
+            MenuAction::FocusTrigger => {
+                let selected = self.menu_anim.selected();
+                let target = self.elrs.visible(self.elrs_folder).nth(selected).map(
+                    |(id, field)| match field.kind {
+                        crate::crsf::FieldKind::Folder => Target::Open(id),
+                        crate::crsf::FieldKind::Command { .. } => Target::Click(id),
+                        kind => match elrs::edit_start(&kind) {
+                            Some(value) => Target::Edit(id, value),
+                            None => Target::Other,
+                        },
+                    },
+                );
+                match target {
+                    Some(Target::Open(id)) => {
+                        self.elrs_folder = id;
+                        self.menu_anim = common::MenuAnim::new(self.elrs_item_count());
+                    }
+                    Some(Target::Click(id)) => self.elrs.click(id, now),
+                    Some(Target::Edit(id, value)) => self.elrs_edit = Some((id, value)),
+                    Some(Target::Other) => {}
+                    None if selected + 1 == self.elrs_item_count() => self.elrs_back(),
+                    None => {}
+                }
+            }
+            _ => {}
         }
     }
 
@@ -890,6 +1043,14 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 self.menu_system.goto_page(self.psel_return_page);
             }
 
+            (MenuState::Elrs, MenuAction::MenuBack) => self.menu_system.goto_page(MenuState::Menu),
+            (MenuState::Elrs, MenuAction::FocusTrigger) => {
+                self.elrs_folder = 0;
+                self.elrs_edit = None;
+                self.menu_system.goto_page(MenuState::ElrsConfig);
+            }
+            (MenuState::ElrsConfig, action) => self.elrs_config_input(action),
+
             (MenuState::MainMenu | MenuState::Settings, MenuAction::OpenProfileSelect) => {
                 self.psel_return_page = prev_page;
                 self.psel_selected = self.active_profile_idx;
@@ -926,6 +1087,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         profile_select::ITEM_COUNT,
                         self.active_profile_idx as usize,
                     )
+                }
+                MenuState::ElrsConfig => {
+                    self.menu_anim = common::MenuAnim::new(self.elrs_item_count())
                 }
                 _ => {}
             }
@@ -1104,6 +1268,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     core::mem::size_of::<Profile>(),
                 )
             },
+            4 => text::prefix(&self.elrs_bytes, self.elrs_bytes_len),
             _ => text::prefix(&self.hw_bytes, self.hw_bytes_len),
         }
     }
@@ -1165,6 +1330,26 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     #[no_panic]
     pub fn update(&mut self, startup_time_ms: u64, now_ms: u64) {
         self.menu_system.transition(startup_time_ms);
+
+        let page = match self.menu_system.current_page {
+            MenuState::Elrs => MenuPage::Status,
+            MenuState::ElrsConfig => MenuPage::Config,
+            _ => MenuPage::Off,
+        };
+        self.elrs.set_page(page, now_ms);
+        if self.elrs.revision() != self.elrs_revision {
+            self.elrs_revision = self.elrs.revision();
+            if self.on_elrs_page() {
+                self.buffer_page_kind = None;
+            }
+        }
+        if page == MenuPage::Config {
+            let count = self.elrs_item_count();
+            if count != self.menu_anim.item_count() {
+                let selected = self.menu_anim.selected().min(count.saturating_sub(1));
+                self.menu_anim = common::MenuAnim::new_at(count, selected);
+            }
+        }
 
         match self.menu_system.current_page {
             MenuState::ButtonCalibration | MenuState::StickCalibration => {
@@ -1509,6 +1694,33 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             MenuState::About => {
                 about::render_strip(display, &mut *self.glyph_cache, window_y0, window_height);
             }
+            MenuState::Elrs => {
+                elrs::render_status(
+                    display,
+                    &mut *self.glyph_cache,
+                    self.elrs,
+                    &self.elrs_link,
+                    window_y0,
+                    window_height,
+                );
+            }
+            MenuState::ElrsConfig => {
+                let selected = self.menu_anim.selected();
+                let (position, bounce) = self.menu_anim.positions_scaled();
+                elrs::render_config(
+                    display,
+                    &mut *self.glyph_cache,
+                    self.elrs,
+                    &self.elrs_link,
+                    self.elrs_folder,
+                    self.elrs_edit,
+                    position,
+                    bounce,
+                    selected,
+                    window_y0,
+                    window_height,
+                );
+            }
             MenuState::MainMenu => {
                 main_menu::render_strip::<_, TASKS, CORES>(
                     display,
@@ -1553,7 +1765,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     descs: self.descriptor_table,
                     gs: &self.settings_gs,
                     profile: &self.settings_profile,
-                    hw_bytes: text::prefix(&self.hw_bytes, self.hw_bytes_len),
+                    hw_bytes: match g {
+                        4 => text::prefix(&self.elrs_bytes, self.elrs_bytes_len),
+                        _ => text::prefix(&self.hw_bytes, self.hw_bytes_len),
+                    },
                     position_scaled: position,
                     bounce_position_scaled: bounce,
                     selected,
@@ -1618,6 +1833,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 | MenuState::Games
                 | MenuState::ProfileSelect
                 | MenuState::SettingsGroup(_)
+                | MenuState::ElrsConfig
         ) && self.menu_anim.is_animating();
         if animating {
             return true;
@@ -1715,7 +1931,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 self.stick_text_dirty = false;
                 return regions;
             }
-            MenuState::MainMenu | MenuState::RawInputs => (0, DISPLAY_HEIGHT),
+            MenuState::MainMenu
+            | MenuState::RawInputs
+            | MenuState::Elrs
+            | MenuState::ElrsConfig => (0, DISPLAY_HEIGHT),
             MenuState::Menu | MenuState::Settings | MenuState::Games | MenuState::ProfileSelect => {
                 let selected = self.menu_anim.selected();
                 let (pos, bounce) = self.menu_anim.positions_scaled();
@@ -1871,7 +2090,10 @@ mod music_tests {
 
     fn renderer_with_tracks(names: &[&str]) -> UiRenderer<1, 1> {
         extern crate std;
-        let mut r = UiRenderer::<1, 1>::new(std::boxed::Box::leak(std::boxed::Box::default()));
+        let mut r = UiRenderer::<1, 1>::new(
+            std::boxed::Box::leak(std::boxed::Box::default()),
+            std::boxed::Box::leak(std::boxed::Box::default()),
+        );
         for (i, name) in names.iter().enumerate() {
             r.music_track_names[i] = track_name(name);
             r.music_track_lens[i] = name.len() as u8;

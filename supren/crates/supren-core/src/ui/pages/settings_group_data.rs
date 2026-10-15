@@ -14,6 +14,7 @@ pub(super) fn group_title(group_id: u8) -> &'static str {
         0 => "GLOBAL SETTINGS",
         1 => "PROFILE",
         3 => "HARDWARE",
+        4 => "ELRS",
         _ => "SETTINGS",
     }
 }

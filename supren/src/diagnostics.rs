@@ -48,6 +48,7 @@ pub extern "Rust" fn __supren_diag_context(seq: u32) {
         crate::tasks::adc::adc_handoff_drops(),
         crate::tasks::sd_service::playback_protocol_violations()
     );
+    crate::tasks::crsf::log_diag(seq);
     let (rx_left, tx_left, failed, hardware, software, mismatches) =
         crate::driver::sd_spi::crc_stats();
     defmt::info!(

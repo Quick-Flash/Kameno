@@ -8,8 +8,7 @@ pub const CHANNEL_COUNT: usize = 4;
 pub const SAMPLES_PER_AXIS: usize = 64;
 pub const BLOCK_SAMPLES: usize = CHANNEL_COUNT * SAMPLES_PER_AXIS;
 /// Four blocks: one DMA block, one CPU copy block, and two blocks of timing
-/// slack. ADC hardware runs 0.27% faster than the 1 kHz service timer, so
-/// the two-block minimum eventually reaches an unsafe copy boundary.
+/// slack for service-timer jitter around block boundaries.
 pub const RING_SAMPLES: usize = BLOCK_SAMPLES * 4;
 pub type SampleBlock = [u16; BLOCK_SAMPLES];
 /// Sequence travels with samples, so overwrite accounting cannot race reception.
@@ -30,8 +29,15 @@ impl SequencedBlock {
 pub const RING_MASK: usize = RING_SAMPLES - 1;
 pub const TARGET_SAMPLE_RATE_HZ: u32 = 64_000;
 pub const ADC_CLOCK_HZ: u32 = 48_000_000;
-pub const ADC_DIVIDER: u16 =
-    (ADC_CLOCK_HZ / (TARGET_SAMPLE_RATE_HZ * CHANNEL_COUNT as u32) - 1) as u16;
+/// Cycles per sample in 1/256 units. The ADC takes `1 + INT + FRAC/256`
+/// cycles, so the fraction makes one block exactly 1 ms: an integer-only
+/// divider ran 0.27% fast and dropped a stale block every ~375 ms, a skipped
+/// stick sample on 1 kHz CRSF output.
+const DIV_X256: u32 = (ADC_CLOCK_HZ as u64 * 256
+    / (TARGET_SAMPLE_RATE_HZ as u64 * CHANNEL_COUNT as u64)) as u32
+    - 256;
+pub const ADC_DIVIDER: u16 = (DIV_X256 >> 8) as u16;
+pub const ADC_DIVIDER_FRAC: u8 = DIV_X256 as u8;
 // Use actual integer divider, rounded down: a full lap must not hide below timeout.
 pub const FULL_RING_US: u64 =
     RING_SAMPLES as u64 * (ADC_DIVIDER as u64 + 1) * 1_000_000 / ADC_CLOCK_HZ as u64;
@@ -94,6 +100,12 @@ mod tests {
     #[test]
     fn timeout_uses_actual_divider_instead_of_requested_sample_rate() {
         assert_eq!(ADC_DIVIDER, 186);
+        assert_eq!(ADC_DIVIDER_FRAC, 128);
+        // 1 + 186.5 cycles per sample → exactly 1000 blocks/s.
+        assert_eq!(
+            ADC_CLOCK_HZ as u64 * 256 / ((256 + DIV_X256 as u64) * BLOCK_SAMPLES as u64),
+            1000
+        );
         assert_eq!(FULL_RING_US, 3989);
         assert!(!copy_is_valid(0, 256, 256, 3990));
     }

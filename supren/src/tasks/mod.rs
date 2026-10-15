@@ -5,6 +5,7 @@
 pub mod adc;
 pub mod audio;
 mod audio_client;
+pub mod crsf;
 pub mod display;
 pub mod file_ops;
 pub mod game_audio;

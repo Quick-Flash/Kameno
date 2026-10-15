@@ -10,8 +10,8 @@
 use embassy_rp::executor::{Executor, InterruptExecutor};
 use embassy_rp::multicore::Stack;
 use embassy_rp::peripherals::{
-    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, DMA_CH4, DMA_CH5, DMA_CH6, DMA_CH7, FLASH, I2C0, I2C1,
-    PIO0, PIO1, PIO2, USB,
+    DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, DMA_CH4, DMA_CH5, DMA_CH6, DMA_CH7, DMA_CH8, FLASH, I2C0,
+    I2C1, PIO0, PIO1, PIO2, USB,
 };
 use embassy_rp::{Peri, bind_interrupts, dma, i2c, interrupt, usb};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -22,7 +22,7 @@ use task_runtime::define_cpu_monitor_task;
 
 use crate::define_usb_task;
 
-pub const TOTAL_TASKS: usize = 11;
+pub const TOTAL_TASKS: usize = 12;
 pub const TOTAL_CORES: usize = 2;
 pub(crate) const CORE1_STACK_SIZE: usize = 64 * 1024;
 const GAME_ENTRY_STACK_RESERVE: usize = 8 * 1024;
@@ -93,7 +93,7 @@ bind_interrupts!(pub struct Irqs {
     PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO1>;
     PIO2_IRQ_0 => embassy_rp::pio::InterruptHandler<PIO2>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>, dma::InterruptHandler<DMA_CH4>, dma::InterruptHandler<DMA_CH5>, dma::InterruptHandler<DMA_CH6>, dma::InterruptHandler<DMA_CH7>;
+    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>, dma::InterruptHandler<DMA_CH2>, dma::InterruptHandler<DMA_CH3>, dma::InterruptHandler<DMA_CH4>, dma::InterruptHandler<DMA_CH5>, dma::InterruptHandler<DMA_CH6>, dma::InterruptHandler<DMA_CH7>, dma::InterruptHandler<DMA_CH8>;
     ADC_IRQ_FIFO => embassy_rp::adc::InterruptHandler;
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
     SWI_IRQ_0 => AdcExecutorInterrupt;

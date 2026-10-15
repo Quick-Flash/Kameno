@@ -8,6 +8,7 @@ use crate::board_settings::{
 };
 use crate::driver::pio_spi::PioDisplay;
 use crate::tasks::adc::{STICK_VALUES, drain_stick_history, hid_axes};
+use crate::tasks::crsf::{MODULE_FRAMES, link_state, try_queue_control};
 use crate::tasks::file_ops::{FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
 use crate::tasks::game_audio::GAME_AUDIO_EVENTS;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
@@ -20,6 +21,8 @@ use core::sync::atomic::Ordering;
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
+use supren_core::crsf::ArmState;
+use supren_core::elrs_menu::ElrsMenu;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
 use supren_core::ui::renderer::{GlyphCache, UiRenderer};
@@ -46,6 +49,7 @@ type AboutStrip = supren_render::StripBuffer<
 static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
 static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
 static mut GLYPH_CACHE: GlyphCache = GlyphCache::new();
+static mut ELRS_MENU: ElrsMenu = ElrsMenu::new();
 
 pub static CALIBRATION_REQUEST: Signal<CriticalSectionRawMutex, CalibrationTarget> = Signal::new();
 
@@ -85,6 +89,13 @@ fn apply_cache_snapshot<const TASKS: usize, const CORES: usize>(
         )
     };
     renderer.update_hardware_snapshot(hardware_bytes);
+    let elrs = snapshot.elrs_settings;
+    renderer.update_elrs_settings_snapshot(unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::from_ref(&elrs).cast::<u8>(),
+            core::mem::size_of_val(&elrs),
+        )
+    });
     renderer.set_calibration_center(hardware.io_config.ui.center);
     renderer.update_settings_snapshot(
         snapshot.global_settings,
@@ -142,6 +153,21 @@ async fn refresh_profile_names<const TASKS: usize, const CORES: usize>(
     }
 }
 
+/// Sends the ELRS menu's next request. Nothing while armed: the send path
+/// would hold it until disarm, then apply a stale edit.
+fn send_elrs_request<const TASKS: usize, const CORES: usize>(
+    renderer: &mut UiRenderer<TASKS, CORES>,
+    now_ms: u64,
+) {
+    if link_state().arm == ArmState::Armed {
+        return;
+    }
+    if let Some(frame) = renderer.elrs_poll(now_ms) {
+        // A busy slot drops it; the menu retries on timeout.
+        let _ = try_queue_control(&frame);
+    }
+}
+
 /// Display task. The SPI bus, the cs/dc/reset GPIO lines, and the backlight PWM
 /// are constructed in the board's `init_and_spawn` (which picks the physical
 /// pins at runtime from the stored hardware settings) and handed in already
@@ -179,9 +205,10 @@ async fn display_task_impl(
         unsafe { &mut *core::ptr::addr_of_mut!(STRIP_BUF_B) };
 
     // SAFETY: only named here; ownership moves into the renderer.
-    let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new(unsafe {
-        &mut *core::ptr::addr_of_mut!(GLYPH_CACHE)
-    });
+    let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new(
+        unsafe { &mut *core::ptr::addr_of_mut!(GLYPH_CACHE) },
+        unsafe { &mut *core::ptr::addr_of_mut!(ELRS_MENU) },
+    );
 
     let mut last_cpu_stats: supren_core::cpu_stats::CpuStats<TOTAL_TASKS, TOTAL_CORES> =
         supren_core::cpu_stats::CpuStats::new();
@@ -252,28 +279,38 @@ async fn display_task_impl(
         // gated to `next_deadline` — input is never delayed by the frame
         // rate, and arriving input doesn't trigger an out-of-cadence render.
         loop {
-            match embassy_futures::select::select3(
+            match embassy_futures::select::select4(
                 embassy_time::Timer::at(next_deadline),
                 UI_CONTROLS.wait(),
                 RAW_IO.receive(),
+                MODULE_FRAMES.receive(),
             )
             .await
             {
-                embassy_futures::select::Either3::First(()) => break,
-                embassy_futures::select::Either3::Second(ui_controls) => {
+                embassy_futures::select::Either4::First(()) => break,
+                embassy_futures::select::Either4::Second(ui_controls) => {
                     // Only flag a render if the input actually changed something
                     // — a held button bound to nothing on this page is a no-op
                     // and shouldn't drive per-frame redraws.
                     input_received |= renderer.handle_input(ui_controls);
                 }
-                embassy_futures::select::Either3::Third(raw) => {
+                embassy_futures::select::Either4::Third(raw) => {
                     // Raw IO only feeds the always-rendered pages (startup, main
                     // menu, calibration), which redraw on their own cadence, so
                     // it never needs to force a render here.
                     renderer.feed_raw_io(raw, embassy_time::Instant::now().as_millis());
                 }
+                embassy_futures::select::Either4::Fourth(frame) => {
+                    // Answer right away: the parameter tree loads one
+                    // request per reply, not one per display frame.
+                    let now = embassy_time::Instant::now().as_millis();
+                    renderer.elrs_frame(frame.as_bytes(), now);
+                    send_elrs_request(&mut renderer, now);
+                }
             }
         }
+        renderer.update_elrs_link(link_state());
+        send_elrs_request(&mut renderer, embassy_time::Instant::now().as_millis());
 
         if renderer.is_stick_inputs_page() {
             drain_stick_history(&mut stick_history_cursor, |sequence, axes| {

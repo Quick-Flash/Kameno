@@ -34,6 +34,10 @@ pub enum MenuState {
     GamePlay,
     /// Music browser and now-playing controls for `/MUSIC`.
     Music,
+    /// ExpressLRS link status.
+    Elrs,
+    /// ExpressLRS module settings tree.
+    ElrsConfig,
 }
 
 impl MenuState {
@@ -55,6 +59,8 @@ impl MenuState {
             MenuState::Games => 7,
             MenuState::GamePlay => 8,
             MenuState::Music => 12,
+            MenuState::Elrs => 14,
+            MenuState::ElrsConfig => 15,
         }
     }
 }
@@ -239,6 +245,16 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             if ui_controls.left == ButtonAction::Pressed {
                 menu.goto_page(MenuState::Menu);
                 MenuAction::None
+            } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
+                menu.open_menu();
+                MenuAction::None
+            } else {
+                encoder_direction(ui_controls)
+            }
+        }
+        MenuState::Elrs | MenuState::ElrsConfig => {
+            if ui_controls.left == ButtonAction::Pressed {
+                MenuAction::MenuBack
             } else if is_system_menu_open(ui_controls.center, ui_controls.start) {
                 menu.open_menu();
                 MenuAction::None

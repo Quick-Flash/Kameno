@@ -84,6 +84,65 @@ impl StickMode {
     }
 }
 
+/// UART baud to the ExpressLRS transmitter. Module autobauds through these
+/// values. 400 k caps packet rate at 500 Hz; higher rates reach 1 kHz.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+    supren_protocol::Protocol,
+)]
+#[repr(u8)]
+pub enum CrsfBaud {
+    Baud400k = 0,
+    Baud921k = 1,
+    Baud1870k = 2,
+    Baud2250k = 3,
+    Baud3750k = 4,
+    Baud5250k = 5,
+}
+impl CrsfBaud {
+    #[no_panic]
+    pub fn hz(self) -> u32 {
+        match self {
+            Self::Baud400k => 400_000,
+            Self::Baud921k => 921_600,
+            Self::Baud1870k => 1_870_000,
+            Self::Baud2250k => 2_250_000,
+            Self::Baud3750k => 3_750_000,
+            Self::Baud5250k => 5_250_000,
+        }
+    }
+}
+
+/// Switch that arms (receiver CH5). Armed while the switch is high.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+    supren_protocol::Protocol,
+)]
+#[repr(u8)]
+pub enum ArmSwitch {
+    None = 0,
+    TwoPos1 = 1,
+    TwoPos2 = 2,
+    TwoPos3 = 3,
+    TwoPos4 = 4,
+    ThreePos1 = 5,
+    ThreePos2 = 6,
+    ThreePos3 = 7,
+    ThreePos4 = 8,
+}
+
 define_settings! {
     pub struct GlobalSettings {
         #[readonly]

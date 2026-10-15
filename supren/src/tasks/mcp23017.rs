@@ -147,10 +147,12 @@ async fn mcp23017_task_impl(
 
         let now = Instant::now();
 
-        let radio_state = radio_io.update(
-            &get_cached_hardware_settings().io_config,
-            current_state,
-            now,
+        let io_config = get_cached_hardware_settings().io_config;
+        let radio_state = radio_io.update(&io_config, current_state, now);
+        crate::tasks::crsf::publish_switches(
+            &radio_state.switches,
+            io_config.two_pos_count,
+            io_config.three_pos_count,
         );
 
         // Always update the IO state for the main loop (switch positions, etc.)

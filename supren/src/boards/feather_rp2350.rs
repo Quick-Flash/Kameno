@@ -28,6 +28,7 @@ use supren_core::io::{
     StickAxisCalibration, StickCalibration, SwitchesConfig, ThreePosSwitchConfig,
     TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
 };
+use supren_core::settings::{ArmSwitch, CrsfBaud};
 use supren_settings_macros::extend_registry;
 
 use crate::bus::{AnyI2c, AnyPioSm, AnyWs2812};
@@ -40,6 +41,7 @@ use crate::runtime::radio_profile::{
     AdcResources, AudioResources, DisplayResources, MassStorageResources, Mcp23017Resources,
     NormalResources, Rm2Resources, SdResources, run_mass_storage, run_normal,
 };
+use crate::tasks::crsf::CrsfResources;
 use crate::tasks::display::backlight_config;
 use crate::ws2812_take_pin;
 use crate::{build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool};
@@ -204,8 +206,14 @@ extend_registry! {
             },
         },
     }
+    // ExpressLRS link. Own entity so a new field never resets calibration.
+    pub struct ElrsSettings {
+        baud: CrsfBaud = CrsfBaud::Baud1870k,
+        arm_switch: ArmSwitch = ArmSwitch::None,
+    }
     registry {
         hardware_settings: HardwareSettings,
+        elrs_settings: ElrsSettings,
     }
 }
 
@@ -267,6 +275,22 @@ async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
             t25 => PIN_25, t26 => PIN_26, t27 => PIN_27, t28 => PIN_28, t29 => PIN_29,
         ]
     );
+
+    // ExpressLRS UART0: GPIO0 TX → module RX, GPIO1 RX ← module TX. Configured
+    // here so core 1's send interrupt never touches an unclocked UART.
+    let crsf = {
+        let mut config = embassy_rp::uart::Config::default();
+        config.baudrate = get_cached_elrs_settings().baud.hz();
+        CrsfResources {
+            uart: embassy_rp::uart::Uart::new_blocking(
+                p.UART0,
+                t0.take().unwrap(),
+                t1.take().unwrap(),
+                config,
+            ),
+            dma: p.DMA_CH8,
+        }
+    };
 
     // Reserve ADC pins before reclaiming remaining GPIO tokens into pool.
     let adc_pin26 = t26.take().unwrap();
@@ -481,6 +505,7 @@ async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
             power: rm2_reg_on,
             cs: rm2_cs,
         },
+        crsf,
         core1: p.CORE1,
     }
 }

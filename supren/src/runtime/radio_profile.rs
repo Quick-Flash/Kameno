@@ -26,6 +26,7 @@ use crate::platform::rp2350::{
 };
 use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
 use crate::tasks::audio::audio_task;
+use crate::tasks::crsf::{CrsfResources, crsf_task, start_tx_timer};
 use crate::tasks::display::display_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
@@ -84,6 +85,7 @@ pub struct NormalResources {
     pub sd: SdResources,
     pub adc: AdcResources,
     pub rm2: Rm2Resources,
+    pub crsf: CrsfResources,
     pub core1: Peri<'static, CORE1>,
 }
 
@@ -104,6 +106,7 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
         sd,
         adc,
         rm2,
+        crsf,
         core1,
     } = resources;
     let ((playback_requests_tx, playback_requests_rx), (playback_replies_tx, playback_replies_rx)) =
@@ -138,6 +141,7 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
             },
             { name = "USB", task = usb_task(usb, Irqs, None) },
             { name = "STORAGE", task = storage_task() },
+            { name = "CRSF", task = crsf_task(crsf) },
             {
                 name = "RM2_BLUETOOTH",
                 task = rm2_bluetooth_task(
@@ -165,6 +169,7 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
             let sampler = init_adc(adc.adc, adc.dma, adc.pin26, adc.pin27, adc.pin28, adc.pin29);
             embassy_rp::interrupt::SWI_IRQ_0.set_priority(embassy_rp::interrupt::Priority::P1);
             enable_raster_doorbell();
+            start_tx_timer();
             supren_games::drone_sim::set_raster_helper_ready();
             let adc_spawner = ADC_EXECUTOR.start(embassy_rp::interrupt::SWI_IRQ_0);
             task_runtime::spawn_task!(

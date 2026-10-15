@@ -10,7 +10,7 @@ use crate::ui::menu::MenuState;
 use crate::ui::pages::common;
 use supren_no_panic::no_panic;
 
-pub const ITEM_COUNT: usize = 11;
+pub const ITEM_COUNT: usize = 12;
 const LABELS: [&str; ITEM_COUNT] = [
     "CPU Usage",
     "Control Calibration",
@@ -18,6 +18,7 @@ const LABELS: [&str; ITEM_COUNT] = [
     "Raw Inputs",
     "HID Output",
     "Stick Inputs",
+    "ELRS",
     "Settings",
     "Games",
     "Music",
@@ -36,6 +37,7 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
     MenuState::RawInputs,
     MenuState::HidOutputs,
     MenuState::StickInputs,
+    MenuState::Elrs,
     MenuState::Settings,
     MenuState::Games,
     MenuState::Music,
