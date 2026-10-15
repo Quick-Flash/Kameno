@@ -34,7 +34,7 @@ const SUBCMD_TIMING: u8 = 0x10;
 
 /// Largest frame on the wire: sync + len + 62.
 pub const MAX_FRAME: usize = 64;
-/// Every frame we send fits the RP2350 PL011 TX FIFO, so a send is one FIFO fill.
+/// Bounded control-frame storage, independent of backend FIFO/DMA capacity.
 pub const MAX_TX_FRAME: usize = 32;
 
 /// Channel values: 172..1811 is 988..2012 µs (±100 %), 992 is center.
@@ -203,6 +203,12 @@ impl Arming {
         }
     }
 
+    /// Connection/profile/input failure requires a new off-to-on edge.
+    pub fn inhibit(&mut self) {
+        self.armed = false;
+        self.was_on = true;
+    }
+
     /// `still_armed` false: the send path force-disarmed (stick fault).
     pub fn update(
         &mut self,
@@ -238,6 +244,8 @@ impl Arming {
 /// Link snapshot for the UI.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LinkState {
+    pub session: u32,
+    pub ready: bool,
     /// Module answered within the last 500 ms.
     pub module_alive: bool,
     /// Receiver link up: recent link stats with nonzero LQ.
@@ -289,8 +297,11 @@ pub struct TxFrame {
 }
 
 impl TxFrame {
+    #[inline(always)]
     pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..usize::from(self.len)]
+        // SAFETY: the only constructor, extended(), caps the complete frame
+        // at bytes.len(). Both fields are private and never mutated afterward.
+        unsafe { core::slice::from_raw_parts(self.bytes.as_ptr(), usize::from(self.len)) }
     }
 
     /// Extended-header frame: sync, len, type, dest, origin, payload, crc.
@@ -671,6 +682,15 @@ pub enum FieldKind<'a> {
     Select {
         options: &'a [u8],
         value: u8,
+        unit: &'a [u8],
+    },
+    /// A streaming menu retains one label and its nearest nonempty neighbors;
+    /// wire indices remain intact even when the full option list is huge.
+    Selection {
+        label: &'a [u8],
+        value: u8,
+        previous: Option<u8>,
+        next: Option<u8>,
         unit: &'a [u8],
     },
     Text {

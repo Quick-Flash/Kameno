@@ -476,6 +476,16 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     #[no_panic]
     pub fn update_elrs_link(&mut self, link: LinkState) {
+        if link.session != self.elrs_link.session {
+            self.elrs.reset_connection(Instant::now().as_millis());
+            self.elrs_folder = 0;
+            self.elrs_edit = None;
+        }
+        if link.arm == crate::crsf::ArmState::Armed && self.elrs_link.arm != link.arm {
+            self.elrs.reset_connection(Instant::now().as_millis());
+            self.elrs_folder = 0;
+            self.elrs_edit = None;
+        }
         if link != self.elrs_link {
             self.elrs_link = link;
             if self.on_elrs_page() {
@@ -492,8 +502,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
 
     /// Next ELRS request for the module, while an ELRS page is open.
     #[no_panic]
-    pub fn elrs_poll(&mut self, now_ms: u64) -> Option<TxFrame> {
-        self.elrs.poll(now_ms)
+    pub fn elrs_request(&mut self, now_ms: u64) -> Option<TxFrame> {
+        self.elrs.request(now_ms)
+    }
+    #[no_panic]
+    pub fn elrs_accepted(&mut self, now_ms: u64, frame: TxFrame) {
+        self.elrs.accepted(now_ms, frame);
     }
 
     #[no_panic]
@@ -508,7 +522,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             self.menu_system.goto_page(MenuState::Elrs);
             return;
         }
-        self.elrs_folder = self.elrs.field(self.elrs_folder).map_or(0, |f| f.parent);
+        self.elrs_folder = self.elrs.parent(self.elrs_folder);
+        self.elrs
+            .open_folder(self.elrs_folder, Instant::now().as_millis());
         self.menu_anim = common::MenuAnim::new(self.elrs_item_count());
     }
 
@@ -516,6 +532,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     fn elrs_config_input(&mut self, action: MenuAction) {
         let now = Instant::now().as_millis();
         self.buffer_page_kind = None;
+        if self.elrs_link.arm == crate::crsf::ArmState::Armed || !self.elrs_link.ready {
+            if matches!(action, MenuAction::MenuBack) {
+                self.elrs_back();
+            }
+            return;
+        }
         if self.elrs.command().is_some() {
             match action {
                 MenuAction::FocusTrigger => self.elrs.confirm(now),
@@ -532,17 +554,30 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     } else {
                         -1
                     };
-                    let value = self
-                        .elrs
-                        .field(id)
-                        .map_or(value, |f| elrs::step_value(&f.kind, value, direction));
+                    let value = if matches!(
+                        self.elrs.field(id).map(|f| f.kind),
+                        Some(crate::crsf::FieldKind::Selection { .. })
+                    ) {
+                        self.elrs
+                            .step_selection(id, direction, now)
+                            .unwrap_or(value)
+                    } else {
+                        self.elrs
+                            .field(id)
+                            .map_or(value, |f| elrs::step_value(&f.kind, value, direction))
+                    };
                     self.elrs_edit = Some((id, value));
                 }
                 MenuAction::FocusTrigger => {
-                    self.elrs.write_value(id, value, now);
-                    self.elrs_edit = None;
+                    if self.elrs.loading().is_none() {
+                        self.elrs.write_value(id, value, now);
+                        self.elrs_edit = None;
+                    }
                 }
-                MenuAction::MenuBack => self.elrs_edit = None,
+                MenuAction::MenuBack => {
+                    self.elrs_edit = None;
+                    self.elrs.open_folder(self.elrs_folder, now);
+                }
                 _ => {}
             }
             return;
@@ -572,13 +607,25 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 match target {
                     Some(Target::Open(id)) => {
                         self.elrs_folder = id;
+                        self.elrs.open_folder(id, now);
                         self.menu_anim = common::MenuAnim::new(self.elrs_item_count());
                     }
                     Some(Target::Click(id)) => self.elrs.click(id, now),
                     Some(Target::Edit(id, value)) => self.elrs_edit = Some((id, value)),
                     Some(Target::Other) => {}
-                    None if selected + 1 == self.elrs_item_count() => self.elrs_back(),
-                    None => {}
+                    None => {
+                        let fields = self.elrs.visible(self.elrs_folder).count();
+                        let previous = usize::from(self.elrs.has_previous());
+                        if self.elrs.has_previous() && selected == fields {
+                            self.elrs.turn_page(false, now);
+                            self.menu_anim = common::MenuAnim::new(self.elrs_item_count());
+                        } else if self.elrs.has_next() && selected == fields + previous {
+                            self.elrs.turn_page(true, now);
+                            self.menu_anim = common::MenuAnim::new(self.elrs_item_count());
+                        } else if selected + 1 == self.elrs_item_count() {
+                            self.elrs_back();
+                        }
+                    }
                 }
             }
             _ => {}

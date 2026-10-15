@@ -16,6 +16,7 @@ use embassy_rp::multicore::spawn_core1;
 use embassy_rp::peripherals::{ADC, CORE1, DMA_CH3, DMA_CH4, PIN_7, PIN_19, PIO1, PIO2, USB};
 use embassy_rp::pwm::Pwm;
 
+use crate::boards::{CrsfTransport, start_crsf_deadlines_on_core};
 use crate::bus::{AnyI2c, AnyWs2812};
 use crate::driver::pio_i2s::PioI2sRing;
 use crate::driver::pio_spi::PioDisplay;
@@ -26,7 +27,7 @@ use crate::platform::rp2350::{
 };
 use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
 use crate::tasks::audio::audio_task;
-use crate::tasks::crsf::{CrsfResources, crsf_task, start_tx_timer};
+use crate::tasks::crsf::crsf_task;
 use crate::tasks::display::display_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
@@ -85,7 +86,7 @@ pub struct NormalResources {
     pub sd: SdResources,
     pub adc: AdcResources,
     pub rm2: Rm2Resources,
-    pub crsf: CrsfResources,
+    pub crsf: CrsfTransport,
     pub core1: Peri<'static, CORE1>,
 }
 
@@ -157,6 +158,7 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
         ]
     );
 
+    start_crsf_deadlines_on_core(0);
     enable_raster_doorbell();
     // SAFETY: core 1 has not started; no executor or ISR uses this storage yet.
     unsafe { paint_core1_stack() };
@@ -169,7 +171,7 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
             let sampler = init_adc(adc.adc, adc.dma, adc.pin26, adc.pin27, adc.pin28, adc.pin29);
             embassy_rp::interrupt::SWI_IRQ_0.set_priority(embassy_rp::interrupt::Priority::P1);
             enable_raster_doorbell();
-            start_tx_timer();
+            start_crsf_deadlines_on_core(1);
             supren_games::drone_sim::set_raster_helper_ready();
             let adc_spawner = ADC_EXECUTOR.start(embassy_rp::interrupt::SWI_IRQ_0);
             task_runtime::spawn_task!(

@@ -36,15 +36,36 @@ use crate::driver::pio_i2s::PioI2sRing;
 use crate::driver::pio_spi;
 use crate::driver::pio_spi::PioDisplay;
 use crate::pin_pool::PinPool;
+use crate::platform::crsf_rp2350::{Alarm, RpCrsf};
 use crate::platform::rp2350::{Irqs, initialize_storage};
 use crate::runtime::radio_profile::{
     AdcResources, AudioResources, DisplayResources, MassStorageResources, Mcp23017Resources,
     NormalResources, Rm2Resources, SdResources, run_mass_storage, run_normal,
 };
-use crate::tasks::crsf::CrsfResources;
 use crate::tasks::display::backlight_config;
 use crate::ws2812_take_pin;
 use crate::{build_backlight, claim_input, claim_output, pin_options, reclaim_into_pool};
+
+pub struct CrsfAlarm;
+impl Alarm for CrsfAlarm {
+    const TIMER: embassy_rp::pac::timer::Timer = embassy_rp::pac::TIMER0;
+    const NUMBER: usize = 1;
+    const IRQ: embassy_rp::interrupt::Interrupt = embassy_rp::interrupt::Interrupt::TIMER0_IRQ_1;
+}
+pub type CrsfTransport = RpCrsf<embassy_rp::peripherals::UART0, CrsfAlarm>;
+#[allow(non_snake_case)]
+#[supren_no_panic::no_panic]
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".data.ramfunc")]
+unsafe extern "C" fn TIMER0_IRQ_1() {
+    CrsfTransport::on_interrupt();
+}
+pub fn start_crsf_deadlines_on_core(core: u8) {
+    // This board uses core 1. Other boards may select a different IRQ core.
+    if core == 1 {
+        CrsfTransport::start_deadlines(crate::tasks::crsf::init_tx_deadline());
+    }
+}
 
 extend_registry! {
     base = supren_core::settings,
@@ -278,19 +299,15 @@ async fn build_normal_resources(p: embassy_rp::Peripherals) -> NormalResources {
 
     // ExpressLRS UART0: GPIO0 TX → module RX, GPIO1 RX ← module TX. Configured
     // here so core 1's send interrupt never touches an unclocked UART.
-    let crsf = {
-        let mut config = embassy_rp::uart::Config::default();
-        config.baudrate = get_cached_elrs_settings().baud.hz();
-        CrsfResources {
-            uart: embassy_rp::uart::Uart::new_blocking(
-                p.UART0,
-                t0.take().unwrap(),
-                t1.take().unwrap(),
-                config,
-            ),
-            dma: p.DMA_CH8,
-        }
-    };
+    let crsf = CrsfTransport::new(
+        p.UART0,
+        t0.take().unwrap(),
+        t1.take().unwrap(),
+        p.DMA_CH8,
+        Irqs,
+        get_cached_elrs_settings().baud.hz(),
+    )
+    .expect("CRSF backend already initialized");
 
     // Reserve ADC pins before reclaiming remaining GPIO tokens into pool.
     let adc_pin26 = t26.take().unwrap();

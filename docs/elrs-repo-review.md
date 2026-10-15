@@ -184,8 +184,10 @@ poll) **replaces** that period's channels frame. Module reuses previous
 channels for one packet.
 
 Control frames allowed only while disarmed (arm bit 0), except model ID during
-connect, which also happens before arming. One pending control frame slot,
-not queue: menu issues next request after reply or timeout, as Lua does.
+connect, which also happens before arming. A reserved control-frame slot feeds the deadline handler. The CRSF worker
+is the only normal producer; the display has a one-entry request channel and
+retains requests until that channel accepts them. Lifecycle traffic takes
+priority, and menu requests carry the connection generation.
 
 ### Channels
 
@@ -236,9 +238,9 @@ Native menu built from module-reported fields, per mixing design:
 - Commands (bind, WiFi, etc.) via status protocol with popup for confirm.
 - Status poll (`0x2D` field 0 → `0x2E`) once per second while menu open:
   connected flag, warning flags/message.
-- Memory: bounded field cache sized by measured ELRS field count and option
-  string lengths; static storage, no allocation. Measure real module before
-  setting caps.
+- Memory: eight cached rows, 256 parent IDs and one streaming decoder. All
+  255 nonzero field IDs and 256 chunks per entry are supported; the complete
+  schema and long option lists are never assembled in RAM. See below.
 
 ### Stale frame and fault response
 
@@ -301,3 +303,116 @@ Built, host-tested, firmware builds, no-panic passes; **not run on hardware**.
   block about every 375 ms (a skipped stick sample at 1 kHz). Left: our
   crystal vs module crystal (ppm), roughly one sample slip per tens of
   seconds.
+
+
+## Transport and menu revision (2026-10-15)
+
+### Board/backend boundary
+
+`supren-core::crsf_link::Transport` defines a wrapping microsecond clock,
+nonblocking whole-frame transmission, serialized baud changes and RX draining
+with explicit discontinuity notifications. The shared CRSF task contains no
+UART/DMA register accesses, timer vector, peripheral numbers, FIFO capacity or
+IRQ-core selection. A compile-time assertion verifies that the selected backend
+can carry every outgoing frame.
+
+The board exports its `CrsfTransport` type and owns the alarm/vector binding and
+`start_crsf_deadlines_on_core`. The current Feather board chooses UART0,
+GPIO0/1, DMA_CH8, TIMER0 alarm 1 and core 1. `platform/crsf_rp2350.rs` implements
+the transport using a typed UART port, any Embassy DMA channel and a board alarm
+configuration. UART1 and other timer/alarm selections do not require changes to
+the protocol task. A different MCU supplies another `Transport` implementation
+and its own deadline binding; it need not have a 32-byte UART FIFO or use DMA.
+The protocol still intentionally supports one link, full-duplex CRSF and the
+existing preliminary AETR/CH5/switch mapping.
+
+The RP2350 backend serializes UART divisor changes with FIFO publication and
+waits for the UART shift register to become idle. Its static RX ring is claimed
+once. A service gap long enough to permit a full DMA lap at line rate discards
+the uncertain bytes, resets the partial parser frame and increments
+`rx_discontinuities`; UART errors do the same. The elapsed-time bound is checked
+before and after copying each chunk. This is conservative loss detection, not
+an exact count of overwritten bytes. It adds no DMA lap ISR or additional ring
+RAM. Other backends may report discontinuities using hardware byte counters.
+
+### Connection, arming and request ownership
+
+A new session inhibits arming and invalidates old menu requests/responses.
+The handler records the session only after accepting its model-ID frame for
+transmission. The worker then requests fresh device information before enabling
+arming; the arm switch must be observed off and then on again with low throttle.
+Changing the arm-switch selection also requires a new flip.
+
+This barrier is not a model-ID acknowledgement: the
+[ELRS model-ID handler](https://github.com/ExpressLRS/ExpressLRS/blob/master/src/lib/tx-crsf/TXModuleEndpoint.cpp)
+applies the command without returning an acknowledgement. Successful local
+transmission followed by device information establishes ordering and renewed
+module communication; it cannot prove that a particular model-ID command
+survived a noisy UART. Likewise a module reset too brief to cross the 500 ms
+liveness timeout may not be identifiable as a new connection. Confirm actual
+module/receiver behavior on the bench.
+
+The deadline handler monitors ADC publications, the CRSF worker heartbeat and
+successful switch acquisition. Cached GPIO fallback values never refresh the
+switch timestamp. A required second expander that is absent or stops answering
+therefore cannot keep the arm input alive. After a freshness fault, disarmed,
+low-throttle channel frames take priority over control traffic for 200 ms,
+followed by silence. A versioned arm latch prevents a worker preempted by that
+fault from restoring its earlier armed decision. The worker requires a fresh
+switch flip after observing the fault epoch.
+
+The control slot reserves its storage atomically before writing. Failed backend
+acceptance retains the published frame. Menu reads, writes and command actions
+remain pending until their request channel accepts them; command replies and
+chunk reads use bounded retries. Arming discards pending menu traffic and
+prevents new edit/command actions, so a command entered while armed is not saved
+for later disarm. Reconnects and profile changes invalidate cached menu state,
+even when module name and field count are unchanged.
+
+### Menu memory and scaling
+
+The module is the backing store. The handset retains eight projected rows and
+one streaming parameter decoder, with a compile-time limit of 2 KB for the
+entire menu object (the first ARM release map measured 1,736 bytes). Pagination
+supports all 255 nonzero field IDs. Parent IDs allow returning from nested
+folders without retaining their full descriptors. A page scans parameter IDs
+and retains only the matching rows plus a next-page indication. Returning to a
+page rereads it; this trades UART traffic and navigation latency for bounded RAM.
+
+A parameter can span all 256 wire chunks (up to 14,336 payload bytes). The decoder
+consumes the full stream while projecting display-sized names, units and info;
+clipped text ends in `...`. It does not allocate a buffer proportional to entry
+size. Unknown field types remain visible as unsupported. Read/parse failures and
+command timeouts produce an explicit notice instead of silently dropping data.
+
+Selections retain one label and the nearest nonempty previous/next wire indices.
+The first pass discovers the module's selected value; when necessary a second
+pass fetches that label. Each editing step rereads the parameter for the requested
+label. Hidden/empty options preserve their original wire indices. This supports
+hundreds of long labels with constant RAM, at the cost of a round trip per step;
+rapid navigation waits for the current step rather than building a request queue.
+Integer/select edits and command actions remain supported; text/float fields
+remain read-only. The streaming/chunk rules were cross-checked against the
+[ELRS Lua client](https://github.com/ExpressLRS/ExpressLRS/blob/master/src/lua/elrs.lua)
+and [CRSF parameter specification](https://github.com/tbs-fpv/tbs-crsf-spec/blob/main/crsf.md#chunks).
+
+### Regression and bench coverage
+
+Host regressions cover concurrent control producers, retained busy sends,
+preempted-worker disarm, connection/profile/baud barriers, freshness wraparound,
+all 255 field IDs, nested folders, all 256 chunks, large option lists, original
+option indices, rejected writes/confirmations and bounded failures. Hardware
+validation is still required: cadence and sync convergence under load, baud
+changes, rapid/slow resets, profile model match, expander disconnects, ADC/worker
+stalls, and actual command/menu behavior. No hardware deployment is performed by
+this revision.
+
+Validation completed for this revision: 206 `supren-core` unit/integration tests,
+67 `supren-protocol` tests, full `cargo xtask clippy`, format and license checks,
+and shipping plus diagnostics `cargo xtask no-panic` all pass. The final release
+UF2 was regenerated without flashing. Both proof ELFs and the final release
+handler disassembly contain no calls out of the RAM interrupt handler; the
+release map records the menu object at 1,736 bytes. The release stack report
+also flags a 10,368-byte frame in the SD task, above the 8,192-byte goal; that
+function's source is outside this revision. Hardware bench coverage remains
+pending.

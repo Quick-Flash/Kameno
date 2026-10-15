@@ -5,11 +5,9 @@
 //! ExpressLRS pages: link status (`render_status`) and the module's own
 //! configuration tree (`render_config`, the `elrs.lua` equivalent).
 
-use crate::ui::text::PutText as _;
 use supren_no_panic::no_panic;
 
 use embedded_graphics::prelude::*;
-use heapless::String;
 use matrix_gui::animation::ANIM_SCALE;
 
 use crate::crsf::{ArmState, Field, FieldKind, LinkState, command_status};
@@ -22,18 +20,96 @@ use crate::ui::pages::common::{
 const DATA_TOP: i32 = 66;
 const LINE_H: i32 = 18;
 
-type Line = String<48>;
+pub struct Line {
+    bytes: [u8; 48],
+    len: usize,
+}
+impl Default for Line {
+    #[no_panic]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Line {
+    #[no_panic]
+    pub const fn new() -> Self {
+        Self {
+            bytes: [0; 48],
+            len: 0,
+        }
+    }
+    #[no_panic]
+    fn byte(&mut self, byte: u8) {
+        if let Some(dst) = self.bytes.get_mut(self.len) {
+            *dst = byte;
+            self.len += 1;
+        } else if let Some(tail) = self.bytes.get_mut(45..) {
+            tail.fill(b'.');
+        }
+    }
+    #[no_panic]
+    fn put(&mut self, text: &str) -> &mut Self {
+        for byte in text.bytes() {
+            self.byte(if byte.is_ascii() { byte } else { b'?' });
+        }
+        self
+    }
+    #[no_panic]
+    fn put_u32_zero_padded(&mut self, mut value: u32, width: usize) -> &mut Self {
+        let mut digits = [b'0'; 10];
+        let mut count = 0;
+        for dst in digits.iter_mut().rev() {
+            *dst = b'0' + (value % 10) as u8;
+            value /= 10;
+            count += 1;
+            if value == 0 {
+                break;
+            }
+        }
+        for _ in count..width.min(10) {
+            self.byte(b'0');
+        }
+        if let Some(text) = digits.get(10 - count..) {
+            for &byte in text {
+                self.byte(byte);
+            }
+        }
+        self
+    }
+    #[no_panic]
+    fn put_u32(&mut self, value: u32) -> &mut Self {
+        self.put_u32_zero_padded(value, 0)
+    }
+    #[no_panic]
+    fn put_i32(&mut self, value: i32) -> &mut Self {
+        if value < 0 {
+            self.byte(b'-');
+        }
+        self.put_u32(value.unsigned_abs())
+    }
+    #[no_panic]
+    pub fn as_str(&self) -> &str {
+        // SAFETY: every insertion stores ASCII; len advances only on success.
+        unsafe { core::str::from_utf8_unchecked(self.bytes.get(..self.len).unwrap_or_default()) }
+    }
+}
+impl core::ops::Deref for Line {
+    type Target = str;
+    #[no_panic]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
 
 /// Module text is not guaranteed ASCII; draw only what the fonts have.
 #[no_panic]
 fn put_bytes(out: &mut Line, bytes: &[u8]) {
     for &byte in bytes {
-        let ch = if (0x20..0x7F).contains(&byte) {
-            byte as char
+        out.byte(if (0x20..0x7F).contains(&byte) {
+            byte
         } else {
-            '?'
-        };
-        let _ = out.push(ch);
+            b'?'
+        });
     }
 }
 
@@ -157,6 +233,7 @@ pub enum Notice {
     Searching,
     Armed,
     Loading { done: u8, total: u8 },
+    Failed,
 }
 
 #[no_panic]
@@ -166,17 +243,23 @@ pub fn notice(menu: &ElrsMenu, link: &LinkState) -> Option<Notice> {
     } else if !menu.has_device() {
         Some(Notice::Searching)
     } else {
-        menu.loading().map(|done| Notice::Loading {
-            done,
-            total: menu.field_count(),
-        })
+        menu.loading()
+            .map(|done| Notice::Loading {
+                done,
+                total: menu.field_count(),
+            })
+            .or_else(|| menu.error.map(|_| Notice::Failed))
     }
 }
 
 /// Fields, then an optional notice, then Back.
 #[no_panic]
 pub fn item_count(menu: &ElrsMenu, folder: u8, link: &LinkState) -> usize {
-    menu.visible(folder).count() + usize::from(notice(menu, link).is_some()) + 1
+    menu.visible(folder).count()
+        + usize::from(menu.has_previous())
+        + usize::from(menu.has_next())
+        + usize::from(notice(menu, link).is_some())
+        + 1
 }
 
 /// Option `index` of a `;`-separated list.
@@ -198,6 +281,16 @@ fn put_value(line: &mut Line, kind: &FieldKind<'_>, edit: Option<i32>) {
         } => {
             let index = edit.map_or(value, |v| v as u8);
             put_bytes(line, option(options, index));
+            put_bytes(line, unit);
+        }
+        FieldKind::Selection {
+            label, value, unit, ..
+        } => {
+            if edit.is_none_or(|edit| edit == i32::from(value)) {
+                put_bytes(line, label);
+            } else {
+                line.put("Loading...");
+            }
             put_bytes(line, unit);
         }
         FieldKind::Int { value, unit, .. } => {
@@ -224,6 +317,9 @@ fn put_value(line: &mut Line, kind: &FieldKind<'_>, edit: Option<i32>) {
             put_bytes(line, unit);
         }
         FieldKind::Text { value } | FieldKind::Info { value } => put_bytes(line, value),
+        FieldKind::Unknown(_) => {
+            line.put("unsupported");
+        }
         _ => {}
     }
 }
@@ -270,18 +366,12 @@ pub fn render_config<D: RawPixelBytes>(
     window_y0: i32,
     window_height: i32,
 ) {
-    let title = match menu.field(folder) {
-        Some(field) if folder != 0 => {
-            let mut title = Line::new();
-            put_bytes(&mut title, field.name);
-            title
-        }
-        _ => {
-            let mut title = Line::new();
-            title.put("ELRS SETTINGS");
-            title
-        }
-    };
+    let mut title = Line::new();
+    if folder != 0 && !menu.folder_name().is_empty() {
+        put_bytes(&mut title, menu.folder_name());
+    } else {
+        title.put("ELRS SETTINGS");
+    }
     if let Some(command) = menu.command() {
         render_command(
             display,
@@ -338,6 +428,26 @@ pub fn render_config<D: RawPixelBytes>(
         }
         index += 1;
     }
+    for (shown, label) in [
+        (menu.has_previous(), "Previous page"),
+        (menu.has_next(), "Next page"),
+    ] {
+        if shown {
+            let y = row_y(index, index == selected);
+            if in_window(y) {
+                draw(
+                    display,
+                    glyph_cache,
+                    label,
+                    index == selected,
+                    y,
+                    window_y0,
+                    window_height,
+                );
+            }
+            index += 1;
+        }
+    }
     if let Some(notice) = notice(menu, link) {
         let y = row_y(index, index == selected);
         if in_window(y) {
@@ -348,6 +458,9 @@ pub fn render_config<D: RawPixelBytes>(
                 }
                 Notice::Armed => {
                     line.put("Disarm to configure");
+                }
+                Notice::Failed => {
+                    line.put("Module request failed; reopen to retry");
                 }
                 Notice::Loading { done, total } => {
                     line.put("Loading ")
@@ -451,7 +564,9 @@ pub fn step_value(kind: &FieldKind<'_>, value: i32, direction: i32) -> i32 {
 #[no_panic]
 pub fn edit_start(kind: &FieldKind<'_>) -> Option<i32> {
     match *kind {
-        FieldKind::Select { value, .. } => Some(i32::from(value)),
+        FieldKind::Select { value, .. } | FieldKind::Selection { value, .. } => {
+            Some(i32::from(value))
+        }
         FieldKind::Int { value, .. } => Some(value),
         _ => None,
     }

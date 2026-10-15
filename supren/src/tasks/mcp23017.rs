@@ -126,19 +126,18 @@ async fn mcp23017_task_impl(
             .read_int_capture()
             .await
             .unwrap_or(previous_state as u16);
-        let current_a = expander.read_gpio().await.unwrap_or(previous_state as u16);
+        let read_a = expander.read_gpio().await;
+        let current_a = read_a.unwrap_or(previous_state as u16);
         expander.set_address(0x21);
+        let mut fresh_b = false;
         let (intcap_b, current_b) = if mcp2_exists {
-            (
-                expander
-                    .read_int_capture()
-                    .await
-                    .unwrap_or((previous_state >> 16) as u16),
-                expander
-                    .read_gpio()
-                    .await
-                    .unwrap_or((previous_state >> 16) as u16),
-            )
+            let intcap_b = expander
+                .read_int_capture()
+                .await
+                .unwrap_or((previous_state >> 16) as u16);
+            let read_b = expander.read_gpio().await;
+            fresh_b = read_b.is_ok();
+            (intcap_b, read_b.unwrap_or((previous_state >> 16) as u16))
         } else {
             (0xFFFF, 0xFFFF)
         };
@@ -149,10 +148,23 @@ async fn mcp23017_task_impl(
 
         let io_config = get_cached_hardware_settings().io_config;
         let radio_state = radio_io.update(&io_config, current_state, now);
+        let needs_b = io_config
+            .switches
+            .two_pos
+            .iter()
+            .take(usize::from(io_config.two_pos_count))
+            .any(|switch| switch.pin.pin >= 16)
+            || io_config
+                .switches
+                .three_pos
+                .iter()
+                .take(usize::from(io_config.three_pos_count))
+                .any(|switch| switch.high.pin >= 16 || switch.low.pin >= 16);
         crate::tasks::crsf::publish_switches(
             &radio_state.switches,
             io_config.two_pos_count,
             io_config.three_pos_count,
+            read_a.is_ok() && (!needs_b || fresh_b),
         );
 
         // Always update the IO state for the main loop (switch positions, etc.)

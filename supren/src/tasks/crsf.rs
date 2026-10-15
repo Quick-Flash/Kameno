@@ -3,13 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! CRSF link to an ExpressLRS transmitter (receiver flashed RX-as-TX,
-//! full-duplex) on UART0. See `docs/elrs-repo-review.md`.
+//! full-duplex) through the board-selected transport. See `docs/elrs-repo-review.md`.
 //!
 //! Send path avoids Embassy's timer queue: one wake there routes through
 //! core 0's alarm ISR, the global critical section and a cross-core hop
 //! (ADC measured 74-124 µs lateness that way; ELRS sync margin is 100 µs).
-//! Instead TIMER0 alarm 1 interrupts core 1 directly; the RAM-resident
-//! handler encodes the newest sticks and fills the UART FIFO. One frame per
+//! The board supplies a direct deadline interrupt and a nonblocking whole-frame
+//! sender. The handler encodes the newest sticks. One frame per
 //! period: control frames replace channels, as EdgeTX does.
 //!
 //! Receive path: endless DMA ring, drained by a normal worker that parses
@@ -19,20 +19,18 @@
 //! Arming always rides CH5 (status byte flag `ARM_ON_CH5`), which ELRS 3 and
 //! 4 both honor. Switches drive CH6-CH13.
 
-use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 
-use embassy_rp::interrupt::{InterruptExt, Priority};
-use embassy_rp::peripherals::DMA_CH8;
-use embassy_rp::uart::{Blocking, Uart};
-use embassy_rp::{Peri, dma, pac};
+use crate::boards::CrsfTransport;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant};
-use pac::dma::vals::{DataSize, TransCountMode, TreqSel};
 use supren_core::crsf::{
-    self, ADDR_MODULE, ArmState, Arming, CHANNEL_MIN, LinkState, MAX_FRAME, MAX_TX_FRAME, Message,
-    Parser, STATUS_ARM_ON_CH5, TxFrame,
+    self, ADDR_MODULE, ArmState, Arming, CHANNEL_MIN, LinkState, MAX_FRAME, Message, Parser,
+    STATUS_ARM_ON_CH5, TxFrame,
+};
+use supren_core::crsf_link::{
+    ArmLatch, ControlFrame, ControlSlot, Session, Transport, inputs_fresh,
 };
 use supren_core::io::Switches;
 use supren_core::settings::StickMode;
@@ -56,19 +54,13 @@ const PING_RETRY_MS: u64 = 1000;
 /// Link stats older than this: receiver link lost.
 const LINK_STATS_VALID_US: u32 = 1_000_000;
 
-const RX_RING_BYTES: usize = 2048;
 const RX_POLL_US: u64 = 2000;
+const _: () = assert!(
+    CrsfTransport::MAX_FRAME_BYTES >= crsf::MAX_TX_FRAME
+        && CrsfTransport::MAX_FRAME_BYTES >= crsf::CHANNELS_FRAME_LEN
+);
 
-pub struct CrsfResources {
-    pub uart: Uart<'static, Blocking>,
-    pub dma: Peri<'static, DMA_CH8>,
-}
-
-// ── State shared with the send interrupt ─────────────────────────────────────
-
-/// Commanded arm state (CH5). Worker sets it from the arm switch; the
-/// handler clears it on fault.
-static ARMED: AtomicBool = AtomicBool::new(false);
+static ARM: ArmLatch = ArmLatch::new();
 /// Switch positions, `crsf::SWITCH_SLOTS` packing. Written by the expander task.
 static SWITCHES: AtomicU32 = AtomicU32::new(0);
 static ARM_STATE: AtomicU8 = AtomicU8::new(0);
@@ -86,35 +78,23 @@ static LAST_FRESH: AtomicU32 = AtomicU32::new(0);
 static FAULT_SINCE: AtomicU32 = AtomicU32::new(0);
 static IN_FAULT: AtomicBool = AtomicBool::new(false);
 
-/// One pending control frame. Worker fills it only while empty; handler
-/// sends it in place of channels, then empties it.
-struct ControlSlot {
-    bytes: UnsafeCell<[u8; MAX_TX_FRAME]>,
-    len: AtomicU8,
+static CONTROL: ControlSlot = ControlSlot::new();
+static SESSION: AtomicU32 = AtomicU32::new(1);
+static MODEL_SENT: AtomicU32 = AtomicU32::new(0);
+static READY: AtomicBool = AtomicBool::new(false);
+static SWITCH_AT: AtomicU32 = AtomicU32::new(0);
+static HAVE_SWITCHES: AtomicBool = AtomicBool::new(false);
+static WORKER_AT: AtomicU32 = AtomicU32::new(0);
+#[derive(Clone, Copy)]
+pub struct MenuRequest {
+    pub frame: TxFrame,
+    pub session: u32,
 }
-// SAFETY: `len` hands ownership of `bytes` back and forth: worker writes only
-// while len == 0, handler reads only while len != 0 (Release/Acquire pairs).
-unsafe impl Sync for ControlSlot {}
-
-static CONTROL: ControlSlot = ControlSlot {
-    bytes: UnsafeCell::new([0; MAX_TX_FRAME]),
-    len: AtomicU8::new(0),
-};
-
-/// Queues one frame to replace the next channels frame. False while one is
-/// already pending. Not sent while armed.
-pub fn try_queue_control(frame: &TxFrame) -> bool {
-    if CONTROL.len.load(Ordering::Acquire) != 0 {
-        return false;
-    }
-    let bytes = frame.as_bytes();
-    // SAFETY: len == 0, so the handler does not read the buffer.
-    unsafe { (&mut *CONTROL.bytes.get())[..bytes.len()].copy_from_slice(bytes) };
-    CONTROL.len.store(bytes.len() as u8, Ordering::Release);
-    true
+pub static MENU_REQUESTS: Channel<CriticalSectionRawMutex, MenuRequest, 1> = Channel::new();
+pub fn menu_session() -> Option<u32> {
+    (READY.load(Ordering::Acquire) && !ARM.armed() && !IN_FAULT.load(Ordering::Relaxed))
+        .then(|| SESSION.load(Ordering::Acquire))
 }
-
-// ── Diagnostics (window values reset by each DIAG report) ───────────────────
 
 static LATE_MAX_US: AtomicU32 = AtomicU32::new(0);
 static LATE_SUM_US: AtomicU32 = AtomicU32::new(0);
@@ -127,6 +107,7 @@ static TX_BUSY: AtomicU32 = AtomicU32::new(0);
 static FAULT_SILENT: AtomicU32 = AtomicU32::new(0);
 static LAST_PERIOD_US: AtomicU32 = AtomicU32::new(0);
 
+static RX_DISCONTINUITIES: AtomicU32 = AtomicU32::new(0);
 static RX_FRAMES: AtomicU32 = AtomicU32::new(0);
 static RX_CRC_ERRORS: AtomicU32 = AtomicU32::new(0);
 static MODULE_ALIVE: AtomicBool = AtomicBool::new(false);
@@ -140,6 +121,7 @@ static BAUD: AtomicU32 = AtomicU32::new(0);
 /// status) for the display task's ELRS menu. Dropped when full; the menu
 /// retries on timeout.
 pub struct ModuleFrame {
+    pub session: u32,
     len: u8,
     bytes: [u8; MAX_FRAME],
 }
@@ -158,6 +140,7 @@ pub fn publish_switches<const N2: usize, const N3: usize>(
     switches: &Switches<N2, N3>,
     two_pos_count: u8,
     three_pos_count: u8,
+    fresh: bool,
 ) {
     let mut packed = 0u32;
     for (slot, position) in switches
@@ -186,6 +169,10 @@ pub fn publish_switches<const N2: usize, const N3: usize>(
         packed |= u32::from(code) << ((4 + index) * 2);
     }
     SWITCHES.store(packed, Ordering::Relaxed);
+    if fresh {
+        SWITCH_AT.store(timer_now(), Ordering::Release);
+        HAVE_SWITCHES.store(true, Ordering::Release);
+    }
 }
 
 /// Snapshot for the ELRS status page.
@@ -196,6 +183,8 @@ pub fn link_state() -> LinkState {
     let stats_fresh =
         timer_now().wrapping_sub(LINK_AT.load(Ordering::Relaxed)) < LINK_STATS_VALID_US;
     LinkState {
+        session: SESSION.load(Ordering::Acquire),
+        ready: READY.load(Ordering::Acquire),
         module_alive: MODULE_ALIVE.load(Ordering::Relaxed),
         connected: stats_fresh && lq != 0,
         lq,
@@ -219,7 +208,7 @@ pub fn link_state() -> LinkState {
 
 #[inline(always)]
 fn timer_now() -> u32 {
-    pac::TIMER0.timerawl().read()
+    CrsfTransport::now_us()
 }
 
 #[inline(always)]
@@ -234,13 +223,6 @@ fn stick_mode() -> StickMode {
         2 => StickMode::Mode3,
         3 => StickMode::Mode4,
         _ => StickMode::Mode2,
-    }
-}
-
-#[inline(always)]
-fn write_fifo(bytes: &[u8]) {
-    for &byte in bytes {
-        pac::UART0.uartdr().write(|w| w.set_data(byte));
     }
 }
 
@@ -265,10 +247,19 @@ fn send(now: u32) {
         LAST_STICK_COUNT.store(count, Ordering::Relaxed);
         LAST_FRESH.store(now, Ordering::Relaxed);
     }
-    let stale = now.wrapping_sub(LAST_FRESH.load(Ordering::Relaxed)) > STALE_US;
+    let switches_at = HAVE_SWITCHES
+        .load(Ordering::Acquire)
+        .then(|| SWITCH_AT.load(Ordering::Acquire));
+    let stale = !inputs_fresh(
+        now,
+        LAST_FRESH.load(Ordering::Relaxed),
+        WORKER_AT.load(Ordering::Acquire),
+        switches_at,
+        STALE_US,
+    );
     if stale {
-        ARMED.store(false, Ordering::Relaxed);
         if !IN_FAULT.swap(true, Ordering::Relaxed) {
+            ARM.inhibit();
             FAULT_SINCE.store(now, Ordering::Relaxed);
         }
         if now.wrapping_sub(FAULT_SINCE.load(Ordering::Relaxed)) > FAULT_DISARM_US {
@@ -280,21 +271,30 @@ fn send(now: u32) {
         IN_FAULT.store(false, Ordering::Relaxed);
     }
 
-    if !pac::UART0.uartfr().read().txfe() {
+    if !CrsfTransport::tx_ready() {
         // Previous frame still on the wire: baud too low for this period.
         TX_BUSY.fetch_add(1, Ordering::Relaxed);
         return;
     }
 
-    let armed = ARMED.load(Ordering::Relaxed);
-    let control_len = CONTROL.len.load(Ordering::Acquire);
-    if !armed && control_len != 0 {
-        // SAFETY: len != 0 hands the buffer to this handler until cleared.
-        let bytes = unsafe { &*CONTROL.bytes.get() };
-        write_fifo(&bytes[..usize::from(control_len).min(MAX_TX_FRAME)]);
-        CONTROL.len.store(0, Ordering::Release);
-        CONTROL_FRAMES.fetch_add(1, Ordering::Relaxed);
-        return;
+    let armed = !stale && READY.load(Ordering::Acquire) && ARM.armed();
+    if !stale
+        && !armed
+        && let Some(lease) = CONTROL.claim()
+    {
+        let control = lease.frame();
+        if control.session != SESSION.load(Ordering::Acquire) {
+            lease.finish(true);
+        } else if CrsfTransport::try_send(control.frame.as_bytes()) {
+            if control.model {
+                MODEL_SENT.store(control.session, Ordering::Release);
+            }
+            CONTROL_FRAMES.fetch_add(1, Ordering::Relaxed);
+            lease.finish(true);
+            return;
+        } else {
+            lease.finish(false);
+        }
     }
 
     let mut channels = crsf::channels_from_axes(stick_mode(), crate::tasks::adc::hid_axes());
@@ -302,17 +302,15 @@ fn send(now: u32) {
     if stale {
         channels[2] = CHANNEL_MIN;
     }
-    write_fifo(&crsf::encode_channels(&channels, STATUS_ARM_ON_CH5));
-    CHANNEL_FRAMES.fetch_add(1, Ordering::Relaxed);
+    if CrsfTransport::try_send(&crsf::encode_channels(&channels, STATUS_ARM_ON_CH5)) {
+        CHANNEL_FRAMES.fetch_add(1, Ordering::Relaxed);
+    } else {
+        TX_BUSY.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
-/// TIMER0 alarm 1, enabled on core 1 only. RAM-resident so a send never waits
-/// on an XIP flash-cache miss.
-#[allow(non_snake_case)]
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".data.ramfunc")]
-unsafe extern "C" fn TIMER0_IRQ_1() {
-    pac::TIMER0.intr().write(|w| w.set_alarm(1, true));
+#[inline(always)]
+pub fn on_tx_deadline() -> u32 {
     let now = timer_now();
     let target = TARGET.load(Ordering::Relaxed);
     let late = if is_past(now, target) {
@@ -337,61 +335,21 @@ unsafe extern "C" fn TIMER0_IRQ_1() {
         MISSED_PERIODS.fetch_add(1, Ordering::Relaxed);
     }
     TARGET.store(next, Ordering::Relaxed);
-    pac::TIMER0.alarm(1).write_value(next);
-    if is_past(timer_now(), next) {
-        // Passed while arming: the compare already went by.
-        embassy_rp::interrupt::TIMER0_IRQ_1.pend();
-    }
+    next
 }
-
-/// Starts the send interrupt. Call on core 1, after the board configured
-/// UART0, before core 1's executors start.
-pub fn start_tx_timer() {
+pub fn init_tx_deadline() -> u32 {
     let now = timer_now();
     LAST_FRESH.store(now, Ordering::Relaxed);
-    let first = now.wrapping_add(DEFAULT_PERIOD_US.load(Ordering::Relaxed));
+    WORKER_AT.store(now, Ordering::Release);
+    let period = crsf::default_period_us(get_cached_elrs_settings().baud.hz());
+    DEFAULT_PERIOD_US.store(period, Ordering::Relaxed);
+    STICK_MODE.store(
+        get_cached_global_settings().stick_mode as u8,
+        Ordering::Relaxed,
+    );
+    let first = now.wrapping_add(period);
     TARGET.store(first, Ordering::Relaxed);
-    pac::TIMER0.intr().write(|w| w.set_alarm(1, true));
-    pac::TIMER0.inte().modify(|w| w.set_alarm(1, true));
-    pac::TIMER0.alarm(1).write_value(first);
-    embassy_rp::interrupt::TIMER0_IRQ_1.set_priority(Priority::P0);
-    // SAFETY: handler above touches only UART0 TX FIFO, TIMER0 alarm 1 and
-    // this module's atomics.
-    unsafe { embassy_rp::interrupt::TIMER0_IRQ_1.enable() };
-}
-
-// ── Receive worker ───────────────────────────────────────────────────────────
-
-#[repr(C, align(2048))]
-struct RxRing([u8; RX_RING_BYTES]);
-const _: () = assert!(core::mem::align_of::<RxRing>() == RX_RING_BYTES);
-
-static mut RX_RING: RxRing = RxRing([0; RX_RING_BYTES]);
-
-/// UART0 RX FIFO → ring, forever. DMA never completes; ring_size wraps the
-/// write address.
-fn start_rx_dma(dma: &dma::Channel<'static>) -> usize {
-    let base = core::ptr::addr_of_mut!(RX_RING) as usize;
-    pac::UART0.uartdmacr().modify(|w| w.set_rxdmae(true));
-    let regs = dma.regs();
-    regs.read_addr()
-        .write_value(pac::UART0.uartdr().as_ptr() as u32);
-    regs.write_addr().write_value(base as u32);
-    regs.trans_count().write(|w| {
-        w.set_mode(TransCountMode::ENDLESS);
-        w.set_count(RX_RING_BYTES as u32);
-    });
-    regs.ctrl_trig().write(|w| {
-        w.set_treq_sel(TreqSel::UART0_RX);
-        w.set_data_size(DataSize::SIZE_BYTE);
-        w.set_incr_read(false);
-        w.set_incr_write(true);
-        w.set_chain_to(8);
-        w.set_ring_size(RX_RING_BYTES.trailing_zeros() as u8);
-        w.set_ring_sel(true);
-        w.set_en(true);
-    });
-    base
+    first
 }
 
 #[derive(Default)]
@@ -444,6 +402,7 @@ impl Link {
 
 fn forward(frame: &[u8]) {
     let mut out = ModuleFrame {
+        session: SESSION.load(Ordering::Acquire),
         len: frame.len().min(MAX_FRAME) as u8,
         bytes: [0; MAX_FRAME],
     };
@@ -456,16 +415,23 @@ fn throttle() -> u16 {
     crsf::channels_from_axes(stick_mode(), crate::tasks::adc::hid_axes())[2]
 }
 
-fn apply_settings(uart: &mut Uart<'static, Blocking>) -> bool {
+fn apply_settings(transport: &mut CrsfTransport) -> bool {
     STICK_MODE.store(
         get_cached_global_settings().stick_mode as u8,
         Ordering::Relaxed,
     );
     let baud = get_cached_elrs_settings().baud.hz();
-    if BAUD.swap(baud, Ordering::Relaxed) == baud {
+    if BAUD.load(Ordering::Relaxed) == baud {
         return false;
     }
-    uart.set_baudrate(baud);
+    // Inhibit before releasing the backend's UART lock at the new baud,
+    // including retries while an older frame is still on the wire.
+    READY.store(false, Ordering::Release);
+    ARM.inhibit();
+    if !transport.set_baudrate(baud) {
+        return false;
+    }
+    BAUD.store(baud, Ordering::Relaxed);
     DEFAULT_PERIOD_US.store(crsf::default_period_us(baud), Ordering::Relaxed);
     true
 }
@@ -474,63 +440,81 @@ fn apply_settings(uart: &mut Uart<'static, Blocking>) -> bool {
 #[allow(clippy::manual_async_fn)]
 pub fn crsf_task(
     handle: &'static TaskHandle,
-    resources: CrsfResources,
+    transport: CrsfTransport,
 ) -> impl Future<Output = ()> + Send {
-    crsf_task_impl(handle, resources)
+    crsf_task_impl(handle, transport)
 }
 
-async fn crsf_task_impl(handle: &'static TaskHandle, resources: CrsfResources) {
-    let CrsfResources { mut uart, dma } = resources;
-    // Channel::new enables the DMA IRQ on the calling core; do it while still
-    // boot-pinned to core 0.
-    let dma = dma::Channel::new(dma, crate::Irqs);
-    let base = start_rx_dma(&dma);
-    // SAFETY: task wrapper return type proves complete future is Send.
+async fn crsf_task_impl(handle: &'static TaskHandle, mut transport: CrsfTransport) {
+    // Backend resources and DMA IRQs were initialized on the boot core.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    let mut consumed = 0usize;
     let mut parser = Parser::new();
     let mut link = Link::default();
-    let mut send_model_id = false;
+    let mut session = Session::new();
+    let mut pending_menu: Option<MenuRequest> = None;
     let mut next_ping = Instant::now();
-    let mut polls = 0u32;
+    let mut arm_switch = get_cached_elrs_settings().arm_switch;
+    let mut fault_epoch = ARM.epoch();
     let mut arming = Arming::new();
-    apply_settings(&mut uart);
+    apply_settings(&mut transport);
 
     periodic_task!(handle = handle, interval_us = RX_POLL_US, {
         let now = Instant::now();
-        polls = polls.wrapping_add(1);
-        if polls.is_multiple_of(50) && apply_settings(&mut uart) {
-            // Module re-autobauds; treat as fresh connection.
+        WORKER_AT.store(timer_now(), Ordering::Release);
+        let baud_changed = apply_settings(&mut transport);
+        if baud_changed {
             parser = Parser::new();
             link = Link::default();
         }
-
-        let produced = (dma.write_addr() as usize).wrapping_sub(base) % RX_RING_BYTES;
-        let mut chunk = [0u8; 64];
-        while consumed != produced {
-            let mut n = 0;
-            while consumed != produced && n < chunk.len() {
-                // SAFETY: DMA owns the ring; read each byte once, volatile.
-                chunk[n] = unsafe {
-                    core::ptr::read_volatile(
-                        core::ptr::addr_of!(RX_RING.0).cast::<u8>().add(consumed),
-                    )
-                };
-                consumed = (consumed + 1) % RX_RING_BYTES;
-                n += 1;
+        transport.receive(|bytes| match bytes {
+            Ok(bytes) => parser.feed(bytes, |frame| link.on_frame(frame, now)),
+            Err(()) => {
+                parser = Parser::new();
+                RX_DISCONTINUITIES.fetch_add(1, Ordering::Relaxed);
             }
-            parser.feed(&chunk[..n], |frame| link.on_frame(frame, now));
-        }
+        });
         RX_CRC_ERRORS.store(parser.crc_errors, Ordering::Relaxed);
 
-        let switch_on = get_cached_elrs_settings()
-            .arm_switch
-            .is_on(SWITCHES.load(Ordering::Relaxed));
-        let was_armed = arming.armed();
-        let state = arming.update(switch_on, throttle(), ARMED.load(Ordering::Relaxed));
-        if arming.armed() != was_armed {
-            ARMED.store(arming.armed(), Ordering::Relaxed);
+        let alive = link
+            .last_rx
+            .is_some_and(|at| now.duration_since(at) < Duration::from_millis(MODULE_ALIVE_MS));
+        let model = get_cached__selection().profiles;
+        if session.update(model, alive, baud_changed) {
+            READY.store(false, Ordering::Release);
+            ARM.inhibit();
+            SESSION.store(session.generation, Ordering::Release);
+            link.have_info = false;
+            MODULE_PERIOD_US.store(0, Ordering::Relaxed);
+            PENDING_LAG_US.store(0, Ordering::Relaxed);
+            LINK_LQ.store(0, Ordering::Relaxed);
+            pending_menu = None;
+            while MENU_REQUESTS.try_receive().is_ok() {}
+            next_ping = now;
         }
+        MODULE_ALIVE.store(alive, Ordering::Relaxed);
+        let settings = get_cached_elrs_settings();
+        let ready = settings.baud.hz() == BAUD.load(Ordering::Relaxed)
+            && session.ready(MODEL_SENT.load(Ordering::Acquire), link.have_info);
+        if arm_switch != settings.arm_switch {
+            arming.inhibit();
+            arm_switch = settings.arm_switch;
+        }
+        READY.store(ready, Ordering::Release);
+        let switches_fresh = HAVE_SWITCHES.load(Ordering::Acquire)
+            && timer_now().wrapping_sub(SWITCH_AT.load(Ordering::Acquire)) < STALE_US;
+        let switch_on = settings.arm_switch.is_on(SWITCHES.load(Ordering::Relaxed));
+        let observed_fault = ARM.epoch();
+        if observed_fault != fault_epoch {
+            arming.inhibit();
+            fault_epoch = observed_fault;
+        }
+        let state = if !ready || !switches_fresh || IN_FAULT.load(Ordering::Relaxed) {
+            arming.inhibit();
+            ArmState::Blocked
+        } else {
+            arming.update(switch_on, throttle(), ARM.armed())
+        };
+        ARM.publish(arming.armed(), observed_fault);
         ARM_STATE.store(
             match state {
                 ArmState::Disarmed => 0,
@@ -540,28 +524,38 @@ async fn crsf_task_impl(handle: &'static TaskHandle, resources: CrsfResources) {
             },
             Ordering::Relaxed,
         );
-
-        let alive = link
-            .last_rx
-            .is_some_and(|at| now.duration_since(at) < Duration::from_millis(MODULE_ALIVE_MS));
-        if alive && !MODULE_ALIVE.load(Ordering::Relaxed) {
-            // Module (re)appeared: restore its per-model settings first.
-            send_model_id = true;
-            link.have_info = false;
-        }
-        MODULE_ALIVE.store(alive, Ordering::Relaxed);
-
-        if send_model_id {
-            if try_queue_control(&TxFrame::model_id(get_cached__selection().profiles)) {
-                send_model_id = false;
-                next_ping = now;
+        if alive && MODEL_SENT.load(Ordering::Acquire) != session.generation {
+            let _ = CONTROL.try_queue(ControlFrame {
+                frame: TxFrame::model_id(model),
+                session: session.generation,
+                model: true,
+            });
+        } else if alive && !link.have_info && now >= next_ping {
+            if CONTROL.try_queue(ControlFrame {
+                frame: TxFrame::ping(),
+                session: session.generation,
+                model: false,
+            }) {
+                next_ping = now + Duration::from_millis(PING_RETRY_MS);
             }
-        } else if alive
-            && !link.have_info
-            && now >= next_ping
-            && try_queue_control(&TxFrame::ping())
-        {
-            next_ping = now + Duration::from_millis(PING_RETRY_MS);
+        } else if ready && !arming.armed() {
+            if pending_menu.is_none() {
+                pending_menu = MENU_REQUESTS.try_receive().ok();
+            }
+            if let Some(request) = pending_menu
+                && (request.session != session.generation
+                    || CONTROL.try_queue(ControlFrame {
+                        frame: request.frame,
+                        session: request.session,
+                        model: false,
+                    }))
+            {
+                pending_menu = None;
+            }
+        } else if arming.armed() {
+            pending_menu = None;
+            while MENU_REQUESTS.try_receive().is_ok() {}
+            CONTROL.consume_if(|_| true);
         }
     });
 }
@@ -573,7 +567,7 @@ pub fn log_diag(seq: u32) {
     let sum = LATE_SUM_US.swap(0, Ordering::Relaxed);
     let version = MODULE_VERSION.load(Ordering::Relaxed);
     defmt::info!(
-        "DIAG crsf seq={} baud={} period_us={} module_period_us={} late_max_us={} late_avg_us={} late_over_100={} sends={} missed={} channel_frames={} control_frames={} tx_busy={} fault_silent={} rx_frames={} rx_crc_errors={} alive={} module_v={}.{}.{} lq={} rssi=-{} armed={}",
+        "DIAG crsf seq={} baud={} period_us={} module_period_us={} late_max_us={} late_avg_us={} late_over_100={} sends={} missed={} channel_frames={} control_frames={} tx_busy={} fault_silent={} rx_frames={} rx_crc_errors={} rx_discontinuities={} alive={} module_v={}.{}.{} lq={} rssi=-{} armed={}",
         seq,
         BAUD.load(Ordering::Relaxed),
         LAST_PERIOD_US.load(Ordering::Relaxed),
@@ -589,12 +583,13 @@ pub fn log_diag(seq: u32) {
         FAULT_SILENT.swap(0, Ordering::Relaxed),
         RX_FRAMES.swap(0, Ordering::Relaxed),
         RX_CRC_ERRORS.load(Ordering::Relaxed),
+        RX_DISCONTINUITIES.swap(0, Ordering::Relaxed),
         MODULE_ALIVE.load(Ordering::Relaxed),
         (version >> 16) as u8,
         (version >> 8) as u8,
         version as u8,
         LINK_LQ.load(Ordering::Relaxed),
         LINK_RSSI.load(Ordering::Relaxed),
-        ARMED.load(Ordering::Relaxed)
+        ARM.armed()
     );
 }

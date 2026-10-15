@@ -6,7 +6,9 @@
 pub mod feather_rp2350;
 
 #[cfg(feature = "board-feather-rp2350")]
-pub use feather_rp2350::{init_and_spawn, init_and_spawn_mass_storage};
+pub use feather_rp2350::{
+    CrsfTransport, init_and_spawn, init_and_spawn_mass_storage, start_crsf_deadlines_on_core,
+};
 
 #[cfg(not(feature = "board-feather-rp2350"))]
 compile_error!("No board feature selected. Enable board-feather-rp2350");

@@ -8,7 +8,7 @@ use crate::board_settings::{
 };
 use crate::driver::pio_spi::PioDisplay;
 use crate::tasks::adc::{STICK_VALUES, drain_stick_history, hid_axes};
-use crate::tasks::crsf::{MODULE_FRAMES, link_state, try_queue_control};
+use crate::tasks::crsf::{MENU_REQUESTS, MODULE_FRAMES, MenuRequest, link_state, menu_session};
 use crate::tasks::file_ops::{FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
 use crate::tasks::game_audio::GAME_AUDIO_EVENTS;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
@@ -21,7 +21,6 @@ use core::sync::atomic::Ordering;
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use supren_core::crsf::ArmState;
 use supren_core::elrs_menu::ElrsMenu;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
@@ -159,12 +158,16 @@ fn send_elrs_request<const TASKS: usize, const CORES: usize>(
     renderer: &mut UiRenderer<TASKS, CORES>,
     now_ms: u64,
 ) {
-    if link_state().arm == ArmState::Armed {
+    renderer.update_elrs_link(link_state());
+    let Some(session) = menu_session() else {
         return;
-    }
-    if let Some(frame) = renderer.elrs_poll(now_ms) {
-        // A busy slot drops it; the menu retries on timeout.
-        let _ = try_queue_control(&frame);
+    };
+    if let Some(frame) = renderer.elrs_request(now_ms)
+        && MENU_REQUESTS
+            .try_send(MenuRequest { frame, session })
+            .is_ok()
+    {
+        renderer.elrs_accepted(now_ms, frame);
     }
 }
 
@@ -304,7 +307,11 @@ async fn display_task_impl(
                     // Answer right away: the parameter tree loads one
                     // request per reply, not one per display frame.
                     let now = embassy_time::Instant::now().as_millis();
-                    renderer.elrs_frame(frame.as_bytes(), now);
+                    let link = link_state();
+                    renderer.update_elrs_link(link);
+                    if frame.session == link.session && link.ready {
+                        renderer.elrs_frame(frame.as_bytes(), now);
+                    }
                     send_elrs_request(&mut renderer, now);
                 }
             }

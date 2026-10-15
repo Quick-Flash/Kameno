@@ -761,16 +761,23 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
         }
 
         Request::ListSubscriptions => {
-            let mut pairs: heapless::Vec<(u16, u16), MAX_SUBS> = heapless::Vec::new();
-            for sub in subs.entries_mut().iter().flatten() {
-                let _ = pairs.push((sub.id, sub.rate_hz));
+            let mut pairs = [(0u16, 0u16); MAX_SUBS];
+            let mut count = 0;
+            for (dst, sub) in pairs.iter_mut().zip(subs.entries_mut().iter().flatten()) {
+                *dst = (sub.id, sub.rate_hz);
+                count += 1;
             }
-            let n = encode_list_subs_resp(&pairs, &mut payload_buf);
+            let n = encode_list_subs_resp(pairs.get(..count).unwrap_or_default(), &mut payload_buf);
+            // SAFETY: encode_list_subs_resp appends only successful postcard
+            // encodings into the remaining buffer, so n <= payload_buf.len().
+            // Rechecking that invariant here lets LLVM fold this caller's
+            // bounds trap into the inlined, panic-free encoder in diagnostics.
+            let payload = unsafe { core::slice::from_raw_parts(payload_buf.as_ptr(), n) };
             send_frame(
                 transport,
                 MessageType::ListSubsResp,
                 seq,
-                &payload_buf[..n],
+                payload,
                 &mut out_buf,
             )
             .await?;
