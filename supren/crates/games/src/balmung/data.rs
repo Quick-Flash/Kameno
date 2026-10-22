@@ -44,31 +44,31 @@ pub static MAP_DATA: &[u8; MAP_W * MAP_H] = include_bytes!("data/map.bin");
 pub const MAP_W: usize = 240;
 pub const MAP_H: usize = 136;
 
-/// TIC-80's 16-color cartridge palette (RGB565), extracted from the
+/// TIC-80's 16-color cartridge palette (RGB444), extracted from the
 /// `.tic`'s `PALETTE` chunk. Index matches the `spr`/tile pixel values
 /// `sprite_pixel`/`mget` return.
-pub const PALETTE_RGB565: [u16; 16] = [
-    0x1063, //  0 (20,12,28)
-    0x3926, //  1 (56,36,52)
-    0x31AA, //  2 (48,52,80)
-    0x4A49, //  3 (78,74,78)
-    0x6A66, //  4 (105,76,48)
-    0x4AE7, //  5 (72,93,60)
-    0xAA29, //  6 (174,70,72)
-    0x738C, //  7 (113,113,97)
-    0x63F3, //  8 (101,125,157)
-    0x93EA, //  9 (149,125,85)
-    0x7CD3, // 10 (125,153,157)
-    0x7CE8, // 11 (121,157,64)
-    0xD553, // 12 (210,170,153)
-    0x7DD6, // 13 (125,186,182)
-    0xCE31, // 14 (206,198,141)
-    0xEF79, // 15 (234,238,206)
-];
+pub const PALETTE_RGB444: supren_render::Palette16 = supren_render::Palette16::new([
+    0x101, //  0 (20,12,28)
+    0x323, //  1 (56,36,52)
+    0x335, //  2 (48,52,80)
+    0x444, //  3 (78,74,78)
+    0x643, //  4 (105,76,48)
+    0x453, //  5 (72,93,60)
+    0xa44, //  6 (174,70,72)
+    0x776, //  7 (113,113,97)
+    0x679, //  8 (101,125,157)
+    0x975, //  9 (149,125,85)
+    0x799, // 10 (125,153,157)
+    0x794, // 11 (121,157,64)
+    0xda9, // 12 (210,170,153)
+    0x7bb, // 13 (125,186,182)
+    0xcc8, // 14 (206,198,141)
+    0xeec, // 15 (234,238,206)
+]);
 
 /// Same palette in raw RGB888 — `PaletteAdjust`/`Grayscale`'s day-night
 /// and curse-effect math (`balmung.lua:113-126`) reads/writes raw 0-255
-/// color components via `peek`/`poke`; `PALETTE_RGB565` alone would lose
+/// color components via `peek`/`poke`; `PALETTE_RGB444` alone would lose
 /// the precision that arithmetic needs to round-trip correctly.
 pub const PALETTE_RGB888: [(u8, u8, u8); 16] = [
     (20, 12, 28),
@@ -101,7 +101,7 @@ pub const PALETTE_RGB888: [(u8, u8, u8); 16] = [
 /// footprint (16KB extra total, trivial against the 8MB flash budget)
 /// buys back every one of those shift/mask/branch ops, leaving a
 /// single array read. Same "precompute once instead of every frame"
-/// idea as `Tic80State::palette_rgb565`, just applied to the other
+/// idea as `Tic80State::palette_rgb444`, just applied to the other
 /// per-pixel hot path.
 #[no_panic]
 const fn unpack_bank(packed: &[u8; 8192]) -> [u8; 16384] {
@@ -223,7 +223,7 @@ pub const ANIM_TILES: &[(u8, u8)] = &[(14, 2), (30, 2), (46, 2), (137, 4)];
 /// range check per entry for every tile, even the overwhelming majority
 /// that aren't animated at all — this turns that into a single array
 /// read, same "precompute once instead of every frame" idea as
-/// `TILES_UNPACKED`/`palette_rgb565`.
+/// `TILES_UNPACKED`/`palette_rgb444`.
 #[no_panic]
 const fn build_anim_tile_lut() -> [u8; 256] {
     let mut lut = [0xFFu8; 256];
@@ -493,8 +493,8 @@ mod tests {
         // Color 0 is the near-black background; color 15 is the near-white
         // brightest palette entry — sanity-checks the extraction picked up
         // real cartridge data, not zeros or garbage.
-        assert_eq!(PALETTE_RGB565[0], 0x1063);
-        assert_eq!(PALETTE_RGB565[15], 0xEF79);
+        assert_eq!(PALETTE_RGB444.get(0), 0x101);
+        assert_eq!(PALETTE_RGB444.get(15), 0xeec);
     }
 
     #[test]

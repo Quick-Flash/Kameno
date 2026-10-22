@@ -626,7 +626,7 @@ mod tests {
 
     fn draw_frame(game: &CheckmateGame) {
         let mut state = Pico8State::new();
-        let mut pixels = [[[0u8; 2]; 240]; 128];
+        let mut pixels = [[[0u8; 3]; (240) / 2]; 128];
         let target = ScreenTarget {
             buf: &mut pixels,
             origin_x: 0,

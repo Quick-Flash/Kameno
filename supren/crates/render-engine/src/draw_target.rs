@@ -15,10 +15,10 @@
 //! glyph draws arrive here as ordinary `DrawCommand::Rect`/`Pixel`
 //! values automatically.
 
+use crate::Rgb444;
 use embedded_graphics::Pixel;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::geometry::{OriginDimensions, Size};
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::primitives::Rectangle;
 use heapless::Vec;
 use supren_no_panic::no_panic;
@@ -86,7 +86,7 @@ impl<const N: usize> OriginDimensions for CommandSink<'_, N> {
 }
 
 impl<const N: usize> DrawTarget for CommandSink<'_, N> {
-    type Color = Rgb565;
+    type Color = Rgb444;
     type Error = core::convert::Infallible;
 
     /// Required by the trait; also what a caller's `draw_iter`-only
@@ -146,14 +146,14 @@ mod tests {
     fn fill_solid_becomes_one_rect_command() {
         let mut sink: CommandSink<'_, 8> = CommandSink::new(240, 320);
         Rectangle::new(Point::new(1, 2), Size::new(3, 4))
-            .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
+            .into_styled(PrimitiveStyle::with_fill(Rgb444::new(15, 0, 0)))
             .draw(&mut sink)
             .unwrap();
         assert_eq!(sink.commands.len(), 1, "one fill must become one command");
         match sink.commands[0] {
             DrawCommand::Rect { rect, color } => {
                 assert_eq!(rect, Rect::new(1, 2, 3, 4));
-                assert_eq!(color, Rgb565::new(31, 0, 0));
+                assert_eq!(color, Rgb444::new(15, 0, 0));
             }
             other => panic!("expected Rect, got {other:?}"),
         }
@@ -163,8 +163,8 @@ mod tests {
     fn draw_iter_produces_one_pixel_command_per_pixel() {
         let mut sink: CommandSink<'_, 8> = CommandSink::new(240, 320);
         sink.draw_iter([
-            Pixel(Point::new(0, 0), Rgb565::new(0, 63, 0)),
-            Pixel(Point::new(1, 1), Rgb565::new(0, 0, 31)),
+            Pixel(Point::new(0, 0), Rgb444::new(0, 15, 0)),
+            Pixel(Point::new(1, 1), Rgb444::new(0, 0, 15)),
         ])
         .unwrap();
         assert_eq!(sink.commands.len(), 2);
@@ -182,7 +182,7 @@ mod tests {
     fn overflow_drops_silently_and_counts_it() {
         let mut sink: CommandSink<'_, 2> = CommandSink::new(240, 320);
         for i in 0..5 {
-            sink.draw_iter([Pixel(Point::new(i, 0), Rgb565::new(0, 0, 0))])
+            sink.draw_iter([Pixel(Point::new(i, 0), Rgb444::new(0, 0, 0))])
                 .unwrap(); // must never return an Err even when full
         }
         assert_eq!(sink.commands.len(), 2, "queue caps at its capacity");
@@ -197,8 +197,8 @@ mod tests {
     fn clear_commands_empties_the_queue_but_not_the_drop_counter() {
         let mut sink: CommandSink<'_, 1> = CommandSink::new(240, 320);
         sink.draw_iter([
-            Pixel(Point::new(0, 0), Rgb565::new(0, 0, 0)),
-            Pixel(Point::new(1, 0), Rgb565::new(0, 0, 0)),
+            Pixel(Point::new(0, 0), Rgb444::new(0, 0, 0)),
+            Pixel(Point::new(1, 0), Rgb444::new(0, 0, 0)),
         ])
         .unwrap();
         assert_eq!(sink.dropped(), 1);
@@ -217,18 +217,18 @@ mod tests {
     fn multiple_fills_preserve_draw_order() {
         let mut sink: CommandSink<'_, 8> = CommandSink::new(240, 320);
         Rectangle::new(Point::new(0, 0), Size::new(2, 2))
-            .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
+            .into_styled(PrimitiveStyle::with_fill(Rgb444::new(15, 0, 0)))
             .draw(&mut sink)
             .unwrap();
         Rectangle::new(Point::new(1, 1), Size::new(2, 2))
-            .into_styled(PrimitiveStyle::with_fill(Rgb565::new(0, 0, 31)))
+            .into_styled(PrimitiveStyle::with_fill(Rgb444::new(0, 0, 15)))
             .draw(&mut sink)
             .unwrap();
         assert_eq!(sink.commands.len(), 2);
         match (sink.commands[0], sink.commands[1]) {
             (DrawCommand::Rect { color: c0, .. }, DrawCommand::Rect { color: c1, .. }) => {
-                assert_eq!(c0, Rgb565::new(31, 0, 0));
-                assert_eq!(c1, Rgb565::new(0, 0, 31));
+                assert_eq!(c0, Rgb444::new(15, 0, 0));
+                assert_eq!(c1, Rgb444::new(0, 0, 15));
             }
             other => panic!("expected two Rect commands, got {other:?}"),
         }

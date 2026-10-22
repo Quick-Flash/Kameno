@@ -47,7 +47,7 @@ def vector(v):
 
 
 def rgb(r, g, b):
-    return ((r * 31 // 255) << 11) | ((g * 63 // 255) << 5) | (b * 31 // 255)
+    return ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
 
 
 WHITE = rgb(240, 240, 225)
@@ -88,14 +88,14 @@ def box(faces, center, axes, color):
                 points.reverse()
             # Simple baked face lighting, no runtime lighting calculation.
             light = [0.68, 1.0, 0.82][axis] * (1.0 if sign > 0 else 0.85)
-            r, g, b = (color >> 11) & 31, (color >> 5) & 63, color & 31
-            shaded = (int(r*light) << 11) | (int(g*light) << 5) | int(b*light)
+            r, g, b = (color >> 8) & 15, (color >> 4) & 15, color & 15
+            shaded = (int(r*light) << 8) | (int(g*light) << 4) | int(b*light)
             faces.append((points, shaded))
 
 
 def shade(color, light):
-    r, g, b = (color >> 11) & 31, (color >> 5) & 63, color & 31
-    return (min(31, int(r*light)) << 11) | (min(63, int(g*light)) << 5) | min(31, int(b*light))
+    r, g, b = (color >> 8) & 15, (color >> 4) & 15, color & 15
+    return (min(15, int(r*light)) << 8) | (min(15, int(g*light)) << 4) | min(15, int(b*light))
 
 
 def face(faces, points, color):
@@ -309,7 +309,7 @@ def build(config):
         spawn[1] = 0.0
         tracks.append(f"    Track {{ name: {json.dumps(course['name'])}, gates: &{prefix}_GATES, gate_worlds: &[], sprint: false, path: &{prefix}_PATH, start: {vector(spawn)} }},\n")
         world = "WORLD" if index == 0 else f"{prefix}_WORLD"
-        out += f"pub(crate) static {world}: World = World {{ name: \"RACE FIELD\", size: {SIZE}, chunks: &{prefix}_CHUNKS, reach: {reach}, vertices: &{prefix}_VERTICES, polygons: &{prefix}_POLYGONS, ground: 0x3b67, ceiling: 60.0, far: 190.0, spawn: {vector(spawn)}, spawn_forward: {vector(first[3])}, orbit: [0.0, 30.0, 0.0, 36.0], view: [{number(spawn[0])}, 2.0, {number(spawn[2])}, {number(math.atan2(first[3][2], first[3][0]))}], tracks: &TRACKS, portals: &[], enclosed: false, movers: &[], fogs: &[], sky: 0x8dfb, clouds: 0xef7d, sun: true }};\n"
+        out += f"pub(crate) static {world}: World = World {{ name: \"RACE FIELD\", size: {SIZE}, chunks: &{prefix}_CHUNKS, reach: {reach}, vertices: &{prefix}_VERTICES, polygons: &{prefix}_POLYGONS, ground: 0x363, ceiling: 60.0, far: 190.0, spawn: {vector(spawn)}, spawn_forward: {vector(first[3])}, orbit: [0.0, 30.0, 0.0, 36.0], view: [{number(spawn[0])}, 2.0, {number(spawn[2])}, {number(math.atan2(first[3][2], first[3][0]))}], tracks: &TRACKS, portals: &[], enclosed: false, movers: &[], fogs: &[], sky: 0x8bd, clouds: 0xeee, sun: true }};\n"
         maneuvers = []
         for m in course.get("maneuvers", []):
             p = m["point"]

@@ -2330,7 +2330,7 @@ fn depth_sorted_indices(mobs: &[Mob; MAX_MOBS]) -> [usize; MAX_MOBS] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::balmung::renderer::{ScreenTarget, Tic80Screen, Tic80State, rgb565_from_bytes};
+    use crate::balmung::renderer::{ScreenTarget, Tic80Screen, Tic80State, rgb444_from_bytes};
 
     #[test]
     fn day_night_phase_repeats_even_at_long_uptimes() {
@@ -2418,7 +2418,7 @@ mod tests {
         // afterward, so anything else drawn later that also uses
         // color 6 (background tiles, mob sprites) isn't affected.
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; 16];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 16];
         let addr = 0x3fc0 + 6 * 3;
         let (orig_r, orig_g, orig_b);
         {
@@ -2447,15 +2447,15 @@ mod tests {
         // normal palette-6 color. Row 2 (not row 0) — `rectb`'s
         // top/bottom border rows span the bar's full width, so row 0
         // would read the border color (15), not the fill.
-        let drawn = u16::from_be_bytes(buf[2][1]);
-        let expected = rgb565_from_bytes(255, 25, 25);
+        let drawn = u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[2], 1));
+        let expected = rgb444_from_bytes(255, 25, 25);
         assert_eq!(
             drawn, expected,
             "expected the bright-fill override color, not the normal muted palette-6 red"
         );
         assert_ne!(
             drawn,
-            data::PALETTE_RGB565[6],
+            data::PALETTE_RGB444.get(6),
             "override must not equal the normal (unadjusted) palette-6 color"
         );
     }
@@ -2621,7 +2621,7 @@ mod tests {
         // pixel is unambiguously from `draw_money_hud` itself, not
         // background noise.
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state,
@@ -2634,7 +2634,10 @@ mod tests {
             );
             draw_money_hud(&mut tic, 42);
         }
-        let any_drawn = (0..15).any(|y: usize| (190..240).any(|x: usize| buf[y][x] != [0, 0]));
+        let any_drawn = (0..15).any(|y: usize| {
+            (190..240)
+                .any(|x: usize| supren_render::raw_pixels::read_color_bytes(&buf[y], x) != [0, 0])
+        });
         assert!(
             any_drawn,
             "expected the money counter/coin icon to draw something in the top-right HUD area"
@@ -2654,7 +2657,7 @@ mod tests {
         // exactly where that overlap falls.
         fn leftmost_drawn_x(money: u32) -> usize {
             let mut state = Tic80State::new();
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             {
                 let mut tic = Tic80Screen::with_target(
                     &mut state,
@@ -2669,7 +2672,7 @@ mod tests {
             }
             for x in 190..240 {
                 for y in 0..15 {
-                    if buf[y][x] != [0, 0] {
+                    if supren_render::raw_pixels::read_color_bytes(&buf[y], x) != [0, 0] {
                         return x;
                     }
                 }
@@ -2698,7 +2701,7 @@ mod tests {
         session.boss = Some(0);
 
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state,
@@ -2891,7 +2894,7 @@ mod tests {
         });
 
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
 
         for _ in 0..20 {
             for &idx in &other_idxs {
@@ -2975,7 +2978,7 @@ mod tests {
 
         // New path: the actual `draw_game`.
         let mut state_new = Tic80State::new();
-        let mut buf_new = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf_new = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state_new,
@@ -2993,7 +2996,7 @@ mod tests {
         // inline here (not calling `draw_game`, which no longer does
         // this) with the identical camera-derived offsets.
         let mut state_old = Tic80State::new();
-        let mut buf_old = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf_old = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state_old,
@@ -3043,7 +3046,7 @@ mod tests {
         // memory's "round 15" entry, which shipped exactly the
         // metadata-only version first and had to be corrected). Proves
         // it directly: pre-fill the target buffer with a sentinel byte
-        // pattern that can't occur naturally in RGB565 map/tile output
+        // pattern that can't occur naturally in RGB444 map/tile output
         // by coincidence, request a narrow strip, and confirm rows
         // outside it are still the untouched sentinel while rows inside
         // it were actually overwritten.
@@ -3055,7 +3058,7 @@ mod tests {
         const SENTINEL: u8 = 0x5A;
 
         let mut state = Tic80State::new();
-        let mut buf = [[[SENTINEL; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[SENTINEL; 3]; (240) / 2]; VISIBLE_H as usize];
         {
             let mut tic = Tic80Screen::with_target(
                 &mut state,
@@ -3110,8 +3113,8 @@ mod tests {
         session.state = GameState::Map;
         session.state_timer = 0;
         let mut state = Tic80State::new();
-        let mut buf_a = [[[0u8; 2]; 240]; VISIBLE_H as usize];
-        let mut buf_b = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf_a = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
+        let mut buf_b = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
 
         for frame in 0..10 {
             {
@@ -3153,9 +3156,10 @@ mod tests {
         // `state_timer`'s current progress) rather than just checking
         // for non-zero bytes.
         for (name, buf) in [("A", &buf_a), ("B", &buf_b)] {
-            let bg = buf[137][0];
+            let bg = supren_render::raw_pixels::read_color_bytes(&buf[137], 0);
             for row in 0..9usize {
-                let any_revealed = (0..240).any(|x| buf[row][x] != bg);
+                let any_revealed = (0..240)
+                    .any(|x| supren_render::raw_pixels::read_color_bytes(&buf[row], x) != bg);
                 assert!(any_revealed, "buffer {name} missing row {row}");
             }
         }
@@ -3171,7 +3175,7 @@ mod tests {
         let mut session = GameSession::new(save, 1);
         session.state = GameState::Game;
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut tic = Tic80Screen::with_target(
             &mut state,
             ScreenTarget {

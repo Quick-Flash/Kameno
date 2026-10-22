@@ -277,7 +277,7 @@ mod tests {
     fn title_render_writes_pixels_inside_128_canvas() {
         let mut game = Pico2048Game::new(1, 0);
         let mut state = Pico8State::new();
-        let mut pixels = [[[0u8; 2]; 240]; 128];
+        let mut pixels = [[[0u8; 3]; (240) / 2]; 128];
         let target = ScreenTarget {
             buf: &mut pixels,
             origin_x: 0,
@@ -288,13 +288,13 @@ mod tests {
         };
         let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
         draw(&mut game, &mut screen);
-        assert!(pixels.as_flattened().iter().any(|pixel| *pixel != [0, 0]));
+        assert!(crate::plugin::test_rows::pixels(&pixels).any(|pixel| pixel != [0, 0]));
     }
 
     #[test]
     fn high_scores_render_uses_pico_font_and_palette() {
         let mut state = Pico8State::new();
-        let mut pixels = [[[0u8; 2]; 240]; 128];
+        let mut pixels = [[[0u8; 3]; (240) / 2]; 128];
         let target = ScreenTarget {
             buf: &mut pixels,
             origin_x: 0,
@@ -305,7 +305,7 @@ mod tests {
         };
         let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
         draw_high_scores(&mut screen, &crate::scores::HighScores::default());
-        assert!(pixels.as_flattened().iter().any(|pixel| *pixel != [0, 0]));
+        assert!(crate::plugin::test_rows::pixels(&pixels).any(|pixel| pixel != [0, 0]));
     }
 }
 

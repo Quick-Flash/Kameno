@@ -1066,7 +1066,7 @@ mod tests {
             g.startgame(false);
             g.spawn_octorock(40.0, 40.0);
             g.dark = dark;
-            let mut buf = [[[0u8; 2]; 240]; 128];
+            let mut buf = [[[0u8; 3]; (240) / 2]; 128];
             let mut state = Pico8State::new();
             let target = ScreenTarget {
                 buf: &mut buf,
@@ -1097,7 +1097,7 @@ mod tests {
         g.startgame(false);
         g.spawn_octorock(40.0, 40.0);
         g.dark = true;
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         let mut state = Pico8State::new();
         let target = ScreenTarget {
             buf: &mut buf,
@@ -1124,7 +1124,7 @@ mod tests {
     #[test]
     fn title_and_intro_draw_without_panicking() {
         use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         let mut state = Pico8State::new();
         let target = ScreenTarget {
             buf: &mut buf,
@@ -1555,7 +1555,7 @@ mod tests {
         );
         assert_eq!(g.mapx, 0, "map must not move until the wipe resolves");
 
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         let mut state = Pico8State::new();
         let target = ScreenTarget {
             buf: &mut buf,
@@ -1575,8 +1575,8 @@ mod tests {
         g.game_draw(&mut screen);
         let black_pixels = buf
             .iter()
-            .flat_map(|row| &row[..128])
-            .filter(|px| **px == [0, 0])
+            .flat_map(|row| (0..128).map(move |x| supren_render::raw_pixels::read_rgb444(row, x)))
+            .filter(|&pixel| pixel == 0)
             .count();
         assert!(
             black_pixels > 0,

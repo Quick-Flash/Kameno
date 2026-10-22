@@ -571,7 +571,7 @@ mod tests {
         let mut live = CursedFlailLive::new(1);
         live.game.logo_wait = 0;
         live.game.transition = 0;
-        let mut buffer = [[[0u8; 2]; 240]; 128];
+        let mut buffer = [[[0u8; 3]; (240) / 2]; 128];
         live.draw(ScreenTarget {
             buf: &mut buffer,
             origin_x: 0,
@@ -580,7 +580,7 @@ mod tests {
             crop_x: 0,
             native_h: 128,
         });
-        assert!(buffer.as_flattened().iter().any(|px| *px != [0, 0]));
+        assert!(crate::plugin::test_rows::pixels(&buffer).any(|px| px != [0, 0]));
     }
 
     #[test]
@@ -589,7 +589,7 @@ mod tests {
         for room_id in 0..8 {
             live.game.logo_wait = 0;
             live.game.transition = 0;
-            let mut buffer = [[[0u8; 2]; 240]; 128];
+            let mut buffer = [[[0u8; 3]; (240) / 2]; 128];
             live.draw(ScreenTarget {
                 buf: &mut buffer,
                 origin_x: 0,
@@ -599,7 +599,7 @@ mod tests {
                 native_h: 128,
             });
             assert!(
-                buffer.as_flattened().iter().any(|px| *px != [0, 0]),
+                crate::plugin::test_rows::pixels(&buffer).any(|px| px != [0, 0]),
                 "room {room_id}"
             );
             if room_id < 7 {

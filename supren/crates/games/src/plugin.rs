@@ -221,7 +221,7 @@ impl<T: CoreGame> GameFrame for T {
 /// `display_w`/`display_h` are the full screen size — games resolve their
 /// own letterbox geometry from those, not from the strip's dimensions.
 pub struct StripBuf<'a> {
-    /// This strip's rows of big-endian RGB565 pixels.
+    /// This strip's rows of packed RGB444 pixels.
     pub rows: &'a mut [PixelRow],
     /// Screen-space Y of this strip's first row.
     pub window_y0: i32,
@@ -254,10 +254,10 @@ impl StripBuf<'_> {
     }
 }
 
-/// White/black RGB565, big-endian — the foreground/background pair the
+/// White/black RGB444, big-endian — the foreground/background pair the
 /// 1-bit Arduboy ports (Arduventure, Ardynia) blit through. This crate's
 /// own byte encoding, not derived from any display type.
-pub const MONO_FG: [u8; 2] = 0xFFFFu16.to_be_bytes();
+pub const MONO_FG: [u8; 2] = 0x0FFFu16.to_be_bytes();
 /// See [`MONO_FG`].
 pub const MONO_BG: [u8; 2] = 0x0000u16.to_be_bytes();
 
@@ -299,12 +299,14 @@ pub fn blit_mono_rows(
                     break;
                 };
                 let bit = sy % 8;
-                let dst = row.get_mut(dst_x..).unwrap_or_default();
-                for (span, &byte) in dst
-                    .chunks_mut(scale as usize)
-                    .zip(src_row.iter().skip(skip))
-                {
-                    span.fill(if (byte >> bit) & 1 != 0 { fg } else { bg });
+                for (index, &byte) in src_row.iter().skip(skip).enumerate() {
+                    let x = dst_x + index * scale as usize;
+                    supren_render::raw_pixels::fill_row(
+                        row,
+                        x,
+                        x + scale as usize,
+                        if (byte >> bit) & 1 != 0 { fg } else { bg },
+                    );
                 }
             }
         }
@@ -532,15 +534,14 @@ pub trait GamePlugin: Sized {
         data: &GameData<Self>,
     ) -> bool
     where
-        D: embedded_graphics::draw_target::DrawTarget<
-                Color = embedded_graphics::pixelcolor::Rgb565,
-            > + supren_render::RawPixelBytes,
+        D: embedded_graphics::draw_target::DrawTarget<Color = supren_render::Rgb444>
+            + supren_render::RawPixelBytes,
     {
         let _ = (target, needs_full, back_idx, data);
         false
     }
 
-    /// Render this frame's strip into raw RGB565 bytes — the path used by
+    /// Render this frame's strip into packed RGB444 bytes — the path used by
     /// games that blit directly (PICO-8 games, mono Arduboy ports, Balmung)
     /// rather than going through `embedded_graphics` primitives.
     ///
@@ -720,12 +721,15 @@ mod blit_mono_tests {
     #[test]
     fn matches_per_pixel_blit_across_strips_crop_and_scale() {
         let src: std::vec::Vec<u8> = (0..128 * 8).map(|i| (i * 37 % 251) as u8).collect();
-        let (fg, bg) = ([0xFF, 0xFE], [0x01, 0x02]);
+        let (fg, bg) = ([0x0F, 0xFE], [0x01, 0x02]);
         for (origin_x, origin_y, scale) in [(-8, 32, 2), (0, 0, 1), (56, -5, 1), (-6, 10, 3)] {
             const H: usize = 320;
-            let mut expected = std::vec![0x55u8; STRIP_WIDTH * H * 2];
+            let mut expected = std::vec![0u8; STRIP_WIDTH * H * 2];
+            for pixel in expected.as_chunks_mut::<2>().0 {
+                *pixel = 0x555u16.to_be_bytes();
+            }
             reference(&mut expected, &src, 128, origin_x, origin_y, scale, fg, bg);
-            let mut actual = std::vec![[[0x55u8; 2]; STRIP_WIDTH]; H];
+            let mut actual = std::vec![[[0x55u8; 3]; (STRIP_WIDTH) / 2]; H];
             for y0 in (0..H).step_by(32) {
                 blit_mono_rows(
                     &mut actual[y0..y0 + 32],
@@ -738,8 +742,22 @@ mod blit_mono_tests {
                     bg,
                 );
             }
+            let packed: std::vec::Vec<u8> = expected
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|&[a, b, c, d]| {
+                    let r0 = a & 15;
+                    let g0 = b >> 4;
+                    let b0 = b & 15;
+                    let r1 = c & 15;
+                    let g1 = d >> 4;
+                    let b1 = d & 15;
+                    [r0 << 4 | g0, b0 << 4 | r1, g1 << 4 | b1]
+                })
+                .collect();
             assert!(
-                actual.as_flattened().as_flattened() == &expected[..],
+                actual.as_flattened().as_flattened() == &packed[..],
                 "{origin_x},{origin_y},{scale}"
             );
         }
@@ -750,15 +768,12 @@ mod blit_mono_tests {
 /// tests.
 #[cfg(test)]
 pub(crate) mod test_rows {
-    extern crate std;
-    use std::vec::Vec;
     use supren_render::PixelRow;
 
-    /// The first `width` columns of `rows` as RGB565 bytes: the layout of a
-    /// `width`-pixel-wide byte framebuffer.
-    pub fn native_bytes(rows: &[PixelRow], width: usize) -> Vec<u8> {
-        rows.iter()
-            .flat_map(|row| row[..width].as_flattened().iter().copied())
-            .collect()
+    pub fn pixels(rows: &[PixelRow]) -> impl Iterator<Item = [u8; 2]> + '_ {
+        rows.iter().flat_map(|row| {
+            (0..supren_render::STRIP_WIDTH)
+                .map(move |x| supren_render::raw_pixels::read_color_bytes(row, x))
+        })
     }
 }

@@ -6,12 +6,12 @@
 //! state and add their own decoration around it.
 
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::draw_text;
 
 use crate::Color;
@@ -76,12 +76,12 @@ fn selected_action(selected: usize) -> PauseAction {
 #[no_panic]
 pub fn render<D>(
     target: &mut D,
-    title_color: Rgb565,
+    title_color: Rgb444,
     selected: usize,
     activate: bool,
 ) -> Option<PauseAction>
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_title_text(target, "PAUSED", 34, title_color);
 

@@ -128,7 +128,7 @@ mod tests {
             game.prepare_draw();
             let mut painted = false;
             for y in (0..320).step_by(32) {
-                let mut pixels = [[[0xa5; 2]; 240]; 32];
+                let mut pixels = [[[0xa5; 3]; (240) / 2]; 32];
                 assert!(
                     game.draw_strip(
                         pixels.as_flattened_mut().as_flattened_mut(),
@@ -141,7 +141,7 @@ mod tests {
                         &data
                     ) || game.draw_raw_strip(&mut pixels, y, 240, 320, 0, &data)
                 );
-                painted |= pixels.as_flattened().iter().any(|&px| px != [0xa5; 2]);
+                painted |= pixels.as_flattened().iter().any(|&px| px != [0xa5; 3]);
             }
             assert!(painted, "{id:?} failed after Ink reuse");
             session.enter_ink();

@@ -6,7 +6,7 @@
 //! Section 22.1, adapted after actually building it (this module doc
 //! records the adaptation, not just the original idea).
 //!
-//! Section 22.1 originally imagined caching a glyph's *rendered RGB565
+//! Section 22.1 originally imagined caching a glyph's *rendered RGB444
 //! pixels*, the same shape as [`crate::cache::PatchCache`]'s sprite/tile
 //! patches. That doesn't work here: the alt UI's every page draws text
 //! over a full-screen photographic background (`ui::pages::common::BACKGROUND`),
@@ -37,8 +37,8 @@
 //! 64 glyphs per frame while scrolling, so nearly every lookup missed and
 //! paid the ~53 µs RLE decode.
 
+use crate::Rgb444;
 use embedded_graphics::geometry::Point;
-use embedded_graphics::pixelcolor::Rgb565;
 use multi_mono_font::MultiMonoFontList;
 use supren_no_panic::no_panic;
 
@@ -260,11 +260,11 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
     text: &str,
     start: Point,
     char_w: i32,
-    color: Rgb565,
+    color: Rgb444,
 ) where
     D: crate::raw_pixels::RawPixelBytes,
 {
-    let color_bytes = crate::strip::rgb565_bytes(color);
+    let color_bytes = crate::strip::color_bytes(color);
     let strip_width = crate::raw_pixels::STRIP_WIDTH as i32;
     let rows = display.pixel_rows();
     let window_y1 = window_y0 + window_height;
@@ -272,11 +272,8 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
         if px < 0 || px >= strip_width || py < window_y0 || py >= window_y1 {
             return;
         }
-        if let Some(pixel) = rows
-            .get_mut((py - window_y0) as usize)
-            .and_then(|row| row.get_mut(px as usize))
-        {
-            *pixel = color_bytes;
+        if let Some(row) = rows.get_mut((py - window_y0) as usize) {
+            crate::raw_pixels::write_color_bytes(row, px as usize, color_bytes);
         }
     };
 
@@ -358,7 +355,7 @@ mod tests {
         const ORIGIN: Point = Point::new(32, 32);
         let mut scratch: CommandSink<'_, MAX_INK> = CommandSink::new(64, 64);
         let mut buf = [0u8; 4];
-        let style = MultiMonoTextStyle::new(font, Rgb565::new(31, 63, 31));
+        let style = MultiMonoTextStyle::new(font, Rgb444::new(15, 15, 15));
         Text::with_alignment(ch.encode_utf8(&mut buf), ORIGIN, style, Alignment::Left)
             .draw(&mut scratch)
             .ok();
@@ -422,11 +419,11 @@ mod tests {
 
         for font in [FONT_SMALL, FONT_LARGE] {
             for text in ["HELLO", "abc123", "M:9/9"] {
-                let color = Rgb565::new(31, 63, 31);
+                let color = Rgb444::new(15, 15, 15);
                 let start = Point::new(2, 15);
                 let char_w = 10;
 
-                let mut ground_truth: StripBuffer<CANVAS_W, FULL_H, { CANVAS_W * FULL_H * 2 }> =
+                let mut ground_truth: StripBuffer<CANVAS_W, FULL_H, { CANVAS_W * FULL_H / 2 * 3 }> =
                     StripBuffer::new();
                 let mut gt_cache: GlyphCache<1> = GlyphCache::new();
                 gt_cache.warm(0, font);
@@ -442,12 +439,12 @@ mod tests {
                     color,
                 );
 
-                let mut stitched = [0u8; CANVAS_W * FULL_H * 2];
+                let mut stitched = [0u8; CANVAS_W * FULL_H / 2 * 3];
                 let mut strip_cache: GlyphCache<1> = GlyphCache::new();
                 strip_cache.warm(0, font);
                 for s in 0..NUM_STRIPS {
                     let window_y0 = (s * STRIP_H) as i32;
-                    let mut strip: StripBuffer<CANVAS_W, STRIP_H, { CANVAS_W * STRIP_H * 2 }> =
+                    let mut strip: StripBuffer<CANVAS_W, STRIP_H, { CANVAS_W * STRIP_H / 2 * 3 }> =
                         StripBuffer::new();
                     draw_str_cached_direct(
                         &mut strip,
@@ -460,13 +457,13 @@ mod tests {
                         char_w,
                         color,
                     );
-                    let dst_off = s * STRIP_H * CANVAS_W * 2;
-                    stitched[dst_off..dst_off + STRIP_H * CANVAS_W * 2]
-                        .copy_from_slice(strip.as_mut_rgb565_bytes());
+                    let dst_off = s * STRIP_H * CANVAS_W / 2 * 3;
+                    stitched[dst_off..dst_off + STRIP_H * CANVAS_W / 2 * 3]
+                        .copy_from_slice(strip.as_mut_rgb444_bytes());
                 }
 
                 assert_eq!(
-                    ground_truth.as_mut_rgb565_bytes(),
+                    ground_truth.as_mut_rgb444_bytes(),
                     &stitched[..],
                     "strip-windowed draw of {text:?} must match one full-height draw"
                 );

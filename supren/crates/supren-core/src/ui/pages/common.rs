@@ -20,24 +20,23 @@
 
 use crate::time::InstantExt as _;
 use embassy_time::Instant;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Alignment;
 use matrix_gui::prelude::*;
 use multi_mono_font::ascii::{FONT_6X10, FONT_10X20};
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
 
 /// Brighter than the rest of the UI's `TOKYO_FG` (a soft lavender-blue) —
 /// over a busy photographic background, pure white reads much more
 /// clearly than the muted theme foreground does over a flat panel color.
-pub(super) const TEXT_COLOR: Rgb565 = rgb565!(0xFFFFFF);
+pub(super) const TEXT_COLOR: Rgb444 = Rgb444::from_rgb888(0xFFFFFF);
 
 /// Background artwork — swap this file for different art with no code
-/// changes. Must stay exactly `DISPLAY_WIDTH * DISPLAY_HEIGHT * 2` bytes,
-/// RGB565 big-endian, row-major (same format `ImageRawBE` expects
-/// elsewhere in this codebase, e.g. `crates/games/src/blockdude/theme.rs`).
+/// changes. Must stay exactly `DISPLAY_WIDTH * DISPLAY_HEIGHT / 2 * 3` bytes,
+/// Packed RGB444, row-major (two pixels per three bytes).
 static BACKGROUND: &[u8] = include_bytes!("../../../../../../assets/menu_bg.raw");
 
 pub(super) const FONT_SMALL: UiFont<'static> = &[&FONT_6X10];
@@ -84,7 +83,7 @@ pub(super) const FONT_LARGE_BASELINE: i32 = 15;
 /// rather than brightens (a white wash read as too strong/glary) — with
 /// text drawn on top afterward, same direction `settings_group`'s
 /// heavier "now editing" bar darkens in, just at lower alpha.
-pub(super) const SEL_BAR_TINT: Rgb565 = Rgb565::BLACK;
+pub(super) const SEL_BAR_TINT: Rgb444 = Rgb444::BLACK;
 pub(super) const SEL_BAR_ALPHA_PCT: u32 = 22;
 
 pub(super) const ROW_HEIGHT: i32 = 22;
@@ -96,7 +95,7 @@ pub(super) const LEFT_X: i32 = 14;
 // weight instead of everything snapping together.
 const TRANSITION_MS: u64 = 650;
 const TRANSITION_US: u64 = TRANSITION_MS * 1000;
-pub(super) const BYTES_PER_PX: i32 = 2;
+
 // Margin around each item's baseline the background gets redrawn/text gets
 // drawn within — needs to cover the tallest glyph's ascent/descent
 // (`FONT_LARGE` is 20px tall) plus how far an item can move between this
@@ -386,32 +385,32 @@ pub(crate) fn occupied_band(
 /// pair — built once per [`draw_translucent_bar`]/
 /// [`draw_translucent_bar_windowed`] call instead of doing the blend
 /// math (2 multiplies + a division, per channel) for every one of a
-/// bar's pixels (up to ~5000+ for a full-width row). RGB565's channels
-/// are only 5/6/5 bits wide, so the entire input domain is 32+64+32=128
+/// bar's pixels (up to ~5000+ for a full-width row). RGB444's channels
+/// are four bits wide, so entire input domain is 16+16+16=48
 /// values — cheap to precompute exhaustively via the *exact same*
 /// formula the old per-pixel code used, which is what keeps this
 /// bit-for-bit identical to it (a table lookup of a precomputed
 /// division result, not an approximation of division).
 struct BlendTables {
-    r: [u8; 32],
-    g: [u8; 64],
-    b: [u8; 32],
+    r: [u8; 16],
+    g: [u8; 16],
+    b: [u8; 16],
 }
 
 impl BlendTables {
     #[no_panic]
-    fn build(tint: Rgb565, alpha_pct: u32) -> Self {
+    fn build(tint: Rgb444, alpha_pct: u32) -> Self {
         let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
         let blend = |v: u32, t: u32| ((v * (100 - alpha_pct) + t * alpha_pct) / 100) as u8;
-        let mut r = [0u8; 32];
+        let mut r = [0u8; 16];
         for (v, slot) in r.iter_mut().enumerate() {
             *slot = blend(v as u32, tr);
         }
-        let mut g = [0u8; 64];
+        let mut g = [0u8; 16];
         for (v, slot) in g.iter_mut().enumerate() {
             *slot = blend(v as u32, tg);
         }
-        let mut b = [0u8; 32];
+        let mut b = [0u8; 16];
         for (v, slot) in b.iter_mut().enumerate() {
             *slot = blend(v as u32, tb);
         }
@@ -421,10 +420,10 @@ impl BlendTables {
     #[inline]
     #[no_panic]
     fn blend_pixel(&self, raw: u16) -> u16 {
-        let br = ((raw >> 11) & 0x1F) as usize;
-        let bg = ((raw >> 5) & 0x3F) as usize;
-        let bb = (raw & 0x1F) as usize;
-        ((self.r[br] as u16) << 11) | ((self.g[bg] as u16) << 5) | self.b[bb] as u16
+        let br = ((raw >> 8) & 0xF) as usize;
+        let bg = ((raw >> 4) & 0xF) as usize;
+        let bb = (raw & 0xF) as usize;
+        ((self.r[br] as u16) << 8) | ((self.g[bg] as u16) << 4) | self.b[bb] as u16
     }
 }
 
@@ -439,7 +438,7 @@ pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
     display: &mut D,
     y0: i32,
     y1: i32,
-    tint: Rgb565,
+    tint: Rgb444,
     alpha_pct: u32,
     window_y0: i32,
     window_height: i32,
@@ -454,8 +453,13 @@ pub(super) fn draw_translucent_bar_windowed<D: RawPixelBytes>(
     let first = (clamped_y0 - window_y0) as usize;
     let last = (clamped_y1 - window_y0) as usize;
     for row in display.pixel_rows().iter_mut().take(last).skip(first) {
-        for pixel in row {
-            *pixel = tables.blend_pixel(u16::from_be_bytes(*pixel)).to_be_bytes();
+        for x in 0..DISPLAY_WIDTH as usize {
+            let color = u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(row, x));
+            supren_render::raw_pixels::write_color_bytes(
+                row,
+                x,
+                tables.blend_pixel(color).to_be_bytes(),
+            );
         }
     }
 }
@@ -508,9 +512,9 @@ pub(super) fn blit_background_rows_windowed<D: RawPixelBytes>(
     // (real strip calls never actually clip, but this keeps the copy
     // correct for any window shape). Rows the buffer or image lack are skipped.
     let src = BACKGROUND
-        .as_chunks::<{ BYTES_PER_PX as usize }>()
+        .as_chunks::<3>()
         .0
-        .as_chunks::<{ DISPLAY_WIDTH as usize }>()
+        .as_chunks::<{ DISPLAY_WIDTH as usize / 2 }>()
         .0
         .get(clip_y0 as usize..clip_y1 as usize)
         .unwrap_or_default();
@@ -790,7 +794,7 @@ mod blend_tables_tests {
     /// per-pixel division-based blend with a precomputed lookup table,
     /// built once per bar instead of once per pixel. This must be
     /// exactly the same computation, not an approximation — sweep the
-    /// *entire* RGB565 input domain (32×64×32 = 65,536 combinations,
+    /// *entire* RGB444 input domain (16×16×16 = 4,096 combinations,
     /// trivial on host) against the original naive per-channel formula,
     /// for both alpha values this codebase actually uses
     /// (`SEL_BAR_ALPHA_PCT`/`EDIT_BAR_ALPHA_PCT`) and both a black tint
@@ -798,27 +802,27 @@ mod blend_tables_tests {
     /// silently depend on tint being black).
     #[test]
     fn blend_tables_match_naive_per_pixel_division_exhaustively() {
-        fn naive_blend(raw: u16, tint: Rgb565, alpha_pct: u32) -> u16 {
+        fn naive_blend(raw: u16, tint: Rgb444, alpha_pct: u32) -> u16 {
             let (tr, tg, tb) = (tint.r() as u32, tint.g() as u32, tint.b() as u32);
-            let br = ((raw >> 11) & 0x1F) as u32;
-            let bg = ((raw >> 5) & 0x3F) as u32;
-            let bb = (raw & 0x1F) as u32;
+            let br = ((raw >> 8) & 0xF) as u32;
+            let bg = ((raw >> 4) & 0xF) as u32;
+            let bb = (raw & 0xF) as u32;
             let nr = (br * (100 - alpha_pct) + tr * alpha_pct) / 100;
             let ng = (bg * (100 - alpha_pct) + tg * alpha_pct) / 100;
             let nb = (bb * (100 - alpha_pct) + tb * alpha_pct) / 100;
-            ((nr as u16) << 11) | ((ng as u16) << 5) | nb as u16
+            ((nr as u16) << 8) | ((ng as u16) << 4) | nb as u16
         }
 
         // 45 mirrors `settings_group::EDIT_BAR_ALPHA_PCT` — that
         // module depends on this one, not the other way around, so it's
         // hardcoded here rather than imported.
-        for tint in [SEL_BAR_TINT, Rgb565::new(17, 40, 9)] {
+        for tint in [SEL_BAR_TINT, Rgb444::new(8, 10, 4)] {
             for alpha_pct in [SEL_BAR_ALPHA_PCT, 45, 0, 100] {
                 let tables = BlendTables::build(tint, alpha_pct);
-                for br in 0u16..32 {
-                    for bg in 0u16..64 {
-                        for bb in 0u16..32 {
-                            let raw = (br << 11) | (bg << 5) | bb;
+                for br in 0u16..16 {
+                    for bg in 0u16..16 {
+                        for bb in 0u16..16 {
+                            let raw = (br << 8) | (bg << 4) | bb;
                             assert_eq!(
                                 tables.blend_pixel(raw),
                                 naive_blend(raw, tint, alpha_pct),
@@ -835,17 +839,17 @@ mod blend_tables_tests {
     fn render_via_commands_writes_into_an_existing_raw_byte_target() {
         use crate::ui::display::RawPixelBytes;
         use embedded_graphics::geometry::{Point, Size};
-        use embedded_graphics::pixelcolor::Rgb565;
         use embedded_graphics::prelude::*;
         use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
+        use supren_render::Rgb444;
         use supren_render::render_via_commands;
 
         struct FakeFramebuf {
-            bytes: [u8; 240 * 4 * 2],
+            bytes: [u8; 240 * 4 / 2 * 3],
             width: usize,
         }
         impl RawPixelBytes for FakeFramebuf {
-            fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+            fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
                 &mut self.bytes
             }
             fn width_px(&self) -> usize {
@@ -854,23 +858,21 @@ mod blend_tables_tests {
         }
 
         let mut fb = FakeFramebuf {
-            bytes: [0u8; 240 * 4 * 2],
+            bytes: [0u8; 240 * 4 / 2 * 3],
             width: 240,
         };
         render_via_commands::<_, 8>(&mut fb, 240, 4, |sink| {
             Rectangle::new(Point::new(1, 1), Size::new(2, 2))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
+                .into_styled(PrimitiveStyle::with_fill(Rgb444::new(15, 0, 0)))
                 .draw(sink)
                 .unwrap();
         });
-        let stride = 240 * 2;
-        let off = stride + 2;
-        let px = u16::from_be_bytes([fb.bytes[off], fb.bytes[off + 1]]);
-        assert_eq!(
-            px,
-            (31u16) << 11,
-            "the fill must have reached the raw bytes"
-        );
+        let stride = 240 / 2 * 3;
+        let px = u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(
+            fb.bytes[stride..].as_chunks::<3>().0,
+            1,
+        ));
+        assert_eq!(px, (15u16) << 8, "the fill must have reached the raw bytes");
     }
 }
 

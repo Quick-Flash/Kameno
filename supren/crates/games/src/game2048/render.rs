@@ -7,15 +7,16 @@
 
 use crate::text_ext::PutField as _;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::Game2048;
 use crate::game2048::SIZE;
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::Alignment;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_render::{RawPixelBytes, render_via_commands};
@@ -23,7 +24,7 @@ use supren_render::{RawPixelBytes, render_via_commands};
 use super::theme::{BOARD_BG, draw_tile};
 use crate::ui::board::BoardGeometry;
 use crate::ui::display::{
-    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb565,
+    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb444,
 };
 use crate::ui::game_theme::fill;
 
@@ -59,7 +60,7 @@ const GAME_OVER_MAX_COMMANDS: usize = 600;
 #[no_panic]
 pub fn render<D>(target: &mut D, g: &Game2048, best_score: u32)
 where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     // ── HUD: SCORE left, BEST right ──
     render_via_commands::<_, HUD_MAX_COMMANDS>(target, DISPLAY_WIDTH, DISPLAY_HEIGHT, |sink| {
@@ -128,7 +129,7 @@ where
                 panel
                     .into_styled(
                         PrimitiveStyleBuilder::new()
-                            .stroke_color(rgb565(0xF2C21B))
+                            .stroke_color(rgb444(0xF2C21B))
                             .stroke_width(2)
                             .build(),
                     )
@@ -201,7 +202,7 @@ mod game2048_command_pipeline_tests {
     use super::*;
     use crate::game2048::theme::draw_label_tile;
 
-    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize / 2 * 3;
 
     struct FakeFramebuf {
         bytes: [u8; FB_BYTES],
@@ -216,7 +217,7 @@ mod game2048_command_pipeline_tests {
     }
 
     impl DrawTarget for FakeFramebuf {
-        type Color = Rgb565;
+        type Color = Rgb444;
         type Error = Infallible;
 
         fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
@@ -231,11 +232,18 @@ mod game2048_command_pipeline_tests {
                 {
                     continue;
                 }
-                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
-                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
-                let be = raw.to_be_bytes();
-                self.bytes[off] = be[0];
-                self.bytes[off + 1] = be[1];
+                let index = point.y as usize * DISPLAY_WIDTH as usize + point.x as usize;
+                let off = index / 2 * 3;
+                let r = color.r();
+                let g = color.g();
+                let b = color.b();
+                if index & 1 == 0 {
+                    self.bytes[off] = r << 4 | g;
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 15) | b << 4;
+                } else {
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 0xf0) | r;
+                    self.bytes[off + 2] = g << 4 | b;
+                }
             }
             Ok(())
         }
@@ -248,7 +256,7 @@ mod game2048_command_pipeline_tests {
     }
 
     impl RawPixelBytes for FakeFramebuf {
-        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+        fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
             &mut self.bytes
         }
         fn width_px(&self) -> usize {
@@ -260,7 +268,7 @@ mod game2048_command_pipeline_tests {
     mod direct {
         use super::*;
 
-        pub fn render<D: DrawTarget<Color = Rgb565>>(
+        pub fn render<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             g: &Game2048,
             best_score: u32,
@@ -310,7 +318,7 @@ mod game2048_command_pipeline_tests {
                 panel
                     .into_styled(
                         PrimitiveStyleBuilder::new()
-                            .stroke_color(rgb565(0xF2C21B))
+                            .stroke_color(rgb444(0xF2C21B))
                             .stroke_width(2)
                             .build(),
                     )
@@ -475,7 +483,7 @@ mod game2048_command_pipeline_tests {
             panel
                 .into_styled(
                     PrimitiveStyleBuilder::new()
-                        .stroke_color(rgb565(0xF2C21B))
+                        .stroke_color(rgb444(0xF2C21B))
                         .stroke_width(2)
                         .build(),
                 )

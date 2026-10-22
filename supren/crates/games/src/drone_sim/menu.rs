@@ -13,15 +13,15 @@ use super::options::{
 };
 use super::race::{Lap, Race, STREAK};
 use super::records::TrackRecords;
-use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, UiFont, rgb565};
+use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, UiFont, rgb444};
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
@@ -41,10 +41,10 @@ pub const PAUSE_COUNT: usize = 5;
 
 /// Menu look, after StickTime's: the scene clear above, a tinted panel
 /// below with an orange rule, the focused row filled orange.
-const PANEL: Rgb565 = rgb565(0x0E121C);
-const ACCENT: Rgb565 = rgb565(0xFF8A00);
-const ACCENT2: Rgb565 = rgb565(0xFFD640);
-const DIM: Rgb565 = rgb565(0xAAB2C0);
+const PANEL: Rgb444 = rgb444(0x0E121C);
+const ACCENT: Rgb444 = rgb444(0xFF8A00);
+const ACCENT2: Rgb444 = rgb444(0xFFD640);
+const DIM: Rgb444 = rgb444(0xAAB2C0);
 
 /// Rows of the scene left clear above the menu panel; the preview camera
 /// frames the course in them.
@@ -61,7 +61,7 @@ fn shade(pixel: [u8; 2], weight: u16) -> [u8; 2] {
     let mix = |shift: u32, mask: u16| -> u16 {
         (((source >> shift) & mask) * (4 - weight) + ((panel >> shift) & mask) * weight) >> 2
     };
-    ((mix(11, 31) << 11) | (mix(5, 63) << 5) | mix(0, 31)).to_be_bytes()
+    ((mix(8, 15) << 8) | (mix(4, 15) << 4) | mix(0, 15)).to_be_bytes()
 }
 
 /// Darken freshly rendered pixels under the menu panels, before their
@@ -84,8 +84,9 @@ pub(super) fn shade_strip(
             }
             _ => continue,
         };
-        for pixel in row {
-            *pixel = shade(*pixel, weight);
+        for x in 0..supren_render::STRIP_WIDTH {
+            let pixel = supren_render::raw_pixels::read_color_bytes(row, x);
+            supren_render::raw_pixels::write_color_bytes(row, x, shade(pixel, weight));
         }
     }
 }
@@ -110,13 +111,13 @@ impl Rows {
 /// Text at baseline `at`, with a drop shadow when `shadow`.
 #[no_panic]
 #[allow(clippy::too_many_arguments)]
-fn text<D: DrawTarget<Color = Rgb565>>(
+fn text<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     rows: Rows,
     text: &str,
     at: Point,
     font: UiFont<'static>,
-    color: Rgb565,
+    color: Rgb444,
     alignment: Alignment,
     shadow: bool,
 ) {
@@ -128,7 +129,7 @@ fn text<D: DrawTarget<Color = Rgb565>>(
             target,
             text,
             at + Point::new(1, 1),
-            MultiMonoTextStyle::new(font, Rgb565::BLACK),
+            MultiMonoTextStyle::new(font, Rgb444::BLACK),
             alignment,
         );
     }
@@ -142,13 +143,13 @@ fn text<D: DrawTarget<Color = Rgb565>>(
 }
 
 #[no_panic]
-fn fill<D: DrawTarget<Color = Rgb565>>(
+fn fill<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     x: i32,
     y: i32,
     w: i32,
     h: i32,
-    color: Rgb565,
+    color: Rgb444,
 ) {
     target
         .fill_solid(
@@ -164,7 +165,7 @@ fn fill<D: DrawTarget<Color = Rgb565>>(
 /// Title and subtitle over the scene, a line about the selection at the
 /// scene's foot, and the panel's rule below (`shade_strip` tints the panel).
 #[no_panic]
-fn header<D: DrawTarget<Color = Rgb565>>(
+fn header<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     rows: Rows,
     title: &str,
@@ -177,7 +178,7 @@ fn header<D: DrawTarget<Color = Rgb565>>(
         title,
         Point::new(10, 24),
         TITLE_FONT,
-        Rgb565::WHITE,
+        Rgb444::WHITE,
         Alignment::Left,
         true,
     );
@@ -197,7 +198,7 @@ fn header<D: DrawTarget<Color = Rgb565>>(
         info,
         Point::new(10, VIEW_BOTTOM - 8),
         BODY_FONT,
-        Rgb565::WHITE,
+        Rgb444::WHITE,
         Alignment::Left,
         true,
     );
@@ -208,7 +209,7 @@ fn header<D: DrawTarget<Color = Rgb565>>(
 /// `item` gives a row's label and value.
 #[no_panic]
 #[allow(clippy::too_many_arguments)]
-fn list<D: DrawTarget<Color = Rgb565>>(
+fn list<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     rows: Rows,
     top: i32,
@@ -245,8 +246,8 @@ fn list<D: DrawTarget<Color = Rgb565>>(
             );
         }
         let color = match (focused, editing) {
-            (true, true) => Rgb565::BLACK,
-            (true, false) => Rgb565::WHITE,
+            (true, true) => Rgb444::BLACK,
+            (true, false) => Rgb444::WHITE,
             _ => DIM,
         };
         let (label, value) = item(row);
@@ -274,7 +275,7 @@ fn list<D: DrawTarget<Color = Rgb565>>(
                 &shown,
                 Point::new(LIST_X + LIST_W - 10, baseline),
                 TITLE_FONT,
-                if focused { color } else { Rgb565::WHITE },
+                if focused { color } else { Rgb444::WHITE },
                 Alignment::Right,
                 false,
             );
@@ -308,7 +309,7 @@ fn list<D: DrawTarget<Color = Rgb565>>(
 }
 
 #[no_panic]
-fn hint<D: DrawTarget<Color = Rgb565>>(target: &mut D, rows: Rows, hint: &str) {
+fn hint<D: DrawTarget<Color = Rgb444>>(target: &mut D, rows: Rows, hint: &str) {
     text(
         target,
         rows,
@@ -331,7 +332,7 @@ const PANEL_ROWS: usize = 4;
 const PANEL_TOP: i32 = VIEW_BOTTOM + 12;
 
 #[no_panic]
-pub fn render_pause<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+pub fn render_pause<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
     target: &mut D,
     selected: usize,
 ) {
@@ -361,7 +362,7 @@ pub fn render_pause<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes
 }
 
 #[no_panic]
-pub fn render_menu<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+pub fn render_menu<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
     target: &mut D,
     selected: usize,
     showing: &str,
@@ -394,7 +395,7 @@ fn mode_title(mode: Mode) -> &'static str {
 
 /// World list under the selected world's view.
 #[no_panic]
-pub fn render_pick<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+pub fn render_pick<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
     target: &mut D,
     mode: Mode,
     within: Option<&str>,
@@ -427,7 +428,7 @@ pub fn render_pick<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>
 /// Course list under the selected course's view; `best` is its record lap
 /// in tenths, 0 for none. Journey entries name the stage they run in.
 #[no_panic]
-pub fn render_track_pick<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+pub fn render_track_pick<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
     target: &mut D,
     mode: Mode,
     title: &str,
@@ -476,7 +477,7 @@ pub fn render_track_pick<D: DrawTarget<Color = Rgb565> + supren_render::RawPixel
 const VISIBLE_ROWS: usize = 11;
 
 #[no_panic]
-pub fn render_settings<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+pub fn render_settings<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
     target: &mut D,
     options: &DroneOptions,
     selected: usize,
@@ -572,7 +573,7 @@ pub const HUD_BOTTOM: i32 = 14;
 
 /// `altitude` meters, `speed` meters per second.
 #[no_panic]
-pub fn render_hud<D: DrawTarget<Color = Rgb565>>(
+pub fn render_hud<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     fps: u32,
     altitude: f32,
@@ -593,7 +594,7 @@ pub fn render_hud<D: DrawTarget<Color = Rgb565>>(
 pub const RACE_HUD_BOTTOM: i32 = 38;
 
 #[no_panic]
-pub fn render_race_hud<D: DrawTarget<Color = Rgb565>>(
+pub fn render_race_hud<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     race: &Race,
     gates: usize,
@@ -658,7 +659,7 @@ pub fn render_race_hud<D: DrawTarget<Color = Rgb565>>(
 
 /// Destination for the next Journey crossing; a detour keeps its checkpoint.
 #[no_panic]
-pub fn render_journey_exit<D: DrawTarget<Color = Rgb565>>(
+pub fn render_journey_exit<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     destination: &str,
     returning: bool,
@@ -688,32 +689,32 @@ pub const BANNER_SECONDS: f32 = 3.0;
 /// `number`'s time, then its record place or its gap to the best lap
 /// before it, then the streak.
 #[no_panic]
-pub fn render_lap_banner<D: DrawTarget<Color = Rgb565>>(target: &mut D, number: u32, lap: &Lap) {
+pub fn render_lap_banner<D: DrawTarget<Color = Rgb444>>(target: &mut D, number: u32, lap: &Lap) {
     let center = |y| Point::new(DISPLAY_WIDTH / 2, y);
     let mut text: String<40> = String::new();
     text.put("LAP ").put_u32(number).put("  ");
     lap_time(&mut text, lap.time);
-    shadowed_with(target, &text, center(64), TITLE_FONT, Rgb565::WHITE);
+    shadowed_with(target, &text, center(64), TITLE_FONT, Rgb444::WHITE);
     let mut line: String<40> = String::new();
     let color = match (lap.rank, lap.delta) {
         (Some(0), _) => {
             line.put("NEW RECORD!");
-            Rgb565::YELLOW
+            Rgb444::YELLOW
         }
         (Some(rank), _) => {
             line.put("RECORD #").put_u32(rank as u32 + 1);
-            Rgb565::YELLOW
+            Rgb444::YELLOW
         }
         (None, Some(delta)) => {
             line.put(if delta < 0.0 { "-" } else { "+" });
             tenths(&mut line, delta.abs());
             if delta < 0.0 {
-                Rgb565::GREEN
+                Rgb444::GREEN
             } else {
-                Rgb565::RED
+                Rgb444::RED
             }
         }
-        (None, None) => Rgb565::WHITE,
+        (None, None) => Rgb444::WHITE,
     };
     shadowed_with(target, &line, center(82), BODY_FONT, color);
     if let Some(streak) = lap.streak {
@@ -723,13 +724,13 @@ pub fn render_lap_banner<D: DrawTarget<Color = Rgb565>>(target: &mut D, number: 
         if let Some(rank) = lap.streak_rank {
             line.put("  #").put_u32(rank as u32 + 1);
         }
-        shadowed_with(target, &line, center(96), BODY_FONT, Rgb565::CYAN);
+        shadowed_with(target, &line, center(96), BODY_FONT, Rgb444::CYAN);
     }
 }
 
 /// A world's record tables.
 #[no_panic]
-pub fn render_records<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+pub fn render_records<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
     target: &mut D,
     world: &str,
     track: &str,
@@ -768,7 +769,7 @@ pub fn render_records<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelByt
             title,
             Point::new(LIST_X + 10, y),
             TITLE_FONT,
-            Rgb565::WHITE,
+            Rgb444::WHITE,
             Alignment::Left,
             false,
         );
@@ -781,7 +782,7 @@ pub fn render_records<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelByt
             let color = if rank == 0 && tenths > 0 {
                 ACCENT2
             } else {
-                Rgb565::WHITE
+                Rgb444::WHITE
             };
             let mut place: String<40> = String::new();
             place.put_u32(rank as u32 + 1).put(".");
@@ -830,13 +831,13 @@ fn lap_time(text: &mut String<40>, seconds: f32) {
 
 /// White text with a black shadow, readable over sky and ground alike.
 #[no_panic]
-fn shadowed<D: DrawTarget<Color = Rgb565>>(
+fn shadowed<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     text: &str,
     at: Point,
     alignment: Alignment,
 ) {
-    for (offset, color) in [(1, Rgb565::BLACK), (0, Rgb565::WHITE)] {
+    for (offset, color) in [(1, Rgb444::BLACK), (0, Rgb444::WHITE)] {
         draw_text(
             target,
             text,
@@ -849,14 +850,14 @@ fn shadowed<D: DrawTarget<Color = Rgb565>>(
 
 /// Centered shadowed text in `font` and `color`.
 #[no_panic]
-fn shadowed_with<D: DrawTarget<Color = Rgb565>>(
+fn shadowed_with<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     text: &str,
     at: Point,
     font: UiFont<'static>,
-    color: Rgb565,
+    color: Rgb444,
 ) {
-    for (offset, color) in [(1, Rgb565::BLACK), (0, color)] {
+    for (offset, color) in [(1, Rgb444::BLACK), (0, color)] {
         draw_text(
             target,
             text,

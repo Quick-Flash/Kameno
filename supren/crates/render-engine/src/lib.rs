@@ -22,8 +22,12 @@
 #![no_std]
 
 pub mod cache;
+pub mod color;
+pub use color::{Palette16, Rgb444};
 pub mod command;
 pub mod draw_target;
+pub mod frame_buffer;
+pub use frame_buffer::PackedFrameBuf;
 pub mod glyph_cache;
 pub mod pipeline;
 pub mod raw_pixels;

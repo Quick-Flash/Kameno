@@ -1152,7 +1152,7 @@ impl PicoZeldaGame {
     /// end` — remaps every non-black color to PICO-8's built-in secondary
     /// *screen* palette (the `,1` argument), a hardware feature applied to
     /// the whole already-drawn frame, not the draw-time palette `pal()`
-    /// normally targets. This renderer draws straight to RGB565 with no
+    /// normally targets. This renderer draws straight to RGB444 with no
     /// separate index buffer to post-process, so there's no direct
     /// equivalent of a screen-palette remap — this substitutes the
     /// draw-time palette instead (`screen.pal`, the same mechanism
@@ -1161,7 +1161,7 @@ impl PicoZeldaGame {
     /// been drawn draws as its darker counterpart instead. Same visible
     /// result, different point in the pipeline.
     ///
-    /// `screen.pal(c, c + 16)` reaches `celeste::data::PALETTE_RGB565_DARK`
+    /// `screen.pal(c, c + 16)` reaches `celeste::data::PALETTE_RGB444_DARK`
     /// (indices 16-31 in the renderer's extended palette lookup) —
     /// PICO-8's actual secondary/hidden palette, not a hand-picked
     /// approximation. An earlier pass here mapped each color to the
@@ -1339,7 +1339,7 @@ mod tests {
         use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
         fn checksum(n: i32, col_outline: i32, x: f32, y: f32, flip_x: bool, flip_y: bool) -> u64 {
-            let mut buf = [[[0u8; 2]; 240]; 128];
+            let mut buf = [[[0u8; 3]; (240) / 2]; 128];
             let mut state = Pico8State::new();
             let target = ScreenTarget {
                 buf: &mut buf,
@@ -1351,8 +1351,23 @@ mod tests {
             };
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
             PicoZeldaGame::outline_sprite(n, col_outline, x, y, flip_x, flip_y, &mut screen);
-            let bytes = crate::plugin::test_rows::native_bytes(&buf, 128);
-            bytes.iter().enumerate().fold(0u64, |acc, (i, &b)| {
+            // Recover original palette color identities after quantization so existing
+            // source golden checksums continue to verify identical sprite coverage.
+            const SOURCE_COLORS: [u16; 16] = [
+                0x0000, 0x194A, 0x792A, 0x042A, 0xAA86, 0x5AA9, 0xC618, 0xFF9D, 0xF809, 0xFD00,
+                0xFF64, 0x0726, 0x2D7F, 0x83B3, 0xFBB5, 0xFE75,
+            ];
+            let bytes = buf.iter().flat_map(|row| {
+                (0..128).flat_map(move |x| {
+                    let value = supren_render::raw_pixels::read_rgb444(row, x);
+                    let index = crate::pico8::data::PALETTE_RGB444
+                        .iter()
+                        .position(|color| color == value)
+                        .expect("sprite must match source palette");
+                    SOURCE_COLORS[index].to_be_bytes()
+                })
+            });
+            bytes.enumerate().fold(0u64, |acc, (i, b)| {
                 acc.wrapping_add((b as u64).wrapping_mul(i as u64 + 1))
             })
         }

@@ -1622,7 +1622,7 @@ mod tests {
     }
 
     fn render(game: &MarioGame) -> std::vec::Vec<supren_render::PixelRow> {
-        let mut pixels = std::vec![[[0u8; 2]; 240]; 128];
+        let mut pixels = std::vec![[[0u8; 3]; (240) / 2]; 128];
         game.draw(ScreenTarget {
             buf: &mut pixels,
             origin_x: 0,
@@ -1792,7 +1792,7 @@ mod tests {
     fn render_strips(game: &MarioGame) -> std::vec::Vec<supren_render::PixelRow> {
         let mut strips = std::vec::Vec::new();
         for start in (0..128).step_by(16) {
-            let mut pixels = std::vec![[[0u8; 2]; 240]; 16];
+            let mut pixels = std::vec![[[0u8; 3]; (240) / 2]; 16];
             game.draw(ScreenTarget {
                 buf: &mut pixels,
                 origin_x: 0,
@@ -2584,8 +2584,8 @@ mod tests {
                 for (index, color) in colors.bytes().enumerate() {
                     expected_palette[index + 1] = color & 15;
                 }
-                let mut actual_pixels = [[[0u8; 2]; 240]; 1];
-                let mut expected_pixels = [[[0u8; 2]; 240]; 1];
+                let mut actual_pixels = [[[0u8; 3]; (240) / 2]; 1];
+                let mut expected_pixels = [[[0u8; 3]; (240) / 2]; 1];
                 for (pixels, actual) in [(&mut actual_pixels, true), (&mut expected_pixels, false)]
                 {
                     let mut state = Pico8State::new();

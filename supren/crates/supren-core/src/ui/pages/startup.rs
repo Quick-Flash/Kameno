@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embedded_graphics::pixelcolor::Rgb565;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 
 use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_FG};
 use crate::ui::raster::{blit_mask, fill_rect};
@@ -35,7 +35,7 @@ pub fn render_strip<D>(
     current_instant_us: u64,
     startup_instant_us: u64,
     animation_time_ms: u16,
-    canvas_color: Rgb565,
+    canvas_color: Rgb444,
     window_y0: i32,
     window_height: i32,
 ) where
@@ -94,15 +94,15 @@ mod tests {
     use embedded_graphics::pixelcolor::BinaryColor;
     use embedded_graphics::prelude::*;
     use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-    use lcd_async::raw_framebuf::RawFrameBuf;
+    use supren_render::PackedFrameBuf;
 
     const STRIP: usize = 32;
 
     /// The embedded-graphics drawing this page used before it was rewritten.
     fn reference(
-        display: &mut RawFrameBuf<Rgb565, &mut [u8]>,
+        display: &mut PackedFrameBuf<'_>,
         current_y: i32,
-        canvas_color: Rgb565,
+        canvas_color: Rgb444,
         window_y0: i32,
     ) {
         let height = STRIP as u32;
@@ -114,7 +114,7 @@ mod tests {
                      width: usize,
                      x: i32,
                      y: i32,
-                     display: &mut RawFrameBuf<Rgb565, &mut [u8]>| {
+                     display: &mut PackedFrameBuf<'_>| {
             let raw: ImageRaw<BinaryColor> = ImageRaw::new(data, width as u32);
             for py in 0..raw.size().height as i32 {
                 for px in 0..width as i32 {
@@ -153,26 +153,22 @@ mod tests {
 
     #[test]
     fn matches_embedded_graphics_rendering_in_every_strip() {
-        let canvas = Rgb565::new(2, 4, 6);
+        let canvas = Rgb444::new(1, 1, 3);
         for step in 0..=20 {
             let elapsed_us = step * 100_000;
             let movement = ((START_Y - END_Y) * elapsed_us) / 2_000_000;
             let current_y = START_Y - movement;
             for window_y0 in (0..DISPLAY_HEIGHT).step_by(STRIP) {
-                let mut expected = [0u8; DISPLAY_WIDTH as usize * STRIP * 2];
+                let mut expected = [0u8; DISPLAY_WIDTH as usize * STRIP / 2 * 3];
                 reference(
-                    &mut RawFrameBuf::new(&mut expected[..], DISPLAY_WIDTH as usize, STRIP),
+                    &mut PackedFrameBuf::new(&mut expected[..], DISPLAY_WIDTH as usize, STRIP),
                     current_y,
                     canvas,
                     window_y0,
                 );
-                let mut actual = [0u8; DISPLAY_WIDTH as usize * STRIP * 2];
+                let mut actual = [0u8; DISPLAY_WIDTH as usize * STRIP / 2 * 3];
                 render_strip(
-                    &mut RawFrameBuf::<Rgb565, _>::new(
-                        &mut actual[..],
-                        DISPLAY_WIDTH as usize,
-                        STRIP,
-                    ),
+                    &mut PackedFrameBuf::new(&mut actual[..], DISPLAY_WIDTH as usize, STRIP),
                     elapsed_us as u64,
                     0,
                     2000,
@@ -187,13 +183,13 @@ mod tests {
 
     #[test]
     fn zero_length_animation_is_finished_instead_of_dividing_by_zero() {
-        let mut strip = [0u8; DISPLAY_WIDTH as usize * STRIP * 2];
+        let mut strip = [0u8; DISPLAY_WIDTH as usize * STRIP / 2 * 3];
         render_strip(
-            &mut RawFrameBuf::<Rgb565, _>::new(&mut strip[..], DISPLAY_WIDTH as usize, STRIP),
+            &mut PackedFrameBuf::new(&mut strip[..], DISPLAY_WIDTH as usize, STRIP),
             5,
             0,
             0,
-            Rgb565::new(0, 0, 0),
+            Rgb444::new(0, 0, 0),
             0,
             STRIP as i32,
         );

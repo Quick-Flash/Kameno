@@ -4,13 +4,13 @@
 
 use crate::text_ext::PutField as _;
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
@@ -34,7 +34,7 @@ fn item_rect(i: usize) -> Rectangle {
 #[no_panic]
 pub fn render<D>(target: &mut D, opts: &SnakeOptions, selected: usize, editing: bool)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     const LOGO: &[u8] = b"OPTIONS";
     const LOGO_BLOCK: i32 = 7;

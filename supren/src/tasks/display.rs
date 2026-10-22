@@ -43,7 +43,7 @@ use task_runtime::task_handle::TaskHandle;
 type AboutStrip = supren_render::StripBuffer<
     { DISPLAY_WIDTH as usize },
     STRIP_HEIGHT,
-    { DISPLAY_WIDTH as usize * STRIP_HEIGHT * 2 },
+    { DISPLAY_WIDTH as usize * STRIP_HEIGHT / 2 * 3 },
 >;
 static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
 static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
@@ -531,7 +531,7 @@ async fn display_task_impl(
                 for i in 0..window_count {
                     let strip_y0 = window_y0 + (i * STRIP_HEIGHT) as i32;
                     let strip_height = (window_y1 - strip_y0).min(STRIP_HEIGHT as i32);
-                    let strip_bytes = DISPLAY_WIDTH as usize * strip_height as usize * 2;
+                    let strip_bytes = DISPLAY_WIDTH as usize * strip_height as usize / 2 * 3;
                     let (prev_buf, render_buf): (&AboutStrip, &mut AboutStrip) = if cur_is_a {
                         (&*strip_buf_b, &mut *strip_buf_a)
                     } else {

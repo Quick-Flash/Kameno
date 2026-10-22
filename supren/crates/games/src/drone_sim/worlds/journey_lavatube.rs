@@ -7373,26047 +7373,26047 @@ static VERTICES: [[i16; 3]; 7363] = [
 static POLYGONS: [IndexedPolygon; 6511] = [
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 1, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 1, 2, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 9, 10, 10],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 11, 4, 12],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 4, 3, 13],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 0, 5, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 5, 7, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 6, 4, 4],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 6, 9, 9],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 9, 7, 7],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 7, 9, 9],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 0, 2, 2],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 2, 5, 5],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 7, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 6, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 5, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 12, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 2, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 8, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 7, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 13, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 11, 16, 16],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 10, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 8, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 14, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 9, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 5, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 4, 13, 13],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 13, 11, 11],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 14, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 15, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 6, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 8, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [8, 16, 17, 17],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [7, 9, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 11, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 19, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 21, 21],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 21, 19, 19],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 15, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 22, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 8, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 17, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 11, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 0, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 3, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 16, 14, 14],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [9, 8, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 11, 18, 18],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 18, 17, 17],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 13, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 3, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 19, 19],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 14, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 20, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 22, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [23, 17, 24, 24],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [18, 25, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 15, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 21, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x3945,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 11],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 12],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 17, 14, 13],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 19, 17, 16],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [12, 15, 21, 20],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [15, 14, 19, 21],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [14, 17, 19, 19],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [22, 23, 24, 24],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [22, 25, 23, 23],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [25, 26, 23, 23],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [23, 26, 27, 27],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [29, 28, 25, 22],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [30, 31, 33, 32],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [33, 34, 35, 32],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [37, 26, 25, 36],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [36, 25, 28, 28],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [38, 39, 32, 32],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [38, 32, 35, 35],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [39, 30, 32, 32],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [40, 41, 28, 28],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [41, 42, 36, 36],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [41, 36, 28, 28],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [42, 43, 44, 44],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [42, 44, 36, 36],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [43, 38, 35, 35],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [43, 35, 44, 44],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 4, 2, 1],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 5, 4, 4],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 2, 4, 4],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 8, 10, 10],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 11, 10, 10],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 12, 11, 11],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 13, 14, 14],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 10, 13, 13],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 11, 13, 13],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 11, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3965,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 3, 6, 5],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 6],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 9, 11, 11],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 12, 11, 11],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 13, 12, 12],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 14, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 11, 14, 14],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 12, 14, 14],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [14, 12, 16, 16],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [5, 4, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [7, 6, 1, 1],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 4, 2, 1],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 13],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [14, 9, 8, 15],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 15],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [22, 23, 16, 16],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [16, 18, 20, 22],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [25, 28, 27, 27],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 29, 28, 28],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [27, 28, 30, 30],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [30, 28, 32, 32],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 2, 13, 0],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 0, 13, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 4, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 16, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 0, 17, 17],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 10, 18, 18],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 18, 17, 17],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 9, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 19, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 8, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 15, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 14, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 20, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 22, 20, 20],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [23, 17, 24, 24],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 15, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 21, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [21, 20, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 27, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 29, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [30, 24, 31, 31],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [24, 25, 32, 32],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [24, 32, 31, 31],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [25, 26, 33, 33],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [25, 33, 32, 32],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [26, 21, 28, 28],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [26, 28, 33, 33],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [28, 27, 34, 34],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [31, 32, 35, 35],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [32, 33, 36, 36],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [33, 28, 37, 37],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 10, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 2, 10, 10],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 1, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 12, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 14, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 7, 16, 16],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 17, 17],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 8, 18, 18],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 16],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [8, 10, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 19, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 2, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 13, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 12, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 20, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 22, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 16, 23, 23],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 23, 24, 24],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 18, 25, 25],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [16, 25, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 13, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 21, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [21, 20, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [23, 25, 28, 28],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [25, 26, 29, 29],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [26, 21, 30, 30],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [11, 12, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [13, 2, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 16, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 8, 17, 17],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 17, 18, 18],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 10, 19, 19],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 19, 17, 17],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 12, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 20, 19, 19],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 2, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 15, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 21, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 23, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [25, 18, 26, 26],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 17, 27, 27],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [18, 27, 26, 26],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 19, 28, 28],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 28, 27, 27],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 20, 29, 29],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 29, 28, 28],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [20, 15, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [20, 22, 29, 29],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [29, 22, 30, 30],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 12, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 13, 10, 10],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 15, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 15, 15],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 2, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 19, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 10, 21, 21],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 21, 22, 22],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 13, 23, 23],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 23, 21, 21],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 15, 24, 24],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 24, 23, 23],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 3, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 17, 25, 25],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 25, 26, 26],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 19, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 27, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 28, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 21, 29, 29],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [22, 29, 30, 30],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [21, 23, 31, 31],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [21, 31, 29, 29],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [23, 24, 32, 32],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [23, 32, 31, 31],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 12, 13, 13],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 13, 10, 10],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 15],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [12, 15, 13, 13],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [3, 2, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 16, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 18, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 19, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 10, 20, 20],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 13, 21, 21],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 21, 20, 20],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 15, 22, 22],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 22, 21, 21],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 23, 24, 24],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 24, 22, 22],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 16, 25, 25],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 18, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 27, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [28, 20, 29, 29],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [28, 29, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [20, 21, 31, 31],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [20, 31, 29, 29],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [21, 22, 32, 32],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [24, 17, 33, 33],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 9, 6, 6],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 2, 9, 9],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 1, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 11, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 13, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 14, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 17, 17],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 7, 18, 18],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 18, 17, 17],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 6, 19, 19],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 19, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 2, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [9, 12, 20, 20],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [12, 11, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 21, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 23, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 25, 24, 24],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [19, 27, 26, 26],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 12, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 22, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 23, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 10, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 12, 10, 10],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 0, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 3, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 15, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 10, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 12, 18, 18],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 3, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 13, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 16, 21, 21],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 17, 22, 22],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 23, 23],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 14, 24, 24],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 4, 4],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 2, 7, 7],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 4, 11, 11],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 11, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 7, 13, 13],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 13, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 10, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 11, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 15, 15],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 15, 14, 14],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 10, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 16, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 9, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 3, 2, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 2, 4, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 7, 11, 11],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 1, 4, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 3],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 10, 8, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 6, 12, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 10, 12, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 7, 4, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 2, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 4, 12, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 12, 13, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 7, 14, 14],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 14, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 10, 14, 14],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 9, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 15, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 17, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 13, 19, 19],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [13, 12, 21, 21],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 21, 19, 19],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 22, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 10, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 16, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 15, 23, 23],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 23, 24, 24],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 21, 25, 25],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 22, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [21, 26, 25, 25],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [22, 16, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [22, 24, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 5, 5],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 11, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 12, 9, 9],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 13, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 3, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 16, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 17, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 18, 18],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 18, 17, 17],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 10, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 19, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 9, 20, 20],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 20, 19, 19],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 12, 21, 21],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 21, 20, 20],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 13, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 22, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 23, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 25, 25],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 25, 23, 23],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 20, 26, 26],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [19, 26, 27, 27],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 21, 28, 28],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [20, 28, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 3, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 10, 9, 9],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 5, 11, 11],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 11, 10, 10],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 12, 13, 13],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 13, 11, 11],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 14, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 9, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 15, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 10, 17, 17],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [9, 17, 15, 15],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 11, 18, 18],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [11, 13, 19, 19],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 18],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [16, 15, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 20, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 17, 22, 22],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [15, 22, 20, 20],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [17, 18, 23, 23],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [17, 23, 22, 22],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [18, 19, 24, 24],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 24, 23, 23],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [20, 22, 25, 25],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 7, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 2, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 12, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 4, 13, 13],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 13, 12, 12],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 7, 14, 14],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 14, 13, 13],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 9, 15, 15],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 15, 14, 14],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 16, 15, 15],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 11, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 12, 19, 19],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 15, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 22, 21, 21],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 5, 5],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 10, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 10, 9, 9],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 6, 13, 12],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [15, 16, 18, 17],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [17, 18, 20, 19],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [21, 22, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 23, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 17, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [23, 24, 15, 15],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [23, 15, 17, 17],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [24, 25, 14, 14],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [24, 14, 15, 15],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [25, 26, 12, 12],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 12, 14, 14],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 27, 12, 12],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 5, 7, 7],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 13],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 15, 14, 14],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 16, 15, 15],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 17, 18, 18],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 14, 17, 17],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 15, 17, 17],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 15, 19, 19],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 3, 2, 2],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x3965,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 10],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 8, 12, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [8, 7, 14, 12],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 13, 12, 12],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 16, 17, 17],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 16, 18, 18],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 19, 18, 18],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 20, 19, 19],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 21, 22, 22],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [17, 18, 21, 21],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 19, 21, 21],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [21, 19, 23, 23],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 7, 0, 0],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [0, 2, 4, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [11, 10, 12, 12],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [15, 14, 9, 9],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 16],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [18, 20, 21, 19],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [20, 22, 23, 21],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [22, 17, 16, 23],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [22, 20, 18, 17],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 19, 21, 23],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 28, 27, 27],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [25, 29, 28, 28],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [27, 28, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [30, 28, 32, 32],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 0, 4, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 8, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 6, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 13, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 5, 14, 14],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 14, 13, 13],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 4, 15, 15],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [5, 15, 14, 14],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 0, 16, 16],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 16, 15, 15],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 17, 16, 16],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 12, 19, 19],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 20, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 15, 22, 22],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [14, 22, 21, 21],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [25, 19, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 27, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 21, 28, 28],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 28, 27, 27],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 22, 29, 29],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 29, 28, 28],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [22, 23, 30, 30],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [22, 30, 29, 29],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [23, 31, 30, 30],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 4, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 12, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 14, 14],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 14, 12, 12],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 8, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 15, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 10, 16, 16],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 16, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 12, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 19, 19],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 19, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 15, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 20, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 21, 21],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 21, 20, 20],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 12, 12],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 12, 10, 10],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 13, 13],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 13, 12, 12],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 9, 13, 13],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 14, 13, 13],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 10, 15, 15],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 16, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 17, 17],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 17, 16, 16],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 18, 17, 17],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 2, 6, 6],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 6, 7, 7],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 5, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 8, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [7, 6, 9, 9],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 8, 11, 11],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 11, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 3, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 8, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 5, 9, 9],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 9, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 10, 9, 9],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 7, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 8, 13, 13],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 13, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 14, 14],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 14, 13, 13],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 7, 6, 6],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 2, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 11, 11],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 11, 9, 9],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 6, 12, 12],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 12, 11, 11],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 7, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 13, 12, 12],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 9, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 15, 15],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 15, 14, 14],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [11, 12, 16, 16],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 16, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 13, 16, 16],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 8, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 9, 10, 10],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [1, 10, 8, 8],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [9, 5, 11, 11],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 4, 12, 12],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 12, 11, 11],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 13, 12, 12],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 7, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 8, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 17, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 18, 18],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 18, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 11, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 12, 20, 20],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 21, 20, 20],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 17, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [18, 19, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [14, 3, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 17, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 18, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 19, 19],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 19, 18, 18],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 8, 20, 20],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 11, 21, 21],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 21, 20, 20],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 13, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 22, 21, 21],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 23, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 17, 24, 24],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 21, 26, 26],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [21, 27, 26, 26],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [21, 22, 28, 28],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [21, 28, 27, 27],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 0, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 3, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 11, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 13, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 8, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 15, 16, 16],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 7, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 17, 15, 15],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 18, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 3, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 12, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 11, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 19, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 21, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 15, 22, 22],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 17, 23, 23],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 23],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 12, 20, 20],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [25, 22, 26, 26],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 5, 5],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 5, 10, 10],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [9, 8, 11, 11],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 12, 12],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 12, 11, 11],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 5, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 13, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 7, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 3],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 2, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 7, 13, 8],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 10, 11, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [5, 12, 10, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 8, 12, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 13, 22, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 16, 13, 7],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 18, 19, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 20, 18, 11],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 21, 20, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 14, 21, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 22, 31, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 24, 22, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 25, 24, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [26, 19, 28, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 18, 29, 28],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 20, 29, 29],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 30, 29, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 23, 30, 21],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [23, 31, 32, 32],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 33, 31, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [28, 34, 35, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [29, 36, 34, 28],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [30, 37, 36, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [23, 32, 37, 30],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 38, 39, 32],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [31, 40, 38, 38],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [35, 34, 42, 41],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [34, 36, 42, 42],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [37, 43, 42, 36],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 39, 43, 37],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [38, 44, 45, 39],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [38, 46, 44, 44],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [47, 41, 49, 48],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [41, 42, 49, 49],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [43, 50, 49, 42],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [39, 45, 50, 43],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [44, 51, 52, 45],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [44, 53, 51, 51],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [54, 48, 56, 55],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [48, 49, 56, 56],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [50, 57, 56, 49],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [45, 52, 57, 50],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [59, 60, 61, 58],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [63, 59, 58, 62],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [65, 61, 60, 64],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [62, 58, 61, 65],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [64, 60, 59, 63],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [67, 68, 69, 66],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [71, 67, 66, 70],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [73, 69, 68, 72],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [70, 66, 69, 73],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [72, 68, 67, 71],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 10, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 9, 8, 7],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 10, 16, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 6, 13, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 5, 13, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 14, 13, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 15, 14, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 16, 23, 15],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 17, 16, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 12, 20, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 13, 20, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 21, 20, 13],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 22, 21, 14],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 23, 30, 22],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [25, 19, 27, 26],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [21, 28, 27, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [22, 29, 28, 21],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [22, 30, 29, 29],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [23, 31, 30, 30],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [33, 34, 35, 32],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [37, 33, 32, 36],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [39, 35, 34, 38],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [36, 32, 35, 39],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [38, 34, 33, 37],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 11, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 2, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 4, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 3, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [4, 12, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 5, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 14, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 9, 16, 16],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 16, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 8, 18, 18],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 18, 16, 16],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 11, 19, 19],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 19, 18, 18],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 4, 13, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 13, 19, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 12, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 20, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 16, 22, 22],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 18, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 23, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 19, 24, 24],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 24, 23, 23],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [19, 13, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 21, 24, 24],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 9, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 10, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 5, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 12, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 4, 13, 13],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 13, 12, 12],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 14, 13, 13],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [15, 8, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 7, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 17, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 18, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 19, 19],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [9, 19, 18, 18],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [11, 12, 20, 20],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 13, 21, 21],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 21, 20, 20],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [13, 14, 22, 22],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 22, 21, 21],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 17, 23, 23],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 23],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 19, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 26, 26],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 21, 27, 27],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [20, 27, 26, 26],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 22, 28, 28],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [21, 28, 27, 27],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 2, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 8, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 9, 9],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [1, 9, 8, 8],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [4, 10, 11, 11],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 11, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 12, 12],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 9, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 13, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 0, 7, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 8, 9, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 4, 5, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 8, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 6, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 7],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 6, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 9, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 12, 12],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 12, 10, 10],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 6, 13, 13],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 13, 12, 12],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 14, 14],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 14, 13, 13],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 15, 14, 14],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 11, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 10, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 18, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 19, 19],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [10, 19, 18, 18],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [12, 13, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 20, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [18, 19, 22, 22],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [19, 20, 23, 23],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 7, 11, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [6, 12, 13, 7],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 14, 21, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 10, 17, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 9, 17, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 18, 17, 9],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 13, 18, 11],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 19, 20, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 21, 29, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 23, 24, 22],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [17, 25, 23, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [13, 20, 26, 18],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 27, 28, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [19, 29, 27, 27],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 30, 31, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [25, 32, 30, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [26, 33, 32, 25],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [20, 28, 33, 26],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [27, 34, 35, 28],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [27, 36, 34, 34],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [31, 30, 38, 37],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [30, 32, 38, 38],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [33, 39, 38, 32],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [28, 35, 39, 33],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [34, 40, 41, 35],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [38, 42, 43, 37],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [39, 44, 42, 38],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [35, 41, 44, 39],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 44, 45, 45],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [44, 41, 46, 46],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [48, 49, 50, 47],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [52, 48, 47, 51],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [54, 50, 49, 53],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [51, 47, 50, 54],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [53, 49, 48, 52],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [56, 57, 58, 55],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [60, 56, 55, 59],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [62, 58, 57, 61],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [59, 55, 58, 62],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [61, 57, 56, 60],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [63, 64, 65, 65],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [66, 67, 68, 68],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [69, 65, 70, 70],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [69, 70, 71, 71],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [65, 64, 72, 72],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [65, 72, 70, 70],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [64, 73, 74, 74],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [64, 74, 72, 72],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [73, 75, 74, 74],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [76, 77, 75, 75],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [78, 68, 79, 79],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [78, 79, 77, 77],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [68, 67, 80, 80],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [68, 80, 79, 79],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [67, 81, 80, 80],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [71, 70, 82, 82],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [71, 82, 83, 83],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [70, 72, 84, 84],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [70, 84, 82, 82],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [72, 74, 85, 85],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [72, 85, 84, 84],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [75, 77, 86, 86],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [77, 79, 87, 87],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [77, 87, 86, 86],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [79, 80, 88, 88],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [79, 88, 87, 87],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [80, 81, 89, 89],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [80, 89, 88, 88],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [81, 90, 91, 91],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [82, 84, 92, 92],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [87, 88, 93, 93],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [87, 93, 94, 94],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 9, 6, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 3, 12, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 2, 12, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 13, 12, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [6, 14, 13, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 15, 14, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 16, 24, 15],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 18, 19, 17],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 20, 18, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 22, 21, 13],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 14],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [15, 24, 33, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 26, 27, 25],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [18, 28, 26, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [20, 29, 28, 18],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [21, 30, 29, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [22, 31, 30, 21],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [23, 32, 31, 22],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [23, 33, 44, 32],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [34, 35, 33, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [34, 36, 35, 35],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [37, 27, 36, 36],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [27, 26, 39, 38],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [26, 28, 40, 39],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [28, 29, 40, 40],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [30, 41, 40, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 42, 41, 30],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 43, 42, 31],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [32, 44, 52, 43],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [35, 45, 44, 33],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [39, 46, 47, 38],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [40, 48, 46, 39],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [41, 49, 48, 40],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 50, 49, 41],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [43, 51, 50, 42],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [43, 52, 51, 51],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [48, 53, 54, 46],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [49, 55, 53, 48],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [50, 56, 55, 49],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [51, 57, 56, 50],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [54, 53, 58, 58],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [60, 61, 62, 59],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [64, 60, 59, 63],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [66, 62, 61, 65],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [63, 59, 62, 66],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [65, 61, 60, 64],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [67, 68, 69, 69],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [70, 71, 68, 68],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [71, 72, 73, 73],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [71, 73, 74, 74],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [72, 75, 73, 73],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [76, 69, 77, 77],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [76, 77, 78, 78],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [69, 68, 79, 79],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [69, 79, 77, 77],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [68, 71, 74, 74],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [68, 74, 79, 79],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [74, 73, 80, 80],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [74, 80, 81, 81],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [82, 78, 83, 83],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [78, 77, 83, 83],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [77, 84, 83, 83],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [77, 79, 85, 85],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [77, 85, 84, 84],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [79, 74, 81, 81],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [79, 81, 85, 85],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [84, 85, 86, 86],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [85, 81, 87, 87],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 6],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [11, 7, 6, 10],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [13, 9, 8, 12],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [10, 6, 9, 13],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [12, 8, 7, 11],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 5, 5],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 6, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 8, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 10, 11, 11],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 11, 8, 8],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 6, 13, 13],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 5, 15, 15],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 15, 13, 13],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 7, 16, 16],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 16, 15, 15],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 2, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 8, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 11, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 19, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 13, 20, 20],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [13, 15, 20, 20],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 21, 20, 20],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 16, 22, 22],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 22, 21, 21],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 9, 18, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [16, 18, 22, 22],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 17, 23, 23],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [20, 21, 24, 24],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 13, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 4, 14, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 14, 13, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 8, 15, 15],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 15, 14, 14],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 16, 15, 15],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 9, 17, 17],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 11, 19, 19],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 13, 20, 20],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [14, 15, 22, 22],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 2, 6, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 6, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 1, 7, 7],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 7, 6, 6],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 8, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 5, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [5, 4, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [7, 6, 1, 1],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [6, 4, 2, 1],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 13],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [14, 9, 8, 15],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 15],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [22, 23, 16, 16],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [16, 18, 20, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [26, 24, 27, 25],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [25, 27, 29, 28],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [28, 29, 31, 30],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [31, 32, 33, 33],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [35, 32, 36, 34],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [36, 37, 34, 34],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [38, 39, 40, 40],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [38, 40, 41, 41],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [39, 42, 40, 40],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [43, 44, 45, 45],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [44, 46, 45, 45],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [44, 47, 48, 48],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [44, 48, 46, 46],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [47, 38, 41, 41],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [47, 41, 48, 48],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [41, 40, 49, 49],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [41, 49, 50, 50],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [40, 51, 49, 49],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [52, 45, 53, 53],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [45, 46, 54, 54],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [45, 54, 53, 53],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [46, 48, 55, 55],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [46, 55, 54, 54],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [48, 41, 50, 50],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [48, 50, 55, 55],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [50, 49, 36, 36],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [50, 36, 32, 32],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [49, 56, 36, 36],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [57, 53, 27, 27],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [53, 54, 29, 29],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [53, 29, 27, 27],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [54, 55, 31, 31],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [54, 31, 29, 29],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [55, 50, 32, 32],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [55, 32, 31, 31],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 7, 0, 0],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [0, 2, 4, 6],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [11, 10, 12, 12],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [15, 14, 9, 9],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 16],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [18, 20, 21, 19],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [20, 22, 23, 21],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [22, 17, 16, 23],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [22, 20, 18, 17],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 19, 21, 23],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [24, 25, 27, 26],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [27, 25, 29, 28],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [30, 31, 32, 32],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [32, 31, 34, 33],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [34, 35, 33, 33],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [36, 37, 38, 38],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [39, 40, 37, 37],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [41, 42, 40, 40],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [43, 44, 42, 42],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [45, 46, 44, 44],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [47, 38, 48, 48],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [38, 37, 49, 49],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [38, 49, 48, 48],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [37, 40, 50, 50],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [37, 50, 49, 49],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [40, 42, 51, 51],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [40, 51, 50, 50],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [42, 44, 52, 52],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [42, 52, 51, 51],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [44, 53, 52, 52],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [54, 48, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [48, 49, 29, 29],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [48, 29, 25, 25],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [49, 50, 30, 30],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [49, 30, 29, 29],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [50, 51, 31, 31],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [50, 31, 30, 30],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [51, 52, 34, 34],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [51, 34, 31, 31],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [52, 55, 34, 34],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 0, 5, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 5, 7, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 8, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 7, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 3],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 2, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 7, 13, 8],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 10, 11, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [5, 12, 10, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 8, 12, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 13, 22, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 16, 13, 7],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 18, 19, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 20, 18, 11],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 21, 20, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 14, 21, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 22, 31, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 24, 22, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 25, 24, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [26, 19, 28, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 18, 29, 28],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 20, 29, 29],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 30, 29, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 23, 30, 21],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [23, 31, 38, 32],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 33, 31, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [28, 34, 35, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [29, 36, 34, 28],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [30, 37, 36, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [23, 32, 37, 30],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 38, 39, 39],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [36, 40, 41, 34],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [37, 42, 40, 36],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 39, 42, 37],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [41, 40, 43, 43],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [42, 44, 43, 40],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [39, 45, 44, 42],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [47, 48, 49, 46],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [51, 47, 46, 50],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [53, 49, 48, 52],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [50, 46, 49, 53],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [52, 48, 47, 51],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [55, 56, 57, 54],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [59, 55, 54, 58],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [61, 57, 56, 60],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [58, 54, 57, 61],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [60, 56, 55, 59],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 10, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 9, 8, 7],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 10, 17, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [6, 12, 13, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 14, 12, 6],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 15, 14, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 16, 15, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 17, 27, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 19, 17, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 21, 22, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 23, 21, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 24, 23, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 25, 24, 14],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 26, 25, 15],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 27, 36, 26],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 28, 27, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 29, 38, 28],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 30, 31, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 32, 30, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 33, 32, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [25, 34, 33, 24],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [26, 35, 34, 25],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [26, 36, 46, 35],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [28, 37, 36, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [28, 38, 37, 37],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [29, 39, 40, 40],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [39, 22, 31, 31],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 41, 42, 30],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [33, 43, 41, 32],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [34, 44, 43, 33],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [35, 45, 44, 34],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [35, 46, 52, 45],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [37, 47, 46, 36],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [42, 41, 49, 48],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [41, 43, 49, 49],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [44, 50, 49, 43],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [45, 51, 50, 44],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [45, 52, 58, 51],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [46, 53, 52, 52],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [49, 54, 55, 48],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [49, 50, 56, 56],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [50, 51, 57, 57],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [51, 58, 57, 57],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [60, 61, 62, 59],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [64, 60, 59, 63],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [66, 62, 61, 65],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [63, 59, 62, 66],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [65, 61, 60, 64],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [68, 69, 70, 67],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [72, 68, 67, 71],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [74, 70, 69, 73],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [71, 67, 70, 74],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [73, 69, 68, 72],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [75, 76, 77, 77],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [75, 77, 78, 78],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [76, 79, 77, 77],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [80, 78, 81, 81],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [80, 81, 82, 82],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [78, 77, 83, 83],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [78, 83, 81, 81],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [77, 79, 84, 84],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [77, 84, 83, 83],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [79, 85, 86, 86],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [79, 86, 84, 84],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [82, 81, 87, 87],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [81, 83, 88, 88],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [81, 88, 87, 87],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [83, 84, 89, 89],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [83, 89, 88, 88],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [84, 86, 90, 90],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 1, 5, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [1, 4, 6, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 11, 9, 9],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 16, 13, 13],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [17, 10, 18, 18],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 19],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 9, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 20, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 21, 21],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 21, 20, 20],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 22, 23, 23],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 23, 21, 21],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [22, 14, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [22, 24, 23, 23],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 13, 25, 25],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [14, 25, 24, 24],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [13, 16, 26, 26],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 26, 25, 25],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 27, 28, 28],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 28, 26, 26],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 20, 29, 29],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 29, 30, 30],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 21, 31, 31],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 31, 29, 29],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [23, 24, 32, 32],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [24, 25, 33, 33],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [24, 33, 32, 32],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [25, 26, 34, 34],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 34, 33, 33],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [30, 29, 35, 35],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 2, 9, 9],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 11, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 7, 7],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 7, 11, 11],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 6, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 12, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 10, 15, 15],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 9, 16, 16],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 16, 15, 15],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 17, 16, 16],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 7, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [11, 13, 17, 17],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 10, 10],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 10, 7, 7],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 0, 3, 3],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 3, 10, 10],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 11, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 13, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 8, 15, 15],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 16, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 10, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 3, 12, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 12, 17, 17],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 11, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 18, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 20, 20],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 20, 21, 21],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 17, 22, 22],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [17, 12, 19, 19],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 10, 11, 11],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [12, 5, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 14, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 4, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 15, 14, 14],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 8, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 7, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 18, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 19, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 20, 20],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 20, 19, 19],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 13, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 22, 22],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [13, 22, 21, 21],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 15, 23, 23],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 23, 22, 22],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 19, 24, 24],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 24, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 22, 26, 26],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 6, 5, 5],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 7],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 5, 8, 8],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 8, 7, 7],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 9, 10, 10],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 10, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 12, 10, 10],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 0, 3, 3],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [11, 3, 12, 12],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 15, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 16, 17, 17],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 10, 18, 18],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 16],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 12, 19, 19],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 19, 18, 18],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 3, 14, 14],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [12, 14, 19, 19],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [14, 13, 20, 20],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 20, 21, 21],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 22, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 16, 23, 23],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [16, 18, 24, 24],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 19, 25, 25],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 25, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 21, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [26, 23, 27, 27],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 8, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 9, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 10, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 5, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 4, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 12, 11, 11],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 7, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 8, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 15, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 16, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 11, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 17, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 12, 18, 18],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 18, 17, 17],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 19, 18, 18],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [20, 14, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 15, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 11, 8, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 13, 11, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 13, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 14, 15, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 16, 14, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 17, 18, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 19, 17, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 20, 19, 11],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 15, 20, 13],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 15],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 23, 21, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [18, 17, 25, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [17, 19, 25, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 26, 25, 19],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 22, 26, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 27, 28, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [25, 29, 30, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [26, 31, 29, 25],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [22, 28, 31, 26],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [29, 31, 32, 32],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 28, 33, 33],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [35, 36, 37, 34],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [39, 35, 34, 38],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [41, 37, 36, 40],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [38, 34, 37, 41],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [40, 36, 35, 39],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 10, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 12, 10, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 13, 12, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 14, 13, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [15, 11, 17, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 10, 17, 17],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 18, 17, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [13, 19, 18, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 20, 19, 13],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [14, 21, 29, 20],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [16, 23, 24, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 25, 23, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 27, 26, 18],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [20, 28, 27, 19],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 29, 38, 28],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [24, 31, 32, 30],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 33, 31, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [25, 34, 33, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [26, 35, 34, 25],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [27, 36, 35, 26],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [28, 37, 36, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [28, 38, 49, 37],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [39, 40, 38, 29],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [39, 41, 40, 40],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 32, 41, 41],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 31, 44, 43],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [31, 33, 45, 44],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [33, 34, 45, 45],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [35, 46, 45, 34],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [36, 47, 46, 35],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [37, 48, 47, 36],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [37, 49, 57, 48],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [40, 50, 49, 38],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [44, 51, 52, 43],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [45, 53, 51, 44],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [46, 54, 53, 45],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [47, 55, 54, 46],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [48, 56, 55, 47],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [48, 57, 56, 56],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [53, 58, 59, 51],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [54, 60, 58, 53],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [55, 61, 60, 54],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [56, 62, 61, 55],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [59, 58, 63, 63],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [65, 66, 67, 64],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [69, 65, 64, 68],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [71, 67, 66, 70],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [68, 64, 67, 71],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [70, 66, 65, 69],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [73, 74, 75, 72],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [77, 73, 72, 76],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [79, 75, 74, 78],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [76, 72, 75, 79],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [78, 74, 73, 77],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 3, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 8, 8],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 8, 6, 6],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 4, 9, 9],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 9, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [4, 10, 11, 11],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 11, 9, 9],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 6, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 12, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 8, 14, 14],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 14, 12, 12],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 9, 15, 15],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 15, 14, 14],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 16, 16],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 16, 15, 15],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 14, 17, 17],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 17, 18, 18],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 15, 19, 19],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 19, 17, 17],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 4, 10, 10],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 10, 11, 11],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 12, 13, 13],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 13, 10, 10],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 14, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 6, 8, 8],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 8, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 16, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 19, 20, 20],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 20, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 11, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [21, 22, 23, 23],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 10, 24, 24],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 24, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 13, 25, 25],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [10, 25, 24, 24],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [13, 14, 26, 26],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 26, 25, 25],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 8, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 17, 26, 26],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 16, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 24, 28, 28],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [24, 25, 29, 29],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [24, 29, 28, 28],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 0, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [4, 2, 5, 5],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 7, 8, 8],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 8, 5, 5],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 0, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 2, 8, 8],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 6, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 5, 15, 15],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 15, 13, 13],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 8, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 16, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 2, 10, 10],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 10, 16, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 9, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 13, 19, 19],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 15, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 20, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 21, 21],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [15, 21, 20, 20],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [16, 10, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 18, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 20, 22, 22],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [21, 18, 23, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 5, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 11, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 12, 11, 11],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 3, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 16, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 17, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 18, 18],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 18, 17, 17],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 8, 19, 19],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 19, 18, 18],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 11, 20, 20],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [8, 20, 19, 19],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [11, 12, 21, 21],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 21, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 22, 21, 21],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 16, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 19, 25, 25],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [19, 20, 26, 26],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [19, 26, 25, 25],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [20, 21, 27, 27],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [20, 27, 26, 26],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 3, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [3, 7, 6, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 4, 8, 8],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 8, 7, 7],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 9, 10, 10],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 10, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 10, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 12, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [11, 0, 2, 2],
-        color: 0x28e2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [11, 2, 12, 12],
-        color: 0x28e2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 1, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 13, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 15, 15],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 15, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [16, 7, 17, 17],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 6, 18, 18],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 18, 17, 17],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 10, 19, 19],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 19, 18, 18],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 12, 20, 20],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 20, 19, 19],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 2, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 20, 20],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 13, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 23, 23],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 23, 21, 21],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 24, 25, 25],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 19, 24, 24],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 26, 24, 24],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 27, 26, 26],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [20, 14, 22, 22],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 22, 27, 27],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [21, 23, 28, 28],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 7, 7],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 2, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 9, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 11, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 12, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 8, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 13, 12, 12],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 9, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 15, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 12, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 16, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 17, 17],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 11, 8, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 13, 11, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 13, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 14, 15, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 16, 14, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 17, 18, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 19, 17, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 20, 19, 11],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 15, 20, 13],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 15],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 23, 21, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 24, 25, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 26, 24, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 27, 26, 19],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 22, 27, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 28, 29, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 30, 28, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 31, 32, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [26, 33, 31, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [27, 34, 33, 26],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [22, 29, 34, 27],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [28, 35, 36, 29],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [30, 37, 35, 28],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [31, 38, 39, 32],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [33, 40, 38, 31],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [34, 41, 40, 33],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [29, 36, 41, 34],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 43, 44, 44],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [46, 44, 43, 45],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [46, 42, 44, 44],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [47, 45, 43, 43],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [49, 50, 51, 48],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [53, 49, 48, 52],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [55, 51, 50, 54],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [52, 48, 51, 55],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [54, 50, 49, 53],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 10, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 12, 10, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 13, 12, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 14, 13, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 15, 16, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 17, 15, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [13, 18, 17, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 19, 18, 13],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [15, 20, 21, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 22, 20, 15],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [18, 23, 22, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 24, 23, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 25, 26, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 27, 25, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [23, 28, 27, 22],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [24, 29, 28, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [30, 31, 32, 32],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [34, 32, 31, 33],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [34, 30, 32, 32],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [35, 33, 31, 31],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [37, 38, 39, 36],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [41, 37, 36, 40],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [43, 39, 38, 42],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [40, 36, 39, 43],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [42, 38, 37, 41],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [8, 11, 9, 9],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [10, 12, 11, 11],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 15, 15],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 15, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [5, 7, 16, 16],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 16, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 9, 17, 17],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 18, 18],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 17],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 12, 19, 19],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 18],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 20, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 15, 22, 22],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 22, 20, 20],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [5, 8, 9, 9],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 9, 6, 6],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 0, 3, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 3, 9, 9],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 6, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 12, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 9, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 14, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 3, 11, 11],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [9, 11, 14, 14],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [11, 10, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 12, 16, 16],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 14, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 11, 18, 18],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 8, 9, 9],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 9, 6, 6],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 0, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 3, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 7, 13, 13],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 6, 14, 14],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 14, 13, 13],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 9, 15, 15],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 15, 14, 14],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 3, 11, 11],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 15, 15],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 14, 16, 16],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [14, 15, 17, 17],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [14, 17, 16, 16],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [15, 11, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 18, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 3, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 11, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 12, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 13, 14, 14],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 14, 12, 12],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 16, 16],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 16, 14, 14],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 7, 17, 17],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [15, 17, 16, 16],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 6, 18, 18],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [7, 18, 17, 17],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 19, 18, 18],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 9, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 12, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 22, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 23, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 16, 24, 24],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [16, 17, 25, 25],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [16, 25, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [17, 18, 26, 26],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 26, 25, 25],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [20, 21, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 2, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 8, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 8, 6, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 4, 9, 9],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 9, 8, 8],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 10, 11, 11],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 11, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 12, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 9, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 0, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 2, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 6, 8, 8],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 5, 9, 9],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 2, 10, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [5, 10, 9, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [8, 9, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 11, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 10, 13, 13],
-        color: 0x5165,
+        color: 0x522,
     },
     IndexedPolygon {
         vertices: [9, 13, 11, 11],
-        color: 0x5165,
+        color: 0x522,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 7, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 8, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 14, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 2, 17, 17],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 17, 16, 16],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 18, 17, 17],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 5, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 19, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 8, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 21, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 22, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 23, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 16, 24, 24],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 24, 25, 25],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 17, 26, 26],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 26, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 18, 27, 27],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 27, 26, 26],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [20, 19, 28, 28],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 21, 29, 29],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 22, 30, 30],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 30, 29, 29],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [25, 24, 31, 31],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [24, 26, 32, 32],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 6, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [7, 4, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 10, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 11, 10, 10],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 11, 8, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 13, 11, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 13, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 14, 15, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 16, 14, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 17, 18, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 19, 17, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 20, 19, 11],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 15, 20, 13],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 15],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 23, 21, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 24, 25, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 26, 24, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 27, 26, 19],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 22, 27, 20],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 28, 29, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 30, 28, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 31, 32, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [26, 33, 31, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [27, 34, 33, 26],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [22, 29, 34, 27],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [36, 37, 38, 35],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [40, 36, 35, 39],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [42, 38, 37, 41],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [39, 35, 38, 42],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [41, 37, 36, 40],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [43, 44, 45, 45],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [47, 44, 43, 46],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [48, 46, 43, 43],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [47, 45, 44, 44],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [49, 1, 0, 0],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [50, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [51, 7, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [52, 10, 7, 7],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [53, 12, 10, 10],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [54, 0, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 10, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 12, 10, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 13, 12, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 14, 13, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 15, 16, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 17, 15, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [13, 18, 17, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [14, 19, 18, 13],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [15, 20, 21, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 22, 20, 15],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [18, 23, 22, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 24, 23, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [26, 27, 28, 25],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [30, 26, 25, 29],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [32, 28, 27, 31],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [29, 25, 28, 32],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [31, 27, 26, 30],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [33, 34, 35, 35],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [37, 34, 33, 36],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [38, 36, 33, 33],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [37, 35, 34, 34],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [39, 1, 0, 0],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [40, 4, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [41, 6, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [42, 8, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 2, 8, 8],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 8, 7, 7],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 9, 8, 8],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 10, 10],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 10, 9, 9],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 11, 12, 12],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 12, 10, 10],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 13, 12, 12],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 8, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 16, 16],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 16, 14, 14],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 10, 17, 17],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 17, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 12, 18, 18],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 14, 19, 19],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 20, 20],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 17, 21, 21],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 18, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 7, 7],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 10, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 2, 10, 10],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 1, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 12, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 4, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 14, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 7, 16, 16],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 16, 17, 17],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 8, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 16],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 19, 19],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 19, 18, 18],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 2, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 13, 19, 19],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 12, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 20, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 22, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 16, 23, 23],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 23, 24, 24],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 18, 25, 25],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 25, 23, 23],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [19, 13, 21, 21],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 21, 26, 26],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 8, 9, 9],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 9, 6, 6],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 0, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 3, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 6, 10, 10],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 11, 10, 10],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 3, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 12, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 7, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 9],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 15],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 15, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [14, 16, 15, 15],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 4, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 19, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 21, 21],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 21, 20, 20],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 11, 22, 22],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 23, 23],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 23, 22, 22],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 15, 24, 24],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 24, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 25, 25],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 25, 24, 24],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 26, 27, 27],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 27, 25, 25],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [26, 5, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [26, 18, 27, 27],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 19, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 28, 29, 29],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [23, 24, 30, 30],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [23, 30, 31, 31],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 2, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 8, 8],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 8, 7, 7],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 9, 10, 10],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 10, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 5, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 12, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 8, 13, 13],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 13, 12, 12],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 10, 14, 14],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 14, 13, 13],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 7, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [8, 2, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 4, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 11, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 7, 13, 13],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 13, 11, 11],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 10, 13, 13],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 9, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 11, 16, 16],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 16, 17, 17],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 13, 18, 18],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 18, 16, 16],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 10, 15, 15],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 15, 18, 18],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 14, 19, 19],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 16, 20, 20],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 11, 9, 9],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 2, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 16, 16],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 16, 14, 14],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 17, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 18, 18],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 18, 17, 17],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 19, 19],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 19, 18, 18],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 13, 20, 20],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 21, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 23, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 27, 26, 26],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 11, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 0, 3, 3],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [12, 3, 13, 13],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 14, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 16, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 8, 17, 17],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 17, 18, 18],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 11, 19, 19],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 19, 17, 17],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 13, 20, 20],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 3, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 15, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 17, 23, 23],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [17, 19, 24, 24],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [19, 20, 25, 25],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 15, 26, 26],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 12, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 13, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 14, 14],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 14, 13, 13],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 10, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 14, 18, 18],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 11, 11],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 6, 12, 12],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 12, 11, 11],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 13, 13],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 13, 12, 12],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 9, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 16, 16],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 16, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 12, 17, 17],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 17, 16, 16],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 13, 18, 18],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 18, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 14, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 21, 21],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [17, 18, 22, 22],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 11, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 0, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 3, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 14, 15, 15],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 16, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 8, 17, 17],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 17, 18, 18],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 11, 19, 19],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 19, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 13, 20, 20],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 3, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 14, 21, 21],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 17, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 19, 24, 24],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [19, 20, 25, 25],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 15, 26, 26],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 12, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 15],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [14, 8, 16, 16],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 16, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 7, 17, 17],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 17, 16, 16],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 18, 18],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 18, 17, 17],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 3, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 10, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 19, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 21, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 22, 23, 23],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 24, 22, 22],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 11, 20, 20],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 20, 25, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [23, 22, 26, 26],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 2, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 11, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 12, 12],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 12, 11, 11],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 8, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 13, 12, 12],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [14, 10, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 9, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 16, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 17, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 12, 18, 18],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 18, 17, 17],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 13, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 19, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 20, 19, 19],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 16, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 22, 22],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 8, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 11, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 0, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 2, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 12, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 14, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [15, 7, 16, 16],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 9, 17, 17],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 18, 18],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 3, 13, 13],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [11, 13, 18, 18],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [13, 12, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 16, 22, 22],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 17, 23, 23],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 13, 25, 25],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [12, 2, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 4, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 14, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 15, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 16, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 17, 17],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [8, 17, 16, 16],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [19, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 22, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 3, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 10, 11, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 1, 7, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 1, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 13, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 3, 1, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 1, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 9, 12, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 11, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 16, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 14, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 18, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 6, 19, 19],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [15, 19, 20, 20],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 21, 22, 22],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 22, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 8, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 23, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 10, 17, 17],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 17, 23, 23],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 7, 9, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 4, 16, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 3, 1, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 17, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 12, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 19, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 14, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 20, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 16, 21, 21],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 21, 20, 20],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 9, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 3, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 0, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 11, 11],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 6, 12, 12],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 12, 11, 11],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 13, 12, 12],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 9, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 16, 16],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 16, 14, 14],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 12, 17, 17],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 17, 16, 16],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 13, 18, 18],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [12, 18, 17, 17],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [15, 14, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 21, 21],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 18, 22, 22],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 10, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 2, 10, 10],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 1, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 12, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 14, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 7, 16, 16],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 6, 17, 17],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 8, 17, 17],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [8, 18, 17, 17],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [8, 10, 19, 19],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 19, 18, 18],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 2, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 13, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 12, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 20, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 22, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 23, 24, 24],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 18, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 25, 23, 23],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 13, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 21, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 7, 4, 4],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 2, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 4, 11, 11],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 7, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 12, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 10, 12, 12],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 13, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 10, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 15, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 12, 10, 10],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 13, 14, 14],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 14, 12, 12],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 15, 14, 14],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 2, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 19, 19],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 19, 17, 17],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 21, 21],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 22, 22],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 22, 21, 21],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 14, 23, 23],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [12, 23, 22, 22],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [14, 15, 24, 24],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 24, 23, 23],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 19, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 26, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 22, 27, 27],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 27, 28, 28],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [22, 23, 29, 29],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [22, 29, 27, 27],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 4, 7, 7],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 7, 5, 5],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 5, 8, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [5, 7, 9, 9],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 5, 10, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 4, 2, 1],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 3],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [7, 2, 4, 4],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 9, 11, 11],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 12, 11, 11],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 13, 12, 12],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 14, 15, 15],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 11, 14, 14],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 12, 14, 14],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 12, 16, 16],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 13, 18, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 20, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 21, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [23, 22, 24, 24],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 3, 7, 6],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 9, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [9, 8, 7, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [13, 14, 11, 11],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [11, 14, 15, 15],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [17, 19, 20, 18],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [20, 19, 21, 21],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [21, 19, 17, 17],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [20, 16, 18, 18],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [22, 23, 24, 24],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [27, 24, 26, 26],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [28, 29, 30, 30],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [30, 29, 31, 31],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [29, 32, 31, 31],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [29, 33, 32, 32],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [30, 34, 35, 35],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [30, 31, 34, 34],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [31, 32, 34, 34],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [34, 32, 36, 36],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [36, 32, 33, 37],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [37, 33, 39, 38],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [40, 41, 42, 42],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [43, 44, 45, 42],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [45, 44, 46, 46],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [47, 36, 37, 37],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [9, 8, 10, 10],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [11, 8, 7, 7],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 12],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [15, 14, 16, 16],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [17, 13, 12, 12],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [13, 16, 14, 14],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [17, 12, 15, 15],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [20, 19, 21, 21],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [19, 22, 21, 21],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [19, 23, 22, 22],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 24, 25, 25],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 21, 24, 24],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [21, 22, 24, 24],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [24, 22, 26, 26],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [28, 29, 30, 27],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [29, 31, 32, 30],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [33, 26, 22, 34],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [34, 22, 23, 35],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 12, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 14, 8, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 4, 5, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 8, 4, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 8, 11, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 12, 13, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 15, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 16, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 20, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 18, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 6, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 20, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 8, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 11, 11],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 6, 12, 12],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 12, 11, 11],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 8, 13, 13],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 13, 12, 12],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 9, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 16, 16],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 16, 14, 14],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 12, 17, 17],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 17, 16, 16],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 13, 18, 18],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 18, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 14, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 20, 20],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 21, 21],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [22, 23, 24, 24],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [23, 25, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [23, 26, 24, 24],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [24, 26, 27, 27],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 11, 8, 8],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 0, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 3, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 14, 14],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 14, 15, 15],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 16, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 8, 17, 17],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 17, 18, 18],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 11, 19, 19],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 19, 17, 17],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 13, 20, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 3, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 21, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 23, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 17, 24, 24],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [18, 24, 25, 25],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [17, 19, 26, 26],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 26, 24, 24],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 27, 26, 26],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 15, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [20, 22, 27, 27],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 2, 11, 11],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 12, 12],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 12, 11, 11],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 7, 7],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 7, 12, 12],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 6, 13, 13],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 13, 14, 14],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 11, 15, 15],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 15, 16, 16],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 12, 17, 17],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 17, 15, 15],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 7, 14, 14],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 14, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 13, 18, 18],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 15, 19, 19],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [15, 17, 20, 20],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [17, 14, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 11, 9, 9],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 12, 11, 11],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 15, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 16, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 11, 18, 18],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 12, 19, 19],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 18],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [14, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 20, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 15, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 22, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7226,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [5, 2, 1, 1],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 6],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [9, 8, 10, 10],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [11, 7, 6, 6],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [11, 6, 9, 9],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [14, 15, 16, 16],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [14, 16, 17, 17],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [20, 19, 21, 21],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 22, 21, 21],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [19, 23, 22, 22],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [20, 24, 25, 25],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [20, 21, 24, 24],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 22, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [24, 22, 26, 26],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [14, 15, 16, 16],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [17, 14, 16, 16],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [21, 22, 19, 19],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [19, 22, 23, 23],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [25, 27, 28, 26],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [28, 27, 29, 29],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [29, 27, 25, 25],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [28, 24, 26, 26],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [30, 31, 32, 32],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [32, 31, 33, 33],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [31, 34, 33, 33],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [31, 35, 34, 34],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [32, 36, 37, 37],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [32, 33, 36, 36],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [33, 34, 36, 36],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [36, 34, 38, 38],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 4],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 13],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [14, 9, 8, 15],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 15],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 17, 19, 19],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 20, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 21, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 22, 23, 23],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 19, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 20, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [22, 20, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 2, 3, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 3, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 3],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 5],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 1, 0, 7],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 4, 2, 1],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [0, 3, 5, 7],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 13],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [14, 9, 8, 15],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 15],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 16],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 20, 21, 19],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [20, 22, 23, 21],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [22, 17, 16, 23],
-        color: 0x2125,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [22, 20, 18, 17],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [16, 19, 21, 23],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [25, 26, 27, 24],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [26, 28, 29, 27],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [28, 30, 31, 29],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [30, 25, 24, 31],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [30, 28, 26, 25],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [24, 27, 29, 31],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [33, 34, 41, 32],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [35, 36, 38, 37],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [38, 36, 40, 39],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [41, 34, 42, 42],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [43, 44, 45, 45],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [46, 47, 44, 44],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [48, 49, 47, 47],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [50, 51, 49, 49],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [52, 53, 54, 54],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [55, 56, 53, 53],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [57, 58, 56, 56],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [45, 44, 59, 59],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [45, 59, 60, 60],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [44, 47, 61, 61],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [44, 61, 59, 59],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [47, 49, 62, 62],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [47, 62, 61, 61],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [51, 54, 63, 63],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [54, 53, 64, 64],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [54, 64, 63, 63],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [53, 56, 65, 65],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [53, 65, 64, 64],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [56, 58, 66, 66],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [56, 66, 65, 65],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [60, 59, 36, 36],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [60, 36, 35, 35],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [59, 61, 40, 40],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [59, 40, 36, 36],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [61, 62, 67, 67],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [61, 67, 40, 40],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [63, 64, 41, 41],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [63, 41, 68, 68],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [64, 65, 32, 32],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [64, 32, 41, 41],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [65, 66, 69, 69],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [65, 69, 32, 32],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 9, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 10, 9, 9],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 2, 12, 12],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 13],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 14, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 14, 4, 4],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [14, 15, 4, 4],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 15, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [15, 16, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 9, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 17, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 17],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 12, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 22, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 22, 23, 23],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 23, 15, 15],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 23, 24, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 24, 16, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 17, 25, 25],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 25, 24, 24],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 26, 26],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 26, 25, 25],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [18, 27, 26, 26],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [28, 20, 29, 29],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [28, 29, 30, 30],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [20, 21, 31, 31],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 31, 29, 29],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 22, 32, 32],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 32, 31, 31],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 33, 32, 32],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [24, 25, 34, 34],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [24, 34, 35, 35],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [25, 26, 36, 36],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [25, 36, 34, 34],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [26, 37, 36, 36],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [30, 29, 38, 38],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [29, 31, 39, 39],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [31, 32, 40, 40],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [32, 33, 41, 41],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [35, 34, 42, 42],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [34, 36, 43, 43],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [36, 37, 44, 44],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 12, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [11, 0, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 3, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 8, 16, 16],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 10, 17, 17],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 17, 16, 16],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 12, 18, 18],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 3, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 14, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 11, 9, 9],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 0, 3, 3],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 12, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 14, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [15, 7, 16, 16],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 9, 17, 17],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 16],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 11, 18, 18],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 17],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 3, 13, 13],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [11, 13, 18, 18],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [13, 12, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 19, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 21, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 16, 23, 23],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [18, 13, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 2, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 4, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 14, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 15, 15],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 15, 14, 14],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 16, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 17, 16, 16],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 22, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 13, 15, 15],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 16, 15, 15],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 17, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 18, 19, 19],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [14, 15, 18, 18],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 16, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 16, 20, 20],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 13, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 16, 15, 15],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [13, 17, 16, 16],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 18, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 15, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 18, 18],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 16, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 2, 3, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 8, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 7, 0, 0],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [11, 10, 12, 12],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [15, 14, 9, 9],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [16, 17, 19, 18],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [19, 17, 21, 20],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 22, 23, 23],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 19, 22, 22],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [19, 20, 24, 22],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [5, 4, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [7, 6, 1, 1],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 4, 2, 1],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 13],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [14, 9, 8, 15],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 15],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [22, 23, 16, 16],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [16, 18, 20, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [27, 25, 29, 28],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [27, 28, 32, 30],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 3, 5, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 5, 7, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 8, 9, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 13],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 13, 14, 14],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 15, 16, 16],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [12, 16, 13, 13],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [14, 13, 17, 17],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 17, 18, 18],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [13, 16, 19, 19],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [13, 19, 17, 17],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [18, 17, 5, 5],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [18, 5, 3, 3],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [17, 19, 8, 8],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 8, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 0, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 5, 9, 9],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [5, 7, 10, 10],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 10, 9, 9],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 2, 11, 11],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [7, 11, 10, 10],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 5, 10, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 12, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [8, 4, 5, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 5, 11, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 13, 16, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 8, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 11, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 8, 4, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 4, 5, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 12, 8, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 8, 4, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [5, 4, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [7, 6, 1, 1],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [6, 4, 2, 1],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 13],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [14, 9, 8, 15],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 15],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [22, 23, 16, 16],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [16, 18, 20, 22],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 28, 27, 27],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 29, 28, 28],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [27, 28, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [30, 28, 32, 32],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 3],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 8, 10, 10],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 11, 10, 10],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 12, 11, 11],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 13, 14, 14],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 10, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 11, 13, 13],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 11, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [3, 4, 2, 1],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 3],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 5],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [9, 10, 8, 7],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 2, 6, 10],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 4, 6, 6],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [6, 8, 10, 10],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 12],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 12, 15, 15],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [17, 15, 14, 14],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [19, 20, 21, 18],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [22, 23, 20, 19],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [21, 20, 23, 23],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 28, 27, 27],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 29, 28, 28],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [27, 28, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [30, 28, 32, 32],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [0, 2, 4, 3],
-        color: 0x3945,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [9, 8, 7, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 11, 13, 13],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [11, 14, 13, 13],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [11, 15, 14, 14],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [12, 16, 17, 17],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 13, 16, 16],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [13, 14, 16, 16],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 14, 18, 18],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 4, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 2, 14, 0],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 0, 4, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 5, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 10],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 9, 13, 12],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [15, 16, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 19, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 23, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [21, 24, 22, 22],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [23, 25, 26, 26],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [23, 26, 24, 24],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [25, 15, 18, 18],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [25, 18, 26, 26],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [18, 17, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 27, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 29, 27, 27],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [30, 22, 31, 31],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [22, 24, 32, 32],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [22, 32, 31, 31],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [24, 26, 33, 33],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [24, 33, 32, 32],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [26, 18, 28, 28],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [26, 28, 33, 33],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [28, 27, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [28, 9, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [27, 13, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [34, 31, 0, 0],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [31, 32, 5, 5],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [31, 5, 0, 0],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [32, 33, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [32, 6, 5, 5],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [33, 28, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [33, 7, 6, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 5, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 6, 9, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 10],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 15, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 16, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 17, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 19, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [20, 22, 19, 19],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [21, 23, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [24, 14, 25, 25],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 26, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 27, 27],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 27, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 19, 28, 28],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 28, 27, 27],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 22, 29, 29],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 29, 28, 28],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [22, 30, 29, 29],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [31, 25, 0, 0],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [25, 26, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [25, 3, 0, 0],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [26, 27, 32, 32],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [26, 32, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [27, 28, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [27, 6, 32, 32],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [28, 29, 9, 9],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [28, 9, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [29, 33, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 0, 4, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 7, 9, 9],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 13],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [12, 15, 14, 14],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 16, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 17, 18, 18],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [13, 14, 17, 17],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [14, 15, 17, 17],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 15, 19, 19],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3965,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 3, 2, 2],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [10, 5, 8, 8],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 7, 12, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 15],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 14, 16, 16],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 17, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 18, 17, 17],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 19, 20, 20],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 19, 19],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 17, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 17, 21, 21],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 7, 0, 0],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [0, 2, 4, 6],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [11, 10, 12, 12],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [15, 14, 9, 9],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 16],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [18, 20, 21, 19],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [20, 22, 23, 21],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [22, 17, 16, 23],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [22, 20, 18, 17],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 19, 21, 23],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [25, 28, 27, 27],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [25, 29, 28, 28],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [27, 28, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [30, 28, 32, 32],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [5, 4, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [7, 6, 1, 1],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 4, 2, 1],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 13],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [14, 9, 8, 15],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 15],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [18, 19, 20, 20],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [22, 23, 16, 16],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [16, 18, 20, 22],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 28, 27, 27],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [25, 29, 28, 28],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [27, 28, 30, 30],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [30, 28, 32, 32],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [6, 7, 0, 0],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [0, 2, 4, 6],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x2145,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [11, 10, 12, 12],
-        color: 0x2946,
+        color: 0x223,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [15, 14, 9, 9],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [14, 12, 10, 9],
-        color: 0x18e4,
+        color: 0x112,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 16],
-        color: 0xeb83,
+        color: 0xe71,
     },
     IndexedPolygon {
         vertices: [18, 20, 21, 19],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [20, 22, 23, 21],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [22, 17, 16, 23],
-        color: 0xd323,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [22, 20, 18, 17],
-        color: 0x9a62,
+        color: 0x941,
     },
     IndexedPolygon {
         vertices: [16, 19, 21, 23],
-        color: 0xdb43,
+        color: 0xd61,
     },
     IndexedPolygon {
         vertices: [24, 25, 26, 26],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [26, 25, 27, 27],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [25, 28, 27, 27],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [25, 29, 28, 28],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [26, 30, 31, 31],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [26, 27, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [27, 28, 30, 30],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [30, 28, 32, 32],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 6, 8, 8],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 8, 8],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 10, 9, 9],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 11, 12, 12],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 8, 11, 11],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 9, 11, 11],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 9, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 8],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 12, 14, 14],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 15, 14, 14],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 16, 15, 15],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 17, 18, 18],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 14, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [14, 15, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 15, 19, 19],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3965,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 11],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [15, 16, 14, 13],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 19],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [19, 18, 20, 20],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [18, 21, 20, 20],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [18, 22, 21, 21],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 23, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 20, 23, 23],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [20, 21, 23, 23],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [23, 21, 25, 25],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 4, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 7, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [4, 8, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 9, 10, 10],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 6, 9, 9],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 7, 9, 9],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 7, 11, 11],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 10, 10],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 10, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 12, 10, 10],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [11, 0, 3, 3],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 3, 12, 12],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 15, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [8, 16, 17, 17],
-        color: 0x61c5,
+        color: 0x632,
     },
     IndexedPolygon {
         vertices: [7, 10, 18, 18],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 16],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 12, 19, 19],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 19, 18, 18],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 3, 14, 14],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 14, 19, 19],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [14, 13, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 20, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 22, 20, 20],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [17, 16, 23, 23],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 18, 24, 24],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 19, 25, 25],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 25, 24, 24],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [19, 14, 21, 21],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 21, 25, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 2, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 12, 11, 11],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 5, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 13, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 14, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 15, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 16, 15, 15],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 13, 17, 17],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 14, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 4, 2, 1],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 6],
-        color: 0x3965,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 11, 8, 7],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 13, 11, 10],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [14, 15, 13, 12],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [16, 17, 15, 14],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 9, 17, 16],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [9, 8, 13, 17],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 11, 13, 13],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 15, 17, 17],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [19, 20, 21, 18],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [22, 23, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [24, 23, 25, 25],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [23, 26, 25, 25],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [23, 27, 26, 26],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [24, 28, 29, 29],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [24, 25, 28, 28],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [25, 26, 28, 28],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [28, 26, 30, 30],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [6, 7, 2, 2],
-        color: 0x3124,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [12, 13, 10, 9],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 13, 12],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 17, 15, 14],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [18, 19, 17, 16],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 11, 19, 18],
-        color: 0x3945,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 10, 15, 19],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 13, 15, 15],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 17, 19, 19],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 22, 23, 20],
-        color: 0x20c3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [21, 24, 22, 22],
-        color: 0x20e3,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [25, 23, 22, 22],
-        color: 0x2904,
+        color: 0x222,
     },
     IndexedPolygon {
         vertices: [26, 27, 28, 28],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [28, 27, 29, 29],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [27, 30, 29, 29],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [27, 31, 30, 30],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [28, 32, 33, 33],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [28, 29, 32, 32],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [29, 30, 32, 32],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [32, 30, 34, 34],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 2, 5, 5],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 5, 5],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [5, 1, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x3945,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 11],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [14, 13, 15, 15],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 16, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 17, 16, 16],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 18, 19, 19],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 15, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 16, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 0, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 2, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 9, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 3, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 8, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 2, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 12, 10, 10],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 14, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 16, 17, 17],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 6, 18, 18],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [16, 18, 17, 17],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 5, 19, 19],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 19, 18, 18],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 8, 20, 20],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 20, 19, 19],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 10, 22, 22],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [11, 22, 23, 23],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [10, 12, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 24, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 14, 25, 25],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 25, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 26, 27, 27],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 19, 28, 28],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 28, 26, 26],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [19, 20, 29, 29],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 29, 28, 28],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [20, 21, 30, 30],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [20, 30, 29, 29],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 11, 23, 23],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [21, 23, 30, 30],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [22, 24, 31, 31],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 2, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 4, 7, 7],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 7, 5, 5],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 6, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 5, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 11, 9, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 12, 11, 11],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 13, 14, 14],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 14, 12, 12],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 3, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 5, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 2, 5, 5],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 3, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 0],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 10, 9, 9],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 11, 10, 10],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 12, 11, 11],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 6, 0, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 6, 8, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 9, 13, 12],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 12],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 13, 16, 16],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 9, 18, 18],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [13, 18, 16, 16],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [9, 8, 19, 19],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 19, 18, 18],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 6, 20, 20],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 20, 19, 19],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 0, 2, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 8, 11, 9],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 9],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 6, 2, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 11, 15, 15],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [12, 15, 16, 16],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [11, 8, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 17, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 6, 18, 18],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 18, 19, 19],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 14, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 20, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 22, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [21, 12, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [21, 16, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 10, 9, 9],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 11, 12, 12],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [13, 11, 14, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 14, 0, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [4, 2, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 5, 5],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 1, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 5, 8, 8],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 2, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 4, 4],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [4, 1, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 7, 8, 8],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 8, 5, 5],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 0, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 2, 8, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 6, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 5, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 13, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 8, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 14, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 2, 10, 10],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 10, 14, 14],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 9, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 15, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 18, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 14, 19, 19],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 19, 18, 18],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 10, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 16, 19, 19],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 11],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [9, 11, 8, 8],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 12, 11, 11],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 13, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 15, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 16, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 17, 17],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 17, 16, 16],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 11, 18, 18],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [8, 18, 17, 17],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [11, 12, 19, 19],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 13, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 16, 22, 22],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 22, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 23, 23],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 23, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 23],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 19, 25, 25],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 12, 12],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 12, 10, 10],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 13, 13],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 13, 12, 12],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 9, 14, 14],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 14, 13, 13],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 10, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 16, 16],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 13, 17, 17],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 14, 18, 18],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 11, 8, 8],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 13, 11, 11],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [12, 0, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 3, 13, 13],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 14, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 16, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 8, 17, 17],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 17, 18, 18],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 11, 19, 19],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [8, 19, 17, 17],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [11, 13, 20, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 20, 19, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 3, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 14, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 17, 23, 23],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [17, 19, 24, 24],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [19, 20, 25, 25],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [20, 15, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 6, 6],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 8, 9, 9],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 9, 6, 6],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [8, 10, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 13],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 5, 15, 15],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [14, 15, 12, 12],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [5, 4, 16, 16],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 16, 15, 15],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 17, 18, 18],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [4, 18, 16, 16],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [17, 2, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 7, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 6, 19, 19],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [7, 19, 20, 20],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [6, 9, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 21, 19, 19],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 15, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 22, 23, 23],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 16, 24, 24],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 24, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [16, 18, 25, 25],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 25, 24, 24],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [18, 7, 20, 20],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [18, 20, 25, 25],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [20, 19, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [19, 21, 27, 27],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [19, 27, 26, 26],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [23, 22, 28, 28],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 12, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 13, 13],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 13, 12, 12],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 14, 14],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 14, 13, 13],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 15, 14, 14],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [10, 12, 16, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 13, 17, 17],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 4],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [8, 9, 6, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 9, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 10, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 12, 13, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 14, 12, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 11, 14, 9],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 15, 16, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 17, 18, 13],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [14, 19, 17, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 16, 19, 14],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 20, 21, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 22, 23, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 24, 22, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 21, 24, 19],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 26, 27, 27],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [29, 27, 26, 28],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [29, 25, 27, 27],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [30, 28, 26, 26],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [32, 33, 34, 31],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [36, 32, 31, 35],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [38, 34, 33, 37],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [35, 31, 34, 38],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [37, 33, 32, 36],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [39, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [40, 24, 21, 21],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [41, 22, 24, 24],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [42, 23, 22, 22],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 13, 11, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 14, 15, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 16, 14, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 7],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 20, 19, 11],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 15],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 23, 21, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 16],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [18, 25, 24, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 26, 25, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 27, 26, 19],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 28, 29, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 30, 28, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 31, 30, 23],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 32, 31, 24],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [26, 33, 32, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [27, 34, 33, 26],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [35, 36, 37, 37],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [39, 37, 36, 38],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [39, 35, 37, 37],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [40, 38, 36, 36],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [42, 43, 44, 41],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [46, 42, 41, 45],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [48, 44, 43, 47],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [45, 41, 44, 48],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [47, 43, 42, 46],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [49, 28, 30, 30],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [50, 29, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [51, 33, 34, 34],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [52, 32, 33, 33],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [53, 31, 32, 32],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [54, 30, 31, 31],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 7, 4, 4],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 2, 7, 7],
-        color: 0x30e2,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [12, 5, 13, 13],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 4, 14, 14],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 14, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [4, 7, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 15, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 10, 15, 15],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 9, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 16, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 14, 18, 18],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 18, 19, 19],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 20, 20],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 20, 18, 18],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [15, 10, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 17, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 3, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 2, 8, 8],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 3, 10, 10],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 10, 8, 8],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 11, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 12, 10, 10],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 13, 14, 14],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 14, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 6, 15, 15],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [13, 15, 14, 14],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [6, 5, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 16, 15, 15],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 9, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 8, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 19, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 21, 21],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 21, 20, 20],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [14, 23, 22, 22],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [15, 16, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [15, 24, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [16, 25, 26, 26],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [22, 23, 28, 28],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 6, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 4, 4],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 4],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [8, 9, 6, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 9, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 10, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 12, 13, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 14, 12, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 11, 14, 9],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 15, 16, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 17, 18, 13],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [14, 19, 17, 12],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 16, 19, 14],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [15, 20, 21, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 22, 23, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 24, 22, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 21, 24, 19],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [20, 25, 26, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 27, 28, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [24, 29, 27, 22],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 26, 29, 24],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 32, 33, 30],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [35, 31, 30, 34],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [37, 33, 32, 36],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [34, 30, 33, 37],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [36, 32, 31, 35],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [38, 39, 40, 40],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [42, 39, 38, 41],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [43, 41, 38, 38],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [42, 40, 39, 39],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 13, 11, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 14, 15, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 16, 14, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 17, 16, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 18, 17, 7],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 19, 18, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 20, 19, 11],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 15],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [16, 23, 21, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 16],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [18, 25, 24, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 26, 25, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 27, 26, 19],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 28, 29, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 30, 28, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 31, 30, 23],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 32, 31, 24],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [26, 33, 32, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [27, 34, 33, 26],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [28, 35, 36, 29],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [30, 37, 35, 28],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [31, 38, 37, 30],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 39, 38, 31],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [33, 40, 39, 32],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [34, 41, 40, 33],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [43, 44, 45, 42],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [47, 43, 42, 46],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [49, 45, 44, 48],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [46, 42, 45, 49],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [48, 44, 43, 47],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [50, 51, 52, 52],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [54, 51, 50, 53],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [55, 53, 50, 50],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [54, 52, 51, 51],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 5, 5],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 7, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 7, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 9, 10, 10],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 10, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 2, 11, 11],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 11, 12, 12],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 4, 13, 13],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 13, 11, 11],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [4, 14, 15, 15],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 15, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 8, 17, 17],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 7, 18, 18],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [8, 18, 17, 17],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [7, 10, 19, 19],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 19, 18, 18],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [10, 20, 21, 21],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 21, 19, 19],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [20, 3, 12, 12],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 12, 21, 21],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 11, 22, 22],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 23, 23],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 23, 22, 22],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [17, 24, 25, 25],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [19, 21, 27, 27],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [21, 12, 28, 28],
-        color: 0x30e2,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [4, 6, 5, 5],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 3, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 10, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 5, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 11, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 12, 12],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 12, 11, 11],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 8, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 10, 14, 14],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 14, 13, 13],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 11, 15, 15],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 15, 14, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 12, 16, 16],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 16, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 1, 3, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 3, 11, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 10, 7, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 4, 10, 9],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 11, 20, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 14, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 16, 17, 15],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 19, 18, 7],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 12, 19, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 20, 30, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 22, 20, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 23, 33, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 25, 26, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [16, 27, 25, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 28, 27, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 29, 28, 18],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 21, 29, 19],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 30, 41, 31],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 32, 30, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 33, 32, 32],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 34, 35, 35],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [34, 26, 36, 36],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 37, 36, 26],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [27, 38, 37, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [28, 39, 38, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [29, 40, 39, 28],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 31, 40, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 41, 48, 42],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [32, 43, 41, 30],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [38, 44, 45, 37],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [39, 46, 44, 38],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [40, 47, 46, 39],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 42, 47, 40],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 48, 54, 49],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [41, 50, 48, 48],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [45, 44, 52, 51],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [44, 46, 52, 52],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [47, 53, 52, 46],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 49, 53, 47],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [49, 54, 55, 55],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [52, 56, 57, 51],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [53, 58, 56, 52],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [49, 55, 58, 53],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [54, 59, 60, 55],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [56, 61, 62, 57],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [58, 63, 61, 56],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [55, 60, 63, 58],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [65, 66, 67, 64],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [69, 65, 64, 68],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [71, 67, 66, 70],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [68, 64, 67, 71],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [70, 66, 65, 69],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [73, 74, 75, 72],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [77, 73, 72, 76],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [79, 75, 74, 78],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [76, 72, 75, 79],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [78, 74, 73, 77],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 8, 6, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 9, 8, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 4],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 7, 14, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 6, 14, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 15, 14, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 16, 15, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 17, 16, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 18, 26, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 20, 21, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 22, 20, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 14],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 15],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [17, 26, 33, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 27, 28, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 29, 27, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 30, 29, 22],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [24, 31, 30, 23],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 32, 31, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [25, 33, 32, 32],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [35, 36, 37, 34],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [39, 35, 34, 38],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [41, 37, 36, 40],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [38, 34, 37, 41],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [40, 36, 35, 39],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 2, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 1, 7, 7],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 7, 8, 8],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 9, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x7247,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 6, 14, 14],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 14, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 5, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 15, 14, 14],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 2, 8, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [5, 8, 15, 15],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [8, 7, 16, 16],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [8, 16, 17, 17],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 16],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 12, 19, 19],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 14, 20, 20],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 20, 19, 19],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 15, 21, 21],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 21, 20, 20],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [15, 8, 17, 17],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 17, 21, 21],
-        color: 0x3103,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 16, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 22, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 24, 24],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [19, 24, 25, 25],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [21, 17, 23, 23],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 2, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 15, 15],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 15, 13, 13],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 16, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 8, 17, 17],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 17, 16, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 10, 18, 18],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 18, 17, 17],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 11, 19, 19],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [10, 19, 18, 18],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 15, 21, 21],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [15, 16, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 17, 23, 23],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 23, 22, 22],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 23],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 1, 5, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [1, 4, 6, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 4],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 3, 8, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 10, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 12, 19, 10],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 7, 15, 14],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 6, 15, 15],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [8, 16, 15, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 11, 16, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 17, 18, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 19, 27, 17],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 21, 22, 20],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [15, 23, 21, 14],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 15],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 18, 24, 16],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [17, 25, 26, 18],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 27, 40, 25],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [28, 29, 27, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [28, 30, 29, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 32, 30, 30],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [22, 34, 32, 33],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 35, 34, 22],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [23, 36, 35, 21],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [24, 37, 36, 23],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [18, 26, 37, 24],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 38, 39, 26],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [25, 40, 48, 38],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [29, 41, 40, 27],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [32, 34, 43, 42],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [34, 35, 44, 43],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [35, 36, 44, 44],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [37, 45, 44, 36],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [26, 39, 45, 37],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [38, 46, 47, 39],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [38, 48, 46, 46],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [43, 49, 50, 42],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [44, 51, 49, 43],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [45, 52, 51, 44],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [39, 47, 52, 45],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [46, 53, 54, 47],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [51, 55, 56, 49],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [52, 57, 55, 51],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [47, 54, 57, 52],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [56, 55, 58, 58],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [60, 61, 62, 59],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [64, 60, 59, 63],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [66, 62, 61, 65],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [63, 59, 62, 66],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [65, 61, 60, 64],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [68, 69, 70, 67],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [72, 68, 67, 71],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [74, 70, 69, 73],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [71, 67, 70, 74],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [73, 69, 68, 72],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 6, 12, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [3, 8, 9, 7],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 10, 8, 3],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [5, 11, 10, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [5, 12, 19, 11],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 14, 15, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 16, 14, 9],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 17, 16, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 18, 17, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 19, 28, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 21, 19, 12],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [22, 15, 24, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 14, 25, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 16, 25, 25],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 26, 25, 16],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [18, 27, 26, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [18, 28, 36, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 29, 28, 19],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [21, 30, 29, 29],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [24, 31, 32, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [25, 33, 31, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [26, 34, 33, 25],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [27, 35, 34, 26],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [27, 36, 42, 35],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [29, 37, 36, 28],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [33, 38, 39, 31],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [34, 40, 38, 33],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [35, 41, 40, 34],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [35, 42, 41, 41],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [39, 38, 43, 43],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [40, 44, 43, 38],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [41, 45, 44, 40],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [47, 48, 49, 46],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [51, 47, 46, 50],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [53, 49, 48, 52],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [50, 46, 49, 53],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [52, 48, 47, 51],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [55, 56, 57, 54],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [59, 55, 54, 58],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [61, 57, 56, 60],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [58, 54, 57, 61],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [60, 56, 55, 59],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x4965,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 5, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 8, 9, 9],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 9, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 0, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 3, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 7, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 6, 14, 14],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 14, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 9, 15, 15],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 15, 14, 14],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 3, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 11, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 14, 16, 16],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 15, 17, 17],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 17, 16, 16],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [15, 11, 18, 18],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [15, 18, 17, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 9, 7, 7],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [1, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 11, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 11, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 14, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 5, 16, 16],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 14, 14],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 4, 17, 17],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 17, 16, 16],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 18, 17, 17],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 7, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 9, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 11, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 23, 23],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 23, 22, 22],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [26, 8, 27, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 20, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 3, 6, 6],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 8, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 4, 9, 9],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 9, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 10, 11, 11],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 11, 9, 9],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 6],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [11, 7, 6, 10],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [13, 9, 8, 12],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [10, 6, 9, 13],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [12, 8, 7, 11],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 3, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 3, 11, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 10, 7, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 4, 10, 9],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 11, 20, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 14, 11, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 16, 17, 15],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 18, 16, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 19, 18, 7],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 12, 19, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 20, 30, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 22, 20, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 23, 33, 22],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 25, 26, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [16, 27, 25, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 28, 27, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 29, 28, 18],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 21, 29, 19],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 30, 41, 31],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 32, 30, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 33, 32, 32],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 34, 35, 35],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [34, 26, 36, 36],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 37, 36, 26],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [27, 38, 37, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [28, 39, 38, 27],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [29, 40, 39, 28],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [21, 31, 40, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 41, 48, 42],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [32, 43, 41, 30],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [38, 44, 45, 37],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [39, 46, 44, 38],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [40, 47, 46, 39],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 42, 47, 40],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 48, 54, 49],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [41, 50, 48, 48],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [45, 44, 52, 51],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [44, 46, 52, 52],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [47, 53, 52, 46],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 49, 53, 47],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [49, 54, 55, 55],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [52, 56, 57, 51],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [52, 53, 58, 58],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [53, 49, 55, 55],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [60, 61, 62, 59],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [64, 60, 59, 63],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [66, 62, 61, 65],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [63, 59, 62, 66],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [65, 61, 60, 64],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 8, 6, 2],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [4, 9, 8, 1],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 4],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 7, 14, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 6, 14, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 15, 14, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 16, 15, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 17, 16, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 18, 26, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [13, 20, 21, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [14, 22, 20, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 14],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 15],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [17, 26, 33, 25],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 27, 28, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 29, 27, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [23, 30, 29, 22],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [24, 31, 30, 23],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [25, 32, 31, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [25, 33, 32, 32],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [28, 27, 35, 34],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [27, 29, 35, 35],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [30, 36, 35, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 37, 36, 30],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 38, 37, 31],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [32, 39, 38, 38],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [35, 40, 41, 34],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [36, 42, 40, 35],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [37, 43, 42, 36],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [38, 44, 43, 37],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [40, 42, 45, 45],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [42, 43, 46, 46],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [48, 49, 50, 47],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [52, 48, 47, 51],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [54, 50, 49, 53],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [51, 47, 50, 54],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [53, 49, 48, 52],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [56, 57, 58, 55],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [60, 56, 55, 59],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [62, 58, 57, 61],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [59, 55, 58, 62],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [61, 57, 56, 60],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 3, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 2, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 9, 7, 7],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 3, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 4, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 12, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 8, 14, 14],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 7, 15, 15],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [8, 15, 14, 14],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 9, 16, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 16, 15, 15],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [9, 5, 11, 11],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [9, 11, 16, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [11, 10, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 15, 19, 19],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 16, 20, 20],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 20, 19, 19],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 11, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 18, 20, 20],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 13, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 4, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 14, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 15, 16, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 16, 14, 14],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [15, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 18, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 8, 19, 19],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 19, 18, 18],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 7, 20, 20],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 20, 19, 19],
-        color: 0x9ae9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 9, 21, 21],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 21, 20, 20],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 22, 23, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [9, 23, 21, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 10, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 12, 23, 23],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 24, 24],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 24, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 26, 26],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [19, 26, 27, 27],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [10, 3, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 12, 12],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 12, 11, 11],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 13, 13],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 13, 12, 12],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 14, 14],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 14, 13, 13],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 9, 15, 15],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [7, 15, 14, 14],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 13, 16, 16],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 14, 17, 17],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 9, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 12, 13, 3],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 14, 12, 12],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 7, 17, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 9, 17, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 18, 17, 9],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 13, 18, 11],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 19, 20, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [12, 21, 19, 19],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 16, 24, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [18, 25, 24, 17],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [13, 20, 25, 18],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 26, 27, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [24, 28, 29, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [25, 30, 28, 24],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [20, 27, 30, 25],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [29, 28, 31, 31],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [33, 34, 35, 32],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [37, 33, 32, 36],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [39, 35, 34, 38],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [36, 32, 35, 39],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [38, 34, 33, 37],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 4, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 3],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 10, 8, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 2, 14, 13],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [2, 4, 14, 14],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [6, 15, 14, 4],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 16, 15, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 17, 16, 8],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 18, 17, 17],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [19, 13, 21, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 22, 21, 14],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 23, 22, 15],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 16],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [17, 25, 33, 24],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [20, 27, 28, 26],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [21, 29, 27, 20],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [22, 30, 29, 21],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [23, 31, 30, 22],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [24, 32, 31, 23],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [24, 33, 41, 32],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [34, 28, 36, 35],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [28, 27, 37, 36],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [27, 29, 37, 37],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [30, 38, 37, 29],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [31, 39, 38, 30],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [32, 40, 39, 31],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [32, 41, 49, 40],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [33, 42, 41, 41],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [36, 43, 44, 35],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [37, 45, 43, 36],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [38, 46, 45, 37],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [39, 47, 46, 38],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [40, 48, 47, 39],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [40, 49, 48, 48],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [45, 50, 51, 43],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [46, 52, 50, 45],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [47, 53, 52, 46],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [48, 54, 53, 47],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [51, 50, 55, 55],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [52, 56, 55, 50],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [53, 57, 56, 52],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [59, 60, 61, 58],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [63, 59, 58, 62],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [65, 61, 60, 64],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [62, 58, 61, 65],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [64, 60, 59, 63],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [67, 68, 69, 66],
-        color: 0xdc26,
+        color: 0xd83,
     },
     IndexedPolygon {
         vertices: [71, 67, 66, 70],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [73, 69, 68, 72],
-        color: 0xec87,
+        color: 0xe93,
     },
     IndexedPolygon {
         vertices: [70, 66, 69, 73],
-        color: 0x9b05,
+        color: 0x962,
     },
     IndexedPolygon {
         vertices: [72, 68, 67, 71],
-        color: 0xd3e6,
+        color: 0xd73,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 1],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 5, 4],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 6],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x3945,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 2, 7, 11],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 9, 11, 11],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 13, 15, 15],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [13, 16, 15, 15],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [13, 17, 16, 16],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 18, 19, 19],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 15, 18, 18],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [15, 16, 18, 18],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 16, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 5, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 6, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 6, 10, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 11, 8, 8],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 0, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 14, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 10, 16, 16],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [12, 16, 17, 17],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 6, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 18, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 3, 15, 15],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 15, 18, 18],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 14, 19, 19],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 19, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 16, 21, 21],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [17, 21, 22, 22],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [16, 18, 23, 23],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 23, 21, 21],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 15, 20, 20],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 20, 23, 23],
-        color: 0x4124,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 19, 24, 24],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 21, 25, 25],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 23, 26, 26],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [23, 20, 27, 27],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 4, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 2, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 1, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 9, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 4, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 7, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 12, 11, 11],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 10, 12, 12],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 11, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 12, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 15, 14, 14],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 10, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 16, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 6, 6],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 6, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 9, 8, 8],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 8, 8],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 8, 9, 9],
-        color: 0x51a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [2, 5, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [2, 7, 8, 8],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 6, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 10, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 9, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 13, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 8, 15, 15],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [9, 15, 13, 13],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [8, 7, 11, 11],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 11, 15, 15],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 15, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 11, 17, 17],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 7],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 3, 9, 9],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 2, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 11, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 13, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 8, 15, 15],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 15, 16, 16],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 7, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [8, 17, 15, 15],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [7, 9, 18, 18],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 18, 17, 17],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [9, 3, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [9, 12, 18, 18],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [12, 11, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 19, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 13, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 21, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 15, 22, 22],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 17, 23, 23],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [17, 18, 24, 24],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [17, 24, 23, 23],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [18, 12, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [18, 20, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [22, 23, 25, 25],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [24, 20, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 2, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 11, 11],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 11, 10, 10],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 12, 11, 11],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 15],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 15, 12, 12],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [14, 5, 16, 16],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [14, 16, 15, 15],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 4, 17, 17],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 17, 16, 16],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 18, 17, 17],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [9, 8, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 11, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 21, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 12, 22, 22],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [11, 22, 21, 21],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [12, 15, 23, 23],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [15, 16, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 24, 23, 23],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 17, 25, 25],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [16, 25, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 20, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 2, 7, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [2, 1, 8, 8],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [2, 8, 7, 7],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 9, 10, 10],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 10, 8, 8],
-        color: 0x9ac9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 5, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 13, 13],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 13, 12, 12],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [7, 8, 14, 14],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [7, 14, 13, 13],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [8, 10, 15, 15],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 15, 14, 14],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 9, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [10, 11, 9, 8],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 3, 11, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [1, 0, 10, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 8, 6, 6],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [10, 6, 5, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [12, 1, 10, 10],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 1, 4, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 3],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [7, 8, 6, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 10, 8, 7],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [9, 11, 10, 10],
-        color: 0x30e3,
+        color: 0x311,
     },
     IndexedPolygon {
         vertices: [7, 5, 12, 9],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [3, 1, 12, 5],
-        color: 0x4985,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 4, 2, 1],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 3],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [7, 2, 4, 4],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 12, 10, 9],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 14, 12, 11],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [15, 10, 12, 12],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [18, 17, 19, 19],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 20, 19, 19],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [17, 21, 20, 20],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [18, 22, 23, 23],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [18, 19, 22, 22],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [19, 20, 22, 22],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [22, 20, 24, 24],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 7, 8, 5],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [0, 3, 7, 6],
-        color: 0x3945,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 2, 9, 7],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [9, 8, 7, 7],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [11, 12, 13, 10],
-        color: 0x49a6,
+        color: 0x433,
     },
     IndexedPolygon {
         vertices: [11, 14, 12, 12],
-        color: 0x4165,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 15],
-        color: 0x3104,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [10, 13, 17, 16],
-        color: 0x3945,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [13, 12, 19, 17],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [19, 18, 17, 17],
-        color: 0x4185,
+        color: 0x432,
     },
     IndexedPolygon {
         vertices: [20, 21, 22, 22],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [22, 21, 23, 23],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [21, 24, 23, 23],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [21, 25, 24, 24],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [22, 26, 27, 27],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [22, 23, 26, 26],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [23, 24, 26, 26],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [26, 24, 28, 28],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 4, 3, 3],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 6, 8, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 6, 10, 9],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [11, 0, 2, 2],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [10, 6, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [10, 12, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 5, 14, 14],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 14, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 15, 16, 16],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [5, 16, 14, 14],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 4, 17, 17],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [15, 17, 16, 16],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 0, 18, 18],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 18, 17, 17],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 11, 19, 19],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 19, 18, 18],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [13, 12, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 20, 21, 21],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 22, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [14, 16, 23, 23],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [14, 23, 22, 22],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [16, 17, 24, 24],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [16, 24, 23, 23],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [17, 18, 25, 25],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [17, 25, 24, 24],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [18, 19, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [18, 26, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [21, 20, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 22, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 28, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 23, 29, 29],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [22, 29, 28, 28],
-        color: 0x59a5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [23, 24, 30, 30],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [23, 30, 29, 29],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [24, 25, 31, 31],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [24, 31, 30, 30],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [25, 26, 32, 32],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [25, 32, 31, 31],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 3, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 6, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [7, 9, 10, 10],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [7, 10, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [9, 11, 12, 12],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 12, 10, 10],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 13, 14, 14],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 14, 12, 12],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [13, 15, 14, 14],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 4, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 17, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 3, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 19, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 6, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [6, 21, 20, 20],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 10, 22, 22],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 12, 23, 23],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 23, 22, 22],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 14, 24, 24],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [12, 24, 23, 23],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [14, 25, 24, 24],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [17, 19, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [19, 20, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 23, 28, 28],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 6, 4, 4],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 8, 9, 9],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [10, 11, 12, 12],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [10, 12, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [11, 13, 14, 14],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [11, 14, 12, 12],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 15, 15],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [3, 15, 16, 16],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [2, 4, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 17, 15, 15],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 18, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [9, 8, 19, 19],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 19, 20, 20],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 12, 21, 21],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [8, 21, 19, 19],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [12, 14, 22, 22],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [12, 22, 21, 21],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [14, 23, 22, 22],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [24, 3, 16, 16],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [24, 16, 23, 23],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 15, 25, 25],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [16, 25, 26, 26],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [15, 17, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [15, 27, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 18, 28, 28],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [17, 28, 27, 27],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [20, 19, 29, 29],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [20, 29, 30, 30],
-        color: 0x92c8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [19, 21, 31, 31],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [19, 31, 29, 29],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [21, 22, 32, 32],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [21, 32, 31, 31],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [22, 33, 32, 32],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [23, 16, 26, 26],
-        color: 0x4123,
+        color: 0x421,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [8, 9, 10, 10],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 10, 11, 11],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 12, 13, 13],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 13, 10, 10],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [12, 14, 15, 15],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [12, 15, 13, 13],
-        color: 0x5185,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [3, 2, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 17, 16, 16],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 18, 18],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 18, 17, 17],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [7, 19, 18, 18],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [20, 11, 21, 21],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [20, 21, 19, 19],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [11, 10, 22, 22],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [11, 22, 21, 21],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 13, 23, 23],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [10, 23, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [13, 15, 24, 24],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [13, 24, 23, 23],
-        color: 0x59c5,
+        color: 0x532,
     },
     IndexedPolygon {
         vertices: [16, 17, 25, 25],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [16, 25, 26, 26],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [22, 23, 27, 27],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [4, 6, 7, 7],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [4, 7, 5, 5],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 9, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [8, 10, 9, 9],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [11, 3, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 2, 13, 13],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 13, 12, 12],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 14, 14],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 14, 13, 13],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 7, 15, 15],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [5, 15, 14, 14],
-        color: 0x61e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [7, 9, 16, 16],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [7, 16, 15, 15],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [9, 10, 17, 17],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [9, 17, 16, 16],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [18, 12, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 13, 20, 20],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [12, 20, 19, 19],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [13, 14, 21, 21],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [13, 21, 20, 20],
-        color: 0x3923,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [14, 15, 22, 22],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [14, 22, 21, 21],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [15, 16, 23, 23],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [15, 23, 22, 22],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0x3924,
+        color: 0x322,
     },
     IndexedPolygon {
         vertices: [3, 5, 6, 6],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [3, 6, 4, 4],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [5, 7, 8, 8],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 8, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 4, 9, 9],
-        color: 0x4944,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 3, 2, 2],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 5, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 2, 5, 5],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [5, 3, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x92c9,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x92a8,
+        color: 0x954,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7206,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 0, 3, 1],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [1, 3, 5, 4],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [3, 6, 5, 5],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [6, 3, 8, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [8, 9, 7, 7],
-        color: 0x3903,
+        color: 0x321,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 3, 2, 2],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [4, 2, 5, 5],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [3, 4, 1, 1],
-        color: 0x7a67,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 5, 5],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [2, 5, 6, 6],
-        color: 0x4144,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 7, 5, 5],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 5, 8, 8],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [6, 8, 9, 9],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [5, 7, 10, 10],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 10, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [0, 2, 3, 3],
-        color: 0x4964,
+        color: 0x422,
     },
     IndexedPolygon {
         vertices: [1, 4, 5, 5],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 5, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 2, 6, 6],
-        color: 0x28c2,
+        color: 0x211,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 3, 2, 2],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 5, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 2, 5, 5],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 3, 5, 5],
-        color: 0x8288,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [5, 3, 7, 7],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x8268,
+        color: 0x844,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8aa8,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x8a88,
+        color: 0x854,
     },
     IndexedPolygon {
         vertices: [2, 6, 7, 7],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x7227,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [6, 4, 8, 8],
-        color: 0x8267,
+        color: 0x843,
     },
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 1, 3, 3],
-        color: 0x61c6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 4, 3, 3],
-        color: 0x69e6,
+        color: 0x633,
     },
     IndexedPolygon {
         vertices: [1, 5, 4, 4],
-        color: 0x7a47,
+        color: 0x743,
     },
     IndexedPolygon {
         vertices: [2, 3, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [3, 4, 6, 6],
-        color: 0x6a06,
+        color: 0x643,
     },
     IndexedPolygon {
         vertices: [6, 4, 7, 7],
-        color: 0x7206,
+        color: 0x743,
     },
 ];
 static CHUNKS: [Chunk; 1296] = [
@@ -43917,35 +43917,35 @@ static MOVER_0_VERTICES: [[f32; 3]; 6] = [
 static MOVER_0_POLYGONS: [IndexedPolygon; 8] = [
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 3, 5, 5],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 0, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 3, 0, 0],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
 ];
 static MOVER_0_COLLIDERS: [Collider; 0] = [];
@@ -43960,35 +43960,35 @@ static MOVER_1_VERTICES: [[f32; 3]; 6] = [
 static MOVER_1_POLYGONS: [IndexedPolygon; 8] = [
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 3, 5, 5],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 0, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 3, 0, 0],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
 ];
 static MOVER_1_COLLIDERS: [Collider; 0] = [];
@@ -44003,35 +44003,35 @@ static MOVER_2_VERTICES: [[f32; 3]; 6] = [
 static MOVER_2_POLYGONS: [IndexedPolygon; 8] = [
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 3, 5, 5],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 0, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 3, 0, 0],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
 ];
 static MOVER_2_COLLIDERS: [Collider; 0] = [];
@@ -44046,35 +44046,35 @@ static MOVER_3_VERTICES: [[f32; 3]; 6] = [
 static MOVER_3_POLYGONS: [IndexedPolygon; 8] = [
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 3, 5, 5],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 0, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 3, 0, 0],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
 ];
 static MOVER_3_COLLIDERS: [Collider; 0] = [];
@@ -44089,35 +44089,35 @@ static MOVER_4_VERTICES: [[f32; 3]; 6] = [
 static MOVER_4_POLYGONS: [IndexedPolygon; 8] = [
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 3, 5, 5],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 0, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 3, 0, 0],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
 ];
 static MOVER_4_COLLIDERS: [Collider; 0] = [];
@@ -44132,35 +44132,35 @@ static MOVER_5_VERTICES: [[f32; 3]; 6] = [
 static MOVER_5_POLYGONS: [IndexedPolygon; 8] = [
     IndexedPolygon {
         vertices: [0, 1, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [0, 3, 1, 1],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 4, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [1, 3, 4, 4],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 5, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [4, 3, 5, 5],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 0, 2, 2],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
     IndexedPolygon {
         vertices: [5, 3, 0, 0],
-        color: 0xfe8f,
+        color: 0xfd7,
     },
 ];
 static MOVER_5_COLLIDERS: [Collider; 0] = [];
@@ -44172,7 +44172,7 @@ static MOVER_6_VERTICES: [[f32; 3]; 4] = [
 ];
 static MOVER_6_POLYGONS: [IndexedPolygon; 1] = [IndexedPolygon {
     vertices: [1, 2, 3, 0],
-    color: 0xfb44,
+    color: 0xf62,
 }];
 static MOVER_6_COLLIDERS: [Collider; 1] = [Collider {
     center: [61.0, -1.5, -8.0],
@@ -44207,51 +44207,51 @@ static MOVER_7_VERTICES: [[f32; 3]; 24] = [
 static MOVER_7_POLYGONS: [IndexedPolygon; 12] = [
     IndexedPolygon {
         vertices: [1, 2, 3, 0],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [1, 0, 3, 2],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [5, 6, 7, 4],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [5, 4, 7, 6],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [9, 10, 11, 8],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [9, 8, 11, 10],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [13, 14, 15, 12],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [13, 12, 15, 14],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [17, 18, 19, 16],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [17, 16, 19, 18],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [21, 22, 23, 20],
-        color: 0xfd07,
+        color: 0xfa3,
     },
     IndexedPolygon {
         vertices: [21, 20, 23, 22],
-        color: 0xfd07,
+        color: 0xfa3,
     },
 ];
 static MOVER_7_COLLIDERS: [Collider; 0] = [];
@@ -44369,7 +44369,7 @@ pub static WORLD: World = World {
     vertices: &VERTICES,
     polygons: &POLYGONS,
     reach: 2,
-    ground: 0xfb44,
+    ground: 0xf62,
     ceiling: 60.0,
     far: 160.0,
     spawn: [-100.0, 0.0, 20.0],
@@ -44381,7 +44381,7 @@ pub static WORLD: World = World {
     enclosed: true,
     movers: &MOVERS,
     fogs: &FOGS,
-    sky: 0x8dfb,
-    clouds: 0xef7d,
+    sky: 0x8bd,
+    clouds: 0xeee,
     sun: true,
 };

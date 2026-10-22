@@ -281,8 +281,8 @@ mod tests {
             enclosed: false,
             movers: &[],
             fogs: &[],
-            sky: 0x8dfb,
-            clouds: 0xef7d,
+            sky: 0x8bd,
+            clouds: 0xeee,
             sun: true,
         }
     }

@@ -7,13 +7,14 @@
 
 use crate::text_ext::PutField as _;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 
@@ -39,7 +40,7 @@ fn row_rect(i: usize) -> Rectangle {
 #[no_panic]
 pub fn render<D>(target: &mut D, selected: usize, best: &[u16; NUM_LEVELS], unlocked: usize)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_title_text(target, "SELECT LEVEL", 24, ACCENT);
 

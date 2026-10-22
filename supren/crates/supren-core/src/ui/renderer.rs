@@ -568,11 +568,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     };
                     self.elrs_edit = Some((id, value));
                 }
-                MenuAction::FocusTrigger => {
-                    if self.elrs.loading().is_none() {
-                        self.elrs.write_value(id, value, now);
-                        self.elrs_edit = None;
-                    }
+                MenuAction::FocusTrigger if self.elrs.loading().is_none() => {
+                    self.elrs.write_value(id, value, now);
+                    self.elrs_edit = None;
                 }
                 MenuAction::MenuBack => {
                     self.elrs_edit = None;
@@ -1644,7 +1642,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     return;
                 };
                 let handled = game.draw_strip(
-                    display.as_mut_rgb565_bytes(),
+                    display.as_mut_rgb444_bytes(),
                     w,
                     h,
                     window_y0,
@@ -2176,7 +2174,7 @@ mod music_tests {
         r.update(0, 3);
         r.prepare_strip_frame();
         assert_eq!(r.screen_session.ink().unwrap() as *const _, address);
-        let mut pixels = [[[0; 2]; 240]; 16];
+        let mut pixels = [[[0; 3]; (240) / 2]; 16];
         r.screen_session
             .ink()
             .unwrap()
@@ -2196,7 +2194,7 @@ mod music_tests {
         assert_ne!(pixels, stepped_pixels);
         let mut baseline = crate::ui::ink::Ink::new();
         baseline.reset();
-        let mut expected = [[[0; 2]; 240]; 16];
+        let mut expected = [[[0; 3]; (240) / 2]; 16];
         baseline.render_rows(&mut expected, 64, 16);
         assert_eq!(pixels, expected);
         r.screen_session

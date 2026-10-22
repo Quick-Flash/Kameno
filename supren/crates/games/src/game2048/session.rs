@@ -303,12 +303,12 @@ mod render_impl {
     use crate::ui::display::{ACCENT_TITLE, TOKYO_BG};
     use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
     use embedded_graphics::draw_target::DrawTarget;
-    use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
+    use supren_render::Rgb444;
 
     impl Game2048Live {
         #[no_panic]
-        pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+        pub fn draw<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
             needs_full: bool,

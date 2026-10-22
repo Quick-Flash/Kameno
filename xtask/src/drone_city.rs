@@ -49,7 +49,7 @@ const FAR_FAR: i64 = 250;
 const POLYGON_BUDGET: usize = 3813;
 const CHUNK: i64 = 10 * 1024;
 
-/// Three corners, x y z each, and an RGB565 color.
+/// Three corners, x y z each, and an RGB444 color.
 type Triangle = ([i64; 9], u16);
 
 const HEADER: &str = "/* This Source Code Form is subject to the terms of the Mozilla Public\n * License, v. 2.0. If a copy of the MPL was not distributed with this\n * file, You can obtain one at https://mozilla.org/MPL/2.0/. */\n";
@@ -934,10 +934,10 @@ fn pack(
         let hex = u32::from_str_radix(color.trim_start_matches('#'), 16)
             .map_err(|_| format!("fog color {color:?}: write it #rrggbb"))?;
         let [r, g, b] = [hex >> 16, (hex >> 8) & 0xff, hex & 0xff];
-        let rgb565 = (r * 31 / 255) << 11 | (g * 63 / 255) << 5 | (b * 31 / 255);
+        let rgb444 = (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4);
         let column = |c: usize| [m[0][c], m[1][c], m[2][c]];
         out += &format!(
-            "    super::super::world::Fog {{ center: {}, axes: [{}, {}, {}], color: 0x{rgb565:04x} }},\n",
+            "    super::super::world::Fog {{ center: {}, axes: [{}, {}, {}], color: 0x{rgb444:04x} }},\n",
             vector([m[0][3], m[1][3], m[2][3]]),
             vector(column(0)),
             vector(column(1)),
@@ -981,8 +981,8 @@ fn pack(
         },
         view_text,
         scene.enclosed,
-        sky_color(scene, "color", 0x8dfb)?,
-        sky_color(scene, "clouds", 0xef7d)?,
+        sky_color(scene, "color", 0x8bd)?,
+        sky_color(scene, "clouds", 0xeee)?,
         scene
             .sky
             .as_ref()
@@ -1000,20 +1000,20 @@ fn pack(
     Ok(out)
 }
 
-/// An RGB565 color from the `Sky` object's property `key`, or `default`.
+/// An RGB444 color from the `Sky` object's property `key`, or `default`.
 fn sky_color(scene: &Scene, key: &str, default: u16) -> Result<u16, DynError> {
     let Some(value) = scene.sky.as_ref().and_then(|s| s[key].as_str()) else {
         return Ok(default);
     };
-    rgb565(value)
+    rgb444(value)
 }
 
-/// `#rrggbb` as RGB565.
-fn rgb565(value: &str) -> Result<u16, DynError> {
+/// `#rrggbb` as RGB444.
+fn rgb444(value: &str) -> Result<u16, DynError> {
     let hex = u32::from_str_radix(value.trim_start_matches('#'), 16)
         .map_err(|_| format!("color {value:?}: write it #rrggbb"))?;
     let [r, g, b] = [hex >> 16, (hex >> 8) & 0xff, hex & 0xff];
-    Ok(((r * 31 / 255) << 11 | (g * 63 / 255) << 5 | (b * 31 / 255)) as u16)
+    Ok(((r >> 4) << 8 | (g >> 4) << 4 | (b >> 4)) as u16)
 }
 
 // ---- Movers ----
@@ -1245,7 +1245,7 @@ fn movers(scene: &Scene) -> Result<String, DynError> {
         }
         out += "];\n";
         let water = if let Some(color) = mover.extras["water"].as_str() {
-            format!("Some(0x{:04x})", rgb565(color)?)
+            format!("Some(0x{:04x})", rgb444(color)?)
         } else {
             "None".to_string()
         };
@@ -2378,9 +2378,9 @@ impl Gltf<'_> {
                     }
                 }
                 let channel = |value: f64, max: f64| (value.clamp(0.0, 1.0) * max).round() as u16;
-                let color = channel(srgb[0], 31.0) << 11
-                    | channel(srgb[1], 63.0) << 5
-                    | channel(srgb[2], 31.0);
+                let color = channel(srgb[0], 15.0) << 8
+                    | channel(srgb[1], 15.0) << 4
+                    | channel(srgb[2], 15.0);
                 out.triangles.push((ground, (xyz, color)));
                 if two_sided {
                     let [a, b, c] = [0, 3, 6].map(|k| [xyz[k], xyz[k + 1], xyz[k + 2]]);

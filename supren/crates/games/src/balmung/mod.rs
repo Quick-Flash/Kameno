@@ -90,7 +90,7 @@ pub struct BalmungLive {
 /// tried and had to fully revert: that version tracked `camera` and
 /// entity rows but not the day/night palette, so during any
 /// transition window the reported dirty range was silently wrong.
-/// `palette_signature` closes that gap using actual RGB565 output.
+/// `palette_signature` closes that gap using actual RGB444 output.
 #[derive(Clone, Copy, Debug)]
 struct DirtyState {
     /// Rounded camera position as of this buffer's last draw.
@@ -533,8 +533,8 @@ mod render_impl {
             let save = BalmungSaveData::default();
             let mut live = BalmungLive::new(&save, 1);
             live.start();
-            let mut buf0 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
-            let mut buf1 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf0 = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
+            let mut buf1 = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             assert_eq!(live.draw(target(&mut buf0), 0), (0, VISIBLE_H));
             assert_eq!(
                 live.draw(target(&mut buf1), 1),
@@ -549,7 +549,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
 
             live.prepare_draw(0);
             let first_dirty = live.draw(target(&mut buf), 0);
@@ -582,7 +582,7 @@ mod render_impl {
                 [Some((origin_y, origin_y + VISIBLE_H)), None, None]
             );
 
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             live.prepare_draw(0);
             live.draw(target(&mut buf), 0);
             assert_eq!(live.strip_dirty_regions(320), [None, None, None]);
@@ -600,7 +600,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             let (r0, r1) = live.draw(target(&mut buf), 0); // same frame, nothing advanced
             assert!(
@@ -616,7 +616,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             live.session.camera.x += 20.0;
             let (r0, r1) = live.draw(target(&mut buf), 0);
@@ -633,7 +633,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             {
                 let mut tic = Tic80Screen::state_only(&mut live.tic_state);
@@ -653,7 +653,7 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             live.draw(target(&mut buf), 0);
             {
                 let mut tic = Tic80Screen::state_only(&mut live.tic_state);
@@ -677,7 +677,7 @@ mod render_impl {
                 let mut tic = Tic80Screen::state_only(&mut live.tic_state);
                 tic.mset(125, 125, 14);
             }
-            let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             live.strip_dirty_regions(320);
             live.prepare_draw(0);
             live.draw(target(&mut buf), 0);
@@ -693,8 +693,8 @@ mod render_impl {
             let mut live = BalmungLive::new(&save, 1);
             live.start();
             park_camera_in_a_clear_area(&mut live);
-            let mut buf0 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
-            let mut buf1 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+            let mut buf0 = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
+            let mut buf1 = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
             live.draw(target(&mut buf0), 0);
             live.draw(target(&mut buf1), 1);
 

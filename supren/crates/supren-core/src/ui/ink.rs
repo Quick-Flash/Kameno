@@ -73,7 +73,7 @@ pub struct Ink {
     /// Fire, ice, and the white-hot flash where they burn each other off.
     dye: [[f32; N]; 3],
     p: [f32; N],
-    /// Simulation work arrays / 16.16 cached RGB565 channel values.
+    /// Simulation work arrays / 16.16 cached RGB444 channel values.
     scratch: InkScratch,
     prev_nozzles: [Option<(f32, f32)>; 2],
 }
@@ -441,7 +441,7 @@ impl Ink {
         // SAFETY: i32 accepts every bit pattern. Simulation no longer needs
         // scratch; write all cached channels before render_rows can read them.
         let rgb = unsafe { &mut self.scratch.rgb };
-        const SCALE: [f32; 3] = [31.0 * 65536.0, 63.0 * 65536.0, 31.0 * 65536.0];
+        const SCALE: [f32; 3] = [15.0 * 65536.0; 3];
         const EMPTY: f32 = 1e-4;
         let bg: [i32; 3] = core::array::from_fn(|c| (BG[c] * SCALE[c]) as i32);
         for (k, color) in rgb.iter_mut().enumerate() {
@@ -475,7 +475,7 @@ impl Ink {
     }
 
     /// Fills screen rows `[window_y0, window_y0 + rows)` into a strip buffer
-    /// of big-endian RGB565 whose row 0 is screen row `window_y0`.
+    /// of packed RGB444 whose row 0 is screen row `window_y0`.
     // Per-pixel hot loop: RAM keeps it off the shared XIP cache.
     #[inline(never)]
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
@@ -510,16 +510,15 @@ impl Ink {
             ];
 
             // Flat half-cells at both edges; linear steps between node centers.
-            let (left, rest) = line.split_at_mut(HALF);
-            fill_span(left, 0, row[0], [0; 3], &dither);
-            let (middle, right) = rest.split_at_mut((GW - 1) * CELL);
-            for (i, span) in middle.as_chunks_mut::<CELL>().0.iter_mut().enumerate() {
+            fill_span(line, 0, HALF, row[0], [0; 3], &dither);
+            for i in 0..GW - 1 {
                 let step = core::array::from_fn(|c| (row[i + 1][c] - row[i][c]) / CELL as i32);
-                fill_span(span, HALF + i * CELL, row[i], step, &dither);
+                fill_span(line, HALF + i * CELL, CELL, row[i], step, &dither);
             }
             fill_span(
-                right,
+                line,
                 DISPLAY_WIDTH as usize - HALF,
+                HALF,
                 row[GW - 1],
                 [0; 3],
                 &dither,
@@ -533,12 +532,19 @@ impl Ink {
 /// `update_colors`); dither adds under one LSB, so no clamping is needed.
 #[inline(always)]
 #[no_panic]
-fn fill_span(out: &mut [[u8; 2]], x0: usize, mut c: [i32; 3], step: [i32; 3], dither: &[i32; 4]) {
-    for (n, px) in out.iter_mut().enumerate() {
+fn fill_span(
+    out: &mut PixelRow,
+    x0: usize,
+    len: usize,
+    mut c: [i32; 3],
+    step: [i32; 3],
+    dither: &[i32; 4],
+) {
+    for n in 0..len {
         let d = dither[(x0 + n) & 3];
         let pixel =
-            (((c[0] + d) >> 5) & 0xF800) | (((c[1] + d) >> 11) & 0x07E0) | ((c[2] + d) >> 16);
-        *px = (pixel as u16).to_be_bytes();
+            (((c[0] + d) >> 8) & 0xF00) | (((c[1] + d) >> 12) & 0xF0) | (((c[2] + d) >> 16) & 0xF);
+        supren_render::raw_pixels::write_color_bytes(out, x0 + n, (pixel as u16).to_be_bytes());
         c = [c[0] + step[0], c[1] + step[1], c[2] + step[2]];
     }
 }
@@ -552,6 +558,121 @@ impl Default for Ink {
 
 #[cfg(test)]
 mod tests {
+    fn legacy_colors(ink: &Ink) -> [[i32; 3]; N] {
+        if unsafe { &ink.scratch.rgb }
+            .iter()
+            .all(|color| *color == [0; 3])
+        {
+            return [[0; 3]; N];
+        }
+        let mut colors = [[0; 3]; N];
+        let rgb = &mut colors;
+        const SCALE: [f32; 3] = [31.0 * 65536.0, 63.0 * 65536.0, 31.0 * 65536.0];
+        const EMPTY: f32 = 1e-4;
+        let bg: [i32; 3] = core::array::from_fn(|c| (BG[c] * SCALE[c]) as i32);
+        for (k, color) in rgb.iter_mut().enumerate() {
+            let a = ink.dye[0][k].max(0.0);
+            let b = ink.dye[1][k].max(0.0);
+            let flash = ink.dye[2][k].max(0.0);
+            let total = a + b;
+            // Most of the screen holds no ink.
+            if total + flash < EMPTY {
+                *color = bg;
+                continue;
+            }
+            let bright = MAX_BRIGHT * total / (total + SATURATION_K);
+            let inv = if total > 1e-6 { 1.0 / total } else { 0.0 };
+            let fuse = flash / (flash + FUSE_K);
+            // Flash adds the inks' light like overlapping glows (red + blue =
+            // magenta), tilted by whichever ink is local, at full brightness.
+            let glow: [f32; 3] =
+                core::array::from_fn(|c| (a + FUSE_BIAS) * INK[0][c] + (b + FUSE_BIAS) * INK[1][c]);
+            let inv_glow = 1.0 / glow[0].max(glow[1]).max(glow[2]);
+            for c in 0..3 {
+                let hue = (a * INK[0][c] + b * INK[1][c]) * inv;
+                let value = BG[c] + (hue - BG[c]) * bright;
+                let edge = glow[c] * inv_glow;
+                let edge = edge + (1.0 - edge) * FUSE_WHITE;
+                let value = value + (edge - value) * fuse;
+                // render_rows relies on this range to skip per-pixel clamps.
+                color[c] = (value.clamp(0.0, 1.0) * SCALE[c]) as i32;
+            }
+        }
+        colors
+    }
+    // Pre-migration RGB565 rasterizer retained as independent quantization oracle.
+    fn render_reference(
+        rgb: &[[i32; 3]],
+        native: bool,
+        pixel_rows: &mut [[[u8; 2]; DISPLAY_WIDTH as usize]],
+        window_y0: i32,
+        rows: i32,
+    ) {
+        // SAFETY: new initializes black RGB; reset/step regenerate all colors.
+        // &self prevents simulation from overwriting scratch during rendering.
+        const HALF: usize = CELL / 2;
+        let mut row = [[0i32; 3]; GW];
+        for (local_y, line) in pixel_rows.iter_mut().take(rows as usize).enumerate() {
+            let y = window_y0 as usize + local_y;
+            // Vertical lerp between the two node rows around this pixel row.
+            // Multiply before shifting so the result never undershoots.
+            let gy = ((y as f32 + 0.5) / CELL_F - 0.5).clamp(0.0, (GH - 1) as f32);
+            let j0 = (gy as usize).min(GH - 2);
+            let fy = ((gy - j0 as f32) * 256.0) as i32;
+            for (i, out) in row.iter_mut().enumerate() {
+                let top = rgb[idx(i, j0)];
+                let bot = rgb[idx(i, j0 + 1)];
+                for c in 0..3 {
+                    out[c] = top[c] + (((bot[c] - top[c]) * fy) >> 8);
+                }
+            }
+
+            let b = (y & 3) * 4;
+            let dither = [
+                BAYER4[b] << 12,
+                BAYER4[b + 1] << 12,
+                BAYER4[b + 2] << 12,
+                BAYER4[b + 3] << 12,
+            ];
+
+            // Flat half-cells at both edges; linear steps between node centers.
+            let (left, rest) = line.split_at_mut(HALF);
+            fill_reference_span(native, left, 0, row[0], [0; 3], &dither);
+            let (middle, right) = rest.split_at_mut((GW - 1) * CELL);
+            for (i, span) in middle.as_chunks_mut::<CELL>().0.iter_mut().enumerate() {
+                let step = core::array::from_fn(|c| (row[i + 1][c] - row[i][c]) / CELL as i32);
+                fill_reference_span(native, span, HALF + i * CELL, row[i], step, &dither);
+            }
+            fill_reference_span(
+                native,
+                right,
+                DISPLAY_WIDTH as usize - HALF,
+                row[GW - 1],
+                [0; 3],
+                &dither,
+            );
+        }
+    }
+    fn fill_reference_span(
+        native: bool,
+        out: &mut [[u8; 2]],
+        x0: usize,
+        mut c: [i32; 3],
+        step: [i32; 3],
+        dither: &[i32; 4],
+    ) {
+        for (n, px) in out.iter_mut().enumerate() {
+            let d = dither[(x0 + n) & 3];
+            let pixel = if native {
+                (((c[0] + d) >> 16) << 8) | (((c[1] + d) >> 16) << 4) | ((c[2] + d) >> 16)
+            } else {
+                (((c[0] + d) >> 5) & 0xF800) | (((c[1] + d) >> 11) & 0x07E0) | ((c[2] + d) >> 16)
+            };
+            *px = (pixel as u16).to_be_bytes();
+            c = [c[0] + step[0], c[1] + step[1], c[2] + step[2]];
+        }
+    }
+
     use super::*;
 
     fn hash_simulation_and_pixels(ink: &Ink) -> u64 {
@@ -575,8 +696,26 @@ mod tests {
         }
         const ROWS: usize = 16;
         let mut pixels = [[[0; 2]; DISPLAY_WIDTH as usize]; ROWS];
+        let mut packed = [[[0; 3]; DISPLAY_WIDTH as usize / 2]; ROWS];
+        let legacy = legacy_colors(ink);
+        let mut native_pixels = pixels;
         for y in (0..DISPLAY_HEIGHT).step_by(ROWS) {
-            ink.render_rows(&mut pixels, y as i32, ROWS as i32);
+            render_reference(&legacy, false, &mut pixels, y as i32, ROWS as i32);
+            render_reference(
+                unsafe { &ink.scratch.rgb },
+                true,
+                &mut native_pixels,
+                y as i32,
+                ROWS as i32,
+            );
+            ink.render_rows(&mut packed, y as i32, ROWS as i32);
+            for (expected_row, actual_row) in native_pixels.iter().zip(&packed) {
+                for (pair, actual) in expected_row.as_chunks::<2>().0.iter().zip(actual_row) {
+                    let [[a, b], [c, d]] = *pair;
+                    let expected = [(a & 15) << 4 | b >> 4, (b & 15) << 4 | (c & 15), d];
+                    assert_eq!(*actual, expected, "RGB444 quantization at row {y}");
+                }
+            }
             feed(pixels.as_flattened().as_flattened());
         }
         hash

@@ -1125,7 +1125,7 @@ mod tests {
         let mut game = JustOneBossGame::new(42);
         game.game_init();
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         let mut screen = Pico8Screen::with_target(
             &mut state,
             ScreenTarget {
@@ -1140,7 +1140,7 @@ mod tests {
         .with_gfx(data::GFX_DATA);
         game.draw_frame(&mut screen);
 
-        let pixel = |x: usize, y: usize| buf[y][x];
+        let pixel = |x: usize, y: usize| supren_render::raw_pixels::read_color_bytes(&buf[y], x);
         assert_eq!(pixel(120, 120), [0, 0]);
         assert_eq!(pixel(100, 10), [0, 0]);
         let title_pixels = (25..100)

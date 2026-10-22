@@ -1628,7 +1628,7 @@ def archipelago():
 # --------------------------------------------------------------- skylands
 def skylands():
     HALF = 250.0
-    # The game's sky color (RGB565 0x8dfb): below is more sky, so the
+    # The game's sky color (RGB444 0x8bd): below is more sky, so the
     # islands float over nothing. The game then draws its boundary grid
     # on the floor too.
     ground(HALF, hexcolor('#8cbede'))

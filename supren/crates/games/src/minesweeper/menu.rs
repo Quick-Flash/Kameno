@@ -4,12 +4,12 @@
 
 use crate::Color;
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::draw_text;
 
 use super::theme::draw_ms_menu_board;
@@ -34,7 +34,7 @@ fn item_rect(i: usize) -> Rectangle {
 #[no_panic]
 pub fn render<D>(target: &mut D, selected: usize)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_title_text(target, "MINESWEEPER", 28, ACCENT_TITLE);
     draw_ms_menu_board(target, Point::new(0, 32));

@@ -9,7 +9,7 @@
 //! compile time.
 //!
 //! Palette and system font are **not** duplicated here — reuse
-//! `celeste::data::{PALETTE_RGB565, FONT_DATA, font_pixel}` directly,
+//! `celeste::data::{PALETTE_RGB444, FONT_DATA, font_pixel}` directly,
 //! since both are the same PICO-8 built-ins, not game-specific assets.
 //!
 //! This module's `mget`/`fget` are intentionally separate from (not

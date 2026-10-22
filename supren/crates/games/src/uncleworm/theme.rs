@@ -7,39 +7,40 @@
 //! from tetris's bevels, snake's grid of rounded green cells, and 2048's
 //! tiles. Also the flat pixel-block title and a little worm for the menus.
 
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle, RoundedRectangle};
 use embedded_graphics::text::Alignment;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::draw_text;
 
-use crate::ui::display::{TITLE_FONT, rgb565};
+use crate::ui::display::{TITLE_FONT, rgb444};
 
 use crate::ui::game_theme::{DECOR_BLOCK, fill};
 
 /// Deep midnight-teal playfield.
-pub const FIELD: Rgb565 = rgb565(0x081319);
+pub const FIELD: Rgb444 = rgb444(0x081319);
 /// The wall that frames (and closes in on) the field, plus a lighter inner
 /// edge that gives it a beveled, lit rim.
-pub const WALL: Rgb565 = rgb565(0x1C3540);
-pub const WALL_EDGE: Rgb565 = rgb565(0x2E5A6B);
+pub const WALL: Rgb444 = rgb444(0x1C3540);
+pub const WALL_EDGE: Rgb444 = rgb444(0x2E5A6B);
 /// The worm's flat body color and a brighter head.
-pub const WORM: Rgb565 = rgb565(0x2FB894);
-pub const WORM_HEAD: Rgb565 = rgb565(0x53E6BE);
+pub const WORM: Rgb444 = rgb444(0x2FB894);
+pub const WORM_HEAD: Rgb444 = rgb444(0x53E6BE);
 /// Worm eye: a near-white sclera with a dark pupil, so the eyes read at any
 /// heading (a bare dark dot vanished against the head at some angles).
-pub const EYE_WHITE: Rgb565 = rgb565(0xF2FFFC);
-pub const EYE: Rgb565 = rgb565(0x08201B);
+pub const EYE_WHITE: Rgb444 = rgb444(0xF2FFFC);
+pub const EYE: Rgb444 = rgb444(0x08201B);
 /// Title text and its drop shadow.
-const TITLE_SHADOW: Rgb565 = rgb565(0x0A2A22);
+const TITLE_SHADOW: Rgb444 = rgb444(0x0A2A22);
 /// Apple body, a lighter inner sheen, a bright specular dot, leaf and stem.
-pub const APPLE: Rgb565 = rgb565(0xE24A2C);
-pub const APPLE_MID: Rgb565 = rgb565(0xF47A3C);
-pub const APPLE_HI: Rgb565 = rgb565(0xFFD9A6);
-pub const LEAF: Rgb565 = rgb565(0x66C24A);
-pub const STEM: Rgb565 = rgb565(0x6B4A2A);
+pub const APPLE: Rgb444 = rgb444(0xE24A2C);
+pub const APPLE_MID: Rgb444 = rgb444(0xF47A3C);
+pub const APPLE_HI: Rgb444 = rgb444(0xFFD9A6);
+pub const LEAF: Rgb444 = rgb444(0x66C24A);
+pub const STEM: Rgb444 = rgb444(0x6B4A2A);
 
 /// Height reserved for the bottom decoration on Uncle Worm's menus.
 pub const DECOR_H: i32 = 3 * DECOR_BLOCK;
@@ -50,7 +51,7 @@ pub const DECOR_H: i32 = 3 * DECOR_BLOCK;
 #[no_panic]
 pub fn draw_apple<D>(target: &mut D, c: Point, radius: i16)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let d = (radius as i32 * 2).max(4);
     // Body: dark outer disc, lighter inner disc for a round, lit look.
@@ -91,7 +92,7 @@ where
 #[no_panic]
 fn title_line<D>(target: &mut D, text: &str, center_x: i32, baseline_y: i32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_text(
         target,
@@ -115,7 +116,7 @@ where
 #[no_panic]
 pub fn draw_uncle_title<D>(target: &mut D, center_x: i32, baseline_y: i32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     title_line(target, "UNCLE", center_x, baseline_y);
     title_line(target, "WORM", center_x, baseline_y + 22);
@@ -158,7 +159,7 @@ const DECOR_APPLE: (i8, i8) = (15, 1);
 #[no_panic]
 pub fn draw_worm_decor<D>(target: &mut D, top_left: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let blk = DECOR_BLOCK;
     let dot =

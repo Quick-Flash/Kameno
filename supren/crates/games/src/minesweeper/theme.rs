@@ -5,41 +5,42 @@
 //! Minesweeper visual theme — cell colors, number palette, mine/flag symbols,
 //! and the bottom-of-menu grid decoration.
 
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Rectangle, StrokeAlignment};
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
-use crate::ui::display::rgb565;
+use crate::ui::display::rgb444;
 use crate::ui::game_theme::fill;
 
 /// Unrevealed cell background — dark slate blue.
-pub const CELL_HIDDEN: Rgb565 = rgb565(0x283850);
+pub const CELL_HIDDEN: Rgb444 = rgb444(0x283850);
 /// Revealed empty cell background (same as canvas).
-pub const CELL_EMPTY: Rgb565 = rgb565(0x101828);
+pub const CELL_EMPTY: Rgb444 = rgb444(0x101828);
 /// Mine cell (game over).
-pub const CELL_MINE: Rgb565 = rgb565(0xE82E2E);
+pub const CELL_MINE: Rgb444 = rgb444(0xE82E2E);
 /// Mine cell that was clicked (the fatal one).
-pub const CELL_MINE_HIT: Rgb565 = rgb565(0xFF4444);
+pub const CELL_MINE_HIT: Rgb444 = rgb444(0xFF4444);
 /// Flag color.
-pub const FLAG_COLOR: Rgb565 = rgb565(0xF28C1B);
+pub const FLAG_COLOR: Rgb444 = rgb444(0xF28C1B);
 /// Cursor highlight border.
-pub const CURSOR_COLOR: Rgb565 = rgb565(0xFFFFFF);
+pub const CURSOR_COLOR: Rgb444 = rgb444(0xFFFFFF);
 
 /// Classic Minesweeper number colors (1–8).
 #[no_panic]
-pub fn number_color(n: u8) -> Rgb565 {
+pub fn number_color(n: u8) -> Rgb444 {
     match n {
-        1 => rgb565(0x2E5BE8), // blue
-        2 => rgb565(0x3EDB2E), // green
-        3 => rgb565(0xE82E2E), // red
-        4 => rgb565(0xB042E8), // purple
-        5 => rgb565(0xF28C1B), // orange
-        6 => rgb565(0x00C2E0), // cyan
-        7 => rgb565(0xF2D116), // yellow
-        _ => rgb565(0x9898B0), // gray for 8
+        1 => rgb444(0x2E5BE8), // blue
+        2 => rgb444(0x3EDB2E), // green
+        3 => rgb444(0xE82E2E), // red
+        4 => rgb444(0xB042E8), // purple
+        5 => rgb444(0xF28C1B), // orange
+        6 => rgb444(0x00C2E0), // cyan
+        7 => rgb444(0xF2D116), // yellow
+        _ => rgb444(0x9898B0), // gray for 8
     }
 }
 
@@ -58,7 +59,7 @@ pub fn draw_cell<D>(
     neighbors: u8,
     cursor: bool,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     if sz == 0 {
         return;
@@ -71,8 +72,8 @@ pub fn draw_cell<D>(
         rect.into_styled(fill(bg)).draw(target).ok();
         // Inner bevel: lighter top-left, darker bottom-right
         if sz >= 4 && !is_flagged {
-            let light = rgb565(0x3A5878);
-            let dark = rgb565(0x101820);
+            let light = rgb444(0x3A5878);
+            let dark = rgb444(0x101820);
             Rectangle::new(top_left, Size::new(sz, 1))
                 .into_styled(fill(light))
                 .draw(target)
@@ -96,7 +97,7 @@ pub fn draw_cell<D>(
             let fx = top_left.x + (sz as i32 - fsz as i32) / 2;
             let fy = top_left.y + (sz as i32 - fsz as i32) / 2;
             Rectangle::new(Point::new(fx, fy), Size::new(fsz, fsz))
-                .into_styled(fill(rgb565(0x101820)))
+                .into_styled(fill(rgb444(0x101820)))
                 .draw(target)
                 .ok();
         }
@@ -110,7 +111,7 @@ pub fn draw_cell<D>(
             let ix = top_left.x + (sz as i32 - isz as i32) / 2;
             let iy = top_left.y + (sz as i32 - isz as i32) / 2;
             Rectangle::new(Point::new(ix, iy), Size::new(isz, isz))
-                .into_styled(fill(rgb565(0x600000)))
+                .into_styled(fill(rgb444(0x600000)))
                 .draw(target)
                 .ok();
         }
@@ -159,7 +160,7 @@ pub fn draw_cell<D>(
 #[no_panic]
 pub fn draw_ms_menu_board<D>(target: &mut D, top_left: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     const COLS: usize = 24;
     const ROWS: usize = 14;
@@ -202,7 +203,7 @@ where
 #[no_panic]
 pub fn draw_ms_decor<D>(target: &mut D, top_left: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     // A 12×3 strip of cells at 10px each showing a partially-solved board.
     let cell = 10i32;

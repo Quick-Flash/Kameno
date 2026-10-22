@@ -866,9 +866,8 @@ impl GamePlugin for DroneSim {
     #[no_panic]
     fn draw<D>(&mut self, target: &mut D, _: bool, _: usize, data: &GameData<Self>) -> bool
     where
-        D: embedded_graphics::draw_target::DrawTarget<
-                Color = embedded_graphics::pixelcolor::Rgb565,
-            > + supren_render::RawPixelBytes,
+        D: embedded_graphics::draw_target::DrawTarget<Color = supren_render::Rgb444>
+            + supren_render::RawPixelBytes,
     {
         let _ = (target, data);
         false
@@ -877,7 +876,12 @@ impl GamePlugin for DroneSim {
     fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
         if let Some(scratch) = self.scratch.as_mut() {
             let start = embassy_time::Instant::now().as_micros();
+            // Host sessions run concurrently with the explicit dual-core test.
+            // Like prepare(), leave shared job slot to that test alone.
+            #[cfg(not(test))]
             scratch.draw_shared(buf.rows, buf.window_y0);
+            #[cfg(test)]
+            scratch.draw(buf.rows, buf.window_y0);
             menu::shade_strip(buf.rows, buf.window_y0, self.page);
             let elapsed = embassy_time::Instant::now()
                 .as_micros()
@@ -1023,7 +1027,12 @@ impl GamePlugin for DroneSim {
             }
         } else {
             for row in buf.rows.iter_mut() {
-                row.fill(0xf800u16.to_be_bytes());
+                supren_render::raw_pixels::fill_row(
+                    row,
+                    0,
+                    supren_render::STRIP_WIDTH,
+                    0x0f00u16.to_be_bytes(),
+                );
             }
         }
         true

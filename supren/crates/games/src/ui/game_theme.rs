@@ -9,30 +9,31 @@
 //! each game's own `*_theme` module, not here.
 
 use crate::text_ext::PutField as _;
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::Color;
 
-use super::display::{DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_FG, rgb565};
+use super::display::{DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_FG, rgb444};
 
 /// (light, base, dark) shades per palette color — saturated, well-separated
 /// hues with strong highlight/shadow contrast so block bevels (and therefore
 /// cell edges) stay readable on the dark theme.
 #[no_panic]
-pub fn cell_shades(c: Color) -> (Rgb565, Rgb565, Rgb565) {
+pub fn cell_shades(c: Color) -> (Rgb444, Rgb444, Rgb444) {
     match c {
-        Color::Cyan => (rgb565(0x8FF4FF), rgb565(0x00C2E0), rgb565(0x006074)),
-        Color::Yellow => (rgb565(0xFFF39B), rgb565(0xF2D116), rgb565(0x7A6900)),
-        Color::Purple => (rgb565(0xE0A8FF), rgb565(0xB042E8), rgb565(0x521C70)),
-        Color::Orange => (rgb565(0xFFCC8F), rgb565(0xF28C1B), rgb565(0x7A4400)),
-        Color::Blue => (rgb565(0x9FB8FF), rgb565(0x2E5BE8), rgb565(0x102670)),
-        Color::Green => (rgb565(0xB0F5A0), rgb565(0x3EDB2E), rgb565(0x156B0E)),
-        Color::Red => (rgb565(0xFF9F9F), rgb565(0xE82E2E), rgb565(0x700F0F)),
+        Color::Cyan => (rgb444(0x8FF4FF), rgb444(0x00C2E0), rgb444(0x006074)),
+        Color::Yellow => (rgb444(0xFFF39B), rgb444(0xF2D116), rgb444(0x7A6900)),
+        Color::Purple => (rgb444(0xE0A8FF), rgb444(0xB042E8), rgb444(0x521C70)),
+        Color::Orange => (rgb444(0xFFCC8F), rgb444(0xF28C1B), rgb444(0x7A4400)),
+        Color::Blue => (rgb444(0x9FB8FF), rgb444(0x2E5BE8), rgb444(0x102670)),
+        Color::Green => (rgb444(0xB0F5A0), rgb444(0x3EDB2E), rgb444(0x156B0E)),
+        Color::Red => (rgb444(0xFF9F9F), rgb444(0xE82E2E), rgb444(0x700F0F)),
     }
 }
 
@@ -49,7 +50,7 @@ pub const COLOR_CYCLE: [Color; 7] = [
 ];
 
 #[no_panic]
-pub fn fill(color: Rgb565) -> PrimitiveStyle<Rgb565> {
+pub fn fill(color: Rgb444) -> PrimitiveStyle<Rgb444> {
     PrimitiveStyleBuilder::new().fill_color(color).build()
 }
 
@@ -58,7 +59,7 @@ pub fn fill(color: Rgb565) -> PrimitiveStyle<Rgb565> {
 #[no_panic]
 pub fn draw_block<D>(target: &mut D, top_left: Point, size: u32, color: Color)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let (light, base, dark) = cell_shades(color);
     let s = size;
@@ -140,9 +141,9 @@ pub fn palette_color(i: u32) -> Color {
 /// its baseline at `baseline_y`. The block-letter word rendering is Tetris's
 /// signature; other games use this for their headers.
 #[no_panic]
-pub fn draw_title_text<D>(target: &mut D, text: &str, baseline_y: i32, color: Rgb565)
+pub fn draw_title_text<D>(target: &mut D, text: &str, baseline_y: i32, color: Rgb444)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     use embedded_graphics::text::Alignment;
     use multi_mono_font::MultiMonoTextStyle;
@@ -166,7 +167,7 @@ pub fn word_width(word: &[u8], block: i32) -> i32 {
 #[no_panic]
 pub fn draw_block_word<D>(target: &mut D, word: &[u8], origin: Point, block: i32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     for (li, &ch) in word.iter().enumerate() {
         let color = COLOR_CYCLE[li % COLOR_CYCLE.len()];
@@ -194,7 +195,7 @@ pub fn draw_menu_button<D>(
     color: Color,
     focused: bool,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     use embedded_graphics::text::Alignment;
     use multi_mono_font::MultiMonoTextStyle;
@@ -255,7 +256,7 @@ pub fn draw_option_row<D>(
     color: Color,
     focused: bool,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     use embedded_graphics::text::Alignment;
     use multi_mono_font::MultiMonoTextStyle;

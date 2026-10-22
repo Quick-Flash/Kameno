@@ -21,9 +21,9 @@ pub const FONT_W: usize = 128;
 pub const FONT_H: usize = 85;
 pub const FONT_ROW_BYTES: usize = FONT_W / 8; // 16
 
-// ── PICO-8 palette (RGB565) ────────────────────────────────────────────
+// ── PICO-8 palette (RGB444) ────────────────────────────────────────────
 
-/// PICO-8 16-color palette in RGB565 format. Index matches PICO-8 color
+/// PICO-8 16-color palette in RGB444 format. Index matches PICO-8 color
 /// number. Computed from the canonical PICO-8 palette RGB888 values.
 ///
 /// ```text
@@ -36,24 +36,24 @@ pub const FONT_ROW_BYTES: usize = FONT_W / 8; // 16
 ///  6: #C2C3C7  light_grey  14: #FF77A8  pink
 ///  7: #FFF1E8  white       15: #FFCCAA  peach
 /// ```
-pub const PALETTE_RGB565: [u16; 16] = [
-    0x0000, // 0  black       (0, 0, 0)
-    0x194A, // 1  dark_blue   (29, 43, 83)
-    0x792A, // 2  dark_purple (126, 37, 83)
-    0x042A, // 3  dark_green  (0, 135, 81)
-    0xAA86, // 4  brown       (171, 82, 54)
-    0x5AA9, // 5  dark_grey   (95, 87, 79)
-    0xC618, // 6  light_grey  (194, 195, 199)
-    0xFF9D, // 7  white       (255, 241, 232)
-    0xF809, // 8  red         (255, 0, 77)
-    0xFD00, // 9  orange      (255, 163, 0)
-    0xFF64, // 10 yellow      (255, 236, 39)
-    0x0726, // 11 green       (0, 228, 54)
-    0x2D7F, // 12 blue        (41, 173, 255)
-    0x83B3, // 13 lavender    (131, 118, 156)
-    0xFBB5, // 14 pink        (255, 119, 168)
-    0xFE75, // 15 peach       (255, 204, 170)
-];
+pub const PALETTE_RGB444: supren_render::Palette16 = supren_render::Palette16::new([
+    0x000, // 0  black       (0, 0, 0)
+    0x125, // 1  dark_blue   (29, 43, 83)
+    0x725, // 2  dark_purple (126, 37, 83)
+    0x085, // 3  dark_green  (0, 135, 81)
+    0xa53, // 4  brown       (171, 82, 54)
+    0x554, // 5  dark_grey   (95, 87, 79)
+    0xccc, // 6  light_grey  (194, 195, 199)
+    0xffe, // 7  white       (255, 241, 232)
+    0xf04, // 8  red         (255, 0, 77)
+    0xfa0, // 9  orange      (255, 163, 0)
+    0xfe2, // 10 yellow      (255, 236, 39)
+    0x0e3, // 11 green       (0, 228, 54)
+    0x2af, // 12 blue        (41, 173, 255)
+    0x879, // 13 lavender    (131, 118, 156)
+    0xf7a, // 14 pink        (255, 119, 168)
+    0xfca, // 15 peach       (255, 204, 170)
+]);
 
 /// PICO-8's built-in *secondary/hidden* palette (system palette indices
 /// 128-143, accessed via `pal(c0, c1+128, 1)` — the *screen*-palette
@@ -67,24 +67,24 @@ pub const PALETTE_RGB565: [u16; 16] = [
 /// "PICO-8 Secret Palette" and a Wikimedia Commons palette chart) that
 /// agree on all 16 values, since this isn't derivable or documented in
 /// PICO-8's own official manual.
-pub const PALETTE_RGB565_DARK: [u16; 16] = [
-    0x28C2, // 0  (41, 24, 20)    darker black/brown
-    0x10E6, // 1  (17, 29, 53)    darker dark_blue
-    0x4106, // 2  (66, 33, 54)    darker dark_purple
-    0x128B, // 3  (18, 83, 89)    darker dark_green (teal-shifted)
-    0x7165, // 4  (116, 47, 41)   darker brown
-    0x4987, // 5  (73, 51, 59)    darker dark_grey
-    0xA44F, // 6  (162, 136, 121) darker light_grey
-    0xF76F, // 7  (243, 239, 125) darker white (yellow-shifted)
-    0xB88A, // 8  (190, 18, 80)   darker red
-    0xFB64, // 9  (255, 108, 36)  darker orange
-    0xAF25, // 10 (168, 231, 46)  darker yellow (green-shifted)
-    0x05A8, // 11 (0, 181, 67)    darker green
-    0x02D6, // 12 (6, 90, 181)    darker blue
-    0x722C, // 13 (117, 70, 101)  darker lavender
-    0xFB6B, // 14 (255, 110, 89)  darker pink
-    0xFCF0, // 15 (255, 157, 129) darker peach
-];
+pub const PALETTE_RGB444_DARK: supren_render::Palette16 = supren_render::Palette16::new([
+    0x211, // 0  (41, 24, 20)    darker black/brown
+    0x113, // 1  (17, 29, 53)    darker dark_blue
+    0x423, // 2  (66, 33, 54)    darker dark_purple
+    0x155, // 3  (18, 83, 89)    darker dark_green (teal-shifted)
+    0x722, // 4  (116, 47, 41)   darker brown
+    0x433, // 5  (73, 51, 59)    darker dark_grey
+    0xa87, // 6  (162, 136, 121) darker light_grey
+    0xfe7, // 7  (243, 239, 125) darker white (yellow-shifted)
+    0xb15, // 8  (190, 18, 80)   darker red
+    0xf62, // 9  (255, 108, 36)  darker orange
+    0xae2, // 10 (168, 231, 46)  darker yellow (green-shifted)
+    0x0b4, // 11 (0, 181, 67)    darker green
+    0x05b, // 12 (6, 90, 181)    darker blue
+    0x746, // 13 (117, 70, 101)  darker lavender
+    0xf65, // 14 (255, 110, 89)  darker pink
+    0xf98, // 15 (255, 157, 129) darker peach
+]);
 
 // ── Pixel accessor ─────────────────────────────────────────────────────
 
@@ -122,9 +122,9 @@ mod tests {
     }
 
     #[test]
-    fn palette_rgb565_black_and_white() {
-        assert_eq!(PALETTE_RGB565[0], 0x0000); // black
+    fn palette_rgb444_black_and_white() {
+        assert_eq!(PALETTE_RGB444.get(0), 0x000); // black
         // White should have high bits set
-        assert!(PALETTE_RGB565[7] > 0xF000);
+        assert!(PALETTE_RGB444.get(7) > 0xF00);
     }
 }

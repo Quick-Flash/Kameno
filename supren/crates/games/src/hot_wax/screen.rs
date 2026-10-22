@@ -7,7 +7,7 @@
 //! "why it must be private" note: Hot Wax reads back pixels it already
 //! drew this frame (`draw_fire`'s `light_up`, `boom_fx`, `init_circles`'s
 //! `pget`, the restart `memcpy` glitch), which the shared renderer's
-//! fused-straight-into-scaled-RGB565 design cannot support, and that
+//! fused-straight-into-scaled-RGB444 design cannot support, and that
 //! renderer is shared by nine other, already pixel-tested games not
 //! worth touching for this one game's needs.
 //!
@@ -28,7 +28,7 @@
 //! other game needs them). A bespoke inherent API costs nothing here
 //! since Hot Wax's own hand-ported game code is the only caller.
 
-use crate::pico8::data::{PALETTE_RGB565, PALETTE_RGB565_DARK};
+use crate::pico8::data::{PALETTE_RGB444, PALETTE_RGB444_DARK};
 use supren_no_panic::no_panic;
 use supren_render::PixelRow;
 
@@ -869,7 +869,7 @@ impl<'a> HotWaxScreen<'a> {
 // ── blit_to_rows ───────────────────────────────────────────────────
 
 /// Blit the finished indexed frame into one display strip, applying the
-/// display palette (`pal(c, v, 1)`) and PICO-8's RGB565 table, scaled and
+/// display palette (`pal(c, v, 1)`) and PICO-8's RGB444 table, scaled and
 /// letterboxed the same way every other PICO-8 game on this platform is
 /// (`crate::pico8::renderer::fit_geometry`) — reused unchanged; only the
 /// *source* of pixels differs from the shared renderer's live draw calls.
@@ -901,15 +901,15 @@ pub fn blit_to_rows(
     } else {
         (geo.crop_x, geo.crop_x)
     };
-    let display_colors: [[u8; 2]; 16] = core::array::from_fn(|idx| {
+    let display_colors = supren_render::Palette16::new(core::array::from_fn(|idx| {
         let disp_idx = state.disp_palette_lookup(idx as u8);
         let rgb = if disp_idx < 16 {
-            PALETTE_RGB565[disp_idx as usize & 0xf]
+            PALETTE_RGB444.get(disp_idx as usize & 0xf)
         } else {
-            PALETTE_RGB565_DARK[disp_idx as usize & 0xf]
+            PALETTE_RGB444_DARK.get(disp_idx as usize & 0xf)
         };
-        rgb.to_be_bytes()
-    });
+        rgb
+    }));
     let dst_x = geo.origin_x.max(0) as usize;
     // Rows repeated by the upscale copy the row above instead of decoding
     // the framebuffer again.
@@ -926,12 +926,14 @@ pub fn blit_to_rows(
         match previous {
             Some((previous_y, above)) if previous_y == y => *row = *above,
             _ => {
-                let dst = row.get_mut(dst_x..).unwrap_or_default();
-                for (span, x) in dst
-                    .chunks_mut(scale as usize)
-                    .zip(left_crop..W - right_crop)
-                {
-                    span.fill(display_colors[fb.get(x, y) as usize & 0x0f]);
+                for (index, x) in (left_crop..W - right_crop).enumerate() {
+                    let column = dst_x + index * scale as usize;
+                    supren_render::raw_pixels::fill_row(
+                        row,
+                        column,
+                        column + scale as usize,
+                        display_colors.get(fb.get(x, y) as usize).to_be_bytes(),
+                    );
                 }
             }
         }
@@ -1182,7 +1184,7 @@ mod tests {
             fb.set(127, y, 5);
         }
         let state = HotWaxState::new();
-        let mut rows = [[[0u8; 2]; 240]; 256];
+        let mut rows = [[[0u8; 3]; (240) / 2]; 256];
         let buf = crate::plugin::StripBuf {
             rows: &mut rows,
             window_y0: 0,
@@ -1191,8 +1193,9 @@ mod tests {
             back_idx: 0,
         };
         blit_to_rows(&fb, &state, buf, favor_right_edge);
-        let target = PALETTE_RGB565[5].to_be_bytes();
-        rows.as_flattened().contains(&target)
+        let target = PALETTE_RGB444.get(5).to_be_bytes();
+        crate::plugin::test_rows::pixels(&rows)
+            .any(|pixel| u16::from_be_bytes(pixel) == u16::from_be_bytes(target))
     }
 
     #[test]

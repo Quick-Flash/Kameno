@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::draw_text;
 
 use super::theme::{TILE, draw_blockdude_title, draw_scene};
@@ -34,7 +34,7 @@ fn item_rect(i: usize) -> Rectangle {
 #[no_panic]
 pub fn render<D>(target: &mut D, selected: usize)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_blockdude_title(target, DISPLAY_WIDTH / 2, 44);
     draw_scene(target, Point::new(24, 296 - 2 * TILE));

@@ -8,7 +8,7 @@
 //! strip, filtering by Y-intersection (Section 7's second, recommended
 //! option: one full-frame list, not one re-derived list per strip).
 
-use embedded_graphics::pixelcolor::Rgb565;
+use crate::Rgb444;
 use supren_no_panic::no_panic;
 
 /// A rectangular region in native (unscaled) screen space. `i16`/`u16`
@@ -52,40 +52,21 @@ impl Rect {
     }
 }
 
-/// One thing to draw. Deliberately minimal for Phase 0 — no
-/// game-specific `SpriteId`/`TileId`/`FontId` concepts (Rect/Pixel/Blit
-/// are all any `embedded_graphics::DrawTarget` caller can ever produce
-/// anyway, see [`crate::draw_target`]); a game's own platform-trait
-/// implementation is what would resolve a sprite/tile id into a
-/// `Blit`'s raw pixels in a later phase, not this crate.
-///
-/// `'a` is the lifetime of a `Blit`'s borrowed pixel data (see that
-/// variant's doc comment) — measuring a real page (Phase 2's About
-/// title, ~250 individual ink pixels from `Text::draw`) against an
-/// earlier owned-`[u16; 64]` `Blit` design showed every command costing
-/// ~138 bytes regardless of variant, since a Rust enum is sized to its
-/// largest variant — 250 commands at that size is ~34KB, landing
-/// squarely in the exact range that crashed real hardware twice before
-/// (Section 3). Borrowing instead shrinks every variant to a couple
-/// machine words, and matches how `PatchCache::get` already returns a
-/// borrowed `&[u16; PATCH_LEN]` — a cache hit was always going to be
-/// referenced, not copied, so this isn't a new constraint, just the
-/// point where it started to matter.
+/// Drawing command. Blits borrow packed pixel data instead of embedding patches
+/// in every command; scalar colors retain embedded-graphics' RGB444 API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawCommand<'a> {
     /// A flat-filled rectangle — what `DrawTarget::fill_solid` becomes,
     /// and what most UI borders/highlights/backgrounds are.
-    Rect { rect: Rect, color: Rgb565 },
+    Rect { rect: Rect, color: Rgb444 },
     /// A single pixel — what `DrawTarget::draw_iter` becomes for a
     /// caller that draws one pixel at a time (rare, but part of the
     /// trait's contract).
-    Pixel { x: i16, y: i16, color: Rgb565 },
-    /// A pre-resolved, already-in-RGB565 pixel patch, row-major,
-    /// top-left origin — what a sprite/tile/glyph cache hit produces
-    /// (Sections 8-9, 22.1-22.2). Borrowed, not owned (see this enum's
-    /// own doc comment) — `pixels.len()` must equal `rect.w as usize *
-    /// rect.h as usize`.
-    Blit { rect: Rect, pixels: &'a [u16] },
+    Pixel { x: i16, y: i16, color: Rgb444 },
+    /// Packed RGB444 patch, row-major without row padding. Length is
+    /// `(rect.w * rect.h * 3).div_ceil(2)`. Odd final pixel uses two bytes;
+    /// final low nibble is zero. Source rows may start at either pair position.
+    Blit { rect: Rect, pixels: &'a [u8] },
 }
 
 impl DrawCommand<'_> {
@@ -137,20 +118,20 @@ mod tests {
     fn draw_command_y_range_matches_variant() {
         let rect_cmd = DrawCommand::Rect {
             rect: Rect::new(0, 5, 1, 2),
-            color: Rgb565::new(0, 0, 0),
+            color: Rgb444::new(0, 0, 0),
         };
         assert_eq!(rect_cmd.y_range(), (5, 7));
 
         let pixel_cmd = DrawCommand::Pixel {
             x: 0,
             y: 42,
-            color: Rgb565::new(0, 0, 0),
+            color: Rgb444::new(0, 0, 0),
         };
         assert_eq!(pixel_cmd.y_range(), (42, 43));
 
         let blit_cmd = DrawCommand::Blit {
             rect: Rect::new(0, 8, 8, 8),
-            pixels: &[0u16; 64],
+            pixels: &[0u8; 96],
         };
         assert_eq!(blit_cmd.y_range(), (8, 16));
     }
@@ -164,7 +145,7 @@ mod tests {
         let cmd = DrawCommand::Pixel {
             x: 0,
             y: 0,
-            color: Rgb565::new(0, 0, 0),
+            color: Rgb444::new(0, 0, 0),
         };
         let copy = cmd;
         assert_eq!(cmd, copy);

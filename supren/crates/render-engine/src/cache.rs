@@ -13,26 +13,26 @@
 //! because two attempts to add a single 32KB cache directly (as a
 //! struct field, then as a `static`) crashed the firmware on real
 //! hardware — see Section 3 of the design doc. Every instantiation of
-//! this type should start with a small `SLOTS`/`PATCH_LEN` (a few KB
-//! total, worked out as `SLOTS * (size_of::<K>() + PATCH_LEN * 2)`
+//! this type should start with a small `SLOTS`/`PATCH_BYTES` (a few KB
+//! total, worked out as `SLOTS * (size_of::<K>() + PATCH_BYTES)`
 //! bytes) and grow only in small increments, each one verified on real
 //! hardware, never jumped to a large size in one step.
 
 use supren_no_panic::no_panic;
 
 /// A fixed-capacity, direct-mapped (linear-scan, no hashing needed at
-/// this scale) cache of `SLOTS` entries, each an owned `PATCH_LEN`-pixel
-/// RGB565 patch keyed by `K`. Eviction is round-robin once full — no
+/// this scale) cache of `SLOTS` entries, each an owned `PATCH_BYTES`-byte
+/// packed RGB444 patch keyed by `K`. Eviction is round-robin once full — no
 /// attempt at real LRU tracking, since at the small sizes this is meant
 /// to run at (see the module doc), the bookkeeping cost of true LRU
 /// isn't obviously worth it over "just cycle through slots"; revisit if
 /// a real workload shows a low hit rate.
-pub struct PatchCache<K, const SLOTS: usize, const PATCH_LEN: usize> {
-    entries: [Option<(K, [u16; PATCH_LEN])>; SLOTS],
+pub struct PatchCache<K, const SLOTS: usize, const PATCH_BYTES: usize> {
+    entries: [Option<(K, [u8; PATCH_BYTES])>; SLOTS],
     next_evict: usize,
 }
 
-impl<K, const SLOTS: usize, const PATCH_LEN: usize> PatchCache<K, SLOTS, PATCH_LEN>
+impl<K, const SLOTS: usize, const PATCH_BYTES: usize> PatchCache<K, SLOTS, PATCH_BYTES>
 where
     K: Copy + PartialEq,
 {
@@ -50,7 +50,7 @@ where
     /// resolves misses on its own (Section 16's "never block rendering
     /// waiting on a cache fill").
     #[no_panic]
-    pub fn get(&self, key: K) -> Option<&[u16; PATCH_LEN]> {
+    pub fn get(&self, key: K) -> Option<&[u8; PATCH_BYTES]> {
         self.entries.iter().find_map(|entry| match entry {
             Some((k, patch)) if *k == key => Some(patch),
             _ => None,
@@ -60,7 +60,7 @@ where
     /// Inserts (or overwrites, if `key` is already cached) a patch.
     /// Prefers an empty slot; once full, evicts round-robin.
     #[no_panic]
-    pub fn insert(&mut self, key: K, patch: [u16; PATCH_LEN]) {
+    pub fn insert(&mut self, key: K, patch: [u8; PATCH_BYTES]) {
         if let Some(slot) = self
             .entries
             .iter_mut()
@@ -102,7 +102,7 @@ where
     }
 }
 
-impl<K, const SLOTS: usize, const PATCH_LEN: usize> Default for PatchCache<K, SLOTS, PATCH_LEN>
+impl<K, const SLOTS: usize, const PATCH_BYTES: usize> Default for PatchCache<K, SLOTS, PATCH_BYTES>
 where
     K: Copy + PartialEq,
 {
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn insert_then_hit() {
         let mut cache: PatchCache<u16, 4, 8> = PatchCache::new();
-        let patch = [7u16; 8];
+        let patch = [7u8; 8];
         cache.insert(42, patch);
         assert_eq!(cache.get(42), Some(&patch));
         assert_eq!(cache.len(), 1);
@@ -136,9 +136,9 @@ mod tests {
     #[test]
     fn insert_overwrites_existing_key_in_place() {
         let mut cache: PatchCache<u16, 4, 8> = PatchCache::new();
-        cache.insert(1, [1u16; 8]);
-        cache.insert(1, [2u16; 8]);
-        assert_eq!(cache.get(1), Some(&[2u16; 8]));
+        cache.insert(1, [1u8; 8]);
+        cache.insert(1, [2u8; 8]);
+        assert_eq!(cache.get(1), Some(&[2u8; 8]));
         assert_eq!(
             cache.len(),
             1,
@@ -149,30 +149,30 @@ mod tests {
     #[test]
     fn different_keys_do_not_collide() {
         let mut cache: PatchCache<u16, 4, 8> = PatchCache::new();
-        cache.insert(1, [1u16; 8]);
-        cache.insert(2, [2u16; 8]);
-        assert_eq!(cache.get(1), Some(&[1u16; 8]));
-        assert_eq!(cache.get(2), Some(&[2u16; 8]));
+        cache.insert(1, [1u8; 8]);
+        cache.insert(2, [2u8; 8]);
+        assert_eq!(cache.get(1), Some(&[1u8; 8]));
+        assert_eq!(cache.get(2), Some(&[2u8; 8]));
     }
 
     #[test]
     fn eviction_is_round_robin_once_full() {
         let mut cache: PatchCache<u16, 2, 4> = PatchCache::new();
-        cache.insert(1, [1u16; 4]);
-        cache.insert(2, [2u16; 4]);
+        cache.insert(1, [1u8; 4]);
+        cache.insert(2, [2u8; 4]);
         assert_eq!(cache.len(), 2);
         // both slots full; inserting a third key evicts slot 0 (key 1) first
-        cache.insert(3, [3u16; 4]);
+        cache.insert(3, [3u8; 4]);
         assert_eq!(cache.get(1), None, "key 1 should have been evicted");
-        assert_eq!(cache.get(2), Some(&[2u16; 4]), "key 2 must survive");
-        assert_eq!(cache.get(3), Some(&[3u16; 4]));
+        assert_eq!(cache.get(2), Some(&[2u8; 4]), "key 2 must survive");
+        assert_eq!(cache.get(3), Some(&[3u8; 4]));
     }
 
     #[test]
     fn clear_empties_every_slot() {
         let mut cache: PatchCache<u16, 4, 8> = PatchCache::new();
-        cache.insert(1, [1u16; 8]);
-        cache.insert(2, [2u16; 8]);
+        cache.insert(1, [1u8; 8]);
+        cache.insert(2, [2u8; 8]);
         cache.clear();
         assert!(cache.is_empty());
         assert_eq!(cache.get(1), None);
@@ -188,8 +188,8 @@ mod tests {
         }
         let mut cache: PatchCache<GlyphKey, 4, 8> = PatchCache::new();
         let key = GlyphKey { font: 0, ch: 'A' };
-        cache.insert(key, [9u16; 8]);
-        assert_eq!(cache.get(key), Some(&[9u16; 8]));
+        cache.insert(key, [9u8; 8]);
+        assert_eq!(cache.get(key), Some(&[9u8; 8]));
         let other = GlyphKey { font: 0, ch: 'B' };
         assert_eq!(cache.get(other), None);
     }

@@ -63,7 +63,7 @@ mod tests {
         data: &GameData<MarioLive>,
         height: usize,
     ) -> std::vec::Vec<supren_render::PixelRow> {
-        let mut pixels = std::vec![[[0u8; 2]; 240]; 128];
+        let mut pixels = std::vec![[[0u8; 3]; (240) / 2]; 128];
         for start in (0..128).step_by(height) {
             let end = (start + height).min(128);
             live.draw_raw(
@@ -331,7 +331,7 @@ mod tests {
     fn title_menu_preserves_source_background_logo_and_font() {
         let data = GameData::<MarioLive>::default();
         let mut live = in_place(0);
-        let mut original = std::vec![[[0u8; 2]; 240]; 128];
+        let mut original = std::vec![[[0u8; 3]; (240) / 2]; 128];
         live.game.draw(crate::pico8::renderer::strip_screen_target(
             StripBuf {
                 rows: &mut original,
@@ -360,7 +360,8 @@ mod tests {
                         continue;
                     }
                     assert_eq!(
-                        menu[y][x], original[y][x],
+                        supren_render::raw_pixels::read_rgb444(&menu[y], x),
+                        supren_render::raw_pixels::read_rgb444(&original[y], x),
                         "background pixel ({x}, {y}), selection {selection}"
                     );
                 }

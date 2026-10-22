@@ -11,12 +11,12 @@ pub use crate::minesweeper::options::{
 };
 use crate::{Color, MinesweeperOptions, MinesweeperPreset};
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::Rgb444;
 
 use crate::ui::display::ACCENT_TITLE;
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT};
@@ -33,7 +33,7 @@ fn item_rect(i: usize) -> Rectangle {
 #[no_panic]
 pub fn render<D>(target: &mut D, opts: &MinesweeperOptions, selected: usize, editing: bool)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_title_text(target, "OPTIONS", 28, ACCENT_TITLE);
 

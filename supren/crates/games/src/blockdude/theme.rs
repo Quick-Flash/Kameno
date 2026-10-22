@@ -7,41 +7,43 @@
 //! data and attribution live in [`super::art`]. This module adds the
 //! blit helpers plus the menu title and a small decorative scene.
 
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::pixelcolor::raw::RawU16;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::draw_text;
 
 use super::art::{DUDE_L, DUDE_R, TILE_BLOCK, TILE_DOOR, TILE_W, TILE_WALL};
-use crate::ui::display::{TITLE_FONT, rgb565};
+use crate::ui::display::{TITLE_FONT, rgb444};
 
 use super::{BLOCK, DOOR, WALL};
 
 /// Tile side in pixels (matches the sprite art).
 pub const TILE: i32 = TILE_W as i32;
 /// Empty-tile background (also baked behind every sprite's transparent pixels).
-pub const SKY: Rgb565 = rgb565(0x0E1626);
+pub const SKY: Rgb444 = rgb444(0x0E1626);
 /// Menu accent (a warm brick gold).
-pub const ACCENT: Rgb565 = rgb565(0xE3D245);
+pub const ACCENT: Rgb444 = rgb444(0xE3D245);
 /// Title drop-shadow.
-const SHADOW: Rgb565 = rgb565(0x4E282E);
+const SHADOW: Rgb444 = rgb444(0x4E282E);
 
-/// Blits a raw 16×16 RGB565-BE sprite at `tl`.
+/// Blits a raw 16×16 packed RGB444 sprite at `tl`.
 #[no_panic]
 fn blit<D>(target: &mut D, tl: Point, data: &'static [u8])
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let area = Rectangle::new(tl, Size::new(TILE_W, TILE_W));
-    let colors = data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&px| Rgb565::from(RawU16::new(u16::from_be_bytes(px))));
+    let pairs = data.as_chunks::<3>().0;
+    let colors = (0..(TILE_W * TILE_W) as usize).map(|x| {
+        Rgb444::from(RawU16::new(supren_render::raw_pixels::read_rgb444(
+            pairs, x,
+        )))
+    });
     target.fill_contiguous(&area, colors).ok();
 }
 
@@ -49,7 +51,7 @@ where
 #[no_panic]
 pub fn draw_tile<D>(target: &mut D, tl: Point, t: u8)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     match t {
         WALL => blit(target, tl, TILE_WALL),
@@ -63,7 +65,7 @@ where
 #[no_panic]
 pub fn draw_dude<D>(target: &mut D, tl: Point, facing_right: bool)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     blit(target, tl, if facing_right { DUDE_R } else { DUDE_L });
 }
@@ -72,7 +74,7 @@ where
 #[no_panic]
 pub fn draw_carried<D>(target: &mut D, tl: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     blit(target, tl, TILE_BLOCK);
 }
@@ -82,7 +84,7 @@ where
 #[no_panic]
 pub fn draw_blockdude_title<D>(target: &mut D, center_x: i32, baseline_y: i32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let mut line = |text: &str, y: i32| {
         draw_text(
@@ -109,7 +111,7 @@ where
 #[no_panic]
 pub fn draw_scene<D>(target: &mut D, top_left: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let tile = |c: i32, r: i32| top_left + Point::new(c * TILE, r * TILE);
     for c in 0..7 {
@@ -125,7 +127,7 @@ where
 #[no_panic]
 pub fn draw_pause_controls<D>(target: &mut D, top_left: Point)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TOKYO_FG};
     const LINES: [&str; 3] = [

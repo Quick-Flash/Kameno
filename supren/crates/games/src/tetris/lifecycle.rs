@@ -539,8 +539,8 @@ mod render_impl {
     use crate::ui::game_theme::{DECOR_H, draw_block_word, word_width};
     use crate::ui::{initials as initials_widget, pause as pause_widget, scores as scores_widget};
     use embedded_graphics::draw_target::DrawTarget;
-    use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
+    use supren_render::Rgb444;
 
     const LOGO_WORD: &[u8] = b"PAUSED";
     const LOGO_BLOCK: i32 = 8;
@@ -548,7 +548,7 @@ mod render_impl {
 
     impl TetrisLive {
         #[no_panic]
-        pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+        pub fn draw<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
             needs_full: bool,
@@ -749,9 +749,8 @@ impl crate::plugin::GamePlugin for TetrisLive {
         data: &crate::plugin::GameData<Self>,
     ) -> bool
     where
-        D: embedded_graphics::draw_target::DrawTarget<
-                Color = embedded_graphics::pixelcolor::Rgb565,
-            > + supren_render::RawPixelBytes,
+        D: embedded_graphics::draw_target::DrawTarget<Color = supren_render::Rgb444>
+            + supren_render::RawPixelBytes,
     {
         let p = TetrisPersisted {
             options: {

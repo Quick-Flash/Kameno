@@ -441,11 +441,9 @@ fn blend_line(rows: &mut [PixelRow], height: i32, start: Point, end: Point, alph
             if px >= 0
                 && py >= 0
                 && py < height
-                && let Some(pixel) = rows
-                    .get_mut(py as usize)
-                    .and_then(|row| row.get_mut(px as usize))
+                && let Some(row) = rows.get_mut(py as usize)
             {
-                blend_pixel(pixel, alpha);
+                blend_pixel(row, px as usize, alpha);
             }
         }
         let twice_error = 2 * error;
@@ -460,30 +458,28 @@ fn blend_line(rows: &mut [PixelRow], height: i32, start: Point, end: Point, alph
     }
 }
 
-/// Blends one big-endian Rgb565 pixel toward white by `alpha`/256.
+/// Blend packed RGB444 pixel toward white, preserving neighboring pixel.
 #[no_panic]
-fn blend_pixel(pixel: &mut [u8; 2], alpha: u32) {
-    let background = u32::from(u16::from_be_bytes(*pixel));
-    let red = background >> 11;
-    let green = (background >> 5) & 0x3F;
-    let blue = background & 0x1F;
-    let red = red + (((31 - red) * alpha) >> 8);
-    let green = green + (((63 - green) * alpha) >> 8);
-    let blue = blue + (((31 - blue) * alpha) >> 8);
-    let blended = ((red << 11) | (green << 5) | blue) as u16;
-    *pixel = blended.to_be_bytes();
+fn blend_pixel(row: &mut PixelRow, x: usize, alpha: u32) {
+    let value = u32::from(supren_render::raw_pixels::read_rgb444(row, x));
+    let r = (value >> 8) & 15;
+    let g = (value >> 4) & 15;
+    let b = value & 15;
+    let r = r + (((15 - r) * alpha) >> 8);
+    let g = g + (((15 - g) * alpha) >> 8);
+    let b = b + (((15 - b) * alpha) >> 8);
+    supren_render::raw_pixels::write_rgb444(row, x, ((r << 8) | (g << 4) | b) as u16);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use embedded_graphics::Drawable;
-    use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::{Primitive, Size};
     use embedded_graphics::primitives::{
         Circle, Line, PrimitiveStyle, Rectangle, RoundedRectangle,
     };
-    use lcd_async::raw_framebuf::RawFrameBuf;
+    use supren_render::PackedFrameBuf;
 
     const WIDTH: usize = 240;
     const STRIP: usize = 32;
@@ -524,22 +520,18 @@ mod tests {
     #[test]
     fn outline_matches_rounded_rectangle_in_every_strip() {
         for window_y0 in PLOT_Y - STRIP as i32..PLOT_Y + PLOT_SIZE as i32 + 2 {
-            let mut expected = [0u8; WIDTH * STRIP * 2];
-            let mut actual = [0u8; WIDTH * STRIP * 2];
+            let mut expected = [0u8; WIDTH * STRIP / 2 * 3];
+            let mut actual = [0u8; WIDTH * STRIP / 2 * 3];
             let y = PLOT_Y - window_y0;
             RoundedRectangle::with_equal_corners(
                 Rectangle::new(Point::new(12, y), Size::new(PLOT_SIZE, PLOT_SIZE)),
                 Size::new(5, 5),
             )
             .into_styled(PrimitiveStyle::with_stroke(TEXT_COLOR, 2))
-            .draw(&mut RawFrameBuf::<Rgb565, _>::new(
-                &mut expected[..],
-                WIDTH,
-                STRIP,
-            ))
+            .draw(&mut PackedFrameBuf::new(&mut expected[..], WIDTH, STRIP))
             .ok();
             draw_outline(
-                &mut RawFrameBuf::<Rgb565, _>::new(&mut actual[..], WIDTH, STRIP),
+                &mut PackedFrameBuf::new(&mut actual[..], WIDTH, STRIP),
                 12,
                 y,
             );
@@ -554,10 +546,9 @@ mod tests {
             trail.position = position;
             for window_y0 in PLOT_Y - STRIP as i32..PLOT_Y + PLOT_SIZE as i32 + 2 {
                 let (mut expected, mut actual) =
-                    ([0u8; WIDTH * STRIP * 2], [0u8; WIDTH * STRIP * 2]);
+                    ([0u8; WIDTH * STRIP / 2 * 3], [0u8; WIDTH * STRIP / 2 * 3]);
                 {
-                    let mut display =
-                        RawFrameBuf::<Rgb565, _>::new(&mut expected[..], WIDTH, STRIP);
+                    let mut display = PackedFrameBuf::new(&mut expected[..], WIDTH, STRIP);
                     let y = PLOT_Y - window_y0;
                     let (cx, cy) = (12 + PLOT_SIZE as i32 / 2, y + PLOT_SIZE as i32 / 2);
                     let style = PrimitiveStyle::with_stroke(TEXT_COLOR, 1);
@@ -575,12 +566,12 @@ mod tests {
                         .draw(&mut display)
                         .ok();
                 }
-                let mut display = RawFrameBuf::<Rgb565, _>::new(&mut actual[..], WIDTH, STRIP);
+                let mut display = PackedFrameBuf::new(&mut actual[..], WIDTH, STRIP);
                 // Outline is covered by its own test; draw it into both.
                 draw_plot(&mut display, 12, PLOT_Y, &trail, window_y0, STRIP as i32);
-                let mut with_outline = [0u8; WIDTH * STRIP * 2];
+                let mut with_outline = [0u8; WIDTH * STRIP / 2 * 3];
                 draw_outline(
-                    &mut RawFrameBuf::<Rgb565, _>::new(&mut with_outline[..], WIDTH, STRIP),
+                    &mut PackedFrameBuf::new(&mut with_outline[..], WIDTH, STRIP),
                     12,
                     PLOT_Y - window_y0,
                 );

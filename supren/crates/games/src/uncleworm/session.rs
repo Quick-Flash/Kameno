@@ -371,12 +371,12 @@ mod render_impl {
     use crate::uncleworm::render as page_worm;
     use crate::uncleworm::theme::{DECOR_H, draw_worm_decor};
     use embedded_graphics::draw_target::DrawTarget;
-    use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Point;
+    use supren_render::Rgb444;
 
     impl UncleWormLive {
         #[no_panic]
-        pub fn draw<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+        pub fn draw<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
             needs_full: bool,
@@ -431,7 +431,7 @@ mod render_impl {
         }
 
         #[no_panic]
-        fn draw_gameplay<D: DrawTarget<Color = Rgb565> + supren_render::RawPixelBytes>(
+        fn draw_gameplay<D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes>(
             &mut self,
             target: &mut D,
             needs_full: bool,
@@ -577,9 +577,8 @@ impl crate::plugin::GamePlugin for UncleWormLive {
         data: &crate::plugin::GameData<Self>,
     ) -> bool
     where
-        D: embedded_graphics::draw_target::DrawTarget<
-                Color = embedded_graphics::pixelcolor::Rgb565,
-            > + supren_render::RawPixelBytes,
+        D: embedded_graphics::draw_target::DrawTarget<Color = supren_render::Rgb444>
+            + supren_render::RawPixelBytes,
     {
         let p = UncleWormPersisted {
             options: {

@@ -4,12 +4,12 @@
 
 use crate::Color;
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::draw_text;
 
 use super::theme::{DECOR_H, draw_uncle_title, draw_worm_decor};
@@ -35,7 +35,7 @@ fn item_rect(i: usize) -> Rectangle {
 #[no_panic]
 pub fn render<D>(target: &mut D, selected: usize)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_uncle_title(target, DISPLAY_WIDTH / 2, 40);
     draw_worm_decor(target, Point::new(24, 296 - DECOR_H));

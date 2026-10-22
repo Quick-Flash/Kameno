@@ -523,7 +523,7 @@ impl Renderer {
     /// Blit the monochrome framebuffer into `rows` at a given scale and
     /// origin, suitable for `GamesHost::draw_raw`.
     ///
-    /// `fg`/`bg` are big-endian RGB565 pixel values for on/off.
+    /// `fg`/`bg` are big-endian RGB444 pixel values for on/off.
     #[no_panic]
     pub fn blit_to_rows(
         &self,
@@ -737,14 +737,14 @@ mod tests {
     fn blit_to_rows_basic() {
         let mut r = Renderer::default();
         r.fb.set_pixel(0, 0, 1);
-        let mut rows = [[[0x12u8; 2]; supren_render::STRIP_WIDTH]; 4];
-        let fg = [0xFF, 0xFF];
+        let mut rows = [[[0x12u8; 3]; (supren_render::STRIP_WIDTH) / 2]; 4];
+        let fg = [0x0F, 0xFF];
         let bg = [0x00, 0x00];
         r.blit_to_rows(&mut rows, 0, 0, 1, fg, bg);
-        assert_eq!(rows[0][0], fg);
-        assert_eq!(rows[0][1], bg);
-        assert_eq!(rows[1][0], bg);
+        assert_eq!(supren_render::raw_pixels::read_color_bytes(&rows[0], 0), fg);
+        assert_eq!(supren_render::raw_pixels::read_color_bytes(&rows[0], 1), bg);
+        assert_eq!(supren_render::raw_pixels::read_color_bytes(&rows[1], 0), bg);
         // Right of the 128-wide image stays untouched.
-        assert_eq!(rows[0][128], [0x12; 2]);
+        assert_eq!(rows[0][64], [0x12; 3]);
     }
 }

@@ -1138,7 +1138,7 @@ impl ArduventureGame {
     }
 
     /// Blit the monochrome framebuffer into `rows` at the given integer
-    /// scale, positioned at `(origin_x, origin_y)`. `fg`/`bg` are RGB565
+    /// scale, positioned at `(origin_x, origin_y)`. `fg`/`bg` are RGB444
     /// big-endian pixel values for on/off pixels.
     #[no_panic]
     pub fn blit_to_rows(

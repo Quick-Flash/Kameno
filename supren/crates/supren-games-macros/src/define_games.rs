@@ -531,7 +531,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 ) -> bool
                 where
                     D: embedded_graphics::draw_target::DrawTarget<
-                            Color = embedded_graphics::pixelcolor::Rgb565,
+                            Color = supren_render::Rgb444,
                         > + supren_render::RawPixelBytes,
                 {
                     <#live_types as crate::plugin::GamePlugin>::draw(
@@ -753,7 +753,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             ) -> bool
             where
                 D: embedded_graphics::draw_target::DrawTarget<
-                        Color = embedded_graphics::pixelcolor::Rgb565,
+                        Color = supren_render::Rgb444,
                     > + supren_render::RawPixelBytes,
             {
                 match &mut self.active {
@@ -769,7 +769,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 }
             }
 
-            /// Render the active game into a raw RGB565 strip buffer — the
+            /// Render the active game into a packed RGB444 strip buffer — the
             /// `draw_raw` path used by games that blit directly into raw bytes
             /// rather than using the embedded-graphics `DrawTarget` path.
             /// Returns `true` if the game handled the draw.

@@ -14,15 +14,16 @@
 
 use crate::text_ext::PutField as _;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::Alignment;
 #[cfg(test)]
 use embedded_graphics::text::Text;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_render::{RawPixelBytes, render_via_commands};
@@ -31,7 +32,7 @@ use crate::Color;
 use crate::snake::Snake;
 use crate::ui::board::{BoardGeometry, draw_grid};
 use crate::ui::display::{
-    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb565,
+    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb444,
 };
 use crate::ui::game_theme::{cell_shades, fill};
 
@@ -47,7 +48,7 @@ const BOARD: Rectangle = Rectangle::new(Point::new(2, 26), Size::new(236, 292));
 /// Board border thickness (px) — chunky so the edge reads at every size.
 const BORDER: i32 = 3;
 /// Faint in-field grid, like the tetris playfield.
-const GRID_COLOR: Rgb565 = rgb565(0x1A2A1A);
+const GRID_COLOR: Rgb444 = rgb444(0x1A2A1A);
 
 // Rendering overhaul Phase 4: Snake's cells are `RoundedRectangle`/`Circle`
 // fills rather than Tetris's plain `Rectangle::fill_solid` — turns out
@@ -163,7 +164,7 @@ where
 /// `theme::draw_snake_glyph`'s doc comment — a whole 4-letter word in
 /// rounded cells would be tens of KB batched together).
 #[no_panic]
-fn draw_game_over<D>(target: &mut D, s: &Snake, accent: Rgb565)
+fn draw_game_over<D>(target: &mut D, s: &Snake, accent: Rgb444)
 where
     D: RawPixelBytes,
 {
@@ -248,7 +249,7 @@ where
 #[no_panic]
 pub fn render<D>(target: &mut D, s: &Snake, best_score: u32)
 where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     if window_intersects(
         target,
@@ -325,7 +326,7 @@ where
 #[no_panic]
 pub fn render_step<D>(target: &mut D, s: &Snake, cleared: Option<(i8, i8)>, best: u32)
 where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     let (g, _) = geo(s);
     let green = cell_shades(Color::Green);
@@ -382,11 +383,11 @@ mod snake_command_pipeline_tests {
     use crate::snake::Direction;
     use crate::snake::options::SnakeSize;
 
-    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize / 2 * 3;
 
     /// Same shape as `tetris::render`'s own `FakeFramebuf` — see that
     /// module's doc comment for why `supren-games` builds its own instead
-    /// of depending on `lcd_async`'s real `RawFrameBuf`.
+    /// of depending on production framebuffer type.
     struct FakeFramebuf {
         bytes: [u8; FB_BYTES],
     }
@@ -400,7 +401,7 @@ mod snake_command_pipeline_tests {
     }
 
     impl DrawTarget for FakeFramebuf {
-        type Color = Rgb565;
+        type Color = Rgb444;
         type Error = Infallible;
 
         fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
@@ -415,11 +416,18 @@ mod snake_command_pipeline_tests {
                 {
                     continue;
                 }
-                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
-                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
-                let be = raw.to_be_bytes();
-                self.bytes[off] = be[0];
-                self.bytes[off + 1] = be[1];
+                let index = point.y as usize * DISPLAY_WIDTH as usize + point.x as usize;
+                let off = index / 2 * 3;
+                let r = color.r();
+                let g = color.g();
+                let b = color.b();
+                if index & 1 == 0 {
+                    self.bytes[off] = r << 4 | g;
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 15) | b << 4;
+                } else {
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 0xf0) | r;
+                    self.bytes[off + 2] = g << 4 | b;
+                }
             }
             Ok(())
         }
@@ -432,7 +440,7 @@ mod snake_command_pipeline_tests {
     }
 
     impl RawPixelBytes for FakeFramebuf {
-        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+        fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
             &mut self.bytes
         }
         fn width_px(&self) -> usize {
@@ -447,7 +455,7 @@ mod snake_command_pipeline_tests {
     mod direct {
         use super::*;
 
-        pub fn draw_hud<D: DrawTarget<Color = Rgb565>>(target: &mut D, s: &Snake, best_score: u32) {
+        pub fn draw_hud<D: DrawTarget<Color = Rgb444>>(target: &mut D, s: &Snake, best_score: u32) {
             HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
             let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
             let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
@@ -475,7 +483,7 @@ mod snake_command_pipeline_tests {
             );
         }
 
-        pub fn clear_cell<D: DrawTarget<Color = Rgb565>>(
+        pub fn clear_cell<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             g: &BoardGeometry,
             cell: (i8, i8),
@@ -487,10 +495,10 @@ mod snake_command_pipeline_tests {
                 .ok();
         }
 
-        pub fn draw_game_over<D: DrawTarget<Color = Rgb565>>(
+        pub fn draw_game_over<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             s: &Snake,
-            accent: Rgb565,
+            accent: Rgb444,
         ) {
             let panel_w: u32 = 130;
             let panel_h: u32 = 108;
@@ -532,7 +540,7 @@ mod snake_command_pipeline_tests {
             );
         }
 
-        pub fn render<D: DrawTarget<Color = Rgb565>>(target: &mut D, s: &Snake, best_score: u32) {
+        pub fn render<D: DrawTarget<Color = Rgb444>>(target: &mut D, s: &Snake, best_score: u32) {
             draw_hud(target, s, best_score);
             let (g, frame) = geo(s);
             let green = cell_shades(Color::Green);
@@ -558,7 +566,7 @@ mod snake_command_pipeline_tests {
             }
         }
 
-        pub fn render_step<D: DrawTarget<Color = Rgb565>>(
+        pub fn render_step<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             s: &Snake,
             cleared: Option<(i8, i8)>,
@@ -755,7 +763,7 @@ mod snake_command_pipeline_tests {
             panel
                 .into_styled(
                     PrimitiveStyleBuilder::new()
-                        .stroke_color(Rgb565::WHITE)
+                        .stroke_color(Rgb444::WHITE)
                         .stroke_width(2)
                         .build(),
                 )
@@ -803,17 +811,17 @@ mod snake_command_pipeline_tests {
         let (w, h) = SnakeSize::Small.dims();
         let mut game = Snake::with_size(0, w, h, false);
         game.score = u32::MAX;
-        let accent = Rgb565::WHITE;
+        let accent = Rgb444::WHITE;
         let mut expected = FakeFramebuf::new();
         let mut actual = FakeFramebuf::new();
         direct::draw_game_over(&mut expected, &game, accent);
         draw_game_over(&mut actual, &game, accent);
         assert_eq!(actual.bytes, expected.bytes);
-        let stride = DISPLAY_WIDTH as usize * 2;
+        let stride = DISPLAY_WIDTH as usize / 2 * 3;
         for rows in [7, 32] {
             for y0 in (0..DISPLAY_HEIGHT as usize).step_by(rows) {
                 let height = rows.min(DISPLAY_HEIGHT as usize - y0);
-                let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+                let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 / 2 * 3];
                 let mut target = supren_render::WindowedTarget::new(
                     &mut bytes[..height * stride],
                     DISPLAY_WIDTH as usize,

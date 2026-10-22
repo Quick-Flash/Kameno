@@ -16,15 +16,16 @@
 
 use crate::text_ext::PutField as _;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::UncleWorm;
 use crate::uncleworm::{Apple, BOARD_H, BOARD_W, WORM_R};
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::Alignment;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_render::{RawPixelBytes, render_via_commands};
@@ -96,9 +97,9 @@ fn at(org: Point, p: (i16, i16)) -> Point {
 /// wide, so they overlap into one continuous, smooth tube — and being one flat
 /// color the overlaps are invisible (no "stacked circles" seams).
 #[no_panic]
-fn draw_disc<D>(target: &mut D, c: Point, dia: u32, color: Rgb565)
+fn draw_disc<D>(target: &mut D, c: Point, dia: u32, color: Rgb444)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     Circle::with_center(c, dia)
         .into_styled(PrimitiveStyle::with_fill(color))
@@ -110,7 +111,7 @@ where
 #[no_panic]
 fn draw_body<D>(target: &mut D, org: Point, p: (i16, i16))
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_disc(target, at(org, p), DOT, WORM);
 }
@@ -119,7 +120,7 @@ where
 #[no_panic]
 fn draw_head<D>(target: &mut D, org: Point, p: (i16, i16), heading: (i32, i32))
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let c = at(org, p);
     draw_disc(target, c, DOT, WORM_HEAD);
@@ -321,7 +322,7 @@ where
 }
 
 #[no_panic]
-fn draw_game_over_header<D: DrawTarget<Color = Rgb565>>(target: &mut D) {
+fn draw_game_over_header<D: DrawTarget<Color = Rgb444>>(target: &mut D) {
     let (pw, ph): (u32, u32) = (150, 78);
     let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
     let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
@@ -346,7 +347,7 @@ fn draw_game_over_header<D: DrawTarget<Color = Rgb565>>(target: &mut D) {
 }
 
 #[no_panic]
-fn draw_game_over_score<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm) {
+fn draw_game_over_score<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &UncleWorm) {
     let (pw, ph): (u32, u32) = (150, 78);
     let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
     let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
@@ -386,7 +387,7 @@ fn draw_game_over<D: RawPixelBytes>(target: &mut D, g: &UncleWorm) {
 #[no_panic]
 pub fn render<D>(target: &mut D, g: &UncleWorm, best: u32)
 where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     if window_intersects(
         target,
@@ -446,7 +447,7 @@ pub fn render_step<D>(
     prev_complete: bool,
     best: u32,
 ) where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     if g.game_over {
         draw_game_over(target, g);
@@ -537,7 +538,7 @@ mod uncleworm_command_pipeline_tests {
 
     use super::*;
 
-    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize / 2 * 3;
 
     struct FakeFramebuf {
         bytes: [u8; FB_BYTES],
@@ -552,7 +553,7 @@ mod uncleworm_command_pipeline_tests {
     }
 
     impl DrawTarget for FakeFramebuf {
-        type Color = Rgb565;
+        type Color = Rgb444;
         type Error = Infallible;
 
         fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
@@ -567,11 +568,18 @@ mod uncleworm_command_pipeline_tests {
                 {
                     continue;
                 }
-                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
-                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
-                let be = raw.to_be_bytes();
-                self.bytes[off] = be[0];
-                self.bytes[off + 1] = be[1];
+                let index = point.y as usize * DISPLAY_WIDTH as usize + point.x as usize;
+                let off = index / 2 * 3;
+                let r = color.r();
+                let g = color.g();
+                let b = color.b();
+                if index & 1 == 0 {
+                    self.bytes[off] = r << 4 | g;
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 15) | b << 4;
+                } else {
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 0xf0) | r;
+                    self.bytes[off + 2] = g << 4 | b;
+                }
             }
             Ok(())
         }
@@ -584,7 +592,7 @@ mod uncleworm_command_pipeline_tests {
     }
 
     impl RawPixelBytes for FakeFramebuf {
-        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+        fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
             &mut self.bytes
         }
         fn width_px(&self) -> usize {
@@ -596,7 +604,7 @@ mod uncleworm_command_pipeline_tests {
     mod direct {
         use super::*;
 
-        pub fn draw_hud<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, best: u32) {
+        pub fn draw_hud<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &UncleWorm, best: u32) {
             HUD.into_styled(fill(TOKYO_BG)).draw(target).ok();
             let y = HUD.top_left.y + 13;
             let bright = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
@@ -624,7 +632,7 @@ mod uncleworm_command_pipeline_tests {
             );
         }
 
-        pub fn draw_gate<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, org: Point) {
+        pub fn draw_gate<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &UncleWorm, org: Point) {
             if !g.lvl_complete {
                 return;
             }
@@ -639,11 +647,11 @@ mod uncleworm_command_pipeline_tests {
             .ok();
         }
 
-        pub fn draw_apple_at<D: DrawTarget<Color = Rgb565>>(target: &mut D, org: Point, a: Apple) {
+        pub fn draw_apple_at<D: DrawTarget<Color = Rgb444>>(target: &mut D, org: Point, a: Apple) {
             draw_apple(target, at(org, (a.cx, a.cy)), a.radius());
         }
 
-        pub fn draw_worm<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, org: Point) {
+        pub fn draw_worm<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &UncleWorm, org: Point) {
             for i in (1..g.len).rev() {
                 draw_body(target, org, g.segment(i));
             }
@@ -652,7 +660,7 @@ mod uncleworm_command_pipeline_tests {
             }
         }
 
-        pub fn draw_game_over<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm) {
+        pub fn draw_game_over<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &UncleWorm) {
             let (pw, ph): (u32, u32) = (150, 78);
             let px = BOARD.top_left.x + (BOARD.size.width as i32 - pw as i32) / 2;
             let py = BOARD.top_left.y + (BOARD.size.height as i32 - ph as i32) / 2;
@@ -685,7 +693,7 @@ mod uncleworm_command_pipeline_tests {
             );
         }
 
-        pub fn render<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &UncleWorm, best: u32) {
+        pub fn render<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &UncleWorm, best: u32) {
             draw_hud(target, g, best);
             let org = BOARD.top_left;
             BOARD.into_styled(fill(WALL)).draw(target).ok();
@@ -753,9 +761,9 @@ mod uncleworm_command_pipeline_tests {
         game.level = 9;
         let mut expected = FakeFramebuf::new();
         direct::render(&mut expected, &game, 54321);
-        let stride = DISPLAY_WIDTH as usize * 2;
+        let stride = DISPLAY_WIDTH as usize / 2 * 3;
         for strip_height in [7, 32] {
-            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 / 2 * 3];
             for y0 in (0..DISPLAY_HEIGHT as usize).step_by(strip_height) {
                 let height = strip_height.min(DISPLAY_HEIGHT as usize - y0);
                 bytes.fill(0);

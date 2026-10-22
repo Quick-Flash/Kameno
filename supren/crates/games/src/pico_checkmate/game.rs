@@ -545,7 +545,7 @@ impl CheckmateGame {
         self.last_move = Some(mov);
         self.big_text.clear();
         self.animation_to = Some((self.mailbox.x120(mov.to()), self.mailbox.y120(mov.to())));
-        self.animation_board.clone_from(&self.board);
+        self.copy_animation_board();
         engine::makemove(&mut self.animation_board, mov);
         self.animations.clear();
         let piece = self.board.piece(mov.from());
@@ -600,12 +600,20 @@ impl CheckmateGame {
         self.clear_movedots();
     }
 
+    // Keep derived Clone's Position temporary out of animation/move frames.
+    // Release LTO otherwise combines their scratch storage beyond 8 KiB.
+    #[inline(never)]
+    #[no_panic]
+    fn copy_animation_board(&mut self) {
+        self.animation_board.clone_from(&self.board);
+    }
+
     #[inline(never)]
     #[no_panic]
     fn start_animation(&mut self) {
         self.ui_mode = UiMode::Animation;
         self.animation_to = Some((self.cursor_x, self.cursor_y));
-        self.animation_board.clone_from(&self.board);
+        self.copy_animation_board();
         self.board.reset();
         self.animations.clear();
         let mut white = 0i16;

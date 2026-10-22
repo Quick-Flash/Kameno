@@ -8,10 +8,11 @@
 //! different sizes) all render correctly. Games that aren't grid-based ignore
 //! this entirely.
 
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 
 use super::game_theme::fill;
 
@@ -111,9 +112,9 @@ impl BoardGeometry {
 /// Faint cell grid inside a board, drawn under the blocks — makes cell
 /// positions easier to judge. Shared by every grid game.
 #[no_panic]
-pub fn draw_grid<D>(target: &mut D, geo: &BoardGeometry, color: Rgb565)
+pub fn draw_grid<D>(target: &mut D, geo: &BoardGeometry, color: Rgb444)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let h = (geo.rows * geo.cell - 1) as u32;
     let w = (geo.cols * geo.cell - 1) as u32;

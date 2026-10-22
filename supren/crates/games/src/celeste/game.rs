@@ -721,8 +721,6 @@ mod tests {
     use crate::celeste::{MAX_OBJECTS, ObjType, Vec2i};
     use crate::pico8::renderer::{Pico8Screen, Pico8State, ScreenTarget};
 
-    /// Native (scale=1, crop=0) RGB565 test buffer size: 128×128×2 bytes.
-
     /// Helper: create a game + screen, init, and return both. State and
     /// pixel buffer are heap-allocated and leaked (tests don't care) so the
     /// returned `Pico8Screen<'static>` can outlive this function.
@@ -730,7 +728,7 @@ mod tests {
         let state: &'static mut Pico8State =
             alloc::boxed::Box::leak(alloc::boxed::Box::new(Pico8State::new()));
         let buf: &'static mut [supren_render::PixelRow] =
-            alloc::boxed::Box::leak(alloc::boxed::Box::new([[[0u8; 2]; 240]; 128]));
+            alloc::boxed::Box::leak(alloc::boxed::Box::new([[[0u8; 3]; (240) / 2]; 128]));
         let mut game = CelesteGame::new(seed);
         let mut screen = Pico8Screen::with_target(
             state,
@@ -983,14 +981,14 @@ mod tests {
 
     #[test]
     fn framebuffer_has_nonzero_pixels_after_draw() {
-        // `draw()` now writes RGB565 straight into the destination buffer
-        // (no separate indexed-to-RGB565 conversion pass), so checking the
+        // `draw()` writes packed RGB444 into destination buffer
+        // (no separate indexed-to-RGB444 conversion pass), so checking the
         // buffer directly covers what the old `render_to_rgb565_produces_
         // valid_output` test checked too. Uses locally-scoped (non-leaked)
         // state/buffer, unlike `make_game`, since nothing needs to outlive
         // this function.
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         let mut game = CelesteGame::new(42);
         let mut screen = Pico8Screen::with_target(
             &mut state,
@@ -1018,10 +1016,8 @@ mod tests {
         game.draw(&mut screen);
         drop(screen);
         // The framebuffer should not be all-zero (draw fills with bg color + draws objects)
-        let nonzero = buf
-            .as_flattened()
-            .iter()
-            .filter(|px| **px != [0, 0])
+        let nonzero = crate::plugin::test_rows::pixels(&buf)
+            .filter(|px| *px != [0, 0])
             .count();
         assert!(
             nonzero > 0,

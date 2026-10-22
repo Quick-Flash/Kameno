@@ -2,12 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder};
 use matrix_gui::prelude::*;
 use multi_mono_font::ascii::FONT_6X10;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 
 pub const DISPLAY_WIDTH: i32 = 240;
 const _: () = assert!(DISPLAY_WIDTH as usize == supren_render::STRIP_WIDTH);
@@ -33,7 +33,7 @@ pub(crate) const BODY_FONT: UiFont<'static> = &[&FONT_6X10];
 /// is free at render time (only pixel/region count affects cost), so this
 /// doesn't trade away any of the cost work above.
 #[no_panic]
-pub fn supren_style() -> Style<Rgb565> {
+pub fn supren_style() -> Style<Rgb444> {
     Style {
         background_color: TOKYO_BG,
         border_color: TOKYO_COMMENT,
@@ -53,7 +53,7 @@ pub fn supren_style() -> Style<Rgb565> {
 /// widget panel stand out against the backdrop. Paired with `supren_style()`
 /// so a future theme picker swaps both together.
 #[no_panic]
-pub fn supren_canvas_color() -> Rgb565 {
+pub fn supren_canvas_color() -> Rgb444 {
     TOKYO_BG_CANVAS
 }
 
@@ -62,23 +62,23 @@ pub fn supren_canvas_color() -> Rgb565 {
 // color for borders/de-emphasis, and a single accent reserved for headers —
 // matching how the real theme actually distributes color (mostly bg/fg, with
 // brighter hues used sparingly) rather than coloring every region distinctly.
-pub(crate) const TOKYO_BG: Rgb565 = rgb565!(0x16161E); // bg_dark — near-black navy
-pub(crate) const TOKYO_FG: Rgb565 = rgb565!(0xC0CAF5); // foreground — soft lavender-blue
-pub(crate) const TOKYO_COMMENT: Rgb565 = rgb565!(0x565F89); // comment — muted slate-blue chrome
-const TOKYO_BLUE: Rgb565 = rgb565!(0x7AA2F7); // sole accent — headers only
+pub(crate) const TOKYO_BG: Rgb444 = Rgb444::from_rgb888(0x16161E); // bg_dark — near-black navy
+pub(crate) const TOKYO_FG: Rgb444 = Rgb444::from_rgb888(0xC0CAF5); // foreground — soft lavender-blue
+pub(crate) const TOKYO_COMMENT: Rgb444 = Rgb444::from_rgb888(0x565F89); // comment — muted slate-blue chrome
+const TOKYO_BLUE: Rgb444 = Rgb444::from_rgb888(0x7AA2F7); // sole accent — headers only
 
 // Darker than `TOKYO_BG` on purpose: this is the *canvas* color (the
 // full-frame clear), while `TOKYO_BG` is the color each widget clears its
 // own region to. Keeping them distinct makes widget panels read as panels —
 // separated from, and sitting on top of, the surrounding canvas — instead of
 // blending into one undifferentiated field.
-const TOKYO_BG_CANVAS: Rgb565 = rgb565!(0x04050A); // near-black — global canvas backdrop
+const TOKYO_BG_CANVAS: Rgb444 = Rgb444::from_rgb888(0x04050A); // near-black — global canvas backdrop
 
 // All body text (names/values/counter/status) shares `supren_style`'s
 // `text_color` — no per-region override — so the stats table reads as one
 // unified block. Only headers get the accent, marking them as structurally
 // different (a title) rather than just "a different color for variety".
-pub(crate) const ACCENT_TITLE: Rgb565 = TOKYO_BLUE;
+pub(crate) const ACCENT_TITLE: Rgb444 = TOKYO_BLUE;
 
 /// Fill style for painting the full region background before a `PlainText`
 /// widget draws into it. `PlainText` only clears the area inset by
@@ -87,6 +87,6 @@ pub(crate) const ACCENT_TITLE: Rgb565 = TOKYO_BLUE;
 /// extends the background to the region edge so `with_padding(N, 0)` becomes
 /// genuine text-to-background margin.
 #[no_panic]
-pub fn panel_bg_style() -> PrimitiveStyle<Rgb565> {
+pub fn panel_bg_style() -> PrimitiveStyle<Rgb444> {
     PrimitiveStyleBuilder::new().fill_color(TOKYO_BG).build()
 }

@@ -135,9 +135,9 @@ pub fn command_count_for<const N: usize>(draw: impl FnOnce(&mut CommandSink<N>))
 
 #[cfg(test)]
 mod tests {
+    use crate::Rgb444;
     use embedded_graphics::Drawable;
     use embedded_graphics::geometry::{Point, Size};
-    use embedded_graphics::pixelcolor::Rgb565;
     use embedded_graphics::prelude::Primitive;
     use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
     use embedded_graphics::text::{Alignment, Text};
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn about_title_command_count_is_known_and_bounded() {
-        let style = MultiMonoTextStyle::new(&[&FONT_10X20], Rgb565::new(31, 63, 31));
+        let style = MultiMonoTextStyle::new(&[&FONT_10X20], Rgb444::new(15, 15, 15));
         let count = command_count_for::<PROBE_CAPACITY>(|sink| {
             Text::with_alignment("ABOUT", Point::new(120, 30), style, Alignment::Center)
                 .draw(sink)
@@ -167,11 +167,11 @@ mod tests {
     #[test]
     fn render_via_commands_writes_into_an_existing_raw_byte_target() {
         struct FakeFramebuf {
-            bytes: [u8; 240 * 4 * 2],
+            bytes: [u8; 240 * 4 / 2 * 3],
             width: usize,
         }
         impl RawPixelBytes for FakeFramebuf {
-            fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+            fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
                 &mut self.bytes
             }
             fn width_px(&self) -> usize {
@@ -180,39 +180,37 @@ mod tests {
         }
 
         let mut fb = FakeFramebuf {
-            bytes: [0u8; 240 * 4 * 2],
+            bytes: [0u8; 240 * 4 / 2 * 3],
             width: 240,
         };
         render_via_commands::<_, 8>(&mut fb, 240, 4, |sink| {
             Rectangle::new(Point::new(1, 1), Size::new(2, 2))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
+                .into_styled(PrimitiveStyle::with_fill(Rgb444::new(15, 0, 0)))
                 .draw(sink)
                 .unwrap();
         });
-        let stride = 240 * 2;
-        let off = stride + 2;
-        let px = u16::from_be_bytes([fb.bytes[off], fb.bytes[off + 1]]);
-        assert_eq!(
-            px,
-            (31u16) << 11,
-            "the fill must have reached the raw bytes"
-        );
+        let stride = 240 / 2 * 3;
+        let px = u16::from_be_bytes(crate::raw_pixels::read_color_bytes(
+            fb.bytes[stride..].as_chunks::<3>().0,
+            1,
+        ));
+        assert_eq!(px, (15u16) << 8, "the fill must have reached the raw bytes");
     }
 
     #[test]
     fn render_via_commands_honors_windowed_target_rows() {
         use crate::windowed_target::WindowedTarget;
 
-        let mut bytes = [0u8; 240 * 4 * 2];
+        let mut bytes = [0u8; 240 * 4 / 2 * 3];
         let mut target = WindowedTarget::new(&mut bytes, 240, 4, 4, 240, 8);
         render_via_commands::<_, 8>(&mut target, 240, 8, |sink| {
             Rectangle::new(Point::new(0, 5), Size::new(4, 1))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
+                .into_styled(PrimitiveStyle::with_fill(Rgb444::new(15, 0, 0)))
                 .draw(sink)
                 .unwrap();
         });
 
-        let stride = 240 * 2;
+        let stride = 240 / 2 * 3;
         assert!(bytes[..stride].iter().all(|&byte| byte == 0));
         assert!(bytes[stride..stride + 8].iter().any(|&byte| byte != 0));
     }
@@ -239,17 +237,17 @@ mod tests {
             // ones that straddle a window boundary (rows 0..20 crossed
             // by 4-row windows at 0,4,8,12,16).
             Rectangle::new(Point::new(0, 0), Size::new(WIDTH as u32, HEIGHT as u32))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::new(0, 20, 0)))
+                .into_styled(PrimitiveStyle::with_fill(Rgb444::new(0, 5, 0)))
                 .draw(sink)
                 .unwrap();
             Rectangle::new(Point::new(2, 3), Size::new(4, 6))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::new(31, 0, 0)))
+                .into_styled(PrimitiveStyle::with_fill(Rgb444::new(15, 0, 0)))
                 .draw(sink)
                 .unwrap();
             Text::with_alignment(
                 "Hi",
                 Point::new(1, 15),
-                MultiMonoTextStyle::new(&[&FONT_10X20], Rgb565::new(0, 0, 31)),
+                MultiMonoTextStyle::new(&[&FONT_10X20], Rgb444::new(0, 0, 15)),
                 Alignment::Left,
             )
             .draw(sink)
@@ -257,10 +255,10 @@ mod tests {
         };
 
         struct FullFramebuf {
-            bytes: [u8; (WIDTH * HEIGHT * 2) as usize],
+            bytes: [u8; (WIDTH * HEIGHT / 2 * 3) as usize],
         }
         impl RawPixelBytes for FullFramebuf {
-            fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+            fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
                 &mut self.bytes
             }
             fn width_px(&self) -> usize {
@@ -269,19 +267,19 @@ mod tests {
         }
 
         let mut full = FullFramebuf {
-            bytes: [0u8; (WIDTH * HEIGHT * 2) as usize],
+            bytes: [0u8; (WIDTH * HEIGHT / 2 * 3) as usize],
         };
         render_via_commands::<_, 64>(&mut full, WIDTH, HEIGHT, draw);
 
-        let mut assembled = [0u8; (WIDTH * HEIGHT * 2) as usize];
-        let stride = WIDTH as usize * 2;
+        let mut assembled = [0u8; (WIDTH * HEIGHT / 2 * 3) as usize];
+        let stride = WIDTH as usize / 2 * 3;
         let mut window_y0 = 0;
         while window_y0 < HEIGHT {
             let window_height = WINDOW_H.min(HEIGHT - window_y0);
             let mut strip: StripBuffer<
                 { WIDTH as usize },
                 { WINDOW_H as usize },
-                { WIDTH as usize * WINDOW_H as usize * 2 },
+                { WIDTH as usize * WINDOW_H as usize / 2 * 3 },
             > = StripBuffer::new();
             render_via_commands_windowed::<_, 64>(
                 &mut strip,

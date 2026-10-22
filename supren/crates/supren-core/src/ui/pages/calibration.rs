@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::Point;
 use heapless::String;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 
 use crate::io::Active;
 use crate::ui::calibration::CalibrationWizard;
@@ -26,7 +26,7 @@ pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &GlyphCache,
     wizard: Option<&CalibrationWizard>,
-    canvas_color: Rgb565,
+    canvas_color: Rgb444,
     window_y0: i32,
     window_height: i32,
 ) where
@@ -186,9 +186,9 @@ mod tests {
     use embedded_graphics::prelude::*;
     use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
     use embedded_graphics::text::Text;
-    use lcd_async::raw_framebuf::RawFrameBuf;
     use multi_mono_font::MultiMonoTextStyle;
     use multi_mono_font::ascii::FONT_10X20;
+    use supren_render::PackedFrameBuf;
 
     const STRIP: usize = 32;
 
@@ -196,12 +196,12 @@ mod tests {
     fn idle_page_matches_embedded_graphics_text_and_fills() {
         let mut cache = GlyphCache::new();
         common::warm_glyph_cache(&mut cache);
-        let canvas = Rgb565::new(1, 2, 3);
+        let canvas = Rgb444::new(0, 0, 1);
         for window_y0 in (0..320).step_by(STRIP) {
-            let mut expected = [0u8; DISPLAY_WIDTH as usize * STRIP * 2];
+            let mut expected = [0u8; DISPLAY_WIDTH as usize * STRIP / 2 * 3];
             {
                 let mut target =
-                    RawFrameBuf::<Rgb565, _>::new(&mut expected[..], DISPLAY_WIDTH as usize, STRIP);
+                    PackedFrameBuf::new(&mut expected[..], DISPLAY_WIDTH as usize, STRIP);
                 Rectangle::new(Point::zero(), Size::new(DISPLAY_WIDTH as u32, STRIP as u32))
                     .into_styled(PrimitiveStyle::with_fill(canvas))
                     .draw(&mut target)
@@ -215,9 +215,9 @@ mod tests {
                 .draw(&mut target)
                 .unwrap();
             }
-            let mut actual = [0u8; DISPLAY_WIDTH as usize * STRIP * 2];
+            let mut actual = [0u8; DISPLAY_WIDTH as usize * STRIP / 2 * 3];
             render_strip(
-                &mut RawFrameBuf::<Rgb565, _>::new(&mut actual[..], DISPLAY_WIDTH as usize, STRIP),
+                &mut PackedFrameBuf::new(&mut actual[..], DISPLAY_WIDTH as usize, STRIP),
                 &cache,
                 None,
                 canvas,

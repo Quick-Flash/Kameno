@@ -263,7 +263,7 @@ Modifiers are applied on export.
   30 m above it, out of reach.
 - **Ground color.** Give the Ground the sky's color (`#8cbede`) for a world over open sky: the
   game then draws the boundary grid on the floor as well as the ceiling.
-- **Units.** Positions are rounded to 1/1024 m across and 1/128 m in height, and colors to RGB565.
+- **Units.** Positions are rounded to 1/1024 m across and 1/128 m in height, and colors to RGB444.
 - **Draw distance.** The game draws at least 160 m around the drone, and farther (up to 250 m)
   in sparse worlds: the converter picks the farthest distance at which no spot has more polygons
   within reach than the whole city (3,813, which runs at 30 fps). It skips polygons smaller than a

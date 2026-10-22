@@ -232,8 +232,8 @@ mod tests {
             actual.handle_input(&controls);
             expected.tick(frame * 17);
             actual.tick(frame * 17);
-            let mut expected_pixels = [[[0u8; 2]; 240]; 128];
-            let mut actual_pixels = [[[0u8; 2]; 240]; 128];
+            let mut expected_pixels = [[[0u8; 3]; (240) / 2]; 128];
+            let mut actual_pixels = [[[0u8; 3]; (240) / 2]; 128];
             fn target(buf: &mut [supren_render::PixelRow]) -> ScreenTarget<'_> {
                 ScreenTarget {
                     buf,

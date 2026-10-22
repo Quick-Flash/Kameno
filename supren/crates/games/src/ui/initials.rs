@@ -10,12 +10,12 @@ use supren_no_panic::no_panic;
 use supren_render::text::draw_text;
 
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::Rgb444;
 
 use crate::Color;
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
@@ -47,12 +47,12 @@ fn tile_rect(i: usize) -> Rectangle {
 #[no_panic]
 pub fn render<D>(
     target: &mut D,
-    title_color: Rgb565,
+    title_color: Rgb444,
     value: &str,
     initials: &[u8; 3],
     cursor: usize,
 ) where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_title_text(target, "HIGH SCORE", HEADER_Y + 20, title_color);
 

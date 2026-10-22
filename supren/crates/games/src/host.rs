@@ -341,7 +341,7 @@ mod tests {
             // buffer — anything the game leaves untouched keeps this value.
             let mut painted = false;
             for strip in 0..(H as usize / STRIP_H) {
-                let mut fb = [[[0xA5u8; 2]; W]; STRIP_H];
+                let mut fb = [[[0xA5u8; 3]; (W) / 2]; STRIP_H];
                 let window_y0 = (strip * STRIP_H) as i32;
                 let handled = host.draw_strip(
                     fb.as_flattened_mut().as_flattened_mut(),

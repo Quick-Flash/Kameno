@@ -6,15 +6,16 @@
 //! `embedded-graphics`. Everything clips against the buffer and cannot panic:
 //! rows or columns outside it are skipped.
 
-use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
+use embedded_graphics::pixelcolor::RgbColor;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 
 use crate::ui::display::RawPixelBytes;
 
 #[inline(always)]
 #[no_panic]
-fn rgb565_be(color: Rgb565) -> [u8; 2] {
-    let raw = (u16::from(color.r()) << 11) | (u16::from(color.g()) << 5) | u16::from(color.b());
+fn color_be(color: Rgb444) -> [u8; 2] {
+    let raw = (u16::from(color.r()) << 8) | (u16::from(color.g()) << 4) | u16::from(color.b());
     raw.to_be_bytes()
 }
 
@@ -22,13 +23,13 @@ fn rgb565_be(color: Rgb565) -> [u8; 2] {
 #[no_panic]
 pub(crate) fn fill_rect<D: RawPixelBytes>(
     display: &mut D,
-    color: Rgb565,
+    color: Rgb444,
     x0: i32,
     x1: i32,
     y0: i32,
     y1: i32,
 ) {
-    supren_render::fill_rect_rows(display.pixel_rows(), x0, x1, y0, y1, rgb565_be(color));
+    supren_render::fill_rect_rows(display.pixel_rows(), x0, x1, y0, y1, color_be(color));
 }
 
 /// Paints the set bits of a 1-bit image (rows padded to whole bytes, most
@@ -41,9 +42,9 @@ pub(crate) fn blit_mask<D: RawPixelBytes>(
     width: usize,
     x: i32,
     y: i32,
-    color: Rgb565,
+    color: Rgb444,
 ) {
-    let color = rgb565_be(color);
+    let color = color_be(color);
     let rows = display.pixel_rows();
     for (source_row, bits) in mask.chunks(width.div_ceil(8).max(1)).enumerate() {
         let Some(row) = usize::try_from(y + source_row as i32)
@@ -57,11 +58,8 @@ pub(crate) fn blit_mask<D: RawPixelBytes>(
                 .get(source_x / 8)
                 .is_some_and(|byte| (byte >> (7 - source_x % 8)) & 1 != 0);
             let column = x + source_x as i32;
-            if set
-                && column >= 0
-                && let Some(pixel) = row.get_mut(column as usize)
-            {
-                *pixel = color;
+            if set && column >= 0 {
+                supren_render::raw_pixels::write_color_bytes(row, column as usize, color);
             }
         }
     }
@@ -75,12 +73,12 @@ mod tests {
     use embedded_graphics::pixelcolor::BinaryColor;
     use embedded_graphics::prelude::*;
     use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-    use lcd_async::raw_framebuf::RawFrameBuf;
+    use supren_render::PackedFrameBuf;
 
     const HEIGHT: usize = 40;
 
-    fn pixels(buf: &mut [u8]) -> RawFrameBuf<Rgb565, &mut [u8]> {
-        RawFrameBuf::new(buf, DISPLAY_WIDTH as usize, HEIGHT)
+    fn pixels(buf: &mut [u8]) -> PackedFrameBuf<'_> {
+        PackedFrameBuf::new(buf, DISPLAY_WIDTH as usize, HEIGHT)
     }
 
     #[test]
@@ -91,15 +89,16 @@ mod tests {
             (-5, -4, 20, 9),
             (200, 30, 80, 30),
         ] {
-            let (mut expected, mut actual) = ([0u8; 240 * HEIGHT * 2], [0u8; 240 * HEIGHT * 2]);
+            let (mut expected, mut actual) =
+                ([0u8; 240 * HEIGHT / 2 * 3], [0u8; 240 * HEIGHT / 2 * 3]);
             Rectangle::new(Point::new(x, y), Size::new(w, h))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::new(5, 40, 9)))
+                .into_styled(PrimitiveStyle::with_fill(Rgb444::new(2, 10, 4)))
                 .draw(&mut pixels(&mut expected))
                 .unwrap();
             let mut display = pixels(&mut actual);
             fill_rect(
                 &mut display,
-                Rgb565::new(5, 40, 9),
+                Rgb444::new(2, 10, 4),
                 x,
                 x + w as i32,
                 y,
@@ -121,8 +120,9 @@ mod tests {
         ];
         let raw: ImageRaw<BinaryColor> = ImageRaw::new(&data, 9);
         for (x, y) in [(10, 5), (-3, -1), (236, 38)] {
-            let (mut expected, mut actual) = ([0u8; 240 * HEIGHT * 2], [0u8; 240 * HEIGHT * 2]);
-            let color = Rgb565::new(31, 1, 17);
+            let (mut expected, mut actual) =
+                ([0u8; 240 * HEIGHT / 2 * 3], [0u8; 240 * HEIGHT / 2 * 3]);
+            let color = Rgb444::new(15, 0, 8);
             {
                 let mut target = pixels(&mut expected);
                 for py in 0..3 {

@@ -10,14 +10,15 @@
 //! becomes a colored status bar and the overlay panel is hidden.
 
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::Minesweeper;
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::Alignment;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_render::{RawPixelBytes, render_via_commands};
@@ -64,7 +65,7 @@ const OVERLAY_MAX_COMMANDS: usize = 600;
 #[no_panic]
 pub fn render<D>(target: &mut D, m: &Minesweeper, now_ms: u64, show_overlay: bool)
 where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     render_hud(target, m, now_ms, show_overlay);
     render_board(target, m);
@@ -318,7 +319,7 @@ where
 }
 
 #[no_panic]
-fn draw_overlay_header<D: DrawTarget<Color = Rgb565>>(target: &mut D, title: &str, color: Rgb565) {
+fn draw_overlay_header<D: DrawTarget<Color = Rgb444>>(target: &mut D, title: &str, color: Rgb444) {
     let panel_w: u32 = 160;
     let panel_h: u32 = 80;
     let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
@@ -344,7 +345,7 @@ fn draw_overlay_header<D: DrawTarget<Color = Rgb565>>(target: &mut D, title: &st
 }
 
 #[no_panic]
-fn draw_overlay_details<D: DrawTarget<Color = Rgb565>>(target: &mut D, info: &str, color: Rgb565) {
+fn draw_overlay_details<D: DrawTarget<Color = Rgb444>>(target: &mut D, info: &str, color: Rgb444) {
     let panel_w: u32 = 160;
     let panel_h: u32 = 80;
     let px = BOARD.top_left.x + (BOARD.size.width as i32 - panel_w as i32) / 2;
@@ -408,7 +409,7 @@ mod minesweeper_command_pipeline_tests {
     use super::*;
     use crate::minesweeper::options::{MinesweeperOptions, MinesweeperPreset};
 
-    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize / 2 * 3;
 
     struct FakeFramebuf {
         bytes: [u8; FB_BYTES],
@@ -423,7 +424,7 @@ mod minesweeper_command_pipeline_tests {
     }
 
     impl DrawTarget for FakeFramebuf {
-        type Color = Rgb565;
+        type Color = Rgb444;
         type Error = Infallible;
 
         fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
@@ -438,11 +439,18 @@ mod minesweeper_command_pipeline_tests {
                 {
                     continue;
                 }
-                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
-                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
-                let be = raw.to_be_bytes();
-                self.bytes[off] = be[0];
-                self.bytes[off + 1] = be[1];
+                let index = point.y as usize * DISPLAY_WIDTH as usize + point.x as usize;
+                let off = index / 2 * 3;
+                let r = color.r();
+                let g = color.g();
+                let b = color.b();
+                if index & 1 == 0 {
+                    self.bytes[off] = r << 4 | g;
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 15) | b << 4;
+                } else {
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 0xf0) | r;
+                    self.bytes[off + 2] = g << 4 | b;
+                }
             }
             Ok(())
         }
@@ -455,7 +463,7 @@ mod minesweeper_command_pipeline_tests {
     }
 
     impl RawPixelBytes for FakeFramebuf {
-        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+        fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
             &mut self.bytes
         }
         fn width_px(&self) -> usize {
@@ -480,7 +488,7 @@ mod minesweeper_command_pipeline_tests {
     mod direct {
         use super::*;
 
-        pub fn render_hud<D: DrawTarget<Color = Rgb565>>(
+        pub fn render_hud<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             m: &Minesweeper,
             now_ms: u64,
@@ -528,7 +536,7 @@ mod minesweeper_command_pipeline_tests {
             );
         }
 
-        pub fn render_board<D: DrawTarget<Color = Rgb565>>(target: &mut D, m: &Minesweeper) {
+        pub fn render_board<D: DrawTarget<Color = Rgb444>>(target: &mut D, m: &Minesweeper) {
             BOARD.into_styled(fill(TOKYO_BG)).draw(target).ok();
             let cell = i32::from(m.cell_px.get());
             let (vcols, vrows) = m.view_dims();
@@ -613,7 +621,7 @@ mod minesweeper_command_pipeline_tests {
             }
         }
 
-        pub fn render_game_over_overlay<D: DrawTarget<Color = Rgb565>>(
+        pub fn render_game_over_overlay<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             m: &Minesweeper,
         ) {
@@ -657,7 +665,7 @@ mod minesweeper_command_pipeline_tests {
             );
         }
 
-        pub fn render_win_overlay<D: DrawTarget<Color = Rgb565>>(
+        pub fn render_win_overlay<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             m: &Minesweeper,
             now_ms: u64,
@@ -704,7 +712,7 @@ mod minesweeper_command_pipeline_tests {
             );
         }
 
-        pub fn render<D: DrawTarget<Color = Rgb565>>(
+        pub fn render<D: DrawTarget<Color = Rgb444>>(
             target: &mut D,
             m: &Minesweeper,
             now_ms: u64,
@@ -823,9 +831,9 @@ mod minesweeper_command_pipeline_tests {
         game.non_mine_cells = 999;
         let mut expected = FakeFramebuf::new();
         direct::render(&mut expected, &game, 65_000, true);
-        let stride = DISPLAY_WIDTH as usize * 2;
+        let stride = DISPLAY_WIDTH as usize / 2 * 3;
         for strip_height in [7, 32] {
-            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 / 2 * 3];
             for y0 in (0..DISPLAY_HEIGHT as usize).step_by(strip_height) {
                 let height = strip_height.min(DISPLAY_HEIGHT as usize - y0);
                 bytes.fill(0);

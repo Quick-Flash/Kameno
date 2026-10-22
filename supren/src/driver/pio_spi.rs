@@ -296,8 +296,8 @@ impl PioDisplay {
         // Inversion on (required for the Adafruit ST7789 panel)
         self.send_command(CMD_INVERT_ON, &[]);
 
-        // 16-bit RGB565 pixel format
-        self.send_command(CMD_PIXFMT, &[0x55]);
+        // ST7789V v1.2 section 8.8.41: 12-bit RGB444, two pixels per three bytes.
+        self.send_command(CMD_PIXFMT, &[0x03]);
         delay.delay_us(10_000).await;
 
         // Normal display mode

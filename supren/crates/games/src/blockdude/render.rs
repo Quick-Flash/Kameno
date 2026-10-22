@@ -9,13 +9,14 @@
 
 use crate::text_ext::PutField as _;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
 use embedded_graphics::text::Alignment;
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
 use supren_render::{RawPixelBytes, render_via_commands};
@@ -101,7 +102,7 @@ fn camera(g: &BlockDude) -> (i32, i32) {
 #[no_panic]
 fn draw_hud_stats<D>(target: &mut D, g: &BlockDude, best: u16)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     Rectangle::new(Point::zero(), Size::new(SCREEN_W as u32, HUD_H as u32))
         .into_styled(fill(TOKYO_BG))
@@ -139,7 +140,7 @@ where
 #[no_panic]
 fn draw_hud_hint<D>(target: &mut D)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     // Second line: a persistent, simplified control hint (kept short to fit).
     draw_text(
@@ -152,7 +153,7 @@ where
 }
 
 #[cfg(test)]
-fn draw_hud<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &BlockDude, best: u16) {
+fn draw_hud<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &BlockDude, best: u16) {
     draw_hud_stats(target, g, best);
     draw_hud_hint(target);
 }
@@ -161,7 +162,7 @@ fn draw_hud<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &BlockDude, best: 
 #[no_panic]
 fn draw_solved<D>(target: &mut D, g: &BlockDude)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let (pw, ph): (u32, u32) = (180, 74);
     let px = (SCREEN_W - pw as i32) / 2;
@@ -201,7 +202,7 @@ where
 #[cfg(test)]
 fn draw_controls<D>(target: &mut D)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     draw_controls_header(target);
     for row in 0..CONTROLS_ROWS.len() {
@@ -213,7 +214,7 @@ where
 #[no_panic]
 fn draw_controls_header<D>(target: &mut D)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let (pw, ph): (u32, u32) = (210, 116);
     let px = (SCREEN_W - pw as i32) / 2;
@@ -242,7 +243,7 @@ where
 #[no_panic]
 fn draw_controls_row<D>(target: &mut D, row: usize)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let (pw, ph): (u32, u32) = (210, 116);
     let px = (SCREEN_W - pw as i32) / 2;
@@ -266,7 +267,7 @@ where
 #[no_panic]
 pub fn render<D>(target: &mut D, g: &BlockDude, best: u16)
 where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     // Board background.
     render_via_commands::<_, BOARD_BG_MAX_COMMANDS>(
@@ -385,7 +386,7 @@ mod blockdude_command_pipeline_tests {
 
     use super::*;
 
-    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize / 2 * 3;
 
     struct FakeFramebuf {
         bytes: [u8; FB_BYTES],
@@ -400,7 +401,7 @@ mod blockdude_command_pipeline_tests {
     }
 
     impl DrawTarget for FakeFramebuf {
-        type Color = Rgb565;
+        type Color = Rgb444;
         type Error = Infallible;
 
         fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
@@ -415,11 +416,18 @@ mod blockdude_command_pipeline_tests {
                 {
                     continue;
                 }
-                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
-                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
-                let be = raw.to_be_bytes();
-                self.bytes[off] = be[0];
-                self.bytes[off + 1] = be[1];
+                let index = point.y as usize * DISPLAY_WIDTH as usize + point.x as usize;
+                let off = index / 2 * 3;
+                let r = color.r();
+                let g = color.g();
+                let b = color.b();
+                if index & 1 == 0 {
+                    self.bytes[off] = r << 4 | g;
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 15) | b << 4;
+                } else {
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 0xf0) | r;
+                    self.bytes[off + 2] = g << 4 | b;
+                }
             }
             Ok(())
         }
@@ -432,7 +440,7 @@ mod blockdude_command_pipeline_tests {
     }
 
     impl RawPixelBytes for FakeFramebuf {
-        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+        fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
             &mut self.bytes
         }
         fn width_px(&self) -> usize {
@@ -444,7 +452,7 @@ mod blockdude_command_pipeline_tests {
     mod direct {
         use super::*;
 
-        pub fn render<D: DrawTarget<Color = Rgb565>>(target: &mut D, g: &BlockDude, best: u16) {
+        pub fn render<D: DrawTarget<Color = Rgb444>>(target: &mut D, g: &BlockDude, best: u16) {
             Rectangle::new(
                 Point::new(0, BOARD_Y),
                 Size::new(SCREEN_W as u32, BOARD_H as u32),
@@ -507,9 +515,9 @@ mod blockdude_command_pipeline_tests {
         let game = BlockDude::new(0);
         let mut expected = FakeFramebuf::new();
         direct::render(&mut expected, &game, 0);
-        let stride = DISPLAY_WIDTH as usize * 2;
+        let stride = DISPLAY_WIDTH as usize / 2 * 3;
         for strip_height in [7, 32] {
-            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 * 2];
+            let mut bytes = [0u8; DISPLAY_WIDTH as usize * 32 / 2 * 3];
             for y0 in (0..DISPLAY_HEIGHT as usize).step_by(strip_height) {
                 let height = strip_height.min(DISPLAY_HEIGHT as usize - y0);
                 bytes.fill(0);

@@ -2015,9 +2015,6 @@ name = "embedded-hal"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
-dependencies = [
- "defmt 0.3.100",
-]
 
 [[package]]
 name = "embedded-hal-async"
@@ -3840,19 +3837,6 @@ name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
-
-[[package]]
-name = "lcd-async"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "359805d2afdff45f3abad226ae27a61ee980309562d14084842c542af29b422a"
-dependencies = [
- "defmt 1.1.1",
- "embedded-graphics",
- "embedded-graphics-core",
- "embedded-hal 1.0.0",
- "embedded-hal-async",
-]
 
 [[package]]
 name = "leak"
@@ -7087,7 +7071,6 @@ dependencies = [
  "embedded-storage-async",
  "fixed",
  "heapless 0.9.3",
- "lcd-async",
  "pio",
  "postcard",
  "sdspi",
@@ -7134,7 +7117,6 @@ dependencies = [
  "embedded-hal-async",
  "embedded-io-async 0.7.0",
  "heapless 0.9.3",
- "lcd-async",
  "matrix-gui",
  "multi-mono-font",
  "postcard",
@@ -7221,7 +7203,6 @@ version = "0.1.0"
 dependencies = [
  "embedded-graphics",
  "heapless 0.9.3",
- "lcd-async",
  "multi-mono-font",
  "supren-no-panic",
 ]

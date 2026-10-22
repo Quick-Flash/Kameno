@@ -4,14 +4,15 @@
 
 use crate::text_ext::PutField as _;
 use supren_no_panic::no_panic;
+use supren_render::Rgb444;
 use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use crate::tetris::session::TetrisSession;
 use crate::tetris::{BOARD_HEIGHT, BOARD_WIDTH, Tetromino};
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle};
-use embedded_graphics::{draw_target::DrawTarget, pixelcolor::Rgb565};
 use heapless::String;
 use supren_render::{RawPixelBytes, render_via_commands};
 
@@ -21,7 +22,7 @@ use multi_mono_font::MultiMonoTextStyle;
 use super::theme::level_variant;
 use crate::ui::board::{BoardGeometry, draw_grid};
 use crate::ui::display::{
-    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb565,
+    BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG, rgb444,
 };
 use crate::ui::game_theme::{
     cell_shades, draw_block, draw_block_word, fill, fmt_time, palette_color, word_width,
@@ -29,7 +30,7 @@ use crate::ui::game_theme::{
 use crate::{GameMode, SPRINT_LINES};
 
 /// Faint playfield grid — just above `TOKYO_BG`, visible but unobtrusive.
-const GRID_COLOR: Rgb565 = rgb565(0x252838);
+const GRID_COLOR: Rgb444 = rgb444(0x252838);
 
 const BOARD: Rectangle = Rectangle::new(Point::new(8, 44), Size::new(134, 264));
 const PANEL: Rectangle = Rectangle::new(Point::new(150, 44), Size::new(86, 264));
@@ -81,7 +82,7 @@ fn window_intersects<D: RawPixelBytes>(target: &D, y0: i32, y1: i32) -> bool {
 /// Playfield/panel frame — the stroke takes the current level's color, so
 /// the whole surface visibly shifts hue on level-up along with the pieces.
 #[no_panic]
-fn board_frame_style(accent: Rgb565) -> PrimitiveStyle<Rgb565> {
+fn board_frame_style(accent: Rgb444) -> PrimitiveStyle<Rgb444> {
     PrimitiveStyleBuilder::new()
         .fill_color(TOKYO_BG)
         .stroke_color(accent)
@@ -94,7 +95,7 @@ fn board_frame_style(accent: Rgb565) -> PrimitiveStyle<Rgb565> {
 #[no_panic]
 fn draw_preview<D>(target: &mut D, piece: &Tetromino, level: u32)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     for &(dx, dy) in &piece.shape {
         let top_left =
@@ -114,7 +115,7 @@ where
 #[no_panic]
 fn draw_level_progress<D>(target: &mut D, game: &crate::tetris::Tetris<crate::rng::XorShift64>)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     const P_BLOCK: i32 = 8;
     let x0 = PANEL.top_left.x + (PANEL.size.width as i32 - 10 * P_BLOCK) / 2;
@@ -147,7 +148,7 @@ pub fn render<D>(
     best_score: u32,
     best_sprint_ms: u32,
 ) where
-    D: DrawTarget<Color = Rgb565> + RawPixelBytes,
+    D: DrawTarget<Color = Rgb444> + RawPixelBytes,
 {
     // Mini block-letter title, matching the start menu's logo. Raw draw each
     // frame — static pixels, and the page repaints continuously anyway.
@@ -579,13 +580,13 @@ mod tetris_command_pipeline_tests {
     use super::*;
     use crate::tetris::Color;
 
-    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize / 2 * 3;
 
-    /// A plain in-memory RGB565 framebuffer implementing both `DrawTarget`
+    /// A plain in-memory packed RGB444 framebuffer implementing both `DrawTarget`
     /// (the default, per-pixel `draw_iter` path — this is a test-only
     /// reference implementation, not meant to be fast) and `RawPixelBytes`
     /// (needed by `render_via_commands`). `supren-games` deliberately has
-    /// no dependency on `lcd_async`'s real `RawFrameBuf` (see this crate's
+    /// no dependency on production framebuffer type (see this crate's
     /// `ui/display.rs` module doc), so tests build their own minimal
     /// stand-in rather than adding one.
     struct FakeFramebuf {
@@ -601,7 +602,7 @@ mod tetris_command_pipeline_tests {
     }
 
     impl DrawTarget for FakeFramebuf {
-        type Color = Rgb565;
+        type Color = Rgb444;
         type Error = Infallible;
 
         fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
@@ -616,11 +617,18 @@ mod tetris_command_pipeline_tests {
                 {
                     continue;
                 }
-                let off = (point.y as usize * DISPLAY_WIDTH as usize + point.x as usize) * 2;
-                let raw = ((color.r() as u16) << 11) | ((color.g() as u16) << 5) | color.b() as u16;
-                let be = raw.to_be_bytes();
-                self.bytes[off] = be[0];
-                self.bytes[off + 1] = be[1];
+                let index = point.y as usize * DISPLAY_WIDTH as usize + point.x as usize;
+                let off = index / 2 * 3;
+                let r = color.r();
+                let g = color.g();
+                let b = color.b();
+                if index & 1 == 0 {
+                    self.bytes[off] = r << 4 | g;
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 15) | b << 4;
+                } else {
+                    self.bytes[off + 1] = (self.bytes[off + 1] & 0xf0) | r;
+                    self.bytes[off + 2] = g << 4 | b;
+                }
             }
             Ok(())
         }
@@ -633,7 +641,7 @@ mod tetris_command_pipeline_tests {
     }
 
     impl RawPixelBytes for FakeFramebuf {
-        fn as_mut_rgb565_bytes(&mut self) -> &mut [u8] {
+        fn as_mut_rgb444_bytes(&mut self) -> &mut [u8] {
             &mut self.bytes
         }
         fn width_px(&self) -> usize {
@@ -652,7 +660,7 @@ mod tetris_command_pipeline_tests {
         best_score: u32,
         best_sprint_ms: u32,
     ) where
-        D: DrawTarget<Color = Rgb565>,
+        D: DrawTarget<Color = Rgb444>,
     {
         const TITLE_WORD: &[u8] = b"TETRIS";
         const TITLE_BLOCK: i32 = 5;
@@ -1016,7 +1024,7 @@ mod tetris_command_pipeline_tests {
                     Rectangle::new(top_left, Size::new(13, 13))
                         .into_styled(
                             PrimitiveStyleBuilder::new()
-                                .stroke_color(Rgb565::WHITE)
+                                .stroke_color(Rgb444::WHITE)
                                 .stroke_width(1)
                                 .build(),
                         )

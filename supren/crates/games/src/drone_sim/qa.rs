@@ -45,7 +45,7 @@ fn race_field_selection_uses_matching_preview_and_physical_course() {
         session.page = Page::PickTrack(Mode::Race, place);
         session.frame = 180;
         session.prepare_draw();
-        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         session.draw_raw(
             crate::plugin::StripBuf {
                 rows: &mut rows,
@@ -59,7 +59,9 @@ fn race_field_selection_uses_matching_preview_and_physical_course() {
         if let Ok(dir) = std::env::var("DRONE_PREVIEW_DIR") {
             std::fs::write(
                 std::format!("{dir}/RACE-FIELD-{index}.raw"),
-                rows.iter().flatten().flatten().copied().collect::<Vec<_>>(),
+                crate::plugin::test_rows::pixels(&rows)
+                    .flatten()
+                    .collect::<Vec<_>>(),
             )
             .unwrap();
         }
@@ -152,7 +154,7 @@ fn preview_navigation_timing_and_strip_rendering() {
         if label == "JOURNEY-CAVES" {
             assert_eq!(session.preview_scene().unwrap().0.name, "JOURNEY CAVES");
         }
-        let mut full = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut full = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         let mut strips = full.clone();
         session.draw_raw(
             StripBuf {
@@ -446,7 +448,7 @@ fn reach(world: &World) -> (Grid, Vec<[usize; 3]>) {
 fn sky_seen(
     world: &World,
     scratch: &mut Scratch,
-    rows: &mut [[[u8; 2]; WIDTH]],
+    rows: &mut [[[u8; 3]; (WIDTH) / 2]],
     position: [f32; 3],
     forward: [f32; 3],
 ) -> usize {
@@ -480,7 +482,9 @@ fn sky_seen(
     );
     scratch.draw(rows, 0);
     let sky = SKY_COLOR.to_be_bytes();
-    rows.iter().flatten().filter(|&&pixel| pixel == sky).count()
+    crate::plugin::test_rows::pixels(&rows)
+        .filter(|&pixel| pixel == sky)
+        .count()
 }
 
 #[test]
@@ -569,7 +573,7 @@ fn outdoor_transition_openings_clear_full_flight_corridors() {
 fn journey_qa() {
     SHOW_SKY.store(true, core::sync::atomic::Ordering::Relaxed);
     let mut scratch = std::boxed::Box::new(Scratch::EMPTY);
-    let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+    let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
     let only = std::env::var("JOURNEY_WORLD").ok();
     for world in worlds::ALL.iter().filter(|w| w.name.starts_with("JOURNEY")) {
         if only.as_deref().is_some_and(|name| name != world.name) {
@@ -792,7 +796,7 @@ fn journey_budget() {
         let mut scratch = std::boxed::Box::new(Scratch::EMPTY);
         let half = world.half() - 10.0;
         let (mut worst, mut at, mut dropped, mut spans) = (0, (0.0, 0.0, 0.0), 0, 0u32);
-        let mut rows = std::vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = std::vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         let mut x = -half;
         let mut n = 0;
         while x <= half {
@@ -1545,7 +1549,7 @@ fn ramp_sidewalls_keep_the_rock_sealed_below_the_incline() {
     assert!(!clear(world, [-48.63, 3.83, 2.61], [-48.63, 0.83, 2.61]));
 }
 
-/// Renders one view to a raw RGB565 file, for looking at a world:
+/// Renders one view to a raw RGB444 file, for looking at a world:
 /// `VIEW_WORLD`, `VIEW_TRACK` (course index for the race field),
 /// `VIEW_EYE` and `VIEW_AT` ("x,y,z"), `VIEW_OUT` (file).
 #[test]
@@ -1588,7 +1592,7 @@ fn view_capture() {
     let forward = norm([at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]]);
     let right = norm(cross(forward, [0.0, 1.0, 0.0]));
     let mut scratch = std::boxed::Box::new(Scratch::EMPTY);
-    let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+    let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
     // `VIEW_HEADING` frames a menu preview standpoint at `VIEW_EYE`.
     let camera = match std::env::var("VIEW_HEADING")
         .ok()
@@ -1609,7 +1613,7 @@ fn view_capture() {
         scratch.polygon_count(),
         scratch.stats.dropped
     );
-    let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+    let bytes: Vec<u8> = crate::plugin::test_rows::pixels(&rows).flatten().collect();
     std::fs::write(std::env::var("VIEW_OUT").unwrap(), bytes).unwrap();
 }
 
@@ -1627,7 +1631,7 @@ fn hole_hunt() {
     MARK_GROUND.store(MARK, core::sync::atomic::Ordering::Relaxed);
     let world = worlds::find(&std::env::var("HOLE_WORLD").unwrap()).unwrap();
     let mut scratch = std::boxed::Box::new(Scratch::EMPTY);
-    let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+    let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
     let (grid, reached) = reach(world);
     let stride = (reached.len() / 3000).max(1);
     let mut found = Vec::new();
@@ -1678,15 +1682,14 @@ fn hole_hunt() {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(200);
-            let count = rows[from..]
-                .iter()
-                .flatten()
-                .filter(|&&pixel| pixel == mark)
+            let count = crate::plugin::test_rows::pixels(&rows[from..])
+                .filter(|&pixel| pixel == mark)
                 .count();
             if count > 30 {
                 found.push((count, p, forward));
                 if let Ok(dir) = std::env::var("HOLE_OUT") {
-                    let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+                    let bytes: Vec<u8> =
+                        crate::plugin::test_rows::pixels(&rows).flatten().collect();
                     std::fs::write(std::format!("{dir}/hole-{}.raw", found.len()), bytes).unwrap();
                 }
             }

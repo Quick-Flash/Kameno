@@ -133,6 +133,6 @@ pub fn tile_at(x: i32, y: i32, width: i32, height: i32, map: &[u8]) -> i32 {
 
 // ── Palette ─────────────────────────────────────────────────────────────
 
-pub use crate::pico8::data::PALETTE_RGB565;
+pub use crate::pico8::data::PALETTE_RGB444;
 /// Re-export the standard PICO-8 16-color palette from the shared platform.
 use supren_no_panic::no_panic;

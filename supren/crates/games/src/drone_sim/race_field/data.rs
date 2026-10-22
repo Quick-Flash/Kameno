@@ -8785,7 +8785,7 @@ pub(crate) static WORLD: World = World {
     reach: 1,
     vertices: &C0_VERTICES,
     polygons: &C0_POLYGONS,
-    ground: 0x3b67,
+    ground: 0x363,
     ceiling: 60.0,
     far: 190.0,
     spawn: [14.0208, 0.0, -26.0312],
@@ -8797,8 +8797,8 @@ pub(crate) static WORLD: World = World {
     enclosed: false,
     movers: &[],
     fogs: &[],
-    sky: 0x8dfb,
-    clouds: 0xef7d,
+    sky: 0x8bd,
+    clouds: 0xeee,
     sun: true,
 };
 static C1_VERTICES: [[i16; 3]; 2351] = [
@@ -18661,7 +18661,7 @@ pub(crate) static C1_WORLD: World = World {
     reach: 1,
     vertices: &C1_VERTICES,
     polygons: &C1_POLYGONS,
-    ground: 0x3b67,
+    ground: 0x363,
     ceiling: 60.0,
     far: 190.0,
     spawn: [-5.0, 0.0, -24.8412],
@@ -18673,8 +18673,8 @@ pub(crate) static C1_WORLD: World = World {
     enclosed: false,
     movers: &[],
     fogs: &[],
-    sky: 0x8dfb,
-    clouds: 0xef7d,
+    sky: 0x8bd,
+    clouds: 0xeee,
     sun: true,
 };
 static C2_VERTICES: [[i16; 3]; 2173] = [
@@ -27696,7 +27696,7 @@ pub(crate) static C2_WORLD: World = World {
     reach: 1,
     vertices: &C2_VERTICES,
     polygons: &C2_POLYGONS,
-    ground: 0x3b67,
+    ground: 0x363,
     ceiling: 60.0,
     far: 190.0,
     spawn: [8.6868, 0.0, -3.1712],
@@ -27708,8 +27708,8 @@ pub(crate) static C2_WORLD: World = World {
     enclosed: false,
     movers: &[],
     fogs: &[],
-    sky: 0x8dfb,
-    clouds: 0xef7d,
+    sky: 0x8bd,
+    clouds: 0xeee,
     sun: true,
 };
 static C3_VERTICES: [[i16; 3]; 2180] = [
@@ -36556,7 +36556,7 @@ pub(crate) static C3_WORLD: World = World {
     reach: 1,
     vertices: &C3_VERTICES,
     polygons: &C3_POLYGONS,
-    ground: 0x3b67,
+    ground: 0x363,
     ceiling: 60.0,
     far: 190.0,
     spawn: [5.0, 0.0, -9.4488],
@@ -36568,8 +36568,8 @@ pub(crate) static C3_WORLD: World = World {
     enclosed: false,
     movers: &[],
     fogs: &[],
-    sky: 0x8dfb,
-    clouds: 0xef7d,
+    sky: 0x8bd,
+    clouds: 0xeee,
     sun: true,
 };
 static C4_VERTICES: [[i16; 3]; 2145] = [
@@ -45359,7 +45359,7 @@ pub(crate) static C4_WORLD: World = World {
     reach: 1,
     vertices: &C4_VERTICES,
     polygons: &C4_POLYGONS,
-    ground: 0x3b67,
+    ground: 0x363,
     ceiling: 60.0,
     far: 190.0,
     spawn: [-5.0, 0.0, 7.0104],
@@ -45371,8 +45371,8 @@ pub(crate) static C4_WORLD: World = World {
     enclosed: false,
     movers: &[],
     fogs: &[],
-    sky: 0x8dfb,
-    clouds: 0xef7d,
+    sky: 0x8bd,
+    clouds: 0xeee,
     sun: true,
 };
 static C5_VERTICES: [[i16; 3]; 2132] = [
@@ -54154,7 +54154,7 @@ pub(crate) static C5_WORLD: World = World {
     reach: 1,
     vertices: &C5_VERTICES,
     polygons: &C5_POLYGONS,
-    ground: 0x3b67,
+    ground: 0x363,
     ceiling: 60.0,
     far: 190.0,
     spawn: [-9.0208, 0.0, -14.0208],
@@ -54166,8 +54166,8 @@ pub(crate) static C5_WORLD: World = World {
     enclosed: false,
     movers: &[],
     fogs: &[],
-    sky: 0x8dfb,
-    clouds: 0xef7d,
+    sky: 0x8bd,
+    clouds: 0xeee,
     sun: true,
 };
 pub(super) static TRACKS: [Track; 6] = [

@@ -1041,7 +1041,7 @@ mod save_tests {
         game.goto_level(2, &mut screen);
         game.player.wipe_timer = 10; // mid-wipe (>5, well under the >20 clear)
 
-        let mut full_buf = [[[0u8; 2]; 240]; 128];
+        let mut full_buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let mut state = Pico8State::new();
             let target = ScreenTarget {
@@ -1059,7 +1059,7 @@ mod save_tests {
         // Deliberately irregular, non-`STRIP_HEIGHT`-aligned window size,
         // same discipline as BloodMoon's own stitching test.
         const WINDOW_H: i32 = 30;
-        let mut stitched_buf = [[[0u8; 2]; 240]; 128];
+        let mut stitched_buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let mut state = Pico8State::new();
             let mut y0 = 0;

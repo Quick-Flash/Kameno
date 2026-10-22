@@ -26,7 +26,7 @@ const MAX_CHUNK_VERTICES: usize = 256;
 /// right and up axes instead.
 pub const FOCAL: f32 = 160.0;
 const DEPTH_SCALE: f32 = NEAR * 65535.0;
-pub(super) const SKY_COLOR: u16 = 0x8dfb;
+pub(super) const SKY_COLOR: u16 = 0x8bd;
 
 /// Tests can show the sky in enclosed worlds, to find holes.
 #[cfg(test)]
@@ -51,9 +51,9 @@ pub(super) static MARK_GROUND: core::sync::atomic::AtomicU16 =
 const FRONT_SIGN: i32 = -1;
 /// Fence box around the flyable space. Tall posts cost a span per row, so
 /// they stay sparse; rails and ceiling grid lines are cheap.
-const FENCE_COLOR: u16 = 0xfbe0;
+const FENCE_COLOR: u16 = 0xf70;
 /// The boundary at night: dim, so it doesn't outshine the lights.
-const FENCE_NIGHT: u16 = 0x51a2;
+const FENCE_NIGHT: u16 = 0x531;
 const FENCE_POST_SPACING: f32 = 30.0;
 const FENCE_RAIL_SPACING: f32 = 10.0;
 const CEILING_GRID_SPACING: f32 = 20.0;
@@ -62,12 +62,12 @@ const FENCE_RAIL_HALF_HEIGHT: f32 = 0.15;
 /// Direction toward the sun (unnormalized) and its disc radius in pixels.
 const SUN_DIRECTION: [f32; 3] = [0.45, 0.55, -0.7];
 const SUN_RADIUS: f32 = 11.0;
-const SUN_COLOR: u16 = 0xffd3;
+const SUN_COLOR: u16 = 0xff9;
 /// Race course ribbon, and the stretch into the next gate with its outline.
-const COURSE_COLOR: u16 = 0xa015;
-const NEXT_COLOR: u16 = 0xffe0;
+const COURSE_COLOR: u16 = 0xa0a;
+const NEXT_COLOR: u16 = 0xff0;
 /// Race field gate outlines: thin frames that would vanish at distance.
-const FIELD_GATE_COLOR: u16 = 0xf79c;
+const FIELD_GATE_COLOR: u16 = 0xffe;
 /// Ribbon pieces per stretch between two path points: one per this many
 /// meters, up to `COURSE_STEPS`.
 const COURSE_STEPS: usize = 6;
@@ -767,7 +767,7 @@ impl Part {
         let sign = if side >= 0. { 1. } else { -1. };
         let horizontal = dot(direction, across) * sign * 0.9;
         let vertical = dot(direction, up) * sign * 0.9;
-        let color = if fog.color >> 11 > 16 { 0x067f } else { 0xfd40 };
+        let color = if fog.color >> 8 > 8 { 0x0cf } else { 0xfa0 };
         self.two_sided = true;
         for side in [-1., 1.] {
             let center = [0, 1, 2].map(|k| {
@@ -1534,7 +1534,7 @@ pub(super) fn draw_band(
     counts
 }
 
-/// RGB565 interpolation done once per polygon, with no per-pixel fog work.
+/// RGB444 interpolation done once per polygon, with no per-pixel fog work.
 #[no_panic]
 fn fog_color(from: u16, to: u16, amount: u32) -> u16 {
     let amount = amount.min(256);
@@ -1543,7 +1543,7 @@ fn fog_color(from: u16, to: u16, amount: u32) -> u16 {
         let b = u32::from((to >> shift) & mask);
         (((a * (256 - amount) + b * amount) >> 8) as u16) << shift
     };
-    channel(11, 31) | channel(5, 63) | channel(0, 31)
+    channel(8, 15) | channel(4, 15) | channel(0, 15)
 }
 
 /// `value` wrapped into -period/2..period/2.
@@ -1597,7 +1597,7 @@ fn fill_background(
     let sky = sky.to_be_bytes();
     let ground = ground.to_be_bytes();
     if right_y.abs() < 1e-6 {
-        row.fill(if center < 0.0 { ground } else { sky });
+        supren_render::raw_pixels::fill_row(row, 0, WIDTH, if center < 0.0 { ground } else { sky });
         fill_sun(row, screen_y, sun);
         return;
     }
@@ -1612,9 +1612,8 @@ fn fill_background(
     } else {
         (sky, ground)
     };
-    let (head, tail) = row.split_at_mut(level.min(WIDTH));
-    head.fill(left);
-    tail.fill(right);
+    supren_render::raw_pixels::fill_row(row, 0, level.min(WIDTH), left);
+    supren_render::raw_pixels::fill_row(row, level.min(WIDTH), WIDTH, right);
     fill_sun(row, screen_y, sun);
 }
 
@@ -1631,9 +1630,7 @@ fn fill_sun(row: &mut PixelRow, screen_y: i32, sun: [f32; 2]) {
     let half = supren_math::sqrt(reach);
     let start = (sun[0] - half).clamp(0.0, WIDTH as f32) as usize;
     let end = (sun[0] + half).clamp(0.0, WIDTH as f32) as usize;
-    if let Some(span) = row.get_mut(start..end) {
-        span.fill(SUN_COLOR.to_be_bytes());
-    }
+    supren_render::raw_pixels::fill_row(row, start, end, SUN_COLOR.to_be_bytes());
 }
 
 /// Screen position of a world direction at infinity; far offscreen when it
@@ -1834,28 +1831,14 @@ fn rasterize(
                 + (weights[1] + left * dx1) as f32 * qb_step;
             depths.start((value * 16384.0) as i32);
             let left = left as usize;
-            // SAFETY: TriangleSpans bounds clamp to 0..WIDTH and left < right.
-            // PixelRow and depth row both contain exactly WIDTH entries.
-            let (pixels, zs) = unsafe {
-                (
-                    row.get_unchecked_mut(left..right),
-                    zrow.get_unchecked_mut(left..right),
-                )
-            };
-            let mut pixel_pairs = pixels.chunks_exact_mut(2);
-            let mut depth_pairs = zs.chunks_exact_mut(2);
-            for (pixels, zs) in pixel_pairs.by_ref().zip(depth_pairs.by_ref()) {
-                let ([p0, p1], [z0, z1]) = (pixels, zs) else {
-                    continue;
-                };
-                shade_depth(p0, z0, depths.next(), color);
-                shade_depth(p1, z1, depths.next(), color);
-            }
-            if let (Some(pixel), Some(z)) = (
-                pixel_pairs.into_remainder().first_mut(),
-                depth_pairs.into_remainder().first_mut(),
-            ) {
-                shade_depth(pixel, z, depths.next(), color);
+            for x in left..right {
+                // SAFETY: PolygonSpans bounds clamp to 0..WIDTH.
+                let z = unsafe { zrow.get_unchecked_mut(x) };
+                let candidate = depths.next();
+                if candidate > *z {
+                    *z = candidate;
+                    supren_render::raw_pixels::write_color_bytes(row, x, color);
+                }
             }
         }
         spans.advance();
@@ -1863,15 +1846,6 @@ fn rasterize(
         for (weight, step) in weights.iter_mut().zip(dy) {
             *weight += step;
         }
-    }
-}
-
-#[inline(always)]
-#[no_panic]
-fn shade_depth(pixel: &mut [u8; 2], z: &mut u16, candidate: u16, color: [u8; 2]) {
-    if candidate > *z {
-        *z = candidate;
-        *pixel = color;
     }
 }
 
@@ -1906,6 +1880,7 @@ fn screen_polygon(xy: [[i16; 2]; 4], depth: [f32; 4], count: u8, color: [u8; 2])
 
 #[cfg(test)]
 mod tests {
+
     extern crate std;
     use super::*;
     use std::{boxed::Box, vec, vec::Vec};
@@ -1929,7 +1904,7 @@ mod tests {
             .find(|mover| mover.water.is_some())
             .unwrap();
         let mut scratch = scratch();
-        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         for clock in [6., 16., 26., 36.] {
             let level = water.pose(clock).position[1] + 1.;
             for focal in [120., 240.] {
@@ -1948,9 +1923,10 @@ mod tests {
                     scratch.draw(&mut rows, 0);
                     let color = water.water.unwrap().to_be_bytes();
                     for (y, row) in rows.iter().enumerate().skip(HEIGHT / 2) {
-                        for (x, pixel) in row.iter().enumerate().skip(WIDTH / 4).take(WIDTH / 2) {
+                        for x in WIDTH / 4..WIDTH * 3 / 4 {
+                            let pixel = supren_render::raw_pixels::read_color_bytes(row, x);
                             assert_eq!(
-                                *pixel, color,
+                                pixel, color,
                                 "riverbed visible at {x},{y}, clock={clock}, focal={focal}, angle={angle}"
                             );
                         }
@@ -1978,7 +1954,7 @@ mod tests {
         scratch.prepare(camera, world, 6., None);
         let flooded_sky = scratch.sky;
         assert!(scratch.polygon_count() > 0);
-        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         scratch.draw(&mut rows, 0);
         let colors = rows
             .iter()
@@ -2000,7 +1976,7 @@ mod tests {
         let world = super::super::worlds::find("JOURNEY CANYON").unwrap();
         let fog = &world.fogs[0];
         let mut scratch = scratch();
-        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         for basis in [
             [[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]],
             [[0., 0., 1.], [0., 1., 0.], [1., 0., 0.]],
@@ -2023,9 +1999,8 @@ mod tests {
                 );
                 scratch.draw(&mut rows, 0);
                 assert!(
-                    rows.iter()
-                        .flatten()
-                        .any(|&pixel| pixel != fog.color.to_be_bytes())
+                    crate::plugin::test_rows::pixels(&rows)
+                        .any(|pixel| pixel != fog.color.to_be_bytes())
                 );
             }
         }
@@ -2050,9 +2025,14 @@ mod tests {
             let (projecting, view_up) = camera.view();
             for d in [[0.3, 0.0, -1.0], [-0.4, 0.0, -1.0]] {
                 let [sx, sy] = project_direction(d, &projecting);
-                let mut row = [[0u8; 2]; WIDTH];
+                let mut row = [[0u8; 3]; (WIDTH) / 2];
                 fill_background(&mut row, sy as i32, view_up, [-1e3, -1e3], 0, SKY_COLOR);
-                let level = row.iter().position(|&pixel| pixel != row[0]).unwrap();
+                let level = (0..WIDTH)
+                    .position(|x| {
+                        supren_render::raw_pixels::read_rgb444(&row, x)
+                            != supren_render::raw_pixels::read_rgb444(&row, 0)
+                    })
+                    .unwrap();
                 assert!(
                     (level as f32 - sx).abs() < 3.0,
                     "focal {focal}: horizon at {level}, direction at {sx}"
@@ -2082,7 +2062,7 @@ mod tests {
                     z: 2.0,
                 },
             ],
-            0xffff,
+            0x0fff,
         );
         assert!(scratch.parts[0].len > 0);
         for t in &scratch.parts[0].polygons[..scratch.parts[0].len] {
@@ -2102,7 +2082,7 @@ mod tests {
                 y: 0.0,
                 z: -1.0,
             }; 3],
-            0xffff,
+            0x0fff,
         );
         assert_eq!(scratch.parts[0].len, 0);
     }
@@ -2111,9 +2091,9 @@ mod tests {
     fn depth_is_order_independent_and_varies_across_triangle() {
         let mut scratch = scratch();
         let base = [[0, 0], [960, 0], [0, 1280]];
-        let far = screen_triangle(base, [1000.0; 3], 0xf800u16.to_be_bytes());
-        let near = screen_triangle(base, [2000.0, 500.0, 2000.0], 0x07e0u16.to_be_bytes());
-        let mut first = vec![[[0u8; 2]; WIDTH]; 32];
+        let far = screen_triangle(base, [1000.0; 3], 0x0f00u16.to_be_bytes());
+        let near = screen_triangle(base, [2000.0, 500.0, 2000.0], 0x00f0u16.to_be_bytes());
+        let mut first = vec![[[0u8; 3]; (WIDTH) / 2]; 32];
         let mut second = first.clone();
         scratch.parts[0].polygons[0] = far;
         scratch.parts[0].polygons[1] = near;
@@ -2124,8 +2104,14 @@ mod tests {
         scratch.parts[0].polygons[1] = far;
         scratch.draw(&mut second, 0);
         assert_eq!(first, second);
-        assert_eq!(first[4][20], near.color);
-        assert_eq!(first[4][190], far.color);
+        assert_eq!(
+            supren_render::raw_pixels::read_color_bytes(&first[4], 20),
+            near.color
+        );
+        assert_eq!(
+            supren_render::raw_pixels::read_color_bytes(&first[4], 190),
+            far.color
+        );
     }
 
     #[test]
@@ -2136,9 +2122,9 @@ mod tests {
             [65535.0, DEPTH_SCALE / FAR, 65535.0],
             [DEPTH_SCALE / FAR, 65535.0, DEPTH_SCALE / FAR],
         ] {
-            let triangle = screen_triangle([[0, 0], [960, 0], [0, 1280]], depths, [0xff; 2]);
+            let triangle = screen_triangle([[0, 0], [960, 0], [0, 1280]], depths, [0x0f, 0xff]);
             for y0 in (0..HEIGHT).step_by(STRIP_HEIGHT) {
-                let mut rows = vec![[[0u8; 2]; WIDTH]; STRIP_HEIGHT];
+                let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; STRIP_HEIGHT];
                 let mut depth = [[0u16; WIDTH]; STRIP_HEIGHT];
                 rasterize(
                     &triangle,
@@ -2148,8 +2134,9 @@ mod tests {
                     &mut RasterCounts::default(),
                 );
                 for (dy, (pixels, zs)) in rows.iter().zip(&depth).enumerate() {
-                    for (x, (pixel, &z)) in pixels.iter().zip(zs).enumerate() {
-                        if *pixel == [0; 2] {
+                    for (x, &z) in zs.iter().enumerate() {
+                        let pixel = supren_render::raw_pixels::read_color_bytes(pixels, x);
+                        if pixel == [0; 2] {
                             continue;
                         }
                         let u = (x as f64 + 0.5) / WIDTH as f64;
@@ -2315,7 +2302,7 @@ mod tests {
     fn strip_partition_does_not_change_frame() {
         let mut scratch = scratch();
         scratch.prepare(Camera::orbit(6000, city()), city(), 6.0, None);
-        let mut a = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut a = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         let mut b = a.clone();
         scratch.draw(&mut a, 0);
         let whole = scratch.stats.pixels;
@@ -2406,8 +2393,8 @@ mod tests {
             });
             fast.parts[0].len = 0;
             reference.parts[0].len = 0;
-            fast.parts[0].clip_triangle(vertices, 0xffff);
-            reference_clip(&mut reference, vertices, 0xffff);
+            fast.parts[0].clip_triangle(vertices, 0x0fff);
+            reference_clip(&mut reference, vertices, 0x0fff);
             assert_eq!(fast.parts[0].len, reference.parts[0].len);
             for (a, b) in fast.parts[0].polygons[..fast.parts[0].len]
                 .iter()
@@ -2425,22 +2412,29 @@ mod tests {
     #[test]
     fn background_splits_sky_and_ground_at_the_horizon() {
         let sky = SKY_COLOR.to_be_bytes();
-        let ground_color = 0x13a0;
+        let ground_color = 0x174;
         let ground = u16::to_be_bytes(ground_color);
-        let mut row = [[0u8; 2]; WIDTH];
+        let mut row = [[0u8; 3]; (WIDTH) / 2];
         // Level: horizon between rows 159 and 160.
         let level = [0.0, 1.0, 0.0];
         fill_background(&mut row, 159, level, [-1000.0; 2], ground_color, SKY_COLOR);
-        assert!(row.iter().all(|&pixel| pixel == sky));
+        assert!((0..WIDTH).all(|x| supren_render::raw_pixels::read_color_bytes(&row, x) == sky));
         fill_background(&mut row, 160, level, [-1000.0; 2], ground_color, SKY_COLOR);
-        assert!(row.iter().all(|&pixel| pixel == ground));
+        assert!((0..WIDTH).all(|x| supren_render::raw_pixels::read_color_bytes(&row, x) == ground));
         // Rolled 90 degrees right: world up is screen left, so the right
         // half of every row is ground.
         let rolled = [-1.0, 0.0, 0.0];
         for y in [0, 160, 319] {
             fill_background(&mut row, y, rolled, [-1000.0; 2], ground_color, SKY_COLOR);
-            assert!(row[..120].iter().all(|&pixel| pixel == sky), "row {y}");
-            assert!(row[120..].iter().all(|&pixel| pixel == ground), "row {y}");
+            assert!(
+                (0..120).all(|x| supren_render::raw_pixels::read_color_bytes(&row, x) == sky),
+                "row {y}"
+            );
+            assert!(
+                (120..WIDTH)
+                    .all(|x| supren_render::raw_pixels::read_color_bytes(&row, x) == ground),
+                "row {y}"
+            );
         }
     }
 
@@ -2522,7 +2516,7 @@ mod tests {
         let mut scratch = scratch();
         let mut peak = 0;
         // Overdraw is pose-determined, so host counts match hardware runs.
-        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         let (mut pixels, mut pixels_max, mut spans, mut drawn) = (0u64, 0u32, 0u64, 0u64);
         let mut spans_max = 0;
         for (frame, time) in (0..1440).map(|frame| (frame, frame * 1000 / 30)) {
@@ -2553,11 +2547,12 @@ mod tests {
                 spans += u64::from(scratch.stats.spans);
                 spans_max = spans_max.max(scratch.stats.spans);
                 drawn += 1;
-                // Optional raw RGB565 frames for before/after image comparison.
+                // Optional raw RGB444 frames for before/after image comparison.
                 if frame % 30 == 0
                     && let Ok(dir) = std::env::var("DRONE_FRAMES_DIR")
                 {
-                    let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+                    let bytes: Vec<u8> =
+                        crate::plugin::test_rows::pixels(&rows).flatten().collect();
                     let name = world.name;
                     std::fs::write(std::format!("{dir}/{name}{frame:04}.raw"), bytes).unwrap();
                 }
@@ -2578,16 +2573,17 @@ mod tests {
         // Optional deterministic preview, generated from exactly firmware renderer.
         if let Ok(path) = std::env::var("DRONE_PREVIEW_PPM") {
             scratch.prepare(Camera::orbit(6000, world), world, 6.0, None);
-            let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+            let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
             scratch.draw(&mut rows, 0);
             let mut image: Vec<u8> = std::format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
             for row in rows {
-                for pixel in row {
-                    let color = u16::from_be_bytes(pixel);
+                for x in 0..WIDTH {
+                    let color =
+                        u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&row, x));
                     image.extend_from_slice(&[
-                        ((color >> 11) * 255 / 31) as u8,
-                        (((color >> 5) & 63) * 255 / 63) as u8,
-                        ((color & 31) * 255 / 31) as u8,
+                        ((color >> 8) * 17) as u8,
+                        (((color >> 4) & 15) * 17) as u8,
+                        ((color & 15) * 17) as u8,
                     ]);
                 }
             }
@@ -2616,7 +2612,7 @@ mod tests {
             },
         ];
         for _ in 0..(PART_CAPACITY + 3) {
-            scratch.parts[0].project(triangle, 0xffff);
+            scratch.parts[0].project(triangle, 0x0fff);
         }
         assert_eq!(scratch.parts[0].len, PART_CAPACITY);
         assert_eq!(scratch.parts[0].dropped, 3);
@@ -2704,7 +2700,7 @@ mod tests {
     fn menu_previews_fit_capacity_and_stay_clear_of_geometry() {
         let mut scratch = scratch();
         scratch.preview = true;
-        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         let mut problems = Vec::new();
         for world in super::super::worlds::ALL {
             for track in core::iter::once(None).chain(world.tracks.iter().map(Some)) {
@@ -2760,7 +2756,8 @@ mod tests {
                         && let Ok(dir) = std::env::var("DRONE_PREVIEW_DIR")
                     {
                         scratch.draw(&mut rows, 0);
-                        let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+                        let bytes: Vec<u8> =
+                            crate::plugin::test_rows::pixels(&rows).flatten().collect();
                         std::fs::write(
                             std::format!(
                                 "{dir}/{}-{}-{time}.raw",
@@ -2799,7 +2796,7 @@ mod tests {
         let spawn = Drone::spawn(world, super::super::collide::RADIUS);
         let mut drone = spawn;
         let mut peak = 0;
-        let mut rows = vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut rows = vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         // Frame the current maneuver began; legs shuttle through the center.
         let mut turn_start = None;
         for frame in 0..60 * 30u32 {
@@ -2849,7 +2846,7 @@ mod tests {
                 && let Ok(dir) = std::env::var("DRONE_FLIGHT_DIR")
             {
                 scratch.draw(&mut rows, 0);
-                let bytes: Vec<u8> = rows.iter().flatten().flatten().copied().collect();
+                let bytes: Vec<u8> = crate::plugin::test_rows::pixels(&rows).flatten().collect();
                 std::fs::write(std::format!("{dir}/flight{frame:04}.raw"), bytes).unwrap();
                 std::println!("frame {frame}: {drone:?}");
             }
@@ -2923,9 +2920,9 @@ mod span_tests {
             let mut w1 = e1 + bias1;
             let mut w2 = e2 + bias2;
             let mut value = q;
-            for (pixel, z) in row
+            for (x, z) in zrow
                 .iter_mut()
-                .zip(zrow.iter_mut())
+                .enumerate()
                 .skip(min_x)
                 .take(max_x - min_x + 1)
             {
@@ -2933,7 +2930,7 @@ mod span_tests {
                     let candidate = value as u16;
                     if candidate > *z {
                         *z = candidate;
-                        *pixel = t.color;
+                        supren_render::raw_pixels::write_color_bytes(row, x, t.color);
                     }
                 }
                 w0 += dx0;
@@ -2958,8 +2955,8 @@ mod span_tests {
             xy.swap(1, 2);
         }
         let vertex_depths = [5000.0, 15000.0, 60000.0];
-        let triangle = screen_triangle(xy, vertex_depths, [0xab, 0xcd]);
-        let mut expected = vec![[[0u8; 2]; WIDTH]; rows];
+        let triangle = screen_triangle(xy, vertex_depths, [0x0b, 0xcd]);
+        let mut expected = vec![[[0u8; 3]; (WIDTH) / 2]; rows];
         let mut actual = expected.clone();
         let mut expected_depth = [[0u16; WIDTH]; STRIP_HEIGHT];
         let mut actual_depth = expected_depth;
@@ -2982,8 +2979,8 @@ mod span_tests {
         let [a, b, c] = xy;
         let area = edge(a, b, c[0] as i32, c[1] as i32) as f64;
         for (y, (row, depths)) in actual.iter().zip(actual_depth.iter()).enumerate() {
-            for (x, (pixel, &depth)) in row.iter().zip(depths.iter()).enumerate() {
-                if *pixel == [0, 0] {
+            for (x, &depth) in depths.iter().enumerate() {
+                if supren_render::raw_pixels::read_color_bytes(row, x) == [0, 0] {
                     continue;
                 }
                 let sx = x as i32 * 4 + 2;
@@ -3078,7 +3075,7 @@ mod quad_tests {
     /// within quantization of the shared plane.
     fn compare(quad: [[i16; 2]; 4], y0: i32, rows: usize) {
         let depth = quad.map(plane);
-        let color = [0x12, 0x34];
+        let color = [0x02, 0x34];
         let polygon = screen_polygon(quad, depth, 4, color);
         let [p0, p1, p2, p3] = quad;
         let [q0, q1, q2, q3] = depth;
@@ -3086,7 +3083,7 @@ mod quad_tests {
             screen_polygon([p0, p1, p2, p2], [q0, q1, q2, q2], 3, color),
             screen_polygon([p0, p2, p3, p3], [q0, q2, q3, q3], 3, color),
         ];
-        let mut quad_rows = vec![[[0u8; 2]; WIDTH]; rows];
+        let mut quad_rows = vec![[[0u8; 3]; (WIDTH) / 2]; rows];
         let mut pair_rows = quad_rows.clone();
         let mut quad_depth = [[0u16; WIDTH]; STRIP_HEIGHT];
         let mut pair_depth = quad_depth;
@@ -3167,8 +3164,8 @@ mod quad_tests {
         // One core prepares and draws; two cores prepare and draw.
         let mut alone = std::boxed::Box::new(Scratch::EMPTY);
         let mut both = std::boxed::Box::new(Scratch::EMPTY);
-        let mut single = std::vec![[[0u8; 2]; WIDTH]; HEIGHT];
-        let mut shared = std::vec![[[0u8; 2]; WIDTH]; HEIGHT];
+        let mut single = std::vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
+        let mut shared = std::vec![[[0u8; 3]; (WIDTH) / 2]; HEIGHT];
         for world in super::super::worlds::ALL {
             let course = world.tracks.first().map(|track| Course {
                 journey: None,
@@ -3230,11 +3227,11 @@ mod quad_tests {
             vertex(100, 400),
             vertex(100, 400),
         ];
-        scratch.parts[0].project_polygon(front, 3, 0xffff);
-        scratch.parts[0].project_polygon(back, 3, 0xffff);
+        scratch.parts[0].project_polygon(front, 3, 0x0fff);
+        scratch.parts[0].project_polygon(back, 3, 0x0fff);
         assert_eq!(scratch.parts[0].len, 1);
         scratch.parts[0].two_sided = true;
-        scratch.parts[0].project_polygon(back, 3, 0xffff);
+        scratch.parts[0].project_polygon(back, 3, 0x0fff);
         assert_eq!(scratch.parts[0].len, 2);
     }
 
@@ -3257,7 +3254,7 @@ mod quad_tests {
                 vertex(100, 400),
             ],
             4,
-            0xffff,
+            0x0fff,
         );
         assert_eq!(scratch.parts[0].len, 2);
         assert!(scratch.parts[0].polygons[..2].iter().all(|p| p.count == 3));
@@ -3270,7 +3267,7 @@ mod quad_tests {
                 vertex(100, 400),
             ],
             4,
-            0xffff,
+            0x0fff,
         );
         assert_eq!(scratch.parts[0].len, 1);
         assert_eq!(scratch.parts[0].polygons[0].count, 4);

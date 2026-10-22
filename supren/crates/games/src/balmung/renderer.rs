@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! TIC-80 platform implementation that draws straight into a
-//! caller-owned RGB565 destination buffer — same "no intermediate
+//! caller-owned packed RGB444 destination buffer — same "no intermediate
 //! indexed framebuffer" design as `crate::pico8::renderer`, adapted for
 //! TIC-80's per-sprite-block packing (see `data`'s module doc) and
 //! mutable map.
@@ -81,19 +81,18 @@ pub struct Tic80State {
     frame: u64,
     map_revision: u32,
     palette_bytes: [u8; 48],
-    /// Cached RGB565 conversion of `palette_bytes`, refreshed only in
+    /// Native 0RGB conversion of `palette_bytes`, refreshed only in
     /// `poke` (the only place `palette_bytes` ever changes) — was
     /// previously re-derived from `palette_bytes` on every single
     /// `plot()` call (a real, measured framerate cost once actual
     /// gameplay was on screen: `map()` alone touches on the order of
     /// 1000+ tiles × 64px every frame). See `poke`'s own doc comment.
-    palette_rgb565: [u16; 16],
-    palette_px: [[u8; 2]; 16],
+    palette: supren_render::Palette16,
 }
 
 #[no_panic]
-pub(crate) fn rgb565_from_bytes(r: u8, g: u8, b: u8) -> u16 {
-    ((r as u16 >> 3) << 11) | ((g as u16 >> 2) << 5) | (b as u16 >> 3)
+pub(crate) fn rgb444_from_bytes(r: u8, g: u8, b: u8) -> u16 {
+    ((r as u16 >> 4) << 8) | ((g as u16 >> 4) << 4) | (b as u16 >> 4)
 }
 
 impl Tic80State {
@@ -107,13 +106,11 @@ impl Tic80State {
             core::ptr::addr_of_mut!((*destination).prev_buttons).write(0);
             core::ptr::addr_of_mut!((*destination).frame).write(0);
             core::ptr::addr_of_mut!((*destination).map_revision).write(0);
+            core::ptr::addr_of_mut!((*destination).palette).write(data::PALETTE_RGB444);
             for (i, &(r, g, b)) in data::PALETTE_RGB888.iter().enumerate() {
                 core::ptr::addr_of_mut!((*destination).palette_bytes[i * 3]).write(r);
                 core::ptr::addr_of_mut!((*destination).palette_bytes[i * 3 + 1]).write(g);
                 core::ptr::addr_of_mut!((*destination).palette_bytes[i * 3 + 2]).write(b);
-                let rgb = rgb565_from_bytes(r, g, b);
-                core::ptr::addr_of_mut!((*destination).palette_rgb565[i]).write(rgb);
-                core::ptr::addr_of_mut!((*destination).palette_px[i]).write(rgb.to_be_bytes());
             }
         }
     }
@@ -121,14 +118,10 @@ impl Tic80State {
     #[no_panic]
     pub fn new() -> Self {
         let mut palette_bytes = [0u8; 48];
-        let mut palette_rgb565 = [0u16; 16];
-        let mut palette_px = [[0u8; 2]; 16];
         for (i, &(r, g, b)) in data::PALETTE_RGB888.iter().enumerate() {
             palette_bytes[i * 3] = r;
             palette_bytes[i * 3 + 1] = g;
             palette_bytes[i * 3 + 2] = b;
-            palette_rgb565[i] = rgb565_from_bytes(r, g, b);
-            palette_px[i] = palette_rgb565[i].to_be_bytes();
         }
         Self {
             map: *data::MAP_DATA,
@@ -137,8 +130,7 @@ impl Tic80State {
             frame: 0,
             map_revision: 0,
             palette_bytes,
-            palette_rgb565,
-            palette_px,
+            palette: data::PALETTE_RGB444,
         }
     }
 
@@ -160,7 +152,7 @@ impl Tic80State {
     #[no_panic]
     pub(crate) fn palette_signature(&self) -> u32 {
         let mut hash = 0x811c9dc5u32;
-        for &color in &self.palette_rgb565 {
+        for color in self.palette.iter() {
             hash ^= color as u32;
             hash = hash.wrapping_mul(0x01000193);
         }
@@ -169,8 +161,8 @@ impl Tic80State {
 
     #[inline]
     #[no_panic]
-    fn color_rgb565(&self, idx: i32) -> u16 {
-        self.palette_rgb565[(idx & 15) as usize]
+    fn color_rgb444(&self, idx: i32) -> u16 {
+        self.palette.get(idx as usize)
     }
 }
 
@@ -252,7 +244,7 @@ impl<'a> Tic80Screen<'a> {
         let Some(t) = self.target.as_mut() else {
             return;
         };
-        let px = self.state.color_rgb565(color_idx).to_be_bytes();
+        let px = self.state.color_rgb444(color_idx).to_be_bytes();
         // `scale` is 1 for essentially every pixel drawn during actual
         // gameplay (map tiles, mobs, projectiles, HUD bars) — only a
         // handful of menu/HUD title strings use 2x/4x. Skipping the
@@ -264,12 +256,9 @@ impl<'a> Tic80Screen<'a> {
             let (row, col) = (t.origin_y + y, t.origin_x + x);
             if row >= 0
                 && col >= 0
-                && let Some(pixel) = t
-                    .buf
-                    .get_mut(row as usize)
-                    .and_then(|r| r.get_mut(col as usize))
+                && let Some(row) = t.buf.get_mut(row as usize)
             {
-                *pixel = px;
+                supren_render::raw_pixels::write_color_bytes(row, col as usize, px);
             }
             return;
         }
@@ -308,7 +297,7 @@ impl<'a> Tic80Screen<'a> {
         let Some(t) = self.target.as_mut() else {
             return;
         };
-        let bytes = self.state.color_rgb565(color_idx).to_be_bytes();
+        let bytes = self.state.color_rgb444(color_idx).to_be_bytes();
         let scale = t.scale;
         let row = t.origin_y + y * scale;
         fill_rect_rows(
@@ -432,7 +421,7 @@ impl Tic80 for Tic80Screen<'_> {
                     return;
                 };
                 let dst_x0 = t.origin_x + x;
-                let palette = &self.state.palette_px;
+                let palette = &self.state.palette;
                 // `dst_x0`/rows can still legitimately be negative (a
                 // `ScreenTarget` with a negative `origin_x`/`origin_y` is
                 // valid — e.g. a viewport taller than the physical
@@ -461,9 +450,11 @@ impl Tic80 for Tic80Screen<'_> {
                         if needs_colorkey_check && color as i32 == colorkey {
                             continue;
                         }
-                        if let Some(pixel) = dst_row.get_mut(px as usize) {
-                            *pixel = palette[color as usize & 15];
-                        }
+                        supren_render::raw_pixels::write_color_bytes(
+                            dst_row,
+                            px as usize,
+                            palette.get(color as usize).to_be_bytes(),
+                        );
                     }
                 }
                 return;
@@ -614,7 +605,7 @@ impl Tic80 for Tic80Screen<'_> {
             let Some(t) = self.target.as_mut() else {
                 return;
             };
-            let palette = &self.state.palette_px;
+            let palette = &self.state.palette;
             for row in 0..h {
                 let tile_y = sy + row * 8;
                 let draw_y0 = tile_y.max(vis_min).max(0);
@@ -672,21 +663,27 @@ impl Tic80 for Tic80Screen<'_> {
                     for dst_y in draw_y0..draw_y1 {
                         let src_base = tile_base + (dst_y - tile_y) as usize * 8;
                         let (Some(dst), Some(src)) = (
-                            t.buf
-                                .get_mut((t.origin_y + dst_y) as usize)
-                                .and_then(|row| row.get_mut(dst_x0..dst_x1)),
+                            t.buf.get_mut((t.origin_y + dst_y) as usize),
                             data::TILES_UNPACKED.get(src_base + src_x0..src_base + src_x1),
                         ) else {
                             continue;
                         };
                         if opaque {
-                            for (pixel, &color) in dst.iter_mut().zip(src) {
-                                *pixel = palette[color as usize & 15];
+                            for (x, &color) in (dst_x0..dst_x1).zip(src) {
+                                supren_render::raw_pixels::write_color_bytes(
+                                    dst,
+                                    x,
+                                    palette.get(color as usize).to_be_bytes(),
+                                );
                             }
                         } else {
-                            for (pixel, &color) in dst.iter_mut().zip(src) {
+                            for (x, &color) in (dst_x0..dst_x1).zip(src) {
                                 if color as i32 != colorkey {
-                                    *pixel = palette[color as usize & 15];
+                                    supren_render::raw_pixels::write_color_bytes(
+                                        dst,
+                                        x,
+                                        palette.get(color as usize).to_be_bytes(),
+                                    );
                                 }
                             }
                         }
@@ -794,7 +791,7 @@ impl Tic80 for Tic80Screen<'_> {
         if x1 < x0 || y1 < y0 {
             return;
         }
-        let bytes = self.state.color_rgb565(color).to_be_bytes();
+        let bytes = self.state.color_rgb444(color).to_be_bytes();
         let Some(t) = self.target.as_mut() else {
             return;
         };
@@ -1007,7 +1004,7 @@ impl Tic80 for Tic80Screen<'_> {
 
     /// `PaletteAdjust`/`Grayscale` call this once per color component
     /// per frame (48 times, not per pixel) — refreshing just the one
-    /// affected color's cached RGB565 entry here keeps `plot`'s hot
+    /// affected color's cached RGB444 entry here keeps `plot`'s hot
     /// path (called for every pixel of every sprite/tile/HUD element)
     /// down to a single array read instead of re-deriving from raw
     /// bytes each time.
@@ -1019,12 +1016,12 @@ impl Tic80 for Tic80Screen<'_> {
             self.state.palette_bytes[i] = val;
             let color = i / 3;
             let base = color * 3;
-            self.state.palette_rgb565[color] = rgb565_from_bytes(
+            let rgb = rgb444_from_bytes(
                 self.state.palette_bytes[base],
                 self.state.palette_bytes[base + 1],
                 self.state.palette_bytes[base + 2],
             );
-            self.state.palette_px[color] = self.state.palette_rgb565[color].to_be_bytes();
+            self.state.palette.set(color, rgb);
         }
     }
 
@@ -1055,7 +1052,7 @@ mod tests {
     use super::*;
 
     /// Build a `Tic80State` + native (scale=1) `ScreenTarget` over `buf` —
-    /// native pixel `(x, y)` maps 1:1 to `buf[y][x]`.
+    /// native pixel `(x, y)` maps 1:1 to `supren_render::raw_pixels::read_color_bytes(&buf[y], x)`.
     fn native_screen<'a>(state: &'a mut Tic80State, buf: &'a mut [PixelRow]) -> Tic80Screen<'a> {
         Tic80Screen::with_target(
             state,
@@ -1069,22 +1066,22 @@ mod tests {
     }
 
     /// Read back the palette index a native-space pixel was drawn with,
-    /// by reverse-mapping its stored RGB565 bytes through the (default,
+    /// by reverse-mapping its stored RGB444 bytes through the (default,
     /// unadjusted) palette table.
     fn pixel_color(buf: &[PixelRow], x: usize, y: usize) -> u8 {
-        let rgb = u16::from_be_bytes(buf[y][x]);
-        data::PALETTE_RGB565
+        let rgb = u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[y], x));
+        data::PALETTE_RGB444
             .iter()
-            .position(|&c| c == rgb)
+            .position(|c| c == rgb)
             .unwrap_or_else(|| panic!("pixel ({x},{y}) = {rgb:#06x} not in palette")) as u8
     }
 
     /// Whether a pixel was never drawn — the test buffers start as raw
     /// zero bytes, which is *not* the same as being drawn with color 0
     /// (this cartridge's color 0 is `(20,12,28)`, not black, so a real
-    /// draw of color 0 would leave non-zero RGB565 bytes).
+    /// draw of color 0 would leave non-zero RGB444 bytes).
     fn is_untouched(buf: &[PixelRow], x: usize, y: usize) -> bool {
-        buf[y][x] == [0, 0]
+        supren_render::raw_pixels::read_color_bytes(&buf[y], x) == [0, 0]
     }
 
     #[test]
@@ -1098,7 +1095,7 @@ mod tests {
     #[test]
     fn cls_fills_whole_screen() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.cls(3);
         assert_eq!(pixel_color(&buf, 0, 0), 3);
@@ -1111,7 +1108,7 @@ mod tests {
     #[test]
     fn rect_fills_and_clips() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.rect(-5, -5, 500, 500, 1); // should not panic, just clip
         assert_eq!(pixel_color(&buf, 0, 0), 1);
@@ -1129,7 +1126,7 @@ mod tests {
         // not just the origin-zero native-buffer tests above.
         const DISPLAY_H: usize = VISIBLE_H as usize + 20;
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; DISPLAY_H];
+        let mut buf = [[[0u8; 3]; (240) / 2]; DISPLAY_H];
         let origin_x = 5;
         let origin_y = 7;
         {
@@ -1144,8 +1141,10 @@ mod tests {
             );
             s.rect(0, 0, 4, 3, 5);
         }
-        let read = |x: usize, y: usize| -> u16 { u16::from_be_bytes(buf[y][x]) };
-        let color5 = data::PALETTE_RGB565[5];
+        let read = |x: usize, y: usize| -> u16 {
+            u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[y], x))
+        };
+        let color5 = data::PALETTE_RGB444.get(5);
         // Inside the rect, offset by the target's origin.
         for dy in 0..3 {
             for dx in 0..4 {
@@ -1166,7 +1165,7 @@ mod tests {
     #[test]
     fn rectb_draws_outline_only() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.rectb(2, 2, 5, 5, 7);
         // Corners and edges set.
@@ -1180,7 +1179,7 @@ mod tests {
     #[test]
     fn pix_sets_single_pixel() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.pix(10, 10, 5);
         assert_eq!(pixel_color(&buf, 10, 10), 5);
@@ -1190,7 +1189,7 @@ mod tests {
     #[test]
     fn line_horizontal_and_vertical() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.line(0, 0, 5, 0, 3);
         for x in 0..=5 {
@@ -1199,7 +1198,7 @@ mod tests {
         assert!(is_untouched(&buf, 6, 0));
 
         let mut state2 = Tic80State::new();
-        let mut buf2 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf2 = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s2 = native_screen(&mut state2, &mut buf2);
         s2.line(0, 0, 0, 5, 4);
         for y in 0..=5 {
@@ -1210,14 +1209,14 @@ mod tests {
     #[test]
     fn circ_and_circb_center_pixel() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.circ(50, 50, 5, 6);
         assert_eq!(pixel_color(&buf, 50, 50), 6);
         assert_eq!(pixel_color(&buf, 50, 45), 6); // top of the filled disc
 
         let mut state2 = Tic80State::new();
-        let mut buf2 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf2 = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s2 = native_screen(&mut state2, &mut buf2);
         s2.circb(50, 50, 5, 6);
         assert!(is_untouched(&buf2, 50, 50)); // center untouched (outline only)
@@ -1243,7 +1242,7 @@ mod tests {
     #[test]
     fn spr_draws_pixels_matching_data_lookup() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         // Sprite 0, no transparency (-1), scale 1, no flip/rotate.
         s.spr(0, 0, 0, -1, 1, 0, 0, 1, 1);
@@ -1258,7 +1257,7 @@ mod tests {
     #[test]
     fn spr_colorkey_skips_matching_pixels() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.rect(0, 0, 8, 8, 9); // background fill, distinct from any expected sprite color
         // Treat every color as transparent by using an id whose pixels are
@@ -1290,7 +1289,7 @@ mod tests {
             .expect("at least one non-opaque tile must exist");
 
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.rect(0, 0, 8, 8, 9); // background fill, distinct from any real tile color
         s.spr(opaque_id as i32, 0, 0, 13, 1, 0, 0, 1, 1);
@@ -1306,7 +1305,7 @@ mod tests {
         }
 
         let mut state2 = Tic80State::new();
-        let mut buf2 = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf2 = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s2 = native_screen(&mut state2, &mut buf2);
         s2.rect(0, 0, 8, 8, 9);
         s2.spr(non_opaque_id as i32, 0, 0, 13, 1, 0, 0, 1, 1);
@@ -1326,7 +1325,7 @@ mod tests {
     #[test]
     fn spr_flip_x_mirrors_columns() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.spr(0, 0, 0, -1, 1, 1, 0, 1, 1); // flip_x
         for y in 0..8 {
@@ -1340,7 +1339,7 @@ mod tests {
     #[test]
     fn spr_bank_selection_by_id() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.spr(256, 0, 0, -1, 1, 0, 0, 1, 1); // first sprite of bank 1
         for y in 0..8 {
@@ -1354,7 +1353,7 @@ mod tests {
     #[test]
     fn spr_scale_upscales_nearest_neighbor() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.spr(0, 0, 0, -1, 2, 0, 0, 1, 1);
         let expected = data::sprite_pixel(&data::TILES_UNPACKED, 0, 0, 0);
@@ -1375,7 +1374,7 @@ mod tests {
         // `id + cell_col + cell_row*16`, not just a couple of spot
         // checks.
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.spr(0, 0, 0, -1, 1, 0, 0, 2, 2);
         for cell_row in 0..2usize {
@@ -1398,7 +1397,7 @@ mod tests {
     #[test]
     fn spr_multi_cell_colorkey_skips_matching_pixels() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         let sample = data::sprite_pixel(&data::TILES_UNPACKED, 0, 0, 0);
         s.spr(0, 0, 0, sample as i32, 1, 0, 0, 2, 2);
@@ -1412,7 +1411,7 @@ mod tests {
         // confirm that path is still reached and still correct after
         // the new `flip == 0` fast path was inserted right before it.
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.spr(0, 0, 0, -1, 1, 1, 0, 2, 2); // flip_x
         // Mirrored horizontally across the whole 16px-wide block: the
@@ -1443,14 +1442,12 @@ mod tests {
     #[test]
     fn map_draws_tiles_and_animates() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.set_frame(0);
         s.map(0, 0, 4, 4, 0, 0, -1, 1);
-        let drawn = buf
-            .as_flattened()
-            .iter()
-            .filter(|px| **px != [0, 0])
+        let drawn = crate::plugin::test_rows::pixels(&buf)
+            .filter(|px| *px != [0, 0])
             .count();
         assert!(
             drawn > 0,
@@ -1466,7 +1463,7 @@ mod tests {
         // other phase of its 2-frame cycle.
         let mut state = Tic80State::new();
         state.map[0] = 14;
-        let mut buf_a = [[[0u8; 2]; 240]; 8];
+        let mut buf_a = [[[0u8; 3]; (240) / 2]; 8];
         {
             let mut s = Tic80Screen::with_target(
                 &mut state,
@@ -1480,7 +1477,7 @@ mod tests {
             s.set_frame(0);
             s.map(0, 0, 1, 1, 0, 0, -1, 1);
         }
-        let mut buf_b = [[[0u8; 2]; 240]; 8];
+        let mut buf_b = [[[0u8; 3]; (240) / 2]; 8];
         {
             let mut s = Tic80Screen::with_target(
                 &mut state,
@@ -1556,17 +1553,17 @@ mod tests {
             s.poke(0x3fc0 + 4, 0);
             s.poke(0x3fc0 + 5, 0);
         }
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         s.pix(0, 0, 1);
-        let rgb = u16::from_be_bytes(buf[0][0]);
-        assert_eq!(rgb, 0xF800); // pure red in RGB565
+        let rgb = u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[0], 0));
+        assert_eq!(rgb, 0xF00); // pure red in RGB444
     }
 
     #[test]
     fn print_draws_glyph_pixels() {
         let mut state = Tic80State::new();
-        let mut buf = [[[0u8; 2]; 240]; VISIBLE_H as usize];
+        let mut buf = [[[0u8; 3]; (240) / 2]; VISIBLE_H as usize];
         let mut s = native_screen(&mut state, &mut buf);
         // 'A' (normal font) is [14,19,19,31,19,0] — row0 bits1,2,3 lit,
         // i.e. pixel (1,0) relative to the print origin should be lit.

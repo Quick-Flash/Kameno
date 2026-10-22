@@ -8,10 +8,6 @@ edition.workspace = true
 embedded-graphics = { workspace = true }
 heapless = { workspace = true }
 supren-no-panic = { path = "../supren-no-panic" }
-# Only for `RawPixelBytes`'s impl on `RawFrameBuf` (see `raw_pixels.rs`'s
-# module doc) — no display-driver/SPI code, same narrow usage as
-# supren-core's now-superseded copy of this trait.
-lcd-async = "0.1.3"
 # Real (not dev-only) dependency as of the glyph cache (`glyph_cache.rs`,
 # rendering overhaul Phase 5): resolving a cache miss means actually
 # rendering one glyph through the real font machinery once, so this

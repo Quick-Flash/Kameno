@@ -174,7 +174,7 @@ pub fn enemy_stats(n: i32) -> EnemyStats {
 
 /// `npal()`'s base screen palette: `pal(i, peek(12160+i), 1)`, i=1..15.
 /// Verified values reach the dark/secondary bank (>=128) for 4 of 15
-/// entries — see `celeste::data::PALETTE_RGB565_DARK`.
+/// entries — see `celeste::data::PALETTE_RGB444_DARK`.
 #[no_panic]
 pub fn base_palette_target(i: i32) -> i32 {
     map_region_peek(12160 + i) as i32

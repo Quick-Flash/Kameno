@@ -34,7 +34,7 @@ use super::world;
 /// real PICO-8 encodes "use the secondary/hidden bank color `v-128`" as
 /// `v>=128`. This renderer has no 3rd `pal()` argument; it encodes the
 /// same thing via the *target* color's own range (16-31 = dark bank,
-/// see `PALETTE_RGB565_DARK`'s doc comment, already relied on by
+/// see `PALETTE_RGB444_DARK`'s doc comment, already relied on by
 /// PicoZelda's `apply_darken_palette`) — so `v>=128` here translates to
 /// `(v-128)+16`.
 #[no_panic]
@@ -920,9 +920,8 @@ mod tests {
     }
 
     fn non_black_pixels(buf: &[supren_render::PixelRow]) -> usize {
-        buf.as_flattened()
-            .iter()
-            .filter(|px| **px != [0, 0])
+        crate::plugin::test_rows::pixels(&buf)
+            .filter(|px| *px != [0, 0])
             .count()
     }
 
@@ -944,7 +943,7 @@ mod tests {
         assert_eq!(data::base_palette_target(5), 3);
 
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 1];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 1];
         {
             let target = ScreenTarget {
                 buf: &mut buf,
@@ -958,9 +957,9 @@ mod tests {
             set_pal(&mut screen, 1);
             screen.rectfill(0, 0, 0, 0, 1);
         }
-        let pixel = u16::from_be_bytes(buf[0][0]);
-        let composed = crate::pico8::data::PALETTE_RGB565[3];
-        let raw_accent = crate::pico8::data::PALETTE_RGB565[5];
+        let pixel = u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[0], 0));
+        let composed = crate::pico8::data::PALETTE_RGB444.get(3);
+        let raw_accent = crate::pico8::data::PALETTE_RGB444.get(5);
         assert_eq!(
             pixel, composed,
             "must show the ambient-darkened composed color"
@@ -982,7 +981,7 @@ mod tests {
         // used to never call `npal` itself, so the very first screen
         // ever shown rendered in bright, un-tinted colors.
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
@@ -997,9 +996,9 @@ mod tests {
                 0,
             );
         }
-        let pixel = u16::from_be_bytes(buf[120][10]);
-        let composed = crate::pico8::data::PALETTE_RGB565[1]; // screen_pal_of(8) == 1
-        let raw = crate::pico8::data::PALETTE_RGB565[8];
+        let pixel = u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[120], 10));
+        let composed = crate::pico8::data::PALETTE_RGB444.get(1); // screen_pal_of(8) == 1
+        let raw = crate::pico8::data::PALETTE_RGB444.get(8);
         assert_eq!(pixel, composed, "must use the ambient-darkened color");
         assert_ne!(pixel, raw, "must not use the raw, un-tinted identity color");
     }
@@ -1008,14 +1007,14 @@ mod tests {
     fn hold_to_reset_bar_is_actual_red_not_the_ambient_dark_tone() {
         // Deliberate deviation from the source (user-requested, see
         // `draw_title`'s own comment at this bar's `rectfill` call) — the
-        // hold-❎-to-reset bar must show real red (`PALETTE_RGB565[8]`),
+        // hold-❎-to-reset bar must show real red (`PALETTE_RGB444.get(8)`),
         // not `screen_pal_of(8)`'s ambient dark-blue tone every *other*
         // color-8 fill on this screen uses (proven by the test just
         // above). Also confirms the palette override doesn't leak: a
         // pixel in `city_back`'s own color-8 strip must still show the
         // ambient tone.
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
@@ -1026,12 +1025,14 @@ mod tests {
                 60,
             );
         }
-        let bar_pixel = u16::from_be_bytes(buf[70][30]);
-        let red = crate::pico8::data::PALETTE_RGB565[8];
+        let bar_pixel =
+            u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[70], 30));
+        let red = crate::pico8::data::PALETTE_RGB444.get(8);
         assert_eq!(bar_pixel, red, "hold-to-reset bar must be real red");
 
-        let strip_pixel = u16::from_be_bytes(buf[120][10]);
-        let ambient = crate::pico8::data::PALETTE_RGB565[1];
+        let strip_pixel =
+            u16::from_be_bytes(supren_render::raw_pixels::read_color_bytes(&buf[120], 10));
+        let ambient = crate::pico8::data::PALETTE_RGB444.get(1);
         assert_eq!(
             strip_pixel, ambient,
             "the palette override must not leak into city_back's own color-8 strip"
@@ -1052,7 +1053,7 @@ mod tests {
         let game = BloodMoonGame::new(BloodMoonSaveSlots::default());
         let mut e = entities::a_obj(10.0, 10.0, 160);
 
-        let mut buf_a = [[[0u8; 2]; 240]; 128];
+        let mut buf_a = [[[0u8; 3]; (240) / 2]; 128];
         {
             let mut state = Pico8State::new();
             let target = native_target(&mut buf_a);
@@ -1062,7 +1063,7 @@ mod tests {
 
         e.x = 90.0;
         e.y = 90.0;
-        let mut buf_b = [[[0u8; 2]; 240]; 128];
+        let mut buf_b = [[[0u8; 3]; (240) / 2]; 128];
         {
             let mut state = Pico8State::new();
             let target = native_target(&mut buf_b);
@@ -1130,7 +1131,7 @@ mod tests {
     fn playing_view_renders_without_panicking_and_draws_something() {
         let mut game = game_for_draw();
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
@@ -1178,7 +1179,7 @@ mod tests {
             .add(entities::enemy(70.0, 31.0, 1, 0))
             .unwrap();
         game.entities.get_mut(jumper).unwrap().z = 18.0;
-        let mut full_buf = [[[0u8; 2]; 240]; 128];
+        let mut full_buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let mut state = Pico8State::new();
             let target = native_target(&mut full_buf);
@@ -1190,7 +1191,7 @@ mod tests {
         // 128 -- an irregular window size (and a real remainder window) is
         // a stronger test of the range math than a tidy one would be.
         const WINDOW_H: i32 = 30;
-        let mut stitched_buf = [[[0u8; 2]; 240]; 128];
+        let mut stitched_buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let mut state = Pico8State::new();
             let mut y0 = 0;
@@ -1234,7 +1235,7 @@ mod tests {
         const WINDOW_H: i32 = 30;
 
         for step in [0, 1, 8, 15] {
-            let mut direct_buf = [[[0u8; 2]; 240]; 128];
+            let mut direct_buf = [[[0u8; 3]; (240) / 2]; 128];
             {
                 let mut state = Pico8State::new();
                 let target = native_target(&mut direct_buf);
@@ -1243,7 +1244,7 @@ mod tests {
                 direct::transition_out_direct(&mut screen, step);
             }
 
-            let mut stitched_buf = [[[0u8; 2]; 240]; 128];
+            let mut stitched_buf = [[[0u8; 3]; (240) / 2]; 128];
             {
                 let mut state = Pico8State::new();
                 let mut y0 = 0;
@@ -1283,7 +1284,7 @@ mod tests {
         for step in [0, 1, 8, 15] {
             let game = game_for_draw();
 
-            let mut direct_buf = [[[0u8; 2]; 240]; 128];
+            let mut direct_buf = [[[0u8; 3]; (240) / 2]; 128];
             {
                 let mut state = Pico8State::new();
                 let target = native_target(&mut direct_buf);
@@ -1292,7 +1293,7 @@ mod tests {
                 direct::transition_in_direct(&mut screen, &game, step);
             }
 
-            let mut stitched_buf = [[[0u8; 2]; 240]; 128];
+            let mut stitched_buf = [[[0u8; 3]; (240) / 2]; 128];
             {
                 let mut state = Pico8State::new();
                 let mut y0 = 0;
@@ -1368,7 +1369,7 @@ mod tests {
             let mut game = game_for_draw();
             game.game_state = state;
             let mut pico8_state = Pico8State::new();
-            let mut buf = [[[0u8; 2]; 240]; 128];
+            let mut buf = [[[0u8; 3]; (240) / 2]; 128];
             let target = native_target(&mut buf);
             let mut screen =
                 Pico8Screen::with_target(&mut pico8_state, target).with_gfx(data::GFX_DATA);
@@ -1382,7 +1383,7 @@ mod tests {
         game.game_state = GameState::Playing;
         let idx = game.entities.add(world::txt("hi")).unwrap();
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         let target = native_target(&mut buf);
         let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);
         draw(&mut screen, &mut game);
@@ -1398,7 +1399,7 @@ mod tests {
         game.mhp = 5;
         game.entities.get_mut(0).unwrap().hp = 2;
         let mut state = Pico8State::new();
-        let mut buf = [[[0u8; 2]; 240]; 128];
+        let mut buf = [[[0u8; 3]; (240) / 2]; 128];
         {
             let target = native_target(&mut buf);
             let mut screen = Pico8Screen::with_target(&mut state, target).with_gfx(data::GFX_DATA);

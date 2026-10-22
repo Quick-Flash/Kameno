@@ -11,12 +11,12 @@ use supren_render::text::PutText as _;
 use supren_render::text::draw_text;
 
 use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use heapless::String;
 use multi_mono_font::MultiMonoTextStyle;
+use supren_render::Rgb444;
 
 use crate::ui::display::{BODY_FONT, DISPLAY_WIDTH, TITLE_FONT, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG};
 use crate::ui::game_theme::{
@@ -56,9 +56,9 @@ const RANK_BLOCK: u32 = 24;
 /// Render a score table with a plain-text header.  The caller adds its
 /// own decoration (game logo, bottom motif) before or after calling this.
 #[no_panic]
-pub fn render<D>(target: &mut D, title_color: Rgb565, model: Model<'_>, has_views: bool)
+pub fn render<D>(target: &mut D, title_color: Rgb444, model: Model<'_>, has_views: bool)
 where
-    D: DrawTarget<Color = Rgb565>,
+    D: DrawTarget<Color = Rgb444>,
 {
     let header: &str = match &model {
         Model::Points { header, .. } => header,

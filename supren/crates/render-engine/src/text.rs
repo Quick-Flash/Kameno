@@ -9,10 +9,11 @@
 //! and `push_str`; output that does not fit is truncated, as `let _ = write!`
 //! already did.
 
+use crate::Rgb444;
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::geometry::{OriginDimensions, Point, Size};
 use embedded_graphics::image::GetPixel;
-use embedded_graphics::pixelcolor::{BinaryColor, Rgb565};
+use embedded_graphics::pixelcolor::BinaryColor;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use heapless::String;
@@ -244,11 +245,11 @@ impl<const N: usize> PutText for String<N> {
 /// `position` is the baseline-left corner for [`Alignment::Left`], the
 /// baseline-right corner for `Right` and the middle for `Center`.
 #[no_panic]
-pub fn draw_text<D: DrawTarget<Color = Rgb565>>(
+pub fn draw_text<D: DrawTarget<Color = Rgb444>>(
     target: &mut D,
     text: &str,
     position: Point,
-    style: MultiMonoTextStyle<'_, Rgb565>,
+    style: MultiMonoTextStyle<'_, Rgb444>,
     alignment: Alignment,
 ) {
     let Some(font) = style.fonts.first() else {
@@ -370,7 +371,7 @@ mod tests {
 
         const W: usize = crate::raw_pixels::STRIP_WIDTH;
         const H: usize = 40;
-        let color = Rgb565::new(31, 40, 7);
+        let color = Rgb444::new(15, 10, 3);
         for font in [&FONT_6X10, &FONT_9X15, &FONT_10X20] {
             let fonts = [font];
             for text in ["", "A", "Hello, World", "0123456789 ~!?", "wide é text"] {

@@ -18,13 +18,13 @@
 use crate::ui::text::PutText as _;
 use supren_no_panic::no_panic;
 
-use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Alignment;
 use heapless::String;
 use matrix_gui::prelude::*;
 use multi_mono_font::ascii::FONT_9X15;
 use supren_protocol::entity::{DataType, SettingDescriptor};
+use supren_render::Rgb444;
 
 use crate::settings::{GlobalSettings, Profile};
 use crate::ui::display::{DISPLAY_WIDTH, RawPixelBytes};
@@ -195,13 +195,13 @@ const VALUE_RIGHT_X: i32 = DISPLAY_WIDTH - LEFT_X;
 // shares), just a heavier alpha so the two states stay visually distinct.
 // Text color never changes between "selected" and "selected, editing" —
 // only this bar's presence/alpha does.
-const EDIT_BAR_TINT: Rgb565 = common::SEL_BAR_TINT;
+const EDIT_BAR_TINT: Rgb444 = common::SEL_BAR_TINT;
 const EDIT_BAR_ALPHA_PCT: u32 = 45;
 // The per-character block cursor within a text field: opaque (it's a
 // caret, not a row-level state indicator), a filled box the full glyph
 // height with the character redrawn on top in a contrasting color.
-const CURSOR_BOX_COLOR: Rgb565 = TEXT_COLOR;
-const CURSOR_TEXT_COLOR: Rgb565 = Rgb565::new(2, 4, 2);
+const CURSOR_BOX_COLOR: Rgb444 = TEXT_COLOR;
+const CURSOR_TEXT_COLOR: Rgb444 = Rgb444::new(1, 1, 1);
 
 /// Total items for the current view (settings/categories + Back).
 #[no_panic]
@@ -536,8 +536,7 @@ pub fn render_strip<D>(
 
 #[cfg(test)]
 mod settings_group_command_pipeline_tests {
-    use embedded_graphics::pixelcolor::Rgb565;
-    use lcd_async::raw_framebuf::RawFrameBuf;
+    use supren_render::PackedFrameBuf;
 
     use super::common::FONT_SMALL;
     use super::*;
@@ -547,7 +546,7 @@ mod settings_group_command_pipeline_tests {
     use multi_mono_font::MultiMonoTextStyle;
     use supren_render::command_count_for;
 
-    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize * 2;
+    const FB_BYTES: usize = DISPLAY_WIDTH as usize * DISPLAY_HEIGHT as usize / 2 * 3;
 
     /// `draw_row_text` splits per glyph at `FONT_MED` (the selected row)
     /// and draws whole strings at `FONT_SMALL` (unselected rows) — the
@@ -621,8 +620,7 @@ mod settings_group_command_pipeline_tests {
         let bounce_position_scaled = position_scaled;
         let edit_bytes = [0u8; settings_group_data::EDIT_BYTES_LEN];
 
-        let render_all_strips = |fbuf: &mut RawFrameBuf<Rgb565, &mut [u8]>,
-                                 strip_cache: &SgrpStripCache| {
+        let render_all_strips = |fbuf: &mut PackedFrameBuf<'_>, strip_cache: &SgrpStripCache| {
             let mut y0 = 0;
             while y0 < DISPLAY_HEIGHT {
                 let mut glyph_cache = common::GlyphCache::new();
@@ -650,11 +648,8 @@ mod settings_group_command_pipeline_tests {
 
         let mut cached_bytes = [0u8; FB_BYTES];
         {
-            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
-                &mut cached_bytes[..],
-                DISPLAY_WIDTH as usize,
-                FB_H as usize,
-            );
+            let mut fbuf =
+                PackedFrameBuf::new(&mut cached_bytes[..], DISPLAY_WIDTH as usize, FB_H as usize);
             let mut strip_cache = SgrpStripCache::new();
             rebuild_strip_cache(&mut strip_cache, descs, group_id, category, total_items);
             render_all_strips(&mut fbuf, &strip_cache);
@@ -662,7 +657,7 @@ mod settings_group_command_pipeline_tests {
 
         let mut uncached_bytes = [0u8; FB_BYTES];
         {
-            let mut fbuf = RawFrameBuf::<Rgb565, _>::new(
+            let mut fbuf = PackedFrameBuf::new(
                 &mut uncached_bytes[..],
                 DISPLAY_WIDTH as usize,
                 FB_H as usize,
