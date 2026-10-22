@@ -4,6 +4,7 @@
 
 mod cryomancer_audio;
 mod drone_city;
+mod emulators;
 
 use std::env;
 use std::io::{self, Write};
@@ -38,6 +39,12 @@ fn run_task(
 fn try_main() -> Result<(), DynError> {
     let task = env::args().nth(1);
     match task.as_deref() {
+        Some(
+            "emulator-fetch" | "emulator-check" | "emulator-sanitize" | "emulator-translate"
+            | "emulator-accept",
+        ) => {
+            emulators::run(&project_root(), task.as_deref().unwrap_or_default())?;
+        }
         Some("stack-high-water") => {
             let dumps: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();
             stack_high_water(&dumps)?;

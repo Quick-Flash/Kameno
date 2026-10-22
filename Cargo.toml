@@ -5,6 +5,7 @@ resolver = "2"
 members = [
     "supren",
     "supren/crates/games",
+    "supren/crates/supren-gb",
     "supren/crates/supren-core",
     "supren/crates/task-runtime",
     "supren/crates/supren-math",

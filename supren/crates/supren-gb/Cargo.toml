@@ -1,0 +1,21 @@
+[package]
+name = "supren-gb"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0 AND MIT"
+publish = false
+
+[lib]
+name = "supren_gb"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gb_reference"
+path = "src/bin/gb_reference.rs"
+
+[dependencies]
+c2rust-bitfields = { version = "=0.22.1", features = ["no_std"] }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = "=1.0.150"

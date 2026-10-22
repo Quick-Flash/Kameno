@@ -5,7 +5,11 @@
 # RGB444 and Rust emulator port plan
 
 Status: RGB444 software implemented and checked; device validation pending.
-Emulator port has not started. Execute
+Standalone libraries have not been imported. Host preparation now exists in
+[docs/emulators/README.md](emulators/README.md): pinned sources, runnable C
+references, fixtures, sanitizer checks, generated Rust debug/release probes,
+and frozen differential traces. **GB card G1 is complete. NES import is
+blocked by reproduced source defects; diagnosis cards N1/N2 are ready.** Execute
 numbered tasks in order. Record evidence here as each task finishes. Hardware checks can remain
 pending when device is unavailable; never report them as passed.
 
@@ -19,8 +23,8 @@ pending when device is unavailable; never report them as passed.
 GB/GBC source: [Walnut-CGB](https://github.com/Mr-PauI/Walnut-CGB), including
 separately audited APU. NES source candidate:
 [PeakRacing/nes](https://github.com/PeakRacing/nes). Exact revisions, files,
-licenses, compatibility scope, and baseline results remain task 2 outputs.
-PeakRacing is provisional until that audit passes. Do not substitute another
+licenses, tested scope, and baseline results are recorded in the console handoffs.
+PeakRacing remains provisional until required failures are repaired. Do not substitute another
 core silently. InfoNES, Agnes, Anemoia, and Nofrendo are outside this plan.
 
 Library work includes CPU, bus, timers, interrupts, DMA, cartridge banking,
@@ -29,6 +33,90 @@ rotation, DMA output, menus, SD caching policy, and Embassy scheduling.
 Native video remains full precision for tests; RGB444 conversion belongs to
 Supren rendering/output. Preserve original core storage during initial port.
 Do not redesign emulator framebuffer storage to fit hardware during translation.
+Standalone acceptance in tasks 2-6 is host-only. RGB444 device validation does
+not block it. ARM/no_std adaptation, firmware panic proofs, RAM optimization,
+and Supren integration belong to task 7 after host correctness is established.
+
+## Host-port handoff gate
+
+Prepared commands and work cards live in [host handoff](emulators/README.md). Do not
+give Luna the entire document with an instruction to "port both emulators" and
+treat the result as verified. First finish source selection and working host
+tests. Use Luna for bounded translation/cleanup tasks whose result is checked
+by those tests. Model choice does not replace independent verification.
+
+Preparation inputs and remaining gates are recorded in `docs/emulators/gb.md`
+and `docs/emulators/nes.md`. G1 permits mechanical GB library import against
+selected passing fixtures. Broader independent coverage and instruction-level
+instrumentation remain gates before subsystem cleanup/full correctness claims.
+NES has no translation-import permission while required source tests fail.
+
+Required preparation/acceptance inventory:
+
+1. Exact upstream revisions, source files, APU, licenses, compiler defines,
+   host ABI, and source-local patches. No unresolved core/APU choice.
+2. Named supported models, regions, MBCs/mappers, reset/boot policy, and explicit
+   accuracy limits. Distinguish required acceptance tests from accuracy probes;
+   record individual known upstream failures. Do not silently weaken required
+   tests to match whichever source was selected.
+3. Minimal C reference runner executing CPU, PPU, and APU without SDL/windowing.
+   Verify repeated runs and sanitizers before using results as an oracle. Run
+   selected independent tests on original C before translating it; record
+   passing cases, required failures, accuracy-probe failures, and timeouts.
+4. Actual fixtures with pinned revisions/hashes, exact pass protocols, cycle
+   limits, initialization, inputs, and expected results. Missing required
+   fixture must fail. A list of suite repository links is not enough.
+5. Proven C2Rust command/toolchain using each actual core's selected defines.
+   Translate and execute a small representative path before scheduling the full
+   port; record unsupported constructs. Do not infer feasibility from a toy
+   function that avoids the source's dispatch, callbacks, or bitfields.
+6. Executable host commands for C baseline, Rust debug/release tests, and
+   differential replay. Establish result formats before generating Rust. No
+   "passes" based only on compilation or a displayed game screenshot.
+7. Ordered task cards: exact source/Rust paths, behavior to preserve, fixtures
+   exercised, commands, expected test counts, and output/report paths. One
+   mechanical translation task per core, then one subsystem per cleanup task.
+   Each card identifies its passing prerequisite; no placeholders in a ready card.
+
+Validate harness itself: deliberately perturb a CPU flag, elapsed-cycle value,
+or captured frame in a temporary run and verify comparison fails at the changed
+checkpoint. Restore perturbation before recording the baseline. This checks
+that the runner and comparator are connected, without adding another emulator
+framework or a general mutation-testing system.
+
+Important source constraints, checked against upstream documentation:
+
+- [Walnut-CGB](https://github.com/Mr-PauI/Walnut-CGB) requires an external APU
+  when sound is enabled; its included example APU needs its own source audit.
+  Header translation alone cannot satisfy complete audio acceptance.
+- [PeakRacing/nes](https://github.com/PeakRacing/nes) explicitly trades accuracy
+  for speed and uses scanline-level PPU rendering. Do not promise that it will
+  pass every pixel/cycle-sensitive NES test. Baseline results must establish
+  whether selected required scope is viable before Rust translation. A required
+  baseline failure needs a source fix or source/scope decision, not a hidden skip.
+- [C2Rust](https://github.com/immunant/c2rust) produces unsafe, unidiomatic code
+  and preprocesses for the selected platform. Pin host ABI and toolchain;
+  generated Rust is a translation checkpoint, not proof of hardware accuracy,
+  Rust safety, or portability to ARM.
+
+Luna execution contract after preparation:
+
+```text
+Read docs/emulator-port-plan.md and the selected console's prepared handoff.
+Execute the next ready task card; keep edits within its listed scope.
+Preserve frozen source, fixtures, expected results, and required test membership.
+Run listed checks; report commands, counts, and first divergence on failure.
+Passing card: record evidence and continue to the next ready card.
+Missing prerequisite or unexplained mismatch: diagnose within current scope;
+if source behavior/acceptance must change, report that decision instead of guessing.
+Do not optimize memory, alter output precision, add UI, or integrate with Supren.
+Do not call a console complete until its host acceptance command passes.
+```
+
+Start with GB/GBC preparation and prove this workflow end to end. Then repeat
+for NES. Do not expand into a rewrite of every timing subsystem merely because
+a source chose an approximation. Unknown timing bugs require a reduced failing
+case and reviewed diagnosis before further translation/cleanup work.
 
 ## Execution rules for implementer
 
@@ -168,13 +256,18 @@ Where source only exposes frame execution, add documented test-only instruction
 hook rather than redesigning execution. Do not serialize raw structs, padding,
 addresses, or function pointers. Compare native colors before display correction.
 
-Each test has finite cycle budget; timeout fails with last PC/state. Harness
+Each final system test needs finite cycle budget; timeout fails with last PC/state. Harness
 reports ROM hash, source revision, configuration, and first mismatch. Large
 trace/image dumps appear on failure, not every successful run.
 
 Gate: repeated identical runs produce identical results. Baseline test report
 exists. Sanitizers run on supported host build; discovered undefined behavior
 gets isolated and fixed explicitly before using affected result as oracle.
+Current host preparation has finite frame budgets and process timeouts;
+instruction-level bus/cycle tracing remains pending before cleanup cards.
+Selected independent tests from task 5 also run here against C. Required
+baseline failures are resolved or taken to a source/scope decision before task 4;
+matching those failures in Rust will not establish console correctness.
 
 ## 4. C2Rust mechanical port
 
@@ -258,17 +351,23 @@ execution, native video/audio collection, and cartridge RAM access. Test-only
 state inspection may expose more. No speculative plugin system or shared CPU trait.
 Core owns no panel, filesystem, timer service, thread, or executor.
 
-Gate: each Rust crate builds without std for `thumbv8m.main-none-eabihf`, executes
-without C emulation routines, and passes required host suites in debug/release.
-Document allocations and peak host buffers; no embedded RAM target claimed yet.
-Host-only dependencies stay out of embedded build. Add appropriate panic-policy
-coverage following repository rules; generated unsafe code is not proof of safety.
+Gate: each Rust crate executes without C emulation routines and passes required
+host suites in debug/release. Native video and audio remain part of emulation;
+Supren presentation does not. Document allocations, peak host buffers, unsafe
+invariants, and remaining C-runtime/platform assumptions; no embedded RAM target
+or ARM compatibility claimed yet. Keep host runner code outside the core API.
 Report results for GB, GBC, and NES separately. Both libraries must pass standalone
 gate before Supren emulator integration starts.
 
-## 7. Later integration checkpoint
+## 7. Later target preparation and integration checkpoint
 
-After task 6, inspect existing game rendering, audio, input, and storage interfaces
+After task 6, integrate core crates into the firmware. The GB library already
+builds as `#![no_std]` for `thumbv8m.main-none-eabihf`; verify firmware callbacks,
+panic-policy coverage, and host equivalence after integration. Library compile
+success alone does not prove Rust safety, target execution, timing, or adequate
+RAM.
+
+Then inspect existing game rendering, audio, input, and storage interfaces
 and write small integration tasks against those interfaces. Use existing Supren
 render path. Measure RAM and RP2350 execution time before choosing optimizations.
 Do not implement alternative emulator strip/DMA output, shrink caches, remove
@@ -389,7 +488,17 @@ slot. Prevents concurrent host sessions from corrupting that test's offers.
 Clippy also required equivalent match-guard form for existing ELRS FocusTrigger
 branch in already-touched renderer file.
 
-Current next action: task 1 device validation. Task 2 source audit may proceed
-while hardware results remain explicitly pending.
-Unresolved task 2 inputs: source SHAs, Walnut APU selection, PeakRacing audit,
-specific required test manifest, and reference-runner tooling.
+Current next action: [GB card G2](emulators/gb.md), independent SM83
+single-step vectors and instruction adapter review. G1 imported the standalone
+mechanical Rust GB library. Preparation selected/pinned both cores and Walnut APU, preserved
+licenses, added 33 independent fixtures and frozen C traces, and proved actual
+C2Rust output builds/runs in debug/release. GB selected fixtures: 16/16 pass,
+including clean ASan/UBSan and exact Rust replay. NES: 16/17 independent ROMs
+pass; required SYA/SXA case fails, and mapper158 write-storm has undefined
+behavior. [NES diagnosis cards N1/N2](emulators/nes.md) precede source repair
+and NES import. Source defects remain failures, not skipped acceptance tests.
+
+Instruction-level tracing, broader hardware tests, MBC/mapper acceptance, safe
+per-instance APIs and full standalone completeness remain pending. Current
+frame-based probes authorize bounded mechanical import, not subsystem cleanup
+or whole-console correctness claims. Task 1 device validation stays separate.

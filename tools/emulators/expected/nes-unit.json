@@ -1,0 +1,497 @@
+[
+  [
+    "cpu",
+    "opcode coverage",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "opcode cycles",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "flags",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "stack and control flow",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "undocumented opcodes",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "interrupt timing",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "oam dma",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "oam dma mapper read",
+    "PASS"
+  ],
+  [
+    "cpu",
+    "expansion keyboard",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "registers and VRAM",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "scroll and address",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "palette mirroring",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "chr write protection",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "mirroring table",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "sprite 0 hit and priority",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "sprite 0 hit while skipping",
+    "SKIP"
+  ],
+  [
+    "ppu",
+    "rendering",
+    "PASS"
+  ],
+  [
+    "ppu",
+    "ntsc/pal scanline timing",
+    "PASS"
+  ],
+  [
+    "apu",
+    "length counters and 4015",
+    "PASS"
+  ],
+  [
+    "apu",
+    "frame counter irq",
+    "PASS"
+  ],
+  [
+    "apu",
+    "dmc sample playback",
+    "PASS"
+  ],
+  [
+    "apu",
+    "expansion audio",
+    "PASS"
+  ],
+  [
+    "apu",
+    "vrc7 audio",
+    "PASS"
+  ],
+  [
+    "apu",
+    "samples",
+    "PASS"
+  ],
+  [
+    "rom",
+    "layout and CRC",
+    "PASS"
+  ],
+  [
+    "rom",
+    "invalid images",
+    "PASS"
+  ],
+  [
+    "rom",
+    "header variants",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "dispatch and banks",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "bank helpers",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "mmc1 serial counter",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "mmc1 rmw reset write",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "nrom prg ram",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "245 chr-ram board",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "69 5b audio write",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "17 power-on slots",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "11 chr bank select",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "242 waixing 1200in1",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "62 super 700in1",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "235 open bus",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "235 golden game",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "255 bmc pcb018",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "58 dendy address register",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "249 waixing permute",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "229 bmc 31in1",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "230 contra mode",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "231 bmc 20in1",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "57 dendy registers",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "32 irem g101 prg mode",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "3 cnrom chr bank",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "121 protection",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "226 bank formula",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "78 jf16 mirroring",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "99 vs unisystem latch",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "waixing chr-ram window",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "mmc3 prg-ram",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "vrc4 prg-ram",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "vrc3 prg-ram",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "waixing 162",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "fire emblem 165",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "waixing 164",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "51 bmc multicart",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "142 kaiser 202",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "149 sachen chr",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "171 kaiser 7058",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "207 taito x1-005 mirroring",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "244 decathlon",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "150 sachen 74ls374n",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "227 bmc 1200in1",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "115 waixing extension",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "187 waixing outer reg",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "240 register window",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "245 prg block",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "189 txc prg",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "241 prg full byte",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "117 direct slots",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "176 fk23c",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "114 scrambled mmc3",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "178 waixing",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "250 mmc3 a10",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "208 protection",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "199 ext regs",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "133 sachen",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "147 txc",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "198 mmc3 variant",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "132 txc",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "85 vrc7 decode",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "86 jf13",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "12 outer chr",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "79 nina",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "synthetic smoke",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "write storm",
+    "PASS"
+  ],
+  [
+    "mapper",
+    "bank stress",
+    "PASS"
+  ],
+  [
+    "rom",
+    "stream consistency",
+    "SKIP"
+  ],
+  [
+    "rom",
+    "stream short read fallback",
+    "SKIP"
+  ],
+  [
+    "state",
+    "round-trip determinism",
+    "PASS"
+  ],
+  [
+    "state",
+    "header and ROM validation",
+    "PASS"
+  ],
+  [
+    "state",
+    "hot save and reload cycles",
+    "PASS"
+  ],
+  [
+    "state",
+    "corpus ROM round-trip",
+    "SKIP"
+  ],
+  [
+    "stress",
+    "CPU million instructions",
+    "PASS"
+  ]
+]

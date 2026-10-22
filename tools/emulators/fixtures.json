@@ -1,0 +1,332 @@
+[
+  {
+    "id": "gb-cpu-01",
+    "core": "gb",
+    "file": "01-special.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/01-special.gb",
+    "sha256": "fe61349cbaee10cc384b50f356e541c90d1bc380185716706b5d8c465a03cf89",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-02",
+    "core": "gb",
+    "file": "02-interrupts.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/02-interrupts.gb",
+    "sha256": "fb90b0d2b9501910c49709abda1d8e70f757dc12020ebf8409a7779bbfd12229",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-03",
+    "core": "gb",
+    "file": "03-op sp,hl.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/03-op sp,hl.gb",
+    "sha256": "ca553e606d9b9c86fbd318f1b916c6f0b9df0cf1774825d4361a3fdff2e5a136",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-04",
+    "core": "gb",
+    "file": "04-op r,imm.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/04-op r,imm.gb",
+    "sha256": "7686aa7a39ef3d2520ec1037371b5f94dc283fbbfd0f5051d1f64d987bdd6671",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-05",
+    "core": "gb",
+    "file": "05-op rp.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/05-op rp.gb",
+    "sha256": "d504adfa0a4c4793436a154f14492f044d38b3c6db9efc44138f3c9ad138b775",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-06",
+    "core": "gb",
+    "file": "06-ld r,r.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/06-ld r,r.gb",
+    "sha256": "17ada54b0b9c1a33cd5429fce5b765e42392189ca36da96312222ffe309e7ed1",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-07",
+    "core": "gb",
+    "file": "07-jr,jp,call,ret,rst.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/07-jr,jp,call,ret,rst.gb",
+    "sha256": "ab31d3daaaa3a98bdbd9395b64f48c1bdaa889aba5b19dd5aaff4ec2a7d228a3",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-08",
+    "core": "gb",
+    "file": "08-misc instrs.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/08-misc instrs.gb",
+    "sha256": "974a71fe4c67f70f5cc6e98d4dc8c096057ff8a028b7bfa9f7a4330038cf8b7e",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-09",
+    "core": "gb",
+    "file": "09-op r,r.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/09-op r,r.gb",
+    "sha256": "b28e1be5cd95f22bd1ecacdd33c6f03e607d68870e31a47b15a0229033d5ba2a",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-10",
+    "core": "gb",
+    "file": "10-bit ops.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/10-bit ops.gb",
+    "sha256": "7f5b8e488c6988b5aaba8c2a74529b7c180c55a58449d5ee89d606a07c53514a",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-cpu-11",
+    "core": "gb",
+    "file": "11-op a,(hl).gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cpu_instrs/individual/11-op a,(hl).gb",
+    "sha256": "0ec0cf9fda3f00becaefa476df6fb526c434abd9d4a4beac237c2c2692dac5d3",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "gb-timing",
+    "core": "gb",
+    "file": "instr_timing.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/instr_timing/instr_timing.gb",
+    "sha256": "646067b3d6c79fda810e9c3f1cb7c0efd5abb0a7ac06437c54e65720c15d9925",
+    "frames": 600,
+    "protocol": "gb-serial",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-01",
+    "core": "nes",
+    "file": "01-basics.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/01-basics.nes",
+    "sha256": "4dd1cdd406bc3f747972e7da314ce8ca89321eb7a836c1ced569ee54ae44a384",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-02",
+    "core": "nes",
+    "file": "02-implied.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/02-implied.nes",
+    "sha256": "1c4d4fa130cf6feebc072543a5cd3627ae71063b56b08642bf43e9a6c6f44996",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-03",
+    "core": "nes",
+    "file": "03-immediate.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/03-immediate.nes",
+    "sha256": "6f7ad8ff31c762c37deaee0f323df03eb94025cf1f3b0343ebe6fe567da0e943",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-04",
+    "core": "nes",
+    "file": "04-zero_page.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/04-zero_page.nes",
+    "sha256": "7a8feada4bb4460250c8f05401e5d728878bbe71956756d0b11d488e57eb12fd",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-05",
+    "core": "nes",
+    "file": "05-zp_xy.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/05-zp_xy.nes",
+    "sha256": "767f422dc4e651e331456b207f7c6d60d19329fde0c0827e83591dbd91ae5e23",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-06",
+    "core": "nes",
+    "file": "06-absolute.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/06-absolute.nes",
+    "sha256": "98df36dc4fcc4f37d9eb0539c71283020776b1e5dc6a6ce58671739a8d6534af",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-07",
+    "core": "nes",
+    "file": "07-abs_xy.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/07-abs_xy.nes",
+    "sha256": "9ff58d77d8d384cc918fcd3ed877898c5e7330cd475ed2dafb11cbe80ff32eff",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-08",
+    "core": "nes",
+    "file": "08-ind_x.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/08-ind_x.nes",
+    "sha256": "2ec6f5d4a8caee5d8295cebe563f203c26ea9bc05f1dbc967feb88f5dc4f261f",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-09",
+    "core": "nes",
+    "file": "09-ind_y.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/09-ind_y.nes",
+    "sha256": "0fbc8b228d5daa83a4a083bf87ae3a61b5247ebdd91a6b91c8cf8c42784804ac",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-10",
+    "core": "nes",
+    "file": "10-branches.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/10-branches.nes",
+    "sha256": "63ab768e88931db6f7dfcfafe43d5e29ebc3dcb80da8fc7fcda8c930f34aef54",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-11",
+    "core": "nes",
+    "file": "11-stack.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/11-stack.nes",
+    "sha256": "c534191fe3ea4c8940944fda98dd58eb42710268d453f97e8e2c4ae7f15f9cdb",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-12",
+    "core": "nes",
+    "file": "12-jmp_jsr.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/12-jmp_jsr.nes",
+    "sha256": "f5b4652690fc04e6b573a2b3b54a29407ad0615d3c264e7cb618b6694b50de55",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-13",
+    "core": "nes",
+    "file": "13-rts.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/13-rts.nes",
+    "sha256": "b711d25bc55585c252046a1304a0bc64c13cacce7c96a1bac5c8e91f9fc2597f",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-14",
+    "core": "nes",
+    "file": "14-rti.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/14-rti.nes",
+    "sha256": "f084b00605be1840946b53935032581e68abe1bb24479942751cfe46ddfcb280",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-15",
+    "core": "nes",
+    "file": "15-brk.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/15-brk.nes",
+    "sha256": "da7ae9a191c4483b540771e15b1f6f18df68f1d1ecd717b59ea8b1ee3596ec3e",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "nes-cpu-16",
+    "core": "nes",
+    "file": "16-special.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/instr_test-v5/rom_singles/16-special.nes",
+    "sha256": "7d03410b61784e49920901e84b00a4f31a19078391f20005c6fac9036d2190f7",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": true
+  },
+  {
+    "id": "dmg-acid2",
+    "core": "gb",
+    "file": "supren-dmg-acid2.gb",
+    "url": "https://github.com/mattcurrie/dmg-acid2/releases/download/v1.0/dmg-acid2.gb",
+    "sha256": "464e14b7d42e7feea0b7ede42be7071dc88913f75b9ffa444299424b63d1dff1",
+    "frames": 60,
+    "protocol": "image",
+    "required": true
+  },
+  {
+    "id": "cgb-acid2",
+    "core": "gb",
+    "file": "supren-cgb-acid2.gbc",
+    "url": "https://github.com/mattcurrie/cgb-acid2/releases/download/v1.1/cgb-acid2.gbc",
+    "sha256": "197fb0bcec544f0400527fc707e0a94f55435974986e6986b424ace5de81720e",
+    "frames": 60,
+    "protocol": "image",
+    "required": true
+  },
+  {
+    "id": "gb-sound",
+    "core": "gb",
+    "file": "gb-sound.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/dmg_sound/rom_singles/01-registers.gb",
+    "sha256": "c6b9fa4b9d9d26919b33ebe78a6ef19ad2df854186cf741ca2746179cc9fc3f1",
+    "frames": 600,
+    "protocol": "gb-memory",
+    "required": false
+  },
+  {
+    "id": "cgb-sound",
+    "core": "gb",
+    "file": "cgb-sound.gb",
+    "url": "https://raw.githubusercontent.com/retrio/gb-test-roms/c240dd7d700e5c0b00a7bbba52b53e4ee67b5f15/cgb_sound/rom_singles/01-registers.gb",
+    "sha256": "8415d6c69f7954e9365a586bac235f5ce39270ece32c09cb8ebbbff043b9852c",
+    "frames": 600,
+    "protocol": "gb-memory",
+    "required": false
+  },
+  {
+    "id": "nes-apu",
+    "core": "nes",
+    "file": "nes-apu.nes",
+    "url": "https://raw.githubusercontent.com/christopherpow/nes-test-roms/95d8f621ae55cee0d09b91519a8989ae0e64753b/apu_test/rom_singles/1-len_ctr.nes",
+    "sha256": "aacf86c1d773badd11392e54506a43a06a3dd0b67a4c255909d1daf770a4a1e2",
+    "frames": 600,
+    "protocol": "nes-status",
+    "required": false
+  }
+]

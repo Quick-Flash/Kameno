@@ -1,0 +1,160 @@
+{
+  "date": "2026-10-21",
+  "gb": {
+    "independent_pass": 16,
+    "independent_total": 16,
+    "asan_ubsan": "pass",
+    "rust_debug_release_equivalence": "pass",
+    "state_bytes_x86_64": 50048
+  },
+  "nes": {
+    "independent_pass": 16,
+    "independent_total": 17,
+    "required_failures": [
+      "nes-cpu-07: SYA/SXA abs indexed"
+    ],
+    "upstream_unit": {
+      "run": 99,
+      "pass": 95,
+      "fail": 0,
+      "skip": 4
+    },
+    "asan_ubsan": "mapper158 write-storm: bank_values[12] index 12 out of bounds",
+    "rust_debug_release_equivalence": "all 17 traces match C, required CPU case still fails",
+    "state_bytes_x86_64": 254952
+  },
+  "fixtures": [
+    {
+      "id": "gb-cpu-01",
+      "trace_sha256": "262f62ed57711dbc5f12e26c7117031fca8f25089f15200027384e5e82e4eb85"
+    },
+    {
+      "id": "gb-cpu-02",
+      "trace_sha256": "2c287512efa02f9d031ddda56fd62fea15a09f170e8065cf148cca2020c2bce4"
+    },
+    {
+      "id": "gb-cpu-03",
+      "trace_sha256": "1b085ab31d9354f997348e1ec13065d6cbbd0fff5fda1309723d7e403cdb7b70"
+    },
+    {
+      "id": "gb-cpu-04",
+      "trace_sha256": "48febd9ee79ff5c0d4b2c457be9fb03eb93c58640edd7233a46dcd43d09f0aa5"
+    },
+    {
+      "id": "gb-cpu-05",
+      "trace_sha256": "e69ebd5719884668eb4ccd16784ce8873e57523af420ea3112f29c47caa3c0de"
+    },
+    {
+      "id": "gb-cpu-06",
+      "trace_sha256": "8a4ed302ab82753ac5145ec40f61a12b55e4e91137e9d744c5163ef625ba6944"
+    },
+    {
+      "id": "gb-cpu-07",
+      "trace_sha256": "bc2f5f48cefd18b6b43be210afd93949f79a9d640e902d7cc3120d701b8a0829"
+    },
+    {
+      "id": "gb-cpu-08",
+      "trace_sha256": "e709fe00aad8e72aa55cbbf1c48c01e3419d1e1ca13358266c81b158e273432c"
+    },
+    {
+      "id": "gb-cpu-09",
+      "trace_sha256": "56f6b6f24b72d07c2ecd2a9faf5c8ec9b3c4d787633fe2a39e0740b29db0960a"
+    },
+    {
+      "id": "gb-cpu-10",
+      "trace_sha256": "fa9faa7a88df1a64cda00333d51870cfd79996b4483102a6813d99e7a4b12df2"
+    },
+    {
+      "id": "gb-cpu-11",
+      "trace_sha256": "ec8225670b6edae26b8e686379546e456af1d5169c1bb484939dc4f2a170d713"
+    },
+    {
+      "id": "gb-timing",
+      "trace_sha256": "dc1d4c1717996b775abe4b690ebf485b19190ddde499b0ab08001fec582c28b8"
+    },
+    {
+      "id": "nes-cpu-01",
+      "trace_sha256": "89d8d4a81e8d36e57745961fe6486ac7edbe241f57cc18335f32f96c620854ff"
+    },
+    {
+      "id": "nes-cpu-02",
+      "trace_sha256": "6c41f2f4fb253b279272c9809fe8e61ea8d8135340c6bc89c544b39678968b0e"
+    },
+    {
+      "id": "nes-cpu-03",
+      "trace_sha256": "781ba470548152a1f6aad05c1b69f7a678eb5ab4a712185cda3c8a19940745b0"
+    },
+    {
+      "id": "nes-cpu-04",
+      "trace_sha256": "1561f057f73b58e52826b3a3dc1ab7e692caebd6890495eba46a9461ba47e7ea"
+    },
+    {
+      "id": "nes-cpu-05",
+      "trace_sha256": "fc772ddfee5721d01cbccbf6ad3bd590c35f23f08e9da28d20552e771873b359"
+    },
+    {
+      "id": "nes-cpu-06",
+      "trace_sha256": "21dc4a5f103556f113f03e08bf78121114415b6694d6d6f3fc7a3b695fd61f8b"
+    },
+    {
+      "id": "nes-cpu-07",
+      "trace_sha256": "5c670a9f688ba7dd1ddda206e575dd16b3eece6d1b04e37d92f66431f13dff4b"
+    },
+    {
+      "id": "nes-cpu-08",
+      "trace_sha256": "f804dbf52f028ac2f266ed726335ee8118c63286dbd1ae14e95986f04bb31340"
+    },
+    {
+      "id": "nes-cpu-09",
+      "trace_sha256": "33157b4ff69894849eb574b90119b24949cce882abb49eb2249c2e62e026a948"
+    },
+    {
+      "id": "nes-cpu-10",
+      "trace_sha256": "740ee7cea4923b4ff1b2098ae9bee8a955eec0e1e4cf596321d974a022ee3c4c"
+    },
+    {
+      "id": "nes-cpu-11",
+      "trace_sha256": "d86b532bd15d8c61b02a11515f96ed149298fbf6120fd9df5ab6f06ce0a3520d"
+    },
+    {
+      "id": "nes-cpu-12",
+      "trace_sha256": "4e7933b42cc3bbfd7e5565c3beb7883d256cc364eeb628fa2d7534e5e29e6554"
+    },
+    {
+      "id": "nes-cpu-13",
+      "trace_sha256": "d236c150974ddcbcfd86cfe14908e53a858f5084b4851c15bb2d476fcb1fd1df"
+    },
+    {
+      "id": "nes-cpu-14",
+      "trace_sha256": "19c6bf461d8f80d76827f205226fb6d0a8011b926ba6f6725033955a64b0a2fd"
+    },
+    {
+      "id": "nes-cpu-15",
+      "trace_sha256": "0cb365fb202d1954bbed84ed128705262694af800ba3e7e77cdf2a4977832ee1"
+    },
+    {
+      "id": "nes-cpu-16",
+      "trace_sha256": "7f6e6fc1d62ed8ac539e48d9814868f8e41ed200ec9d785ec81031de50f756d1"
+    },
+    {
+      "id": "dmg-acid2",
+      "trace_sha256": "37ea143d777d34e8c6ca3f98c758dfcb90ae9dc1f68fa28923d59ada3c929259"
+    },
+    {
+      "id": "cgb-acid2",
+      "trace_sha256": "5111d179e2a8356b9129069b8c216627e5fa479b2e51e44cbce03ec34f39bc85"
+    },
+    {
+      "id": "gb-sound",
+      "trace_sha256": "66b684ee7c3a65012abfc2f3a85e01113420432178303624d3747577b04479a3"
+    },
+    {
+      "id": "cgb-sound",
+      "trace_sha256": "a5de1c228b57da7447e16889b974138138c65cea1ab7693812b832e01b49e9c9"
+    },
+    {
+      "id": "nes-apu",
+      "trace_sha256": "ea5ff465200e4bc615e0567db570526da63ed6eeba7eaea9b46a0c581499f21d"
+    }
+  ]
+}
