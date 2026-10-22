@@ -17,7 +17,7 @@ MANIFEST = """\
 [package]
 name = "supren-gb-no-std-link"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [workspace]
 
@@ -37,20 +37,17 @@ use supren_gb::core::{gb_reset, gb_s};
 
 static mut GB: MaybeUninit<gb_s> = MaybeUninit::uninit();
 
-#[no_mangle]
-unsafe extern "C" fn audio_read(_address: u16) -> u8 { 0 }
-
-#[no_mangle]
-unsafe extern "C" fn audio_write(_address: u16, _value: u8) {}
-
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! { loop {} }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn _start() -> ! {
     let gb = &raw mut GB;
-    gb.write(MaybeUninit::zeroed());
-    gb_reset((*gb).as_mut_ptr());
+    // SAFETY: this single-entry probe exclusively owns GB.
+    unsafe {
+        gb.write(MaybeUninit::zeroed());
+        gb_reset(&mut *(*gb).as_mut_ptr());
+    }
     loop {}
 }
 """
@@ -65,7 +62,7 @@ def main():
         root = Path(temporary)
         (root / "src").mkdir()
         (root / "Cargo.toml").write_text(
-            MANIFEST.format(crate=ROOT / "supren/crates/supren-gb")
+            MANIFEST.format(crate=(ROOT / "supren/crates/supren-gb").as_posix())
         )
         (root / "src/main.rs").write_text(SOURCE)
         manifest = root / "Cargo.toml"

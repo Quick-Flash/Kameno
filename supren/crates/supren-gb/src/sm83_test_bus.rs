@@ -6,13 +6,11 @@ use core::cell::Cell;
 use core::ptr;
 use std::{boxed::Box, vec::Vec};
 
-#[no_mangle]
-unsafe extern "C" fn audio_read(_address: u16) -> u8 {
+unsafe fn audio_read(_address: u16) -> u8 {
     0
 }
 
-#[no_mangle]
-unsafe extern "C" fn audio_write(_address: u16, _value: u8) {}
+unsafe fn audio_write(_address: u16, _value: u8) {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BusAccess {

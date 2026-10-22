@@ -1,0 +1,480 @@
+--- frozen/walnut_cgb.h
++++ probe/walnut_cgb.h
+@@ -731,6 +731,10 @@
+ 
+ 	/* Read byte from boot ROM at given address. */
+ 	uint8_t (*gb_bootrom_read)(struct gb_s*, const uint_fast16_t addr);
++	uint8_t oracle_ei_pending;
++    unsigned oracle_bus_position, oracle_timer_position;
++    uint8_t oracle_cpu_running, oracle_reload_due, oracle_reloaded_now;
++
+ 
+ 	struct
+ 	{
+@@ -1503,8 +1507,84 @@
+  * Internal function used to read bytes.
+  * addr is host platform endian.
+  */
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++/* Diagnostic reference model from divider falling edges, 4T overflow delay,
++ * and the relative timer strobes demonstrated by the pinned timing ROMs.
++ * This is not a production dependency or an accepted golden generator. */
++static unsigned oracle_timer_wire(struct gb_s *gb) {
++    const unsigned shifts[4] = {9, 3, 5, 7};
++    unsigned divider = ((unsigned)gb->hram_io[IO_DIV] << 8) | gb->counter.div_count;
++    return (gb->hram_io[IO_TAC] & 4) && ((divider >> shifts[gb->hram_io[IO_TAC] & 3]) & 1);
++}
++
++static void oracle_timer_pulse(struct gb_s *gb) {
++    if (gb->oracle_reload_due) return;
++    gb->hram_io[IO_TIMA] = (uint8_t)(gb->hram_io[IO_TIMA] + 1);
++    if (!gb->hram_io[IO_TIMA]) gb->oracle_reload_due = 4;
++}
++
++static void oracle_timer_until(struct gb_s *gb, unsigned target) {
++    while (gb->oracle_timer_position < target) {
++        ++gb->oracle_timer_position;
++        gb->oracle_reloaded_now = 0;
++        if (gb->oracle_reload_due && !--gb->oracle_reload_due) {
++            gb->hram_io[IO_TIMA] = gb->hram_io[IO_TMA];
++            gb->hram_io[IO_IF] |= TIMER_INTR;
++            gb->oracle_reloaded_now = 1;
++        }
++        unsigned before = oracle_timer_wire(gb);
++        if (++gb->counter.div_count == 256) {
++            gb->counter.div_count = 0;
++            ++gb->hram_io[IO_DIV];
++        }
++        if (before && !oracle_timer_wire(gb)) oracle_timer_pulse(gb);
++    }
++}
++
++static void oracle_timer_write(struct gb_s *gb, unsigned address, uint8_t value) {
++    unsigned tail = address == 0xff07 ? 2 : 1;
++    if (gb->oracle_cpu_running) oracle_timer_until(gb, gb->oracle_bus_position - tail);
++    switch (address) {
++    case 0xff04: {
++        unsigned before = oracle_timer_wire(gb);
++        gb->hram_io[IO_DIV] = 0;
++        gb->counter.div_count = 0;
++        gb->counter.tima_count = 0;
++        if (before) oracle_timer_pulse(gb);
++        break;
++    }
++    case 0xff05:
++        if (gb->oracle_reload_due != 1 && !(gb->oracle_cpu_running && gb->oracle_reloaded_now)) {
++            gb->oracle_reload_due = 0;
++            gb->hram_io[IO_TIMA] = value;
++        }
++        break;
++    case 0xff06:
++        gb->hram_io[IO_TMA] = value;
++        if (gb->oracle_reload_due == 1 || (gb->oracle_cpu_running && gb->oracle_reloaded_now))
++            gb->hram_io[IO_TIMA] = value;
++        break;
++    case 0xff07: {
++        unsigned before = oracle_timer_wire(gb);
++        gb->hram_io[IO_TAC] = value;
++        if (before && !oracle_timer_wire(gb)) oracle_timer_pulse(gb);
++        break;
++    }
++    }
++    if (gb->oracle_cpu_running) oracle_timer_until(gb, gb->oracle_bus_position);
++}
++
+ uint8_t __gb_read(struct gb_s *gb, uint16_t addr)
+ {
++    if (gb->oracle_cpu_running) {
++        gb->oracle_bus_position += 4;
++        if (addr >= 0xff04 && addr <= 0xff07)
++            oracle_timer_until(gb, gb->oracle_bus_position - 1);
++    }
++
+ 	switch(WALNUT_GB_GET_MSN16(addr))
+ 	{
+ 	case 0x0:
+@@ -1677,6 +1757,12 @@
+  */
+ void __gb_write(struct gb_s *gb, uint_fast16_t addr, uint8_t val)
+ {
++    if (gb->oracle_cpu_running) gb->oracle_bus_position += 4;
++    if (addr >= 0xff04 && addr <= 0xff07) {
++        oracle_timer_write(gb, addr, val);
++        return;
++    }
++
+ 	switch(WALNUT_GB_GET_MSN16(addr))
+ 	{
+ 	case 0x0:
+@@ -7381,6 +7467,61 @@
+ 	} while(gb->gb_halt && (gb->hram_io[IO_IF] & gb->hram_io[IO_IE]) == 0);
+ }
+ 
++/* STOP device transition: mirrors supren-gb system.rs. Reference-only. */
++#define WALNUT_SPEED_SWITCH_CLOCKS 0x20004
++static bool walnut_stop_requested;
++static uint_fast32_t walnut_speed_switch_remaining;
++static uint_fast16_t walnut_idle_clocks;
++
++static bool walnut_interrupt_pending(struct gb_s *gb)
++{
++	return (gb->hram_io[IO_IF] & gb->hram_io[IO_IE] & 0x1f) != 0;
++}
++
++/* Bounded idle slice: same clock choice as system.rs advance_idle. */
++static uint_fast16_t walnut_idle_slice(struct gb_s *gb, uint_fast32_t limit)
++{
++	uint_fast16_t clocks = limit < 256 ? (uint_fast16_t)limit : 256;
++	if(gb->hram_io[IO_LCDC] & LCDC_ENABLE)
++	{
++		uint_fast16_t endpoint = 456;
++		uint_fast16_t dots;
++		uint_fast16_t scaled;
++		switch(gb->hram_io[IO_STAT] & 3)
++		{
++		case 2: endpoint = 80; break;
++		case 3: endpoint = 252; break;
++		default: break;
++		}
++		dots = endpoint > gb->counter.lcd_count ? endpoint - gb->counter.lcd_count : 0;
++		scaled = (uint_fast16_t)(dots << gb->cgb.doubleSpeed);
++		if(scaled < 4)
++			scaled = 4;
++		if(scaled < clocks)
++			clocks = scaled;
++	}
++	return clocks;
++}
++
++/* Device side of STOP: padding, DIV reset and armed speed switch. */
++static void walnut_stop_device(struct gb_s *gb)
++{
++	bool pending = walnut_interrupt_pending(gb);
++	if(!pending)
++	{
++		(void)__gb_read(gb, gb->cpu_reg.pc.reg);
++		gb->cpu_reg.pc.reg++;
++	}
++	__gb_write(gb, 0xff04, 0);
++	if(gb->cgb.cgbMode && gb->cgb.doubleSpeedPrep)
++	{
++		gb->cgb.doubleSpeedPrep = 0;
++		gb->cgb.doubleSpeed ^= 1;
++		if(!pending)
++			walnut_speed_switch_remaining = WALNUT_SPEED_SWITCH_CLOCKS;
++	}
++}
++
+ void gb_run_frame(struct gb_s *gb)
+ {
+ 	gb->gb_frame = false;
+@@ -7389,7 +7530,24 @@
+ #endif
+ 	while(!gb->gb_frame)
+ 	{
++		if(walnut_speed_switch_remaining != 0)
++		{
++			if(!walnut_interrupt_pending(gb))
++			{
++				uint_fast16_t elapsed = walnut_idle_slice(gb, walnut_speed_switch_remaining);
++				walnut_idle_clocks = elapsed;
++				__gb_step_cpu_x(gb);
++				walnut_speed_switch_remaining -= elapsed;
++				continue;
++			}
++			walnut_speed_switch_remaining = 0;
++		}
+ 		__gb_step_cpu_x(gb);
++		if(walnut_stop_requested)
++		{
++			walnut_stop_requested = false;
++			walnut_stop_device(gb);
++		}
+ 	}
+ }
+ 
+@@ -7484,6 +7642,10 @@
+  */
+ void gb_reset(struct gb_s *gb)
+ {
++	walnut_stop_requested = false;
++	walnut_speed_switch_remaining = 0;
++	walnut_idle_clocks = 0;
++	gb->oracle_ei_pending = 0;
+ 	gb->gb_halt = false;
+ 	gb->gb_ime = true;
+ 
+@@ -7949,8 +8111,38 @@
+ 	uint8_t (*gb_bootrom_read)(struct gb_s*, const uint_fast16_t));
+ 
+ /* Steps the cpu by one instruction, this is the original Peanut-GB dispatch method here for compatibility, or for burning cycles inefficiently if doing preemptive execution */
++
++/* Independent deadline table: remaining dots to mode endpoint, converted to CPU clocks. */
++static uint_fast16_t oracle_halt_deadline(struct gb_s *gb) {
++    static const unsigned endpoints[4] = {456, 456, 80, 252};
++    static const unsigned periods[4] = {1024, 16, 64, 256};
++    int_fast16_t wait = INT_FAST16_MAX;
++    if (gb->hram_io[IO_SC] & SERIAL_SC_TX_START) {
++        int_fast16_t n = SERIAL_CYCLES - gb->counter.serial_count;
++        if (n < wait) wait = n;
++    }
++    if (gb->hram_io[IO_TAC] & IO_TAC_ENABLE_MASK) {
++        int_fast16_t n = periods[gb->hram_io[IO_TAC] & 3] - ((((unsigned)gb->hram_io[IO_DIV] << 8) | gb->counter.div_count) % periods[gb->hram_io[IO_TAC] & 3]);
++        if (n < wait) wait = n;
++    }
++    if (gb->hram_io[IO_LCDC] & LCDC_ENABLE) {
++        int_fast16_t n = (int_fast16_t)endpoints[gb->hram_io[IO_STAT] & 3] - gb->counter.lcd_count;
++#if WALNUT_FULL_GBC_SUPPORT
++        n *= 1u << gb->cgb.doubleSpeed;
++#endif
++        if (n < wait) wait = n;
++    }
++    return wait <= 0 ? 4 : (uint_fast16_t)wait;
++}
+ void __gb_step_cpu_x(struct gb_s *gb)
+ {
++    gb->oracle_bus_position = 0;
++    gb->oracle_timer_position = 0;
++    gb->oracle_cpu_running = 1;
++
++	unsigned oracle_irq_cost = 0;
++	bool oracle_enable_after = gb->oracle_ei_pending;
++
+ 	uint8_t opcode;
+ 	uint_fast16_t inst_cycles;
+ 	static const uint8_t op_cycles[0x100] =
+@@ -7977,6 +8169,13 @@
+ 	};
+ 	static const uint_fast16_t TAC_CYCLES[4] = {1024, 16, 64, 256};
+ 
++	if(walnut_idle_clocks != 0)
++	{
++		inst_cycles = walnut_idle_clocks;
++		walnut_idle_clocks = 0;
++		goto peripheral_step;
++	}
++
+ 	/* Handle interrupts */
+ 	/* If gb_halt is positive, then an interrupt must have occurred by the
+ 	 * time we reach here, because on HALT, we jump to the next interrupt
+@@ -7991,6 +8190,9 @@
+ 
+ 		/* Disable interrupts */
+ 		gb->gb_ime = false;
++		oracle_irq_cost = 20; gb->oracle_bus_position += 8;
++		oracle_enable_after = false;
++		gb->oracle_ei_pending = 0;
+ 
+ 		/* Push Program Counter */
+ 		__gb_write(gb, --gb->cpu_reg.sp.reg, gb->cpu_reg.pc.bytes.p);
+@@ -8026,6 +8228,7 @@
+ 		break;
+ 	}
+ 
++	if (oracle_irq_cost) gb->oracle_bus_position += 4;
+ 	/* Obtain opcode */
+ 	opcode = __gb_read(gb, gb->cpu_reg.pc.reg++);
+ 	inst_cycles = op_cycles[opcode];
+@@ -8123,15 +8326,8 @@
+ 		gb->cpu_reg.a = (gb->cpu_reg.a >> 1) | (gb->cpu_reg.a << 7);
+ 		break;
+ 
+-	case 0x10: /* STOP */
+-		//gb->gb_halt = true;
+-#if WALNUT_FULL_GBC_SUPPORT
+-		if(gb->cgb.cgbMode & gb->cgb.doubleSpeedPrep)
+-		{
+-			gb->cgb.doubleSpeedPrep = 0;
+-			gb->cgb.doubleSpeed ^= 1;
+-		}
+-#endif
++	case 0x10: /* STOP: device transition runs after this instruction */
++		walnut_stop_requested = true;
+ 		break;
+ 
+ 	case 0x11: /* LD DE, imm */
+@@ -8659,67 +8855,9 @@
+ 		break;
+ 
+ 	case 0x76: /* HALT */
+-	{
+-		int_fast16_t halt_cycles = INT_FAST16_MAX;
+-
+-		/* TODO: Emulate HALT bug? */
+-		gb->gb_halt = true;
+-
+-		if(gb->hram_io[IO_SC] & SERIAL_SC_TX_START)
+-		{
+-			int serial_cycles = SERIAL_CYCLES -
+-				gb->counter.serial_count;
+-
+-			if(serial_cycles < halt_cycles)
+-				halt_cycles = serial_cycles;
+-		}
+-
+-		if(gb->hram_io[IO_TAC] & IO_TAC_ENABLE_MASK)
+-		{
+-			int tac_cycles = TAC_CYCLES[gb->hram_io[IO_TAC] & IO_TAC_RATE_MASK] -
+-				gb->counter.tima_count;
+-
+-			if(tac_cycles < halt_cycles)
+-				halt_cycles = tac_cycles;
+-		}
+-
+-		if((gb->hram_io[IO_LCDC] & LCDC_ENABLE))
+-		{
+-			int lcd_cycles;
+-
+-			/* If LCD is in HBlank, calculate the number of cycles
+-			 * until the end of HBlank and the start of mode 2 or
+-			 * mode 1. */
+-			if((gb->hram_io[IO_STAT] & STAT_MODE) == IO_STAT_MODE_HBLANK)
+-			{
+-				lcd_cycles = LCD_MODE0_HBLANK_MAX_DRUATION - gb->counter.lcd_count;
+-			}
+-			else if((gb->hram_io[IO_STAT] & STAT_MODE) == IO_STAT_MODE_OAM_SCAN)
+-			{
+-				lcd_cycles = LCD_MODE3_LCD_DRAW_MIN_DURATION - gb->counter.lcd_count;
+-			}
+-			else if((gb->hram_io[IO_STAT] & STAT_MODE) == IO_STAT_MODE_LCD_DRAW)
+-			{
+-				lcd_cycles = LCD_MODE0_HBLANK_MAX_DRUATION - gb->counter.lcd_count;
+-			}
+-			else
+-			{
+-				/* VBlank */
+-				lcd_cycles = LCD_LINE_CYCLES - gb->counter.lcd_count;
+-			}
+-
+-			if(lcd_cycles < halt_cycles)
+-				halt_cycles = lcd_cycles;
+-		}
+-
+-		/* Some halt cycles may already be very high, so make sure we
+-		 * don't underflow here. */
+-		if(halt_cycles <= 0)
+-			halt_cycles = 4;
+-
+-		inst_cycles = (uint_fast16_t)halt_cycles;
+-		break;
+-	}
++        gb->gb_halt = true;
++        inst_cycles = oracle_halt_deadline(gb);
++        break;
+ 
+ 	case 0x77: /* LD (HL), A */
+ 		__gb_write(gb, gb->cpu_reg.hl.reg, gb->cpu_reg.a);
+@@ -9509,6 +9647,8 @@
+ 
+ 	case 0xF3: /* DI */
+ 		gb->gb_ime = false;
++		oracle_enable_after = false;
++		gb->oracle_ei_pending = 0;
+ 		break;
+ 
+ 	case 0xF5: /* PUSH AF */
+@@ -9558,7 +9698,7 @@
+ 	}
+ 
+ 	case 0xFB: /* EI */
+-		gb->gb_ime = true;
++		gb->oracle_ei_pending = 1;
+ 		break;
+ 
+ 	case 0xFE: /* CP imm */
+@@ -9580,15 +9720,20 @@
+ 		WGB_UNREACHABLE();
+ 	}
+ 
++    /* EI completes only after the subsequent instruction; acknowledge costs 5 M-cycles. */
++    if (oracle_enable_after) {
++        gb->gb_ime = true;
++        gb->oracle_ei_pending = 0;
++    }
++    inst_cycles += oracle_irq_cost;
++
++peripheral_step:
+ 	do
+ 	{
+-		/* DIV register timing */
+-		gb->counter.div_count += inst_cycles;
+-		while(gb->counter.div_count >= DIV_CYCLES)
+-		{
+-			gb->hram_io[IO_DIV]++;
+-			gb->counter.div_count -= DIV_CYCLES;
+-		}
++
++        gb->oracle_cpu_running = 0;
++        oracle_timer_until(gb, inst_cycles);
++        gb->oracle_timer_position = 0;
+ 
+ 		/* Check for RTC tick. */
+ 		if(gb->mbc == 3 && (gb->rtc_real.reg.high & 0x40) == 0)
+@@ -9694,27 +9839,6 @@
+ 			}
+ 		}
+ 
+-		/* TIMA register timing */
+-		/* TODO: Change tac_enable to struct of TAC timer control bits. */
+-		if(gb->hram_io[IO_TAC] & IO_TAC_ENABLE_MASK)
+-		{
+-			gb->counter.tima_count += inst_cycles;
+-
+-			while(gb->counter.tima_count >=
+-				TAC_CYCLES[gb->hram_io[IO_TAC] & IO_TAC_RATE_MASK])
+-			{
+-				gb->counter.tima_count -=
+-					TAC_CYCLES[gb->hram_io[IO_TAC] & IO_TAC_RATE_MASK];
+-
+-				if(++gb->hram_io[IO_TIMA] == 0)
+-				{
+-					gb->hram_io[IO_IF] |= TIMER_INTR;
+-					/* On overflow, set TMA to TIMA. */
+-					gb->hram_io[IO_TIMA] = gb->hram_io[IO_TMA];
+-				}
+-			}
+-		}
+-
+ 		/* If LCD is off, don't update LCD state or increase the LCD
+ 		 * ticks. Instead, keep track of the amount of time that is
+ 		 * being passed. */
+@@ -9809,7 +9933,7 @@
+ 
+ 				/* OAM Search occurs at the start of the line. */
+ 				gb->hram_io[IO_STAT] = (gb->hram_io[IO_STAT] & ~STAT_MODE) | IO_STAT_MODE_OAM_SCAN;
+-				gb->counter.lcd_count = 0;
++				/* Retain elapsed dots after subtracting the 456-dot line. */
+ 
+ #if WALNUT_FULL_GBC_SUPPORT
+ 				//DMA GBC
+@@ -9859,7 +9983,6 @@
+ 				 * From OAM Search to LCD Draw. */
+ 				//if(gb->counter.lcd_count < LCD_MODE2_OAM_SCAN_END)
+ 				//	inst_cycles = LCD_MODE2_OAM_SCAN_END - gb->counter.lcd_count;
+-				inst_cycles = LCD_MODE2_OAM_SCAN_DURATION;
+ 			}
+ 		}
+ 		/* Go from Mode 3 (LCD Draw) to Mode 0 (HBLANK). */
+@@ -9872,8 +9995,6 @@
+ 				gb->hram_io[IO_IF] |= LCDC_INTR;
+ 
+ 			/* If halted immediately, jump from OAM Scan to LCD Draw. */
+-			if (gb->counter.lcd_count < LCD_MODE0_HBLANK_MAX_DRUATION)
+-				inst_cycles = LCD_MODE0_HBLANK_MAX_DRUATION - gb->counter.lcd_count;
+ 		}
+ 		/* Go from Mode 2 (OAM Scan) to Mode 3 (LCD Draw). */
+ 		else if((gb->hram_io[IO_STAT] & STAT_MODE) == IO_STAT_MODE_OAM_SCAN &&
+@@ -9885,9 +10006,8 @@
+ 				__gb_draw_line(gb);
+ #endif
+ 			/* If halted immediately jump to next LCD mode. */
+-			if (gb->counter.lcd_count < LCD_MODE3_LCD_DRAW_MIN_DURATION)
+-				inst_cycles = LCD_MODE3_LCD_DRAW_MIN_DURATION - gb->counter.lcd_count;
+ 		}
++		if (gb->gb_halt) inst_cycles = oracle_halt_deadline(gb);
+ 	} while(gb->gb_halt && (gb->hram_io[IO_IF] & gb->hram_io[IO_IE]) == 0);
+ 	/* If halted, loop until an interrupt occurs. */
+ }

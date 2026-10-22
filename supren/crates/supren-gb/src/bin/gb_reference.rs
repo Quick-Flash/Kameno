@@ -18,7 +18,6 @@ static mut ROM_PTR: *const u8 = std::ptr::null();
 static mut ROM_LEN: usize = 0;
 static mut CART_RAM: [u8; RAM_SIZE] = [0; RAM_SIZE];
 static mut VIDEO: [[u16; WIDTH]; HEIGHT] = [[0; WIDTH]; HEIGHT];
-static mut APU_PTR: *mut apu::minigb_apu_ctx = std::ptr::null_mut();
 
 fn hash_byte(hash: u64, value: u8) -> u64 {
     (hash ^ u64::from(value)).wrapping_mul(FNV_PRIME)
@@ -28,80 +27,83 @@ fn hash_u16(hash: u64, value: u16) -> u64 {
     hash_byte(hash_byte(hash, value as u8), (value >> 8) as u8)
 }
 
-#[no_mangle]
-unsafe extern "C" fn audio_read(address: u16) -> u8 {
-    apu::minigb_apu_audio_read(APU_PTR, address)
-}
-
-#[no_mangle]
-unsafe extern "C" fn audio_write(address: u16, value: u8) {
-    apu::minigb_apu_audio_write(APU_PTR, address, value)
-}
-
-unsafe extern "C" fn read_rom(_gb: *mut core::gb_s, address: core::uint_fast32_t) -> u8 {
+fn read_rom(_gb: &mut core::gb_s, address: u32) -> u8 {
     let address = address as usize;
-    if address >= ROM_LEN {
+    // SAFETY: run_rom initializes ROM_LEN before invoking synchronous callbacks.
+    if address >= unsafe { ROM_LEN } {
         eprintln!("ROM address {address}");
         process::exit(2);
     }
-    *ROM_PTR.add(address)
+    // SAFETY: the ROM remains alive for this call and the address is in bounds.
+    unsafe { *ROM_PTR.add(address) }
 }
 
-unsafe extern "C" fn read_rom16(gb: *mut core::gb_s, address: core::uint_fast32_t) -> u16 {
-    u16::from(read_rom(gb, address)) | (u16::from(read_rom(gb, address + 1)) << 8)
+fn read_rom16(gb: &mut core::gb_s, address: u32) -> u16 {
+    // SAFETY: each byte callback checks its address against the live ROM.
+    unsafe { u16::from(read_rom(gb, address)) | (u16::from(read_rom(gb, address + 1)) << 8) }
 }
 
-unsafe extern "C" fn read_rom32(gb: *mut core::gb_s, address: core::uint_fast32_t) -> u32 {
-    u32::from(read_rom16(gb, address)) | (u32::from(read_rom16(gb, address + 2)) << 16)
+fn read_rom32(gb: &mut core::gb_s, address: u32) -> u32 {
+    // SAFETY: the underlying byte callbacks check every ROM address.
+    unsafe { u32::from(read_rom16(gb, address)) | (u32::from(read_rom16(gb, address + 2)) << 16) }
 }
 
-unsafe extern "C" fn read_ram(_gb: *mut core::gb_s, address: core::uint_fast32_t) -> u8 {
-    CART_RAM[address as usize]
+fn read_ram(_gb: &mut core::gb_s, address: u32) -> u8 {
+    // SAFETY: this single-threaded runner owns CART_RAM for the whole run.
+    unsafe { CART_RAM[address as usize] }
 }
 
-unsafe extern "C" fn write_ram(_gb: *mut core::gb_s, address: core::uint_fast32_t, value: u8) {
-    CART_RAM[address as usize] = value;
+fn write_ram(_gb: &mut core::gb_s, address: u32, value: u8) {
+    // SAFETY: this single-threaded runner owns CART_RAM for the whole run.
+    unsafe {
+        CART_RAM[address as usize] = value;
+    }
 }
 
-unsafe extern "C" fn core_error(_gb: *mut core::gb_s, kind: core::gb_error_e, value: u16) {
+fn core_error(_gb: &mut core::gb_s, kind: core::gb_error_e, value: u16) {
     eprintln!("core error {kind:?} {value:04x}");
     process::exit(2);
 }
 
-unsafe extern "C" fn serial(_gb: *mut core::gb_s, value: u8) {
+fn serial(_gb: &mut core::gb_s, value: u8) {
     let _ = io::stderr().write_all(&[value]);
 }
 
-unsafe extern "C" fn draw_line(gb: *mut core::gb_s, pixels: *const u8, y: core::uint_fast8_t) {
+fn draw_line(gb: &mut core::gb_s, pixels: &[u8], y: u8) {
     let y = y as usize;
     if y >= HEIGHT {
         process::abort();
     }
-    for x in 0..WIDTH {
-        let pixel = *pixels.add(x);
-        if (*gb).cgb.cgbMode != 0 {
+    for (x, &pixel) in pixels.iter().enumerate().take(WIDTH) {
+        if gb.cgb.cgbMode != 0 {
             let palette = if pixel < 32 {
-                &(*gb).cgb.BGPalette
+                &gb.cgb.BGPalette
             } else {
-                &(*gb).cgb.OAMPalette
+                &gb.cgb.OAMPalette
             };
             let offset = usize::from(pixel & 31) * 2;
-            VIDEO[y][x] = u16::from(palette[offset]) | (u16::from(palette[offset + 1]) << 8);
+            // SAFETY: VIDEO has a single owner and is only read after execution returns.
+            unsafe {
+                VIDEO[y][x] = u16::from(palette[offset]) | (u16::from(palette[offset + 1]) << 8);
+            }
         } else {
-            VIDEO[y][x] = u16::from(pixel & 3);
+            // SAFETY: as above.
+            unsafe {
+                VIDEO[y][x] = u16::from(pixel & 3);
+            }
         }
     }
 }
 
 fn sizes() {
     println!(
-        "gb_s={} apu={} framebuffer={} cart_ram={} uint_fast16_t={} uint_fast32_t={}",
+        "gb_s={} apu={} framebuffer={} cart_ram={} u32={} u32={}",
         std::mem::size_of::<core::gb_s>(),
         std::mem::size_of::<apu::minigb_apu_ctx>(),
         std::mem::size_of::<[[u16; WIDTH]; HEIGHT]>(),
         RAM_SIZE,
-        std::mem::size_of::<core::uint_fast16_t>(),
-        std::mem::size_of::<core::uint_fast32_t>(),
+        std::mem::size_of::<u32>(),
+        std::mem::size_of::<u32>(),
     );
 }
 
@@ -117,17 +119,14 @@ fn run_rom(
             "ROM shorter than header",
         ));
     }
-    let mut apu_state: Box<apu::minigb_apu_ctx> = Box::new(unsafe { std::mem::zeroed() });
     unsafe {
         ROM_PTR = rom.as_ptr();
         ROM_LEN = rom.len();
         CART_RAM = [0; RAM_SIZE];
         VIDEO = [[0; WIDTH]; HEIGHT];
-        APU_PTR = &mut *apu_state;
-        apu::minigb_apu_audio_init(APU_PTR);
-
         let mut gb: Box<core::gb_s> = Box::new(std::mem::zeroed());
         let gb_ptr = &mut *gb;
+        apu::minigb_apu_audio_init(&mut gb_ptr.apu);
         if core::gb_init(
             gb_ptr,
             Some(read_rom),
@@ -136,7 +135,6 @@ fn run_rom(
             Some(read_ram),
             Some(write_ram),
             Some(core_error),
-            std::ptr::null_mut(),
         ) != core::GB_INIT_NO_ERROR
         {
             return Err(io::Error::new(
@@ -151,13 +149,14 @@ fn run_rom(
         for frame in 1..=frames {
             core::gb_run_frame(gb_ptr);
             let mut samples = [0i16; apu::AUDIO_SAMPLES_TOTAL as usize];
-            apu::minigb_apu_audio_callback(APU_PTR, samples.as_mut_ptr());
+            apu::minigb_apu_audio_callback(&mut gb_ptr.apu, &mut samples);
             for sample in samples {
                 pcm_hash = hash_u16(pcm_hash, sample as u16);
             }
 
             let mut frame_hash = FNV_OFFSET;
-            for row in &VIDEO {
+            // SAFETY: core callbacks are inactive during this single-threaded traversal.
+            for row in &*std::ptr::addr_of!(VIDEO) {
                 for &pixel in row {
                     frame_hash = hash_u16(frame_hash, pixel);
                 }
@@ -170,12 +169,13 @@ fn run_rom(
                 memory_hash = hash_byte(memory_hash, *byte);
             }
             for byte in &gb_ptr.hram_io {
-                memory_hash = hash_byte(memory_hash, *byte);
+                memory_hash = hash_byte(memory_hash, byte.0);
             }
             for byte in &gb_ptr.oam {
                 memory_hash = hash_byte(memory_hash, *byte);
             }
-            for byte in &CART_RAM {
+            // SAFETY: core callbacks are inactive during this single-threaded traversal.
+            for byte in &*std::ptr::addr_of!(CART_RAM) {
                 memory_hash = hash_byte(memory_hash, *byte);
             }
             println!(
@@ -208,14 +208,14 @@ fn run_rom(
         }
         if let Some(raw_path) = raw_path {
             let mut raw = Vec::with_capacity(WIDTH * HEIGHT * 2);
-            for row in &VIDEO {
+            // SAFETY: core callbacks are inactive during this single-threaded traversal.
+            for row in &*std::ptr::addr_of!(VIDEO) {
                 for &pixel in row {
                     raw.extend_from_slice(&pixel.to_le_bytes());
                 }
             }
             fs::write(raw_path, raw)?;
         }
-        APU_PTR = std::ptr::null_mut();
         ROM_PTR = std::ptr::null();
         ROM_LEN = 0;
     }

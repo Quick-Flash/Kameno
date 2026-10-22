@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::core::IoReg;
 use std::{
     boxed::Box,
     fs,
@@ -18,7 +19,7 @@ use crate::{core, sm83_test_bus};
 const VECTOR_FILE_COUNT: usize = 500;
 const VECTORS_PER_FILE: usize = 1_000;
 
-unsafe extern "C" fn empty_bootrom(_gb: *mut core::gb_s, _address: core::uint_fast16_t) -> u8 {
+fn empty_bootrom(_gb: &mut core::gb_s, _address: u32) -> u8 {
     0
 }
 
@@ -80,13 +81,16 @@ unsafe fn set_registers(gb: &mut core::gb_s, state: &State) {
 }
 
 unsafe fn registers_match(gb: &core::gb_s, state: &State) -> bool {
-    gb.cpu_reg.a == state.a
-        && gb.cpu_reg.bc.reg == u16::from_be_bytes([state.b, state.c])
-        && gb.cpu_reg.de.reg == u16::from_be_bytes([state.d, state.e])
-        && gb.cpu_reg.hl.reg == u16::from_be_bytes([state.h, state.l])
-        && gb.cpu_reg.f.reg == state.f
-        && gb.cpu_reg.pc.reg == state.pc
-        && gb.cpu_reg.sp.reg == state.sp
+    // SAFETY: the test initializes every compared register before stepping.
+    unsafe {
+        gb.cpu_reg.a == state.a
+            && gb.cpu_reg.bc.reg == u16::from_be_bytes([state.b, state.c])
+            && gb.cpu_reg.de.reg == u16::from_be_bytes([state.d, state.e])
+            && gb.cpu_reg.hl.reg == u16::from_be_bytes([state.h, state.l])
+            && gb.cpu_reg.f.reg == state.f
+            && gb.cpu_reg.pc.reg == state.pc
+            && gb.cpu_reg.sp.reg == state.sp
+    }
 }
 
 fn compare_vector(vector: &Vector, gb: &mut core::gb_s, bus: &mut sm83_test_bus::FlatBus) {
@@ -104,11 +108,11 @@ fn compare_vector(vector: &Vector, gb: &mut core::gb_s, bus: &mut sm83_test_bus:
         gb.counter.serial_count = 0;
         gb.counter.rtc_count = 0;
         gb.counter.lcd_off_count = 0;
-        gb.hram_io[0x04] = 0;
-        gb.hram_io[0x40] = 0;
-        gb.hram_io[0x07] = 0;
-        gb.hram_io[0x0f] = 0;
-        gb.hram_io[0xff] = 0;
+        gb.hram_io[core::IO_DIV] = IoReg(0);
+        gb.hram_io[core::IO_LCDC] = IoReg(0);
+        gb.hram_io[core::IO_TAC] = IoReg(0);
+        gb.hram_io[core::IO_IF] = IoReg(0);
+        gb.hram_io[core::IO_IE] = IoReg(0);
         gb.cgb.cgbMode = 0;
         gb.cgb.doubleSpeed = 0;
         gb.cgb.doubleSpeedPrep = 0;
@@ -117,11 +121,11 @@ fn compare_vector(vector: &Vector, gb: &mut core::gb_s, bus: &mut sm83_test_bus:
         gb.cgb.dmaSize = 0;
         gb.cgb.dmaSource = 0;
         gb.cgb.dmaDest = 0;
-        gb.mbc = 0;
-        gb.c2rust_unnamed.set_gb_frame(false);
-        gb.c2rust_unnamed.set_gb_halt(false);
-        gb.c2rust_unnamed.set_gb_ime(false);
-        gb.c2rust_unnamed.set_lcd_blank(true);
+        gb.mbc = core::Mbc::RomOnly;
+        gb.flags.gb_frame = (false);
+        gb.flags.gb_halt = (false);
+        gb.flags.gb_ime = (false);
+        gb.flags.lcd_blank = (true);
 
         let _active_bus = sm83_test_bus::activate(bus);
         core::__gb_step_cpu_x(gb);
@@ -195,7 +199,7 @@ fn compare_vector(vector: &Vector, gb: &mut core::gb_s, bus: &mut sm83_test_bus:
         // RGBDS leaves STOP and HALT elapsed cycles unspecified. Keep state,
         // memory, and bus checks; compare elapsed cycles only when defined.
         if !vector.name.starts_with("10 ") && !vector.name.starts_with("76 ") {
-            let elapsed_t_cycles = gb.counter.div_count as usize + gb.hram_io[0x04] as usize * 256;
+            let elapsed_t_cycles = gb.counter.div_count as usize + gb.hram_io[core::IO_DIV].0 as usize * 256;
             assert_eq!(
                 elapsed_t_cycles,
                 vector.cycles.len() * 4,
@@ -234,4 +238,51 @@ fn all_single_step_vectors() {
     }
     assert_eq!(count, VECTOR_FILE_COUNT * VECTORS_PER_FILE);
     println!("SM83 vectors passed: {count}");
+}
+
+static ROM_AT_ZERO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn rom_at_zero(_gb: &mut core::gb_s, address: u32) -> u8 {
+    if address == 0 {
+        ROM_AT_ZERO.load(std::sync::atomic::Ordering::Relaxed)
+    } else {
+        0
+    }
+}
+
+/// Mapped-bus check of the 16-bit read at `0xFFFF`, using SM83 vectors as the
+/// expected source. Each case that begins at PC `0xFFFF` with both bytes in its
+/// initial RAM must read `ram[0x0000] << 8 | ram[0xFFFF]`.
+#[test]
+#[ignore = "requires SUPREN_SM83_VECTOR_DIR; run through tools/emulators/sm83.py"]
+fn mapped_read16_at_ffff_matches_vectors() {
+    let directory = vector_dir();
+    let mut checked = 0usize;
+    for file in vector_files(&directory) {
+        let text = std::fs::read_to_string(&file).expect("read vector file");
+        let vectors: Vec<Vector> = serde_json::from_str(&text).expect("parse vector file");
+        for vector in vectors {
+            if vector.initial.pc != 0xffff {
+                continue;
+            }
+            let ram = &vector.initial.ram;
+            let byte_at = |address: u16| ram.iter().find(|(a, _)| *a == address).map(|(_, v)| *v);
+            let (Some(zero), Some(last)) = (byte_at(0x0000), byte_at(0xffff)) else {
+                continue;
+            };
+            ROM_AT_ZERO.store(zero, std::sync::atomic::Ordering::Relaxed);
+            let mut gb: std::boxed::Box<core::gb_s> =
+                std::boxed::Box::new(unsafe { std::mem::zeroed() });
+            gb.gb_rom_read = Some(rom_at_zero);
+            gb.set_boot(1);
+            gb.set_interrupt_enable(last);
+            // SAFETY: this test owns the mapped machine exclusively.
+            let value = unsafe { core::__gb_read16(&mut gb, 0xffff) };
+            let expected = u16::from(zero) << 8 | u16::from(last);
+            assert_eq!(value, expected, "vector {} in {}", vector.name, file.display());
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no FFFF vector cases were checked");
+    std::eprintln!("mapped 16-bit FFFF reads checked against vectors: {checked}");
 }

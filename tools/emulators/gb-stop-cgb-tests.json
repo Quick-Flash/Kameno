@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "repository": "pokemon-speedrunning/gambatte-core",
+  "commit": "5a41a68c25402421fb1983ddadc9faf2418ddb0f",
+  "model": "CGB-C",
+  "frames": 15,
+  "license": "GPL-2.0; tests/reference tooling only",
+  "sources": {
+    "test/hwtests/speedchange/speedchange_div_1_cgb04c_out00.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange_div_1_cgb04c_out00.asm",
+      "sha256": "c14f4335d7a1599fbf7b6d9458858c52c1955e89f192130edd7bc6e7d6dec769"
+    },
+    "test/hwtests/speedchange/speedchange_div_2_cgb04c_out01.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange_div_2_cgb04c_out01.asm",
+      "sha256": "88b5d37ea76598a03f1a2640da1620e19a87b06967c10dca8e11ad9954290809"
+    },
+    "test/hwtests/speedchange/speedchange2_div_1_cgb04c_out00.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange2_div_1_cgb04c_out00.asm",
+      "sha256": "319e9c92d617e0d978d5d2fc6f6a67af3d41183c05e0299d26ad5ba6abcda4c7"
+    },
+    "test/hwtests/speedchange/speedchange2_div_2_cgb04c_out01.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange2_div_2_cgb04c_out01.asm",
+      "sha256": "7ffba2aa64287bd2d0cd2a67e36f61d80fa8a88b3a9e55cd4ae84254f5ffd813"
+    },
+    "test/hwtests/speedchange/speedchange_tima00_1a_cgb04c_out80.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange_tima00_1a_cgb04c_out80.asm",
+      "sha256": "ddef6fd9e29e8c5efd882edce7a25eb4bf13084495e599c15fc06499e62440fe"
+    },
+    "test/hwtests/speedchange/speedchange_tima00_1b_cgb04c_out81.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange_tima00_1b_cgb04c_out81.asm",
+      "sha256": "3d64e6d443929733cc79c051a673ad1fd49586cb29c188c1b80784c7283c9951"
+    },
+    "test/hwtests/speedchange/speedchange_lcdoff_tima00_1_cgb04c_out80.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange_lcdoff_tima00_1_cgb04c_out80.asm",
+      "sha256": "223eaca501176b70d085aecd92fb3cea8f8f2f68a317d097af94f09e02434094"
+    },
+    "test/hwtests/speedchange/speedchange_key1_cgb04c_outFE.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange_key1_cgb04c_outFE.asm",
+      "sha256": "326a5b58f0077d253285b29df09c0eaa4ca3a83b2c53a35dadd08189958091d7"
+    },
+    "test/hwtests/speedchange/speedchange2_key1_cgb04c_out7E.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange2_key1_cgb04c_out7E.asm",
+      "sha256": "db412e3458bfe339174ced2867fe7c9dde5ba7b4badd16c4afc984b0f714147f"
+    },
+    "test/hwtests/speedchange/key1_set_dmg08_outFF_cgb04c_out7F.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/key1_set_dmg08_outFF_cgb04c_out7F.asm",
+      "sha256": "63181cf874399c627293ffadef2e2f71c9536c15be6290471ba141201698f790"
+    },
+    "test/hwtests/speedchange/speedchange_ly97_ly_cgb04c_out8C.asm": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/hwtests/speedchange/speedchange_ly97_ly_cgb04c_out8C.asm",
+      "sha256": "57e3431341fa396c6a11534ba2891462308c236dc557d807ff3c9652b42c6bcc"
+    },
+    "test/qdgbas.py": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/test/qdgbas.py",
+      "sha256": "26840440e2bf8257e98c5ed05f25597fa2e80db4775bbbca22252ba9d946051d"
+    },
+    "COPYING": {
+      "url": "https://raw.githubusercontent.com/pokemon-speedrunning/gambatte-core/5a41a68c25402421fb1983ddadc9faf2418ddb0f/COPYING",
+      "sha256": "ab15fd526bd8dd18a9e77ebc139656bf4d33e97fc7238cd11bf60e2b9b8666c6"
+    }
+  },
+  "cases": [
+    {
+      "file": "key1_set_dmg08_outFF_cgb04c_out7F.asm",
+      "expected": "7F",
+      "rom_sha256": "290130c033d2222a1cd7117e9144e3706a3fac9121b637bd0cc10045162024ae"
+    },
+    {
+      "file": "speedchange2_div_1_cgb04c_out00.asm",
+      "expected": "00",
+      "rom_sha256": "a423e84471cd8cb033b9fa1019fce7f66b1b856acad1aa3842a7704ea308a468"
+    },
+    {
+      "file": "speedchange2_div_2_cgb04c_out01.asm",
+      "expected": "01",
+      "rom_sha256": "ecacd6d8437f82429158dfdae5f0817f55c722bb52f0764865061dbba1b114e1"
+    },
+    {
+      "file": "speedchange2_key1_cgb04c_out7E.asm",
+      "expected": "7E",
+      "rom_sha256": "8d1df82b2ba4588e1b7411d5329382359552f468fdea19b12eee3bb7d80c721c"
+    },
+    {
+      "file": "speedchange_div_1_cgb04c_out00.asm",
+      "expected": "00",
+      "rom_sha256": "3e06e136a58f70b85a5669475199ae5d794dc4c5fd0412c6d49168d9f852012d"
+    },
+    {
+      "file": "speedchange_div_2_cgb04c_out01.asm",
+      "expected": "01",
+      "rom_sha256": "79c782ed549fcbe954a9105648e8fdb9eb705b8db04438d918c6ea15f4cc9653"
+    },
+    {
+      "file": "speedchange_key1_cgb04c_outFE.asm",
+      "expected": "FE",
+      "rom_sha256": "27d1ce8dca37a54519d5a23de92a3eaf658571051d8bcb66b4a4be3c5a3572db"
+    },
+    {
+      "file": "speedchange_lcdoff_tima00_1_cgb04c_out80.asm",
+      "expected": "80",
+      "rom_sha256": "7ca3c1293f1211978db307dccc271e846e7fa4ed76b936af8cdc4d871c90b2ce"
+    },
+    {
+      "file": "speedchange_ly97_ly_cgb04c_out8C.asm",
+      "expected": "8C",
+      "rom_sha256": "3bd7cb51e6064befbdb6a32986f1b76f2139d7321455fd0b0706dff4d1b529b8"
+    },
+    {
+      "file": "speedchange_tima00_1a_cgb04c_out80.asm",
+      "expected": "80",
+      "rom_sha256": "303df96e34ea8cbe7b80c56019069f9107fa6b2f333a1c0b05acae0653c2048d"
+    },
+    {
+      "file": "speedchange_tima00_1b_cgb04c_out81.asm",
+      "expected": "81",
+      "rom_sha256": "b337373807100bc9051415d4c527a02613fe4879c662e614663d9369692607ec"
+    }
+  ]
+}

@@ -4,14 +4,28 @@
 
 # Emulator host handoff
 
-Start Luna with **GB card G1** in [gb.md](gb.md). NES translation remains
+Start Luna with **GB card G2f** in [gb.md](gb.md#g2f-card).
+G2a diagnosis, G2b timer synchronization, G2c LCD/HALT timing, and the single-step
+performance fix are complete. G2d verifies all 16 original-C frozen cases and
+all 16 corrected-reference cases per Rust profile, with sanitizers and
+corruption controls. Full 500,000-case vector runs take about a second per
+profile; Mooneye passes 25/25. G2e finds four inherited STOP failures; G2f
+repairs those before API/persistence and cleanup work.
+See the execution records before
+rerunning completed cards.
+G1 is complete; do not reimport or regenerate the library. The authoritative
+scope and baseline/correction policy are in [the work plan](../emulator-port-plan.md).
+The old `emulator-rust-port-plan.md` is a redirect, not another task queue.
+NES translation remains
 blocked by measured upstream defects; Luna can execute diagnosis card N1 in
 [nes.md](nes.md). These are host tasks. No firmware, RGB444, display, or RP2350 work.
 
 ## Reproduce preparation
 
 Linux x86_64 little endian; Clang 23.1.1; Rust
-`1.96.0-nightly (23903d01c 2026-03-26)`; C2Rust **0.22.1**.
+`1.96.0-nightly (23903d01c 2026-03-26)` from rustup channel
+`nightly-2026-03-27`; C2Rust **0.22.1**. The channel date is one day later
+than the compiler commit date shown by `rustc --version`.
 Transpiler emits nightly features and host libc declarations. Host `uint_fast16_t`
 and `uint_fast32_t` are both 64 bits. Preserve these widths for initial comparison.
 Do not replace them with embedded widths during mechanical translation.
@@ -42,14 +56,31 @@ cache entries fail rather than quietly changing dependency versions.
 proof is not an imported standalone library. GB core still lives inside
 generated runner translation unit. G1 separates it into library and host runner.
 
-After G1 creates `supren/crates/supren-gb/Cargo.toml` and binary `gb_reference`:
+G1 already created `supren/crates/supren-gb/Cargo.toml` and binary `gb_reference`:
 
 ```sh
 CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console gb
 ```
 
 Command builds library's runner in debug/release and checks both against frozen
-fixtures/traces. Missing crate fails today, intentionally. `--console nes`
+fixtures/traces. After the documented timing corrections, all 16 Rust traces
+differ from the unmodified C goldens; that old comparison remains red.
+G2d provides a separate exact gate without replacing those goldens:
+
+```sh
+python -B tools/emulators/test_gb_corrections.py
+python -B tools/emulators/gb-corrections.py --candidate target/debug/gb_reference.exe --candidate target/release/gb_reference.exe
+python -B tools/emulators/gb-corrections.py --sanitize-references --candidate target/debug/gb_reference.exe --candidate target/release/gb_reference.exe
+```
+
+Build both current runners first. This gate verifies original C against all
+16 frozen cases, then compares every Rust artifact against an explicit
+hardware/test-derived C timing patch. It pins source/patch/header identities,
+checks all 16 cases in both profiles, and runs repeatability and corruption
+controls. C remains reference-only. Windows sanitizer runs need the Clang ASan
+DLL directory on PATH. Exact setup, results and accuracy limits are in
+[G2d](gb-g2d-acceptance.md); WSL is not required for host tests.
+The NES crate is absent intentionally. `--console nes`
 uses `supren/crates/supren-nes/Cargo.toml` and `nes_reference` identically.
 This is translation regression acceptance, not complete console compatibility.
 The workspace release profile uses `immediate-abort`, which host Rust cannot
@@ -139,10 +170,13 @@ dispatcher through one explicit generated `include!`. No emulation logic changes
 
 ```text
 Read AGENTS.md, docs/emulator-port-plan.md, docs/emulators/README.md,
-and docs/emulators/gb.md. Execute only card G1. Stop after its checks pass.
+and docs/emulators/gb.md. Execute only card G2f. Stop after its report is complete.
 Do not modify frozen vendor sources, fixtures, expected results, or harness
-to pass tests. Preserve CPU/PPU/APU behavior and native output precision.
-No memory optimization, firmware integration, RGB444 conversion, UI, or ARM work.
+to pass tests. Correct only the scoped STOP/device-transition defects in G2f;
+preserve unrelated CPU/PPU/APU behavior and native output precision. Use Rust edition 2024.
+No unrelated core fixes/refactoring, baseline regeneration, memory optimization,
+firmware integration, RGB444 conversion, UI, or ARM work. Scratch stays under
+target/emulators/gb-diagnosis; durable findings go in docs/emulators/gb-g2f-stop-wake.md.
 Missing prerequisite or mismatch: report exact command, first checkpoint,
 expected/actual state and reduced cause. Never bless current output as expected.
 Report changed files, test counts, remaining limitations, and next card status.
@@ -152,4 +186,5 @@ Do not ask Luna to implement both consoles in one turn. Full acceptance still
 needs independent single-step CPU vectors, interrupt/HALT/STOP/DMA/double-speed
 tests, cartridge banking/RTC tests, NES mapper1/2/3/4/7 tests, and broader audio
 validation. These gates remain mandatory before claiming complete libraries;
-current ready card establishes faithful standalone mechanical port only.
+G1 established a standalone mechanical port. Current work corrects the reduced
+G2 system failures before cleanup or a correction-aware acceptance gate.

@@ -5,11 +5,24 @@
 # RGB444 and Rust emulator port plan
 
 Status: RGB444 software implemented and checked; device validation pending.
-Standalone libraries have not been imported. Host preparation now exists in
+GB has been imported as a standalone `no_std` Rust library and compiles/links
+in a target probe; firmware integration remains pending. Host preparation exists in
 [docs/emulators/README.md](emulators/README.md): pinned sources, runnable C
 references, fixtures, sanitizer checks, generated Rust debug/release probes,
 and frozen differential traces. **GB card G1 is complete. NES import is
-blocked by reproduced source defects; diagnosis cards N1/N2 are ready.** Execute
+blocked by reproduced source defects; diagnosis cards N1/N2 are ready. GB G2
+has 500,000 passing SM83 vectors per profile and 25/25 Mooneye cases. G2a
+classified the first events; G2b repaired the timer-sync hang; G2c repaired
+LCD/HALT deadlines and retained line phase. Original fixture protocols and
+native Acid2 images pass, but all 16 frozen traces now differ at the first
+checkpoint. G2d separately verifies original C against all 16 frozen cases
+and Rust against all 16 explicit corrected-reference cases per profile, with
+sanitizers and corruption controls. The full vector suite takes about a second
+per profile. Next bounded task:
+[G2f STOP transition/wake correction](emulators/gb.md#g2f-card). G2e's mapped
+coverage review reproduces four additional STOP failures in both C and Rust;
+those required system failures remain open.
+See the execution records for verified host/compiler scope.** Execute
 numbered tasks in order. Record evidence here as each task finishes. Hardware checks can remain
 pending when device is unavailable; never report them as passed.
 
@@ -28,11 +41,30 @@ PeakRacing remains provisional until required failures are repaired. Do not subs
 core silently. InfoNES, Agnes, Anemoia, and Nofrendo are outside this plan.
 
 Library work includes CPU, bus, timers, interrupts, DMA, cartridge banking,
-native video generation, and audio. It excludes panel drivers, scaling,
+native video generation, audio, and explicit persistence state. It excludes panel drivers, scaling,
 rotation, DMA output, menus, SD caching policy, and Embassy scheduling.
 Native video remains full precision for tests; RGB444 conversion belongs to
 Supren rendering/output. Preserve original core storage during initial port.
 Do not redesign emulator framebuffer storage to fit hardware during translation.
+Initial product scope is ordinary GB/GBC and NES cartridges, one local player,
+reset/pause/resume, ROM loading, battery saves, and full save states. Defer FDS,
+NSF, link/network play, rewind, cheats, achievements and upstream application
+extras. Choose MBC/mapper coverage explicitly; expansion audio must accompany
+any mapper whose games require it. Native cartridge/controller behavior stays
+in the core; physical controls, files, UI and audio/display devices use Supren.
+Do not translate upstream board startup, drivers, menus, artwork or launchers.
+
+Persistence is later integration scope, not part of G2 diagnosis. Battery saves
+include cartridge RAM/RTC; full snapshots additionally capture CPU, graphics,
+audio, timers, DMA, interrupts and banking at a coherent execution boundary.
+Use versioned explicit fields and ROM identity, never pointers/padding. Restore
+derived caches and reset host audio queues as appropriate. Reject invalid states
+before changing the active machine; verify continuation against uninterrupted
+execution. Use Supren's file service, bounded/streamed buffers and recoverable
+file replacement, not the settings flash region. Allow flash/banked ROM access
+without requiring complete ROMs in SRAM. Final product acceptance includes save
+round trips and file-write failures, not just emulation test-ROM passes.
+
 Standalone acceptance in tasks 2-6 is host-only. RGB444 device validation does
 not block it. ARM/no_std adaptation, firmware panic proofs, RAM optimization,
 and Supren integration belong to task 7 after host correctness is established.
@@ -106,7 +138,7 @@ Read docs/emulator-port-plan.md and the selected console's prepared handoff.
 Execute the next ready task card; keep edits within its listed scope.
 Preserve frozen source, fixtures, expected results, and required test membership.
 Run listed checks; report commands, counts, and first divergence on failure.
-Passing card: record evidence and continue to the next ready card.
+Passing card: record evidence and stop; do not execute another card automatically.
 Missing prerequisite or unexplained mismatch: diagnose within current scope;
 if source behavior/acceptance must change, report that decision instead of guessing.
 Do not optimize memory, alter output precision, add UI, or integrate with Supren.
@@ -134,6 +166,31 @@ case and reviewed diagnosis before further translation/cleanup work.
 - Unknown source behavior: reduce to reproducible test, inspect source and hardware
   documentation, then document decision. Do not invent behavior.
 - If gate fails, fix current task or report exact blocker. Do not claim next gate done.
+
+### Baseline fidelity versus intentional corrections
+
+The frozen C baseline measures mechanical fidelity, not final hardware accuracy.
+Keep original C, fixture membership and golden traces immutable. A documented
+hardware correction can intentionally diverge from it; reverting a correct fix
+just to match C is not acceptance. Conversely, better suite totals alone do not
+explain every changed checkpoint. G2a first diagnoses the current differences.
+
+Before accepting a divergence, record the first differing event/field, exact
+old/new trace values, primary hardware evidence and independent regression,
+affected fixtures, and why unrelated state is unchanged. A subsequent scoped
+implementation card may introduce a separate machine-readable correction ledger
+and comparator tests. It must detect unexpected fields/checkpoints as failures;
+blanket case exclusions and replacing goldens with current output are forbidden.
+Until that explicit correction-aware gate exists and passes, the old replay
+command remains expected to fail and cleanup remains blocked. This policy
+qualifies later references to exact C equivalence and unchanged G1 regressions.
+
+Add structured Proptest comparisons before substantial subsystem cleanup:
+valid/reachable state generators, integer/bank/timer boundaries, bounded operation
+sequences, shrinking and persisted regressions. Compare normalized state and
+side effects against C only where behavior is intended to remain equivalent;
+use independent oracles for documented corrections. Coverage-guided fuzzing is
+later host work, not a prerequisite for the current diagnostic card.
 
 ## 1. Native RGB444 throughout existing renderer
 
@@ -488,7 +545,7 @@ slot. Prevents concurrent host sessions from corrupting that test's offers.
 Clippy also required equivalent match-guard form for existing ELRS FocusTrigger
 branch in already-touched renderer file.
 
-Current next action: [GB card G2](emulators/gb.md), independent SM83
+Next action at that preparation checkpoint: [GB card G2](emulators/gb.md), independent SM83
 single-step vectors and instruction adapter review. G1 imported the standalone
 mechanical Rust GB library. Preparation selected/pinned both cores and Walnut APU, preserved
 licenses, added 33 independent fixtures and frozen C traces, and proved actual
