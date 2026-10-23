@@ -18,13 +18,6 @@ pub unsafe fn gb_run_frame(gb: &mut gb_s) {
     }
 }
 
-pub unsafe fn gb_run_frame_dualfetch(gb: &mut gb_s) {
-    gb.flags.gb_frame = (false_0 != 0) as bool;
-    while !gb.flags.gb_frame {
-        __gb_step_cpu(gb);
-    }
-}
-
 pub unsafe fn gb_init_serial(
     gb: &mut gb_s,
     mut gb_serial_tx: Option<fn(&mut gb_s, u8) -> ()>,

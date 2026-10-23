@@ -8,12 +8,12 @@
 
 // C2Rust output from Walnut-CGB; see retained upstream MIT license files.
 pub use crate::cpu::__gb_step_cpu_x;
-pub use crate::machine::{gb_colour_hash, gb_init, gb_init_serial, gb_reset, gb_run_frame, gb_run_frame_dualfetch, gb_set_bootrom, gb_set_rtc, gb_tick_rtc};
+pub use crate::machine::{gb_colour_hash, gb_init, gb_init_serial, gb_reset, gb_run_frame, gb_set_bootrom, gb_set_rtc, gb_tick_rtc};
 pub use crate::bus::{__gb_read, __gb_read16, __gb_read32, __gb_write, __gb_write16, __gb_write32};
 pub use crate::lcd::gb_init_lcd;
 pub use crate::cartridge::{gb_get_rom_name, gb_get_save_size, gb_get_save_size_s};
 use crate::lcd::{__gb_draw_line, compare_sprites};
-use crate::cpu::{__gb_execute_cb, __gb_step_cpu};
+use crate::cpu::__gb_execute_cb;
 pub use crate::peripherals::__gb_advance_peripherals;
 use crate::timing::{
     __gb_catch_up_cpu_timer, __gb_halt_cycles_until_event, __gb_tick_cpu_bus, __gb_tick_oam_dma,
