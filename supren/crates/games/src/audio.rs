@@ -34,6 +34,7 @@ pub struct GameAudioPlayer {
     game_music: MusicPlayer,
     arduventure_voice: crate::arduventure::audio::MusicVoice,
     ardynia_voice: crate::ardynia::audio::ScoreVoice,
+    gameboy: crate::gameboy::audio::GbVoice,
 }
 
 impl Default for GameAudioPlayer {
@@ -46,6 +47,7 @@ impl Default for GameAudioPlayer {
             game_music: MusicPlayer::new(),
             arduventure_voice: crate::arduventure::audio::MusicVoice::default(),
             ardynia_voice: crate::ardynia::audio::ScoreVoice::default(),
+            gameboy: crate::gameboy::audio::GbVoice::new(),
         }
     }
 }
@@ -69,6 +71,8 @@ impl GameAudioPlayer {
                 .write(crate::arduventure::audio::MusicVoice::default());
             core::ptr::addr_of_mut!((*destination).ardynia_voice)
                 .write(crate::ardynia::audio::ScoreVoice::default());
+            core::ptr::addr_of_mut!((*destination).gameboy)
+                .write(crate::gameboy::audio::GbVoice::new());
         }
     }
 
@@ -91,6 +95,7 @@ impl GameAudioPlayer {
                 self.ardynia_voice = crate::ardynia::audio::ScoreVoice::default();
                 self.arduventure_voice = crate::arduventure::audio::MusicVoice::default();
             }
+            GameAudioEvent::GameBoyStream => self.gameboy = crate::gameboy::audio::GbVoice::new(),
             GameAudioEvent::ArdyniaSfx(effect) => self.ardynia_voice.start(effect),
             GameAudioEvent::ArduventureMusic(song) => self.arduventure_voice.start(song),
             GameAudioEvent::CryomancerSfx(id) => self.game_voice.start(id),
@@ -185,6 +190,7 @@ impl GameAudioPlayer {
             || self.game_music.is_active()
             || self.ardynia_voice.is_active()
             || self.arduventure_voice.is_active()
+            || self.gameboy.is_active()
     }
 
     #[no_panic]
@@ -197,6 +203,7 @@ impl GameAudioPlayer {
         self.game_music.mix_into(words, volume);
         self.ardynia_voice.mix_into(words, volume);
         self.arduventure_voice.mix_into(words, volume);
+        self.gameboy.mix_into(words, volume);
     }
 
     /// Preserve existing SD playback policy: PICO-8 background music pauses

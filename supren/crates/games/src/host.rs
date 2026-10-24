@@ -109,6 +109,7 @@ define_games! {
     Checkmate:    crate::pico_checkmate::PicoCheckmateLive,
     Mario:        crate::mario::session::MarioLive,
     DroneSim:     crate::drone_sim::DroneSim,
+    GameBoy:      crate::gameboy::GameBoyLive,
 }
 
 // ── GamesHost bridge methods ──────────────────────────────────────────

@@ -6,12 +6,6 @@ use core::cell::Cell;
 use core::ptr;
 use std::{boxed::Box, vec::Vec};
 
-unsafe fn audio_read(_address: u16) -> u8 {
-    0
-}
-
-unsafe fn audio_write(_address: u16, _value: u8) {}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BusAccess {
     pub address: u16,
@@ -75,6 +69,7 @@ fn with_bus<T>(f: impl FnOnce(&mut FlatBus) -> T) -> Option<T> {
             None
         } else {
             // The guard borrows the stack-owned bus for the duration of the CPU step.
+            // SAFETY: bus is a live pointer to the caller's stack-owned FlatBus; this call holds the only borrow.
             Some(unsafe { f(&mut *bus) })
         }
     })

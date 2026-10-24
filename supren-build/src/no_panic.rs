@@ -45,7 +45,7 @@ use syn::visit::Visit;
 
 use crate::build::{DynError, build_panic_check_diagnostics_elf, build_panic_check_elf};
 
-mod dwarf;
+pub(crate) mod dwarf;
 #[cfg(test)]
 mod fixture_tests;
 
@@ -99,9 +99,9 @@ impl Function {
     }
 }
 
-struct Frame {
-    function: String,
-    location: String,
+pub(crate) struct Frame {
+    pub(crate) function: String,
+    pub(crate) location: String,
 }
 
 const REQUIRED_TOOLS: &[&str] = &["llvm-objdump"];

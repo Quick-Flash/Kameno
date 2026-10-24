@@ -887,6 +887,37 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             crate::tasks::display::CALIBRATION_REQUEST.signal(target);
         }
 
+        Request::StartGame {
+            name,
+            name_len,
+            arg,
+            arg_len,
+        } => {
+            let name = name.get(..name_len).unwrap_or_default();
+            let arg = arg.get(..arg_len).unwrap_or_default();
+            let mut game = supren_games::GameId::ALL
+                .into_iter()
+                .find(|game| game.display_name().as_bytes() == name);
+            if game == Some(supren_games::GameId::GameBoy)
+                && !arg.is_empty()
+                && !supren_games::gameboy::request_rom(arg)
+            {
+                game = None;
+            }
+            let n = encode_file_status_resp(u8::from(game.is_none()), &mut payload_buf);
+            send_frame(
+                transport,
+                MessageType::StartGameResp,
+                seq,
+                &payload_buf[..n],
+                &mut out_buf,
+            )
+            .await?;
+            if let Some(game) = game {
+                crate::tasks::display::GAME_REQUEST.signal(game);
+            }
+        }
+
         // ── Single request/response (generic) ────────────────────────────────
         other => {
             handle_single_request(transport, app, other, seq).await?;

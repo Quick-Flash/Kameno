@@ -11,12 +11,11 @@ Do not execute the original speculative Peanut-GB/InfoNES plan or restart import
   persistence requirements, RGB444 record, and baseline/correction policy.
 - [Host workflow and Luna prompt](emulators/README.md): reproducible commands,
   frozen inputs, toolchain, and current starting instructions.
-- [GB/GBC work cards](emulators/gb.md): G1 complete; G2 incomplete;
-  **G2f STOP transition/wake is the next task**; G2a/G2b/G2c/G2d and the
-  instruction-test performance correction are complete. Mooneye passes 25/25;
-  original C matches all frozen cases, and Rust matches the explicit corrected
-  reference in both profiles. G2e finds four inherited STOP failures; those and
-  broader coverage/API/persistence remain open.
+- [GB/GBC work cards](emulators/gb.md): G1 and G2a–G2f complete. Mooneye
+  passes 25/25; original C matches all frozen cases, and Rust matches the
+  explicit corrected reference in both profiles.
+  **Next: [cleanup goals](emulators/gb-cleanup-goals.md)**; API, persistence,
+  broader coverage and integration are listed there as strong-model goals.
 - [NES work cards](emulators/nes.md): source-defect diagnosis precedes import.
 
 Selected sources are Walnut-CGB with minigb_apu and provisional PeakRacing/nes.
@@ -25,5 +24,6 @@ Current GB corrections improve independent tests but leave frozen-trace
 mismatches; follow the authoritative correction policy instead of weakening
 fixtures or reverting verified corrections merely to match the old C baseline.
 
-Only the bounded host work cards are ready for Luna. Firmware integration, ownership cleanup,
-persistence implementation and additional emulator features remain later work.
+Only the bounded host goals are ready for low-cost runs. Firmware integration,
+ownership/API design, persistence and additional emulator features need a
+strong model or human review.

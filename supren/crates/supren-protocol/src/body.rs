@@ -155,6 +155,16 @@ pub struct CalibrationBody {
     pub target: u8,
 }
 
+/// `StartGame`: the game's display name, and what to open in it (empty for
+/// nothing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartGameBody<'a> {
+    #[serde(borrow)]
+    pub name: &'a [u8],
+    #[serde(borrow)]
+    pub arg: &'a [u8],
+}
+
 /// `Error` response. `id` is the entity the request named, when it named one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
@@ -163,7 +173,7 @@ pub struct ErrorBody {
 }
 
 /// A response that is only a result: `ResetAllResp`, `EnterMassStorageResp`,
-/// `ExitMassStorageResp`, `StartCalibrationResp` and the file status replies. `0` is success.
+/// `ExitMassStorageResp`, `StartCalibrationResp`, `StartGameResp` and the file status replies. `0` is success.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusBody {
     pub status: u8,

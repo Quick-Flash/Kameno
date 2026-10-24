@@ -107,6 +107,9 @@ pub enum GameAudioEvent {
     CelesteMusic(i16),
     BloodMoonSfx(u8),
     BloodMoonMusic(i16),
+    /// The Game Boy stream started: wakes the mixer, which then plays it
+    /// for as long as it streams.
+    GameBoyStream,
 }
 
 /// Which save-slot flow the save-slot picker overlay is showing — reached

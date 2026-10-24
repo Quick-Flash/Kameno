@@ -28,14 +28,14 @@ use embassy_time::Instant;
 use supren_games::rng::{RandomGenerator, XorShift64};
 use supren_protocol::messages::ErrorCode;
 
-type SdStream = block_device_adapters::BufStream<crate::driver::sd_init::SdCard, 512>;
+type SdStream = block_device_adapters::BufStream<super::gb_card::SharedCard, 512>;
 type FatFsStorage = block_device_adapters::StreamSlice<&'static mut SdStream>;
-type FatFs = embedded_fatfs::FileSystem<
+pub(crate) type FatFs = embedded_fatfs::FileSystem<
     FatFsStorage,
     embedded_fatfs::DefaultTimeProvider,
     embedded_fatfs::LossyOemCpConverter,
 >;
-type FatFile = embedded_fatfs::File<
+pub(crate) type FatFile = embedded_fatfs::File<
     'static,
     FatFsStorage,
     embedded_fatfs::DefaultTimeProvider,
@@ -45,6 +45,7 @@ static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
 // SD owner initializes once, then moves this exclusive reference into FAT.
 // Keeping sector cache here avoids copying it through mount futures/wrappers.
 static SD_STREAM: StaticCell<SdStream> = StaticCell::new();
+static SD_CARD: StaticCell<crate::driver::sd_init::SdCard> = StaticCell::new();
 
 pub(crate) async fn handle_file_op(fs: &'static FatFs, req: FileOpRequest) -> FileOpReply {
     match req {
@@ -141,9 +142,9 @@ pub(crate) async fn handle_list(fs: &'static FatFs, path: &[u8], start_index: u1
     }
 }
 
-fn entry_name_into<IO, TP, OCC>(
+pub(crate) fn entry_name_into<IO, TP, OCC>(
     entry: &embedded_fatfs::DirEntry<'_, IO, TP, OCC>,
-    out: &mut [u8; FILE_NAME_MAX_LEN],
+    out: &mut [u8],
 ) -> usize
 where
     IO: embedded_fatfs::ReadWriteSeek,
@@ -278,6 +279,7 @@ async fn init_filesystem(
     let Ok((card, _)) = init_sd_card(spi, cs).await else {
         serve_file_op_errors_forever(handle, requests, replies).await;
     };
+    let card = super::gb_card::SharedCard::publish(SD_CARD.init(card));
     let storage = SD_STREAM.init(SdStream::new(card));
     let Ok(mbr) = embedded_partitions::mbr::Mbr::new(storage).await else {
         serve_file_op_errors_forever(handle, requests, replies).await;
@@ -294,7 +296,9 @@ async fn init_filesystem(
     else {
         serve_file_op_errors_forever(handle, requests, replies).await;
     };
-    FILESYSTEM.init(filesystem)
+    let fs = FILESYSTEM.init(filesystem);
+    super::gb_card::publish_fs(fs);
+    fs
 }
 
 /// Permanent SD owner; initialization failures keep serving explicit error replies.
@@ -312,11 +316,28 @@ pub async fn sd_card_task(
     let fs = init_filesystem(handle, spi, cs, &mut requests, &mut replies).await;
     let mut current_file: Option<WavReader<FatFile>> = None;
     loop {
-        let selected = embassy_futures::select::select(
+        // The Game Boy session's request goes first: music reads arrive back
+        // to back and would otherwise starve it.
+        let selected = embassy_futures::select::select3(
+            super::gb_card::LEND_REQUEST.wait(),
             embassy_futures::select::select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive()),
             requests.receive(),
         )
         .await;
+        let selected = match selected {
+            embassy_futures::select::Either3::First(ticket) => {
+                current_file = None;
+                super::gb_card::lend(ticket, &mut requests, &mut replies).await;
+                handle.update_stats();
+                continue;
+            }
+            embassy_futures::select::Either3::Second(request) => {
+                embassy_futures::select::Either::First(request)
+            }
+            embassy_futures::select::Either3::Third(request) => {
+                embassy_futures::select::Either::Second(request)
+            }
+        };
         match selected {
             embassy_futures::select::Either::First(file_request) => match file_request {
                 embassy_futures::select::Either::First(request) => {

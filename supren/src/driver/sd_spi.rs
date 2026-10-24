@@ -155,7 +155,12 @@ impl SdSpiBus {
         // Busy/token loops must suspend even when every SPI call finishes
         // inline, keeping card timeouts and executor peers live.
         self.small_calls = self.small_calls.saturating_add(1);
-        if self.small_calls > POLL_BACKOFF_AFTER {
+        // Lent to the Game Boy session, the card is polled under `block_on`
+        // by a runner that waits for it anyway: a pause only delays the
+        // block (without them a read took 532 µs instead of 602).
+        if self.small_calls > POLL_BACKOFF_AFTER
+            && !super::sd_init::CARD_DELAY_POLLS.load(Ordering::Relaxed)
+        {
             Plan::FifoAfterBackoff
         } else {
             Plan::Fifo
@@ -170,7 +175,12 @@ impl SdSpiBus {
             Plan::Dma => false,
             Plan::Fifo => true,
             Plan::FifoAfterBackoff => {
-                embassy_time::Timer::after_micros(POLL_BACKOFF_US).await;
+                // Polls the clock instead under `block_on` (Game Boy session).
+                embedded_hal_async::delay::DelayNs::delay_us(
+                    &mut super::sd_init::CardDelay,
+                    POLL_BACKOFF_US as u32,
+                )
+                .await;
                 true
             }
         }

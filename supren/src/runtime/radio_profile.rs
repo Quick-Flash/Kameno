@@ -29,6 +29,7 @@ use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
 use crate::tasks::audio::audio_task;
 use crate::tasks::crsf::crsf_task;
 use crate::tasks::display::display_task;
+use crate::tasks::gb_emu::gb_emu_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
 use crate::tasks::rm2::rm2_bluetooth_task;
@@ -136,6 +137,7 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
                 )
             },
             { name = "NEOPIXEL", task = neopixel_task(neopixel) },
+            { name = "GB_EMU", task = gb_emu_task() },
             {
                 name = "AUDIO",
                 task = audio_task(playback_requests_tx, playback_replies_rx, audio.i2s)

@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""Link supren-gb as a no_std RP2350 dependency with Rust audio callbacks."""
+"""Link supren-gb as a no_std RP2350 dependency with a non-slice ROM host."""
 import os
 from pathlib import Path
 import subprocess
@@ -32,22 +32,30 @@ SOURCE = """\
 #![no_std]
 #![no_main]
 
-use core::mem::MaybeUninit;
-use supren_gb::core::{gb_reset, gb_s};
+use supren_gb::core::{Gb, Host};
 
-static mut GB: MaybeUninit<gb_s> = MaybeUninit::uninit();
+/// Stands in for a flash- or SD-backed cartridge: bytes come from a function
+/// of the address, not from a slice.
+struct Computed;
+
+impl Host for Computed {
+    fn rom_read(&mut self, addr: u32) -> u8 {
+        (addr ^ (addr >> 8)) as u8
+    }
+    fn rom_len(&self) -> u32 {
+        0x8000
+    }
+}
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! { loop {} }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn _start() -> ! {
-    let gb = &raw mut GB;
-    // SAFETY: this single-entry probe exclusively owns GB.
-    unsafe {
-        gb.write(MaybeUninit::zeroed());
-        gb_reset(&mut *(*gb).as_mut_ptr());
-    }
+pub extern "C" fn _start() -> ! {
+    let mut gb = Gb::new(Computed);
+    let _ = core::hint::black_box(gb.init());
+    gb.run_frame();
+    core::hint::black_box(&gb);
     loop {}
 }
 """

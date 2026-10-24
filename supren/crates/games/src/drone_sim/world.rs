@@ -209,7 +209,8 @@ impl Gate {
     /// A bearing cue for an exit, including exits beyond the draw distance.
     #[no_panic]
     pub fn bearing(&self, position: [f32; 3], basis: [[f32; 3]; 3]) -> &'static str {
-        let offset = [0, 1, 2].map(|axis| self.center[axis] - position[axis]);
+        let [cx, cy, cz] = self.center;
+        let offset = [cx - position[0], cy - position[1], cz - position[2]];
         let [right, up, forward] = basis.map(|axis| dot(offset, axis));
         if forward > right.abs() + up.abs() {
             "AHEAD"

@@ -101,7 +101,13 @@ pub fn unused_dependencies(project_root: &Path) -> Result<(), DynError> {
         for member in &selected {
             args.extend(["-p", &member.name]);
         }
+        // Libraries plus the firmware binary only: a member may also ship a
+        // host-only binary (supren-gb's `gb_reference` needs `std`), and
+        // every firmware member is otherwise a library.
         args.extend([
+            "--lib",
+            "--bin",
+            FIRMWARE_PACKAGE,
             "--target",
             TARGET_TRIPLE,
             "--no-default-features",

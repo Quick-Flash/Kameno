@@ -91,6 +91,34 @@ SECTIONS {
     } > RAM
 } INSERT BEFORE .data;
 
+/* Shared game-session buffers (supren_games::session_scratch). While a Game
+ * Boy machine exists its hot code (`.gb_ramfunc`) runs from their start,
+ * copied there from flash; the drone sim overwrites it otherwise. The
+ * buffers are not zeroed at boot (any bytes are valid for them). */
+SECTIONS {
+    .gb_session (NOLOAD) : ALIGN(8)
+    {
+        __gb_session_start = .;
+        KEEP(*(.bss.gb_session));
+        __gb_session_end = .;
+    } > RAM
+} INSERT BEFORE .bss;
+
+/* The code overlaps `.gb_session` on purpose (build.rs: --no-check-sections).
+ * It is the last RAM section, so the RAM cursor it advances past the
+ * buffers places nothing. */
+SECTIONS {
+    .gb_code __gb_session_start : ALIGN(8)
+    {
+        __gb_code_start = .;
+        *(.gb_ramfunc .gb_ramfunc.*);
+        . = ALIGN(8);
+        __gb_code_end = .;
+    } > RAM AT > FLASH
+    __gb_code_load = LOADADDR(.gb_code);
+    ASSERT(__gb_code_end <= __gb_session_end, "Game Boy code does not fit the session buffers")
+} INSERT AFTER .uninit;
+
 /* SRAM8 - dedicated bank for core 0 */
 SECTIONS {
     .sram8 : ALIGN(4)

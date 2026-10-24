@@ -2,38 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Function-wide unsafe operations are retained from the mechanical translation.
-// Narrowing these scopes belongs to the correctness-gated idiomatic cleanup.
-#![allow(unsafe_op_in_unsafe_fn)]
 
 // C2Rust output from Walnut-CGB; see retained upstream MIT license files.
-pub use crate::cpu::__gb_step_cpu_x;
-pub use crate::machine::{gb_colour_hash, gb_init, gb_init_serial, gb_reset, gb_run_frame, gb_set_bootrom, gb_set_rtc, gb_tick_rtc};
-pub use crate::bus::{__gb_read, __gb_read16, __gb_read32, __gb_write, __gb_write16, __gb_write32};
-pub use crate::lcd::gb_init_lcd;
-pub use crate::cartridge::{gb_get_rom_name, gb_get_save_size, gb_get_save_size_s};
-use crate::lcd::{__gb_draw_line, compare_sprites};
-use crate::cpu::__gb_execute_cb;
-pub use crate::peripherals::__gb_advance_peripherals;
-use crate::timing::{
-    __gb_catch_up_cpu_timer, __gb_halt_cycles_until_event, __gb_tick_cpu_bus, __gb_tick_oam_dma,
-    __gb_tick_timer, __gb_timer_cycles_until_edge, __gb_timer_signal, __gb_increment_tima,
-    __gb_oam_dma_byte,
-};
-use crate::apu::{
-    minigb_apu_audio_callback, minigb_apu_audio_init, minigb_apu_audio_read, minigb_apu_audio_write,
-};
+use crate::apu::{minigb_apu_audio_read, minigb_apu_audio_write};
 
 /// Audio register access through the APU owned by this core.
-pub(crate) unsafe fn audio_read(gb: &mut gb_s, addr: u16) -> u8 {
-    unsafe { minigb_apu_audio_read(&mut gb.apu, addr) }
-}
 
-pub(crate) unsafe fn audio_write(gb: &mut gb_s, addr: u16, val: u8) {
-    unsafe { minigb_apu_audio_write(&mut gb.apu, addr, val) }
-}
-/// Cartridge memory-bank controller. `RomOnly` is the zero value.
+
+
+/// Cartridge memory-bank controller. `RomOnly` is the zero value, which
+/// [`Gb::init_in_place`] relies on.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Mbc {
     #[default]
     RomOnly,
@@ -48,7 +28,7 @@ pub enum Mbc {
 /// `#[repr(transparent)]` keeps the array layout identical to `[u8; 256]`.
 /// Bitwise operators act on the raw byte, so register masks read the same as
 /// the hardware documentation.
-impl gb_s {
+impl<H: Host> Gb<H> {
     /// Reads `IO_JOYP`.
     #[inline]
     pub fn joyp(&self) -> u8 {
@@ -350,19 +330,17 @@ io_reg_bitop!(BitAnd, bitand, &);
 io_reg_bitop!(BitOr, bitor, |);
 io_reg_bitop!(BitXor, bitxor, ^);
 
-#[derive(Copy, Clone)]
+/// `repr(C)` keeps the hot small fields at the start: Thumb-2 loads reach
+/// 4 KiB offsets in one instruction, so they must not sit behind the memories.
+/// The host goes last because it may hold large buffers.
 #[repr(C)]
-pub struct gb_s {
-    pub gb_rom_read: Option<fn(&mut gb_s, u32) -> u8>,
-    pub gb_rom_read_16bit: Option<fn(&mut gb_s, u32) -> u16>,
-    pub gb_rom_read_32bit: Option<fn(&mut gb_s, u32) -> u32>,
-    pub gb_cart_ram_read: Option<fn(&mut gb_s, u32) -> u8>,
-    pub gb_cart_ram_write: Option<fn(&mut gb_s, u32, u8) -> ()>,
-    pub gb_error: Option<fn(&mut gb_s, gb_error_e, u16) -> ()>,
-    pub gb_serial_tx: Option<fn(&mut gb_s, u8) -> ()>,
-    pub gb_serial_rx: Option<fn(&mut gb_s, &mut u8) -> gb_serial_rx_ret_e>,
-    pub gb_bootrom_read: Option<fn(&mut gb_s, u32) -> u8>,
+pub struct Gb<H> {
     pub flags: CoreFlags,
+    pub cpu_reg: Registers,
+    pub counter: Counters,
+    pub cgb: CgbState,
+    pub display: DisplayState,
+    pub direct: DirectIo,
     pub mbc: Mbc,
     pub cart_ram: u8,
     pub num_rom_banks_mask: u16,
@@ -371,67 +349,218 @@ pub struct gb_s {
     pub cart_ram_bank: u8,
     pub enable_cart_ram: u8,
     pub cart_mode_select: u8,
-    pub rtc_latched: cart_rtc,
-    pub rtc_real: cart_rtc,
-    pub cpu_reg: cpu_registers_s,
-    pub counter: count_s,
-    pub wram: [u8; 32768],
-    pub vram: [u8; 16384],
-    pub oam: [u8; 160],
+    pub rtc_latched: [u8; 5],
+    pub rtc_real: [u8; 5],
     pub hram_io: [IoReg; 256],
-    pub display: DisplayState,
-    pub cgb: CgbState,
-    pub direct: DirectIo,
-    pub apu: crate::apu::minigb_apu_ctx,
+    pub apu: crate::apu::ApuCtx,
+    pub oam: [u8; 160],
+    pub vram: [u8; 16384],
+    pub wram: [u8; 32768],
+    /// Cartridge storage and outputs, owned by this instance.
+    pub host: H,
 }
-#[derive(Copy, Clone, BitfieldStruct)]
-#[repr(C)]
+/// What a [`Gb`] needs from its owner: cartridge storage and the optional
+/// outputs. Each emulator instance owns one host, so two instances (for example
+/// both ends of a link cable) never share state through the core.
+///
+/// Only [`Host::rom_read`] and [`Host::rom_len`] are required. The defaults
+/// behave like an absent C callback: no cartridge RAM, no boot ROM, no line
+/// output, and an unconnected serial port.
+pub trait Host {
+    /// Reads cartridge ROM at a linear offset (bank * 0x4000 + address).
+    fn rom_read(&mut self, addr: u32) -> u8;
+    /// Size of the cartridge image in bytes; `Gb::init` rejects headers that
+    /// declare more banks than this.
+    fn rom_len(&self) -> u32;
+    fn rom_read16(&mut self, addr: u32) -> u16 {
+        u16::from(self.rom_read(addr)) | (u16::from(self.rom_read(addr.wrapping_add(1))) << 8)
+    }
+    fn rom_read32(&mut self, addr: u32) -> u32 {
+        u32::from(self.rom_read16(addr)) | (u32::from(self.rom_read16(addr.wrapping_add(2))) << 16)
+    }
+    fn cart_ram_read(&mut self, _addr: u32) -> u8 {
+        0xff
+    }
+    fn cart_ram_write(&mut self, _addr: u32, _value: u8) {}
+    /// Reports an invalid access or opcode. The core continues afterwards.
+    fn error(&mut self, _kind: GbError, _addr: u16) {}
+    /// Whether a boot ROM is mapped at reset.
+    fn has_bootrom(&self) -> bool {
+        false
+    }
+    fn bootrom_read(&mut self, _addr: u32) -> u8 {
+        0xff
+    }
+    /// Whether the core should render lines. When false, line rendering is
+    /// skipped entirely.
+    fn draws_lines(&self) -> bool {
+        false
+    }
+    /// Receives one rendered line of palette indices. `cgb` holds the palette
+    /// RAM needed to turn CGB indices into colors.
+    fn draw_line(&mut self, _cgb: &CgbState, _pixels: &[u8; 160], _line: u8) {}
+    fn serial_tx(&mut self, _byte: u8) {}
+    fn serial_rx(&mut self, _byte: &mut u8) -> GbSerialRxRet {
+        GbSerialRxRet::NoConnection
+    }
+    /// Profiling: the core is entering `zone`. Calls nest; time outside any
+    /// zone belongs to [`ProfileZone::Cpu`]. The empty defaults compile away.
+    #[inline(always)]
+    fn profile_enter(&mut self, _zone: ProfileZone) {}
+    /// Profiling: the core is leaving the innermost zone.
+    #[inline(always)]
+    fn profile_exit(&mut self) {}
+}
+
+/// Where emulation time goes, for [`Host::profile_enter`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ProfileZone {
+    /// Instruction execution and bus accesses (everything not below).
+    Cpu = 0,
+    /// The DIV/TIMA per-cycle loop.
+    Timer = 1,
+    /// Audio channel and frame-sequencer advance.
+    Apu = 2,
+    /// The OAM DMA per-cycle loop.
+    OamDma = 3,
+    /// LCD state machine, serial, RTC and HDMA after each instruction.
+    Peripherals = 4,
+    /// Rendering one LCD line, including the host's `draw_line`.
+    Render = 5,
+}
+
+impl ProfileZone {
+    /// Number of zones.
+    pub const COUNT: usize = 6;
+}
+
+impl<H: Host> Gb<H> {
+    /// Builds the same machine as [`Gb::new`] directly in `slot`, so the
+    /// ~50 KB value never passes through the stack (firmware task stacks are
+    /// smaller than the machine).
+    ///
+    /// # Safety
+    ///
+    /// `slot` must be valid for writes and aligned for `Gb<H>`. Any previous
+    /// value is overwritten without being dropped. On return the value is
+    /// fully initialized.
+    pub unsafe fn init_in_place(slot: *mut Self, host: H) {
+        // SAFETY: the caller guarantees `slot` is writable and aligned. Every
+        // field except `host` is integers, bools, arrays of those, or `Mbc`
+        // (`repr(u8)` with zero = `RomOnly`), so all-zero bytes are a valid
+        // value and equal `Gb::new`'s defaults. `host` is then written
+        // without reading or dropping the zeroed bytes.
+        unsafe {
+            core::ptr::write_bytes(slot, 0, 1);
+            core::ptr::addr_of_mut!((*slot).host).write(host);
+        }
+    }
+
+    /// Returns to the powered-off state of [`Gb::new`], keeping the host.
+    pub fn reinit(&mut self) {
+        // SAFETY: `host` is moved out and straight back by `init_in_place`,
+        // which neither reads nor drops the old bytes and cannot fail.
+        unsafe {
+            let host = core::ptr::read(&self.host);
+            Self::init_in_place(self, host);
+        }
+    }
+
+    /// A powered-off machine that owns `host`. Call [`Gb::init`] next.
+    pub fn new(host: H) -> Self {
+        Gb {
+            host,
+            flags: CoreFlags::default(),
+            mbc: Mbc::default(),
+            cart_ram: 0,
+            num_rom_banks_mask: 0,
+            num_ram_banks: 0,
+            selected_rom_bank: 0,
+            cart_ram_bank: 0,
+            enable_cart_ram: 0,
+            cart_mode_select: 0,
+            rtc_latched: [0; 5],
+            rtc_real: [0; 5],
+            cpu_reg: Registers::default(),
+            counter: Counters::default(),
+            wram: [0; 32768],
+            vram: [0; 16384],
+            oam: [0; 160],
+            hram_io: [IoReg(0); 256],
+            display: DisplayState::default(),
+            cgb: CgbState::default(),
+            direct: DirectIo::default(),
+            apu: crate::apu::ApuCtx::default(),
+        }
+    }
+}
+
+impl Default for CgbState {
+    fn default() -> Self {
+        CgbState {
+            cgb_mode: 0,
+            double_speed: 0,
+            double_speed_prep: 0,
+            wram_bank: 0,
+            wram_bank_offset: 0,
+            vram_bank: 0,
+            vram_bank_offset: 0,
+            fix_palette: [0; 64],
+            oam_palette: [0; 64],
+            bg_palette: [0; 64],
+            oam_palette_id: 0,
+            bg_palette_id: 0,
+            oam_palette_inc: 0,
+            bg_palette_inc: 0,
+            dma_active: 0,
+            dma_mode: 0,
+            dma_size: 0,
+            dma_source: 0,
+            dma_dest: 0,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Default)]
 pub struct DirectIo {
-    #[bitfield(name = "interlace", ty = "bool", bits = "0..=0")]
-    #[bitfield(name = "frame_skip", ty = "bool", bits = "1..=1")]
-    pub interlace_frame_skip: [u8; 1],
+    pub interlace: bool,
+    pub frame_skip: bool,
     pub joypad: u8,
 }
 #[derive(Copy, Clone)]
-#[repr(C)]
 pub struct CgbState {
-    pub cgbMode: u8,
-    pub doubleSpeed: u8,
-    pub doubleSpeedPrep: u8,
-    pub wramBank: u8,
-    pub wramBankOffset: u16,
-    pub vramBank: u8,
-    pub vramBankOffset: u16,
-    pub fixPalette: [u16; 64],
-    pub OAMPalette: [u8; 64],
-    pub BGPalette: [u8; 64],
-    pub OAMPaletteID: u8,
-    pub BGPaletteID: u8,
-    pub OAMPaletteInc: u8,
-    pub BGPaletteInc: u8,
-    pub dmaActive: u8,
-    pub dmaMode: u8,
-    pub dmaSize: u8,
-    pub dmaSource: u16,
-    pub dmaDest: u16,
+    pub cgb_mode: u8,
+    pub double_speed: u8,
+    pub double_speed_prep: u8,
+    pub wram_bank: u8,
+    pub wram_bank_offset: u16,
+    pub vram_bank: u8,
+    pub vram_bank_offset: u16,
+    pub fix_palette: [u16; 64],
+    pub oam_palette: [u8; 64],
+    pub bg_palette: [u8; 64],
+    pub oam_palette_id: u8,
+    pub bg_palette_id: u8,
+    pub oam_palette_inc: u8,
+    pub bg_palette_inc: u8,
+    pub dma_active: u8,
+    pub dma_mode: u8,
+    pub dma_size: u8,
+    pub dma_source: u16,
+    pub dma_dest: u16,
 }
-#[derive(Copy, Clone, BitfieldStruct)]
-#[repr(C)]
+#[derive(Copy, Clone, Default)]
 pub struct DisplayState {
-    pub lcd_draw_line: Option<fn(&mut gb_s, &[u8], u8) -> ()>,
     pub bg_palette: [u8; 4],
     pub sp_palette: [u8; 8],
     pub window_clear: u8,
-    pub WY: u8,
-    #[bitfield(name = "frame_skip_count", ty = "bool", bits = "0..=0")]
-    #[bitfield(name = "interlace_count", ty = "bool", bits = "1..=1")]
-    pub frame_skip_count_interlace_count: [u8; 1],
-    #[bitfield(padding)]
-    pub _padding: [u8; 1],
+    pub window_y: u8,
+    pub frame_skip_count: bool,
+    pub interlace_count: bool,
 }
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct count_s {
+#[derive(Copy, Clone, Default)]
+pub struct Counters {
     pub lcd_count: u32,
     pub div_count: u32,
     pub tima_count: u32,
@@ -455,110 +584,147 @@ pub struct count_s {
     pub serial_count: u32,
     pub rtc_count: u32,
     pub lcd_off_count: u32,
+    /// Instructions shorter than this many cycles reach no timer, LCD or RTC
+    /// event, so they only advance counters. Derived; zero forces the full
+    /// path, which recomputes it.
+    pub quiet_cycles: u32,
+    /// Cycles of quiet instructions not yet applied to the divider, APU wave
+    /// timer, LCD and RTC counters. Only `run_frame` defers; everything that
+    /// reads those counters calls `flush_quiet` first.
+    pub quiet_pending: u32,
 }
 
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct cpu_registers_s {
-    pub f: FlagsRegister,
+#[derive(Copy, Clone, Default)]
+pub struct Registers {
+    pub f: u8,
     pub a: u8,
-    pub bc: BcRegister,
-    pub de: DeRegister,
-    pub hl: HlRegister,
-    pub sp: SpRegister,
-    pub pc: PcRegister,
+    pub bc: u16,
+    pub de: u16,
+    pub hl: u16,
+    pub sp: u16,
+    pub pc: u16,
 }
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub union PcRegister {
-    pub bytes: PcBytes,
-    pub reg: u16,
+
+/// Byte halves of the 16-bit register pairs. `b` is the high byte of `bc`,
+/// `c` the low byte, and so on; `pc_c`/`pc_p` are the low/high bytes of `pc`.
+impl Registers {
+    #[inline]
+    pub fn b(&self) -> u8 {
+        (self.bc >> 8) as u8
+    }
+    #[inline]
+    pub fn set_b(&mut self, value: u8) {
+        self.bc = (self.bc & 0x00ff) | (u16::from(value) << 8);
+    }
+
+    #[inline]
+    pub fn c(&self) -> u8 {
+        self.bc as u8
+    }
+    #[inline]
+    pub fn set_c(&mut self, value: u8) {
+        self.bc = (self.bc & 0xff00) | u16::from(value);
+    }
+
+    #[inline]
+    pub fn d(&self) -> u8 {
+        (self.de >> 8) as u8
+    }
+    #[inline]
+    pub fn set_d(&mut self, value: u8) {
+        self.de = (self.de & 0x00ff) | (u16::from(value) << 8);
+    }
+
+    #[inline]
+    pub fn e(&self) -> u8 {
+        self.de as u8
+    }
+    #[inline]
+    pub fn set_e(&mut self, value: u8) {
+        self.de = (self.de & 0xff00) | u16::from(value);
+    }
+
+    #[inline]
+    pub fn h(&self) -> u8 {
+        (self.hl >> 8) as u8
+    }
+    #[inline]
+    pub fn set_h(&mut self, value: u8) {
+        self.hl = (self.hl & 0x00ff) | (u16::from(value) << 8);
+    }
+
+    #[inline]
+    pub fn l(&self) -> u8 {
+        self.hl as u8
+    }
+    #[inline]
+    pub fn set_l(&mut self, value: u8) {
+        self.hl = (self.hl & 0xff00) | u16::from(value);
+    }
+
+    #[inline]
+    pub fn s(&self) -> u8 {
+        (self.sp >> 8) as u8
+    }
+    #[inline]
+    pub fn set_s(&mut self, value: u8) {
+        self.sp = (self.sp & 0x00ff) | (u16::from(value) << 8);
+    }
+
+    #[inline]
+    pub fn p(&self) -> u8 {
+        self.sp as u8
+    }
+    #[inline]
+    pub fn set_p(&mut self, value: u8) {
+        self.sp = (self.sp & 0xff00) | u16::from(value);
+    }
+
+    #[inline]
+    pub fn pc_c(&self) -> u8 {
+        self.pc as u8
+    }
+    #[inline]
+    pub fn set_pc_c(&mut self, value: u8) {
+        self.pc = (self.pc & 0xff00) | u16::from(value);
+    }
+
+    #[inline]
+    pub fn pc_p(&self) -> u8 {
+        (self.pc >> 8) as u8
+    }
+    #[inline]
+    pub fn set_pc_p(&mut self, value: u8) {
+        self.pc = (self.pc & 0x00ff) | (u16::from(value) << 8);
+    }
+
+    /// Reads one flag bit (`FLAG_Z`, `FLAG_N`, `FLAG_H` or `FLAG_C`) as 0 or 1.
+    #[inline]
+    pub fn flag(&self, mask: u8) -> u8 {
+        (self.f & mask) >> mask.trailing_zeros()
+    }
+    /// Sets or clears one flag bit. Only the low bit of `value` is used.
+    #[inline]
+    pub fn set_flag(&mut self, mask: u8, value: u8) {
+        self.f = if value & 1 != 0 { self.f | mask } else { self.f & !mask };
+    }
 }
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct PcBytes {
-    pub c: u8,
-    pub p: u8,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub union SpRegister {
-    pub bytes: SpBytes,
-    pub reg: u16,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct SpBytes {
-    pub p: u8,
-    pub s: u8,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub union HlRegister {
-    pub bytes: HlBytes,
-    pub reg: u16,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct HlBytes {
-    pub l: u8,
-    pub h: u8,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub union DeRegister {
-    pub bytes: DeBytes,
-    pub reg: u16,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct DeBytes {
-    pub e: u8,
-    pub d: u8,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub union BcRegister {
-    pub bytes: BcBytes,
-    pub reg: u16,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct BcBytes {
-    pub c: u8,
-    pub b: u8,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub union FlagsRegister {
-    pub f_bits: FlagBits,
-    pub reg: u8,
-}
-#[derive(Copy, Clone, BitfieldStruct)]
-#[repr(C)]
-pub struct FlagBits {
-    #[bitfield(name = "state", ty = "u8", bits = "0..=3")]
-    #[bitfield(name = "c", ty = "u8", bits = "4..=4")]
-    #[bitfield(name = "h", ty = "u8", bits = "5..=5")]
-    #[bitfield(name = "n", ty = "u8", bits = "6..=6")]
-    #[bitfield(name = "z", ty = "u8", bits = "7..=7")]
-    pub bits: [u8; 1],
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub union cart_rtc {
-    pub reg: RtcRegisters,
-    pub bytes: [u8; 5],
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct RtcRegisters {
-    pub sec: u8,
-    pub min: u8,
-    pub hour: u8,
-    pub yday: u8,
-    pub high: u8,
-}
+
+/// Flag bits of the `f` register. The low nibble is always zero.
+pub const FLAG_Z: u8 = 0x80;
+pub const FLAG_N: u8 = 0x40;
+pub const FLAG_H: u8 = 0x20;
+pub const FLAG_C: u8 = 0x10;
+
+/// Real-time clock registers, stored as five bytes in this order.
+/// `RTC_DAY_LOW` is the low byte of the day counter and `RTC_DAY_HIGH` holds
+/// its high bit plus the halt and carry flags.
+pub const RTC_SEC: usize = 0;
+pub const RTC_MIN: usize = 1;
+pub const RTC_HOUR: usize = 2;
+pub const RTC_DAY_LOW: usize = 3;
+pub const RTC_DAY_HIGH: usize = 4;
+
 #[derive(Copy, Clone, Default)]
 pub struct CoreFlags {
     pub gb_halt: bool,
@@ -566,20 +732,30 @@ pub struct CoreFlags {
     pub gb_frame: bool,
     pub lcd_blank: bool,
     pub cart_is_mbc3: bool,
+    /// Set by an undefined opcode: the CPU stops fetching for good while the
+    /// rest of the machine keeps running.
+    pub cpu_locked: bool,
 }
-pub type gb_serial_rx_ret_e = u32;
-pub const GB_SERIAL_RX_NO_CONNECTION: gb_serial_rx_ret_e = 1;
-pub const GB_SERIAL_RX_SUCCESS: gb_serial_rx_ret_e = 0;
-pub type gb_error_e = u32;
-pub const GB_INVALID_MAX: gb_error_e = 5;
-pub const GB_HALT_FOREVER: gb_error_e = 4;
-pub const GB_INVALID_WRITE: gb_error_e = 3;
-pub const GB_INVALID_READ: gb_error_e = 2;
-pub const GB_INVALID_OPCODE: gb_error_e = 1;
-pub const GB_UNKNOWN_ERROR: gb_error_e = 0;
+/// Result of the serial receive callback.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum GbSerialRxRet {
+    Success = 0,
+    NoConnection = 1,
+}
+
+/// Error kinds reported through the core error callback.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum GbError {
+    UnknownError = 0,
+    InvalidOpcode = 1,
+    InvalidRead = 2,
+    InvalidWrite = 3,
+    HaltForever = 4,
+}
 #[derive(Copy, Clone)]
-#[repr(C)]
-pub struct tm {
+pub struct Tm {
     pub tm_sec: i32,
     pub tm_min: i32,
     pub tm_hour: i32,
@@ -592,17 +768,19 @@ pub struct tm {
     pub tm_gmtoff: i32,
 }
 #[derive(Copy, Clone)]
-#[repr(C)]
-pub struct sprite_data {
+pub struct SpriteData {
     pub sprite_number: u8,
     pub x: u8,
 }
-pub type gb_init_error_e = u32;
-pub const GB_INIT_INVALID_MAX: gb_init_error_e = 3;
-pub const GB_INIT_INVALID_CHECKSUM: gb_init_error_e = 2;
-pub const GB_INIT_CARTRIDGE_UNSUPPORTED: gb_init_error_e = 1;
-pub const GB_INIT_NO_ERROR: gb_init_error_e = 0;
-pub const INT_FAST16_MAX: i32 = i32::MAX;
+/// Errors returned by `gb_init` for an unusable cartridge image.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum GbInitError {
+    NoError = 0,
+    CartridgeUnsupported = 1,
+    InvalidChecksum = 2,
+}
+pub const INT_FAST16_MAX: u32 = 0x7fff_ffff;
 pub const SEEK_SET: i32 = 0;
 pub const SEEK_END: i32 = 2;
 pub const AUDIO_SAMPLE_RATE: i32 = 32768;
@@ -610,8 +788,6 @@ pub const AUDIO_SAMPLES: u32 =
     (AUDIO_SAMPLE_RATE as u64 * SCREEN_REFRESH_CYCLES as u64 / DMG_CLOCK_FREQ as u64) as u32;
 pub const AUDIO_SAMPLES_TOTAL: u32 =
     AUDIO_SAMPLES.wrapping_mul(2);
-pub const true_0: i32 = 1;
-pub const false_0: i32 = 0;
 /// Interrupt request bits shared by `IF` and `IE`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -634,7 +810,7 @@ impl Interrupt {
     }
 }
 pub const VRAM_SIZE: i32 = 0x4000;
-pub const OAM_SIZE: i32 = 0xa0;
+pub const OAM_SIZE: u32 = 0xa0;
 pub const VRAM_ADDR: i32 = 0x8000;
 pub const CART_RAM_ADDR: i32 = 0xa000;
 pub const WRAM_0_ADDR: i32 = 0xc000;
@@ -653,15 +829,15 @@ pub const HRAM_ADDR: i32 = 0xff80;
 pub const INTR_EN_ADDR: i32 = 0xffff;
 pub const ROM_BANK_SIZE: i32 = 0x4000;
 pub const CRAM_BANK_SIZE: i32 = 0x2000;
-pub const DIV_CYCLES: i32 = 256;
-pub const SERIAL_CYCLES: i32 = 4096;
+pub const DIV_CYCLES: u32 = 256;
+pub const SERIAL_CYCLES: u32 = 4096;
 pub const SERIAL_CYCLES_1KB: u32 =
-    (SERIAL_CYCLES as u32).wrapping_div(1);
+    SERIAL_CYCLES.wrapping_div(1);
 pub const SERIAL_CYCLES_32KB: u32 =
-    (SERIAL_CYCLES as u32).wrapping_div(32);
+    SERIAL_CYCLES.wrapping_div(32);
 pub const DMG_CLOCK_FREQ: u32 = 4194304;
 pub const SCREEN_REFRESH_CYCLES: u32 = 70224;
-pub const RTC_CYCLES: u32 = DMG_CLOCK_FREQ as u32;
+pub const RTC_CYCLES: u32 = DMG_CLOCK_FREQ;
 pub const SERIAL_SC_TX_START: u8 = 0x80;
 pub const SERIAL_SC_CLOCK_SRC: u8 = 0x1;
 pub const STAT_LYC_INTR: u8 = 0x40;
@@ -682,13 +858,13 @@ pub const LCDC_BG_ENABLE: u8 = 0x1;
 pub const LCD_VERT_LINES: u8 = 154;
 pub const LCD_WIDTH: u8 = 160;
 pub const LCD_HEIGHT: u8 = 144;
-pub const LCD_LINE_CYCLES: i32 = 456;
+pub const LCD_LINE_CYCLES: u32 = 456;
 pub const LCD_MODE0_HBLANK_MAX_DRUATION: i32 = 204;
 pub const LCD_MODE2_OAM_SCAN_DURATION: i32 = 80;
-pub const LCD_MODE3_LCD_DRAW_MIN_DURATION: i32 = 172;
-pub const LCD_FRAME_CYCLES: i32 = LCD_LINE_CYCLES * LCD_VERT_LINES as i32;
-pub const LCD_MODE2_OAM_SCAN_END: i32 = 80;
-pub const LCD_MODE3_LCD_DRAW_END: i32 =
+pub const LCD_MODE3_LCD_DRAW_MIN_DURATION: u32 = 172;
+pub const LCD_FRAME_CYCLES: u32 = LCD_LINE_CYCLES * LCD_VERT_LINES as u32;
+pub const LCD_MODE2_OAM_SCAN_END: u32 = 80;
+pub const LCD_MODE3_LCD_DRAW_END: u32 =
     LCD_MODE2_OAM_SCAN_END + LCD_MODE3_LCD_DRAW_MIN_DURATION;
 pub const VRAM_TILES_1: i32 = 0x8000 - VRAM_ADDR;
 pub const VRAM_TILES_2: i32 = 0x8800 - VRAM_ADDR;
@@ -709,11 +885,11 @@ pub const OBJ_BANK: i32 = 0x8;
 pub const OBJ_CGB_PALETTE: i32 = 0x7;
 pub const ROM_HEADER_CHECKSUM_LOC: i32 = 0x14d;
 #[inline]
-pub(crate) unsafe fn bgr555_to_rgb565_accurate(mut c: u16) -> u16 {
-    let mut r: u16 = (c as i32 & 0x1f) as u16;
+pub(crate) fn bgr555_to_rgb565_accurate(c: u16) -> u16 {
+    let r: u16 = (c as i32 & 0x1f) as u16;
     let mut g: u16 = (c as i32 >> 5
         & 0x1f) as u16;
-    let mut b: u16 = (c as i32 >> 10
+    let b: u16 = (c as i32 >> 10
         & 0x1f) as u16;
     g = ((g as i32) << 1
         | g as i32 >> 4) as u16;
@@ -759,34 +935,71 @@ pub const ROM_TITLE_END_ADDR: i32 = 0x143;
 
 
 #[cfg(test)]
+mod flag_tests {
+    use super::*;
+
+    /// The F register's low nibble is never set: flag writes touch only their
+    /// own bit, so no sequence of writes can leave low bits behind.
+    #[test]
+    fn flag_writes_keep_low_nibble_zero() {
+        let mut regs = Registers {
+            f: 0,
+            a: 0,
+            bc: 0,
+            de: 0,
+            hl: 0,
+            sp: 0,
+            pc: 0,
+        };
+        for value in [0u8, 1, 0xfe, 0xff] {
+            regs.set_flag(FLAG_Z, value);
+            regs.set_flag(FLAG_N, value);
+            regs.set_flag(FLAG_H, value);
+            regs.set_flag(FLAG_C, value);
+            assert_eq!(regs.f & 0x0f, 0);
+        }
+        regs.set_flag(FLAG_Z, 1);
+        assert_eq!(regs.flag(FLAG_Z), 1);
+        assert_eq!(regs.flag(FLAG_C), 1);
+        regs.set_flag(FLAG_Z, 0);
+        assert_eq!(regs.flag(FLAG_Z), 0);
+        assert_eq!(regs.flag(FLAG_C), 1);
+    }
+}
+
+#[cfg(test)]
 mod timer_tests {
     use super::*;
 
     // Blargg's start_timer loop observes TIMA across three M-cycles. With the
     // four possible machine-cycle phases it must find a zero within four loops.
     // Source: gb-test-roms c240dd7, instr_timing/source/common/timer.s.
-    fn timer_sync_rom(_gb: &mut gb_s, address: u32) -> u8 {
-        const PROGRAM: [u8; 8] = [0xaf, 0xe0, 0x05, 0xf0, 0x05, 0xb7, 0x20, 0xf8];
-        if (0x100..0x108).contains(&address) {
-            PROGRAM[(address - 0x100) as usize]
-        } else {
-            0
+    struct TimerSyncRom;
+
+    impl Host for TimerSyncRom {
+        fn rom_read(&mut self, address: u32) -> u8 {
+            const PROGRAM: [u8; 8] = [0xaf, 0xe0, 0x05, 0xf0, 0x05, 0xb7, 0x20, 0xf8];
+            if (0x100..0x108).contains(&address) {
+                PROGRAM[(address - 0x100) as usize]
+            } else {
+                0
+            }
+        }
+        fn rom_len(&self) -> u32 {
+            0x8000
         }
     }
 
     fn check_timer_sync_phase(phase: u32) {
-        let mut gb: std::boxed::Box<gb_s> = std::boxed::Box::new(unsafe { ::core::mem::zeroed() });
-        gb.gb_rom_read = Some(timer_sync_rom);
-        gb.cpu_reg.pc.reg = 0x100;
+        let mut gb = std::boxed::Box::new(Gb::new(TimerSyncRom));
+        gb.cpu_reg.pc = 0x100;
         gb.set_boot(1);
         gb.set_tac(0b101);
         gb.counter.div_count = phase;
 
         for _ in 0..20 {
-            // SAFETY: the private machine and immutable callback cover this
-            // bounded program; its only mapped accesses are timer registers.
-            unsafe { __gb_step_cpu_x(&mut *gb) };
-            if unsafe { gb.cpu_reg.pc.reg } == 0x108 {
+            gb.step_cpu_x();
+            if gb.cpu_reg.pc == 0x108 {
                 return;
             }
         }
@@ -815,21 +1028,21 @@ mod timer_tests {
 
     #[test]
     fn timer_overflow_reloads_after_four_t_cycles() {
-        let mut gb: gb_s = unsafe { ::core::mem::zeroed() };
+        let mut gb = std::boxed::Box::new(Gb::new(TimerSyncRom));
         gb.set_tac(0b101);
         gb.set_tima(0xff);
         gb.set_tma(0x5a);
         gb.counter.div_count = 15;
 
-        unsafe { __gb_tick_timer(&mut gb, 1) };
+        gb.tick_timer(1);
         assert_eq!(gb.tima(), 0);
         assert_eq!(gb.interrupt_flag() & Interrupt::Timer.mask() as u8, 0);
 
-        unsafe { __gb_tick_timer(&mut gb, 3) };
+        gb.tick_timer(3);
         assert_eq!(gb.tima(), 0);
         assert_eq!(gb.interrupt_flag() & Interrupt::Timer.mask() as u8, 0);
 
-        unsafe { __gb_tick_timer(&mut gb, 1) };
+        gb.tick_timer(1);
         assert_eq!(gb.tima(), 0x5a);
         assert_ne!(gb.interrupt_flag() & Interrupt::Timer.mask() as u8, 0);
     }
@@ -839,32 +1052,49 @@ mod timer_tests {
 mod lcd_timing_tests {
     use super::*;
 
-    fn halt_rom(_gb: &mut gb_s, address: u32) -> u8 {
-        if address == 0x100 { 0x76 } else { 0 }
+
+
+    /// HALT at the entry point.
+    struct HaltRom;
+
+    impl Host for HaltRom {
+        fn rom_read(&mut self, address: u32) -> u8 {
+            if address == 0x100 { 0x76 } else { 0 }
+        }
+        fn rom_len(&self) -> u32 {
+            0x8000
+        }
     }
 
-    fn nop_rom(_gb: &mut gb_s, _address: u32) -> u8 {
-        0
+    /// NOP everywhere.
+    struct NopRom;
+
+    impl Host for NopRom {
+        fn rom_read(&mut self, _address: u32) -> u8 {
+            0
+        }
+        fn rom_len(&self) -> u32 {
+            0x8000
+        }
     }
 
-    fn machine(
-        rom: fn(&mut gb_s, u32) -> u8,
+    fn machine<H: Host>(
+        rom: H,
         ly: u8,
         mode: u8,
         lcd_count: u32,
         speed: u8,
-    ) -> std::boxed::Box<gb_s> {
-        let mut gb: std::boxed::Box<gb_s> = std::boxed::Box::new(unsafe { ::core::mem::zeroed() });
-        gb.gb_rom_read = Some(rom);
-        gb.cpu_reg.pc.reg = 0x100;
+    ) -> std::boxed::Box<Gb<H>> {
+        let mut gb = std::boxed::Box::new(Gb::new(rom));
+        gb.cpu_reg.pc = 0x100;
         gb.set_boot(1);
         gb.set_lcdc(LCDC_ENABLE as u8);
         gb.set_stat(mode);
         gb.set_ly(ly);
         gb.set_interrupt_enable(Interrupt::VBlank.mask() as u8);
         gb.counter.lcd_count = lcd_count;
-        gb.cgb.cgbMode = u8::from(speed != 0);
-        gb.cgb.doubleSpeed = speed;
+        gb.cgb.cgb_mode = u8::from(speed != 0);
+        gb.cgb.double_speed = speed;
         gb.flags.lcd_blank = true;
         gb
     }
@@ -872,10 +1102,8 @@ mod lcd_timing_tests {
     fn check_halted_lines(speed: u8) {
         for ly in [0u8, 142, 143] {
             for (mode, start) in [(2u8, 0), (3, 80), (0, 252), (2, 79), (3, 251), (0, 452)] {
-                let mut gb = machine(halt_rom, ly, mode, start, speed);
-                // SAFETY: this private machine fetches one HALT from the
-                // immutable ROM and waits for its enabled VBlank interrupt.
-                unsafe { __gb_step_cpu_x(&mut *gb) };
+                let mut gb = machine(HaltRom, ly, mode, start, speed);
+                gb.step_cpu_x();
                 let expected = ((144 - u32::from(ly)) * 456 - start) << speed;
                 let divider =
                     u32::from(gb.div()) * 256 + gb.counter.div_count;
@@ -908,9 +1136,8 @@ mod lcd_timing_tests {
             for ly in [142u8, 153] {
                 for start in (456 - dots)..456 {
                     let mode = if ly < 144 { 0 } else { 1 };
-                    let mut gb = machine(nop_rom, ly, mode, start, speed);
-                    // SAFETY: one NOP on an exclusively owned mapped machine.
-                    unsafe { __gb_step_cpu_x(&mut *gb) };
+                    let mut gb = machine(NopRom, ly, mode, start, speed);
+                    gb.step_cpu_x();
                     assert_eq!(
                         gb.ly(),
                         if ly == 153 { 0 } else { ly + 1 }
@@ -924,5 +1151,18 @@ mod lcd_timing_tests {
                 }
             }
         }
+    }
+}
+
+
+impl<H: Host> Gb<H> {
+    pub(crate) fn audio_read(&mut self, addr: u16) -> u8 {
+        self.catch_up_cpu_timer(self.counter.cpu_bus_cycles.saturating_sub(1));
+        minigb_apu_audio_read(&mut self.apu, addr)
+    }
+    pub(crate) fn audio_write(&mut self, addr: u16, val: u8) {
+        self.catch_up_cpu_timer(self.counter.cpu_bus_cycles.saturating_sub(1));
+        self.apu.cgb_mode = self.cgb.cgb_mode != 0;
+        minigb_apu_audio_write(&mut self.apu, addr, val)
     }
 }

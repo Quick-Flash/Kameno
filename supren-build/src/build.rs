@@ -403,6 +403,22 @@ pub fn build_probe_elf(
     Ok(probe_elf_path(project_root, release))
 }
 
+/// Release probe ELF (RTT logging), built with cargo's output shown only on
+/// failure. For tools that print their own minimal report and then detach:
+/// RTT is non-blocking, so the radio keeps running without the probe.
+pub fn build_probe_release_elf_quiet(project_root: &Path) -> Result<std::path::PathBuf, DynError> {
+    require_probe_rs_031(project_root)?;
+    let mut args = probe_args("build", true, false)?;
+    if let Some(features) = args
+        .iter_mut()
+        .find(|arg| arg.contains("defmt-rtt-transport"))
+    {
+        features.push_str(",rtt-nonblocking,gb-diagnostics");
+    }
+    run_command_quiet("cargo", args, project_root, DEFMT_ENV)?;
+    Ok(probe_elf_path(project_root, true))
+}
+
 /// Checked-in ELF built from `supren-build/tests/fixtures/panic_fixture`.
 pub const PANIC_FIXTURE_ELF: &str = "supren-build/tests/fixtures/panic_fixture.elf";
 

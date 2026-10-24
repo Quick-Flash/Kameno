@@ -51,6 +51,8 @@ static mut GLYPH_CACHE: GlyphCache = GlyphCache::new();
 static mut ELRS_MENU: ElrsMenu = ElrsMenu::new();
 
 pub static CALIBRATION_REQUEST: Signal<CriticalSectionRawMutex, CalibrationTarget> = Signal::new();
+/// Game to open, from the USB `StartGame` request.
+pub static GAME_REQUEST: Signal<CriticalSectionRawMutex, supren_games::GameId> = Signal::new();
 
 // ── Backlight PWM dimming ─────────────────────────────────────────────────
 /// PWM `top` (counter wrap). Duty = `compare_b / (top + 1)`; a compare of
@@ -274,6 +276,10 @@ async fn display_task_impl(
                 CalibrationTarget::Buttons => renderer.start_button_calibration(),
                 CalibrationTarget::Sticks => renderer.start_stick_calibration(),
             }
+            input_received = true;
+        }
+        if let Some(game) = GAME_REQUEST.try_take() {
+            renderer.start_game(game);
             input_received = true;
         }
 

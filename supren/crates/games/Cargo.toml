@@ -24,6 +24,12 @@ postcard = { workspace = true }
 # own lib.rs doc comment.
 supren-render = { path = "../render-engine" }
 supren-games-macros = { path = "../supren-games-macros" }
+# Game Boy emulator core, used by the Game Boy entry.
+supren-gb = { path = "../supren-gb" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+# Game Boy diagnostics log to the debug console (firmware only).
+defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Host-only "std" time driver — matches supren-core's own dev-dependency
@@ -34,3 +40,9 @@ embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
 # figures against a real `postcard::to_allocvec` serialization, needs
 # `alloc`.
 postcard = { workspace = true, features = ["alloc"] }
+
+[features]
+# Game Boy device-tool diagnostics (`gameboy/diag.rs`): the `gb-play`
+# debug-console lines, `#profile` PC sampling and `#input` scripted buttons,
+# for `cargo xtask gb-play-device`. The firmware's probe build enables it.
+gb-diagnostics = ["dep:defmt"]

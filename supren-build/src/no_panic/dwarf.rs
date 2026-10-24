@@ -88,7 +88,7 @@ impl DebugInfo {
     /// DIE with code is traced through `abstract_origin` / `specification` to
     /// the declaration carrying its file and line. Absent key means no code:
     /// a bare declaration or abstract DIE can outlive code LLVM deleted.
-    pub fn code_ranges(&self, marked: &[&Function]) -> Result<CodeRanges, DynError> {
+    pub(super) fn code_ranges(&self, marked: &[&Function]) -> Result<CodeRanges, DynError> {
         let mut result = CodeRanges::new();
         if marked.is_empty() {
             return Ok(result);

@@ -14,7 +14,6 @@ name = "gb_reference"
 path = "src/bin/gb_reference.rs"
 
 [dependencies]
-c2rust-bitfields = { version = "=0.22.1", features = ["no_std"] }
 
 [dev-dependencies]
 serde = { workspace = true }

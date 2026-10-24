@@ -7,9 +7,13 @@ use std::{path::Path, process::Command};
 use supren_build::DynError;
 
 pub fn run(root: &Path, task: &str) -> Result<(), DynError> {
-    let status = Command::new("python3")
-        .arg(root.join("tools/emulators/check.py"))
-        .arg(task)
+    let mut command = Command::new("python3");
+    if task == "gb-public-coverage" {
+        command.arg(root.join("tools/emulators/gb-public-coverage.py"));
+    } else {
+        command.arg(root.join("tools/emulators/check.py")).arg(task);
+    }
+    let status = command
         .args(std::env::args_os().skip(2))
         .current_dir(root)
         .status()?;

@@ -4,269 +4,382 @@
 
 //! Per-instruction peripheral clocking: LCD scheduling, serial, RTC and timers.
 
-#![allow(unsafe_op_in_unsafe_fn)]
 
 use crate::core::*;
-use crate::lcd::*;
-use crate::timing::*;
-use crate::bus::*;
 
-pub unsafe fn __gb_advance_peripherals(gb: &mut gb_s, mut inst_cycles: u32) {
-    loop {
-        gb.counter.cpu_bus_timing = 0;
-        let timer_cycles = inst_cycles.saturating_sub(gb.counter.cpu_timer_cycles);
-        __gb_tick_timer(gb, timer_cycles);
-        let dma_cycles = inst_cycles.saturating_sub(gb.counter.cpu_bus_cycles);
-        __gb_tick_oam_dma(gb, dma_cycles);
-        if gb.mbc == Mbc::Mbc3
-            && gb.rtc_real.reg.high as i32 & 0x40
-                == 0
+
+
+
+impl<H: Host> Gb<H> {
+    /// Copies one aligned CGB DMA block; CPU stall clocks remain unmodelled.
+    #[inline(never)]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    pub(crate) fn copy_cgb_dma_block(&mut self) {
+        for offset in (0..16u16).step_by(4) {
+            let value = self.read32((self.cgb.dma_source & 0xfff0).wrapping_add(offset));
+            let destination = 0x8000 | ((self.cgb.dma_dest & 0xfff0).wrapping_add(offset) & 0x1fff);
+            self.write32(destination, value);
+        }
+        self.cgb.dma_source = (self.cgb.dma_source & 0xfff0).wrapping_add(16);
+        self.cgb.dma_dest = (self.cgb.dma_dest & 0xfff0).wrapping_add(16);
+        self.cgb.dma_size -= 1;
+        if self.cgb.dma_size == 0 || self.cgb.dma_dest == 0 {
+            self.cgb.dma_size = 0;
+            self.cgb.dma_active = 1;
+        }
+    }
+
+    /// `run_frame`'s per-instruction step: a quiet instruction only moves
+    /// its cycles from the budget to `quiet_pending`. Odd cycle counts take
+    /// the eager path, so in double speed every deferred chunk is even and
+    /// the halved LCD and wave clocks sum exactly.
+    #[inline(always)]
+    pub(crate) fn advance_batched(&mut self, inst_cycles: u32) {
+        if inst_cycles & 1 == 0 && inst_cycles < self.counter.quiet_cycles {
+            self.counter.quiet_cycles -= inst_cycles;
+            self.counter.quiet_pending += inst_cycles;
+            self.counter.cpu_bus_timing = 0;
+        } else {
+            self.advance_peripherals(inst_cycles);
+        }
+    }
+
+    /// Applies deferred quiet cycles, exactly as the per-instruction quiet
+    /// path would have. No event lies inside the deferred span, so the wave
+    /// channel state, LCD and RTC enables and speed are those at its start.
+    #[inline(always)]
+    pub(crate) fn flush_quiet(&mut self) {
+        let cycles = self.counter.quiet_pending;
+        if cycles != 0 {
+            self.counter.quiet_pending = 0;
+            self.advance_quiet_counters(cycles);
+        }
+    }
+
+    #[inline(always)]
+    pub fn advance_peripherals(&mut self, inst_cycles: u32) {
+        self.flush_quiet();
+        self.host.profile_enter(ProfileZone::Peripherals);
+        // One-cycle steps add a whole LCD dot even in double speed, which the
+        // cycle budget does not account for; they take the full path.
+        if inst_cycles < self.counter.quiet_cycles && inst_cycles > 1 {
+            self.advance_quiet(inst_cycles);
+        } else {
+            self.advance_event(inst_cycles);
+        }
+        self.host.profile_exit();
+    }
+
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    fn advance_event(&mut self, inst_cycles: u32) {
+        self.advance_peripherals_body(inst_cycles);
+        self.counter.quiet_cycles = self.quiet_cycles();
+    }
+
+    /// What the full path does for an instruction that reaches no event:
+    /// counters move, nothing else changes.
+    #[inline(always)]
+    fn advance_quiet(&mut self, cycles: u32) {
+        self.counter.quiet_cycles -= cycles;
+        self.counter.cpu_bus_timing = 0;
+        self.advance_quiet_counters(cycles);
+    }
+
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    fn advance_quiet_counters(&mut self, cycles: u32) {
+        let divider = u32::from(self.div()) << 8 | self.counter.div_count;
+        self.advance_divider(cycles);
+        // The budget stops before frame-sequencer clocks, so only the wave
+        // timer and its read window can move here.
+        let wave = &self.apu.chans[2];
+        if wave.enabled != 0 && wave.powered != 0 || wave.wave.read_window != 0 {
+            self.host.profile_enter(ProfileZone::Apu);
+            self.advance_apu(cycles, divider);
+            self.host.profile_exit();
+        }
+        if self.mbc == Mbc::Mbc3 && self.rtc_real[RTC_DAY_HIGH] & 0x40 == 0 {
+            self.counter.rtc_count += cycles;
+        }
+        // A pending transfer only counts between its start and its end (the
+        // budget stops before both).
+        if self.sc() & SERIAL_SC_TX_START != 0 {
+            self.counter.serial_count += cycles;
+        }
+        if self.lcdc() & LCDC_ENABLE == 0 {
+            self.counter.lcd_off_count += cycles;
+        } else {
+            self.counter.lcd_count += cycles >> self.cgb.double_speed;
+        }
+    }
+
+    /// Cycles until the next timer edge, APU frame-sequencer clock, LCD mode
+    /// or line change, LCD-off frame, RTC second, or serial transfer start
+    /// or end; zero while halted, or while TIMA reload or OAM DMA needs
+    /// per-instruction work.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    fn quiet_cycles(&self) -> u32 {
+        let c = &self.counter;
+        if self.flags.gb_halt
+            || c.tima_reload_delay != 0
+            || c.oam_dma_restart_delay != 0
+            || c.oam_dma_delay != 0
+            || c.oam_dma_active != 0
         {
-            gb.counter.rtc_count = (gb.counter.rtc_count as u32)
-                .wrapping_add(inst_cycles as u32)
-                as u32 as u32;
-            while gb.counter.rtc_count >= 4194304
+            return 0;
+        }
+        // A transfer starts (`serial_tx`) on the full path at count 0 and
+        // ends at its period, as in `advance_peripherals_body`. Games that
+        // wait for a link partner leave one pending with the external clock.
+        let serial = if self.sc() & SERIAL_SC_TX_START != 0 {
+            let period = if self.sc() & 0x3 != 0 { SERIAL_CYCLES_32KB } else { SERIAL_CYCLES_1KB };
+            if c.serial_count == 0 {
+                return 0;
+            }
+            period.saturating_sub(c.serial_count)
+        } else {
+            u32::MAX
+        };
+        let now = u32::from(self.div()) << 8 | c.div_count;
+        let mut quiet = match crate::timing::timer_edge_period(self.tac()) {
+            Some(period) => period - (now & (period - 1)),
+            None => u32::MAX,
+        }
+        .min(serial);
+        if self.apu.audio_mem[0x16] & 0x80 != 0 {
+            let period = 8192 << self.cgb.double_speed;
+            quiet = quiet.min(period - (now & (period - 1)));
+        }
+        if self.lcdc() & LCDC_ENABLE == 0 {
+            quiet = quiet.min(LCD_FRAME_CYCLES.saturating_sub(c.lcd_off_count));
+        } else {
+            let end = match self.stat() & STAT_MODE {
+                mode if mode == IO_STAT_MODE_OAM_SCAN => LCD_MODE2_OAM_SCAN_END,
+                mode if mode == IO_STAT_MODE_LCD_DRAW => LCD_MODE3_LCD_DRAW_END,
+                _ => LCD_LINE_CYCLES,
+            };
+            quiet = quiet.min(end.saturating_sub(c.lcd_count) << self.cgb.double_speed);
+        }
+        if self.mbc == Mbc::Mbc3 && self.rtc_real[RTC_DAY_HIGH] & 0x40 == 0 {
+            quiet = quiet.min(DMG_CLOCK_FREQ.saturating_sub(c.rtc_count));
+        }
+        quiet
+    }
+
+    #[inline(always)]
+    fn advance_peripherals_body(&mut self, mut inst_cycles: u32) {
+        loop {
+            self.counter.cpu_bus_timing = 0;
+            let timer_cycles = inst_cycles.saturating_sub(self.counter.cpu_timer_cycles);
+            self.tick_timer(timer_cycles);
+            let dma_cycles = inst_cycles.saturating_sub(self.counter.cpu_bus_cycles);
+            self.tick_oam_dma(dma_cycles);
+            if self.mbc == Mbc::Mbc3
+                && self.rtc_real[RTC_DAY_HIGH] & 0x40
+                    == 0
             {
-                gb.counter.rtc_count = gb.counter.rtc_count.wrapping_sub(RTC_CYCLES);
-                if (gb.rtc_real.reg.sec as i32 == 63)
-                    as i32 as i32
-                    != 0
+                self.counter.rtc_count = self.counter.rtc_count
+                    .wrapping_add(inst_cycles);
+                while self.counter.rtc_count >= 4194304
                 {
-                    gb.rtc_real.reg.sec = 0;
-                } else {
-                    gb.rtc_real.reg.sec = gb.rtc_real.reg.sec.wrapping_add(1);
-                    if gb.rtc_real.reg.sec as i32 != 60 {
-                        continue;
-                    }
-                    gb.rtc_real.reg.sec = 0;
-                    if gb.rtc_real.reg.min as i32 == 63 {
-                        gb.rtc_real.reg.min = 0;
+                    self.counter.rtc_count = self.counter.rtc_count.wrapping_sub(RTC_CYCLES);
+                    if (self.rtc_real[RTC_SEC] == 63)
+                        as i32
+                        != 0
+                    {
+                        self.rtc_real[RTC_SEC] = 0;
                     } else {
-                        gb.rtc_real.reg.min = gb.rtc_real.reg.min.wrapping_add(1);
-                        if gb.rtc_real.reg.min as i32 != 60
-                        {
+                        self.rtc_real[RTC_SEC] = self.rtc_real[RTC_SEC].wrapping_add(1);
+                        if self.rtc_real[RTC_SEC] != 60 {
                             continue;
                         }
-                        gb.rtc_real.reg.min = 0;
-                        if gb.rtc_real.reg.hour as i32 == 31
-                        {
-                            gb.rtc_real.reg.hour = 0;
+                        self.rtc_real[RTC_SEC] = 0;
+                        if self.rtc_real[RTC_MIN] == 63 {
+                            self.rtc_real[RTC_MIN] = 0;
                         } else {
-                            gb.rtc_real.reg.hour = gb.rtc_real.reg.hour.wrapping_add(1);
-                            if gb.rtc_real.reg.hour as i32
-                                != 24
+                            self.rtc_real[RTC_MIN] = self.rtc_real[RTC_MIN].wrapping_add(1);
+                            if self.rtc_real[RTC_MIN] != 60
                             {
                                 continue;
                             }
-                            gb.rtc_real.reg.hour = 0;
-                            gb.rtc_real.reg.yday = gb.rtc_real.reg.yday.wrapping_add(1);
-                            if gb.rtc_real.reg.yday as i32
-                                != 0
+                            self.rtc_real[RTC_MIN] = 0;
+                            if self.rtc_real[RTC_HOUR] == 31
                             {
-                                continue;
+                                self.rtc_real[RTC_HOUR] = 0;
+                            } else {
+                                self.rtc_real[RTC_HOUR] = self.rtc_real[RTC_HOUR].wrapping_add(1);
+                                if self.rtc_real[RTC_HOUR]
+                                    != 24
+                                {
+                                    continue;
+                                }
+                                self.rtc_real[RTC_HOUR] = 0;
+                                self.rtc_real[RTC_DAY_LOW] = self.rtc_real[RTC_DAY_LOW].wrapping_add(1);
+                                if self.rtc_real[RTC_DAY_LOW]
+                                    != 0
+                                {
+                                    continue;
+                                }
+                                if self.rtc_real[RTC_DAY_HIGH]
+                                    & 1
+                                    != 0
+                                {
+                                    self.rtc_real[RTC_DAY_HIGH] = self.rtc_real[RTC_DAY_HIGH] | 0x80;
+                                }
+                                self.rtc_real[RTC_DAY_HIGH] = self.rtc_real[RTC_DAY_HIGH] ^ 1;
                             }
-                            if gb.rtc_real.reg.high as i32
-                                & 1
-                                != 0
-                            {
-                                gb.rtc_real.reg.high = (gb.rtc_real.reg.high
-                                    as i32
-                                    | 0x80)
-                                    as u8;
-                            }
-                            gb.rtc_real.reg.high = (gb.rtc_real.reg.high
-                                as i32
-                                ^ 1)
-                                as u8;
                         }
                     }
                 }
             }
-        }
-        if gb.sc() & SERIAL_SC_TX_START != 0 {
-            let mut serial_cycles_0: u32 = SERIAL_CYCLES_1KB as u32;
-            if gb.counter.serial_count == 0 && gb.gb_serial_tx.is_some() {
-                gb.gb_serial_tx.expect("non-null function pointer")(
-                    gb,
-                    gb.sb(),
-                );
-            }
-            if gb.sc() & 0x3 != 0
-            {
-                serial_cycles_0 = SERIAL_CYCLES_32KB as u32;
-            }
-            gb.counter.serial_count = gb.counter.serial_count.wrapping_add(inst_cycles);
-            if gb.counter.serial_count >= serial_cycles_0 as u32 {
-                let mut rx: u8 = 0;
-                if gb.gb_serial_rx.is_some()
-                    && gb.gb_serial_rx.expect("non-null function pointer")(gb, &mut rx)
-                        as u32
-                        == GB_SERIAL_RX_SUCCESS as i32 as u32
-                {
-                    gb.set_sb(rx);
-                    gb.set_sc((gb.sc()
-                            & 0x1));
-                    gb.set_interrupt_flag((gb.interrupt_flag() | Interrupt::Serial.mask()));
-                } else if gb.sc() & SERIAL_SC_CLOCK_SRC
-                    != 0
-                {
-                    gb.set_sb(0xff);
-                    gb.set_sc((gb.sc()
-                            & 0x1));
-                    gb.set_interrupt_flag((gb.interrupt_flag() | Interrupt::Serial.mask()));
+            if self.sc() & SERIAL_SC_TX_START != 0 {
+                let mut serial_cycles_0: u32 = SERIAL_CYCLES_1KB;
+                if self.counter.serial_count == 0 {
+                    let byte = self.sb();
+                    self.host.serial_tx(byte);
                 }
-                gb.counter.serial_count = 0;
+                if self.sc() & 0x3 != 0
+                {
+                    serial_cycles_0 = SERIAL_CYCLES_32KB;
+                }
+                self.counter.serial_count = self.counter.serial_count.wrapping_add(inst_cycles);
+                if self.counter.serial_count >= serial_cycles_0 {
+                    let mut rx: u8 = 0;
+                    if self.host.serial_rx(&mut rx)
+                            == GbSerialRxRet::Success
+                    {
+                        self.set_sb(rx);
+                        self.set_sc(self.sc()
+                                & 0x1);
+                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::Serial.mask());
+                    } else if self.sc() & SERIAL_SC_CLOCK_SRC
+                        != 0
+                    {
+                        self.set_sb(0xff);
+                        self.set_sc(self.sc()
+                                & 0x1);
+                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::Serial.mask());
+                    }
+                    self.counter.serial_count = 0;
+                }
             }
-        }
 
-        if gb.lcdc() & LCDC_ENABLE == 0 {
-            gb.counter.lcd_off_count = (gb.counter.lcd_off_count as u32)
-                .wrapping_add(inst_cycles as u32)
-                as u32 as u32;
-            if gb.counter.lcd_off_count >= LCD_FRAME_CYCLES as u32 {
-                gb.counter.lcd_off_count = (*gb)
-                    .counter
-                    .lcd_off_count
-                    .wrapping_sub(LCD_FRAME_CYCLES as u32);
-                gb.flags.gb_frame = (true_0 != 0) as bool;
-            }
-        } else {
-            if inst_cycles > 1 {
-                gb.counter.lcd_count = (*gb)
-                    .counter
-                    .lcd_count
-                    .wrapping_add(inst_cycles >> gb.cgb.doubleSpeed as i32);
+            if self.lcdc() & LCDC_ENABLE == 0 {
+                self.counter.lcd_off_count = self.counter.lcd_off_count
+                    .wrapping_add(inst_cycles);
+                if self.counter.lcd_off_count >= LCD_FRAME_CYCLES {
+                    self.counter.lcd_off_count = (*self)
+                        .counter
+                        .lcd_off_count
+                        .wrapping_sub(LCD_FRAME_CYCLES);
+                    self.flags.gb_frame = true;
+                }
             } else {
-                gb.counter.lcd_count = gb.counter.lcd_count.wrapping_add(inst_cycles);
-            }
-            if gb.counter.lcd_count >= LCD_LINE_CYCLES as u32 {
-                gb.counter.lcd_count = (*gb)
-                    .counter
-                    .lcd_count
-                    .wrapping_sub(LCD_LINE_CYCLES as u32);
-                gb.set_ly((gb.ly() + 1));
-                if gb.ly() == LCD_VERT_LINES {
-                    gb.set_ly(0);
-                }
-                if gb.ly()
-                    == gb.lyc()
-                {
-                    gb.set_stat((gb.stat() | STAT_LYC_COINC));
-                    if gb.stat() & STAT_LYC_INTR != 0 {
-                        gb.set_interrupt_flag((gb.interrupt_flag() | Interrupt::LcdStat.mask()));
-                    }
+                if inst_cycles > 1 {
+                    self.counter.lcd_count = (*self)
+                        .counter
+                        .lcd_count
+                        .wrapping_add(inst_cycles >> i32::from(self.cgb.double_speed));
                 } else {
-                    gb.set_stat((gb.stat()
-                            & 0xfb));
+                    self.counter.lcd_count = self.counter.lcd_count.wrapping_add(inst_cycles);
                 }
-                if gb.ly() == LCD_HEIGHT {
-                    gb.set_stat((gb.stat() & !STAT_MODE
-                            | IO_STAT_MODE_VBLANK));
-                    gb.flags.gb_frame = (true_0 != 0) as bool;
-                    gb.set_interrupt_flag((gb.interrupt_flag() | Interrupt::VBlank.mask()));
-                    gb.flags.lcd_blank = (false_0 != 0) as bool;
-                    if gb.stat() & STAT_MODE_1_INTR != 0
-                    {
-                        gb.set_interrupt_flag((gb.interrupt_flag() | Interrupt::LcdStat.mask()));
+                if self.counter.lcd_count >= LCD_LINE_CYCLES {
+                    self.counter.lcd_count = (*self)
+                        .counter
+                        .lcd_count
+                        .wrapping_sub(LCD_LINE_CYCLES);
+                    self.set_ly(self.ly() + 1);
+                    if self.ly() == LCD_VERT_LINES {
+                        self.set_ly(0);
                     }
-                    if gb.direct.frame_skip() {
-                        (*gb)
-                            .display
-                            .set_frame_skip_count(!gb.display.frame_skip_count() as bool);
-                    }
-                    if gb.direct.interlace()
-                        && (!gb.direct.frame_skip()
-                            || gb.display.frame_skip_count())
+                    if self.ly()
+                        == self.lyc()
                     {
-                        (*gb)
-                            .display
-                            .set_interlace_count(!gb.display.interlace_count() as bool);
-                    }
-                    if gb.flags.gb_halt
-                        && gb.interrupt_enable() == 0
-                    {
-                        break;
-                    }
-                } else if (gb.ly()) < LCD_HEIGHT {
-                    if gb.ly()
-                        == 0
-                    {
-                        gb.display.WY = gb.wy();
-                        gb.display.window_clear = 0;
-                    }
-                    gb.set_stat((gb.stat() & !STAT_MODE
-                            | IO_STAT_MODE_OAM_SCAN));
-                    if gb.cgb.cgbMode != 0
-                        && gb.cgb.dmaActive == 0
-                        && gb.cgb.dmaMode != 0
-                    {
-                        let mut i: u8 = 0;
-                        while (i as i32) < 0x10 {
-                            let mut val_4: u32 = __gb_read32(
-                                gb,
-                                ((gb.cgb.dmaSource as i32
-                                    & 0xfff0)
-                                    + i as i32)
-                                    as u16,
-                            );
-                            __gb_write32(
-                                gb,
-                                ((gb.cgb.dmaDest as i32
-                                    & 0x1ff0
-                                    | 0x8000)
-                                    + i as i32)
-                                    as u16,
-                                val_4,
-                            );
-                            i = (i as i32 + 4) as u8;
+                        self.set_stat(self.stat() | STAT_LYC_COINC);
+                        if self.stat() & STAT_LYC_INTR != 0 {
+                            self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
                         }
-                        gb.cgb.dmaSource = (gb.cgb.dmaSource as i32
-                            + 0x10)
-                            as u16;
-                        gb.cgb.dmaDest = (gb.cgb.dmaDest as i32
-                            + 0x10)
-                            as u16;
-                        gb.cgb.dmaSize = gb.cgb.dmaSize.wrapping_sub(1);
-                        if gb.cgb.dmaSize == 0 {
-                            gb.cgb.dmaActive = 1;
+                    } else {
+                        self.set_stat(self.stat()
+                                & 0xfb);
+                    }
+                    if self.ly() == LCD_HEIGHT {
+                        self.set_stat(self.stat() & !STAT_MODE
+                                | IO_STAT_MODE_VBLANK);
+                        self.flags.gb_frame = true;
+                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::VBlank.mask());
+                        self.flags.lcd_blank = false;
+                        if self.stat() & STAT_MODE_1_INTR != 0
+                        {
+                            self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
+                        }
+                        if self.direct.frame_skip {
+                            (*self)
+                                .display
+                                .frame_skip_count = !self.display.frame_skip_count;
+                        }
+                        if self.direct.interlace
+                            && (!self.direct.frame_skip
+                                || self.display.frame_skip_count)
+                        {
+                            (*self)
+                                .display
+                                .interlace_count = !self.display.interlace_count;
+                        }
+                    } else if (self.ly()) < LCD_HEIGHT {
+                        if self.ly()
+                            == 0
+                        {
+                            self.display.window_y = self.wy();
+                            self.display.window_clear = 0;
+                        }
+                        self.set_stat(self.stat() & !STAT_MODE
+                                | IO_STAT_MODE_OAM_SCAN);
+                        if self.cgb.cgb_mode != 0
+                            && self.cgb.dma_active == 0
+                            && self.cgb.dma_mode != 0
+                        {
+                            self.copy_cgb_dma_block();
+                        }
+                        if self.stat() & STAT_MODE_2_INTR != 0
+                        {
+                            self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
                         }
                     }
-                    if gb.stat() & STAT_MODE_2_INTR != 0
-                    {
-                        gb.set_interrupt_flag((gb.interrupt_flag() | Interrupt::LcdStat.mask()));
+                } else if self.stat() & STAT_MODE
+                    == IO_STAT_MODE_LCD_DRAW
+                    && self.counter.lcd_count >= LCD_MODE3_LCD_DRAW_END
+                {
+                    self.set_stat(self.stat() & !STAT_MODE
+                            | IO_STAT_MODE_HBLANK);
+                    if self.stat() & STAT_MODE_0_INTR != 0 {
+                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
                     }
-                }
-            } else if gb.stat() & STAT_MODE
-                == IO_STAT_MODE_LCD_DRAW
-                && gb.counter.lcd_count >= LCD_MODE3_LCD_DRAW_END as u32
-            {
-                gb.set_stat((gb.stat() & !STAT_MODE
-                        | IO_STAT_MODE_HBLANK));
-                if gb.stat() & STAT_MODE_0_INTR != 0 {
-                    gb.set_interrupt_flag(gb.interrupt_flag() | Interrupt::LcdStat.mask());
-                }
-            } else if gb.stat() & STAT_MODE
-                == IO_STAT_MODE_OAM_SCAN
-                && gb.counter.lcd_count >= LCD_MODE2_OAM_SCAN_END as u32
-            {
-                gb.set_stat((gb.stat() & !STAT_MODE
-                        | IO_STAT_MODE_LCD_DRAW));
-                if !gb.flags.lcd_blank {
-                    __gb_draw_line(gb);
+                } else if self.stat() & STAT_MODE
+                    == IO_STAT_MODE_OAM_SCAN
+                    && self.counter.lcd_count >= LCD_MODE2_OAM_SCAN_END
+                {
+                    self.set_stat(self.stat() & !STAT_MODE
+                            | IO_STAT_MODE_LCD_DRAW);
+                    if !self.flags.lcd_blank {
+                        self.draw_line();
+                    }
                 }
             }
+            #[cfg(test)]
+            if crate::sm83_test_bus::active() {
+                break;
+            }
+            // A halted CPU with nothing to wake it returns at each frame end
+            // (LCD on or off), so the frame loop never spins forever.
+            if !(self.flags.gb_halt
+                && self.interrupt_flag()
+                    & self.interrupt_enable()
+                    == 0)
+                || self.flags.gb_frame
+            {
+                break;
+            }
+            inst_cycles = self.halt_cycles_until_event();
         }
-        #[cfg(test)]
-        if crate::sm83_test_bus::active() {
-            break;
-        }
-        if !(gb.flags.gb_halt
-            && gb.interrupt_flag()
-                & gb.interrupt_enable()
-                == 0)
-        {
-            break;
-        }
-        inst_cycles = __gb_halt_cycles_until_event(gb);
     }
 }

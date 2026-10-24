@@ -4,13 +4,14 @@
 
 # GB/GBC work cards
 
-**G1 complete; G2 incomplete; G2a/G2b/G2c/G2d and SM83 performance work complete.** Frozen source + real
+**G1 and G2a–G2f complete.** Frozen source + real
 C2Rust build + differential replay were proven at G1. Current independent
 timing fixes pass 25/25 Mooneye cases. Original C passes all 16 frozen traces;
 Rust matches all 16 corrected-reference cases in debug/release with sanitizer
 verification. Rust versus unmodified C still differs by design; report that
-separately. G2e identifies four inherited STOP failures; G2f is the next
-correction. API, persistence and cleanup remain open.
+separately. G2f repaired the four G2e STOP failures. Next: behavior-preserving
+cleanup in [gb-cleanup-goals.md](gb-cleanup-goals.md), starting at C0.
+API, persistence and integration remain open there as strong-model goals.
 Read [host contract](README.md) first. No firmware dependency in new core.
 
 ## Tested scope
@@ -461,7 +462,7 @@ pause timing need a stronger oracle before selecting a constant. Existing
 G2d/vector/Mooneye gates remain passing; the four new system failures stay open.
 
 <a id="g2f-card"></a>
-## G2f -- STOP device transition and wake (next)
+## G2f -- STOP device transition and wake (complete)
 
 Goal: repair the four reduced G2e failures and establish bounded STOP/wake
 behavior for the standalone library. Scope: normal active dispatch and its
@@ -500,16 +501,15 @@ hardware STOP/KEY1 gate 11/11 per profile, and the corrected replay gate 16/16
 per profile. The reference's STOP correction is reviewed in the timing patch
 ledger, and the device step no longer writes JOYP.
 
-After resolving the proven system defects, open safe
-instance API/persistence and subsystem cleanup cards. Link-cable multiplayer
+Cleanup and the remaining API/persistence/integration work are tracked as
+goals in [gb-cleanup-goals.md](gb-cleanup-goals.md). Link-cable multiplayer
 is feasible but is not implemented or accepted; the instance API should permit
 separate emulator states and an eventual externally synchronized serial link.
 
-## Later cards (not ready)
+## Later cards
 
-After G2 acceptance: CPU cleanup, then bus/timers/interrupts/DMA, cartridge
-controllers/RTC, PPU, APU, each as separate card with dedicated independent tests
-and the plan's correction-aware regression policy. Define exact file scope/checks when each
-card becomes ready. Add safe per-instance API after mechanical equivalence;
+Cleanup goals C0–C12, test goals T1–T2 and strong-model goals S1–S6 are in
+[gb-cleanup-goals.md](gb-cleanup-goals.md), with one shared gate and a
+trace-identity snapshot per goal. Add safe per-instance API after mechanical equivalence;
 host standalone completeness precedes firmware integration. The existing no_std
 and ARM link probes are preliminary evidence, not outstanding import tasks.

@@ -18,10 +18,12 @@ native Acid2 images pass, but all 16 frozen traces now differ at the first
 checkpoint. G2d separately verifies original C against all 16 frozen cases
 and Rust against all 16 explicit corrected-reference cases per profile, with
 sanitizers and corruption controls. The full vector suite takes about a second
-per profile. Next bounded task:
-[G2f STOP transition/wake correction](emulators/gb.md#g2f-card). G2e's mapped
-coverage review reproduces four additional STOP failures in both C and Rust;
-those required system failures remain open.
+per profile. G2e's four STOP failures were repaired by
+[G2f](emulators/gb.md#g2f-card). Next bounded work:
+[GB cleanup goals](emulators/gb-cleanup-goals.md), behavior-preserving and
+gated by byte-identical traces. Host speed (2026-10-22): Rust is about 14%
+slower than equally corrected C; the timing corrections themselves cost 2.3x
+versus original C.
 See the execution records for verified host/compiler scope.** Execute
 numbered tasks in order. Record evidence here as each task finishes. Hardware checks can remain
 pending when device is unavailable; never report them as passed.

@@ -126,6 +126,11 @@ pub enum MessageType {
     StartCalibrationReq = 0xD4,
     /// Payload: [status:u8].
     StartCalibrationResp = 0xD5,
+    /// Open a game by its display name. Payload: [name:bytes, arg:bytes];
+    /// the Game Boy entry starts the ROM file `arg` when it is not empty.
+    StartGameReq = 0xD6,
+    /// Payload: [status:u8]; `1` when no game has that name.
+    StartGameResp = 0xD7,
 
     Error = 0xFF,
 }
@@ -187,6 +192,8 @@ impl MessageType {
             0xD3 => Some(Self::ExitMassStorageResp),
             0xD4 => Some(Self::StartCalibrationReq),
             0xD5 => Some(Self::StartCalibrationResp),
+            0xD6 => Some(Self::StartGameReq),
+            0xD7 => Some(Self::StartGameResp),
             0xFF => Some(Self::Error),
             _ => None,
         }
@@ -268,7 +275,18 @@ pub enum Request {
     StartCalibration {
         target: CalibrationTarget,
     },
+    StartGame {
+        name: [u8; GAME_NAME_MAX_LEN],
+        name_len: usize,
+        arg: [u8; GAME_ARG_MAX_LEN],
+        arg_len: usize,
+    },
 }
+
+/// Longest game display name `StartGame` carries.
+pub const GAME_NAME_MAX_LEN: usize = 32;
+/// Longest `StartGame` argument (Game Boy: a ROM file name in `/GB`).
+pub const GAME_ARG_MAX_LEN: usize = 100;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

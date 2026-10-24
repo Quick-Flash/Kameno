@@ -6,10 +6,12 @@ use crate::body::{
     CalibrationBody, DoneBody, EntityInfoBody, ErrorBody, FileEntryBody, FileListBody,
     FileListDoneBody, GroupInfoBody, IdBody, InstanceContextBody, Items, PathBody, RenameBody,
     SET_ITEM_MAX_VALUE, SET_MULTIPLE_MAX_ITEMS, SetInstanceBody, SetItem, SetMultipleRespBody,
-    StatusBody, SubRespBody, SubscribeBody, SyncBody, TaskStatBody, ValueBody, decode_body,
-    encode_body, push_item,
+    StartGameBody, StatusBody, SubRespBody, SubscribeBody, SyncBody, TaskStatBody, ValueBody,
+    decode_body, encode_body, push_item,
 };
-use crate::messages::{CalibrationTarget, HelloInfo, MessageType, Request};
+use crate::messages::{
+    CalibrationTarget, GAME_ARG_MAX_LEN, GAME_NAME_MAX_LEN, HelloInfo, MessageType, Request,
+};
 use serde::Serialize;
 use supren_no_panic::no_panic;
 
@@ -504,6 +506,32 @@ mod tests {
     }
 
     #[test]
+    fn test_decode_start_game_req() {
+        let (buf, n) = body(&StartGameBody {
+            name: b"Game Boy",
+            arg: b"tetris.gb",
+        });
+        let Some(Request::StartGame {
+            name,
+            name_len,
+            arg,
+            arg_len,
+        }) = decode_request(MessageType::StartGameReq as u8, &buf[..n])
+        else {
+            panic!("StartGame not decoded");
+        };
+        assert_eq!(&name[..name_len], b"Game Boy");
+        assert_eq!(&arg[..arg_len], b"tetris.gb");
+        for (name, arg) in [
+            (&[b'x'; GAME_NAME_MAX_LEN + 1][..], &b""[..]),
+            (&b"Game Boy"[..], &[b'x'; GAME_ARG_MAX_LEN + 1][..]),
+        ] {
+            let (buf, n) = body(&StartGameBody { name, arg });
+            assert!(decode_request(MessageType::StartGameReq as u8, &buf[..n]).is_none());
+        }
+    }
+
+    #[test]
     fn settings_requests_round_trip() {
         let (buf, n) = body(&ValueBody {
             id: 300,
@@ -724,6 +752,15 @@ pub fn decode_request(msg_type: u8, payload: &[u8]) -> Option<Request> {
         MessageType::StartCalibrationReq => Some(Request::StartCalibration {
             target: CalibrationTarget::from_u8(decode_body::<CalibrationBody>(payload)?.target)?,
         }),
+        MessageType::StartGameReq => {
+            let StartGameBody { name, arg } = decode_body::<StartGameBody>(payload)?;
+            Some(Request::StartGame {
+                name: to_array::<GAME_NAME_MAX_LEN>(name)?,
+                name_len: name.len(),
+                arg: to_array::<GAME_ARG_MAX_LEN>(arg)?,
+                arg_len: arg.len(),
+            })
+        }
         _ => None,
     }
 }

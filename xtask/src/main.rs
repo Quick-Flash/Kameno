@@ -41,9 +41,20 @@ fn try_main() -> Result<(), DynError> {
     match task.as_deref() {
         Some(
             "emulator-fetch" | "emulator-check" | "emulator-sanitize" | "emulator-translate"
-            | "emulator-accept",
+            | "emulator-accept" | "gb-public-coverage",
         ) => {
             emulators::run(&project_root(), task.as_deref().unwrap_or_default())?;
+        }
+        Some("gb-play-device") => {
+            let rom = env::args()
+                .nth(2)
+                .ok_or("usage: cargo xtask gb-play-device <rom in /GB> [seconds]")?;
+            let seconds = env::args().nth(3).map_or(Ok(30), |s| s.parse())?;
+            supren_build::gb_play_device::play(&project_root(), &rom, seconds)?;
+        }
+        Some("gb-upload") => {
+            let files: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();
+            supren_build::gb_upload::run(&files)?;
         }
         Some("stack-high-water") => {
             let dumps: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();

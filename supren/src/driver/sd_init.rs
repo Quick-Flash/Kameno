@@ -9,16 +9,46 @@
 
 use supren_no_panic::panic_unproven;
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_rp::gpio::Output;
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio_programs::spi::Spi as PioSpi;
 use embassy_rp::spi::Async;
-use embassy_time::Delay;
+use embassy_time::{Duration, Instant, Timer};
 use embedded_hal_bus::spi::ExclusiveDevice;
 
 pub type SdBus = PioSpi<'static, PIO0, 2, Async>;
-pub type SdDevice = ExclusiveDevice<super::sd_spi::SdSpiBus, Output<'static>, Delay>;
-pub type SdCard = sdspi::SdSpi<SdDevice, Delay, aligned::A4>;
+pub type SdDevice = ExclusiveDevice<super::sd_spi::SdSpiBus, Output<'static>, CardDelay>;
+pub type SdCard = sdspi::SdSpi<SdDevice, CardDelay, aligned::A4>;
+
+/// Set while the card is driven by `block_on` (the Game Boy session), where
+/// `embassy_time::Timer` cannot run: delays then poll the clock instead.
+pub static CARD_DELAY_POLLS: AtomicBool = AtomicBool::new(false);
+
+/// The card driver's delays and timeouts.
+#[derive(Clone, Copy)]
+pub struct CardDelay;
+
+impl embedded_hal_async::delay::DelayNs for CardDelay {
+    #[panic_unproven(reason = "async state machine; awaits timer futures outside driver proof")]
+    async fn delay_ns(&mut self, ns: u32) {
+        let duration = Duration::from_nanos(u64::from(ns));
+        if !CARD_DELAY_POLLS.load(Ordering::Acquire) {
+            Timer::after(duration).await;
+            return;
+        }
+        let end = Instant::now() + duration;
+        core::future::poll_fn(|cx| {
+            if Instant::now() >= end {
+                core::task::Poll::Ready(())
+            } else {
+                cx.waker().wake_by_ref();
+                core::task::Poll::Pending
+            }
+        })
+        .await;
+    }
+}
 
 pub const SD_SPI_FREQUENCY: u32 = 18_000_000;
 
@@ -58,14 +88,14 @@ pub async fn init_sd_card(mut spi: SdBus, mut cs: Output<'static>) -> Result<(Sd
         defmt::error!("Audio BFF SD startup clocks failed");
         return Err(());
     }
-    let device = match ExclusiveDevice::new(super::sd_spi::SdSpiBus::new(spi), cs, Delay) {
+    let device = match ExclusiveDevice::new(super::sd_spi::SdSpiBus::new(spi), cs, CardDelay) {
         Ok(device) => device,
         Err(_) => {
             defmt::error!("Audio BFF SD CS setup failed");
             return Err(());
         }
     };
-    let mut card = SdCard::new(device, Delay);
+    let mut card = SdCard::new(device, CardDelay);
     card.set_block_crc16(super::sd_spi::block_crc16);
     defmt::info!("Audio BFF probing SD card");
     if let Err(error) = card.init().await {

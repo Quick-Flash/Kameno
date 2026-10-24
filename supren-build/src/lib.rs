@@ -6,6 +6,8 @@ pub mod analyze;
 pub mod build;
 pub mod deploy;
 pub mod device;
+pub mod gb_play_device;
+pub mod gb_upload;
 pub mod license_checker;
 pub mod no_panic;
 pub mod stack_high_water;

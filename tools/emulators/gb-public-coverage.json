@@ -1,0 +1,1243 @@
+{
+  "schema": 1,
+  "release": "v7.0",
+  "archive_sha256": "b9a9d7a1075aa35a3d07c07c34974048672d8520dca9e07a50178f5860c3832c",
+  "cases": [
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/add_sp_e_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "93d45e0ba554fcb66b8612e34b9c7dcd2a7a4683fef291481a0242ba25ce26d4",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/bits/mem_oam.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "0cfccd002d873a1c9cc0f9317b9e23d97b2b47d151cb413d0deb3d65e5666cae",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/bits/reg_f.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "0eeaab1343a7f85eef2a1364c849cf244dd76d4e19e25f41defdff95f46febe4",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/bits/unused_hwio-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "6501bf0c271460c1abc12ab8c97acdccd5aae9bfa394f922f6de74fc8bd7fad3",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/call_cc_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "29255bd13b3104e9dbe40eaef74f5a7eb84e01acd33c3c47ccf66a88ab00f535",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/call_cc_timing2.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "6fca59e6ee031b5ab531d6b984fa4b1be5064f22aa0c9a85f8efbf705ca42b91",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/call_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "85fd265448e8362adc60daf6f1c891abe5fe53f3ee095eff8ef1c08fb4d59ab8",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/call_timing2.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "5a2e8c848e461ddd3922830767e59a9f9f24628ff910e9c48e5b5e6b776aaff1",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/di_timing-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "1884585d49ee8105fd952f5bbab6e0e595eefad43281073c20ecfae7eb4f7f57",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/div_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "26d6c1e66750b56b894131898bc896fc9fe56aa2a46199bcc6514e658cd996bd",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ei_sequence.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "307214288a36c73feac8cbbf242cc282eaf58df4a93e21244d4389ba9bf508ab",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ei_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "285929da5ca1268156bdfe5da2204d5fc6c2e9119fb5c2ead13b5780f73b2ee2",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/halt_ime0_ei.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "8959f1d31e0552baa4c3a8efff686ffc7a94e889e30c46e87a0c33f8f3f59172",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/halt_ime0_nointr_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "34073e22bb26c0e1f4705d43394f6e0eda95bbff7706884b8ba48e0fe8e63f8b",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/halt_ime1_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "3492099da389311f7a07f6de764da4ae9cef8e3fe0b7fb39878dc47d05a8f4cb",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/halt_ime1_timing2-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "6093dd9a92d7cf869ccc857724706118e95931ab194f09d573504d295f7bec88",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/if_ie_registers.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d02bc5978fb8c595486b4dcf99a6ac34e2bfc2a8756c17b1050b6cfb3720ba14",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/instr/daa.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d01e4e7124471bfe3f4773fe20dd27167f8933ef473c43f063cc76170c9c962e",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/interrupts/ie_push.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "5f826104e61727273d59999f7796a11351a42bfc0802cad26d2a9d4cfb61d34b",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/intr_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "fdcd2f8d98f26d895f8a17c9468cd5829e5bab4acb11cf053f4ed8edc1f07786",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/jp_cc_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "849882b90083162964e9876d8286efe46de30849fdc8db0929d44bccc1a52fca",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/jp_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "3d6e4cefe7fff78eabc14f9f8c331928bf82207c07bed830558679b6fa3388da",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ld_hl_sp_e_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "b0781b501db9cf98f7af46e37753608104fe02bfe7279ac1f7ab404e1ee25c50",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/oam_dma/basic.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "7b4c048451510fcb224a23d653edd4bb339a4cf136873e736941d29e6c60b3f9",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/oam_dma/reg_read.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "ddb2a356f4bfdad7694375e6886003c784b89ef6ef70a1731679a66791314618",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/oam_dma/sources-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "66d0b099dd8902eac1e32bbf67139a50b5db70782df1616b57c1a125f09264a9",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/oam_dma_restart.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "b6c023cf7e27c1461e87d6215d4424e915555e98f54829668a6a6be86795cc26",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/oam_dma_start.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "03ea63cc5f90888184a2e0e0dfe8c595b6196a49989993c5e1f7a00266fe2c02",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/oam_dma_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "aac188b351934a038604b34e4ccf8b066e28af53f7b94698f11887b51b9e4f78",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/pop_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "f5aae636e7bf15fd8f88609f3c2f030a85b42561ef82e5c16126ec75f76b551e",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/hblank_ly_scx_timing-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "7ae7d817930886a2480551b0de98079e021355bac3827ee557e30afdb21d70b8",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/intr_1_2_timing-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "ed481a2ead0071272056ee8f9ad08c1fc5b10d51da868d48c46a2ff900d3ed06",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/intr_2_0_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "2b6e171f8e999dca4ae945c45ccbb793799bad77bc1310d170ad72a401863be1",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/intr_2_mode0_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "39fd496590b444dbc85fa74bcf3f4d4e1da02c6479cb90b9c528971828c9ebad",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/intr_2_mode0_timing_sprites.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "4665062fc25e5ece8685ed4e6f9c4c589877e36ae54a10f750ed6074aa9ca9cd",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/intr_2_mode3_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "1ca5c3d0c72759fa5971dfcb7d7b7c8b4864b83f615c69c97c5be2fdaf007c18",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/intr_2_oam_ok_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "71aacaa7da1c84be2391ddbd143eef9ae29a3893b7c0b533c3d0eb23a8cb3e25",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/lcdon_timing-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "646b9da2a500f4d7bce510f9a75100e62acf4a72a3c22344aad149cd1429a17c",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/lcdon_write_timing-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "25e5dd078f730603e6f858bc4bee2005c00f39d45fb2d6de68100ad375a98448",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/stat_irq_blocking.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "bdc27c61f0efaaf171a9b85526878424f4433c1d3fec1d60ea70a0f0ce3286bc",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/stat_lyc_onoff.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d3516dd6a1c5e50fae0cbdfb84a368a03612974b37aaf1648aa5e8b705ff7a3e",
+      "frames": 600
+    },
+    {
+      "group": "ppu",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ppu/vblank_stat_intr-GS.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "4a0c7501fbc652dc3b2c9918d6dd1890c2bdc37f65bf721b01623772f74304cf",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/push_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "956fca98e4a768da4760b732fe8f5ce55f5ddd317a2429b3ca3347f014a2424c",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/rapid_di_ei.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "25d931e2c859a5fb2fc3ec1979ac824ef5eb9f5f9f08833f03bc932b282d4c2d",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ret_cc_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "833aa0c5e5c93695291936173b7a4f18165dd178ca36262f24476751e6aff17f",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/ret_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "6a481b276197f99d2189c4883ec8bdb39b6f9209e44fe982f3b7eea4a88b51f0",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/reti_intr_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "1ee8d500795dfb053233aa70493ccab8cf585558eb864b0debe45621f1411de9",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/reti_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "c9f2d36b5c1641c1e498599362dd4ef2d06adb9ebc07a9cd95b0a7515864a8ec",
+      "frames": 600
+    },
+    {
+      "group": "cpu-interrupt-oam",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/rst_timing.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "586b4ea3cc3fb52b84b2324b9cd5b5415f99c6d6858f6c34f7a39ba4979fe1a5",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/div_write.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "b647f603c71d942a5c4ab92e6d2336af3fd9729e95a845b1561bd8e7c06163b5",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/rapid_toggle.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "6b3595a303447eb93220e7ab97966df2f43c7911627b84ec477d79d25e8c38ec",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim00.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "44986744a87a85580c0113a04f014ca6c91eb5a3f26fceb9ca411bdd8044c45f",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim00_div_trigger.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "8dfe42b6bc78b64aaafe0e1eab10e8c4c487e25285d0419b1485b2e9e0094cc4",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim01.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "7d779278591dfa24db661fada5b99e21e0d3dcfbe2ba3b2b3a0343db367fdfc0",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim01_div_trigger.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d65804dcaaaeb907002cd5cdec1ecbec3edc1e7e1d95323ae306ba9a5bacb7ce",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim10.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "99d1c44d744ea2250d1846673de16273fecc2243760c0be9653c5561fa4f1995",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim10_div_trigger.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "f0d16cccfde31a51758d68c261c7b72529c0c1143e6ddb3423d50a0ba4c45de1",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim11.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "cc2585b8f161f6ce2a0519fd70e85d84cf792cdacf1a7d86eb244afaa473a3d5",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tim11_div_trigger.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "14982050eb7713c149841dfd91c6d733821e1dcfb3b1c7c6fbc14e17f692821b",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tima_reload.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "1999c25db46f28570e23d4cb019bf0e6f5814a947a5a358e7dc25baa52c49f96",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tima_write_reloading.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "43d7331b6914d59b6692ad9ea2db18741c80d1b666c1386003f63b64a2488bf3",
+      "frames": 600
+    },
+    {
+      "group": "timer",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/acceptance/timer/tma_write_reloading.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "81ef3e9a375993bb3615a6c2788e8003507be1b9c58a61f629b87706c354ea6d",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/bits_bank1.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "73bf6a0d4b1c20728b54414c01935d17a7d67d1f62a4a56c92a51c88608d641c",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/bits_bank2.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "add022be32d30d8ccd29669154692f59ca6c91909edb02f803b3ff4e18aa126c",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/bits_mode.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "9605ad49cce45a79ba08d6acf40b827e2e5555b71b79e3c1c74b300240570dc3",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/bits_ramg.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "b2179a08092db54d01b2d13c6b0d94297ee7a6a8256dae0a604c5920f7dbaa66",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/multicart_rom_8Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "fbdff69753e2e9fe01a072b09187b0cd0fe3e011fbe3a126a5b20f960bc7f902",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/ram_256kb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "ec5a6b2ff6dbfe978e426d8cadad8d46302feb140e947dea85b323b1492fd4c0",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/ram_64kb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "0454ae681a19a54be2ad5b423d72db3a46a47de528ad6eb2a0723062615891e3",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/rom_16Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "bc8df4b080309e1b24bfd138cba17c668ecf700b0012d712eb258ece3e2f4cd2",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/rom_1Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "acb65391814e549945d40ca897c87b87b789a897eb190f800e1edd039f8e1b7f",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/rom_2Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "a54e3d83bda144ee691d404e09dfb1ded6f51ec2841b4ebaca0bf66df71e0de2",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/rom_4Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "ffb8517cee0bfe5a61ee4ec0066d7abcd8ca90f186665b46c3d519e756de2d3b",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/rom_512kb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "4a968ede6110d1afb00d9006f10765dd8e3abb09997e41326078324c05da496d",
+      "frames": 600
+    },
+    {
+      "group": "mbc1",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc1/rom_8Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "6daefa4cc40550db772a9e5032606373f48e9402730717b315095f2746368fb9",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_16Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "1263454a55568657b7ada75a01d26ebc9710e76fdd173dd971dfe6d48058ccd2",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_1Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "c8a69617df3d65ea992c37d02e203025fa45ba83ea7121cd3e5c1e0d6a4bf848",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_2Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "9b87448c157aeaa72aae61cff0f5b4435ba76a0031be4ec525a0b7bdb616a301",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_32Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "e8ad899adb4f3195d86f7e01eb04aeb41c9f6b757b87d5d195fc95061b97a7ad",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_4Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "f4c7e8c471fd77776f63a1bdb465b2241e4686b4f02c7c90a963240da54de2b5",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_512kb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "0d47ec7e884c8236f0dba4d26fbebe490305850b41755c0118d18997adf1274a",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_64Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "80c12a1c01224439e33eb385d64028bfca14e46f5b5f3eece5495167351bf0ec",
+      "frames": 600
+    },
+    {
+      "group": "mbc5",
+      "suite": "mooneye",
+      "rom": "mooneye-test-suite/emulator-only/mbc5/rom_8Mb.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "3b2d6d717c4f5adf0179ed05f3a206231f17855591084ca910fe0ef2c7e5c112",
+      "frames": 600
+    },
+    {
+      "group": "cgb-dma",
+      "suite": "same-suite",
+      "rom": "same-suite/dma/gbc_dma_cont.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d67cbce95838335a9946af1254a751f4a8532756b2e4851ee8a54fb73af4763f",
+      "frames": 600
+    },
+    {
+      "group": "cgb-dma",
+      "suite": "same-suite",
+      "rom": "same-suite/dma/gdma_addr_mask.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "63c855b24300ac477ae783c17444ead5ec97be45a9e699b3dddd1a622955fbbf",
+      "frames": 600
+    },
+    {
+      "group": "cgb-dma",
+      "suite": "same-suite",
+      "rom": "same-suite/dma/hdma_lcd_off.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d6c3dde21fe7104129bc8ef0dde7f5d5f050b4de5498fc8f2f06e0d37bdfd0db",
+      "frames": 600
+    },
+    {
+      "group": "cgb-dma",
+      "suite": "same-suite",
+      "rom": "same-suite/dma/hdma_mode0.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "e5ded5dc154004bdaafc443df6e63459ec7eb7d636687a4a578f91820557e0b2",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/caution/spsw-interrupts-cgbBC.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "f96506dc4d2ec0d735f963f2520740d11f1a23b27e86b3ac4b1b909833eef6d8",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/caution/spsw-interrupts-cgbE.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "5bae65daffa5e36421221d971d602cb307febe71f221b46b4556b3c7bca22dc4",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/spsw-ch2-lc-delay-cgbBCE.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "76920fa2f63f5a5b9b8b907b98a78e06410d88fb09491826f3930dedf96cff19",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/spsw-div-cgbBCE.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "2c836288b58651f72a335417f11ba346863145dd9996048979ad8e5b9cd0aa7b",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/spsw-mode0-cgbBCE.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "07eefc27d8bdd98569510ebef662aba388715bbe5ddf9993763fbf1aab290f2e",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/spsw-stop-prefetch-cgbBCE.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "df782c73f08c6778c7b926c6a4ebbd0816c58b53faf4b6abf5b2b812766eab4f",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/spsw-tima-cgbBC.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "2fcfdc0d8595b642cfc1c16cab42f619a13b9a0d20e668a9c471436573a2e860",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/speed-switch/spsw-tima-cgbE.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "3cb0918fb194d2704bb57f2afd5af3be21b5e97e269fde5224c34914d5f5936e",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/stat-interrupt/stat-int-dmgC-cgbBCE.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "f567a5b6d5855ebecf667b8439f8caf0288829d90b8a3db323f50e1a5469491a",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/stat-mode-window/stat-mode-window-cgbBCE.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "69fb62868aa256ff79e77cabb88caab9db43dbe302eb6f4628550d99b7ef12da",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/stat-mode-window/stat-mode-window-dmgC.gb",
+      "model": "DMG",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "b54c7680990263bfa0f22fa4390c9c190ad12fc35c9f8c2a0c0ab7a9832b2b73",
+      "frames": 600
+    },
+    {
+      "group": "cgb-lcd-speed",
+      "suite": "age",
+      "rom": "age-test-roms/stat-mode-window/stat-mode-window-ds-cgbBCE.gb",
+      "model": "CGB-C",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "055c641aaf9464b637f6206126a165fa23433fbced0d5fbafa0d3cdb813aaa41",
+      "frames": 600
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/01-registers.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "c6b9fa4b9d9d26919b33ebe78a6ef19ad2df854186cf741ca2746179cc9fc3f1",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/02-len ctr.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "745544125a5065729cab22494a79f65c3836e4426f89e4cc43d330afe711b413",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/03-trigger.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "bb11e7266a7143bafb8aa2a73ca70957c6011f36cd4e0b6aaf0678378294e75c",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/04-sweep.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "58bc14541d91bb020c7761b423825b3432cfde7ee2fa4d1116126e4cb9573c7e",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/05-sweep details.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "f582ca3a0b2544b9510797d7d4dd56a17f53e000511b0ae88a6353200dcd9167",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/06-overflow on trigger.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "1a511e95e84ed6fe6077cabf451a98b4e01fdef59cadae3efbc178113eb064b1",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/07-len sweep period sync.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "56bf5b0c18b996929c9b052ba5a02b450cb619bb6c24cc1d34ea20951c977bf7",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/08-len ctr during power.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "31cb41f7be106a708ec0bc94f2a9d0b506d247cd591e9d0a2a6a960dc3bf6595",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/09-wave read while on.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "378b86f6a25daa16855260d7ef0c24e48146ba05df434a0b5413983a1447e875",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/10-wave trigger while on.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "fa63c8ed7473411e54285d318e33bf23ff6d637ed2caa7555ddeaf80578e3279",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/11-regs after power.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "d27dab46e8b881028723f1975328572d38e25d295289b974cd698916a0be5dab",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/dmg_sound/rom_singles/12-wave write while on.gb",
+      "model": "DMG",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "2efbecd2c6d40928d44f45da4f634626bcd2790165b3949aedfe377c73913774",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/01-registers.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "8415d6c69f7954e9365a586bac235f5ce39270ece32c09cb8ebbbff043b9852c",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/02-len ctr.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "a1ccf47375a2bede3077ac85a4903cb037dd8a4c7c85fc5d0c176af52915271f",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/03-trigger.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "70173be396d14ac955c47aededcee90ba994206cc403273d0bb49ba163ae23ef",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/04-sweep.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "abfd1f6fa9e6701e46135ac9f5bb5b10a46cde22d0fc34922636aa09a5647483",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/05-sweep details.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "f51a80c5538fe4b3afbc5c9af0e689a67869b1e2bbb73d4c60a8874826d056cb",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/06-overflow on trigger.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "5701414d13ba55d25b59d13076e2e9cb59a9da6890595b41464f957605e317c0",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/07-len sweep period sync.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "47d57ba87c3a93050ee340cf49b9d276e62e9573542b92b1de5fa2f17e3716c1",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/08-len ctr during power.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "be7948c70946e0b81c178b8778ef1907231e734650062f8fa8cdb1ceb5ac8c65",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/09-wave read while on.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "9b101c68b2de1930df74c19aaf22cce74d37dd5aade93855c805ecb2e1e83fd3",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/10-wave trigger while on.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "cbea1771a5384f4d8f8a249056224a750ad5ee4671297836e4ba87e689af2a23",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/11-regs after power.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "d347dd195a78c2d0f665b94da493a857218f032b014654b84ddb01f7b8e9befc",
+      "frames": 1200
+    },
+    {
+      "group": "audio",
+      "suite": "blargg",
+      "rom": "blargg/cgb_sound/rom_singles/12-wave.gb",
+      "model": "CGB",
+      "protocol": "status",
+      "expected": null,
+      "sha256": "7bbd2e78e159de4297f567fec7851f9b90c3076d18d1043af5f30e14bd66cd0a",
+      "frames": 1200
+    }
+  ],
+  "sources": {
+    "mooneye": "https://github.com/Gekkio/mooneye-test-suite/tree/8d742b9d55",
+    "age": "https://github.com/c-sp/age-test-roms",
+    "same-suite": "https://github.com/LIJI32/SameSuite/tree/f71b4b3c37",
+    "blargg": "https://github.com/retrio/gb-test-roms"
+  }
+}

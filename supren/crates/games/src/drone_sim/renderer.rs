@@ -1257,6 +1257,25 @@ pub struct Scratch {
     pub stats: FrameStats,
 }
 impl Scratch {
+    /// Makes `this` equal to [`Scratch::EMPTY`] without a stack temporary.
+    ///
+    /// # Safety
+    /// `this` must be valid for writes and aligned.
+    #[no_panic]
+    pub unsafe fn reset_in_place(this: *mut Self) {
+        // SAFETY: all-zero bytes are a valid Scratch (numbers, bools and
+        // arrays of them); the fields EMPTY sets differently follow.
+        unsafe {
+            core::ptr::write_bytes(this, 0, 1);
+            let scratch = &mut *this;
+            scratch.sky = SKY_COLOR;
+            for part in &mut scratch.parts {
+                part.fence = FENCE_COLOR;
+                part.far = FAR;
+            }
+        }
+    }
+
     pub const EMPTY: Self = Self {
         parts: [Part::EMPTY, Part::EMPTY],
         depth: [[0; WIDTH]; STRIP_HEIGHT],

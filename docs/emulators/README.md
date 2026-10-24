@@ -4,15 +4,15 @@
 
 # Emulator host handoff
 
-Start Luna with **GB card G2f** in [gb.md](gb.md#g2f-card).
-G2a diagnosis, G2b timer synchronization, G2c LCD/HALT timing, and the single-step
-performance fix are complete. G2d verifies all 16 original-C frozen cases and
-all 16 corrected-reference cases per Rust profile, with sanitizers and
-corruption controls. Full 500,000-case vector runs take about a second per
-profile; Mooneye passes 25/25. G2e finds four inherited STOP failures; G2f
-repairs those before API/persistence and cleanup work.
-See the execution records before
-rerunning completed cards.
+GB correctness cards G2a–G2f are complete. G2d verifies all 16 original-C
+frozen cases and all 16 corrected-reference cases per Rust profile, with
+sanitizers and corruption controls. Full 500,000-case vector runs take about
+a second per profile; Mooneye passes 25/25; G2f's STOP/KEY1 gate passes 11/11.
+**Next: behavior-preserving cleanup goals** in
+[gb-cleanup-goals.md](gb-cleanup-goals.md), sized for low-cost models, each
+gated by byte-identical runner traces and a speed check. That file also has
+the 2026-10-22 host speed comparison against original C. See the execution
+records before rerunning completed cards.
 G1 is complete; do not reimport or regenerate the library. The authoritative
 scope and baseline/correction policy are in [the work plan](../emulator-port-plan.md).
 The old `emulator-rust-port-plan.md` is a redirect, not another task queue.
@@ -168,23 +168,13 @@ dispatcher through one explicit generated `include!`. No emulation logic changes
 
 ## Luna prompt
 
-```text
-Read AGENTS.md, docs/emulator-port-plan.md, docs/emulators/README.md,
-and docs/emulators/gb.md. Execute only card G2f. Stop after its report is complete.
-Do not modify frozen vendor sources, fixtures, expected results, or harness
-to pass tests. Correct only the scoped STOP/device-transition defects in G2f;
-preserve unrelated CPU/PPU/APU behavior and native output precision. Use Rust edition 2024.
-No unrelated core fixes/refactoring, baseline regeneration, memory optimization,
-firmware integration, RGB444 conversion, UI, or ARM work. Scratch stays under
-target/emulators/gb-diagnosis; durable findings go in docs/emulators/gb-g2f-stop-wake.md.
-Missing prerequisite or mismatch: report exact command, first checkpoint,
-expected/actual state and reduced cause. Never bless current output as expected.
-Report changed files, test counts, remaining limitations, and next card status.
-```
+Use the per-goal prompt in
+[gb-cleanup-goals.md](gb-cleanup-goals.md#contract-for-every-goal). One goal
+per session; goals marked "strong model" are not for low-cost runs.
 
 Do not ask Luna to implement both consoles in one turn. Full acceptance still
 needs independent single-step CPU vectors, interrupt/HALT/STOP/DMA/double-speed
 tests, cartridge banking/RTC tests, NES mapper1/2/3/4/7 tests, and broader audio
 validation. These gates remain mandatory before claiming complete libraries;
-G1 established a standalone mechanical port. Current work corrects the reduced
-G2 system failures before cleanup or a correction-aware acceptance gate.
+G1 established a standalone mechanical port; G2 corrected the reduced system
+failures behind a correction-aware gate. Current work is cleanup.

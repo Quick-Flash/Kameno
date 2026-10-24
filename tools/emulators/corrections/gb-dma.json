@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "release": "v7.0",
+  "archive_sha256": "b9a9d7a1075aa35a3d07c07c34974048672d8520dca9e07a50178f5860c3832c",
+  "primary_sources": {
+    "same-suite": {
+      "repository": "https://github.com/LIJI32/SameSuite",
+      "commit": "f15645fb049a47ea235f6d2c9a033e72d8087901",
+      "path": "dma"
+    },
+    "gambatte": {
+      "repository": "https://github.com/pokemon-speedrunning/gambatte-core",
+      "commit": "5a41a68c25402421fb1983ddadc9faf2418ddb0f",
+      "path": "test/hwtests/dma"
+    }
+  },
+  "cases": [
+    {
+      "suite": "same-suite",
+      "rom": "same-suite/dma/gbc_dma_cont.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d67cbce95838335a9946af1254a751f4a8532756b2e4851ee8a54fb73af4763f"
+    },
+    {
+      "suite": "same-suite",
+      "rom": "same-suite/dma/gdma_addr_mask.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "63c855b24300ac477ae783c17444ead5ec97be45a9e699b3dddd1a622955fbbf"
+    },
+    {
+      "suite": "same-suite",
+      "rom": "same-suite/dma/hdma_lcd_off.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "d6c3dde21fe7104129bc8ef0dde7f5d5f050b4de5498fc8f2f06e0d37bdfd0db"
+    },
+    {
+      "suite": "same-suite",
+      "rom": "same-suite/dma/hdma_mode0.gb",
+      "model": "CGB-E",
+      "protocol": "fib",
+      "expected": null,
+      "sha256": "e5ded5dc154004bdaafc443df6e63459ec7eb7d636687a4a578f91820557e0b2"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/dma_dst_wrap_1_cgb04c_out1.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "1",
+      "sha256": "0adfb109a8b60d029c885a22078df5832db88d67e6992352461042ba61e3c77e"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/dma_dst_wrap_2_cgb04c_out0.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "0",
+      "sha256": "bd3e63467193c5d0e5489273cfdc805a4c8ef51f459b59d3c55167e343818ad2"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/dma_src_wrap_cgb04c_out1.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "1",
+      "sha256": "5d74ca31d115efb9884cb6c694d16e8b829541dec4f30937ad0a3264b622ace7"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/ff51_bits_cgb04c_outFF.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "FF",
+      "sha256": "ce9fa1f79f586f8fcc043c1c882e85156f0fe259a8c732401448906aa0d8cf40"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/ff52_bits_cgb04c_outFF.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "FF",
+      "sha256": "7682aadd33633d95d31cb07c59d0e86583b8a428f4353f415abd8ef20b982ab9"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/ff53_bits_cgb04c_outFF.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "FF",
+      "sha256": "7f3523cc7bbbe2cddf0b8cafcbc8308fd529d8f13cae3d266e0c4c1949d9d0f3"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/ff54_bits_cgb04c_outFF.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "FF",
+      "sha256": "3422a1dc6e3dd0fd1f1d045d3c3398cfb13de190344ee80f631fd9ddf571516e"
+    },
+    {
+      "suite": "gambatte",
+      "rom": "gambatte/dma/hdma_disabled_display_1_cgb04c_out1.gbc",
+      "model": "CGB-C",
+      "protocol": "hex",
+      "expected": "1",
+      "sha256": "e3651223b652959bf4c69d204c610b810bd6311e9215f7ed2de8a4ccd16b75c5"
+    }
+  ]
+}

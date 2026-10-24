@@ -9,6 +9,8 @@ pub mod crsf;
 pub mod display;
 pub mod file_ops;
 pub mod game_audio;
+pub mod gb_card;
+pub mod gb_emu;
 pub mod mcp23017;
 pub mod neopixel;
 pub mod playback;

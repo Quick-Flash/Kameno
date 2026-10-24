@@ -30,8 +30,6 @@ mod spans;
 use crate::input::{ButtonAction, Sticks};
 use crate::plugin::{GameData, GamePlugin, GameRequest, SessionContext, StripBuf};
 use crate::ui::MenuNav;
-use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, Ordering};
 use options::DroneOptions;
 use physics::Drone;
 use race::Race;
@@ -151,13 +149,6 @@ fn pick_name(world: &World) -> &'static str {
     }
 }
 
-struct SharedScratch(UnsafeCell<Scratch>);
-// SAFETY: TAKEN grants exclusive access for entire session lifetime, including
-// task migration. Release follows destruction of session's mutable reference.
-unsafe impl Sync for SharedScratch {}
-static SCRATCH: SharedScratch = SharedScratch(UnsafeCell::new(Scratch::EMPTY));
-static TAKEN: AtomicBool = AtomicBool::new(false);
-
 pub struct DroneSim {
     scratch: Option<&'static mut Scratch>,
     start_ms: u64,
@@ -200,7 +191,7 @@ impl Drop for DroneSim {
     #[no_panic]
     fn drop(&mut self) {
         if self.scratch.take().is_some() {
-            TAKEN.store(false, Ordering::Release);
+            crate::session_scratch::release();
         }
     }
 }
@@ -537,15 +528,7 @@ impl GamePlugin for DroneSim {
 
     #[no_panic]
     fn new_session(ctx: SessionContext, data: &GameData<Self>) -> Self {
-        let scratch = if TAKEN
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            // SAFETY: successful acquisition is only way to obtain this reference.
-            Some(unsafe { &mut *SCRATCH.0.get() })
-        } else {
-            None
-        };
+        let scratch = crate::session_scratch::take_drone();
         Self {
             scratch,
             start_ms: ctx.now_ms,

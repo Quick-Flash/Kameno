@@ -19,9 +19,7 @@ use crate::{core, sm83_test_bus};
 const VECTOR_FILE_COUNT: usize = 500;
 const VECTORS_PER_FILE: usize = 1_000;
 
-fn empty_bootrom(_gb: &mut core::gb_s, _address: u32) -> u8 {
-    0
-}
+
 
 #[derive(Deserialize)]
 struct Vector {
@@ -70,38 +68,19 @@ fn vector_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-unsafe fn set_registers(gb: &mut core::gb_s, state: &State) {
-    gb.cpu_reg.a = state.a;
-    gb.cpu_reg.bc.reg = u16::from_be_bytes([state.b, state.c]);
-    gb.cpu_reg.de.reg = u16::from_be_bytes([state.d, state.e]);
-    gb.cpu_reg.hl.reg = u16::from_be_bytes([state.h, state.l]);
-    gb.cpu_reg.f.reg = state.f;
-    gb.cpu_reg.pc.reg = state.pc;
-    gb.cpu_reg.sp.reg = state.sp;
-}
 
-unsafe fn registers_match(gb: &core::gb_s, state: &State) -> bool {
-    // SAFETY: the test initializes every compared register before stepping.
-    unsafe {
-        gb.cpu_reg.a == state.a
-            && gb.cpu_reg.bc.reg == u16::from_be_bytes([state.b, state.c])
-            && gb.cpu_reg.de.reg == u16::from_be_bytes([state.d, state.e])
-            && gb.cpu_reg.hl.reg == u16::from_be_bytes([state.h, state.l])
-            && gb.cpu_reg.f.reg == state.f
-            && gb.cpu_reg.pc.reg == state.pc
-            && gb.cpu_reg.sp.reg == state.sp
-    }
-}
 
-fn compare_vector(vector: &Vector, gb: &mut core::gb_s, bus: &mut sm83_test_bus::FlatBus) {
+
+
+fn compare_vector(vector: &Vector, gb: &mut core::Gb<VectorHost>, bus: &mut sm83_test_bus::FlatBus) {
     bus.reset_case();
     for &(address, value) in &vector.initial.ram {
         bus.initialize(address, value);
     }
 
-    unsafe {
-        core::gb_reset(gb);
-        set_registers(gb, &vector.initial);
+     {
+        gb.reset();
+        gb.set_registers(&vector.initial);
         gb.counter.div_count = 0;
         gb.counter.lcd_count = 0;
         gb.counter.tima_count = 0;
@@ -113,34 +92,34 @@ fn compare_vector(vector: &Vector, gb: &mut core::gb_s, bus: &mut sm83_test_bus:
         gb.hram_io[core::IO_TAC] = IoReg(0);
         gb.hram_io[core::IO_IF] = IoReg(0);
         gb.hram_io[core::IO_IE] = IoReg(0);
-        gb.cgb.cgbMode = 0;
-        gb.cgb.doubleSpeed = 0;
-        gb.cgb.doubleSpeedPrep = 0;
-        gb.cgb.dmaActive = 0;
-        gb.cgb.dmaMode = 0;
-        gb.cgb.dmaSize = 0;
-        gb.cgb.dmaSource = 0;
-        gb.cgb.dmaDest = 0;
+        gb.cgb.cgb_mode = 0;
+        gb.cgb.double_speed = 0;
+        gb.cgb.double_speed_prep = 0;
+        gb.cgb.dma_active = 0;
+        gb.cgb.dma_mode = 0;
+        gb.cgb.dma_size = 0;
+        gb.cgb.dma_source = 0;
+        gb.cgb.dma_dest = 0;
         gb.mbc = core::Mbc::RomOnly;
-        gb.flags.gb_frame = (false);
-        gb.flags.gb_halt = (false);
-        gb.flags.gb_ime = (false);
-        gb.flags.lcd_blank = (true);
+        gb.flags.gb_frame = false;
+        gb.flags.gb_halt = false;
+        gb.flags.gb_ime = false;
+        gb.flags.lcd_blank = true;
 
         let _active_bus = sm83_test_bus::activate(bus);
-        core::__gb_step_cpu_x(gb);
+        gb.step_cpu_x();
 
         assert!(
-            registers_match(gb, &vector.final_state),
+            gb.registers_match(&vector.final_state),
             "{}: registers differ; actual AF={:02x}{:02x} BC={:04x} DE={:04x} HL={:04x} SP={:04x} PC={:04x}, expected AF={:02x}{:02x} BC={:02x}{:02x} DE={:02x}{:02x} HL={:02x}{:02x} SP={:04x} PC={:04x}",
             vector.name,
             gb.cpu_reg.a,
-            gb.cpu_reg.f.reg,
-            gb.cpu_reg.bc.reg,
-            gb.cpu_reg.de.reg,
-            gb.cpu_reg.hl.reg,
-            gb.cpu_reg.sp.reg,
-            gb.cpu_reg.pc.reg,
+            gb.cpu_reg.f,
+            gb.cpu_reg.bc,
+            gb.cpu_reg.de,
+            gb.cpu_reg.hl,
+            gb.cpu_reg.sp,
+            gb.cpu_reg.pc,
             vector.final_state.a,
             vector.final_state.f,
             vector.final_state.b,
@@ -221,8 +200,7 @@ fn all_single_step_vectors() {
         "missing or extra opcode files"
     );
 
-    let mut gb: Box<core::gb_s> = unsafe { Box::new(std::mem::zeroed()) };
-    gb.gb_bootrom_read = Some(empty_bootrom);
+    let mut gb = Box::new(core::Gb::new(VectorHost));
     let mut bus = sm83_test_bus::FlatBus::new();
     let mut count = 0;
     for path in files {
@@ -240,15 +218,37 @@ fn all_single_step_vectors() {
     println!("SM83 vectors passed: {count}");
 }
 
-static ROM_AT_ZERO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// The flat test bus answers every access; an empty boot ROM is mapped.
+struct VectorHost;
 
-fn rom_at_zero(_gb: &mut core::gb_s, address: u32) -> u8 {
-    if address == 0 {
-        ROM_AT_ZERO.load(std::sync::atomic::Ordering::Relaxed)
-    } else {
+impl core::Host for VectorHost {
+    fn rom_read(&mut self, _addr: u32) -> u8 {
+        0
+    }
+    fn rom_len(&self) -> u32 {
+        0x8000
+    }
+    fn has_bootrom(&self) -> bool {
+        true
+    }
+    fn bootrom_read(&mut self, _addr: u32) -> u8 {
         0
     }
 }
+
+/// ROM whose only nonzero byte is the one at address 0.
+struct ZeroRom(u8);
+
+impl core::Host for ZeroRom {
+    fn rom_read(&mut self, addr: u32) -> u8 {
+        if addr == 0 { self.0 } else { 0 }
+    }
+    fn rom_len(&self) -> u32 {
+        0x8000
+    }
+}
+
+
 
 /// Mapped-bus check of the 16-bit read at `0xFFFF`, using SM83 vectors as the
 /// expected source. Each case that begins at PC `0xFFFF` with both bytes in its
@@ -270,14 +270,10 @@ fn mapped_read16_at_ffff_matches_vectors() {
             let (Some(zero), Some(last)) = (byte_at(0x0000), byte_at(0xffff)) else {
                 continue;
             };
-            ROM_AT_ZERO.store(zero, std::sync::atomic::Ordering::Relaxed);
-            let mut gb: std::boxed::Box<core::gb_s> =
-                std::boxed::Box::new(unsafe { std::mem::zeroed() });
-            gb.gb_rom_read = Some(rom_at_zero);
+            let mut gb = std::boxed::Box::new(core::Gb::new(ZeroRom(zero)));
             gb.set_boot(1);
             gb.set_interrupt_enable(last);
-            // SAFETY: this test owns the mapped machine exclusively.
-            let value = unsafe { core::__gb_read16(&mut gb, 0xffff) };
+            let value = gb.read16(0xffff);
             let expected = u16::from(zero) << 8 | u16::from(last);
             assert_eq!(value, expected, "vector {} in {}", vector.name, file.display());
             checked += 1;
@@ -285,4 +281,26 @@ fn mapped_read16_at_ffff_matches_vectors() {
     }
     assert!(checked > 0, "no FFFF vector cases were checked");
     std::eprintln!("mapped 16-bit FFFF reads checked against vectors: {checked}");
+}
+
+
+impl<H: core::Host> core::Gb<H> {
+    fn set_registers(&mut self, state: &State) {
+        self.cpu_reg.a = state.a;
+        self.cpu_reg.bc = u16::from_be_bytes([state.b, state.c]);
+        self.cpu_reg.de = u16::from_be_bytes([state.d, state.e]);
+        self.cpu_reg.hl = u16::from_be_bytes([state.h, state.l]);
+        self.cpu_reg.f = state.f;
+        self.cpu_reg.pc = state.pc;
+        self.cpu_reg.sp = state.sp;
+    }
+    fn registers_match(&mut self, state: &State) -> bool {
+        self.cpu_reg.a == state.a
+            && self.cpu_reg.bc == u16::from_be_bytes([state.b, state.c])
+            && self.cpu_reg.de == u16::from_be_bytes([state.d, state.e])
+            && self.cpu_reg.hl == u16::from_be_bytes([state.h, state.l])
+            && self.cpu_reg.f == state.f
+            && self.cpu_reg.pc == state.pc
+            && self.cpu_reg.sp == state.sp
+    }
 }

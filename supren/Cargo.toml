@@ -10,6 +10,12 @@ board-feather-rp2350 = []
 defmt-rtt-transport = ["dep:defmt-rtt"]
 defmt-over-usb = []
 diagnostics = ["task-runtime/diagnostics", "defmt-rtt?/disable-blocking-mode"]
+# RTT drops output instead of stalling when no probe reads it, so the radio
+# keeps running after a device tool (`cargo xtask gb-play-device`) detaches.
+rtt-nonblocking = ["defmt-rtt?/disable-blocking-mode"]
+# Game Boy device-tool diagnostics for `cargo xtask gb-play-device` (speed
+# lines, `#profile` PC sampling with 4 KB of buckets, `#input` buttons).
+gb-diagnostics = ["supren-games/gb-diagnostics"]
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }
@@ -58,6 +64,10 @@ embedded-storage-async = "0.4.1"
 embedded-fatfs = { git = "https://github.com/MabezDev/embedded-fatfs", default-features = false, features = ["lfn"] }
 sdspi = { git = "https://github.com/MabezDev/embedded-fatfs" }
 block-device-adapters = { git = "https://github.com/MabezDev/embedded-fatfs" }
+# `BlockDevice`, implemented by the card shared with Game Boy ROM streaming.
+block-device-driver = { git = "https://github.com/MabezDev/embedded-fatfs" }
+# Read/Seek/Write traits for the Game Boy ROM store's FAT file access.
+embedded-io-async = "0.7.0"
 embedded-partitions = { git = "https://github.com/MabezDev/embedded-fatfs" }
 aligned = "0.4.2"
 fixed = "1.29.0"
