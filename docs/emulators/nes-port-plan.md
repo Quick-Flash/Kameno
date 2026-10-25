@@ -176,16 +176,33 @@ ROM or unit case that fails without the patch.
 Stop if: the patch touches more than the two defects, or a third defect
 appears (new diagnosis card instead).
 
-**A4 = N3. Standalone Rust import.** Tier `cheap` (escalates on generated
-module wiring). Needs: A3. Files: `supren/crates/supren-nes/**` (new),
+**A4a. Corrected translate/accept tooling.** Tier `strong`. Needs: A3.
+Files: `tools/emulators/nes-regressions/nes-corrected.py`,
+`xtask/src/emulators.rs`, `tools/emulators/sources.sha256.json` (update only
+the `nes-corrected.py` pin, since A3 created it), `docs/emulators/nes-corrections.md`.
+Why: `emulator-translate` and `emulator-accept` (check.py, pinned) use the
+frozen tree and frozen goldens; a corrected Rust runner must differ from the
+frozen `nes-cpu-07` golden by design. Do: add `translate` and `accept` to
+`nes-corrected.py`, reusing check.py's `translate`/`check_case` logic on the
+corrected tree (`--corrected` on `emulator-translate`/`emulator-accept`).
+Accept compares a Rust candidate checkpoint-for-checkpoint with the corrected
+C runner's live traces for all 17 ROMs (as `gb-corrections.py` does for GB),
+plus repeatability and the corruption control. Prove it with the
+disposable translation in `target/emulators/nes-corrected-translated/`:
+debug and release both match 17/17.
+Gate: `cargo xtask emulator-translate --console nes --corrected` builds both
+profiles; `cargo xtask emulator-accept --console nes --corrected --candidate
+<translated debug>` and `<release>` → 17/17 match; a flipped-flag control is
+rejected; unpatched commands unchanged; `cargo clippy -p xtask -- -D warnings`.
+
+**A4b = N3. Standalone Rust import.** Tier `cheap` (escalates on generated
+module wiring). Needs: A4a. Files: `supren/crates/supren-nes/**` (new),
 `Cargo.toml` (workspace member), `tools/emulators/nes.Cargo.lock`.
-Do: as GB G1: `cargo xtask emulator-translate --console nes` on the patched
-source, move core + mappers + APU into `supren-nes` (lib) and
-`src/bin/nes_reference.rs` (runner), keep license files
-(`LICENSE-PeakRacing`, Apache-2.0 NOTICE text).
-Gate: `CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console nes`
-matches every patched-C checkpoint on all 17 ROMs, debug and release;
-`cargo xtask check-licenses` passes.
+Do: as GB G1: move the corrected translation's core + mappers + APU into
+`supren-nes` (lib) and `src/bin/nes_reference.rs` (runner), keep license
+files (`LICENSE-PeakRacing`, Apache-2.0 NOTICE text). No logic edits.
+Gate: `CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console nes --corrected`
+→ 17/17 match, debug and release; `cargo xtask check-licenses` passes.
 
 ### Phase B — independent correctness gates (host)
 
@@ -193,7 +210,7 @@ Each B-card adds a tool under `tools/emulators/` and a row in the gate table.
 Scanline core: timing-sensitive suites are **probes** (scored, no regression
 allowed), not pass/fail gates.
 
-**B1. 6502 single-step vectors.** Tier `strong`. Needs: A4.
+**B1. 6502 single-step vectors.** Tier `strong`. Needs: A4b.
 Files: `tools/emulators/nes6502.py` (new), `supren/crates/supren-nes/src/cpu_test_bus.rs`,
 `.../cpu_vectors.rs` (new, `#[cfg(test)]`), `tools/emulators/sources.sha256.json`.
 Do: mirror `sm83.py` + `sm83_vectors.rs` for
@@ -217,7 +234,7 @@ gate covers them. Diagnose against B1's vectors (these are on B1's unstable
 probe list; decide per opcode whether the vectors' stable behavior is a
 gate), propose a pinned patch as a new correction file, same rules as A3.
 
-**B2. System ROM suites.** Tier `strong`. Needs: A4.
+**B2. System ROM suites.** Tier `strong`. Needs: A4b.
 Files: `tools/emulators/fixtures.json` (new NES entries only, marked
 `required`/`probe`), `tools/emulators/nes-suites.py` (new),
 `tools/emulators/expected/nes-suites.json` (new), `sources.sha256.json`.
@@ -234,7 +251,7 @@ Gate: `python3 -B tools/emulators/nes-suites.py --candidate <debug> --candidate 
 → required all pass, probe score recorded. Mapper tests for 0/1/2/3/4/7 must
 be required; if one fails, it becomes a diagnosis card, not a probe.
 
-**B3. Save-state round trip.** Tier `strong`. Needs: A4, S2.
+**B3. Save-state round trip.** Tier `strong`. Needs: A4b, S2.
 Files: `tools/emulators/nes-state-roundtrip.py` (new).
 Do: mirror `gb-state-roundtrip.py`: restore at four frames on every B2 ROM
 plus the commercial smoke set (D5), require the uninterrupted trace, and
@@ -242,7 +259,7 @@ show a dropped register is detected.
 Gate: all round trips match, both profiles.
 
 **B4. Commercial smoke + visual review.** Tier `strong` (needs image reading).
-Needs: A4, P0. Files: `supren/crates/supren-nes/src/bin/nes_reference.rs`
+Needs: A4b, P0. Files: `supren/crates/supren-nes/src/bin/nes_reference.rs`
 (add `--png <dir> --at <frames>` and `--input script`),
 `tools/emulators/nes-smoke.py` (new).
 Do: run every library ROM for 3,600 frames with the GB scripted input
@@ -257,7 +274,7 @@ Gate: smoke passes for all ROMs; review written to
 
 ### Phase S — library shape (strong, design)
 
-**S1. Safe instance API.** Tier `strong`. Needs: A4.
+**S1. Safe instance API.** Tier `strong`. Needs: A4b.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line(y,
 &[u8; 256])` with palette indices + emphasis bits, `audio_sample`. No heap:
@@ -493,7 +510,7 @@ these exact values.
 | --- | --- | --- |
 | Unpatched C | `cargo xtask emulator-check --console nes` | exit 1, only `nes-cpu-07`; unit 99/95/0/4 |
 | Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 2/2 regressions; sanitizer clean |
-| Rust replay | (A4) | all 17 match, both profiles |
+| Rust replay | (A4a/A4b) `emulator-accept --console nes --corrected` | all 17 match, both profiles |
 | 6502 vectors | (B1) | _tbd_ |
 | System suites | (B2) | required _tbd_ / probe _tbd_ |
 | State round trip | (B3) | all match |
@@ -512,7 +529,8 @@ these exact values.
 | A1 (N1) | strong | done |
 | A2 (N2) | strong | done |
 | A3 | strong | done |
-| A4 (N3) | cheap | ready |
+| A4a | strong | ready |
+| A4b (N3) | cheap | blocked |
 | B1 | strong | blocked |
 | B1a | strong | blocked |
 | B2 | strong | blocked |
