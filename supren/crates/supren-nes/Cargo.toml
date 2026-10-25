@@ -15,3 +15,14 @@ path = "src/bin/nes_reference.rs"
 
 [dependencies]
 c2rust-bitfields = "=0.22.1"
+
+[features]
+default = ["mapper-all"]
+mapper-all = []
+mapper0 = []
+mapper1 = []
+mapper2 = []
+mapper3 = []
+mapper4 = []
+mapper7 = []
+mapper9 = []

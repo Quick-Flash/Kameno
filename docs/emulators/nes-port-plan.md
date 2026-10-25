@@ -817,7 +817,7 @@ these exact values.
 | B6 | strong | pending |
 | S1 | strong | pending |
 | S2 | strong | pending |
-| S3a | cheap | ready |
+| S3a | cheap | done |
 | S3 | strong | pending |
 | B3 | — | omitted (battery saves only, P1) |
 | B4 | strong | done |
@@ -1083,3 +1083,16 @@ and tested. No heap/dependencies/unsafe added to parser. Evidence in
 - Remaining S1: host-backed CPU/PPU memory, allocation-free mapper/RAM ownership,
   pinned safe lifecycle/in-place initialization, and runner using final owned API.
   Output work alone is not allocation-free/no_std proof.
+
+### S3a accepted (2026-10-25)
+
+- Default `mapper-all` retains 195 modules and 194 registered mapper IDs
+  (mapper81 module was already unregistered before this change). Approved
+  individual features: mapper0/1/2/3/4/7/9. Init declarations, dispatch arms,
+  modules and MMC1/MMC3-specific bus references follow feature gates.
+- Production builds pass: default, approved set, mapper0-only, mapper9-only,
+  using isolated `target/emulators/nes-feature-builds`. Disabled mapper4 ROM
+  exits 2 without panic under mapper0-only. Default MMC3 output unchanged.
+- S1c full default gates remain green with feature wiring. No banking/output
+  algorithm or dependencies changed. S3 overall still needs owned API init
+  rejection tests and final no_std target link proof.
