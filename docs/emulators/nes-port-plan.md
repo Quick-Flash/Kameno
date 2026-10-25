@@ -227,7 +227,41 @@ both profiles; record count. Under ~10 s per profile (see the
 Stop if: real CPU failures appear. Each becomes its own diagnosis card (strong)
 appended after B1; do not fix inside B1.
 
-**B1a. AHX/TAS high-byte defect.** Tier `strong`. Needs: B1. Found by A1
+**B1 result (2026-10-24).** Harness landed (`nes6502.py`, pinned
+`2f6980a2`, 2.56M cases, ~1.5 s per profile); gate red. Findings and user
+decisions in [nes-6502-vectors.md](nes-6502-vectors.md): 442,591 non-probe
+cases unreachable (core reads `$0000-$1FFF` and `$2000-$401F` directly);
+BRK/PHP/RTI differ only in live P bit 4; 12 JAM opcodes fall through. B1's
+gate (every non-probe case passes, both profiles) is now met by B1b + B1c +
+B1a together; B1 itself is `done` as harness.
+
+**B1b. Test-only bus hook + JAM probes.** Tier `strong`. Needs: B1.
+User decision (2026-10-24): a `#[cfg(test)]` bus hook inside `nes_cpu.rs`
+(and wherever the core reads RAM/IO directly) is allowed, like GB's
+`sm83_test_bus`. Production code paths must be byte-identical in behavior.
+Also, by user decision, add the 12 JAM opcodes (`02 12 22 32 42 52 62 72 92
+B2 D2 F2`) to the probe list, reason: "hardware locks up; vectors record a
+convention; no game executes them". Files: `supren-nes/src/nes_cpu.rs` (and
+other core files only for `cfg(test)` hook points), `cpu_test_bus.rs`,
+`cpu_vectors.rs`, `tools/emulators/nes6502.py`,
+`tools/emulators/sources.sha256.json` (B1's own pins only),
+`docs/emulators/nes-6502-vectors.md`.
+Gate: 0 unreachable cases; bus cycle order compared if the hook makes it
+observable (record yes/no); remaining failures are exactly B1c's (P bit 4)
+and B1a's (93/9B/9F page-cross) sets, listed by count; accept `--corrected`
+17/17 debug and release; release `nes_reference` traces identical to before
+on all 17 ROMs.
+
+**B1c. B flag in live P.** Tier `strong`. Needs: B1b. User decision
+(2026-10-24): diagnose, then correct. Check whether IRQ/NMI pushes use the
+live P with bit 4 set (a handler would then see BRK). If observable: pinned
+correction added to `corrections/nes-source.patch` (C reference) plus the
+same change in `supren-nes`, regression case in `nes-regressions/`, and
+`emulator-check/accept --corrected` stay green with the new expectations. If
+provably unobservable: a comparator rule in `cpu_vectors.rs` with the proof
+in the doc. Gate: 00/08/40 pass every case; accept 17/17; 17/17 ROMs.
+
+**B1a. AHX/TAS high-byte defect.** Tier `strong`. Needs: B1c. Found by A1
 ([nes-cpu-diagnosis.md](nes-cpu-diagnosis.md)): `9F` AHX abs,Y, `93` AHX
 (zp),Y and `9B` TAS use the same `(address>>8)+1` from the already-indexed
 address with no page-cross handling that A3 fixes for SHX/SHY. No current
@@ -512,7 +546,7 @@ these exact values.
 | Unpatched C | `cargo xtask emulator-check --console nes` | exit 1, only `nes-cpu-07`; unit 99/95/0/4 |
 | Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 2/2 regressions; sanitizer clean |
 | Rust replay | (A4a/A4b) `emulator-accept --console nes --corrected` | all 17 match, both profiles |
-| 6502 vectors | (B1) | _tbd_ |
+| 6502 vectors | `python3 tools/emulators/nes6502.py test` | B1 (before B1b): non-probe 1,942,291 pass / 125,118 fail / 442,591 unreachable; target 0 fail, 0 unreachable |
 | System suites | (B2) | required _tbd_ / probe _tbd_ |
 | State round trip | (B3) | all match |
 | Smoke | (B4) | all library ROMs |
@@ -532,7 +566,9 @@ these exact values.
 | A3 | strong | done |
 | A4a | strong | done |
 | A4b (N3) | cheap | done |
-| B1 | strong | ready |
+| B1 | strong | done (harness; gate via B1b/B1c/B1a) |
+| B1b | strong | ready |
+| B1c | strong | blocked |
 | B1a | strong | blocked |
 | B2 | strong | blocked |
 | S1 | strong | blocked |

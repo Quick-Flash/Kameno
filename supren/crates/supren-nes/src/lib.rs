@@ -14,6 +14,10 @@
 #[macro_use]
 extern crate c2rust_bitfields;
 
+#[cfg(test)]
+mod cpu_test_bus;
+#[cfg(test)]
+mod cpu_vectors;
 pub mod nes;
 pub mod nes_apu;
 pub mod nes_cpu;
