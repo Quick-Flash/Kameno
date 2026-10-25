@@ -82,7 +82,8 @@ card says so by name. A trace difference in a behavior-preserving card means
 the change is wrong, never that the snapshot is stale. Report: changed
 files, gate output before/after, the card's metric before/after, anything
 surprising. If a Stop-if condition or an unlisted file is needed, revert and
-report instead of working around it.
+report instead of working around it. Format only crates you changed
+(`cargo fmt -p <crate>`); never run workspace-wide `cargo xtask fmt`.
 ```
 
 ### Global stop rules
