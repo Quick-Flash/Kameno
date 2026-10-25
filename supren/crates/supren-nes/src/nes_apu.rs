@@ -8,7 +8,6 @@ extern "C" {
         c: ::core::ffi::c_int,
         n: size_t,
     ) -> *mut ::core::ffi::c_void;
-    fn nes_sound_output(buffer: *mut uint8_t, len: size_t) -> ::core::ffi::c_int;
     fn nes_cpu_dma_read(nes: *mut nes_t, address: uint16_t) -> uint8_t;
 }
 pub type __int8_t = i8;
@@ -605,10 +604,13 @@ unsafe extern "C" fn nes_apu_play(mut nes: *mut nes_t) {
     (*noi).lfsr_acc = noi_acc;
     (*noi).c2rust_unnamed_2.lfsr = lfsr;
     if seg as ::core::ffi::c_int == 3 as ::core::ffi::c_int {
-        nes_sound_output(
-            &raw mut (*apu).sample_buffer as *mut uint8_t,
-            (*nes).timing.samples_per_frame as size_t,
-        );
+        if let Some(callback) = (*nes).output.audio {
+            let samples = ::core::slice::from_raw_parts(
+                (*apu).sample_buffer.as_ptr(),
+                (*nes).timing.samples_per_frame as usize,
+            );
+            callback((*nes).output.data, samples);
+        }
     }
 }
 #[inline]

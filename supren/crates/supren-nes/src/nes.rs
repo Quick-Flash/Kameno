@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::output::OutputCallbacks;
 use ::c2rust_bitfields;
 extern "C" {
     fn nes_malloc(num: ::core::ffi::c_int) -> *mut ::core::ffi::c_void;
@@ -11,19 +12,11 @@ extern "C" {
         c: ::core::ffi::c_int,
         n: size_t,
     ) -> *mut ::core::ffi::c_void;
-    fn nes_draw(
-        x1: ::core::ffi::c_int,
-        y1: ::core::ffi::c_int,
-        x2: ::core::ffi::c_int,
-        y2: ::core::ffi::c_int,
-        color_data: *mut uint32_t,
-    ) -> ::core::ffi::c_int;
     fn nes_cpu_reset(nes: *mut nes_t);
     fn nes_opcode(nes: *mut nes_t, ticks: uint16_t);
     fn nes_apu_frame(nes: *mut nes_t);
     fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int;
     fn nes_deinitex(nes: *mut nes_t) -> ::core::ffi::c_int;
-    fn nes_frame(nes: *mut nes_t);
 }
 pub type __int8_t = i8;
 pub type __uint8_t = u8;
@@ -51,7 +44,8 @@ pub struct nes {
     pub timing: nes_timing_t,
     pub nes_apu: nes_apu_t,
     pub nes_mapper: nes_mapper_t,
-    pub nes_draw_data: [uint32_t; 61440],
+    pub nes_draw_data: [uint32_t; 256],
+    pub output: OutputCallbacks,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -780,72 +774,7 @@ pub const NES_APU_SAMPLE_RATE: ::core::ffi::c_int = 44100 as ::core::ffi::c_int;
 pub const NES_WIDTH: ::core::ffi::c_int = 256 as ::core::ffi::c_int;
 pub const NES_HEIGHT: ::core::ffi::c_int = 240 as ::core::ffi::c_int;
 pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-static mut nes_palette: [uint32_t; 64] = [
-    0xff757575 as ::core::ffi::c_uint,
-    0xff271b8f as ::core::ffi::c_uint,
-    0xff0000ab as ::core::ffi::c_uint,
-    0xff47009f as ::core::ffi::c_uint,
-    0xff8f0077 as ::core::ffi::c_uint,
-    0xffab0013 as ::core::ffi::c_uint,
-    0xffa70000 as ::core::ffi::c_uint,
-    0xff7f0b00 as ::core::ffi::c_uint,
-    0xff432f00 as ::core::ffi::c_uint,
-    0xff004700 as ::core::ffi::c_uint,
-    0xff005100 as ::core::ffi::c_uint,
-    0xff003f17 as ::core::ffi::c_uint,
-    0xff1b3f5f as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xffbcbcbc as ::core::ffi::c_uint,
-    0xff0073ef as ::core::ffi::c_uint,
-    0xff233bef as ::core::ffi::c_uint,
-    0xff8300f3 as ::core::ffi::c_uint,
-    0xffbf00bf as ::core::ffi::c_uint,
-    0xffe7005b as ::core::ffi::c_uint,
-    0xffdb2b00 as ::core::ffi::c_uint,
-    0xffcb4f0f as ::core::ffi::c_uint,
-    0xff8b7300 as ::core::ffi::c_uint,
-    0xff009700 as ::core::ffi::c_uint,
-    0xff00ab00 as ::core::ffi::c_uint,
-    0xff00933b as ::core::ffi::c_uint,
-    0xff00838b as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xffffffff as ::core::ffi::c_uint,
-    0xff3fbfff as ::core::ffi::c_uint,
-    0xff5f97ff as ::core::ffi::c_uint,
-    0xffa78bfd as ::core::ffi::c_uint,
-    0xfff77bff as ::core::ffi::c_uint,
-    0xffff77b7 as ::core::ffi::c_uint,
-    0xffff7763 as ::core::ffi::c_uint,
-    0xffff9b3b as ::core::ffi::c_uint,
-    0xfff3bf3f as ::core::ffi::c_uint,
-    0xff83d313 as ::core::ffi::c_uint,
-    0xff4fdf4b as ::core::ffi::c_uint,
-    0xff58f898 as ::core::ffi::c_uint,
-    0xff00ebdb as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xffffffff as ::core::ffi::c_uint,
-    0xffabe7ff as ::core::ffi::c_uint,
-    0xffc7d7ff as ::core::ffi::c_uint,
-    0xffd7cbff as ::core::ffi::c_uint,
-    0xffffc7ff as ::core::ffi::c_uint,
-    0xffffc7db as ::core::ffi::c_uint,
-    0xffffbfb3 as ::core::ffi::c_uint,
-    0xffffdbab as ::core::ffi::c_uint,
-    0xffffe7a3 as ::core::ffi::c_uint,
-    0xffe3ffa3 as ::core::ffi::c_uint,
-    0xffabf3bf as ::core::ffi::c_uint,
-    0xffb3ffcf as ::core::ffi::c_uint,
-    0xff9ffff3 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-    0xff000000 as ::core::ffi::c_uint,
-];
+
 #[no_mangle]
 pub unsafe extern "C" fn nes_timing_set_pal(mut nes: *mut nes_t) {
     (*nes).timing.line_clocks = 106 as uint16_t;
@@ -898,8 +827,8 @@ pub unsafe extern "C" fn nes_deinit(mut nes: *mut nes_t) -> ::core::ffi::c_int {
 pub unsafe extern "C" fn nes_palette_generate(mut nes: *mut nes_t) {
     let mut i: uint8_t = 0 as uint8_t;
     while (i as ::core::ffi::c_int) < 32 as ::core::ffi::c_int {
-        let index: uint8_t = (*nes).nes_ppu.palette_indexes[i as usize];
-        (*nes).nes_ppu.c2rust_unnamed_6.palette[i as usize] = nes_palette[index as usize];
+        let index: uint8_t = (*nes).nes_ppu.palette_indexes[i as usize] & 0x3f;
+        (*nes).nes_ppu.c2rust_unnamed_6.palette[i as usize] = index as uint32_t;
         i = i.wrapping_add(1);
     }
     let mut i_0: uint8_t = 1 as uint8_t;
@@ -1631,20 +1560,6 @@ unsafe extern "C" fn nes_render_sprite_line(
 }
 pub(crate) unsafe fn run_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
     nes_palette_generate(nes);
-    if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int
-        == 0 as ::core::ffi::c_int
-    {
-        nes_memset(
-            &raw mut (*nes).nes_draw_data as *mut uint32_t as *mut ::core::ffi::c_void,
-            (*nes)
-                .nes_ppu
-                .c2rust_unnamed_6
-                .c2rust_unnamed
-                .background_palette[0 as ::core::ffi::c_int as usize]
-                as ::core::ffi::c_int,
-            (::core::mem::size_of::<uint32_t>() as size_t).wrapping_mul(NES_DRAW_SIZE as size_t),
-        );
-    }
     nes_apu_frame(nes as *mut nes_t);
     (*nes)
         .nes_ppu
@@ -1681,6 +1596,7 @@ pub(crate) unsafe fn run_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
                 bit1: 0,
             }; 8],
         };
+        let line_mask = (*nes).nes_ppu.c2rust_unnamed_0.ppu_mask;
         dot_remainder = (dot_remainder as ::core::ffi::c_int
             + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
         if dot_remainder as ::core::ffi::c_int >= (*nes).timing.remainder_mod as ::core::ffi::c_int
@@ -1705,12 +1621,10 @@ pub(crate) unsafe fn run_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
             nes_render_background_line(
                 nes,
                 (*nes).scanline,
-                (&raw mut (*nes).nes_draw_data as *mut uint32_t)
-                    .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize),
+                &raw mut (*nes).nes_draw_data as *mut uint32_t,
             );
         } else {
-            let mut line_data: *mut uint32_t = (&raw mut (*nes).nes_draw_data as *mut uint32_t)
-                .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize);
+            let mut line_data: *mut uint32_t = &raw mut (*nes).nes_draw_data as *mut uint32_t;
             let mut x: uint16_t = 0 as uint16_t;
             while (x as ::core::ffi::c_int) < NES_WIDTH {
                 *line_data.offset(x as isize) = (*nes)
@@ -1738,9 +1652,17 @@ pub(crate) unsafe fn run_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
             nes_render_sprite_line(
                 nes,
                 &raw mut sprite_line,
-                (&raw mut (*nes).nes_draw_data as *mut uint32_t)
-                    .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize),
+                &raw mut (*nes).nes_draw_data as *mut uint32_t,
             );
+        }
+        if let Some(callback) = (*nes).output.line {
+            let mut indices = [0u8; 256];
+            let mut x = 0usize;
+            while x < 256 {
+                indices[x] = (*nes).nes_draw_data[x] as u8;
+                x += 1;
+            }
+            callback((*nes).output.data, (*nes).scanline, &indices, line_mask);
         }
         nes_opcode(nes as *mut nes_t, (*nes).timing.line_split as uint16_t);
         if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int != 0
@@ -1806,13 +1728,6 @@ pub(crate) unsafe fn run_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
         }
         (*nes).scanline = (*nes).scanline.wrapping_add(1);
     }
-    nes_draw(
-        0 as ::core::ffi::c_int,
-        0 as ::core::ffi::c_int,
-        NES_WIDTH - 1 as ::core::ffi::c_int,
-        NES_HEIGHT - 1 as ::core::ffi::c_int,
-        &raw mut (*nes).nes_draw_data as *mut uint32_t,
-    );
     let mut scanline_ticks_0: uint16_t = (*nes).timing.line_clocks;
     dot_remainder = (dot_remainder as ::core::ffi::c_int
         + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
@@ -1882,7 +1797,9 @@ pub(crate) unsafe fn run_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
     {
         (*nes).nes_ppu.c2rust_unnamed_3.v_reg = (*nes).nes_ppu.c2rust_unnamed_4.t_reg;
     }
-    nes_frame(nes);
+    if let Some(callback) = (*nes).output.frame {
+        callback((*nes).output.data, nes as *mut nes_t);
+    }
     dot_remainder
 }
 #[no_mangle]

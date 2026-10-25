@@ -209,106 +209,117 @@ pub const NES_WIDTH: ::core::ffi::c_int = 256 as ::core::ffi::c_int;
 pub const NES_HEIGHT: ::core::ffi::c_int = 240 as ::core::ffi::c_int;
 pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
 pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
-static mut limit: ::core::ffi::c_uint = 0;
-static mut frames: ::core::ffi::c_uint = 0;
-static mut pcm_hash: uint64_t = 14695981039346656037 as uint64_t;
 struct RunnerConfig {
+    limit: u32,
     raw_dir: Option<std::path::PathBuf>,
     raw_frames: Vec<u32>,
     input_masks: Vec<(u32, u16)>,
-    raw_write_failed: std::sync::atomic::AtomicBool,
+}
+struct RunnerState {
+    frames: u32,
+    pcm_hash: u64,
+    frame: Vec<u32>,
+    raw_write_failed: bool,
 }
 static RUNNER_CONFIG: std::sync::OnceLock<RunnerConfig> = std::sync::OnceLock::new();
+
 #[no_mangle]
-pub unsafe extern "C" fn nes_initex(mut nes: *mut nes_t) -> ::core::ffi::c_int {
-    return 0 as ::core::ffi::c_int;
+pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
+    let state = Box::new(RunnerState {
+        frames: 0,
+        pcm_hash: 14695981039346656037,
+        frame: vec![0; NES_DRAW_SIZE as usize],
+        raw_write_failed: false,
+    });
+    (*nes).output = supren_nes::output::OutputCallbacks {
+        data: Box::into_raw(state) as *mut ::core::ffi::c_void,
+        line: Some(runner_line),
+        audio: Some(runner_audio),
+        frame: Some(runner_frame),
+    };
+    0
 }
+
 #[no_mangle]
-pub unsafe extern "C" fn nes_deinitex(mut nes: *mut nes_t) -> ::core::ffi::c_int {
-    return 0 as ::core::ffi::c_int;
-}
-#[no_mangle]
-pub unsafe extern "C" fn nes_draw(
-    mut x1: ::core::ffi::c_int,
-    mut y1: ::core::ffi::c_int,
-    mut x2: ::core::ffi::c_int,
-    mut y2: ::core::ffi::c_int,
-    mut data: *mut uint32_t,
-) -> ::core::ffi::c_int {
-    return 0 as ::core::ffi::c_int;
-}
-#[no_mangle]
-pub unsafe extern "C" fn nes_sound_output(
-    mut data: *mut uint8_t,
-    mut len: size_t,
-) -> ::core::ffi::c_int {
-    let mut i: size_t = 0 as size_t;
-    while i < len {
-        pcm_hash = (pcm_hash ^ *data.offset(i as isize) as uint64_t)
-            .wrapping_mul(1099511628211 as uint64_t);
-        i = i.wrapping_add(1);
+pub unsafe extern "C" fn nes_deinitex(nes: *mut nes_t) -> ::core::ffi::c_int {
+    let data = (*nes).output.data as *mut RunnerState;
+    (*nes).output = supren_nes::output::OutputCallbacks {
+        data: ::core::ptr::null_mut(),
+        line: None,
+        audio: None,
+        frame: None,
+    };
+    if !data.is_null() {
+        drop(Box::from_raw(data));
     }
-    return 0 as ::core::ffi::c_int;
+    0
 }
-#[no_mangle]
-pub unsafe extern "C" fn nes_frame(mut nes: *mut nes_t) {
-    let mut hash: uint64_t = 14695981039346656037 as uint64_t;
-    let mut i: ::core::ffi::c_uint = 0 as ::core::ffi::c_uint;
-    while i < NES_DRAW_SIZE as ::core::ffi::c_uint {
-        let mut p: uint32_t = (*nes).nes_draw_data[i as usize];
-        let mut shift: ::core::ffi::c_uint = 0 as ::core::ffi::c_uint;
-        while shift < 32 as ::core::ffi::c_uint {
-            hash = (hash ^ (p >> shift & 255 as uint32_t) as uint64_t)
-                .wrapping_mul(1099511628211 as uint64_t);
-            shift = shift.wrapping_add(8 as ::core::ffi::c_uint);
+
+unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8; 256], _mask: u8) {
+    let state = &mut *(data as *mut RunnerState);
+    let offset = y as usize * NES_WIDTH as usize;
+    for (x, index) in indices.iter().enumerate() {
+        state.frame[offset + x] = supren_nes::output::baseline_rgb(*index);
+    }
+}
+
+unsafe fn runner_audio(data: *mut ::core::ffi::c_void, samples: &[u8]) {
+    let state = &mut *(data as *mut RunnerState);
+    for sample in samples {
+        state.pcm_hash = (state.pcm_hash ^ *sample as u64).wrapping_mul(1099511628211);
+    }
+}
+
+unsafe fn runner_frame(data: *mut ::core::ffi::c_void, nes: *mut nes_t) {
+    let state = &mut *(data as *mut RunnerState);
+    let config = RUNNER_CONFIG.get().expect("runner config initialized");
+    state.frames = state.frames.wrapping_add(1);
+    let current_frame = state.frames;
+    let mut hash: uint64_t = 14695981039346656037;
+    for pixel in &state.frame {
+        let mut shift = 0;
+        while shift < 32 {
+            hash = (hash ^ ((*pixel >> shift) & 255) as uint64_t).wrapping_mul(1099511628211);
+            shift += 8;
         }
-        i = i.wrapping_add(1);
     }
-    let mut memory: uint64_t = 14695981039346656037 as uint64_t;
-    let mut i_0: ::core::ffi::c_uint = 0 as ::core::ffi::c_uint;
-    while (i_0 as usize) < ::core::mem::size_of::<[uint8_t; 2048]>() as usize {
-        memory = (memory ^ (*nes).nes_cpu.cpu_ram[i_0 as usize] as uint64_t)
-            .wrapping_mul(1099511628211 as uint64_t);
-        i_0 = i_0.wrapping_add(1);
+    let mut memory: uint64_t = 14695981039346656037;
+    let mut i = 0usize;
+    while i < 2048 {
+        memory = (memory ^ (*nes).nes_cpu.cpu_ram[i] as uint64_t).wrapping_mul(1099511628211);
+        i += 1;
     }
     if !(*nes).nes_rom.sram.is_null() {
-        let mut i_1: ::core::ffi::c_uint = 0 as ::core::ffi::c_uint;
-        while i_1 < 8192 as ::core::ffi::c_uint {
-            memory = (memory ^ *(*nes).nes_rom.sram.offset(i_1 as isize) as uint64_t)
-                .wrapping_mul(1099511628211 as uint64_t);
-            i_1 = i_1.wrapping_add(1);
+        let mut i = 0usize;
+        while i < 8192 {
+            memory = (memory ^ *(*nes).nes_rom.sram.add(i) as uint64_t).wrapping_mul(1099511628211);
+            i += 1;
         }
     }
-    frames = frames.wrapping_add(1);
-    let current_frame = frames;
-    if let Some(config) = RUNNER_CONFIG.get() {
-        if config.raw_frames.contains(&current_frame) {
-            if let Some(dir) = &config.raw_dir {
-                let mut bytes = Vec::with_capacity(NES_DRAW_SIZE as usize * 4);
-                for pixel in &(*nes).nes_draw_data {
-                    bytes.extend_from_slice(&pixel.to_le_bytes());
-                }
-                let path = dir.join(format!("frame-{}.argb", current_frame));
-                if std::fs::write(path, bytes).is_err() {
-                    config
-                        .raw_write_failed
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+    if config.raw_frames.contains(&current_frame) {
+        if let Some(dir) = &config.raw_dir {
+            let mut bytes = Vec::with_capacity(NES_DRAW_SIZE as usize * 4);
+            for pixel in &state.frame {
+                bytes.extend_from_slice(&pixel.to_le_bytes());
+            }
+            let path = dir.join(format!("frame-{}.argb", current_frame));
+            if std::fs::write(path, bytes).is_err() {
+                state.raw_write_failed = true;
             }
         }
-        if !config.input_masks.is_empty() {
-            (*nes).nes_cpu.joypad.c2rust_unnamed.joypad = config
-                .input_masks
-                .binary_search_by_key(&current_frame.saturating_add(1), |(frame, _)| *frame)
-                .ok()
-                .map(|index| config.input_masks[index].1)
-                .unwrap_or(0);
-        }
+    }
+    if !config.input_masks.is_empty() {
+        (*nes).nes_cpu.joypad.c2rust_unnamed.joypad = config
+            .input_masks
+            .binary_search_by_key(&current_frame.saturating_add(1), |(frame, _)| *frame)
+            .ok()
+            .map(|index| config.input_masks[index].1)
+            .unwrap_or(0);
     }
     printf(
         b"%u %04x %02x %02x %02x %02x %02x %u %016llx %016llx %016llx\0" as *const u8
             as *const ::core::ffi::c_char,
-        frames,
+        current_frame,
         (*nes).nes_cpu.PC as ::core::ffi::c_int,
         (*nes).nes_cpu.A as ::core::ffi::c_int,
         (*nes).nes_cpu.X as ::core::ffi::c_int,
@@ -318,44 +329,36 @@ pub unsafe extern "C" fn nes_frame(mut nes: *mut nes_t) {
         (*nes).nes_cpu.cycles as ::core::ffi::c_int,
         memory as ::core::ffi::c_ulonglong,
         hash as ::core::ffi::c_ulonglong,
-        pcm_hash as ::core::ffi::c_ulonglong,
+        state.pcm_hash as ::core::ffi::c_ulonglong,
     );
     if !(*nes).nes_rom.sram.is_null() {
         printf(
             b" %02x%02x%02x%02x\0" as *const u8 as *const ::core::ffi::c_char,
-            *(*nes).nes_rom.sram.offset(0 as ::core::ffi::c_int as isize) as ::core::ffi::c_int,
-            *(*nes).nes_rom.sram.offset(1 as ::core::ffi::c_int as isize) as ::core::ffi::c_int,
-            *(*nes).nes_rom.sram.offset(2 as ::core::ffi::c_int as isize) as ::core::ffi::c_int,
-            *(*nes).nes_rom.sram.offset(3 as ::core::ffi::c_int as isize) as ::core::ffi::c_int,
+            *(*nes).nes_rom.sram.offset(0) as ::core::ffi::c_int,
+            *(*nes).nes_rom.sram.offset(1) as ::core::ffi::c_int,
+            *(*nes).nes_rom.sram.offset(2) as ::core::ffi::c_int,
+            *(*nes).nes_rom.sram.offset(3) as ::core::ffi::c_int,
         );
-        if *(*nes).nes_rom.sram.offset(1 as ::core::ffi::c_int as isize) as ::core::ffi::c_int
-            == 0xde as ::core::ffi::c_int
-            && *(*nes).nes_rom.sram.offset(2 as ::core::ffi::c_int as isize) as ::core::ffi::c_int
-                == 0xb0 as ::core::ffi::c_int
-            && *(*nes).nes_rom.sram.offset(3 as ::core::ffi::c_int as isize) as ::core::ffi::c_int
-                == 0x61 as ::core::ffi::c_int
+        if *(*nes).nes_rom.sram.offset(1) as ::core::ffi::c_int == 0xde
+            && *(*nes).nes_rom.sram.offset(2) as ::core::ffi::c_int == 0xb0
+            && *(*nes).nes_rom.sram.offset(3) as ::core::ffi::c_int == 0x61
         {
             fprintf(
                 stderr,
                 b"status=%u \0" as *const u8 as *const ::core::ffi::c_char,
-                *(*nes).nes_rom.sram.offset(0 as ::core::ffi::c_int as isize) as ::core::ffi::c_int,
+                *(*nes).nes_rom.sram.offset(0) as ::core::ffi::c_int,
             );
-            let mut i_2: ::core::ffi::c_uint = 4 as ::core::ffi::c_uint;
-            while i_2 < 8192 as ::core::ffi::c_uint
-                && *(*nes).nes_rom.sram.offset(i_2 as isize) as ::core::ffi::c_int != 0
-            {
-                fputc(
-                    *(*nes).nes_rom.sram.offset(i_2 as isize) as ::core::ffi::c_int,
-                    stderr,
-                );
-                i_2 = i_2.wrapping_add(1);
+            let mut i = 4usize;
+            while i < 8192 && *(*nes).nes_rom.sram.add(i) != 0 {
+                fputc(*(*nes).nes_rom.sram.add(i) as ::core::ffi::c_int, stderr);
+                i += 1;
             }
             fputc('\n' as i32, stderr);
         }
     }
     putchar('\n' as i32);
-    if frames >= limit {
-        (*nes).nes_quit = 1 as uint8_t;
+    if current_frame >= config.limit {
+        (*nes).nes_quit = 1;
     }
 }
 unsafe fn main_0(
@@ -371,7 +374,7 @@ unsafe fn main_0(
         printf(
             b"nes_t=%zu framebuffer=%zu\n\0" as *const u8 as *const ::core::ffi::c_char,
             ::core::mem::size_of::<nes_t>(),
-            ::core::mem::size_of::<[uint32_t; 61440]>(),
+            ::core::mem::size_of::<[uint32_t; 256]>(),
         );
         return 0 as ::core::ffi::c_int;
     }
@@ -402,24 +405,19 @@ unsafe fn main_0(
         return 2 as ::core::ffi::c_int;
     }
     fclose(file);
-    limit = strtoul(
-        *argv.offset(2 as ::core::ffi::c_int as isize),
-        ::core::ptr::null_mut::<*mut ::core::ffi::c_char>(),
-        10 as ::core::ffi::c_int,
-    ) as ::core::ffi::c_uint;
     let mut nes: *mut nes_t = nes_init();
-    if nes.is_null() || nes_load_rom(nes, rom) != NES_OK {
+    if nes.is_null() {
+        free(rom as *mut ::core::ffi::c_void);
+        return 2 as ::core::ffi::c_int;
+    }
+    if nes_load_rom(nes, rom) != NES_OK {
+        nes_deinit(nes);
+        free(rom as *mut ::core::ffi::c_void);
         return 2 as ::core::ffi::c_int;
     }
     nes_run(nes);
-    let raw_write_failed = RUNNER_CONFIG
-        .get()
-        .map(|config| {
-            config
-                .raw_write_failed
-                .load(std::sync::atomic::Ordering::Relaxed)
-        })
-        .unwrap_or(false);
+    let raw_write_failed = !(*nes).output.data.is_null()
+        && (*((*nes).output.data as *const RunnerState)).raw_write_failed;
     nes_unload_rom(nes);
     nes_deinit(nes);
     free(rom as *mut ::core::ffi::c_void);
@@ -529,14 +527,19 @@ pub fn main() {
         eprintln!("--raw and --at must be supplied together");
         ::std::process::exit(2);
     }
-    if raw_dir.is_some() || !raw_frames.is_empty() || !input_masks.is_empty() {
-        let _ = RUNNER_CONFIG.set(RunnerConfig {
-            raw_dir,
-            raw_frames,
-            input_masks,
-            raw_write_failed: std::sync::atomic::AtomicBool::new(false),
-        });
-    }
+    let limit = args
+        .get(2)
+        .map(|arg| {
+            let c_arg = ::std::ffi::CString::new(arg.as_bytes()).expect("argument has no NUL");
+            unsafe { strtoul(c_arg.as_ptr(), ::core::ptr::null_mut(), 10) as u32 }
+        })
+        .unwrap_or(0);
+    let _ = RUNNER_CONFIG.set(RunnerConfig {
+        limit,
+        raw_dir,
+        raw_frames,
+        input_masks,
+    });
     let mut args_strings: Vec<Vec<u8>> = args
         .into_iter()
         .map(|arg| {

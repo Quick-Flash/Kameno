@@ -514,6 +514,17 @@ exit and report I/O failures without silently discarding dirty data.
 Gate: battery write/reload preserves exact PRG-RAM; truncated/wrong-sized files
 and I/O failures leave live state safe. No B3 dependency.
 
+**S3a. Compile-time mapper wiring.** Tier `cheap`. Needs: S1a.
+Files: `supren-nes/Cargo.toml`, `src/nes_mapper.rs`, `src/nes_cpu.rs`,
+`src/nes_ppu.rs`. Do: default `mapper-all`; individual approved firmware mapper
+features0/1/2/3/4/7/9. Gate mapper modules, init externs, dispatch arms and
+MMC1/MMC3-specific bus helper references. No banking/output changes. Scratch
+proof from committed source builds default, approved set, mapper0-only and
+mapper9-only; disabled mapper4 ROM returns error under mapper0-only. Apply
+production patch after lead checks paths disjoint from S1c; freeze both workers
+before final builds. Gate: same four builds and disabled-mapper control,
+default host outputs unchanged. S3 overall still needs owned API init errors.
+
 **S3. Mapper feature gates.** Tier `strong`. Needs: S1.
 Do: cargo features `mapper-all` (host default) and one per firmware mapper;
 `default-features = false, features = ["mapper0", …]` must build. Unknown
@@ -802,10 +813,11 @@ these exact values.
 | B2b | strong | done |
 | S1a | cheap | done |
 | S1b | cheap | done |
-| S1c | mixed | ready |
+| S1c | mixed | done |
 | B6 | strong | pending |
 | S1 | strong | pending |
 | S2 | strong | pending |
+| S3a | cheap | ready |
 | S3 | strong | pending |
 | B3 | — | omitted (battery saves only, P1) |
 | B4 | strong | done |
@@ -1050,3 +1062,24 @@ preserves mapper/submapper IDs; owned API must still reject disabled/unsupported
 boards and capacities. T1 stays pending until that initialization path is wired
 and tested. No heap/dependencies/unsafe added to parser. Evidence in
 `target/emulators/nes-run/t1-parser-{debug,release}.log`.
+
+### S1c accepted (2026-10-25)
+
+- Core context: 254,952 → 10,248 bytes (244,704 bytes removed). Working
+  scanline: 1,024 bytes; host runner owns full 245,760-byte ARGB frame.
+- Per-context callbacks route native six-bit indices plus PPUMASK, audio blocks
+  and frame completion. No mutable global emulation output state remains in
+  runner; immutable CLI config stays shared. Baseline RGB conversion intentionally
+  preserves old C colors; B6 still must implement grayscale/emphasis conversion.
+- Two-context integration test alternates three frames each, verifies 240 ordered
+  lines/frame, independent palette indices/masks, frame counts and 2,205 audio
+  samples per context. Debug/release targeted tests pass.
+- Direct 198 fixture/suite outputs match before/after. Corrected replay 17/17
+  per profile; required CPU vectors unchanged; system suite 43/43, probes
+  unchanged. All 15 commercial traces/capture hashes unchanged; crate fmt passes.
+- Evidence: `target/nes-type-probe/s1c-*`,
+  `target/emulators/nes-run/s1c-{output-debug,output-release,vectors,accept,suites,fmt}.log`,
+  `target/emulators/nes-smoke/s1c-release.json`.
+- Remaining S1: host-backed CPU/PPU memory, allocation-free mapper/RAM ownership,
+  pinned safe lifecycle/in-place initialization, and runner using final owned API.
+  Output work alone is not allocation-free/no_std proof.

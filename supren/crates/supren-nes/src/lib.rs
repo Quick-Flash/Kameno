@@ -27,3 +27,4 @@ pub mod nes_mapper;
 pub mod nes_ppu;
 pub mod nes_rom;
 pub mod nes_state;
+pub mod output;
