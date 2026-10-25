@@ -159,8 +159,10 @@ written in [nes.md N1](nes.md#n1--diagnose-independent-cpu-failure).
 
 **A3. Pinned source corrections.** Tier `strong`. Needs: A1, A2.
 Files: `tools/emulators/corrections/nes-source.patch` (new),
-`tools/emulators/check.py`, `xtask/src/emulators.rs`, `tools/emulators/sources.sha256.json`
-(new entries only), `docs/emulators/nes.md`.
+`tools/emulators/check.py`, `xtask/src/emulators.rs`, `xtask/src/main.rs`,
+`tools/emulators/sources.sha256.json` (new entries only),
+`tools/emulators/nes-regressions/` (new: A1/A2 reduced regression cases),
+`docs/emulators/nes-corrections.md` (new: record of the patch and results).
 Do: apply A1/A2's proposed patches as one pinned patch on top of the frozen
 vendor tree (vendor bytes unchanged, like GB's `gb-timing.patch`). Add a
 correction-aware check (`--corrected`) that builds patched C and requires
