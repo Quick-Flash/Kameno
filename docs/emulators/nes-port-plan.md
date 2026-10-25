@@ -197,7 +197,8 @@ rejected; unpatched commands unchanged; `cargo clippy -p xtask -- -D warnings`.
 
 **A4b = N3. Standalone Rust import.** Tier `cheap` (escalates on generated
 module wiring). Needs: A4a. Files: `supren/crates/supren-nes/**` (new),
-`Cargo.toml` (workspace member), `tools/emulators/nes.Cargo.lock`.
+`Cargo.toml` (workspace member), root `Cargo.lock` (new member entries),
+`tools/emulators/nes.Cargo.lock`.
 Do: as GB G1: move the corrected translation's core + mappers + APU into
 `supren-nes` (lib) and `src/bin/nes_reference.rs` (runner), keep license
 files (`LICENSE-PeakRacing`, Apache-2.0 NOTICE text). No logic edits.
@@ -530,8 +531,8 @@ these exact values.
 | A2 (N2) | strong | done |
 | A3 | strong | done |
 | A4a | strong | done |
-| A4b (N3) | cheap | ready |
-| B1 | strong | blocked |
+| A4b (N3) | cheap | done |
+| B1 | strong | ready |
 | B1a | strong | blocked |
 | B2 | strong | blocked |
 | S1 | strong | blocked |

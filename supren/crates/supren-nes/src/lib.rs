@@ -1,0 +1,24 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+#![allow(dead_code)]
+#![allow(non_camel_case_types)]
+#![allow(non_snake_case)]
+#![allow(non_upper_case_globals)]
+#![allow(unused_assignments)]
+#![allow(unused_mut)]
+#![feature(extern_types)]
+#![feature(raw_ref_op)]
+
+#[macro_use]
+extern crate c2rust_bitfields;
+
+pub mod nes;
+pub mod nes_apu;
+pub mod nes_cpu;
+pub mod nes_default;
+pub mod nes_mapper;
+pub mod nes_ppu;
+pub mod nes_rom;
+pub mod nes_state;

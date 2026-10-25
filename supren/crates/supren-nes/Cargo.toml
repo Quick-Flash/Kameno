@@ -1,0 +1,17 @@
+[package]
+name = "supren-nes"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0 AND Apache-2.0"
+publish = false
+
+[lib]
+name = "supren_nes"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nes_reference"
+path = "src/bin/nes_reference.rs"
+
+[dependencies]
+c2rust-bitfields = "=0.22.1"
