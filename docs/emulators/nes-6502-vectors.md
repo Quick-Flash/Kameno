@@ -4,6 +4,103 @@
 
 # B1: 6502 single-step vectors
 
+## B1a: AHX/TAS high-byte defect (2026-10-24)
+
+Card B1a ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS.** `93`, `9F`
+and `9B` are corrected as a pinned source correction (`ahx-tas-page-cross`)
+and moved from the probe list into the gate; each passes 10,000 / 10,000.
+Only these three opcodes' value and address logic changed.
+
+### Diagnosis
+
+| Opcode | Core (frozen and A3-corrected C, `supren-nes`) | Vectors |
+| --- | --- | --- |
+| `93` SHA/AHX (zp),Y | `nes_ahx(nes_izy2)`: writes `A & X & (final_hi + 1)` to `ptr + Y` | `A & X & (ptr_hi + 1)`; on a cross, to `(value << 8) \| low` |
+| `9F` SHA/AHX abs,Y | `nes_ahx(nes_aby2)`: same, final = `base + Y` | same, H from the operand |
+| `9B` TAS abs,Y | `nes_tas(nes_aby2)`: `S = A & X` (correct), writes `S & (final_hi + 1)` to `base + Y` | `S = A & X`; `S & (base_hi + 1)`, same cross rule |
+
+This is A1's SHX/SHY defect ([nes-cpu-diagnosis.md](nes-cpu-diagnosis.md)):
+H comes from the already-indexed address, and a page cross writes to `B + Y`
+instead of replacing the address high byte by the value. Without a cross both
+formulas agree, so before the fix every failure was a crossing case. `S = A & X`
+was already right: S matched in every failing case, and the failures were the
+written byte and address only (B1 reduced cases above).
+
+Crossing cases that already passed (82 / 65 / 60 for 93 / 9B / 9F) are
+exactly those where the old and the hardware write coincide, recomputed from
+the vector files:
+
+- **`value == H`** (61 / 49 / 41): `A & X & H = H`, so the hardware target
+  `(value << 8) | low` equals `B + Y`, and the old byte `A & X & (H + 1)`
+  happens to equal `H` too.
+- **base page `$FF`** (21 / 16 / 19): H = `$00`, so the hardware writes `$00`
+  to `$00xx`, which is also `B + Y`; the old byte `A & X & $01` is `$00` when
+  bit 0 of `A & X` is clear.
+
+### Stable or unstable
+
+Gate, for all three. Sources:
+
+- NESdev wiki, [Programming with unofficial opcodes](https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes)
+  (SHX/SHY): the value is ANDed with "high byte of literal address +1" unless
+  DMC DMA interrupts on the 4th clock, and "in case there's a page crossing,
+  the high byte of the computed address is ANDed with X regardless of what RDY
+  does". [CPU unofficial opcodes](https://www.nesdev.org/wiki/CPU_unofficial_opcodes)
+  (oldid 23975) only lists `93 9B 9F` as AHX/TAS and says the "less stable
+  instructions" differ slightly between NMOS cores; it gives no formula.
+- [masswerk 6502 instruction set](https://www.masswerk.at/6502/6502_instruction_set.html):
+  SHA "A AND X AND (H+1) -> M", TAS "A AND X -> SP, A AND X AND (H+1) -> M",
+  same note as SHX/SHY: "sometimes 'AND (H+1)' is dropped, page boundary
+  crossings may not work" (the value becomes the address high byte).
+  [oxyron opcode matrix](https://www.oxyron.de/html/opcodes02.html) (linked
+  from the NESdev page) groups AHX/SHX/SHY/TAS as "unstable in certain
+  matters", not as "highly unstable" like ANE/LXA.
+- "No More Secrets" (groepaz) was not reachable: the cpcwiki copy is behind a
+  Cloudflare challenge, the oric.org and hitmen copies return 404.
+
+The documented instability is the `& H` drop when RDY stalls the CPU (DMA)
+on the 4th cycle. Without DMA the result is deterministic and is the same
+rule A3 already gates for SHX/SHY on blargg's `07-abs_xy` evidence. The
+single-step vectors run with no DMA and match that rule in all 30,000 cases.
+ANE/LXA (`8B AB`) stay probes: their magic constant is analog and differs by
+chip. The emulator models no DMA stall for these opcodes, the same as SHX/SHY.
+
+### Correction
+
+`nes_ahx` and `nes_tas` derive the base as `address - Y`. Their only callers
+pass `base + Y` (`nes_aby2`) or `ptr + Y` (`nes_izy2`), so this recovers the
+operand or pointer without touching the addressing helpers or the dispatch.
+Then `value = A & X & (base_hi + 1)` (TAS: `S & ...` after `S = A & X`), and a
+cross writes to `(value << 8) | (address & $FF)`. Cycles unchanged. Same
+change in `nes-source.patch` (C) and `supren-nes` `nes_cpu.rs`. Regression
+case `tools/emulators/nes-regressions/ahx-tas.c` (cross / no cross per
+opcode, plus a page-`$FF` wrap): frozen exit 1, 4 FAIL (the three crosses
+write `[$0300]=$00`, the wrap writes `[$0000]=$01`); corrected exit 0, normal
+and sanitized.
+
+### Results
+
+`python3 tools/emulators/nes6502.py test`, identical counts in both profiles:
+
+| | Before | After |
+| --- | --- | --- |
+| Exit | 0 | 0 |
+| Gating run / passed / failed | 2,390,000 / 2,390,000 / 0 | 2,420,000 / 2,420,000 / 0 |
+| Probes run / passed / failed | 170,000 / 28,620 / 141,380 | 140,000 / 13,323 / 126,677 |
+| 93 / 9B / 9F | probes, 5,100 / 5,072 / 5,125 pass | gate, 10,000 each |
+
+| Command | Before | After |
+| --- | --- | --- |
+| `emulator-check --console nes --corrected` | exit 0, 17/17, unit 99/95/0/4, 2 regressions PASS | exit 0, 17/17, unit 99/95/0/4, 3 regressions PASS |
+| `emulator-sanitize --console nes --corrected` | same, 2 PASS | same, 3 PASS, no runtime error |
+| `emulator-accept --console nes --corrected` (`CARGO_PROFILE_RELEASE_PANIC=abort`) | debug 17/17, release 17/17 | debug 17/17, release 17/17 |
+| `emulator-check --console nes` (unpatched) | exit 1, only `nes-cpu-07` | identical, results JSON byte-identical |
+
+Corrected ROM traces changed: none (all 17 traces and serial files
+byte-identical; no test ROM executes `93 9B 9F`), so `trace_changes` stays
+`nes-cpu-07`. Pins changed: `nes-source.patch`, `nes-source.json`,
+`cpu_vectors.rs`; new: `ahx-tas.c`. Logs: `target/emulators/nes-b1a/`.
+
 ## B1c: B flag in live P (2026-10-24)
 
 Card B1c ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS.** The live
@@ -98,7 +195,8 @@ through the rule.
 | 00 / 08 / 40 | 0 / 0 / 5,012 of 10,000 pass | 10,000 each; rule used in 10,000 / 10,000 / 4,988 |
 
 Probes are unchanged (the rule does not cover them). B1's own gate (every
-non-probe case passes) is now met; B1a's 93/9B/9F stay probes.
+non-probe case passes) is now met; B1a's 93/9B/9F stay probes (B1a, above,
+later moved them into the gate).
 
 Gate commands, before and after (identical):
 

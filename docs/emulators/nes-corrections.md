@@ -12,15 +12,16 @@ patch is applied to a copy under `target/` at build time, as GB does with
 ## What is patched
 
 `tools/emulators/corrections/nes-source.patch` is the two diagnosis patches
-concatenated, byte for byte, and nothing else. It touches two files:
+concatenated, byte for byte, plus B1a's AHX/TAS hunks in `src/nes_cpu.c`
+(regenerated as one `diff -u` per file), and nothing else. It touches two files:
 
 | Correction | File | Defect | Diagnosis |
 | --- | --- | --- | --- |
 | `shx-shy-page-cross` | `src/nes_cpu.c` | SHY abs,X (`9C`) / SHX abs,Y (`9E`) took H from the indexed address and wrote to `B + I` on a page cross. Fixed: `value = reg & (base_hi + 1)`, cross writes to `(value << 8) \| low`. | [nes-cpu-diagnosis.md](nes-cpu-diagnosis.md) (N1) |
+| `ahx-tas-page-cross` | `src/nes_cpu.c` | AHX (SHA) (zp),Y (`93`) / abs,Y (`9F`) and TAS abs,Y (`9B`): same defect as SHX/SHY. Fixed: base = `address - Y`, `value = A & X & (base_hi + 1)` (TAS: `S = A & X`, `S & ...`), cross writes to `(value << 8) \| low`. | [nes-6502-vectors.md](nes-6502-vectors.md#b1a-ahxtas-high-byte-defect-2026-10-24) (B1a) |
 | `mapper158-bank-select` | `src/nes_mapper/nes_mapper158.c` | `$8001` stored indexes 12-15 past `bank_values[12]` (UB) and RF was never implemented. Fixed: 0-9 and RF (15) only, RF maps the swappable PRG slot, 10-14 ignored, power-on layout unchanged. | [nes-mapper158-diagnosis.md](nes-mapper158-diagnosis.md) (N2) |
 
-Not patched (left to later cards, as the diagnoses say): AHX/TAS `93 9B 9F`
-(card B1a), mapper 158 K bit, TLSROM-style mirroring and RAMBO-1 IRQ.
+Not patched (left to later cards, as the diagnoses say): mapper 158 K bit, TLSROM-style mirroring and RAMBO-1 IRQ.
 
 ## Pins
 
@@ -140,3 +141,20 @@ in [nes-6502-vectors.md](nes-6502-vectors.md#b1c-b-flag-in-live-p-2026-10-24).
 So `nes-source.patch`, `nes-source.json`, `nes-regressions/` and every
 corrected trace are unchanged; the vector comparator ignores live P bit 4 for
 00, 08 and 40 only.
+
+## B1a: AHX/TAS page cross
+
+Card B1a, 2026-10-24. Third correction `ahx-tas-page-cross` in the same patch
+and ledger; diagnosis, sources and results in
+[nes-6502-vectors.md](nes-6502-vectors.md#b1a-ahxtas-high-byte-defect-2026-10-24).
+`src/nes_cpu.c` corrected SHA-256 is now `55d1837d…`; input hashes, the
+mapper 158 hunks and `trace_changes` (`nes-cpu-07`) are unchanged. The same
+change is in `supren-nes` `nes_cpu.rs`.
+
+| Case | Frozen, normal | Frozen, sanitized | Corrected (both) |
+| --- | --- | --- | --- |
+| `ahx-tas.c` | exit 1, 4 FAIL (93/9F/9B cross write `[$0300]=$00`; page-`$FF` wrap writes `[$0000]=$01`) | same, no runtime error | exit 0, 0 failures |
+
+Corrected check and sanitize: exit 0, 17/17, unit 99/95/0/4, 3 regressions
+PASS. Accept `--corrected`: debug 17/17, release 17/17. All 17 corrected
+traces byte-identical to before. Unpatched check unchanged.

@@ -1,6 +1,21 @@
 --- a/src/nes_cpu.c
 +++ b/src/nes_cpu.c
-@@ -1476,8 +1476,14 @@
+@@ -1468,7 +1468,13 @@
+ 
+ */
+ static inline void nes_ahx(nes_t* nes, const uint16_t address){
+-    nes_write_cpu(nes, address, nes->nes_cpu.A & nes->nes_cpu.X & ((address >> 8) + 1));
++    const uint16_t base_address = address - nes->nes_cpu.Y;
++    const uint8_t value = nes->nes_cpu.A & nes->nes_cpu.X & ((base_address >> 8) + 1);
++    if ((address >> 8) != (base_address >> 8)){
++        nes_write_cpu(nes, (uint16_t)(value << 8) | (address & 0x00FF), value);
++    }else{
++        nes_write_cpu(nes, address, value);
++    }
+ }
+ 
+ /*
+@@ -1476,8 +1482,14 @@
      N  V  U  B  D  I  Z  C
  
  */
@@ -17,7 +32,7 @@
  }
  
  /*
-@@ -1485,8 +1491,14 @@
+@@ -1485,8 +1497,14 @@
      N  V  U  B  D  I  Z  C
  
  */
@@ -34,7 +49,23 @@
  }
  
  /*
-@@ -1769,9 +1781,9 @@
+@@ -1495,8 +1513,14 @@
+ 
+ */
+ static inline void nes_tas(nes_t* nes, const uint16_t address){
++    const uint16_t base_address = address - nes->nes_cpu.Y;
+     nes->nes_cpu.SP = nes->nes_cpu.A & nes->nes_cpu.X;
+-    nes_write_cpu(nes, address, nes->nes_cpu.SP & ((address >> 8) + 1));
++    const uint8_t value = nes->nes_cpu.SP & ((base_address >> 8) + 1);
++    if ((address >> 8) != (base_address >> 8)){
++        nes_write_cpu(nes, (uint16_t)(value << 8) | (address & 0x00FF), value);
++    }else{
++        nes_write_cpu(nes, address, value);
++    }
+ }
+ 
+ /*
+@@ -1769,9 +1793,9 @@
          case 0x99:{nes_sta(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// STA ABY     5
          case 0x9A:{nes_txs(nes, 0);            nes->nes_cpu.cycles += 2;break;}// TXS         2
          case 0x9B:{nes_tas(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// TAS ABY     5

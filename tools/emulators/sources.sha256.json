@@ -1,7 +1,7 @@
 {
   "tools/emulators/check.py": "b10e95efca5b011f59280f3aab757c678034d346e2ac2413ba10a5b98ac3c2d1",
-  "tools/emulators/corrections/nes-source.json": "fd61a9cfd7fd9a180489b7105cc1c09de97c24e9038e2de26f582ec7da09e1d3",
-  "tools/emulators/corrections/nes-source.patch": "b11e942d55c9333301d3b2cc12fd50cbe559024838cb3b9493de8dc9e4e22c05",
+  "tools/emulators/corrections/nes-source.json": "06bdb865e4ffd6d5bcba60b97ab7aa53ad584d68996da47b9b769b66b3ed32df",
+  "tools/emulators/corrections/nes-source.patch": "f4a78b6d015968ceea3c56395c771b402552a0fed2026603625105f8adbf6b34",
   "tools/emulators/expected/cgb-acid2.LICENSE": "2b5ed6f8abbded3913a08ebe8f4eedb340735efc3b024570244d6efa73418044",
   "tools/emulators/expected/cgb-acid2.png": "9ea9c262c5383353e77d715d021a0f7c5ccbe438f88082cb225756e50c4fdf01",
   "tools/emulators/expected/cgb-acid2.raw": "c587a0e67f4a9e7ceccfc3b1c1991510a6476bd6b4a8b2f109f83e94f97116cb",
@@ -45,6 +45,7 @@
   "tools/emulators/fixtures.json": "b48c572ec50beede464278f20f28d82cdf689db51183ccb9cc597dae9b6f726f",
   "tools/emulators/gb.Cargo.lock": "22c5e25a6024a18597745588cb1765c40699df4c36bb3b1d24ae0f365dcb2330",
   "tools/emulators/gb_reference.c": "5676a2204432bebce9f4080e8798eba0f3c8d23280c6c519ce40bff2e8812565",
+  "tools/emulators/nes-regressions/ahx-tas.c": "a21afc3b4b4ec56c676083ce449ae485d4ad2116601a6a6deb188bad6627ffe8",
   "tools/emulators/nes-regressions/mapper158-rf.c": "71ebb65cbdc4b29b6cc331dda98797bf13e8ac1bebde40908b2f11b3deddbfc9",
   "tools/emulators/nes-regressions/nes-corrected.py": "432f19ef2628bc03483ecfdb0c714511ec97a123ad710d67def3a8cddcebf23e",
   "tools/emulators/nes-regressions/shx-shy.c": "34c659dc5c0c02a0f6292fd91a6b26485b91a8ce13bdeac19fbe0125a3238c9e",
@@ -291,6 +292,6 @@
   "vendor/emulators/walnut/version.all": "aabcc788aa6aa08d5693230c58f463d6cd02fc54ce82acb9df99effc4e66572d",
   "vendor/emulators/walnut/walnut_cgb.h": "d4af629f597e8f3748d243d3605457dfcd7fbc867bc251a21f5760f63f0a075a",
   "supren/crates/supren-nes/src/cpu_test_bus.rs": "fce96be50175a450cd0df93cb65c8cf5ae1966a0d0a2542e700752fa63696ff0",
-  "supren/crates/supren-nes/src/cpu_vectors.rs": "7ad5279e15990b04be83756835041223a80da0d346fb63f163259bff7d7bd44a",
+  "supren/crates/supren-nes/src/cpu_vectors.rs": "1361f9a17828c598cf983393d3bdacbd2a5c7a02d2d9fa13e0bcb8048f4c2fc5",
   "tools/emulators/nes6502.py": "21330730c54ab148f8a67628bcfc1b8c4fd33c4908a8febcf33eb55a6fcae8d0"
 }

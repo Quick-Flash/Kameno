@@ -28,8 +28,8 @@ const VECTORS_PER_FILE: usize = 10_000;
 /// Run and scored but not gating. Reasons in docs/emulators/nes-6502-vectors.md:
 /// unstable opcodes, and JAM (hardware locks up; vectors record a convention;
 /// no game executes them).
-const PROBES: [u8; 17] = [
-    0x8b, 0xab, 0x9b, 0x93, 0x9f, // unstable
+const PROBES: [u8; 14] = [
+    0x8b, 0xab, // unstable
     0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xb2, 0xd2, 0xf2, // JAM
 ];
 

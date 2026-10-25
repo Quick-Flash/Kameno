@@ -2311,14 +2311,26 @@ unsafe extern "C" fn nes_axs(mut nes: *mut nes_t, address: uint16_t) {
 }
 #[inline]
 unsafe extern "C" fn nes_ahx(mut nes: *mut nes_t, address: uint16_t) {
-    nes_write_cpu(
-        nes,
-        address,
-        ((*nes).nes_cpu.A as ::core::ffi::c_int
-            & (*nes).nes_cpu.X as ::core::ffi::c_int
-            & (address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) + 1 as ::core::ffi::c_int)
-            as uint8_t,
-    );
+    let base_address: uint16_t =
+        (address as ::core::ffi::c_int - (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
+    let value: uint8_t = ((*nes).nes_cpu.A as ::core::ffi::c_int
+        & (*nes).nes_cpu.X as ::core::ffi::c_int
+        & (base_address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) + 1 as ::core::ffi::c_int)
+        as uint8_t;
+    if address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int
+        != base_address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int
+    {
+        nes_write_cpu(
+            nes,
+            (((value as ::core::ffi::c_int) << 8 as ::core::ffi::c_int) as uint16_t
+                as ::core::ffi::c_int
+                | address as ::core::ffi::c_int & 0xff as ::core::ffi::c_int)
+                as uint16_t,
+            value,
+        );
+    } else {
+        nes_write_cpu(nes, address, value);
+    };
 }
 #[inline]
 unsafe extern "C" fn nes_shy(mut nes: *mut nes_t, base_address: uint16_t) {
@@ -2366,15 +2378,27 @@ unsafe extern "C" fn nes_shx(mut nes: *mut nes_t, base_address: uint16_t) {
 }
 #[inline]
 unsafe extern "C" fn nes_tas(mut nes: *mut nes_t, address: uint16_t) {
+    let base_address: uint16_t =
+        (address as ::core::ffi::c_int - (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
     (*nes).nes_cpu.SP = ((*nes).nes_cpu.A as ::core::ffi::c_int
         & (*nes).nes_cpu.X as ::core::ffi::c_int) as uint8_t;
-    nes_write_cpu(
-        nes,
-        address,
-        ((*nes).nes_cpu.SP as ::core::ffi::c_int
-            & (address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) + 1 as ::core::ffi::c_int)
-            as uint8_t,
-    );
+    let value: uint8_t = ((*nes).nes_cpu.SP as ::core::ffi::c_int
+        & (base_address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) + 1 as ::core::ffi::c_int)
+        as uint8_t;
+    if address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int
+        != base_address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int
+    {
+        nes_write_cpu(
+            nes,
+            (((value as ::core::ffi::c_int) << 8 as ::core::ffi::c_int) as uint16_t
+                as ::core::ffi::c_int
+                | address as ::core::ffi::c_int & 0xff as ::core::ffi::c_int)
+                as uint16_t,
+            value,
+        );
+    } else {
+        nes_write_cpu(nes, address, value);
+    };
 }
 #[inline]
 unsafe extern "C" fn nes_las(mut nes: *mut nes_t, address: uint16_t) {

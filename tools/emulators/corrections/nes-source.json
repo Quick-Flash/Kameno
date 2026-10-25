@@ -4,7 +4,7 @@
   "files": {
     "src/nes_cpu.c": {
       "input_sha256": "b40486abcb6291d2ba3c0700d882283a7b3435e9cee4ff72b8dac011aaf94597",
-      "corrected_sha256": "bdb9613da6aaebfab579528003c24250c349a01581ed608f01562f652fea1da1"
+      "corrected_sha256": "55d1837dc59e4cfb767039aecc3e12cb1534ab32c770346e9200c8108964ff50"
     },
     "src/nes_mapper/nes_mapper158.c": {
       "input_sha256": "afa2c0dc8c51598069960ee872fd84e8edd38a05c53430c5a3fd39b49febaaba",
@@ -22,6 +22,13 @@
       "evidence": "https://www.nesdev.org/wiki/CPU_unofficial_opcodes; instr_test-v5 07-abs_xy at 95d8f621",
       "regression": "tools/emulators/nes-regressions/shx-shy.c",
       "report": "docs/emulators/nes-cpu-diagnosis.md"
+    },
+    {
+      "id": "ahx-tas-page-cross",
+      "rule": "AHX/SHA (zp),Y (93), AHX/SHA abs,Y (9F), TAS abs,Y (9B): base = unindexed operand or (zp) pointer (address - Y); value = A & X & (base_hi + 1) (TAS: S = A & X first, value = S & (base_hi + 1)); on a page cross the written address high byte becomes value. Cycles unchanged (6, 5, 5).",
+      "evidence": "https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes (SHX/SHY page-cross rule, same family); https://www.masswerk.at/6502/6502_instruction_set.html (SHA/TAS: A AND X AND (H+1), high byte of value used as address high byte on a cross); SingleStepTests/65x02 nes6502/v1 at 2f6980a2 files 93, 9b, 9f",
+      "regression": "tools/emulators/nes-regressions/ahx-tas.c",
+      "report": "docs/emulators/nes-6502-vectors.md"
     },
     {
       "id": "mapper158-bank-select",

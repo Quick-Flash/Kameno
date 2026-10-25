@@ -141,7 +141,7 @@ Change a default only through card P0.
 
 **P0. Confirm defaults and supply ROMs.** Tier `user`. Needs: none.
 Ask: (1) keep the [Decisions](#decisions-recorded-defaults) above?
-(2) where is the NES ROM library (none found in `~/Downloads`)? It needs at
+(2) where is the NES ROM library. in `~/Downloads/NES/NES`? It needs at
 least SMB1, SMB3, Zelda 1, Mega Man 2/3, Kirby's Adventure, Castlevania,
 Metroid, Punch-Out, Tetris, Dr. Mario, Duck Tales, Contra, Ninja Gaiden, Final
 Fantasy (covers mappers 0/1/2/3/4/7 and battery RAM). Record path in
@@ -545,9 +545,9 @@ these exact values.
 | Gate | Command | Required |
 | --- | --- | --- |
 | Unpatched C | `cargo xtask emulator-check --console nes` | exit 1, only `nes-cpu-07`; unit 99/95/0/4 |
-| Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 2/2 regressions; sanitizer clean |
+| Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 3/3 regressions; sanitizer clean |
 | Rust replay | (A4a/A4b) `emulator-accept --console nes --corrected` | all 17 match, both profiles |
-| 6502 vectors | `python3 tools/emulators/nes6502.py test` | B1 (before B1b): non-probe 1,942,291 pass / 125,118 fail / 442,591 unreachable; B1b: non-probe 2,390,000 run / 2,365,012 pass / 24,988 fail (00/08/40 P bit 4 only) / 0 unreachable. B1c: 0 non-probe fail (live-B rule, proof in nes-6502-vectors.md); probes 28,620/170,000 |
+| 6502 vectors | `python3 tools/emulators/nes6502.py test` | B1 (before B1b): non-probe 1,942,291 pass / 125,118 fail / 442,591 unreachable; B1b: non-probe 2,390,000 run / 2,365,012 pass / 24,988 fail (00/08/40 P bit 4 only) / 0 unreachable. B1c: 0 non-probe fail (live-B rule, proof in nes-6502-vectors.md); probes 28,620/170,000. B1a: non-probe 2,420,000/2,420,000 (93/9B/9F gated); probes 13,323/140,000 (8B, AB, 12 JAM) |
 | System suites | (B2) | required _tbd_ / probe _tbd_ |
 | State round trip | (B3) | all match |
 | Smoke | (B4) | all library ROMs |
@@ -570,8 +570,8 @@ these exact values.
 | B1 | strong | done (harness; gate via B1b/B1c/B1a) |
 | B1b | strong | done |
 | B1c | strong | done |
-| B1a | strong | ready |
-| B2 | strong | blocked |
+| B1a | strong | done |
+| B2 | strong | ready |
 | S1 | strong | blocked |
 | S2 | strong | blocked |
 | S3 | strong | blocked |
