@@ -50,6 +50,8 @@ pub struct nes {
     pub bus: BusCallbacks,
     pub prg_offsets: [u32; 4],
     pub chr_offsets: [u32; 8],
+    pub(crate) owned_storage: bool,
+    pub(crate) owned_protection_ram: *mut u8,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -792,6 +794,18 @@ pub unsafe extern "C" fn nes_timing_set_pal(mut nes: *mut nes_t) {
     (*nes).timing.samples_per_frame = (NES_APU_SAMPLE_RATE as ::core::ffi::c_uint)
         .wrapping_div(50 as ::core::ffi::c_uint) as uint16_t;
 }
+pub(crate) unsafe fn nes_timing_set_ntsc(nes: *mut nes_t) {
+    (*nes).timing.line_clocks = 113 as uint16_t;
+    (*nes).timing.line_split = 85 as uint8_t;
+    (*nes).timing.remainder_add = 2 as uint8_t;
+    (*nes).timing.remainder_mod = 3 as uint8_t;
+    (*nes).timing.vblank_lines = 20 as uint8_t;
+    (*nes).timing.frame_rate = 60 as uint8_t;
+    (*nes).timing.apu_frame_divisor = 66 as uint8_t;
+    (*nes).timing.cpu_clock = 1789773 as ::core::ffi::c_uint as uint32_t;
+    (*nes).timing.samples_per_frame = (NES_APU_SAMPLE_RATE as ::core::ffi::c_uint)
+        .wrapping_div(60 as ::core::ffi::c_uint) as uint16_t;
+}
 #[no_mangle]
 pub unsafe extern "C" fn nes_init() -> *mut nes_t {
     let mut nes: *mut nes_t =
@@ -804,16 +818,7 @@ pub unsafe extern "C" fn nes_init() -> *mut nes_t {
         0 as ::core::ffi::c_int,
         ::core::mem::size_of::<nes_t>() as size_t,
     );
-    (*nes).timing.line_clocks = 113 as uint16_t;
-    (*nes).timing.line_split = 85 as uint8_t;
-    (*nes).timing.remainder_add = 2 as uint8_t;
-    (*nes).timing.remainder_mod = 3 as uint8_t;
-    (*nes).timing.vblank_lines = 20 as uint8_t;
-    (*nes).timing.frame_rate = 60 as uint8_t;
-    (*nes).timing.apu_frame_divisor = 66 as uint8_t;
-    (*nes).timing.cpu_clock = 1789773 as ::core::ffi::c_uint as uint32_t;
-    (*nes).timing.samples_per_frame = (NES_APU_SAMPLE_RATE as ::core::ffi::c_uint)
-        .wrapping_div(60 as ::core::ffi::c_uint) as uint16_t;
+    nes_timing_set_ntsc(nes);
     nes_initex(nes);
     return nes;
 }

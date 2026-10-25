@@ -110,7 +110,10 @@ pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::
 pub const SRAM_SIZE: ::core::ffi::c_int = 0x2000 as ::core::ffi::c_int;
 pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
 unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
-    if (*nes).nes_rom.prg_ram as ::core::ffi::c_int != 0 && (*nes).nes_rom.sram.is_null() {
+    if !(*nes).owned_storage
+        && (*nes).nes_rom.prg_ram as ::core::ffi::c_int != 0
+        && (*nes).nes_rom.sram.is_null()
+    {
         (*nes).nes_rom.sram = nes_malloc(SRAM_SIZE) as *mut uint8_t;
         if !(*nes).nes_rom.sram.is_null() {
             nes_memset(

@@ -354,7 +354,7 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     if (*nes).nes_rom.chr_rom_size as ::core::ffi::c_int == 0 as ::core::ffi::c_int {
         nes_load_chrrom_8k(nes as *mut nes_t, 0 as uint8_t, 0 as uint16_t);
     }
-    if (*nes).nes_rom.sram.is_null() {
+    if !(*nes).owned_storage && (*nes).nes_rom.sram.is_null() {
         (*nes).nes_rom.sram = nes_malloc(SRAM_SIZE) as *mut uint8_t;
         if !(*nes).nes_rom.sram.is_null() {
             nes_memset(
@@ -378,8 +378,11 @@ unsafe extern "C" fn nes_mapper_apu_write(
     }
     if data as ::core::ffi::c_uint == 0x8c as ::core::ffi::c_uint {
         if (*mapper_reg).prot_ram.is_null() {
-            (*mapper_reg).prot_ram =
-                nes_malloc(MAPPER4_PROTECT_RAM_SIZE as ::core::ffi::c_int) as *mut uint8_t;
+            (*mapper_reg).prot_ram = if (*nes).owned_storage {
+                (*nes).owned_protection_ram
+            } else {
+                nes_malloc(MAPPER4_PROTECT_RAM_SIZE as ::core::ffi::c_int) as *mut uint8_t
+            };
             if !(*mapper_reg).prot_ram.is_null() {
                 nes_memset(
                     (*mapper_reg).prot_ram as *mut ::core::ffi::c_void,

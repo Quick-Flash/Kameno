@@ -363,7 +363,7 @@ pub const NES_ERROR: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
 pub unsafe extern "C" fn nes_rom_stream_error(mut nes: *const nes_t) -> ::core::ffi::c_int {
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
-unsafe extern "C" fn nes_crc32_update(
+pub(crate) unsafe extern "C" fn nes_crc32_update(
     mut crc: uint32_t,
     mut data: *const uint8_t,
     mut len: size_t,
@@ -381,7 +381,7 @@ unsafe extern "C" fn nes_crc32_update(
     }
     return crc;
 }
-unsafe extern "C" fn nes_rom_apply_mirror_override(mut nes: *mut nes_t) {
+pub(crate) unsafe extern "C" fn nes_rom_apply_mirror_override(mut nes: *mut nes_t) {
     match (*nes).nes_rom.mirror_override as ::core::ffi::c_int {
         1 => {
             nes_ppu_screen_mirrors(nes as *mut nes_t, NES_MIRROR_VERTICAL);
@@ -772,6 +772,9 @@ unsafe extern "C" fn nes_romdb_lookup(mut nes: *mut nes_t) {
         c = nes_crc32_update(c, (*nes).nes_rom.chr_rom, chr_len);
     }
     let mut crc: uint32_t = c ^ 0xffffffff as uint32_t;
+    nes_romdb_apply(nes, crc);
+}
+pub(crate) unsafe fn nes_romdb_apply(nes: *mut nes_t, crc: u32) {
     (*nes).nes_rom.rom_crc = crc;
     let mut i: size_t = 0 as size_t;
     while i

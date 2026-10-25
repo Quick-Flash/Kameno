@@ -94,10 +94,14 @@ pub type _IO_lock_t = ();
 pub type FILE = _IO_FILE;
 #[no_mangle]
 pub unsafe extern "C" fn nes_malloc(mut num: ::core::ffi::c_int) -> *mut ::core::ffi::c_void {
+    #[cfg(test)]
+    track_heap_call();
     return malloc(num as size_t);
 }
 #[no_mangle]
 pub unsafe extern "C" fn nes_free(mut address: *mut ::core::ffi::c_void) {
+    #[cfg(test)]
+    track_heap_call();
     free(address);
 }
 #[no_mangle]
@@ -170,4 +174,26 @@ pub unsafe extern "C" fn nes_remove(
     mut filename: *const ::core::ffi::c_char,
 ) -> ::core::ffi::c_int {
     return remove(filename);
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static HEAP_CALLS: core::cell::Cell<Option<usize>> = const { core::cell::Cell::new(None) };
+}
+#[cfg(test)]
+fn track_heap_call() {
+    HEAP_CALLS.with(|count| {
+        if let Some(n) = count.get() {
+            count.set(Some(n + 1));
+        }
+    });
+}
+#[cfg(test)]
+pub(crate) fn counted_heap_calls<R>(f: impl FnOnce() -> R) -> (R, usize) {
+    HEAP_CALLS.with(|count| {
+        assert!(count.replace(Some(0)).is_none());
+        let result = f();
+        let calls = count.replace(None).unwrap();
+        (result, calls)
+    })
 }

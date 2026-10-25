@@ -177,3 +177,37 @@ Current core RAM window masks to 8 KiB. Host storage must preserve observed RAM
 semantics for approved boards without duplicating PRG/CHR RAM inside wrapper.
 Final metadata/board validation must preserve selected NES 2.0 submappers and
 PAL timing; general header parsing alone does not prove supported board behavior.
+
+## S1f implementation under validation
+
+`instance.rs` now owns canonical context, selected mapper register union,
+2 KiB MMC3 protection backing, frame stepper and Host. Caller supplies pinned
+uninitialized storage; initialization writes fields directly, never constructs
+whole instance as stack temporary. Host supplies full-file ROM reads plus
+PRG/CHR RAM and synchronous line/audio callbacks. Host callbacks receive only
+HostContext pointer, separate from mutable emulation context.
+
+Initialization validates header/length, enabled mapper, known submapper and
+current bank-unit/RAM limits, then installs callbacks before mapper dispatch.
+ROM CRC streams PRG then CHR through Host and reuses existing database overrides.
+Effective mapper and region update instance metadata. Register pointer is seeded
+after dispatch clears mapper table. Explicit owned-storage flag suppresses legacy
+SRAM allocation; MMC3 lazy protection allocation selects pinned inline backing.
+No sentinel pointers. ROM/SRAM direct pointers stay null in owned instance.
+
+Pinned lifetime covers internal nametable/protection/register pointers and
+callback data. `Pin<&mut Nes<_>>` serializes stepping and Host access; line/audio
+slices expire before callbacks return. Host replacement preserves HostContext
+address; Host implementation remains responsible for its own storage access.
+Drop uses ordinary field destruction only: Host drops once, inline storage needs
+no deallocation. Owned lifecycle never calls legacy unload/deinit functions.
+Unsafe initializer consumes/drops Host on failure and leaves slot uninitialized.
+
+Five focused tests pass debug/release: all seven enabled mapper constructors run
+and drop with zero legacy malloc/free calls; MMC3 lazy protection uses inline
+RAM; independent instances preserve RAM and partial frames; trainer bytes copy
+exactly; insufficient RAM, unsupported mapper/submapper and disabled features
+reject cleanly. Test Host includes 16 KiB inline RAM; complete host-sized wrapper
+is 28,936 bytes. This is not target runtime accounting. Miri unavailable in
+installed toolchain; no Miri claim. Full regression gates and runner migration
+remain separate acceptance steps.

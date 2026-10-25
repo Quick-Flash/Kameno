@@ -549,6 +549,26 @@ across NTSC/PAL frames. Gates: debug/release builds/tests, corrected 17/17 repla
 43/43 required system suite, required CPU vectors and 15 commercial traces/captures
 unchanged. Lead owns full gate run and source diff/order review before acceptance.
 
+**S1f. Allocation-free owned lifecycle.** Tier `strong` (lead takes over while
+Luna quota exhausted). Needs: S1e. Files: `src/instance.rs` (new), `src/lib.rs`,
+`src/nes.rs`, `src/nes_rom.rs`, selected mapper0/1/4 storage branches, focused
+instance tests; runner migration is next slice. Implement pinned `Nes<H>` in
+caller-provided storage. Host owns paged ROM, PRG-RAM and CHR-RAM; wrapper owns
+selected mapper1/4/9 register union and MMC3 protection RAM. Explicit owned-mode
+storage fields distinguish legacy allocation/deallocation behavior. Preserve
+same selected mapper init/banking/CPU/PPU/APU paths. Stream ROM CRC through Host
+and reuse existing ROM database overrides. Header metadata validates total size,
+effective mapper feature/board constraints and writable backing capacities.
+Install host bus before mapper dispatch; seed inline register after dispatch,
+before mapper init. No sentinel RAM/ROM pointers, heap stubs or ROM copies.
+Expose pinned frame/line stepping, controls, immutable trace context and Host
+access required by runner/integration. No full snapshot API. Test independent
+instances, all seven selected mapper constructors, unsupported/disabled mapper
+and invalid backing rejection, drop/initialization failure, absence of legacy
+allocation calls. Gate debug/release tests/builds and current replay/system/
+vector/smoke unchanged before runner migration. S1 remains incomplete until
+runner uses owned API and no_std target linkage/size gates pass.
+
 **S1. Safe instance API.** Tier `strong`. Needs: S1e, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
@@ -880,6 +900,8 @@ these exact values.
 | S1d1 | mixed | done |
 | S1d2 | mixed | done |
 | S1e | cheap | done |
+| S1f | strong | done |
+| S1g | mixed | next |
 | B6 | strong | done |
 | B7 | strong | omitted (existing fallback correct; audit complete) |
 | S1 | strong | pending |
@@ -1260,3 +1282,26 @@ PAL execution acceptance. Continue owned storage/API work after S1e gates.
   `target/emulators/nes-run/s1e-{unit-debug,unit-release,vectors,accept,suites}.log`.
 - Next requirement: pinned allocation-free Nes<H>, inline selected mapper state,
   Host ROM/RAM ownership and runner migration; framebuffer constraint stays fixed.
+
+### Hardware availability (user, 2026-10-25)
+
+No hardware connection available this pass. Continue all host validation,
+embedded measurement/estimates, integration, release/check builds and reports
+through hardware-ready endpoint. Do not wait for device or claim measured
+on-device smoothness. Stop only when remaining required work needs hardware.
+
+### S1f accepted (2026-10-25)
+
+Pinned owned lifecycle implemented without ROM copies or legacy heap calls.
+Host owns writable cartridge RAM; inline selected mapper union/protection RAM
+reuses original mapper algorithms. Streamed CRC preserves database overrides.
+Five focused tests pass debug/release and mapper0-only build; details/invariants
+in `nes-instance-design.md`. Wrapper with16KiB inline test Host RAM measures
+28,936 host bytes; actual firmware Host will borrow shared storage.
+
+Default debug/release tests, vectors, corrected replay17/17 each, system43/43
+and commercial15/15 pass; all commercial traces/captures unchanged. Evidence:
+`target/emulators/nes-run/s1f-*.log`,
+`target/nes-type-probe/s1f-smoke-comparison.json`. These corpus gates still use
+legacy runner lifecycle; S1g must migrate selected mapper runner to owned API
+and rerun full corpus before S1 acceptance. no_std/target-size proof remains.

@@ -175,7 +175,7 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     }
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
-    if (*nes).nes_rom.sram.is_null() {
+    if !(*nes).owned_storage && (*nes).nes_rom.sram.is_null() {
         (*nes).nes_rom.sram = nes_malloc(SRAM_SIZE) as *mut uint8_t;
         if !(*nes).nes_rom.sram.is_null() {
             nes_memset(

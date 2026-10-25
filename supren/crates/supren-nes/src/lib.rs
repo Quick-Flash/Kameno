@@ -16,6 +16,8 @@ extern crate c2rust_bitfields;
 
 pub mod bus;
 pub mod cartridge;
+pub mod instance;
+pub use instance::{Host, InitError, Nes};
 #[cfg(test)]
 mod cpu_test_bus;
 #[cfg(test)]
