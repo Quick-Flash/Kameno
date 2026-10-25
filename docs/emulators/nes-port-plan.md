@@ -456,7 +456,39 @@ exact in both profiles; existing B4 commercial traces unchanged. Lead then
 checks corrected replay and CPU vectors as needed for owned API acceptance.
 Stop on body changes beyond extraction or output differences.
 
-**S1. Safe instance API.** Tier `strong`. Needs: S1b, P1.
+**S1c. Instance output and native scanlines.** Tier `strong` design, `cheap`
+implementation. Needs: S1b. Files: `src/nes.rs`, `src/nes_apu.rs`,
+`src/bin/nes_reference.rs`, new `src/output.rs`, `src/lib.rs` under supren-nes;
+lead design/evidence docs. Do: per-context output callbacks/data pointer; emit
+native 6-bit palette-index lines plus captured PPUMASK byte and context-specific
+APU blocks/frame completion. Replace full core ARGB frame with256-pixel working
+line; host runner owns complete ARGB frame and mutable counters/hashes. Callback
+borrows last only for synchronous call. Move existing64-color table to output
+module; baseline runner decodes native indices with same table, preserving old
+reference behavior. Retain mask data; actual grayscale/emphasis display behavior
+requires named B6 correction below, not silently dropped in framebuffer format.
+Default no-output core instances must execute without global output symbols.
+Keep CPU/APU/render order and mapper fetch effects unchanged. Existing unsafe
+raw allocation API may remain during migration; final runner must use owned API.
+Gate: debug/release build; direct198 fixture/suite comparisons, required vectors,
+corrected replay and43/43 suite unchanged;15 commercial trace/capture hashes
+unchanged. Core size must drop by at least240KB; report exact size. This is
+output prerequisite, not completed safe owned API or no_std proof.
+
+**B6. Grayscale/emphasis output acceptance.** Tier `strong`. Needs: S1c.
+Files: `src/output.rs`, renderer/output tests and host runner, pinned correction
+C patch/ledger/regressions and named source pins, NES evidence docs. Do: audit
+current core's missing PPUMASK grayscale/emphasis behavior against primary PPU
+sources. Implement shared deterministic palette conversion for host and firmware,
+including NTSC/PAL emphasis mapping; name chosen analog palette approximation.
+Independent pixel cases prove grayscale masks raw index with0x30 before palette
+lookup and all emphasis combinations survive line output/frame storage. Mirror
+observable corrections in C reference with independent tests; document justified
+trace changes instead of weakening comparison. Lead specifies exact card commands
+and scope after audit. Gate: independent color cases pass; corrected replay,
+system/vector/smoke no unexplained regressions. E1 needs B6 done.
+
+**S1. Safe instance API.** Tier `strong`. Needs: S1c, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
 with exact-size line data preserving palette colors and emphasis,
@@ -621,7 +653,7 @@ into flash on the hot path.
 
 Mirror `supren-games/src/gameboy/`. Firmware builds but is not flashed.
 
-**E1. Design note.** Tier `strong`. Needs: D4, D6, S2, S3, B4, B5, T1, T2.
+**E1. Design note.** Tier `strong`. Needs: D4, D6, S2, S3, B4, B5, B6, T1, T2.
 Files: `docs/emulators/nes-supren-integration.md` (new).
 Do: concrete layout using the GB pieces: session scratch budget (frame
 240×224 one-byte indices = 53,760 B before emphasis metadata;
@@ -770,6 +802,8 @@ these exact values.
 | B2b | strong | done |
 | S1a | cheap | done |
 | S1b | cheap | done |
+| S1c | mixed | ready |
+| B6 | strong | pending |
 | S1 | strong | pending |
 | S2 | strong | pending |
 | S3 | strong | pending |
@@ -1006,3 +1040,13 @@ not active-gameplay or device smoothness proof. See [visual review](nes-visual-r
   `target/nes-type-probe/s1b-smoke-comparison.json`.
 - T1 metadata parser is separate work in progress; final API must still reject
   disabled/unsupported mappers and board capacities before initialization.
+
+### T1 parser prerequisite accepted (2026-10-25)
+
+New `cartridge.rs` parses exact16-byte headers against total image length, with
+checked ROM/trainer offsets and RAM/NVRAM lengths. Seven focused tests pass
+debug/release, including actual selected PAL headers. General metadata parser
+preserves mapper/submapper IDs; owned API must still reject disabled/unsupported
+boards and capacities. T1 stays pending until that initialization path is wired
+and tested. No heap/dependencies/unsafe added to parser. Evidence in
+`target/emulators/nes-run/t1-parser-{debug,release}.log`.

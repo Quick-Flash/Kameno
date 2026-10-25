@@ -14,6 +14,7 @@
 #[macro_use]
 extern crate c2rust_bitfields;
 
+pub mod cartridge;
 #[cfg(test)]
 mod cpu_test_bus;
 #[cfg(test)]
