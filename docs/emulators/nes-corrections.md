@@ -79,3 +79,54 @@ Regression cases, frozen tree vs corrected tree:
 | --- | --- | --- | --- |
 | `shx-shy.c` | exit 1, 2 FAIL (both page-cross cases write `[$0300]=$00`) | same | exit 0, 0 failures |
 | `mapper158-rf.c` | exit 1, 3 FAIL (index 12 hits mirroring; RF P=0, P=1) | exit 1, UBSan `nes_mapper158.c:108:13` index 12 | exit 0, 0 failures |
+
+## A4a: corrected translate and accept
+
+Card A4a, 2026-10-24. Same script, two more commands; `check.py`, vendor
+bytes, fixtures and goldens are unchanged. Only the `nes-corrected.py` pin in
+`sources.sha256.json` changed.
+
+`cargo xtask emulator-translate --console nes --corrected` (needs
+`C2RUST` pointing at C2Rust 0.22.1, see [README.md](README.md)):
+
+1. Rebuilds and verifies the corrected tree, writes its compile database
+   (check.py's commands, tree path swapped) to `target/emulators/nes-corrected/`.
+2. Runs check.py's C2Rust command into
+   `target/emulators/nes-corrected-translated/`, appends `[workspace]`.
+3. Copies `nes.Cargo.lock` with the package renamed `nes_translated` ->
+   `nes_corrected_translated` (C2Rust names the package after the output
+   directory; dependencies are identical).
+4. Adds the same one-line `include!` of the mapper dispatcher as check.py.
+   C2Rust writes the tree's `nes-corrected-tree` directory as
+   `nes_corrected_tree`, so the path is found in the generated output.
+5. Builds `nes_reference` in debug and release (`--offline --locked`).
+
+The generated Rust differs from the frozen translation in exactly the two
+patched files (`nes_cpu.rs`, `nes_mapper158.rs`) plus the crate name in
+`nes_reference.rs`.
+
+`cargo xtask emulator-accept --console nes --corrected [--candidate <runner>]...`:
+
+1. Builds the corrected C runner in `target/emulators/nes-corrected-accept/reference/`
+   and records its live trace and serial for all 17 ROMs: each run twice
+   (identical), right frame count, `$6000` pass (`00deb061`).
+2. Every candidate runs every ROM twice (identical trace and serial), then its
+   trace must equal the C trace checkpoint for checkpoint (check.py's
+   `difference`), serial must be byte-identical, and the pass protocol must
+   hold. Corruption control as check.py: one CPU flag (P `^0x10`) flipped in a
+   copied first checkpoint must be rejected by the same comparator.
+3. Without `--candidate` it builds `supren/crates/supren-nes` (card A4b) in
+   debug and release into `target/emulators/nes-corrected-rust/` and checks
+   both, as check.py's accept does. Until A4b it fails with
+   `Rust library not created yet`.
+
+Report: `target/emulators/nes-corrected-accept/results.json`.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `emulator-translate --console nes --corrected` | 0 | emitted, debug and release build |
+| `emulator-accept ... --candidate <translated debug> --candidate <translated release>` | 0 | debug 17/17, release 17/17 match corrected C; 34/34 corruption controls rejected |
+| `emulator-accept ... --candidate target/emulators/nes-translated/target/release/nes_reference` (frozen translation) | 1 | 16/17; `nes-cpu-07` rejected at checkpoint 272 |
+| `emulator-accept --console nes --corrected` (no candidate) | 1 | `Rust library not created yet` (A4b) |
+| `emulator-check --console nes --corrected` | 0 | unchanged, 17/17, results JSON identical |
+| `emulator-check --console nes` | 1 | unchanged, only `nes-cpu-07`, results JSON identical |

@@ -12,7 +12,8 @@ pub fn run(root: &Path, task: &str) -> Result<(), DynError> {
     if task == "gb-public-coverage" {
         command.arg(root.join("tools/emulators/gb-public-coverage.py"));
     } else if corrected {
-        // Patched NES reference; check.py and the frozen path stay unchanged.
+        // Patched NES reference (check, sanitize, translate, accept);
+        // check.py and the frozen path stay unchanged.
         command
             .arg(root.join("tools/emulators/nes-regressions/nes-corrected.py"))
             .arg(task);

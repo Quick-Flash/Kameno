@@ -529,8 +529,8 @@ these exact values.
 | A1 (N1) | strong | done |
 | A2 (N2) | strong | done |
 | A3 | strong | done |
-| A4a | strong | ready |
-| A4b (N3) | cheap | blocked |
+| A4a | strong | done |
+| A4b (N3) | cheap | ready |
 | B1 | strong | blocked |
 | B1a | strong | blocked |
 | B2 | strong | blocked |
