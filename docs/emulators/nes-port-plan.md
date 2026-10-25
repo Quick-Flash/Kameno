@@ -178,7 +178,7 @@ Approved defaults stay in force. New scope decisions go in P1 below.
   only via a new user decision ([candidates](nes.md#source-candidates-reviewed-2026-10-24)).
 - **Region.** NTSC and PAL.
 - **Firmware mappers.** 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3),
-  7 (AxROM). Host builds keep every mapper for regression; firmware compiles
+  7 (AxROM), 9 (MMC2, Punch-Out!!; approved2026-10-25). Host builds keep every mapper for regression; firmware compiles
   only the set behind cargo features. Expansion audio off in firmware (none of
   these mappers have it).
 - **Picture.** 240×224 at 1:1: drop 8 px left and right (many games hide the
@@ -202,7 +202,7 @@ Ask: (1) keep the [Decisions](#decisions-recorded-defaults) above?
 (2) where is the NES ROM library. in `~/Downloads/NES/NES`? It needs at
 least SMB1, SMB3, Zelda 1, Mega Man 2/3, Kirby's Adventure, Castlevania,
 Metroid, Punch-Out, Tetris, Dr. Mario, Duck Tales, Contra, Ninja Gaiden, Final
-Fantasy (covers mappers 0/1/2/3/4/7 and battery RAM). Record path in
+Fantasy (covers mappers 0/1/2/3/4/7/9 and battery RAM). Record path in
 [reference: ROM library](#rom-library). (3) install `qemu-system-arm`
 (≥ 9.0, with TCG plugins: `/usr/lib/qemu/plugins/libinsn.so`). Answered in
 [P0 answers](#p0-answers).
@@ -359,7 +359,7 @@ Do: add from `christopherpow/nes-test-roms` at the pinned revision:
 `oam_read`, `palette_ram`, `vram_access`, `sprite_ram`, `apu_test` (all
 singles), `blargg_apu_2005.07.30`, `mmc3_test_2`, `instr_misc`,
 `dmc_dma_during_read4`; and [Holy Mapperel](https://github.com/pinobatch/holy-mapperel)
-builds for mappers 0/1/2/3/4/7 (pinned release, hashes). Pass protocol per
+builds for mappers 0/1/2/3/4/7/9 (pinned release, hashes). Pass protocol per
 ROM ($6000 status, or screen hash for older blargg ROMs) as in `check.py`.
 Required = everything the patched C passes; probe = the rest.
 Gate: `python3 -B tools/emulators/nes-suites.py --candidate <debug> --candidate <release>`
@@ -427,7 +427,23 @@ through D benches, E pacing/audio and F device tests.
 
 ### Phase S — library shape (strong, design)
 
-**S1. Safe instance API.** Tier `strong`. Needs: B2a, B2b, P1.
+**S1a. Canonical generated context types.** Tier `cheap`. Needs: B2a, B2b.
+Files: the 202 noncanonical source files currently declaring `pub struct nes`
+under `supren/crates/supren-nes/src/` (includes runner and mapper modules),
+plus this doc and instance-design evidence note. Canonical declarations in
+`src/nes.rs` stay unchanged. Do: replace structurally identical reachable
+struct/union declarations with aliases to canonical `crate::nes` types
+(`supren_nes::nes` in runner). Preserve local names; leave out-of-closure
+mapper/header types alone. Remove imports only if aliasing made them unused.
+No layout, function behavior, ownership or framebuffer changes in this card.
+Lead scratch audit found 203 contexts and 14,413 exact mappings over71 types;
+refresh against current source before applying. Stop on any nonidentical mapping.
+Gate: debug/release build, required CPU vectors unchanged, corrected replay
+17/17, system suites43/43 with unchanged probes, and B4 scripted library trace
+hashes unchanged for15 titles at3,600 frames. Confirm only one actual `nes`
+struct remains and aliases cover every removed context. Lead reviews patch.
+
+**S1. Safe instance API.** Tier `strong`. Needs: S1a, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
 with exact-size line data preserving palette colors and emphasis,
@@ -457,7 +473,7 @@ and I/O failures leave live state safe. No B3 dependency.
 Do: cargo features `mapper-all` (host default) and one per firmware mapper;
 `default-features = false, features = ["mapper0", …]` must build. Unknown
 mapper → init error, never panic.
-Gate: `cargo build -p supren-nes --no-default-features --features mapper0,mapper1,mapper2,mapper3,mapper4,mapper7`
+Gate: `cargo build -p supren-nes --no-default-features --features mapper0,mapper1,mapper2,mapper3,mapper4,mapper7,mapper9`
 passes; host gates unchanged with `mapper-all`.
 
 ### Phase C — behavior-preserving cleanup (cheap)
@@ -491,8 +507,8 @@ Each card is one run, one commit, files = the named module(s) plus `lib.rs`.
   modes. Valid supported NES 2.0 loads; malformed/unsupported inputs return
   explicit errors, never panic or OOB. Include checked length/exponent parsing
   and trainer offsets. Failures become lead diagnosis cards.
-- **T2**. Bank-switch tables for mappers 1/2/3/4/7: register writes →
-  selected PRG/CHR offsets, mirroring, MMC3 IRQ counter on A12 edges.
+- **T2**. Bank-switch tables for mappers 1/2/3/4/7/9: register writes →
+  selected PRG/CHR offsets, mirroring, MMC3 IRQ counter on A12 edges, MMC2 CHR fetch latches.
 
 C-cards are a task menu, not mandatory cosmetic work. Execute only changes
 needed for ownership, embedded builds, lint/panic policy or measured speed.
@@ -726,7 +742,7 @@ these exact values.
 | --- | --- | --- |
 | P0 | user | done |
 | P1 | user | done |
-| P2 | user | needs-user (Punch-Out!! mapper9 scope) |
+| P2 | user | done (mapper9 approved) |
 | A1 (N1) | strong | done |
 | A2 (N2) | strong | done |
 | A3 | strong | done |
@@ -739,11 +755,12 @@ these exact values.
 | B2 | strong | done (harness; gate via B2a/B2b) |
 | B2a | strong | done |
 | B2b | strong | done |
+| S1a | cheap | done |
 | S1 | strong | pending |
 | S2 | strong | pending |
 | S3 | strong | pending |
 | B3 | — | omitted (battery saves only, P1) |
-| B4 | strong | ready |
+| B4 | strong | done |
 | B5 | strong | pending |
 | D1 | cheap | pending |
 | D2 | strong | pending |
@@ -928,3 +945,38 @@ than blanket rejection of nonzero submapper or dual-region metadata.
 - Next: S1a canonical type consolidation; scratch aliases compile and match
   198/198 outputs across17 fixtures+82 suites in both profiles. B4 harness
   full-library runs15/15 per profile, image review/follow-up pending.
+
+### P2 answered (2026-10-25)
+
+User: "Include mapper9; preserve Punch-Out!! support." Firmware set now
+0/1/2/3/4/7/9. S1 state/host bus migration, S3 features, T2 banking/latch tests,
+D1 target build and E1 memory accounting include MMC2. Host mapper9 already
+passes commercial smoke; firmware implementation must keep same behavior.
+Previous P2 pending paragraph is historical; no scope question remains.
+
+### B4 accepted (2026-10-25)
+
+Committed90090db. Both profiles15/15 library smoke at3,600 frames; exact traces
+and capture hashes identical. Lead reviewed all45 screenshots plus Metroid
+follow-up. No obvious corruption; several routes are menus/attract scenes,
+not active-gameplay or device smoothness proof. See [visual review](nes-visual-review.md).
+
+### S1a accepted (2026-10-25)
+
+- Luna replaced202 duplicated context type closures with14,342 aliases to
+  canonical `src/nes.rs`;195 mapper modules plus library modules and runner.
+  Exactly one actual `pub struct nes` remains.198 newly unused imports removed.
+- Structural audit found71 reachable types identical in fields/order, types,
+  repr and bitfield attributes across203 original contexts. Local header/mapper
+  records outside closure retained; no function behavior/layout changes.
+- Debug/release build and crate fmt check pass. Corrected replay17/17 per
+  profile; suite43/43 required, probes unchanged; CPU vectors unchanged.
+- Direct before/after17 fixtures+82 suites across both profiles:198/198 exact
+  stdout/stderr and frame counts. Full15-title scripted library traces and
+  capture hashes unchanged at3,600 frames.
+- Context remains254,952 bytes, including245,760-byte frame; this card only
+  consolidates declarations so later shrink changes one authoritative layout.
+- Evidence: `target/nes-type-probe/s1a-{applied-report,output-comparison}.json`,
+  `target/emulators/nes-run/s1a-{vectors,accept,suites,smoke,fmt}.log`.
+- Next: extract one-frame stepping without reset-on-every-frame, then implement
+  pinned owned instance/host callbacks and remove allocation/full framebuffer.

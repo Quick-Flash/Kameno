@@ -57,7 +57,7 @@ test outputs, not restorable emulator state.
   SRAM paths in `nes_rom.rs`, SRAM in mapper 0 and mapper 1, mapper-1 register
   state, and mapper-4 register state plus a separate 2 KiB protection RAM.
   Mapper 2, 3, and 7 have no `nes_malloc` call. Firmware mappers are 0, 1, 2,
-  3, 4, and 7. Give each RAM/state resource one owner. Do not duplicate inline
+  3, 4, 7, and 9. Give each RAM/state resource one owner. Do not duplicate inline
   RAM and host/page-cache RAM.
 - `nes_draw` in `nes.rs` and `nes_sound_output` in `nes_apu.rs` have no instance
   argument. The reference runner in
@@ -125,7 +125,7 @@ mapper support. Do not start these before B2a/B2b complete.
 4. **Mapper feature gates.** Paths: `supren/crates/supren-nes/Cargo.toml`,
    `src/nes_mapper.rs`, and mapper module declarations in
    `src/nes_mapper/nes_mapper*.rs` as required by cfgs. Keep host default
-   `mapper-all`; compile firmware with only mapper0,1,2,3,4,7. Unknown mapper
+   `mapper-all`; compile firmware with only mapper0,1,2,3,4,7,9. Unknown mapper
    returns init error. Gate: exact S3 no-default-features build passes and
    mapper-all host acceptance/suite gates remain unchanged.
 
@@ -133,3 +133,18 @@ Acceptance commands and fixed counts live in
 [`nes-port-plan.md`](nes-port-plan.md). Current host system-suite baseline is
 36/42 required and 0/39 probes; B2a/B2b own correction of that baseline. S1
 must not update expected counts to accommodate API migration.
+
+## P2 update
+
+User approved mapper9/MMC2 for firmware to keep Punch-Out!! playable. Include
+its register/latch state, pattern fetch hooks, feature and T2 tests in S1/S3.
+
+## S1a result
+
+Canonicalization completed2026-10-25:202 noncanonical modules now alias71
+shared types;14,342 aliases replace copied records. One `nes` definition remains.
+Out-of-closure mapper/header records stay local. Exact17 fixture+82 suite
+outputs match before/after in both profiles (198 pairs); full commercial smoke
+hashes unchanged. Vector/replay/system gates and crate format check pass.
+Context size unchanged254,952 bytes. This removes layout drift before shrinking
+frame storage; owned lifetime, ROM bus and callbacks remain S1 work.
