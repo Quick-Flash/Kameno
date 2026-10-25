@@ -290,7 +290,7 @@
   "vendor/emulators/walnut/examples/sdl2/minigb_apu/minigb_apu.h": "60d3c838f55653804d66f51d27a33cf14518498a68d1e0506625c67ca061fad1",
   "vendor/emulators/walnut/version.all": "aabcc788aa6aa08d5693230c58f463d6cd02fc54ce82acb9df99effc4e66572d",
   "vendor/emulators/walnut/walnut_cgb.h": "d4af629f597e8f3748d243d3605457dfcd7fbc867bc251a21f5760f63f0a075a",
-  "supren/crates/supren-nes/src/cpu_test_bus.rs": "0232c6c792deb086f72091d4ceaec6e05ebe28bf64e2de7b7a4437365f777777",
-  "supren/crates/supren-nes/src/cpu_vectors.rs": "2b6fa00c159d7646c7f00d2f9523ea392be11bdc6451d3734d87eb3302061f4c",
+  "supren/crates/supren-nes/src/cpu_test_bus.rs": "fce96be50175a450cd0df93cb65c8cf5ae1966a0d0a2542e700752fa63696ff0",
+  "supren/crates/supren-nes/src/cpu_vectors.rs": "a0914dacf88c89b2bf5519982699a6dc5aba39af78a4c9421ba57d82fe160a76",
   "tools/emulators/nes6502.py": "21330730c54ab148f8a67628bcfc1b8c4fd33c4908a8febcf33eb55a6fcae8d0"
 }

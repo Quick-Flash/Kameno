@@ -821,6 +821,10 @@ unsafe extern "C" fn nes_read_cpu(mut nes: *mut nes_t, mut address: uint16_t) ->
 }
 #[inline]
 unsafe extern "C" fn nes_read_cpu_inner(mut nes: *mut nes_t, mut address: uint16_t) -> uint8_t {
+    #[cfg(test)]
+    if let Some(value) = crate::cpu_test_bus::read(address) {
+        return value;
+    }
     if address as ::core::ffi::c_uint >= 0x8000 as ::core::ffi::c_uint {
         if (*nes).nes_mapper.mapper_read_prg.is_some() {
             return (*nes)
@@ -926,6 +930,10 @@ unsafe extern "C" fn nes_dma_needs_bus_read(
 #[inline]
 unsafe extern "C" fn nes_write_cpu(mut nes: *mut nes_t, mut address: uint16_t, mut data: uint8_t) {
     (*nes).nes_cpu.write_burst = (*nes).nes_cpu.write_burst.wrapping_add(1);
+    #[cfg(test)]
+    if crate::cpu_test_bus::write(address, data) {
+        return;
+    }
     match address as ::core::ffi::c_int & 0xe000 as ::core::ffi::c_int {
         0 => {
             (*nes).nes_cpu.cpu_ram[(address as ::core::ffi::c_int
@@ -1146,6 +1154,10 @@ unsafe extern "C" fn nes_zpy(mut nes: *mut nes_t) -> uint16_t {
 unsafe extern "C" fn nes_izx(mut nes: *mut nes_t) -> uint16_t {
     let address: uint8_t = (nes_zp(nes) as uint8_t as ::core::ffi::c_int
         + (*nes).nes_cpu.X as ::core::ffi::c_int) as uint8_t;
+    #[cfg(test)]
+    if let Some(pointer) = crate::cpu_test_bus::read_zp_pointer(address) {
+        return pointer;
+    }
     return ((*nes).nes_cpu.cpu_ram[address as usize] as ::core::ffi::c_int
         | ((*nes).nes_cpu.cpu_ram
             [(address as ::core::ffi::c_int + 1 as ::core::ffi::c_int) as uint8_t as usize]
@@ -1160,6 +1172,8 @@ unsafe extern "C" fn nes_izy(mut nes: *mut nes_t) -> uint16_t {
             [(value as ::core::ffi::c_int + 1 as ::core::ffi::c_int) as uint8_t as usize]
             as uint16_t as ::core::ffi::c_int)
             << 8 as ::core::ffi::c_int) as uint16_t;
+    #[cfg(test)]
+    let address = crate::cpu_test_bus::read_zp_pointer(value).unwrap_or(address);
     if address as ::core::ffi::c_int >> 8 as ::core::ffi::c_int
         != address as ::core::ffi::c_int + (*nes).nes_cpu.Y as ::core::ffi::c_int
             >> 8 as ::core::ffi::c_int
@@ -1176,6 +1190,8 @@ unsafe extern "C" fn nes_izy2(mut nes: *mut nes_t) -> uint16_t {
             [(value as ::core::ffi::c_int + 1 as ::core::ffi::c_int) as uint8_t as usize]
             as uint16_t as ::core::ffi::c_int)
             << 8 as ::core::ffi::c_int) as uint16_t;
+    #[cfg(test)]
+    let address = crate::cpu_test_bus::read_zp_pointer(value).unwrap_or(address);
     return (address as ::core::ffi::c_int + (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
@@ -1703,6 +1719,10 @@ unsafe extern "C" fn nes_pla(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset((*nes).nes_cpu.SP as isize);
+    #[cfg(test)]
+    if let Some(value) = crate::cpu_test_bus::read_stack((*nes).nes_cpu.SP) {
+        (*nes).nes_cpu.A = value;
+    }
     let _nz_val: uint8_t = (*nes).nes_cpu.A;
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & 0x7d as ::core::ffi::c_int as uint8_t as ::core::ffi::c_int
@@ -1716,6 +1736,8 @@ unsafe extern "C" fn nes_pla(mut nes: *mut nes_t, address: uint16_t) {
 unsafe extern "C" fn nes_pha(mut nes: *mut nes_t, address: uint16_t) {
     let fresh12 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(fresh12, (*nes).nes_cpu.A);
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh12 as isize) = (*nes).nes_cpu.A;
@@ -1727,6 +1749,10 @@ unsafe extern "C" fn nes_plp(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset((*nes).nes_cpu.SP as isize);
+    #[cfg(test)]
+    if let Some(value) = crate::cpu_test_bus::read_stack((*nes).nes_cpu.SP) {
+        (*nes).nes_cpu.c2rust_unnamed.P = value;
+    }
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         | NES_FLAG_U as uint8_t as ::core::ffi::c_int)
         as uint8_t;
@@ -1745,6 +1771,8 @@ unsafe extern "C" fn nes_php(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
     let fresh15 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(fresh15, (*nes).nes_cpu.c2rust_unnamed.P);
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh15 as isize) = (*nes).nes_cpu.c2rust_unnamed.P;
@@ -1828,12 +1856,22 @@ unsafe extern "C" fn nes_brk(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.PC = (*nes).nes_cpu.PC.wrapping_add(1);
     let fresh16 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(
+        fresh16,
+        ((*nes).nes_cpu.PC as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) as uint8_t,
+    );
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh16 as isize) =
         ((*nes).nes_cpu.PC as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) as uint8_t;
     let fresh17 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(
+        fresh17,
+        ((*nes).nes_cpu.PC as ::core::ffi::c_int & 0xff as ::core::ffi::c_int) as uint8_t,
+    );
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh17 as isize) =
@@ -1843,6 +1881,8 @@ unsafe extern "C" fn nes_brk(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
     let fresh18 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(fresh18, (*nes).nes_cpu.c2rust_unnamed.P);
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh18 as isize) = (*nes).nes_cpu.c2rust_unnamed.P;
@@ -1858,6 +1898,10 @@ unsafe extern "C" fn nes_rti(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset((*nes).nes_cpu.SP as isize);
+    #[cfg(test)]
+    if let Some(value) = crate::cpu_test_bus::read_stack((*nes).nes_cpu.SP) {
+        (*nes).nes_cpu.c2rust_unnamed.P = value;
+    }
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         | NES_FLAG_U as uint8_t as ::core::ffi::c_int)
         as uint8_t;
@@ -1865,10 +1909,14 @@ unsafe extern "C" fn nes_rti(mut nes: *mut nes_t, address: uint16_t) {
     let low_byte: uint8_t = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset((*nes).nes_cpu.SP as isize);
+    #[cfg(test)]
+    let low_byte = crate::cpu_test_bus::read_stack((*nes).nes_cpu.SP).unwrap_or(low_byte);
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_add(1);
     let high_byte: uint8_t = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset((*nes).nes_cpu.SP as isize);
+    #[cfg(test)]
+    let high_byte = crate::cpu_test_bus::read_stack((*nes).nes_cpu.SP).unwrap_or(high_byte);
     (*nes).nes_cpu.PC = ((high_byte as uint16_t as ::core::ffi::c_int) << 8 as ::core::ffi::c_int
         | low_byte as ::core::ffi::c_int) as uint16_t;
 }
@@ -1877,6 +1925,12 @@ unsafe extern "C" fn nes_jsr(mut nes: *mut nes_t, address: uint16_t) {
     nes_dummy_read(nes);
     let fresh13 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(
+        fresh13,
+        ((*nes).nes_cpu.PC as ::core::ffi::c_int - 1 as ::core::ffi::c_int
+            >> 8 as ::core::ffi::c_int) as uint8_t,
+    );
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh13 as isize) = ((*nes).nes_cpu.PC as ::core::ffi::c_int
@@ -1884,6 +1938,12 @@ unsafe extern "C" fn nes_jsr(mut nes: *mut nes_t, address: uint16_t) {
         >> 8 as ::core::ffi::c_int) as uint8_t;
     let fresh14 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(
+        fresh14,
+        ((*nes).nes_cpu.PC as ::core::ffi::c_int - 1 as ::core::ffi::c_int
+            & 0xff as ::core::ffi::c_int) as uint8_t,
+    );
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh14 as isize) = ((*nes).nes_cpu.PC as ::core::ffi::c_int
@@ -1897,10 +1957,14 @@ unsafe extern "C" fn nes_rts(mut nes: *mut nes_t, address: uint16_t) {
     let low_byte: uint8_t = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset((*nes).nes_cpu.SP as isize);
+    #[cfg(test)]
+    let low_byte = crate::cpu_test_bus::read_stack((*nes).nes_cpu.SP).unwrap_or(low_byte);
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_add(1);
     let high_byte: uint8_t = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset((*nes).nes_cpu.SP as isize);
+    #[cfg(test)]
+    let high_byte = crate::cpu_test_bus::read_stack((*nes).nes_cpu.SP).unwrap_or(high_byte);
     (*nes).nes_cpu.PC = ((high_byte as uint16_t as ::core::ffi::c_int) << 8 as ::core::ffi::c_int
         | low_byte as ::core::ffi::c_int) as uint16_t;
     nes_dummy_read(nes);
@@ -2332,12 +2396,22 @@ unsafe extern "C" fn nes_las(mut nes: *mut nes_t, address: uint16_t) {
 unsafe extern "C" fn nes_nmi(mut nes: *mut nes_t) {
     let fresh4 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(
+        fresh4,
+        ((*nes).nes_cpu.PC as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) as uint8_t,
+    );
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh4 as isize) =
         ((*nes).nes_cpu.PC as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) as uint8_t;
     let fresh5 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(
+        fresh5,
+        ((*nes).nes_cpu.PC as ::core::ffi::c_int & 0xff as ::core::ffi::c_int) as uint8_t,
+    );
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh5 as isize) =
@@ -2350,6 +2424,8 @@ unsafe extern "C" fn nes_nmi(mut nes: *mut nes_t) {
         as uint8_t;
     let fresh6 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+    #[cfg(test)]
+    crate::cpu_test_bus::write_stack(fresh6, (*nes).nes_cpu.c2rust_unnamed.P);
     *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
         .offset(0x100 as ::core::ffi::c_int as isize)
         .offset(fresh6 as isize) = (*nes).nes_cpu.c2rust_unnamed.P;
@@ -3647,12 +3723,22 @@ pub unsafe extern "C" fn nes_opcode(mut nes: *mut nes_t, mut ticks: uint16_t) {
         {
             let fresh1 = (*nes).nes_cpu.SP;
             (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+            #[cfg(test)]
+            crate::cpu_test_bus::write_stack(
+                fresh1,
+                ((*nes).nes_cpu.PC as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) as uint8_t,
+            );
             *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
                 .offset(0x100 as ::core::ffi::c_int as isize)
                 .offset(fresh1 as isize) =
                 ((*nes).nes_cpu.PC as ::core::ffi::c_int >> 8 as ::core::ffi::c_int) as uint8_t;
             let fresh2 = (*nes).nes_cpu.SP;
             (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+            #[cfg(test)]
+            crate::cpu_test_bus::write_stack(
+                fresh2,
+                ((*nes).nes_cpu.PC as ::core::ffi::c_int & 0xff as ::core::ffi::c_int) as uint8_t,
+            );
             *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
                 .offset(0x100 as ::core::ffi::c_int as isize)
                 .offset(fresh2 as isize) =
@@ -3665,6 +3751,8 @@ pub unsafe extern "C" fn nes_opcode(mut nes: *mut nes_t, mut ticks: uint16_t) {
                     & !(NES_FLAG_B as uint8_t as ::core::ffi::c_int)) as uint8_t;
             let fresh3 = (*nes).nes_cpu.SP;
             (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
+            #[cfg(test)]
+            crate::cpu_test_bus::write_stack(fresh3, (*nes).nes_cpu.c2rust_unnamed.P);
             *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
                 .offset(0x100 as ::core::ffi::c_int as isize)
                 .offset(fresh3 as isize) = (*nes).nes_cpu.c2rust_unnamed.P;

@@ -4,6 +4,107 @@
 
 # B1: 6502 single-step vectors
 
+## B1b: test-only bus hook and JAM probes (2026-10-24)
+
+Card B1b ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS** (card
+gate). All 2,560,000 cases now run. The only non-probe failures are B1c's
+P bit 4 set. B1's own gate (every non-probe case passes) stays red until B1c
+and B1a land. Sections after this one are B1's record; where they say a case
+is unreachable or the bus order cannot be seen, this section replaces them.
+
+**Hook.** `cpu_test_bus.rs` holds a thread-local flat 64 KiB bus, as GB's
+`sm83_test_bus`. `cpu_vectors.rs` activates it for one `nes_opcode` call
+with a guard. `nes_cpu.rs` gets `#[cfg(test)]` hook points only (88 inserted
+lines, no production line changed):
+
+- `nes_read_cpu_inner` and `nes_write_cpu`: whole map at the top, so
+  `$0000-$FFFF` is flat. There is no RAM mirroring and no PPU, APU, joypad,
+  OAM DMA or mapper side effect. `write_burst` still counts first.
+- Direct `cpu_ram` accesses: `(zp,X)`/`(zp),Y` pointer fetches (`nes_izx`,
+  `nes_izy`, `nes_izy2`) and every stack push and pull (`PHA PHP PLA PLP BRK
+  RTI JSR RTS`, NMI, IRQ). Pulls take the bus value. Pushes also still write
+  `cpu_ram`, which nothing reads while the bus is active.
+
+No other core file reads CPU memory during a step: OAM DMA and DMC go through
+`nes_read_cpu_inner`, and the zeroed context has no mapper clock. The
+mapper-callback attachment and the unreachable/alias classifier are gone.
+Every written address must be one the case lists, or it counts as a stray write.
+
+**Probes.** 17 opcodes. Besides the five unstable ones, there are the 12 JAM
+opcodes `02 12 22 32 42 52 62 72 92 B2 D2 F2`, by user decision. Reason:
+"hardware locks up; vectors record a convention; no game executes them".
+
+**Bus cycle order: no.** The hook logs every access in order, and the test
+scores that log against each case's `cycles` list (informational, not
+gating). It is not a per-cycle order. The core makes only the accesses it
+models: no idle or dummy cycles on most opcodes, no RMW double write.
+Exact matches: 970,847 of 2,390,000 non-probe cases (40.6%), 20,000 of
+170,000 probe cases (all of `8B` and `AB`, both 2-cycle immediates). Every
+case of 00/08/40/93/9B/9F mismatches. Making it per-cycle would mean
+restructuring the CPU, which is out of scope.
+
+### Results
+
+`python3 tools/emulators/nes6502.py test`, exit 1, identical counts in both
+profiles. Test body: 1.50 s optimized debug, 1.19 s release.
+
+| | Run | Passed | Failed | Unreachable |
+| --- | --- | --- | --- | --- |
+| Non-probe (239 opcodes) | 2,390,000 | 2,365,012 | 24,988 | 0 |
+| Probes (17 opcodes) | 170,000 | 28,620 | 141,380 | 0 |
+| Before (B1 harness), non-probe / probe | 2,067,409 / 39,279 | 1,942,291 / 23,995 | 125,118 / 15,284 | 442,591 / 10,721 |
+
+Non-probe failures, every one P bit 4 only (registers, memory, stray writes
+and cycles otherwise equal). This is exactly B1c's set:
+
+| Opcode | Failed | P bit 4 only |
+| --- | --- | --- |
+| 00 BRK | 10,000 / 10,000 | 10,000 |
+| 08 PHP | 10,000 / 10,000 | 10,000 |
+| 40 RTI | 4,988 / 10,000 | 4,988 |
+
+Reduced cases are unchanged from B1 except `00`, which is now a case B1
+could not reach. The first failure is `00 35 26`: initial `PC=e881 S=f2 P=61`.
+Expected `P=65`, actual `P=75`, with everything else equal.
+
+Probes:
+
+| Opcode | Passed | Failed | Notes |
+| --- | --- | --- | --- |
+| 8B ANE | 7,745 | 2,255 | magic constant `$EE` vs `$FF` |
+| AB LXA | 5,578 | 4,422 | same |
+| 93 SHA (zp),Y | 5,100 | 4,900 | 4,982 page-crossing cases; **every failure crosses** (0 non-crossing failures) |
+| 9B TAS abs,Y | 5,072 | 4,928 | 4,993 crossing; every failure crosses |
+| 9F SHA abs,Y | 5,125 | 4,875 | 4,935 crossing; every failure crosses |
+| 12 JAM opcodes | 0 each | 10,000 each | run on into the next instruction, as B1 found |
+
+For B1a: 82, 65 and 60 crossing cases pass (for 93, 9B and 9F). That fits B1's
+note that `A & X & (H+1)` can equal the indexed high byte.
+
+### Records
+
+Before editing:
+
+- vectors: the B1 counts above, exit 1 in both profiles
+  (`target/emulators/nes-b1b/before-vectors.log`)
+- accept `--corrected`: debug 17/17, release 17/17, exit 0
+- `cargo test -p supren-nes --lib`: 0 passed, 0 failed, 1 ignored, in debug and in release (`CARGO_PROFILE_RELEASE_PANIC=abort`)
+- release `nes_reference` traces and serial output for the 17 NES fixtures in
+  `fixtures.json` at their frame counts (600), saved to
+  `target/emulators/nes-b1b/before/` (loop in `target/emulators/nes-b1b/snap.sh`)
+
+After editing:
+
+- accept `--corrected`: debug 17/17, release 17/17, exit 0
+- `diff -r before after --exclude=nes_reference`: empty for all 17 traces and
+  serial files. The release binary's `.text` section is byte-identical too. The
+  file differs only in metadata.
+- `cargo test -p supren-nes --lib`: 0 passed, 0 failed, 1 ignored, in debug and in release
+- `cargo xtask check-licenses`: pass
+- Pins updated: `cpu_test_bus.rs`, `cpu_vectors.rs` (`nes6502.py` unchanged)
+
+## B1: harness (historical)
+
 Card B1 ([nes-port-plan.md](nes-port-plan.md)), 2026-10-24. **Result: FAIL.**
 The harness runs, but 453,312 of the 2,560,000 cases cannot be presented to
 the core without changing emulation code. Among the cases it can run, 15

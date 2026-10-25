@@ -546,7 +546,7 @@ these exact values.
 | Unpatched C | `cargo xtask emulator-check --console nes` | exit 1, only `nes-cpu-07`; unit 99/95/0/4 |
 | Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 2/2 regressions; sanitizer clean |
 | Rust replay | (A4a/A4b) `emulator-accept --console nes --corrected` | all 17 match, both profiles |
-| 6502 vectors | `python3 tools/emulators/nes6502.py test` | B1 (before B1b): non-probe 1,942,291 pass / 125,118 fail / 442,591 unreachable; target 0 fail, 0 unreachable |
+| 6502 vectors | `python3 tools/emulators/nes6502.py test` | B1 (before B1b): non-probe 1,942,291 pass / 125,118 fail / 442,591 unreachable; B1b: non-probe 2,390,000 run / 2,365,012 pass / 24,988 fail (00/08/40 P bit 4 only) / 0 unreachable; target 0 fail |
 | System suites | (B2) | required _tbd_ / probe _tbd_ |
 | State round trip | (B3) | all match |
 | Smoke | (B4) | all library ROMs |
@@ -567,8 +567,8 @@ these exact values.
 | A4a | strong | done |
 | A4b (N3) | cheap | done |
 | B1 | strong | done (harness; gate via B1b/B1c/B1a) |
-| B1b | strong | ready |
-| B1c | strong | blocked |
+| B1b | strong | done |
+| B1c | strong | ready |
 | B1a | strong | blocked |
 | B2 | strong | blocked |
 | S1 | strong | blocked |

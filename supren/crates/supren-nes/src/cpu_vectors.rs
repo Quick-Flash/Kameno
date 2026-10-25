@@ -4,8 +4,9 @@
 
 //! SingleStepTests 65x02 `nes6502` vectors, run through `tools/emulators/nes6502.py`.
 //! Compares registers, listed memory, stray writes and the cycle count.
-//! Bus cycle order is not compared: internal RAM accesses bypass every hook
-//! and the core does not model per-cycle bus operations.
+//! Every CPU access goes through the flat test bus, so every case runs. The
+//! logged access order is scored against the vectors' cycle list but does not
+//! gate: the core does not model one bus access per cycle.
 
 use std::{
     alloc::{alloc_zeroed, Layout},
@@ -18,15 +19,19 @@ use std::{
     vec::Vec,
 };
 
-use crate::cpu_test_bus::{self, FlatBus, HOOKED_START};
+use crate::cpu_test_bus::{self, BusAccess, FlatBus};
 use crate::nes_cpu::{nes_opcode, nes_t};
 
 const VECTOR_FILE_COUNT: usize = 256;
 const VECTORS_PER_FILE: usize = 10_000;
 
-/// Unstable opcodes, run and scored but not gating. Reasons in
-/// docs/emulators/nes-6502-vectors.md.
-const PROBES: [u8; 5] = [0x8b, 0xab, 0x9b, 0x93, 0x9f];
+/// Run and scored but not gating. Reasons in docs/emulators/nes-6502-vectors.md:
+/// unstable opcodes, and JAM (hardware locks up; vectors record a convention;
+/// no game executes them).
+const PROBES: [u8; 17] = [
+    0x8b, 0xab, 0x9b, 0x93, 0x9f, // unstable
+    0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xb2, 0xd2, 0xf2, // JAM
+];
 
 /// Failure label when P differs only in bit 4 (B, which is not stored on
 /// silicon). Still a failure; counted separately for diagnosis.
@@ -229,34 +234,27 @@ fn listed_addresses(vector: &Vector, out: &mut Vec<u16>) {
     out.dedup();
 }
 
-/// A case the core's memory map cannot present as flat RAM: it names a
-/// register address, or two names alias in mirrored internal RAM.
-fn unreachable_case(listed: &[u16], scratch: &mut Vec<u16>) -> bool {
-    if listed
+/// Initial memory value at `address` (unlisted cells are zero).
+fn initial_byte(vector: &Vector, address: u16) -> u8 {
+    vector
+        .initial
+        .ram
         .iter()
-        .any(|&address| (0x2000..HOOKED_START).contains(&address))
-    {
-        return true;
-    }
-    scratch.clear();
-    scratch.extend(
-        listed
-            .iter()
-            .filter(|&&address| address < 0x2000)
-            .map(|address| address & 0x7ff),
-    );
-    let count = scratch.len();
-    scratch.sort_unstable();
-    scratch.dedup();
-    scratch.len() != count
+        .find(|&&(listed, _)| listed == address)
+        .map_or(0, |&(_, value)| value)
 }
 
-fn read_back(nes: &nes_t, bus: &FlatBus, address: u16) -> u8 {
-    if address < 0x2000 {
-        nes.nes_cpu.cpu_ram[(address & 0x7ff) as usize]
+/// 93 (zp),Y, 9B/9F abs,Y: does base + Y cross a page?
+fn sha_page_cross(vector: &Vector, opcode: u8) -> bool {
+    let pc = vector.initial.pc;
+    let operand = initial_byte(vector, pc.wrapping_add(1));
+    let base = if opcode == 0x93 {
+        u16::from(initial_byte(vector, u16::from(operand)))
+            | u16::from(initial_byte(vector, u16::from(operand.wrapping_add(1)))) << 8
     } else {
-        bus.memory[address as usize]
-    }
+        u16::from(operand) | u16::from(initial_byte(vector, pc.wrapping_add(2))) << 8
+    };
+    (base & 0xff) + u16::from(vector.initial.y) > 0xff
 }
 
 fn state_text(state: &State) -> String {
@@ -266,22 +264,16 @@ fn state_text(state: &State) -> String {
     )
 }
 
-/// Runs one reachable case; returns the first difference.
+/// Runs one case; returns the first difference.
 fn run_case(
     vector: &Vector,
     nes: &mut nes_t,
     bus: &mut FlatBus,
     listed: &[u16],
-    expected_ram: &mut [u8; 2048],
 ) -> Result<(), String> {
     bus.reset_case();
-    nes.nes_cpu.cpu_ram.fill(0);
     for &(address, value) in &vector.initial.ram {
-        if address < 0x2000 {
-            nes.nes_cpu.cpu_ram[(address & 0x7ff) as usize] = value;
-        } else {
-            bus.initialize(address, value);
-        }
+        bus.initialize(address, value);
     }
     let initial = &vector.initial;
     let cpu = &mut nes.nes_cpu;
@@ -298,8 +290,12 @@ fn run_case(
     nes.nes_apu.irq_line = 0;
 
     // One instruction: the loop runs while 1 > cycles, then subtracts 1.
-    // SAFETY: nes is a zeroed, fully owned context with the flat bus attached.
-    unsafe { nes_opcode(nes, 1) };
+    {
+        let _active = cpu_test_bus::activate(bus);
+        // SAFETY: nes is a zeroed, fully owned context; every CPU access goes
+        // to the active flat bus.
+        unsafe { nes_opcode(nes, 1) };
+    }
     let elapsed = usize::from(nes.nes_cpu.cycles.wrapping_add(1));
 
     let expected = &vector.final_state;
@@ -316,7 +312,7 @@ fn run_case(
         ram: expected
             .ram
             .iter()
-            .map(|&(address, _)| (address, read_back(nes, bus, address)))
+            .map(|&(address, _)| (address, bus.memory[address as usize]))
             .collect(),
     };
     let mut problems = Vec::new();
@@ -345,19 +341,13 @@ fn run_case(
     if elapsed != vector.cycles.len() {
         problems.push("cycles");
     }
-    expected_ram.fill(0);
-    for &(address, value) in &expected.ram {
-        if address < 0x2000 {
-            expected_ram[(address & 0x7ff) as usize] = value;
-        }
-    }
-    let stray_ram = nes.nes_cpu.cpu_ram != *expected_ram;
     let stray_bus: Vec<_> = bus
-        .writes
+        .accesses
         .iter()
-        .filter(|address| listed.binary_search(address).is_err())
+        .filter(|access| access.write && listed.binary_search(&access.address).is_err())
+        .map(|access| access.address)
         .collect();
-    if stray_ram || !stray_bus.is_empty() {
+    if !stray_bus.is_empty() {
         problems.push("stray write");
     }
     if problems.is_empty() {
@@ -375,7 +365,7 @@ fn run_case(
         if stray_bus.is_empty() {
             String::new()
         } else {
-            format!(" stray hooked writes={stray_bus:x?}")
+            format!(" stray writes={stray_bus:x?}")
         },
     ))
 }
@@ -384,9 +374,23 @@ fn run_case(
 struct Score {
     run: usize,
     passed: usize,
-    unreachable: usize,
     b_only: usize,
+    /// Logged bus accesses equal the vectors' cycle list exactly.
+    bus_order: usize,
+    /// 93/9B/9F only: page-crossing cases, and failures that do not cross.
+    crossing: usize,
+    failed_not_crossing: usize,
     first_failure: Option<String>,
+}
+
+fn same_bus_order(accesses: &[BusAccess], cycles: &[(u16, u8, bool)]) -> bool {
+    accesses.len() == cycles.len()
+        && accesses
+            .iter()
+            .zip(cycles)
+            .all(|(access, &(address, data, write))| {
+                (access.address, access.data, access.write) == (address, data, write)
+            })
 }
 
 #[test]
@@ -409,12 +413,9 @@ fn all_single_step_vectors() {
         Box::from_raw(pointer)
     };
     let mut bus = Box::new(FlatBus::new());
-    cpu_test_bus::attach(&mut nes, &mut bus);
 
     let mut vector = Vector::default();
     let mut listed = Vec::new();
-    let mut scratch = Vec::new();
-    let mut expected_ram = [0u8; 2048];
     let mut scores: Vec<(u8, Score)> = Vec::with_capacity(VECTOR_FILE_COUNT);
     for path in &files {
         let stem = path.file_stem().unwrap().to_str().unwrap();
@@ -431,15 +432,17 @@ fn all_single_step_vectors() {
             reader.vector(&mut vector);
             count += 1;
             listed_addresses(&vector, &mut listed);
-            if unreachable_case(&listed, &mut scratch) {
-                score.unreachable += 1;
-                return;
-            }
             score.run += 1;
-            match run_case(&vector, &mut nes, &mut bus, &listed, &mut expected_ram) {
+            let sha = matches!(opcode, 0x93 | 0x9b | 0x9f);
+            let crossing = sha && sha_page_cross(&vector, opcode);
+            score.crossing += usize::from(crossing);
+            let result = run_case(&vector, &mut nes, &mut bus, &listed);
+            score.bus_order += usize::from(same_bus_order(&bus.accesses, &vector.cycles));
+            match result {
                 Ok(()) => score.passed += 1,
                 Err(text) => {
                     score.b_only += usize::from(text.contains(&format!("[{B_ONLY}]")));
+                    score.failed_not_crossing += usize::from(sha && !crossing);
                     score.first_failure.get_or_insert(text);
                 }
             }
@@ -448,7 +451,7 @@ fn all_single_step_vectors() {
         scores.push((opcode, score));
     }
 
-    let mut totals = [[0usize; 4]; 2]; // [gating, probe] x [run, passed, failed, unreachable]
+    let mut totals = [[0usize; 4]; 2]; // [gating, probe] x [run, passed, failed, bus order]
     for (opcode, score) in &scores {
         let probe = PROBES.contains(opcode);
         let failed = score.run - score.passed;
@@ -456,16 +459,24 @@ fn all_single_step_vectors() {
         row[0] += score.run;
         row[1] += score.passed;
         row[2] += failed;
-        row[3] += score.unreachable;
+        row[3] += score.bus_order;
         if failed != 0 || probe {
             println!(
-                "{} {opcode:02x}: run {} passed {} failed {} (P bit 4 only {}) unreachable {}",
+                "{} {opcode:02x}: run {} passed {} failed {} (P bit 4 only {}) bus order {}{}",
                 if probe { "PROBE" } else { "FAIL " },
                 score.run,
                 score.passed,
                 failed,
                 score.b_only,
-                score.unreachable,
+                score.bus_order,
+                if matches!(opcode, 0x93 | 0x9b | 0x9f) {
+                    format!(
+                        " page-crossing {} failed without crossing {}",
+                        score.crossing, score.failed_not_crossing
+                    )
+                } else {
+                    String::new()
+                },
             );
             if let Some(text) = &score.first_failure {
                 println!("    first failure: {text}");
@@ -474,21 +485,21 @@ fn all_single_step_vectors() {
     }
     let [gating, probe] = totals;
     println!(
-        "nes6502 gating: run {} passed {} failed {} unreachable {}",
+        "nes6502 gating: run {} passed {} failed {} bus order {}",
         gating[0], gating[1], gating[2], gating[3]
     );
     println!(
-        "nes6502 probes: run {} passed {} failed {} unreachable {}",
+        "nes6502 probes: run {} passed {} failed {} bus order {}",
         probe[0], probe[1], probe[2], probe[3]
     );
     println!(
         "nes6502 test body: {:.2} s",
         started.elapsed().as_secs_f64()
     );
-    assert_eq!(gating[2], 0, "non-probe vector failures");
     assert_eq!(
-        gating[3] + probe[3],
-        0,
-        "cases not runnable: the core has no bus hook for $0000-$401F"
+        gating[0] + probe[0],
+        VECTOR_FILE_COUNT * VECTORS_PER_FILE,
+        "cases not run"
     );
+    assert_eq!(gating[2], 0, "non-probe vector failures");
 }
