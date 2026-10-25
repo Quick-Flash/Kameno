@@ -853,6 +853,13 @@ pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::
 static mut limit: ::core::ffi::c_uint = 0;
 static mut frames: ::core::ffi::c_uint = 0;
 static mut pcm_hash: uint64_t = 14695981039346656037 as uint64_t;
+struct RunnerConfig {
+    raw_dir: Option<std::path::PathBuf>,
+    raw_frames: Vec<u32>,
+    input_masks: Vec<(u32, u16)>,
+    raw_write_failed: std::sync::atomic::AtomicBool,
+}
+static RUNNER_CONFIG: std::sync::OnceLock<RunnerConfig> = std::sync::OnceLock::new();
 #[no_mangle]
 pub unsafe extern "C" fn nes_initex(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     return 0 as ::core::ffi::c_int;
@@ -914,6 +921,31 @@ pub unsafe extern "C" fn nes_frame(mut nes: *mut nes_t) {
         }
     }
     frames = frames.wrapping_add(1);
+    let current_frame = frames;
+    if let Some(config) = RUNNER_CONFIG.get() {
+        if config.raw_frames.contains(&current_frame) {
+            if let Some(dir) = &config.raw_dir {
+                let mut bytes = Vec::with_capacity(NES_DRAW_SIZE as usize * 4);
+                for pixel in &(*nes).nes_draw_data {
+                    bytes.extend_from_slice(&pixel.to_le_bytes());
+                }
+                let path = dir.join(format!("frame-{}.argb", current_frame));
+                if std::fs::write(path, bytes).is_err() {
+                    config
+                        .raw_write_failed
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+        if !config.input_masks.is_empty() {
+            (*nes).nes_cpu.joypad.c2rust_unnamed.joypad = config
+                .input_masks
+                .binary_search_by_key(&current_frame.saturating_add(1), |(frame, _)| *frame)
+                .ok()
+                .map(|index| config.input_masks[index].1)
+                .unwrap_or(0);
+        }
+    }
     printf(
         b"%u %04x %02x %02x %02x %02x %02x %u %016llx %016llx %016llx\0" as *const u8
             as *const ::core::ffi::c_char,
@@ -1021,13 +1053,124 @@ unsafe fn main_0(
         return 2 as ::core::ffi::c_int;
     }
     nes_run(nes);
+    let raw_write_failed = RUNNER_CONFIG
+        .get()
+        .map(|config| config.raw_write_failed.load(std::sync::atomic::Ordering::Relaxed))
+        .unwrap_or(false);
     nes_unload_rom(nes);
     nes_deinit(nes);
     free(rom as *mut ::core::ffi::c_void);
+    if raw_write_failed {
+        eprintln!("failed to write raw frame capture");
+        return 2 as ::core::ffi::c_int;
+    }
     return 0 as ::core::ffi::c_int;
 }
 pub fn main() {
-    let mut args_strings: Vec<Vec<u8>> = ::std::env::args()
+    let original_args: Vec<String> = ::std::env::args().collect();
+    let mut args: Vec<String> = vec![original_args[0].clone()];
+    let mut raw_dir = None;
+    let mut raw_frames = Vec::new();
+    let mut input_masks = Vec::new();
+    let mut saw_raw = false;
+    let mut saw_at = false;
+    let mut saw_input = false;
+    let mut i = 1;
+    while i < original_args.len() {
+        match original_args[i].as_str() {
+            "--raw" => {
+                if saw_raw || original_args.get(i + 1).is_none() {
+                    eprintln!("--raw requires one directory and may appear once");
+                    ::std::process::exit(2);
+                }
+                saw_raw = true;
+                i += 1;
+                raw_dir = Some(std::path::PathBuf::from(&original_args[i]));
+            }
+            "--at" => {
+                if saw_at || original_args.get(i + 1).is_none() {
+                    eprintln!("--at requires comma-separated positive frame numbers and may appear once");
+                    ::std::process::exit(2);
+                }
+                saw_at = true;
+                i += 1;
+                let parsed: Result<Vec<u32>, _> = original_args[i]
+                    .split(',')
+                    .map(|s| s.parse::<u32>().ok().filter(|frame| *frame > 0).ok_or(()))
+                    .collect();
+                match parsed {
+                    Ok(capture_frames) if !capture_frames.is_empty() => raw_frames = capture_frames,
+                    _ => {
+                        eprintln!("invalid --at frame list");
+                        ::std::process::exit(2);
+                    }
+                }
+            }
+            "--input" => {
+                if saw_input || original_args.get(i + 1).is_none() {
+                    eprintln!("--input requires one script path and may appear once");
+                    ::std::process::exit(2);
+                }
+                saw_input = true;
+                i += 1;
+                let script = match std::fs::read_to_string(&original_args[i]) {
+                    Ok(script) => script,
+                    Err(error) => {
+                        eprintln!("cannot read input script: {error}");
+                        ::std::process::exit(2);
+                    }
+                };
+                let mut previous_frame = None;
+                for line in script.lines() {
+                    let fields: Vec<&str> = line.split_whitespace().collect();
+                    if fields.len() != 2 {
+                        eprintln!("malformed input script line: {line}");
+                        ::std::process::exit(2);
+                    }
+                    let frame = match fields[0].parse::<u32>() {
+                        Ok(frame) => frame,
+                        Err(_) => {
+                            eprintln!("invalid frame in input script: {}", fields[0]);
+                            ::std::process::exit(2);
+                        }
+                    };
+                    let mask = match u16::from_str_radix(fields[1].trim_start_matches("0x"), 16) {
+                        Ok(mask) => mask,
+                        Err(_) => {
+                            eprintln!("invalid mask in input script: {}", fields[1]);
+                            ::std::process::exit(2);
+                        }
+                    };
+                    if previous_frame.map(|previous| frame <= previous).unwrap_or(false) {
+                        eprintln!("input script frames must be strictly increasing");
+                        ::std::process::exit(2);
+                    }
+                    previous_frame = Some(frame);
+                    input_masks.push((frame, mask));
+                }
+                if input_masks.is_empty() {
+                    eprintln!("input script is empty");
+                    ::std::process::exit(2);
+                }
+            }
+            _ => args.push(original_args[i].clone()),
+        }
+        i += 1;
+    }
+    if saw_raw != saw_at {
+        eprintln!("--raw and --at must be supplied together");
+        ::std::process::exit(2);
+    }
+    if raw_dir.is_some() || !raw_frames.is_empty() || !input_masks.is_empty() {
+        let _ = RUNNER_CONFIG.set(RunnerConfig {
+            raw_dir,
+            raw_frames,
+            input_masks,
+            raw_write_failed: std::sync::atomic::AtomicBool::new(false),
+        });
+    }
+    let mut args_strings: Vec<Vec<u8>> = args
+        .into_iter()
         .map(|arg| {
             ::std::ffi::CString::new(arg)
                 .expect("Failed to convert argument into CString.")
