@@ -192,3 +192,13 @@ ASan/UBSan17/17 plus upstream99/95/0/4 and five reduced regressions; replay
 17/17 per Rust profile; CPU vectors unchanged. System gate43/43 required.
 B2b changes none of original17 ROM traces; existing trace-change list stays
 only `nes-cpu-07`. Vendor and original goldens unchanged.
+
+## B6: PPUMASK grayscale and emphasis (2026-10-25)
+
+Pinned C and Rust output conversion now preserve grayscale and NTSC/PAL emphasis
+semantics. Integer RGB attenuation is explicit approximation over frozen palette,
+not measured analog color. [Color report](nes-colors.md) records independent
+82-case regression, source references and exact limits. Normal and sanitized C
+gates pass six correction regressions; Rust replay17/17 and system43/43 pass.
+All15 commercial smoke runs pass. Ninja Gaiden has62 RGB-only frame changes;
+scripted corrected C trace matches new Rust exactly. No original golden changes.

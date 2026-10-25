@@ -530,6 +530,25 @@ PPUDATA buffer and MMC2 old-tile/new-bank tests; 198 before/after outputs and
 15 commercial trace/capture hashes unchanged, CPU/replay/system gates green.
 No new allocation, dependencies, CLI mode or emulation algorithm.
 
+**S1e. Resumable visible scanlines for existing strip buffers.** Tier `cheap`
+implementation after lead boundary review. Needs: S1d2, B6 accepted. Files:
+`src/nes.rs`, focused tests in same file or existing output test module only.
+Do: split current `run_frame` into begin-frame, exactly one visible-line step,
+and finish-frame phases without changing CPU/APU/mapper/output order. Keep
+crate-private `FrameStepper { dot_remainder: u8, in_frame: bool }`; existing
+`nes.scanline` tracks next visible line. Each step emits exactly one visible
+line and completes its CPU/APU work; final visible-line step also executes
+postrender/vblank/prerender and frame callback, returning frame-complete bool.
+No allocation, frame cache, new task, public API or timing algorithm. Existing
+`run_frame` loops this primitive and returns remainder; `nes_run` reset behavior
+stays unchanged. This boundary lets firmware fill existing 32-row display strips
+without keeping full NES image. Stop if preserving exact order requires broader
+changes. Tests: 240 ordered lines and one completion per frame; yielding between
+steps preserves state/output versus uninterrupted frames, including remainder
+across NTSC/PAL frames. Gates: debug/release builds/tests, corrected 17/17 replay,
+43/43 required system suite, required CPU vectors and 15 commercial traces/captures
+unchanged. Lead owns full gate run and source diff/order review before acceptance.
+
 **S1. Safe instance API.** Tier `strong`. Needs: S1d2, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
@@ -860,7 +879,8 @@ these exact values.
 | S1c | mixed | done |
 | S1d1 | mixed | done |
 | S1d2 | mixed | done |
-| B6 | strong | pending |
+| S1e | cheap | ready |
+| B6 | strong | done |
 | B7 | strong | omitted (existing fallback correct; audit complete) |
 | S1 | strong | pending |
 | S2 | strong | pending |
@@ -1195,3 +1215,18 @@ and audio pacing must remain explicit and safe. P1 RAM/stack gates unchanged.
   `target/emulators/nes-smoke/s1d2-release.json`,
   `target/emulators/nes-run/s1d2-{unit-debug,unit-release,vectors,accept,suites,fmt}.log`.
 - Allocation-free ownership and safe pinned lifecycle remain pending.
+
+### B6 accepted (2026-10-25)
+
+- Output conversion implements grayscale and all NTSC/PAL emphasis combinations
+  with documented integer RGB approximation; region comes from loaded VM timing.
+  Palette choice remains frozen. See `nes-colors.md` for semantics and limits.
+- Independent reduced C regression: 82 assertions, frozen 75 failures, corrected
+  zero. Corrected normal/sanitized C gates pass all six regressions and 17 fixtures.
+- Rust debug/release tests, required vectors, corrected replay 17/17 each and
+  system 43/43 pass. Commercial smoke 15/15, all45 captured hashes unchanged.
+  Ninja Gaiden changes62 RGB-only trace lines; corrected C using identical
+  scripted input matches new Rust all3,600 lines. CPU/RAM/audio unchanged.
+- Crate formatting and repository license check pass. Original vendor/goldens
+  unchanged; original17 fixture trace-change ledger remains only nes-cpu-07.
+- Next: S1e resumable scanlines, then allocation-free owned instance lifecycle.

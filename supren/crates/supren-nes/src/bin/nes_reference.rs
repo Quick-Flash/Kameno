@@ -220,6 +220,7 @@ struct RunnerState {
     pcm_hash: u64,
     frame: Vec<u32>,
     raw_write_failed: bool,
+    region: supren_nes::cartridge::Region,
     prg_rom: *mut uint8_t,
     prg_ram: *mut uint8_t,
     chr: *mut uint8_t,
@@ -240,6 +241,7 @@ pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
         pcm_hash: 14695981039346656037,
         frame: vec![0; NES_DRAW_SIZE as usize],
         raw_write_failed: false,
+        region: supren_nes::cartridge::Region::Ntsc,
         prg_rom: ::core::ptr::null_mut(),
         prg_ram: ::core::ptr::null_mut(),
         chr: ::core::ptr::null_mut(),
@@ -298,10 +300,15 @@ unsafe fn runner_chr_write(data: *mut ::core::ffi::c_void, offset: u32, value: u
 }
 
 unsafe fn runner_install_cpu_bus(nes: *mut nes_t) {
+    let state = (*nes).output.data as *mut RunnerState;
+    (*state).region = if (*nes).timing.frame_rate == 50 {
+        supren_nes::cartridge::Region::Pal
+    } else {
+        supren_nes::cartridge::Region::Ntsc
+    };
     if !matches!((*nes).nes_rom.mapper_number, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
         return;
     }
-    let state = (*nes).output.data as *mut RunnerState;
     (*state).prg_rom = (*nes).nes_rom.prg_rom;
     (*state).prg_ram = (*nes).nes_rom.sram;
     (*state).chr = (*nes).nes_rom.chr_rom;
@@ -344,11 +351,11 @@ unsafe fn runner_clear_cpu_bus_for_unload(nes: *mut nes_t) {
     }
 }
 
-unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8; 256], _mask: u8) {
+unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8; 256], mask: u8) {
     let state = &mut *(data as *mut RunnerState);
     let offset = y as usize * NES_WIDTH as usize;
     for (x, index) in indices.iter().enumerate() {
-        state.frame[offset + x] = supren_nes::output::baseline_rgb(*index);
+        state.frame[offset + x] = supren_nes::output::rgb(*index, mask, state.region);
     }
 }
 

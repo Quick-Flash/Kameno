@@ -16,7 +16,7 @@
     },
     "src/nes_ppu.c": {
       "input_sha256": "6d36e4e0872563cb29084a34981e63e7072d2db517fb48a7aeb4d051ce818478",
-      "corrected_sha256": "0c9c6c5d70fcd301ce2a69c209b06b5d7c4dd6e35f53d6403c7b1c9250e2b200"
+      "corrected_sha256": "a6f59f6e877b203f0400763815cf7b1758133b8cb0eb0ea5ddf14d6046023a95"
     },
     "src/nes_mapper/nes_mapper4.c": {
       "input_sha256": "1ddafa9d657108c32cf92aef8b3ff6a1a5c9b93460122e72e3b0f00168cd2162",
@@ -24,7 +24,7 @@
     },
     "src/nes.c": {
       "input_sha256": "0e29560b6ec949286cb12af52cfcaf6920bf84b27db2a8f21394bc28868dc554",
-      "corrected_sha256": "1b8916d63a0e1b1cd5170fb53c0855162db3e2e4c1d10ebce0102fce9eac25c6"
+      "corrected_sha256": "59f59f967fe4b1edb3043fe8b9e3f25c410e27b93445afc2563e4f2c50ddab02"
     },
     "src/nes_mapper/nes_mapper1.c": {
       "input_sha256": "428b240400a254001b05c98ed642588f2e1dcafd4541cd32a1a58a305f8f677d",
@@ -70,6 +70,13 @@
       "evidence": "Pinned Holy Mapperel v0.02 mmcdrivers.s WRAM/CHR/PRG tests at c022622274ca8b83d214dea97e4388a6b0e92d8a; SKROM/SNROM/SUROM independently verified0000 screens.",
       "regression": "tools/emulators/nes-regressions/mmc1-banks.c",
       "report": "docs/emulators/nes-suites.md"
+    },
+    {
+      "id": "ppu-mask-colors",
+      "rule": "PPUMASK grayscale selects index&0x30; emphasis bits tint RGB with explicit integer software approximation (each other emphasized channel scales by3/4; combined factors16,12,9 over16). PAL swaps red/green emphasis bits. PPUMASK color changes refresh cached colors. Analog accuracy not claimed.",
+      "evidence": "NESdev PPU_registers, Colour_emphasis, NTSC_video for grayscale/bit order; literal NTSC/PAL tint tables and all64 grayscale cases in reduced regression. Integer attenuation is explicit project approximation over frozen64-color palette.",
+      "regression": "tools/emulators/nes-regressions/palette-mask.c",
+      "report": "docs/emulators/nes-colors.md"
     }
   ]
 }

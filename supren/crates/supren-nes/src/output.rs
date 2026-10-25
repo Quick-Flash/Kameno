@@ -4,6 +4,7 @@
 
 use core::ffi::c_void;
 
+use crate::cartridge::Region;
 use crate::nes::nes_t;
 
 /// Synchronous outputs owned by one NES context.
@@ -91,11 +92,98 @@ pub const fn baseline_rgb(index: u8) -> u32 {
     BASELINE_PALETTE[(index & 0x3f) as usize]
 }
 
+/// Convert six-bit PPU color and PPUMASK to deterministic ARGB output.
+///
+/// Emphasis attenuation is an RGB approximation over the existing palette,
+/// not a claim of analog NES color accuracy. Each other emphasized channel
+/// scales this channel by 3/4; two scale by 9/16.
+pub const fn rgb(index: u8, mask: u8, region: Region) -> u32 {
+    let palette_index = if mask & 1 != 0 {
+        index & 0x30
+    } else {
+        index & 0x3f
+    };
+    let color = baseline_rgb(palette_index);
+    let mut tint = (mask >> 5) & 7;
+    if let Region::Pal = region {
+        tint = (tint & 4) | ((tint & 1) << 1) | ((tint & 2) >> 1);
+    }
+
+    let red = (color >> 16) & 0xff;
+    let green = (color >> 8) & 0xff;
+    let blue = color & 0xff;
+    let other_red = ((tint >> 1) & 1) + ((tint >> 2) & 1);
+    let other_green = (tint & 1) + ((tint >> 2) & 1);
+    let other_blue = (tint & 1) + ((tint >> 1) & 1);
+    let red = attenuate(red, other_red);
+    let green = attenuate(green, other_green);
+    let blue = attenuate(blue, other_blue);
+
+    0xff00_0000 | (red << 16) | (green << 8) | blue
+}
+
+const fn attenuate(channel: u32, emphasized_others: u8) -> u32 {
+    let factor = if emphasized_others == 0 {
+        16
+    } else if emphasized_others == 1 {
+        12
+    } else {
+        9
+    };
+    channel * factor / 16
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{nes, nes_cpu, nes_rom};
 
+    #[test]
+    fn mask_zero_preserves_baseline_palette() {
+        for index in 0..64 {
+            assert_eq!(rgb(index, 0, Region::Ntsc), baseline_rgb(index));
+        }
+    }
+
+    #[test]
+    fn grayscale_masks_all_palette_indexes() {
+        for index in 0..64 {
+            assert_eq!(rgb(index, 1, Region::Ntsc), baseline_rgb(index & 0x30));
+        }
+    }
+
+    #[test]
+    fn white_emphasis_tables_are_literal() {
+        const NTSC: [u32; 8] = [
+            0xffff_ffff,
+            0xffff_bfbf,
+            0xffbf_ffbf,
+            0xffbf_bf8f,
+            0xffbf_bfff,
+            0xffbf_8fbf,
+            0xff8f_bfbf,
+            0xff8f_8f8f,
+        ];
+        const PAL: [u32; 8] = [
+            0xffff_ffff,
+            0xffbf_ffbf,
+            0xffff_bfbf,
+            0xffbf_bf8f,
+            0xffbf_bfff,
+            0xff8f_bfbf,
+            0xffbf_8fbf,
+            0xff8f_8f8f,
+        ];
+        for tint in 0..8 {
+            assert_eq!(rgb(0x30, tint << 5, Region::Ntsc), NTSC[tint as usize]);
+            assert_eq!(rgb(0x30, tint << 5, Region::Pal), PAL[tint as usize]);
+        }
+    }
+
+    #[test]
+    fn grayscale_and_emphasis_compose() {
+        assert_eq!(rgb(0x3f, 0x21, Region::Ntsc), 0xffff_bfbf);
+    }
     #[derive(Default)]
     struct Probe {
         expected_index: u8,

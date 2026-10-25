@@ -26,49 +26,42 @@ P1 permits battery-backed PRG-RAM only. Do not expose full-machine snapshot
 save/load or restore APIs. Regression traces and frame snapshots remain host
 test outputs, not restorable emulator state.
 
-## Current layout and hazards
+## Current layout and remaining hazards
 
-- [`supren/crates/supren-nes/src/nes.rs`](../../supren/crates/supren-nes/src/nes.rs)
-  defines `nes` with `nes_draw_data: [u32; 61_440]`: exactly 245,760 bytes.
-  Rendering writes this full 256×240 ARGB frame; `nes_draw` receives it at
-  frame end. The same file's `nes_init` allocates the context and `nes_deinit`
-  frees it.
-- The `pub struct nes` declaration is duplicated across 203 source files:
-  seven library translation units (`nes.rs`, `nes_cpu.rs`, `nes_ppu.rs`,
-  `nes_rom.rs`, `nes_apu.rs`, `nes_state.rs`, `nes_mapper.rs`), 195 mapper
-  translation units under `src/nes_mapper/`, and `src/bin/nes_reference.rs`.
-  These local C2Rust types are pointer views with matching C layouts. Do not
-  shrink one allocation and cast it to old larger `nes_t` views. Unify or
-  update all declarations before changing context layout, then prove offsets,
-  size, and FFI use.
-- An automated structural-equivalence pass could compare normalized field
-  types, order, bitfield layout, and alignment across these declarations, then
-  generate or substitute one canonical declaration. This is a candidate for
-  reducing manual drift, not an approved implementation. It needs proof that
-  every translation unit is covered and that host mapper regressions and FFI
-  layout checks still pass.
-- [`nes_rom.rs`](../../supren/crates/supren-nes/src/nes_rom.rs) file loader allocates complete PRG/CHR images; raw image loader borrows
-  caller-owned PRG/CHR ROM and allocates only writable backing where needed. `nes_mapper.rs` banking helpers install
-  raw pointers into CPU PRG banks and PPU CHR banks. CPU reads and DMA in
-  `nes_cpu.rs`, and CHR reads/writes in `nes_ppu.rs`, dereference those
-  pointers. DMA currently returns a direct PRG pointer, so host-backed ROM
-  needs an explicit bus-read path there too.
-- Allocation sites include context and full ROM loading, 8 KiB CHR-RAM and
-  SRAM paths in `nes_rom.rs`, SRAM in mapper 0 and mapper 1, mapper-1 register
-  state, and mapper-4 register state plus a separate 2 KiB protection RAM.
-  Mapper 2, 3, and 7 have no `nes_malloc` call. Firmware mappers are 0, 1, 2,
-  3, 4, 7, and 9. Give each RAM/state resource one owner. Do not duplicate inline
-  RAM and host/page-cache RAM.
-- `nes_draw` in `nes.rs` and `nes_sound_output` in `nes_apu.rs` have no instance
-  argument. The reference runner in
-  [`bin/nes_reference.rs`](../../supren/crates/supren-nes/src/bin/nes_reference.rs)
-  ignores draw callback and hashes `nes_draw_data`; PCM hash and runner frame
-  counters are global. Those callbacks cannot back a two-instance API. Move
-  frame accumulation and trace hashing into runner-owned state, fed by
-  per-line output; route audio to the matching host.
-- `nes_state.rs` contains both battery persistence and full-machine
-  serialization. Keep only interfaces needed for P1 battery saves; do not
-  preserve a full snapshot API as part of the new instance surface.
+S1a through S1d2 accepted. One canonical context in `src/nes.rs` replaces
+203 generated declarations. Core holds one `[u32; 256]` working scanline;
+PC runner separately owns full ARGB image for traces/screenshots. S1c removed
+244,704 bytes from context. Subsequent bus fields add offsets/callback storage;
+final owned type and firmware RAM report must measure complete footprint.
+
+Per-context callbacks deliver native six-bit indices plus PPUMASK, audio and
+frame completion. Runner output state belongs to each context. Two-context
+unit test verifies independent ordered lines and audio/frame counts.
+
+Approved mapper paths use host callbacks for CPU PRG/RAM, DMC/OAM DMA and
+PPU pattern reads/CHR-RAM writes. Banking stores normalized offsets and null
+pattern/PRG pointers in callback mode. Internal nametables and MMC3 protection
+RAM still use direct pointers. MMC2 current tile captures precede latch changes.
+Extra host mappers retain contiguous storage for their existing pointer paths.
+Host callback mode currently still borrows legacy heap allocations; it does
+not establish allocation-free owned initialization.
+
+Remaining allocation sites include context, file-loader ROM storage, writable
+CHR/SRAM backing, mapper 0/1 SRAM, mapper 1/4/9 register state and mapper 4
+protection RAM. Raw image loader borrows caller ROM. Final `Nes<H>` must own
+mapper state in place, let Host own ROM/CHR-RAM/PRG-RAM, and distinguish inline
+ownership from legacy host-loader storage so teardown never frees inline RAM.
+Review initializer order, pointer lifetimes and ROM database CRC paths before
+replacing loader. No sentinel ROM pointers or allocation stubs.
+
+`nes_state.rs` still contains legacy full-machine serialization. New safe API
+must expose battery persistence only. Selected firmware build must eliminate
+unneeded legacy file/heap paths and prove no_std target linkage.
+
+Firmware must feed existing `STRIP_BUF_A/B` through current display pipeline;
+no full NES image allocation. Planned S1e extracts resumable visible-line steps
+with exact existing CPU/APU/mapper ordering, allowing strip-paced rendering.
+This does not require separate emulator task unless measurements demand one.
 
 GB precedent: [`supren-gb/src/core.rs`](../../supren/crates/supren-gb/src/core.rs)
 owns `Gb<H>` and initializes it in place. The cartridge host in
@@ -80,8 +73,8 @@ footprint; E1 measurement is the comparison source.
 
 ## Memory accounting
 
-Removing the ARGB framebuffer saves exactly 245,760 bytes from the current
-context. Other known inline storage includes 2,048-byte CPU RAM, PPU VRAM,
+Replacing full ARGB frame with one 1,024-byte line removed 244,704 bytes
+from original context. Other known inline storage includes 2,048-byte CPU RAM, PPU VRAM,
 OAM and line scratch, and an 882-byte APU sample buffer. ROM, CHR-RAM,
 PRG-RAM, mapper state, line output storage, `Host`, and shared cache use also
 belong in the runtime accounting.
@@ -93,10 +86,10 @@ against E1 GBC footprint and shared reservations. S1's planned `<30 KB`
 `Nes<_>` gate and P1's lower-than-GBC gate both require measured evidence;
 passing `size_of` alone does not prove total runtime RAM.
 
-## Migration slices
+## Original migration outline (historical)
 
-Keep slices sequential. Each slice must preserve existing traces and host
-mapper support. Do not start these before B2a/B2b complete.
+Detailed accepted slices and next task contracts now live in port plan.
+Outline below records original dependency concerns; it is not current status.
 
 1. **Canonical context and owned lifecycle.** Paths: `supren/crates/supren-nes/src/lib.rs`,
    `nes.rs`, `nes_cpu.rs`, `nes_ppu.rs`, `nes_rom.rs`, `nes_apu.rs`,
@@ -131,8 +124,8 @@ mapper support. Do not start these before B2a/B2b complete.
 
 Acceptance commands and fixed counts live in
 [`nes-port-plan.md`](nes-port-plan.md). Current host system-suite baseline is
-36/42 required and 0/39 probes; B2a/B2b own correction of that baseline. S1
-must not update expected counts to accommodate API migration.
+43/43 required and 0/39 probes after accepted B2a/B2b corrections. S1 must
+not change expected results to accommodate API migration.
 
 ## P2 update
 
@@ -156,3 +149,31 @@ full NES framebuffer. Shared GB/GBC session memory remains fixed. Streaming
 core scanline and PC runner frame are distinct: only PC runner retains full
 ARGB for regression evidence. Strip-paced VM execution/ownership belongs to
 S1/E1 design and must preserve frame-level traces and audio behavior.
+
+## Next owned-storage boundaries (2026-10-25)
+
+Read-only selected-mapper audit confirms initialization order constraints:
+
+1. Pin wrapper before installing callback-data, internal PPU or mapper pointers.
+2. Install bus before `nes_load_mapper`: it initializes CHR banks before mapper
+   dispatch. Seed inline mapper register pointer **after** dispatch clears mapper
+   record and **before** selected mapper's initialization callback.
+3. Mappers 1/4/9 already skip register allocation when pointer exists. Mappers
+   0/1/4 need explicit owned-storage handling for SRAM allocation; host callback
+   mode alone does not imply inline ownership. Do not use fake SRAM pointers.
+4. MMC3 lazily allocates 2 KiB protection RAM on `$5010=$8c`; owned mode must
+   choose pinned inline storage there while retaining same mapping algorithm.
+5. Owned drop must avoid legacy ROM unload/context free and mapper frees of
+   inline state. Resources belong to wrapper/Host; no full-machine snapshot API.
+
+Firmware ROM resides behind SD page cache, so contiguous ROM slices cannot be
+required by final Host contract. Existing ROM database lookup computes CRC over
+contiguous PRG then CHR. Separate CRC acquisition from metadata override application;
+stream Host ROM bytes during allowed load interval and preserve known overrides.
+Validate effective mapper after overrides, before dispatch. Loader's pointer-based
+CRC routine must not run on null ROM pointers in owned mode.
+
+Current core RAM window masks to 8 KiB. Host storage must preserve observed RAM
+semantics for approved boards without duplicating PRG/CHR RAM inside wrapper.
+Final metadata/board validation must preserve selected NES 2.0 submappers and
+PAL timing; general header parsing alone does not prove supported board behavior.
