@@ -130,3 +130,13 @@ Report: `target/emulators/nes-corrected-accept/results.json`.
 | `emulator-accept --console nes --corrected` (no candidate) | 1 | `Rust library not created yet` (A4b) |
 | `emulator-check --console nes --corrected` | 0 | unchanged, 17/17, results JSON identical |
 | `emulator-check --console nes` | 1 | unchanged, only `nes-cpu-07`, results JSON identical |
+
+## B1c: live B flag, no correction
+
+Card B1c, 2026-10-24. BRK/PHP/RTI leave bit 4 (B) in the live P, but no
+software path can read it: PHP and BRK push B=1, IRQ and NMI push B=0, and
+nothing else reads the live bit; live U is always 1. Proof and reduced case
+in [nes-6502-vectors.md](nes-6502-vectors.md#b1c-b-flag-in-live-p-2026-10-24).
+So `nes-source.patch`, `nes-source.json`, `nes-regressions/` and every
+corrected trace are unchanged; the vector comparator ignores live P bit 4 for
+00, 08 and 40 only.

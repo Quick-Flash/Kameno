@@ -4,6 +4,114 @@
 
 # B1: 6502 single-step vectors
 
+## B1c: B flag in live P (2026-10-24)
+
+Card B1c ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS.** The live
+B bit is provably unobservable to emulated software, in the frozen C, the
+corrected C (A3 patch, which does not touch P) and `supren-nes`. Path chosen:
+comparator rule, no source correction. No emulation code, patch, ledger,
+regression case, trace or `vendor/` byte changed.
+
+### Diagnosis
+
+On hardware B exists only in the byte pushed to the stack. The core keeps it
+in the live P: BRK and PHP set it (`nes_brk`, `nes_php`), RTI keeps the
+pulled bit 4 (`nes_rti` forces U only). PLP clears it.
+
+Software can read P only through a stack push. Every read of the whole P
+byte in `nes_cpu.c` (and the C2Rust lines in `nes_cpu.rs`) was audited:
+
+| Site | C | Rust (`nes_cpu.rs`) | Pushed bit 4 | Pushed bit 5 |
+| --- | --- | --- | --- | --- |
+| PHP | `nes_php` | `nes_php`, push at line 1775 | forced 1 | forced 1 |
+| BRK | `nes_brk` | `nes_brk`, line 1885 | forced 1 | live U |
+| NMI | `nes_nmi` | `nes_nmi`, line 2428 | forced 0 | forced 1 |
+| IRQ | `nes_opcode` IRQ poll | `nes_opcode`, line 3755 | forced 0 | forced 1 |
+
+Every other P read masks to one flag (branches, ADC/SBC/ROL/ROR carry-in,
+`prev_I`) or rewrites P with a mask that only passes bits 4 and 5 through
+unchanged (`0x7D` NZ, `0x3D` BIT, `~(C|V|N|Z)`, `~(C|N|Z)`, single-flag
+SET/CLR). `NES_CPU_B` and the `B` bitfield are never read (one commented-out
+debug `printf`). Nothing outside the CPU reads P except the save state
+(`nes_state.c`/`.rs`, round trip) and host output (`nes_test_trace`, the
+`nes_reference` trace line). So live bit 4 never reaches a pushed byte, a
+flag decision or memory: PHP and BRK push 1, IRQ and NMI push 0, whatever
+the live bit is.
+
+Bit 5: power-on (`nes_cpu_init`) sets U; PLP and RTI force it; no instruction
+clears it, and reset leaves P alone. So live U is always 1, and BRK, the one
+push that does not force it, pushes 1. Only a hand-made save state could load
+U=0. In the vectors, no initial P (all 2,560,000 cases) has bit 5 clear, and
+no 00/08/40 case has bit 4 set in the initial or final P.
+
+The live bit is host-visible only: the trace's `P` field and the vectors'
+final P. Both C trees and `supren-nes` agree, so the ROM traces and accept
+already match, and correcting it would change every trace that passes
+through a BRK, PHP or RTI for no software-visible effect.
+
+### Reduced case
+
+`target/emulators/nes-b1c/b-flag-probe.c` (scratch, not pinned) is built
+with the regression harness of `nes-corrected.py` against both trees,
+normal and ASan+UBSan. It sets up each path that leaves live B=1 (or tries to
+clear U), lets the next push happen, and checks the pushed byte, which is
+what a handler reads with `PLA` or `TSX`/`LDA $0101,X`:
+
+```text
+PASS PHP pushed byte                    live P=24 pushed=30 (want B=1 U=1)
+PASS PHP then IRQ                       live P=24 pushed=20 (want B=0 U=1)
+PASS BRK pushed byte                    live P=24 pushed=34 (want B=1 U=1)
+PASS BRK then NMI                       live P=24 pushed=24 (want B=0 U=1)
+PASS RTI(B=1) then IRQ                  live P=25 pushed=21 (want B=0 U=1)
+PASS RTI(B=1) then NMI                  live P=24 pushed=24 (want B=0 U=1)
+PASS PLP(B=1) then PHP                  live P=30 pushed=30 (want B=1 U=1)
+PASS PLP(U=0) then BRK                  live P=34 pushed=30 (want B=1 U=1)
+PASS RTI(U=0) then BRK                  live P=34 pushed=34 (want B=1 U=1)
+0 failure(s)
+```
+
+Identical output and exit 0 on frozen, frozen sanitized, corrected and
+corrected sanitized. "live P" is read after the step, so where an interrupt
+followed, its own push has already cleared B; `PLP(U=0) then BRK` shows the
+live B=1 the vectors flag (`P=34`, pushed `30`). An IRQ handler never sees
+B=1, a BRK handler never sees B=0, and U is never pushed as 0. No correction
+is needed, so there is no regression case.
+
+### Rule
+
+`cpu_vectors.rs` (comparator path only): `LIVE_B_RULE = [00, 08, 40]`. For
+those opcodes only, a difference in live P bit 4 alone is accepted; every
+other P bit, the registers, the pushed byte (memory), stray writes and the
+cycle count are still compared exactly. Every other opcode still fails on a
+bit 4 difference (`P bit 4 only`). The test prints how many cases pass only
+through the rule.
+
+### Results
+
+`python3 tools/emulators/nes6502.py test`, identical counts in both profiles:
+
+| | Before | After |
+| --- | --- | --- |
+| Exit | 1 | 0 |
+| Non-probe run / passed / failed | 2,390,000 / 2,365,012 / 24,988 | 2,390,000 / 2,390,000 / 0 |
+| Probes run / passed / failed | 170,000 / 28,620 / 141,380 | unchanged |
+| 00 / 08 / 40 | 0 / 0 / 5,012 of 10,000 pass | 10,000 each; rule used in 10,000 / 10,000 / 4,988 |
+
+Probes are unchanged (the rule does not cover them). B1's own gate (every
+non-probe case passes) is now met; B1a's 93/9B/9F stay probes.
+
+Gate commands, before and after (identical):
+
+| Command | Result |
+| --- | --- |
+| `emulator-check --console nes --corrected` | exit 0, 17/17, unit 99/95/0/4, both regressions PASS |
+| `emulator-sanitize --console nes --corrected` | exit 0, 17/17, unit 99/95/0/4, both regressions PASS |
+| `emulator-accept --console nes --corrected` (`CARGO_PROFILE_RELEASE_PANIC=abort`) | exit 0, debug 17/17, release 17/17 |
+| `emulator-check --console nes` (unpatched) | exit 1, only `nes-cpu-07`, 16/17 |
+
+Corrected ROM traces changed: none. Pins: `cpu_vectors.rs` only. Logs:
+`target/emulators/nes-b1c/`.
+
 ## B1b: test-only bus hook and JAM probes (2026-10-24)
 
 Card B1b ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS** (card

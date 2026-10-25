@@ -37,6 +37,12 @@ const PROBES: [u8; 17] = [
 /// silicon). Still a failure; counted separately for diagnosis.
 const B_ONLY: &str = "P bit 4 only";
 
+/// B1c rule: BRK and PHP leave B set in the live P and RTI keeps the pulled
+/// bit 4. Software cannot read live B (every push forces it; proof in
+/// docs/emulators/nes-6502-vectors.md, B1c), so for these opcodes only live
+/// P bit 4 is not compared. The pushed byte is still compared as memory.
+const LIVE_B_RULE: [u8; 3] = [0x00, 0x08, 0x40];
+
 #[derive(Default)]
 struct State {
     pc: u16,
@@ -264,13 +270,15 @@ fn state_text(state: &State) -> String {
     )
 }
 
-/// Runs one case; returns the first difference.
+/// Runs one case; returns the first difference, or whether the case passed
+/// only through the live-B rule.
 fn run_case(
     vector: &Vector,
     nes: &mut nes_t,
     bus: &mut FlatBus,
     listed: &[u16],
-) -> Result<(), String> {
+    live_b_rule: bool,
+) -> Result<bool, String> {
     bus.reset_case();
     for &(address, value) in &vector.initial.ram {
         bus.initialize(address, value);
@@ -316,6 +324,7 @@ fn run_case(
             .collect(),
     };
     let mut problems = Vec::new();
+    let b_only = actual.p != expected.p;
     if (
         actual.pc,
         actual.s,
@@ -332,7 +341,7 @@ fn run_case(
         expected.p & !0x10,
     ) {
         problems.push("registers");
-    } else if actual.p != expected.p {
+    } else if b_only && !live_b_rule {
         problems.push(B_ONLY);
     }
     if actual.ram != expected.ram {
@@ -351,7 +360,7 @@ fn run_case(
         problems.push("stray write");
     }
     if problems.is_empty() {
-        return Ok(());
+        return Ok(b_only);
     }
     Err(format!(
         "{} [{}]\n    initial  {}\n    expected {} cycles={}\n    actual   {} cycles={}{}",
@@ -375,6 +384,8 @@ struct Score {
     run: usize,
     passed: usize,
     b_only: usize,
+    /// Passed only because live P bit 4 is not compared (LIVE_B_RULE).
+    live_b: usize,
     /// Logged bus accesses equal the vectors' cycle list exactly.
     bus_order: usize,
     /// 93/9B/9F only: page-crossing cases, and failures that do not cross.
@@ -436,10 +447,19 @@ fn all_single_step_vectors() {
             let sha = matches!(opcode, 0x93 | 0x9b | 0x9f);
             let crossing = sha && sha_page_cross(&vector, opcode);
             score.crossing += usize::from(crossing);
-            let result = run_case(&vector, &mut nes, &mut bus, &listed);
+            let result = run_case(
+                &vector,
+                &mut nes,
+                &mut bus,
+                &listed,
+                LIVE_B_RULE.contains(&opcode),
+            );
             score.bus_order += usize::from(same_bus_order(&bus.accesses, &vector.cycles));
             match result {
-                Ok(()) => score.passed += 1,
+                Ok(live_b) => {
+                    score.passed += 1;
+                    score.live_b += usize::from(live_b);
+                }
                 Err(text) => {
                     score.b_only += usize::from(text.contains(&format!("[{B_ONLY}]")));
                     score.failed_not_crossing += usize::from(sha && !crossing);
@@ -460,6 +480,12 @@ fn all_single_step_vectors() {
         row[1] += score.passed;
         row[2] += failed;
         row[3] += score.bus_order;
+        if LIVE_B_RULE.contains(opcode) {
+            println!(
+                "RULE  {opcode:02x}: run {} passed {}, live P bit 4 not compared in {}",
+                score.run, score.passed, score.live_b
+            );
+        }
         if failed != 0 || probe {
             println!(
                 "{} {opcode:02x}: run {} passed {} failed {} (P bit 4 only {}) bus order {}{}",
