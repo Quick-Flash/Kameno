@@ -397,7 +397,8 @@ Battery persistence is tested by S2/E3/F4; do not build save-state subsystem.
 
 **B4. Commercial smoke + visual review.** Tier `strong` (needs image reading).
 Needs: A4b, P0. Files: `supren/crates/supren-nes/src/bin/nes_reference.rs`
-(add `--png <dir> --at <frames>` and `--input script`),
+(add `--raw <dir> --at <frames>` and `--input script`; smoke tool
+converts raw ARGB dumps to cropped PNG using Python standard library),
 `tools/emulators/nes-smoke.py` (new).
 Do: run every library ROM for 3,600 frames with the GB scripted input
 (Start, then A every 2 s, Right in alternate 10 s spells). Require no panic,
@@ -485,9 +486,11 @@ Each card is one run, one commit, files = the named module(s) plus `lib.rs`.
 - **C8**. Rust naming, one module per run via LSP rename; free functions
   on `&mut nes_t` → `impl Nes` methods.
 - **C9**. Delete `dead_code` leftovers (list them in the report).
-- **T1**. iNES header bounds tests: short file, PRG/CHR size beyond file,
-  unknown mapper, NES 2.0 header. Error, never panic or OOB; if it panics,
-  stop and report (becomes a strong card).
+- **T1**. iNES/NES 2.0 header bounds tests: short file, PRG/CHR size beyond
+  file, unknown mapper, supported NES 2.0 headers and unsupported timing/board
+  modes. Valid supported NES 2.0 loads; malformed/unsupported inputs return
+  explicit errors, never panic or OOB. Include checked length/exponent parsing
+  and trainer offsets. Failures become lead diagnosis cards.
 - **T2**. Bank-switch tables for mappers 1/2/3/4/7: register writes →
   selected PRG/CHR offsets, mirroring, MMC3 IRQ counter on A12 edges.
 
@@ -705,7 +708,7 @@ these exact values.
 | Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 3/3 regressions; sanitizer clean |
 | Rust replay | (A4a/A4b) `emulator-accept --console nes --corrected` | all 17 match, both profiles |
 | 6502 vectors | `python3 tools/emulators/nes6502.py test` | B1 (before B1b): non-probe 1,942,291 pass / 125,118 fail / 442,591 unreachable; B1b: non-probe 2,390,000 run / 2,365,012 pass / 24,988 fail (00/08/40 P bit 4 only) / 0 unreachable. B1c: 0 non-probe fail (live-B rule, proof in nes-6502-vectors.md); probes 28,620/170,000. B1a: non-probe 2,420,000/2,420,000 (93/9B/9F gated); probes 13,323/140,000 (8B, AB, 12 JAM) |
-| System suites | `python3 -B tools/emulators/nes-suites.py --candidate <debug> --candidate <release>` | B2: required 36/42, probes 0/39; B2a 40/42, probes 0/39; target 42/42 |
+| System suites | `python3 -B tools/emulators/nes-suites.py --candidate <debug> --candidate <release>` | B2: required 36/42, probes 0/39; B2a 40/42; B2b 43/43 with SUROM added, probes 0/39 |
 | Battery saves | S2/E3/F4 | exact RAM reload; power-cycle persistence |
 | PAL | B5 commands recorded before dispatch | timing/audio/smoke pass |
 | Gameplay smoothness | F3/F4 | zero normal-gameplay deadline misses/audio gaps; user observation |
@@ -723,6 +726,7 @@ these exact values.
 | --- | --- | --- |
 | P0 | user | done |
 | P1 | user | done |
+| P2 | user | needs-user (Punch-Out!! mapper9 scope) |
 | A1 (N1) | strong | done |
 | A2 (N2) | strong | done |
 | A3 | strong | done |
@@ -734,7 +738,7 @@ these exact values.
 | B1a | strong | done |
 | B2 | strong | done (harness; gate via B2a/B2b) |
 | B2a | strong | done |
-| B2b | strong | ready |
+| B2b | strong | done |
 | S1 | strong | pending |
 | S2 | strong | pending |
 | S3 | strong | pending |
@@ -864,3 +868,63 @@ when the first PAL gate card is written.
   that run and reran sequentially. Final check/sanitize both pass.
 - Next: B2b scratch C screens verified 0000 on SKROM/SNROM/SUROM; finish
   power-on/bank semantics review, reduced regressions, exact Rust port and gates.
+
+### B4 executable contract (2026-10-25)
+
+- Parallel with B2b only because runner/script paths are disjoint from CPU/mapper
+  edits. Luna worker owns `src/bin/nes_reference.rs` and new
+  `tools/emulators/nes-smoke.py`; no other edits.
+- Runner `--raw <dir> --at 300,1200,3600` writes raw little-endian ARGB frame
+  dumps; script writes 240x224 crop PNGs with stdlib zlib, avoiding new Rust
+  dependencies. `--input script`: Start pulse at120, A every120 frames, Right
+  alternating600-frame blocks. Exact implementation intervals recorded in report.
+- No-option fixture traces unchanged. Script validates exact library selection,
+  hashes/extracts under target, enforces180-second ROM timeout, nonblank frame
+  by1200, records image/frame evidence and results in target JSON. Lead reviews
+  images before accepting B4; targeted SMB1 run is tooling proof only.
+
+### Header/region evidence (2026-10-25)
+
+Direct inspection of selected Europe archives: SMB1, SMB3 and Mega Man 2 all
+have NES 2.0 identifiers (`flags7 & 0x0C == 0x08`), byte9=0 and byte12=1
+(PAL). Treating byte9 as iNES timing or rejecting all NES 2.0 would violate
+approved library/region scope. T1 now requires valid supported NES 2.0; B5
+must prove byte12 region selection. Unsupported submappers, timing modes or
+size encodings need explicit errors, not misclassification as NTSC/iNES.
+
+### P2: Punch-Out!! mapper conflict (question pending)
+
+Local header audit of all15 selected titles found Punch-Out!! uses mapper9
+(MMC2), outside recorded firmware0/1/2/3/4/7 set. User asked to preserve game
+support. Asked whether to add mapper9 to firmware so named title remains
+playable; do not silently drop title or widen scope without answer. Host
+mapper-all smoke includes it meanwhile. P2 blocks final mapper feature scope
+acceptance only, not mapper fixes, smoke or layout consolidation.
+
+Other header evidence: selected NES2 Castlevania/DuckTales/Contra use mapper2
+submapper2; Tetris/Dr.Mario use mapper1 submapper5. SMB1 timing byte12=2
+(multi-region). Header parser must preserve selected library support: validate
+these board modes and choose documented NTSC default for multi-region, rather
+than blanket rejection of nonzero submapper or dual-region metadata.
+
+### B2b accepted (2026-10-25)
+
+- Lead inspected SKROM/SNROM/SUROM frames: board sizes and memory OK, detailed
+  result0000. Verified raw-frame FNV equals recorded trace screen hashes:
+  `6c75b3a1356a5e7b`, `338229a14f8ef1f3`, `4778f7e4a52e2813`.
+- Added pinned SUROM ROM from same Holy Mapperel release archive; suite now
+ 82 ROMs,43 required,39 probes. Corrected C/debug/release43/43 required,
+ probes0/39 unchanged. No mandatory board demoted.
+- Reduced regression45 checks: frozen15 pass/30 fail; corrected45/45.
+- Corrected check/sanitize17/17; upstream99/95/0/4; five reduced regressions
+  reject frozen and pass corrected. Rust replay17/17 per profile; required
+  CPU vectors2,420,000/2,420,000 unchanged.
+- Deterministic SUROM startup selects upper256KB half to retain existing
+  global-last-bank reset/vector policy, with stored CHR0 and mappings coherent.
+  This is reset policy, not assertion of universal hardware power-on state.
+- Evidence: `target/emulators/nes-run/b2b-{check,sanitize,accept,vectors,suites}.log`.
+  Interrupted accept run discarded; standalone replay using built candidates
+  completed. Host release builds require `CARGO_PROFILE_RELEASE_PANIC=abort`.
+- Next: S1a canonical type consolidation; scratch aliases compile and match
+  198/198 outputs across17 fixtures+82 suites in both profiles. B4 harness
+  full-library runs15/15 per profile, image review/follow-up pending.

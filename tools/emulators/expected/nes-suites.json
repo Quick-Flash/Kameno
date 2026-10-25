@@ -81,6 +81,7 @@
     "holy_mapperel/M2_P128K_V": "pass",
     "holy_mapperel/M3_P32K_C32K_H": "pass",
     "holy_mapperel/M4_P256K_C256K": "pass",
-    "holy_mapperel/M7_P128K": "pass"
+    "holy_mapperel/M7_P128K": "pass",
+    "holy_mapperel/M1_P512K_CR8K_S8K": "pass"
   }
 }

@@ -14,6 +14,7 @@ extern "C" {
     fn nes_read_apu_register(nes: *mut nes_t, address: uint16_t) -> uint8_t;
     fn nes_write_apu_register(nes: *mut nes_t, address: uint16_t, data: uint8_t);
     fn nes_apu_irq_pending(nes: *const nes_t) -> uint8_t;
+    fn nes_mapper1_wram_enabled(nes: *mut nes_t) -> uint8_t;
 }
 pub type __int8_t = i8;
 pub type __uint8_t = u8;
@@ -864,6 +865,9 @@ unsafe extern "C" fn nes_read_cpu_inner(mut nes: *mut nes_t, mut address: uint16
             return 0 as uint8_t;
         }
         24576 => {
+            if (*nes).nes_rom.mapper_number == 1 && nes_mapper1_wram_enabled(nes) == 0 {
+                return 0;
+            }
             if (*nes).nes_mapper.mapper_read_sram.is_some() {
                 return (*nes)
                     .nes_mapper
@@ -1034,6 +1038,9 @@ unsafe extern "C" fn nes_write_cpu(mut nes: *mut nes_t, mut address: uint16_t, m
             return;
         }
         24576 => {
+            if (*nes).nes_rom.mapper_number == 1 && nes_mapper1_wram_enabled(nes) == 0 {
+                return;
+            }
             if (*nes).nes_mapper.mapper_sram.is_some() {
                 (*nes)
                     .nes_mapper

@@ -852,7 +852,7 @@
       "mapper": 1,
       "frames": 600,
       "protocol": "screen",
-      "pass_screen": null,
+      "pass_screen": "6c75b3a1356a5e7b",
       "membership": "required"
     },
     {
@@ -864,7 +864,19 @@
       "mapper": 1,
       "frames": 600,
       "protocol": "screen",
-      "pass_screen": null,
+      "pass_screen": "338229a14f8ef1f3",
+      "membership": "required"
+    },
+    {
+      "id": "holy_mapperel/M1_P512K_CR8K_S8K",
+      "group": "mapper-dma",
+      "url": "https://github.com/pinobatch/holy-mapperel/releases/download/v0.02/holy-mapperel-bin-0.02.7z",
+      "member": "testroms/M1_P512K_CR8K_S8K.nes",
+      "sha256": "c3f239ea8f2fa1023a272b5e1b5add884b583e79ffd6487771cc53a1f4566b5c",
+      "mapper": 1,
+      "frames": 600,
+      "protocol": "screen",
+      "pass_screen": "4778f7e4a52e2813",
       "membership": "required"
     },
     {

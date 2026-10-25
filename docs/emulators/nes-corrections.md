@@ -177,3 +177,18 @@ traces. Rust debug/release match corrected C 17/17; required CPU vectors
 2,420,000/2,420,000 unchanged. System suite improves 36/42 to 40/42; M4
 Holy Mapperel screen unchanged. Timing probe status update documented in suite
 report; original vendor/goldens unchanged.
+
+## B2b: MMC1 WRAM, CHR-RAM and SUROM (2026-10-25)
+
+Pinned correction adds mapper1 register retention, WRAM gating in mapper1-only
+CPU bus paths, 4KB CHR-RAM banking and SUROM outer PRG banking. No generic
+mapper callback contract changed. C and Rust follow same deterministic reset
+policy. Independent Holy Mapperel SKROM/SNROM/SUROM screens show0000; new
+SUROM gate comes from same pinned release. Detailed hashes/limits in
+[system suite report](nes-suites.md).
+
+`mmc1-banks.c`: corrected45/45, frozen30 failures. Corrected check and
+ASan/UBSan17/17 plus upstream99/95/0/4 and five reduced regressions; replay
+17/17 per Rust profile; CPU vectors unchanged. System gate43/43 required.
+B2b changes none of original17 ROM traces; existing trace-change list stays
+only `nes-cpu-07`. Vendor and original goldens unchanged.

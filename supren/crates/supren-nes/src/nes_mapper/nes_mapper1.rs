@@ -768,6 +768,8 @@ pub struct mapper1_register_t {
     pub shift: uint8_t,
     pub shift_count: uint8_t,
     pub prg_bank: uint8_t,
+    pub chr_bank0: uint8_t,
+    pub chr_bank1: uint8_t,
     pub c2rust_unnamed: C2RustUnnamed_51,
 }
 #[derive(Copy, Clone)]
@@ -841,36 +843,75 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     } else {
         0x10 as ::core::ffi::c_uint
     }) as uint8_t;
+    // Keep existing global-last-bank reset/vector mapping by selecting upper 256 KB half.
+    if (*nes).nes_rom.chr_rom_size == 0 && (*nes).nes_rom.prg_rom_size > 16 {
+        (*r).chr_bank0 = 0x10;
+    }
     (*r).c2rust_unnamed.control_byte = 0xc as uint8_t;
+    nes_mapper_apply_prgbank(nes);
+    nes_mapper_apply_chr(nes);
 }
 #[inline]
 unsafe extern "C" fn nes_mapper_apply_prgbank(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
-    let bankid: uint8_t = (*r).prg_bank;
+    let surom: bool = (*nes).nes_rom.chr_rom_size == 0 && (*nes).nes_rom.prg_rom_size > 16;
+    let half_base: uint16_t = if surom && (*r).chr_bank0 & 0x10 != 0 {
+        16
+    } else {
+        0
+    };
+    let half_last: uint16_t = if surom {
+        half_base + 15
+    } else {
+        (*nes).nes_rom.prg_rom_size - 1
+    };
+    let bankid: uint16_t = half_base + ((*r).prg_bank & 0x0f) as uint16_t;
     match (*r).c2rust_unnamed.control.P() as ::core::ffi::c_int {
         0 | 1 => {
             nes_load_prgrom_32k(
                 nes as *mut nes_t,
                 0 as uint8_t,
-                (bankid as ::core::ffi::c_int >> 1 as ::core::ffi::c_int) as uint16_t,
+                (half_base + ((*r).prg_bank & 0x0e) as uint16_t) >> 1,
             );
         }
         2 => {
-            nes_load_prgrom_16k(nes as *mut nes_t, 0 as uint8_t, 0 as uint16_t);
-            nes_load_prgrom_16k(nes as *mut nes_t, 1 as uint8_t, bankid as uint16_t);
+            nes_load_prgrom_16k(nes as *mut nes_t, 0 as uint8_t, half_base);
+            nes_load_prgrom_16k(nes as *mut nes_t, 1 as uint8_t, bankid);
         }
         3 => {
-            nes_load_prgrom_16k(nes as *mut nes_t, 0 as uint8_t, bankid as uint16_t);
-            nes_load_prgrom_16k(
-                nes as *mut nes_t,
-                1 as uint8_t,
-                ((*nes).nes_rom.prg_rom_size as ::core::ffi::c_int - 1 as ::core::ffi::c_int)
-                    as uint16_t,
-            );
+            nes_load_prgrom_16k(nes as *mut nes_t, 0 as uint8_t, bankid);
+            nes_load_prgrom_16k(nes as *mut nes_t, 1 as uint8_t, half_last);
         }
         _ => {}
     };
+}
+#[inline]
+unsafe extern "C" fn nes_mapper_apply_chrbank(mut nes: *mut nes_t, window: uint8_t, bank: uint8_t) {
+    if (*nes).nes_rom.chr_rom_size == 0 {
+        let first: uint16_t = ((bank & 1) as uint16_t) * 4;
+        let mut i: uint16_t = 0;
+        while i < 4 {
+            (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table
+                [(window as usize) * 4 + i as usize] = (*nes)
+                .nes_rom
+                .chr_rom
+                .offset((1024u32 * (first + i) as u32) as isize);
+            i += 1;
+        }
+    } else {
+        nes_load_chrrom_4k(nes as *mut nes_t, window, bank as uint16_t);
+    }
+}
+#[inline]
+unsafe extern "C" fn nes_mapper_apply_chr(mut nes: *mut nes_t) {
+    let r: *mut mapper1_register_t = (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
+    if (*r).c2rust_unnamed.control.C() != 0 {
+        nes_mapper_apply_chrbank(nes, 0, (*r).chr_bank0);
+        nes_mapper_apply_chrbank(nes, 1, (*r).chr_bank1);
+    } else {
+        nes_load_chrrom_8k(nes as *mut nes_t, 0, ((*r).chr_bank0 >> 1) as uint16_t);
+    }
 }
 #[inline]
 unsafe extern "C" fn nes_mapper_write_control(mut nes: *mut nes_t, mut data: uint8_t) {
@@ -885,37 +926,45 @@ unsafe extern "C" fn nes_mapper_write_control(mut nes: *mut nes_t, mut data: uin
     if (*r).c2rust_unnamed.control.P() as ::core::ffi::c_int != old_p as ::core::ffi::c_int {
         nes_mapper_apply_prgbank(nes);
     }
+    nes_mapper_apply_chr(nes);
 }
 #[inline]
 unsafe extern "C" fn nes_mapper_write_chrbank0(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
-    if (*r).c2rust_unnamed.control.C() != 0 {
-        nes_load_chrrom_4k(nes as *mut nes_t, 0 as uint8_t, (*r).shift as uint16_t);
-    } else {
-        nes_load_chrrom_8k(
-            nes as *mut nes_t,
-            0 as uint8_t,
-            ((*r).shift as ::core::ffi::c_int >> 1 as ::core::ffi::c_int) as uint16_t,
-        );
-    };
+    (*r).chr_bank0 = (*r).shift & 0x1f;
+    nes_mapper_apply_chr(nes);
+    if (*nes).nes_rom.chr_rom_size == 0 && (*nes).nes_rom.prg_rom_size > 16 {
+        nes_mapper_apply_prgbank(nes);
+    }
 }
 #[inline]
 unsafe extern "C" fn nes_mapper_write_chrbank1(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
-    if (*r).c2rust_unnamed.control.C() != 0 {
-        nes_load_chrrom_4k(nes as *mut nes_t, 1 as uint8_t, (*r).shift as uint16_t);
-    }
+    (*r).chr_bank1 = (*r).shift & 0x1f;
+    nes_mapper_apply_chr(nes);
 }
 #[inline]
 unsafe extern "C" fn nes_mapper_write_prgbank(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
-    (*r).prg_bank = ((*r).shift as ::core::ffi::c_int
-        & 0xf as ::core::ffi::c_int as uint8_t as ::core::ffi::c_int)
-        as uint8_t;
+    (*r).prg_bank = (*r).shift & 0x1f;
     nes_mapper_apply_prgbank(nes);
+}
+#[no_mangle]
+pub unsafe extern "C" fn nes_mapper1_wram_enabled(mut nes: *mut nes_t) -> uint8_t {
+    let r: *mut mapper1_register_t = (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
+    if (*r).prg_bank & 0x10 != 0 {
+        return 0;
+    }
+    if (*nes).nes_rom.chr_rom_size == 0
+        && (*nes).nes_rom.prg_rom_size <= 16
+        && (*r).chr_bank0 & 0x10 != 0
+    {
+        return 0;
+    }
+    1
 }
 #[inline]
 unsafe extern "C" fn nes_mapper_write_register(mut nes: *mut nes_t, mut address: uint16_t) {

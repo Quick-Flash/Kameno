@@ -249,3 +249,30 @@ Full corrected check/sanitize passed: 17/17, unit 99/95/0/4, four reduced
 regressions. Rust replay 17/17 debug/release; required CPU vectors unchanged.
 System suite now 40/42 required, probes 0/39 across all three binaries. Only
 MMC1 SKROM/SNROM fail; original B2 tables above retain historical baseline.
+
+## B2b correction validation (2026-10-25, accepted)
+
+MMC1 now retains CHR0/1 and all five PRG register bits. WRAM access gates
+MMC1B E000 bit4 and SNROM CHR0 bit4 (CHR-RAM, PRG<=256KB only). CHR-RAM
+4KB windows bank independently and control changes reapply stored banks.
+SUROM selects PRG A18 from CHR0 bit4, including fixed bank within selected
+half. Startup upper-half selection preserves baseline global-last reset/vector
+policy; it does not claim a universal physical power-on CHR register value.
+Disabled WRAM reads return0; physical open bus remains unmodelled.
+
+Lead inspected all three screens and verified raw framebuffer FNV against
+trace field9; each board reports expected sizes, memories OK and0000:
+
+| Board | Pass screen hash |
+| --- | --- |
+| SKROM | `6c75b3a1356a5e7b` |
+| SNROM | `338229a14f8ef1f3` |
+| SUROM | `4778f7e4a52e2813` |
+
+SUROM `M1_P512K_CR8K_S8K` added from already pinned v0.02 archive; its
+SHA256/member recorded in manifest. New total82 ROMs:43 required,39 probes.
+All43 required pass corrected C and both Rust profiles; probes0/39 unchanged.
+Original B2 tables above remain historical. Reduced `mmc1-banks.c` has45
+checks: frozen15 pass/30 fail, corrected45 pass. Corrected check/sanitize
+17/17, upstream99/95/0/4, all five regressions pass. Rust replay17/17 per
+profile; required CPU vectors2,420,000/2,420,000 unchanged.

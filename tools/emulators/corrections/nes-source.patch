@@ -1,6 +1,22 @@
 --- a/src/nes_cpu.c
 +++ b/src/nes_cpu.c
-@@ -1468,7 +1468,13 @@
+@@ -190,6 +190,7 @@
+             }
+             return 0;
+         case 0x6000://$6000-$7FFF SRAM
++            if (nes->nes_rom.mapper_number == 1 && !nes_mapper1_wram_enabled(nes)) return 0;
+             if (nes->nes_mapper.mapper_read_sram)
+                 return nes->nes_mapper.mapper_read_sram(nes, address);
+             if (nes->nes_rom.sram)
+@@ -289,6 +290,7 @@
+             }
+             return;
+         case 0x6000://$6000-$7FFF SRAM
++            if (nes->nes_rom.mapper_number == 1 && !nes_mapper1_wram_enabled(nes)) return;
+             if (nes->nes_mapper.mapper_sram)
+                 nes->nes_mapper.mapper_sram(nes, address, data);
+             if (nes->nes_rom.sram) {
+@@ -1468,7 +1470,13 @@
  
  */
  static inline void nes_ahx(nes_t* nes, const uint16_t address){
@@ -15,7 +31,7 @@
  }
  
  /*
-@@ -1476,8 +1482,14 @@
+@@ -1476,8 +1484,14 @@
      N  V  U  B  D  I  Z  C
  
  */
@@ -32,7 +48,7 @@
  }
  
  /*
-@@ -1485,8 +1497,14 @@
+@@ -1485,8 +1499,14 @@
      N  V  U  B  D  I  Z  C
  
  */
@@ -49,7 +65,7 @@
  }
  
  /*
-@@ -1495,8 +1513,14 @@
+@@ -1495,8 +1515,14 @@
  
  */
  static inline void nes_tas(nes_t* nes, const uint16_t address){
@@ -65,7 +81,7 @@
  }
  
  /*
-@@ -1769,9 +1793,9 @@
+@@ -1769,9 +1795,9 @@
          case 0x99:{nes_sta(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// STA ABY     5
          case 0x9A:{nes_txs(nes, 0);            nes->nes_cpu.cycles += 2;break;}// TXS         2
          case 0x9B:{nes_tas(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// TAS ABY     5
@@ -124,10 +140,11 @@
          break;
 --- a/inc/nes_mapper.h
 +++ b/inc/nes_mapper.h
-@@ -97,6 +97,8 @@
+@@ -97,6 +97,9 @@
  
  /* mapper */
  int nes_load_mapper(nes_t* nes);
++uint8_t nes_mapper1_wram_enabled(nes_t* nes);
 +/* MMC3-specific PPU address-bus observation. */
 +void nes_mapper4_ppu_address(nes_t* nes, uint16_t address);
  
@@ -260,3 +277,150 @@
          }
  
          if (nes->nes_ppu.MASK_b || nes->nes_ppu.MASK_s){
+--- a/src/nes_mapper/nes_mapper1.c
++++ b/src/nes_mapper/nes_mapper1.c
+@@ -28,6 +28,8 @@
+     uint8_t shift_count;   /* strict model: non-reset writes since the last load; the fifth one
+                               copies the shift register into the addressed register */
+     uint8_t prg_bank;   /* last PRG bank register value, for re-applying when P mode changes */
++    uint8_t chr_bank0;
++    uint8_t chr_bank1;
+     union {
+         struct {
+             uint8_t M:2;
+@@ -47,6 +49,9 @@
+     NES_MIRROR_VERTICAL,     /* M=2 */
+     NES_MIRROR_HORIZONTAL,   /* M=3 */
+ };
++
++static inline void nes_mapper_apply_prgbank(nes_t* nes);
++static inline void nes_mapper_apply_chr(nes_t* nes);
+ 
+ 
+ static void nes_mapper_deinit(nes_t* nes) {
+@@ -91,29 +96,61 @@
+ 
+     nes_memset(r, 0x00, sizeof(mapper1_register_t));
+     r->shift = nes->nes_rom.mmc1_strict ? 0x00u : 0x10u;   /* counter model needs a cleared shifter */
++    /* Keep existing global-last-bank reset/vector mapping by selecting upper 256KB half. */
++    if (!nes->nes_rom.chr_rom_size && nes->nes_rom.prg_rom_size > 16u) r->chr_bank0 = 0x10u;
+     /* Power-on: Control=$0C (P=3: fix last PRG bank at $C000; C=0: 8K CHR; M=0: one-screen) */
+     r->control_byte = 0x0C;
++    nes_mapper_apply_prgbank(nes);
++    nes_mapper_apply_chr(nes);
+ }
+ 
+ /* Apply PRG bank mapping using the stored prg_bank value and current P mode. */
+ static inline void nes_mapper_apply_prgbank(nes_t* nes) {
+     mapper1_register_t* r = (mapper1_register_t*)nes->nes_mapper.mapper_register;
+-    const uint8_t bankid = r->prg_bank;
++    const uint8_t surom = !nes->nes_rom.chr_rom_size && nes->nes_rom.prg_rom_size > 16u;
++    const uint16_t half_base = surom && (r->chr_bank0 & 0x10u)
++        ? 16u : 0u;
++    const uint16_t half_last = surom
++        ? (uint16_t)(half_base + 15u) : (uint16_t)(nes->nes_rom.prg_rom_size - 1u);
++    const uint16_t bankid = (uint16_t)(half_base + (r->prg_bank & 0x0Fu));
+     switch (r->control.P) {
+     case 0: case 1:
+         /* 32 KB mode – switch both banks together; src is a 32 KB block index */
+-        nes_load_prgrom_32k(nes, 0, bankid >> 1);
++        nes_load_prgrom_32k(nes, 0, (uint16_t)(half_base + (r->prg_bank & 0x0Eu)) >> 1);
+         break;
+     case 2:
+         /* Fix first bank at $8000 and switch 16 KB bank at $C000 */
+-        nes_load_prgrom_16k(nes, 0, 0);
++        nes_load_prgrom_16k(nes, 0, half_base);
+         nes_load_prgrom_16k(nes, 1, bankid);
+         break;
+     case 3:
+-        /* Fix last bank at $C000 and switch 16 KB bank at $8000 */
++        /* Fix last bank in selected 256 KB half at $C000. */
+         nes_load_prgrom_16k(nes, 0, bankid);
+-        nes_load_prgrom_16k(nes, 1, nes->nes_rom.prg_rom_size - 1);
+-        break;
++        nes_load_prgrom_16k(nes, 1, half_last);
++        break;
++    }
++}
++
++static inline void nes_mapper_apply_chrbank(nes_t* nes, uint8_t window, uint8_t bank) {
++    if (!nes->nes_rom.chr_rom_size) {
++        /* MMC1 selects either 4 KB half of its 8 KB CHR RAM in 4 KB mode. */
++        const uint16_t first = (uint16_t)((bank & 1u) * 4u);
++        for (uint8_t i = 0; i < 4; i++) {
++            nes->nes_ppu.pattern_table[window * 4u + i] =
++                nes->nes_rom.chr_rom + (uint32_t)1024u * (first + i);
++        }
++    } else {
++        nes_load_chrrom_4k(nes, window, bank);
++    }
++}
++
++static inline void nes_mapper_apply_chr(nes_t* nes) {
++    mapper1_register_t* r = (mapper1_register_t*)nes->nes_mapper.mapper_register;
++    if (r->control.C) {
++        nes_mapper_apply_chrbank(nes, 0, r->chr_bank0);
++        nes_mapper_apply_chrbank(nes, 1, r->chr_bank1);
++    } else {
++        nes_load_chrrom_8k(nes, 0, r->chr_bank0 >> 1);
+     }
+ }
+ 
+@@ -122,10 +159,11 @@
+     const uint8_t old_p = r->control.P;
+     r->control_byte = data;
+     nes_ppu_screen_mirrors(nes, nes_mapper1_mirror_table[r->control.M]);
+-    /* Re-apply PRG bank mapping when P (PRG banking mode) changes. */
++    /* Re-apply mappings when control mode changes. */
+     if (r->control.P != old_p) {
+         nes_mapper_apply_prgbank(nes);
+     }
++    nes_mapper_apply_chr(nes);
+ }
+ /*
+ CHR bank 0 (internal, $A000-$BFFF)
+@@ -137,11 +175,10 @@
+ */
+ static inline void nes_mapper_write_chrbank0(nes_t* nes) {
+     mapper1_register_t* r = (mapper1_register_t*)nes->nes_mapper.mapper_register;
+-    if (r->control.C) {
+-        nes_load_chrrom_4k(nes, 0, r->shift);
+-    } else {
+-        nes_load_chrrom_8k(nes, 0, r->shift >> 1);
+-    }
++    r->chr_bank0 = r->shift & 0x1Fu;
++    nes_mapper_apply_chr(nes);
++    if (!nes->nes_rom.chr_rom_size && nes->nes_rom.prg_rom_size > 16u)
++        nes_mapper_apply_prgbank(nes);
+ }
+ /*
+ CHR bank 1 (internal, $C000-$DFFF)
+@@ -153,8 +190,8 @@
+ */
+ static inline void nes_mapper_write_chrbank1(nes_t* nes) {
+     mapper1_register_t* r = (mapper1_register_t*)nes->nes_mapper.mapper_register;
+-    if (r->control.C) 
+-        nes_load_chrrom_4k(nes, 1, r->shift);
++    r->chr_bank1 = r->shift & 0x1Fu;
++    nes_mapper_apply_chr(nes);
+ }
+ /*
+ PRG bank (internal, $E000-$FFFF)
+@@ -169,8 +206,16 @@
+ */
+ static inline void nes_mapper_write_prgbank(nes_t* nes) {
+     mapper1_register_t* r = (mapper1_register_t*)nes->nes_mapper.mapper_register;
+-    r->prg_bank = r->shift & (uint8_t)0x0F;
++    r->prg_bank = r->shift & (uint8_t)0x1F;
+     nes_mapper_apply_prgbank(nes);
++}
++
++uint8_t nes_mapper1_wram_enabled(nes_t* nes) {
++    mapper1_register_t* r = (mapper1_register_t*)nes->nes_mapper.mapper_register;
++    if (r->prg_bank & 0x10u) return 0;
++    if (!nes->nes_rom.chr_rom_size && nes->nes_rom.prg_rom_size <= 16u
++        && (r->chr_bank0 & 0x10u)) return 0;
++    return 1;
+ }
+ 
+ static inline void nes_mapper_write_register(nes_t* nes, uint16_t address) {

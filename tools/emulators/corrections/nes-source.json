@@ -4,7 +4,7 @@
   "files": {
     "src/nes_cpu.c": {
       "input_sha256": "b40486abcb6291d2ba3c0700d882283a7b3435e9cee4ff72b8dac011aaf94597",
-      "corrected_sha256": "55d1837dc59e4cfb767039aecc3e12cb1534ab32c770346e9200c8108964ff50"
+      "corrected_sha256": "75bcad5ab572f92c4939db41d44bfad3c806ced0ff8f1910c60d8c84e9b52c43"
     },
     "src/nes_mapper/nes_mapper158.c": {
       "input_sha256": "afa2c0dc8c51598069960ee872fd84e8edd38a05c53430c5a3fd39b49febaaba",
@@ -12,7 +12,7 @@
     },
     "inc/nes_mapper.h": {
       "input_sha256": "6a73867bcef7cc4dfef4c8c5892b0748dc6f1ea9196ab32438b0c1fd5af75313",
-      "corrected_sha256": "8dc81ade35ecfce7e78a12ea92d57938fe5da767339f768121491d95f8ff7c71"
+      "corrected_sha256": "0ff11a69b13b69c2f9dab197d175266fc168828c6c0297d76cb51ed061511d13"
     },
     "src/nes_ppu.c": {
       "input_sha256": "6d36e4e0872563cb29084a34981e63e7072d2db517fb48a7aeb4d051ce818478",
@@ -25,6 +25,10 @@
     "src/nes.c": {
       "input_sha256": "0e29560b6ec949286cb12af52cfcaf6920bf84b27db2a8f21394bc28868dc554",
       "corrected_sha256": "1b8916d63a0e1b1cd5170fb53c0855162db3e2e4c1d10ebce0102fce9eac25c6"
+    },
+    "src/nes_mapper/nes_mapper1.c": {
+      "input_sha256": "428b240400a254001b05c98ed642588f2e1dcafd4541cd32a1a58a305f8f677d",
+      "corrected_sha256": "157da761b9dfd065e8d5b1cdd89aa029a3f36265a6d90ab988dbd791a6b1304e"
     }
   },
   "independent_pass": 17,
@@ -58,6 +62,13 @@
       "rule": "MMC3B: qualified A12 rises from CPU PPUADDR/PPUDATA clock IRQ; reload/decrement then assert when zero. Instruction-level low filter saturates at 3 CPU cycles. Scanline approximation includes pre-render (241 rendering clocks per NTSC frame).",
       "evidence": "Pinned mmc3_test_2 readme and ROMs 1/2/3/5 at christopherpow/nes-test-roms 95d8f621; independent 241-clock assertion in 2-details; MMC3B reload-zero semantics documented by blargg hardware tests.",
       "regression": "tools/emulators/nes-regressions/mmc3-a12.c",
+      "report": "docs/emulators/nes-suites.md"
+    },
+    {
+      "id": "mmc1-wram-chrram-surom",
+      "rule": "MMC1B E000 bit4 disables WRAM; SNROM CHR0 bit4 disables WRAM only with CHR-RAM and <=256KB PRG. Retain CHR registers and reapply 4KB CHR-RAM banking/mode changes. SUROM CHR0 bit4 selects256KB PRG half including fixed bank; deterministic initial upperhalf preserves global-last reset mapping.",
+      "evidence": "Pinned Holy Mapperel v0.02 mmcdrivers.s WRAM/CHR/PRG tests at c022622274ca8b83d214dea97e4388a6b0e92d8a; SKROM/SNROM/SUROM independently verified0000 screens.",
+      "regression": "tools/emulators/nes-regressions/mmc1-banks.c",
       "report": "docs/emulators/nes-suites.md"
     }
   ]
