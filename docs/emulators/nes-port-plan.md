@@ -443,7 +443,20 @@ Gate: debug/release build, required CPU vectors unchanged, corrected replay
 hashes unchanged for15 titles at3,600 frames. Confirm only one actual `nes`
 struct remains and aliases cover every removed context. Lead reviews patch.
 
-**S1. Safe instance API.** Tier `strong`. Needs: S1a, P1.
+**S1b. One-frame execution primitive.** Tier `cheap`. Needs: S1a.
+Files: `supren/crates/supren-nes/src/nes.rs`, plus lead evidence docs.
+Do: extract existing `nes_run` loop body into crate-private unsafe `run_frame`
+that takes context pointer and fractional dot remainder, executes exactly one
+frame and returns updated remainder. Existing `nes_run` still resets CPU once,
+initializes remainder once and loops calling this primitive until quit. No
+instruction, rendering, IRQ, audio order, callback or layout changes. This
+primitive is required by owned API; resetting CPU on each step is forbidden.
+Gate: debug/release build; direct before/after17 fixture+82 suite stdout/stderr
+exact in both profiles; existing B4 commercial traces unchanged. Lead then
+checks corrected replay and CPU vectors as needed for owned API acceptance.
+Stop on body changes beyond extraction or output differences.
+
+**S1. Safe instance API.** Tier `strong`. Needs: S1b, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
 with exact-size line data preserving palette colors and emphasis,
@@ -756,6 +769,7 @@ these exact values.
 | B2a | strong | done |
 | B2b | strong | done |
 | S1a | cheap | done |
+| S1b | cheap | done |
 | S1 | strong | pending |
 | S2 | strong | pending |
 | S3 | strong | pending |
@@ -980,3 +994,15 @@ not active-gameplay or device smoothness proof. See [visual review](nes-visual-r
   `target/emulators/nes-run/s1a-{vectors,accept,suites,smoke,fmt}.log`.
 - Next: extract one-frame stepping without reset-on-every-frame, then implement
   pinned owned instance/host callbacks and remove allocation/full framebuffer.
+
+### S1b accepted (2026-10-25)
+
+- One-frame primitive extracted; CPU reset and fractional remainder initialization
+  remain once in `nes_run`, which loops primitive until quit.
+- Lead independently compared normalized old loop body with extracted body: exact.
+- Both builds pass;198/198 before/after fixture/suite outputs and frame counts
+  match. All15 commercial release traces/capture hashes unchanged.
+- Evidence: `target/nes-type-probe/s1b-output-comparison.json`,
+  `target/nes-type-probe/s1b-smoke-comparison.json`.
+- T1 metadata parser is separate work in progress; final API must still reject
+  disabled/unsupported mappers and board capacities before initialization.

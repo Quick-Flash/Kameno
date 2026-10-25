@@ -1629,274 +1629,267 @@ unsafe extern "C" fn nes_render_sprite_line(
         sprite_number = sprite_number.wrapping_sub(1);
     }
 }
+pub(crate) unsafe fn run_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
+    nes_palette_generate(nes);
+    if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int
+        == 0 as ::core::ffi::c_int
+    {
+        nes_memset(
+            &raw mut (*nes).nes_draw_data as *mut uint32_t as *mut ::core::ffi::c_void,
+            (*nes)
+                .nes_ppu
+                .c2rust_unnamed_6
+                .c2rust_unnamed
+                .background_palette[0 as ::core::ffi::c_int as usize]
+                as ::core::ffi::c_int,
+            (::core::mem::size_of::<uint32_t>() as size_t).wrapping_mul(NES_DRAW_SIZE as size_t),
+        );
+    }
+    nes_apu_frame(nes as *mut nes_t);
+    (*nes)
+        .nes_ppu
+        .c2rust_unnamed_1
+        .c2rust_unnamed
+        .set_STATUS_S(0 as uint8_t as uint8_t);
+    (*nes)
+        .nes_ppu
+        .c2rust_unnamed_1
+        .c2rust_unnamed
+        .set_STATUS_O(0 as uint8_t as uint8_t);
+    (*nes).scanline = 0 as uint16_t;
+    while ((*nes).scanline as ::core::ffi::c_int) < NES_HEIGHT {
+        let mut scanline_ticks: uint16_t = (*nes).timing.line_clocks;
+        let mut sprite_line: sprite_line_t = sprite_line_t {
+            sprite_numbers: 0 as uint8_t,
+            sprite: [sprite_line_entry_t {
+                sprite_id: 0,
+                sprite_info: sprite_info_t {
+                    y: 0,
+                    c2rust_unnamed: C2RustUnnamed_34 {
+                        c2rust_unnamed: C2RustUnnamed_35 {
+                            pattern_8x16_tile_index_8x16: [0; 1],
+                        },
+                    },
+                    c2rust_unnamed_0: C2RustUnnamed_32 {
+                        c2rust_unnamed: C2RustUnnamed_33 {
+                            sprite_palette_c2rust_unnamed_priority_flip_h_flip_v: [0; 1],
+                        },
+                    },
+                    x: 0,
+                },
+                bit0: 0,
+                bit1: 0,
+            }; 8],
+        };
+        dot_remainder = (dot_remainder as ::core::ffi::c_int
+            + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
+        if dot_remainder as ::core::ffi::c_int >= (*nes).timing.remainder_mod as ::core::ffi::c_int
+        {
+            dot_remainder = (dot_remainder as ::core::ffi::c_int
+                - (*nes).timing.remainder_mod as ::core::ffi::c_int)
+                as uint8_t;
+            scanline_ticks = scanline_ticks.wrapping_add(1);
+        }
+        if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() != 0 {
+            nes_prepare_sprite_line(nes, (*nes).scanline, &raw mut sprite_line);
+        }
+        if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() != 0 {
+            if (*nes).nes_mapper.mapper_render_screen.is_some() {
+                (*nes)
+                    .nes_mapper
+                    .mapper_render_screen
+                    .expect("non-null function pointer")(
+                    nes as *mut nes_t, 1 as uint8_t
+                );
+            }
+            nes_render_background_line(
+                nes,
+                (*nes).scanline,
+                (&raw mut (*nes).nes_draw_data as *mut uint32_t)
+                    .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize),
+            );
+        } else {
+            let mut line_data: *mut uint32_t = (&raw mut (*nes).nes_draw_data as *mut uint32_t)
+                .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize);
+            let mut x: uint16_t = 0 as uint16_t;
+            while (x as ::core::ffi::c_int) < NES_WIDTH {
+                *line_data.offset(x as isize) = (*nes)
+                    .nes_ppu
+                    .c2rust_unnamed_6
+                    .c2rust_unnamed
+                    .background_palette[0 as ::core::ffi::c_int as usize];
+                x = x.wrapping_add(1);
+            }
+            nes_memset(
+                &raw mut (*nes).nes_ppu.bg_opaque as *mut uint8_t as *mut ::core::ffi::c_void,
+                0 as ::core::ffi::c_int,
+                ::core::mem::size_of::<[uint8_t; 256]>() as size_t,
+            );
+        }
+        if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() != 0 {
+            if (*nes).nes_mapper.mapper_render_screen.is_some() {
+                (*nes)
+                    .nes_mapper
+                    .mapper_render_screen
+                    .expect("non-null function pointer")(
+                    nes as *mut nes_t, 0 as uint8_t
+                );
+            }
+            nes_render_sprite_line(
+                nes,
+                &raw mut sprite_line,
+                (&raw mut (*nes).nes_draw_data as *mut uint32_t)
+                    .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize),
+            );
+        }
+        nes_opcode(nes as *mut nes_t, (*nes).timing.line_split as uint16_t);
+        if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int != 0
+            || (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() as ::core::ffi::c_int != 0
+        {
+            (*nes).nes_ppu.oam_addr = 0 as uint8_t;
+            if ((*nes).nes_ppu.c2rust_unnamed_3.v.fine_y() as ::core::ffi::c_int)
+                < 7 as ::core::ffi::c_int
+            {
+                (*nes)
+                    .nes_ppu
+                    .c2rust_unnamed_3
+                    .v
+                    .set_fine_y((*nes).nes_ppu.c2rust_unnamed_3.v.fine_y() + 1 as uint16_t);
+            } else {
+                (*nes)
+                    .nes_ppu
+                    .c2rust_unnamed_3
+                    .v
+                    .set_fine_y(0 as uint16_t as uint16_t);
+                let mut y: uint8_t = (*nes).nes_ppu.c2rust_unnamed_3.v.coarse_y() as uint8_t;
+                if y as ::core::ffi::c_int == 29 as ::core::ffi::c_int {
+                    y = 0 as uint8_t;
+                    (*nes).nes_ppu.c2rust_unnamed_3.v_reg =
+                        ((*nes).nes_ppu.c2rust_unnamed_3.v_reg as ::core::ffi::c_int
+                            ^ 0x800 as ::core::ffi::c_int) as uint16_t;
+                } else if y as ::core::ffi::c_int == 31 as ::core::ffi::c_int {
+                    y = 0 as uint8_t;
+                } else {
+                    y = y.wrapping_add(1);
+                }
+                (*nes)
+                    .nes_ppu
+                    .c2rust_unnamed_3
+                    .v
+                    .set_coarse_y(y as uint16_t as uint16_t);
+            }
+            (*nes).nes_ppu.c2rust_unnamed_3.v_reg = ((*nes).nes_ppu.c2rust_unnamed_3.v_reg
+                as ::core::ffi::c_int
+                & 0xfbe0 as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int
+                | (*nes).nes_ppu.c2rust_unnamed_4.t_reg as ::core::ffi::c_int
+                    & 0x41f as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int)
+                as uint16_t;
+        }
+        if (*nes).nes_mapper.mapper_hsync.is_some() {
+            (*nes)
+                .nes_mapper
+                .mapper_hsync
+                .expect("non-null function pointer")(nes as *mut nes_t);
+        }
+        nes_opcode(
+            nes as *mut nes_t,
+            (scanline_ticks as ::core::ffi::c_int - (*nes).timing.line_split as ::core::ffi::c_int)
+                as uint16_t,
+        );
+        if (*nes).scanline as ::core::ffi::c_int
+            % (*nes).timing.apu_frame_divisor as ::core::ffi::c_int
+            == ((*nes).timing.apu_frame_divisor as ::core::ffi::c_uint)
+                .wrapping_sub(1 as ::core::ffi::c_uint) as uint16_t
+                as ::core::ffi::c_int
+        {
+            nes_apu_frame(nes as *mut nes_t);
+        }
+        (*nes).scanline = (*nes).scanline.wrapping_add(1);
+    }
+    nes_draw(
+        0 as ::core::ffi::c_int,
+        0 as ::core::ffi::c_int,
+        NES_WIDTH - 1 as ::core::ffi::c_int,
+        NES_HEIGHT - 1 as ::core::ffi::c_int,
+        &raw mut (*nes).nes_draw_data as *mut uint32_t,
+    );
+    let mut scanline_ticks_0: uint16_t = (*nes).timing.line_clocks;
+    dot_remainder = (dot_remainder as ::core::ffi::c_int
+        + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
+    if dot_remainder as ::core::ffi::c_int >= (*nes).timing.remainder_mod as ::core::ffi::c_int {
+        dot_remainder = (dot_remainder as ::core::ffi::c_int
+            - (*nes).timing.remainder_mod as ::core::ffi::c_int) as uint8_t;
+        scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
+    }
+    nes_opcode(nes as *mut nes_t, scanline_ticks_0);
+    (*nes)
+        .nes_ppu
+        .c2rust_unnamed_1
+        .c2rust_unnamed
+        .set_STATUS_V(1 as uint8_t as uint8_t);
+    if (*nes).nes_mapper.mapper_vsync.is_some() {
+        (*nes)
+            .nes_mapper
+            .mapper_vsync
+            .expect("non-null function pointer")(nes as *mut nes_t);
+    }
+    if (*nes).nes_ppu.c2rust_unnamed.c2rust_unnamed.CTRL_V() != 0 {
+        (*nes).nes_cpu.irq_nmi = 1 as uint8_t;
+    }
+    let mut i: uint8_t = 0 as uint8_t;
+    while (i as ::core::ffi::c_int) < (*nes).timing.vblank_lines as ::core::ffi::c_int {
+        let mut scanline_ticks_1: uint16_t = (*nes).timing.line_clocks;
+        dot_remainder = (dot_remainder as ::core::ffi::c_int
+            + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
+        if dot_remainder as ::core::ffi::c_int >= (*nes).timing.remainder_mod as ::core::ffi::c_int
+        {
+            dot_remainder = (dot_remainder as ::core::ffi::c_int
+                - (*nes).timing.remainder_mod as ::core::ffi::c_int)
+                as uint8_t;
+            scanline_ticks_1 = scanline_ticks_1.wrapping_add(1);
+        }
+        nes_opcode(nes as *mut nes_t, scanline_ticks_1);
+        i = i.wrapping_add(1);
+    }
+    (*nes).nes_ppu.c2rust_unnamed_1.ppu_status = 0 as uint8_t;
+    let mut scanline_ticks_2: uint16_t = (*nes).timing.line_clocks;
+    dot_remainder = (dot_remainder as ::core::ffi::c_int
+        + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
+    if dot_remainder as ::core::ffi::c_int >= (*nes).timing.remainder_mod as ::core::ffi::c_int {
+        dot_remainder = (dot_remainder as ::core::ffi::c_int
+            - (*nes).timing.remainder_mod as ::core::ffi::c_int) as uint8_t;
+        scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
+    }
+    if (*nes).nes_rom.mapper_number == 4 {
+        // MMC3 approximation includes pre-render A12 rise at scanline split.
+        nes_opcode(nes as *mut nes_t, (*nes).timing.line_split as uint16_t);
+        if (*nes).nes_mapper.mapper_hsync.is_some() {
+            (*nes)
+                .nes_mapper
+                .mapper_hsync
+                .expect("non-null function pointer")(nes as *mut nes_t);
+        }
+        nes_opcode(
+            nes as *mut nes_t,
+            (scanline_ticks_2 as ::core::ffi::c_int
+                - (*nes).timing.line_split as ::core::ffi::c_int) as uint16_t,
+        );
+    } else {
+        nes_opcode(nes as *mut nes_t, scanline_ticks_2);
+    }
+    if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int != 0
+        || (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() as ::core::ffi::c_int != 0
+    {
+        (*nes).nes_ppu.c2rust_unnamed_3.v_reg = (*nes).nes_ppu.c2rust_unnamed_4.t_reg;
+    }
+    nes_frame(nes);
+    dot_remainder
+}
 #[no_mangle]
 pub unsafe extern "C" fn nes_run(mut nes: *mut nes_t) {
     nes_cpu_reset(nes as *mut nes_t);
     let mut dot_remainder: uint8_t = 0 as uint8_t;
     while (*nes).nes_quit == 0 {
-        nes_palette_generate(nes);
-        if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int
-            == 0 as ::core::ffi::c_int
-        {
-            nes_memset(
-                &raw mut (*nes).nes_draw_data as *mut uint32_t as *mut ::core::ffi::c_void,
-                (*nes)
-                    .nes_ppu
-                    .c2rust_unnamed_6
-                    .c2rust_unnamed
-                    .background_palette[0 as ::core::ffi::c_int as usize]
-                    as ::core::ffi::c_int,
-                (::core::mem::size_of::<uint32_t>() as size_t)
-                    .wrapping_mul(NES_DRAW_SIZE as size_t),
-            );
-        }
-        nes_apu_frame(nes as *mut nes_t);
-        (*nes)
-            .nes_ppu
-            .c2rust_unnamed_1
-            .c2rust_unnamed
-            .set_STATUS_S(0 as uint8_t as uint8_t);
-        (*nes)
-            .nes_ppu
-            .c2rust_unnamed_1
-            .c2rust_unnamed
-            .set_STATUS_O(0 as uint8_t as uint8_t);
-        (*nes).scanline = 0 as uint16_t;
-        while ((*nes).scanline as ::core::ffi::c_int) < NES_HEIGHT {
-            let mut scanline_ticks: uint16_t = (*nes).timing.line_clocks;
-            let mut sprite_line: sprite_line_t = sprite_line_t {
-                sprite_numbers: 0 as uint8_t,
-                sprite: [sprite_line_entry_t {
-                    sprite_id: 0,
-                    sprite_info: sprite_info_t {
-                        y: 0,
-                        c2rust_unnamed: C2RustUnnamed_34 {
-                            c2rust_unnamed: C2RustUnnamed_35 {
-                                pattern_8x16_tile_index_8x16: [0; 1],
-                            },
-                        },
-                        c2rust_unnamed_0: C2RustUnnamed_32 {
-                            c2rust_unnamed: C2RustUnnamed_33 {
-                                sprite_palette_c2rust_unnamed_priority_flip_h_flip_v: [0; 1],
-                            },
-                        },
-                        x: 0,
-                    },
-                    bit0: 0,
-                    bit1: 0,
-                }; 8],
-            };
-            dot_remainder = (dot_remainder as ::core::ffi::c_int
-                + (*nes).timing.remainder_add as ::core::ffi::c_int)
-                as uint8_t;
-            if dot_remainder as ::core::ffi::c_int
-                >= (*nes).timing.remainder_mod as ::core::ffi::c_int
-            {
-                dot_remainder = (dot_remainder as ::core::ffi::c_int
-                    - (*nes).timing.remainder_mod as ::core::ffi::c_int)
-                    as uint8_t;
-                scanline_ticks = scanline_ticks.wrapping_add(1);
-            }
-            if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() != 0 {
-                nes_prepare_sprite_line(nes, (*nes).scanline, &raw mut sprite_line);
-            }
-            if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() != 0 {
-                if (*nes).nes_mapper.mapper_render_screen.is_some() {
-                    (*nes)
-                        .nes_mapper
-                        .mapper_render_screen
-                        .expect("non-null function pointer")(
-                        nes as *mut nes_t, 1 as uint8_t
-                    );
-                }
-                nes_render_background_line(
-                    nes,
-                    (*nes).scanline,
-                    (&raw mut (*nes).nes_draw_data as *mut uint32_t)
-                        .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize),
-                );
-            } else {
-                let mut line_data: *mut uint32_t = (&raw mut (*nes).nes_draw_data as *mut uint32_t)
-                    .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize);
-                let mut x: uint16_t = 0 as uint16_t;
-                while (x as ::core::ffi::c_int) < NES_WIDTH {
-                    *line_data.offset(x as isize) = (*nes)
-                        .nes_ppu
-                        .c2rust_unnamed_6
-                        .c2rust_unnamed
-                        .background_palette[0 as ::core::ffi::c_int as usize];
-                    x = x.wrapping_add(1);
-                }
-                nes_memset(
-                    &raw mut (*nes).nes_ppu.bg_opaque as *mut uint8_t as *mut ::core::ffi::c_void,
-                    0 as ::core::ffi::c_int,
-                    ::core::mem::size_of::<[uint8_t; 256]>() as size_t,
-                );
-            }
-            if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() != 0 {
-                if (*nes).nes_mapper.mapper_render_screen.is_some() {
-                    (*nes)
-                        .nes_mapper
-                        .mapper_render_screen
-                        .expect("non-null function pointer")(
-                        nes as *mut nes_t, 0 as uint8_t
-                    );
-                }
-                nes_render_sprite_line(
-                    nes,
-                    &raw mut sprite_line,
-                    (&raw mut (*nes).nes_draw_data as *mut uint32_t)
-                        .offset(((*nes).scanline as ::core::ffi::c_int * NES_WIDTH) as isize),
-                );
-            }
-            nes_opcode(nes as *mut nes_t, (*nes).timing.line_split as uint16_t);
-            if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int != 0
-                || (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() as ::core::ffi::c_int
-                    != 0
-            {
-                (*nes).nes_ppu.oam_addr = 0 as uint8_t;
-                if ((*nes).nes_ppu.c2rust_unnamed_3.v.fine_y() as ::core::ffi::c_int)
-                    < 7 as ::core::ffi::c_int
-                {
-                    (*nes)
-                        .nes_ppu
-                        .c2rust_unnamed_3
-                        .v
-                        .set_fine_y((*nes).nes_ppu.c2rust_unnamed_3.v.fine_y() + 1 as uint16_t);
-                } else {
-                    (*nes)
-                        .nes_ppu
-                        .c2rust_unnamed_3
-                        .v
-                        .set_fine_y(0 as uint16_t as uint16_t);
-                    let mut y: uint8_t = (*nes).nes_ppu.c2rust_unnamed_3.v.coarse_y() as uint8_t;
-                    if y as ::core::ffi::c_int == 29 as ::core::ffi::c_int {
-                        y = 0 as uint8_t;
-                        (*nes).nes_ppu.c2rust_unnamed_3.v_reg =
-                            ((*nes).nes_ppu.c2rust_unnamed_3.v_reg as ::core::ffi::c_int
-                                ^ 0x800 as ::core::ffi::c_int)
-                                as uint16_t;
-                    } else if y as ::core::ffi::c_int == 31 as ::core::ffi::c_int {
-                        y = 0 as uint8_t;
-                    } else {
-                        y = y.wrapping_add(1);
-                    }
-                    (*nes)
-                        .nes_ppu
-                        .c2rust_unnamed_3
-                        .v
-                        .set_coarse_y(y as uint16_t as uint16_t);
-                }
-                (*nes).nes_ppu.c2rust_unnamed_3.v_reg = ((*nes).nes_ppu.c2rust_unnamed_3.v_reg
-                    as ::core::ffi::c_int
-                    & 0xfbe0 as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int
-                    | (*nes).nes_ppu.c2rust_unnamed_4.t_reg as ::core::ffi::c_int
-                        & 0x41f as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int)
-                    as uint16_t;
-            }
-            if (*nes).nes_mapper.mapper_hsync.is_some() {
-                (*nes)
-                    .nes_mapper
-                    .mapper_hsync
-                    .expect("non-null function pointer")(nes as *mut nes_t);
-            }
-            nes_opcode(
-                nes as *mut nes_t,
-                (scanline_ticks as ::core::ffi::c_int
-                    - (*nes).timing.line_split as ::core::ffi::c_int) as uint16_t,
-            );
-            if (*nes).scanline as ::core::ffi::c_int
-                % (*nes).timing.apu_frame_divisor as ::core::ffi::c_int
-                == ((*nes).timing.apu_frame_divisor as ::core::ffi::c_uint)
-                    .wrapping_sub(1 as ::core::ffi::c_uint) as uint16_t
-                    as ::core::ffi::c_int
-            {
-                nes_apu_frame(nes as *mut nes_t);
-            }
-            (*nes).scanline = (*nes).scanline.wrapping_add(1);
-        }
-        nes_draw(
-            0 as ::core::ffi::c_int,
-            0 as ::core::ffi::c_int,
-            NES_WIDTH - 1 as ::core::ffi::c_int,
-            NES_HEIGHT - 1 as ::core::ffi::c_int,
-            &raw mut (*nes).nes_draw_data as *mut uint32_t,
-        );
-        let mut scanline_ticks_0: uint16_t = (*nes).timing.line_clocks;
-        dot_remainder = (dot_remainder as ::core::ffi::c_int
-            + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
-        if dot_remainder as ::core::ffi::c_int >= (*nes).timing.remainder_mod as ::core::ffi::c_int
-        {
-            dot_remainder = (dot_remainder as ::core::ffi::c_int
-                - (*nes).timing.remainder_mod as ::core::ffi::c_int)
-                as uint8_t;
-            scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
-        }
-        nes_opcode(nes as *mut nes_t, scanline_ticks_0);
-        (*nes)
-            .nes_ppu
-            .c2rust_unnamed_1
-            .c2rust_unnamed
-            .set_STATUS_V(1 as uint8_t as uint8_t);
-        if (*nes).nes_mapper.mapper_vsync.is_some() {
-            (*nes)
-                .nes_mapper
-                .mapper_vsync
-                .expect("non-null function pointer")(nes as *mut nes_t);
-        }
-        if (*nes).nes_ppu.c2rust_unnamed.c2rust_unnamed.CTRL_V() != 0 {
-            (*nes).nes_cpu.irq_nmi = 1 as uint8_t;
-        }
-        let mut i: uint8_t = 0 as uint8_t;
-        while (i as ::core::ffi::c_int) < (*nes).timing.vblank_lines as ::core::ffi::c_int {
-            let mut scanline_ticks_1: uint16_t = (*nes).timing.line_clocks;
-            dot_remainder = (dot_remainder as ::core::ffi::c_int
-                + (*nes).timing.remainder_add as ::core::ffi::c_int)
-                as uint8_t;
-            if dot_remainder as ::core::ffi::c_int
-                >= (*nes).timing.remainder_mod as ::core::ffi::c_int
-            {
-                dot_remainder = (dot_remainder as ::core::ffi::c_int
-                    - (*nes).timing.remainder_mod as ::core::ffi::c_int)
-                    as uint8_t;
-                scanline_ticks_1 = scanline_ticks_1.wrapping_add(1);
-            }
-            nes_opcode(nes as *mut nes_t, scanline_ticks_1);
-            i = i.wrapping_add(1);
-        }
-        (*nes).nes_ppu.c2rust_unnamed_1.ppu_status = 0 as uint8_t;
-        let mut scanline_ticks_2: uint16_t = (*nes).timing.line_clocks;
-        dot_remainder = (dot_remainder as ::core::ffi::c_int
-            + (*nes).timing.remainder_add as ::core::ffi::c_int) as uint8_t;
-        if dot_remainder as ::core::ffi::c_int >= (*nes).timing.remainder_mod as ::core::ffi::c_int
-        {
-            dot_remainder = (dot_remainder as ::core::ffi::c_int
-                - (*nes).timing.remainder_mod as ::core::ffi::c_int)
-                as uint8_t;
-            scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
-        }
-        if (*nes).nes_rom.mapper_number == 4 {
-            // MMC3 approximation includes pre-render A12 rise at scanline split.
-            nes_opcode(nes as *mut nes_t, (*nes).timing.line_split as uint16_t);
-            if (*nes).nes_mapper.mapper_hsync.is_some() {
-                (*nes)
-                    .nes_mapper
-                    .mapper_hsync
-                    .expect("non-null function pointer")(nes as *mut nes_t);
-            }
-            nes_opcode(
-                nes as *mut nes_t,
-                (scanline_ticks_2 as ::core::ffi::c_int
-                    - (*nes).timing.line_split as ::core::ffi::c_int) as uint16_t,
-            );
-        } else {
-            nes_opcode(nes as *mut nes_t, scanline_ticks_2);
-        }
-        if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int != 0
-            || (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() as ::core::ffi::c_int != 0
-        {
-            (*nes).nes_ppu.c2rust_unnamed_3.v_reg = (*nes).nes_ppu.c2rust_unnamed_4.t_reg;
-        }
-        nes_frame(nes);
+        dot_remainder = run_frame(nes as *mut nes_t, dot_remainder);
     }
 }
