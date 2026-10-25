@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::bus::BusCallbacks;
 use crate::output::OutputCallbacks;
 use ::c2rust_bitfields;
 extern "C" {
@@ -46,6 +47,8 @@ pub struct nes {
     pub nes_mapper: nes_mapper_t,
     pub nes_draw_data: [uint32_t; 256],
     pub output: OutputCallbacks,
+    pub bus: BusCallbacks,
+    pub prg_offsets: [u32; 4],
 }
 #[derive(Copy, Clone)]
 #[repr(C)]

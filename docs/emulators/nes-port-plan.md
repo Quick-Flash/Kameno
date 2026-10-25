@@ -488,7 +488,23 @@ trace changes instead of weakening comparison. Lead specifies exact card command
 and scope after audit. Gate: independent color cases pass; corrected replay,
 system/vector/smoke no unexplained regressions. E1 needs B6 done.
 
-**S1. Safe instance API.** Tier `strong`. Needs: S1c, P1.
+**S1d1. Host CPU ROM/RAM bus.** Tier `strong` design, `cheap` implementation.
+Needs: S1c, S3a. Files: `src/nes.rs`, `src/nes_cpu.rs`, `src/nes_mapper.rs`,
+`src/bin/nes_reference.rs`, `src/lib.rs`, new `src/bus.rs` under supren-nes.
+Do: add per-context mandatory CPU bus vtable behind optional static table
+reference, plus four checked-by-mapper PRG bank offsets. Common banking always
+records normalized offsets; host-bus mode avoids constructing raw ROM pointers.
+CPU PRG and PRG-RAM reads/writes route host callbacks, retaining mapper-specific
+handlers and MMC1 protection order. OAM DMA and DMC reads use same mapped bus;
+no CPU cycle changes. Runner installs bus on approved seven mapper IDs, using
+its existing allocations during migration; other host mapper storage remains
+functional. Final owned API will replace those allocations with Host storage.
+No fake/sentinel ROM pointers. No new dependencies/configuration or alternate
+emulation algorithm. Gate: before/after 198 exact outputs plus 15 commercial
+traces/captures, CPU vectors, targeted PRG bank/DMA/RAM callback tests. This
+card does not finish allocation-free ownership or PPU host access.
+
+**S1. Safe instance API.** Tier `strong`. Needs: S1d1, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
 with exact-size line data preserving palette colors and emphasis,
@@ -666,9 +682,10 @@ Mirror `supren-games/src/gameboy/`. Firmware builds but is not flashed.
 
 **E1. Design note.** Tier `strong`. Needs: D4, D6, S2, S3, B4, B5, B6, T1, T2.
 Files: `docs/emulators/nes-supren-integration.md` (new).
-Do: concrete layout using the GB pieces: session scratch budget (frame
-240×224 one-byte indices = 53,760 B before emphasis metadata;
-16-bit pixels = 107,520 B; or line ring with `beam.rs`; pick by RAM math), RAM code, sound ring, page cache pool size for PRG + CHR
+Do: concrete layout using existing display strip buffers and GB session storage.
+No additional NES full-frame buffer in firmware. Reuse `STRIP_BUF_A/B` and
+existing packed RGB444 strip renderer; budget only bounded working-line scratch,
+shared RAM code, sound ring and page-cache pool for PRG + CHR
 (CHR-ROM is read ~80× per scanline: page cache last-page path or copying
 the active CHR banks into RAM, decided by host `working_set` numbers), PRG-RAM ownership fixed by S1; persistence must not add second copy.
 Inspect existing display/SD measurements; model panel transfer/refresh cadence,
@@ -707,8 +724,9 @@ ring + mixer voice as GB. Backlog recovery may prevent runaway buffering,
 but any such recovery during normal gameplay fails smoothness gate. Gate: B2 APU gates unchanged;
 host test: 10 minutes of a bench APU case, zero ring under/overflows.
 
-**E5. Firmware tasks + diagnostics build.** Tier `strong`. Needs: E2, E4.
-Files: `supren/src/tasks/nes_emu.rs` (new), reuse `gb_card.rs` card lending
+**E5. Firmware execution + diagnostics build.** Tier `strong`. Needs: E2, E4.
+Files: existing display/task integration; add `supren/src/tasks/nes_emu.rs` only
+if measured execution design needs separate task. Reuse `gb_card.rs` card lending
 (rename to shared only if needed), `memory.x` (`.nes_code` overlapping
 `.nes_session`, as GB), `nes/diag.rs` + `diag_off.rs` behind
 `nes-diagnostics`.
@@ -814,6 +832,7 @@ these exact values.
 | S1a | cheap | done |
 | S1b | cheap | done |
 | S1c | mixed | done |
+| S1d1 | mixed | done |
 | B6 | strong | pending |
 | S1 | strong | pending |
 | S2 | strong | pending |
@@ -1096,3 +1115,39 @@ and tested. No heap/dependencies/unsafe added to parser. Evidence in
 - S1c full default gates remain green with feature wiring. No banking/output
   algorithm or dependencies changed. S3 overall still needs owned API init
   rejection tests and final no_std target link proof.
+
+### Framebuffer clarification (user, 2026-10-25)
+
+User requires existing framebuffers to be reused. Current display source has
+no full-screen framebuffers: `supren/src/tasks/display.rs` owns `STRIP_BUF_A/B`
+and ping-pongs packed RGB444 strips through `renderer.render_strip_window`.
+GB additionally keeps its packed native frame inside shared `session_scratch`.
+
+NES firmware must use current display strip buffers/pipeline and shared GB/GBC
+session memory, without another full NES frame reservation. PC reference
+runner's full frame exists only for tests/screenshots and is not firmware RAM.
+Core working scanline is bounded scratch, not another full frame.
+
+E1 must design scanline/strip-paced stepping or equivalent bounded handoff so
+existing strips receive NES output without requiring a full-frame cache. Add
+resumable scanline execution only because this current buffer-reuse requirement
+needs it; prove frame-level traces unchanged. Do not force a new emulator task
+when existing render execution can meet measured budgets. DMA buffer ownership
+and audio pacing must remain explicit and safe. P1 RAM/stack gates unchanged.
+
+### S1d1 accepted (2026-10-25)
+
+- Approved mapper runner paths now fetch CPU PRG/RAM through per-context host
+  callbacks with normalized PRG bank offsets. Banking avoids constructing ROM
+  pointers in callback mode. Mapper overrides and MMC1 protection keep priority.
+- DMC and OAM DMA use mapped host reads, including SRAM DMA; focused tests
+  verify offsets, bank switches, protection, bytes and unchanged cycle charges.
+  Other host mapper pointer exceptions remain in existing contiguous storage.
+- Builds, two focused tests per profile, required vectors and corrected replay
+  pass; system43/43/probes unchanged. Direct198 outputs and15 commercial
+  trace/capture hashes unchanged. Crate fmt passes.
+- Evidence: `target/nes-type-probe/s1d1-*` and
+  `target/emulators/nes-run/s1d1-{build-debug,build-release,bus-debug,bus-release,vectors,accept,suites,fmt}.log`.
+- Existing host allocations still back callbacks during migration; this does
+  not prove allocation-free owned constructor. Next: CHR/PPU host bus with
+  MMC2 latch-order preservation, then pinned ownership/in-place initialization.

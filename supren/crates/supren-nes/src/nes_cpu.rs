@@ -192,9 +192,13 @@ unsafe extern "C" fn nes_read_cpu_inner(mut nes: *mut nes_t, mut address: uint16
                 .mapper_read_prg
                 .expect("non-null function pointer")(nes as *mut nes_t, address);
         }
-        return *(*nes).nes_cpu.prg_banks[((address as ::core::ffi::c_int
-            >> 13 as ::core::ffi::c_int)
-            - 4 as ::core::ffi::c_int) as usize]
+        let bank = ((address as ::core::ffi::c_uint >> 13 as ::core::ffi::c_uint) & 3) as usize;
+        if let Some(table) = (*nes).bus.table {
+            let offset = (*nes).prg_offsets[bank]
+                + (address as ::core::ffi::c_uint & 0x1fff as ::core::ffi::c_uint);
+            return (table.prg_read)((*nes).bus.data, offset);
+        }
+        return *(*nes).nes_cpu.prg_banks[bank]
             .offset((address as ::core::ffi::c_uint & 0x1fff as ::core::ffi::c_uint) as isize);
     }
     match address as ::core::ffi::c_int & 0xe000 as ::core::ffi::c_int {
@@ -236,6 +240,9 @@ unsafe extern "C" fn nes_read_cpu_inner(mut nes: *mut nes_t, mut address: uint16
                     nes as *mut nes_t, address
                 );
             }
+            if let Some(table) = (*nes).bus.table {
+                return (table.ram_read)((*nes).bus.data, address & 0x1fff);
+            }
             if !(*nes).nes_rom.sram.is_null() {
                 return *(*nes).nes_rom.sram.offset(
                     (address as ::core::ffi::c_int
@@ -263,6 +270,7 @@ unsafe extern "C" fn nes_readw_cpu(mut nes: *mut nes_t, mut address: uint16_t) -
 }
 #[inline]
 unsafe extern "C" fn nes_get_dma_address(mut nes: *mut nes_t, mut data: uint8_t) -> *mut uint8_t {
+    // Caller sends bus-backed pages through per-byte reads before this memcpy path.
     match data as ::core::ffi::c_int >> 5 as ::core::ffi::c_int {
         0 => {
             return (&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t).offset(
@@ -288,8 +296,9 @@ unsafe extern "C" fn nes_dma_needs_bus_read(
     mut nes: *const nes_t,
     mut data: uint8_t,
 ) -> ::core::ffi::c_int {
-    return (data as ::core::ffi::c_int >> 5 as ::core::ffi::c_int >= 4 as ::core::ffi::c_int
-        && (*nes).nes_mapper.mapper_read_prg.is_some()) as ::core::ffi::c_int;
+    let page = data as ::core::ffi::c_int >> 5 as ::core::ffi::c_int;
+    return ((page >= 4 && (*nes).nes_mapper.mapper_read_prg.is_some())
+        || (page >= 3 && (*nes).bus.table.is_some())) as ::core::ffi::c_int;
 }
 #[inline]
 unsafe extern "C" fn nes_write_cpu(mut nes: *mut nes_t, mut address: uint16_t, mut data: uint8_t) {
@@ -409,6 +418,11 @@ unsafe extern "C" fn nes_write_cpu(mut nes: *mut nes_t, mut address: uint16_t, m
                     .expect("non-null function pointer")(
                     nes as *mut nes_t, address, data
                 );
+            }
+            if let Some(table) = (*nes).bus.table {
+                (table.ram_write)((*nes).bus.data, address & 0x1fff, data);
+                (*nes).nes_rom.sram_dirty = 1 as uint8_t;
+                return;
             }
             if !(*nes).nes_rom.sram.is_null() {
                 *(*nes).nes_rom.sram.offset(
@@ -1843,6 +1857,148 @@ pub unsafe extern "C" fn nes_cpu_reset(mut nes: *mut nes_t) {
     nes_write_cpu(nes, 0x4015 as uint16_t, 0 as uint8_t);
     (*nes).nes_cpu.PC = nes_readw_cpu(nes, NES_VERCTOR_RESET as uint16_t);
     (*nes).nes_cpu.cycles = 7 as uint16_t;
+}
+
+#[cfg(test)]
+mod bus_callback_tests {
+    use super::{nes_cpu_dma_read, nes_read_cpu_inner, nes_write_cpu};
+    use crate::{bus::CpuBusVtable, nes, nes_mapper};
+    use core::ffi::c_void;
+    use std::vec::Vec;
+
+    struct MockBus {
+        prg: Vec<u8>,
+        ram: [u8; 8192],
+        prg_reads: Vec<u32>,
+        ram_reads: Vec<u16>,
+        ram_writes: Vec<(u16, u8)>,
+    }
+
+    unsafe fn prg_read(data: *mut c_void, offset: u32) -> u8 {
+        let bus = &mut *(data as *mut MockBus);
+        bus.prg_reads.push(offset);
+        bus.prg[offset as usize]
+    }
+
+    unsafe fn ram_read(data: *mut c_void, offset: u16) -> u8 {
+        let bus = &mut *(data as *mut MockBus);
+        bus.ram_reads.push(offset);
+        bus.ram[offset as usize]
+    }
+
+    unsafe fn ram_write(data: *mut c_void, offset: u16, value: u8) {
+        let bus = &mut *(data as *mut MockBus);
+        bus.ram_writes.push((offset, value));
+        bus.ram[offset as usize] = value;
+    }
+
+    static BUS: CpuBusVtable = CpuBusVtable {
+        prg_read,
+        ram_read,
+        ram_write,
+    };
+
+    unsafe fn install_bus(nes: *mut nes::nes_t, bus: &mut MockBus) {
+        (*nes).bus = crate::bus::BusCallbacks {
+            data: bus as *mut MockBus as *mut c_void,
+            table: Some(&BUS),
+        };
+    }
+
+    unsafe fn new_context() -> *mut nes::nes_t {
+        let nes = nes::nes_init();
+        assert!(!nes.is_null());
+        nes
+    }
+
+    #[test]
+    fn host_prg_banking_and_dma_use_normalized_offsets() {
+        let mut bus = MockBus {
+            prg: (0..8 * 8192)
+                .map(|offset| (offset / 8192 + 0x10) as u8)
+                .collect(),
+            ram: [0; 8192],
+            prg_reads: Vec::new(),
+            ram_reads: Vec::new(),
+            ram_writes: Vec::new(),
+        };
+        let nes = unsafe { new_context() };
+        unsafe {
+            (*nes).nes_rom.prg_rom_size = 4;
+            (*nes).nes_rom.prg_rom = bus.prg.as_mut_ptr();
+            install_bus(nes, &mut bus);
+
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 1);
+            assert!((*nes).nes_cpu.prg_banks[0].is_null());
+            assert_eq!((*nes).prg_offsets[0], 8192);
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x11);
+
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 2);
+            assert_eq!((*nes).prg_offsets[0], 16384);
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x12);
+            assert_eq!(bus.prg_reads, [8192, 16384]);
+
+            assert_eq!(nes_cpu_dma_read(nes, 0x8005), 0x12);
+            assert_eq!(nes_cpu_dma_read(nes, 0x6005), 0);
+            assert_eq!(*bus.prg_reads.last().unwrap(), 16389);
+            assert_eq!(*bus.ram_reads.last().unwrap(), 5);
+
+            (*nes).nes_cpu.cycles = 0;
+            nes_write_cpu(nes, 0x4014, 0x80);
+            assert_eq!((*nes).nes_cpu.cycles, 513);
+            for index in 0..256 {
+                assert_eq!((*nes).nes_ppu.c2rust_unnamed_5.oam_data[index], 0x12);
+            }
+
+            for (index, byte) in bus.ram.iter_mut().enumerate() {
+                *byte = index as u8;
+            }
+            nes_write_cpu(nes, 0x4014, 0x60);
+            assert_eq!((*nes).nes_cpu.cycles, 1027);
+            for index in 0..256 {
+                assert_eq!((*nes).nes_ppu.c2rust_unnamed_5.oam_data[index], index as u8);
+            }
+            assert_eq!(bus.prg_reads.len(), 2 + 1 + 256);
+            assert_eq!(bus.ram_reads.len(), 1 + 256);
+            nes::nes_deinit(nes);
+        }
+    }
+
+    #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
+    #[test]
+    fn host_sram_callbacks_follow_mmc1_write_protection() {
+        use crate::nes_mapper::nes_mapper1::mapper1_register_t;
+
+        let mut bus = MockBus {
+            prg: vec![0; 8 * 8192],
+            ram: [0x5a; 8192],
+            prg_reads: Vec::new(),
+            ram_reads: Vec::new(),
+            ram_writes: Vec::new(),
+        };
+        let nes = unsafe { new_context() };
+        let mut registers = Box::new(unsafe { core::mem::zeroed::<mapper1_register_t>() });
+        registers.prg_bank = 0x10;
+        unsafe {
+            (*nes).nes_rom.mapper_number = 1;
+            (*nes).nes_mapper.mapper_register = &mut *registers as *mut _ as *mut c_void;
+            install_bus(nes, &mut bus);
+
+            assert_eq!(nes_read_cpu_inner(nes, 0x6000), 0);
+            nes_write_cpu(nes, 0x6000, 0x33);
+            assert!(bus.ram_reads.is_empty());
+            assert!(bus.ram_writes.is_empty());
+
+            registers.prg_bank = 0;
+            assert_eq!(nes_read_cpu_inner(nes, 0x6000), 0x5a);
+            nes_write_cpu(nes, 0x6001, 0x33);
+            assert_eq!(bus.ram_writes, [(1, 0x33)]);
+            assert_eq!(bus.ram[1], 0x33);
+            assert_eq!((*nes).nes_rom.sram_dirty, 1);
+            (*nes).nes_mapper.mapper_register = core::ptr::null_mut();
+            nes::nes_deinit(nes);
+        }
+    }
 }
 #[no_mangle]
 pub unsafe extern "C" fn nes_cpu_init(mut nes: *mut nes_t) {

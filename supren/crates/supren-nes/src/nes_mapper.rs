@@ -536,9 +536,13 @@ pub unsafe extern "C" fn nes_load_prgrom_8k(
     mut src: uint16_t,
 ) -> ::core::ffi::c_int {
     src = nes_prgrom_8k_wrap(nes, src);
-    (*nes).nes_cpu.prg_banks[des as usize] = (*nes).nes_rom.prg_rom.offset(
-        (8 as ::core::ffi::c_int * 1024 as ::core::ffi::c_int * src as ::core::ffi::c_int) as isize,
-    );
+    let offset = 8192u32 * src as u32;
+    (*nes).prg_offsets[des as usize] = offset;
+    if (*nes).bus.table.is_some() {
+        (*nes).nes_cpu.prg_banks[des as usize] = ::core::ptr::null_mut();
+    } else {
+        (*nes).nes_cpu.prg_banks[des as usize] = (*nes).nes_rom.prg_rom.offset(offset as isize);
+    }
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
 #[no_mangle]

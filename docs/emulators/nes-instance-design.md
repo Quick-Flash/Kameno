@@ -47,8 +47,8 @@ test outputs, not restorable emulator state.
   reducing manual drift, not an approved implementation. It needs proof that
   every translation unit is covered and that host mapper regressions and FFI
   layout checks still pass.
-- [`nes_rom.rs`](../../supren/crates/supren-nes/src/nes_rom.rs) loads complete
-  PRG and CHR images into allocations. `nes_mapper.rs` banking helpers install
+- [`nes_rom.rs`](../../supren/crates/supren-nes/src/nes_rom.rs) file loader allocates complete PRG/CHR images; raw image loader borrows
+  caller-owned PRG/CHR ROM and allocates only writable backing where needed. `nes_mapper.rs` banking helpers install
   raw pointers into CPU PRG banks and PPU CHR banks. CPU reads and DMA in
   `nes_cpu.rs`, and CHR reads/writes in `nes_ppu.rs`, dereference those
   pointers. DMA currently returns a direct PRG pointer, so host-backed ROM
@@ -148,3 +148,11 @@ outputs match before/after in both profiles (198 pairs); full commercial smoke
 hashes unchanged. Vector/replay/system gates and crate format check pass.
 Context size unchanged254,952 bytes. This removes layout drift before shrinking
 frame storage; owned lifetime, ROM bus and callbacks remain S1 work.
+
+## Existing display buffers (user clarification)
+
+Firmware reuses `STRIP_BUF_A/B` from `supren/src/tasks/display.rs`, not a new
+full NES framebuffer. Shared GB/GBC session memory remains fixed. Streaming
+core scanline and PC runner frame are distinct: only PC runner retains full
+ARGB for regression evidence. Strip-paced VM execution/ownership belongs to
+S1/E1 design and must preserve frame-level traces and audio behavior.

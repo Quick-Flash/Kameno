@@ -220,8 +220,15 @@ struct RunnerState {
     pcm_hash: u64,
     frame: Vec<u32>,
     raw_write_failed: bool,
+    prg_rom: *mut uint8_t,
+    prg_ram: *mut uint8_t,
 }
 static RUNNER_CONFIG: std::sync::OnceLock<RunnerConfig> = std::sync::OnceLock::new();
+static RUNNER_CPU_BUS: supren_nes::bus::CpuBusVtable = supren_nes::bus::CpuBusVtable {
+    prg_read: runner_prg_read,
+    ram_read: runner_ram_read,
+    ram_write: runner_ram_write,
+};
 
 #[no_mangle]
 pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
@@ -230,6 +237,8 @@ pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
         pcm_hash: 14695981039346656037,
         frame: vec![0; NES_DRAW_SIZE as usize],
         raw_write_failed: false,
+        prg_rom: ::core::ptr::null_mut(),
+        prg_ram: ::core::ptr::null_mut(),
     });
     (*nes).output = supren_nes::output::OutputCallbacks {
         data: Box::into_raw(state) as *mut ::core::ffi::c_void,
@@ -243,6 +252,10 @@ pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
 #[no_mangle]
 pub unsafe extern "C" fn nes_deinitex(nes: *mut nes_t) -> ::core::ffi::c_int {
     let data = (*nes).output.data as *mut RunnerState;
+    (*nes).bus = supren_nes::bus::BusCallbacks {
+        data: ::core::ptr::null_mut(),
+        table: None,
+    };
     (*nes).output = supren_nes::output::OutputCallbacks {
         data: ::core::ptr::null_mut(),
         line: None,
@@ -253,6 +266,50 @@ pub unsafe extern "C" fn nes_deinitex(nes: *mut nes_t) -> ::core::ffi::c_int {
         drop(Box::from_raw(data));
     }
     0
+}
+
+unsafe fn runner_prg_read(data: *mut ::core::ffi::c_void, offset: u32) -> u8 {
+    let state = &mut *(data as *mut RunnerState);
+    *state.prg_rom.add(offset as usize)
+}
+
+unsafe fn runner_ram_read(data: *mut ::core::ffi::c_void, offset: u16) -> u8 {
+    let state = &mut *(data as *mut RunnerState);
+    *state.prg_ram.add((offset & 0x1fff) as usize)
+}
+
+unsafe fn runner_ram_write(data: *mut ::core::ffi::c_void, offset: u16, value: u8) {
+    let state = &mut *(data as *mut RunnerState);
+    *state.prg_ram.add((offset & 0x1fff) as usize) = value;
+}
+
+unsafe fn runner_install_cpu_bus(nes: *mut nes_t) {
+    if !matches!((*nes).nes_rom.mapper_number, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
+        return;
+    }
+    let state = (*nes).output.data as *mut RunnerState;
+    (*state).prg_rom = (*nes).nes_rom.prg_rom;
+    (*state).prg_ram = (*nes).nes_rom.sram;
+    (*nes).bus = supren_nes::bus::BusCallbacks {
+        data: state as *mut ::core::ffi::c_void,
+        table: Some(&RUNNER_CPU_BUS),
+    };
+    for bank in &mut (*nes).nes_cpu.prg_banks {
+        *bank = ::core::ptr::null_mut();
+    }
+}
+
+unsafe fn runner_clear_cpu_bus_for_unload(nes: *mut nes_t) {
+    let state = (*nes).output.data as *mut RunnerState;
+    (*nes).bus = supren_nes::bus::BusCallbacks {
+        data: ::core::ptr::null_mut(),
+        table: None,
+    };
+    if !state.is_null() && !(*state).prg_rom.is_null() {
+        for (index, bank) in (*nes).nes_cpu.prg_banks.iter_mut().enumerate() {
+            *bank = (*state).prg_rom.add((*nes).prg_offsets[index] as usize);
+        }
+    }
 }
 
 unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8; 256], _mask: u8) {
@@ -415,9 +472,11 @@ unsafe fn main_0(
         free(rom as *mut ::core::ffi::c_void);
         return 2 as ::core::ffi::c_int;
     }
+    runner_install_cpu_bus(nes);
     nes_run(nes);
     let raw_write_failed = !(*nes).output.data.is_null()
         && (*((*nes).output.data as *const RunnerState)).raw_write_failed;
+    runner_clear_cpu_bus_for_unload(nes);
     nes_unload_rom(nes);
     nes_deinit(nes);
     free(rom as *mut ::core::ffi::c_void);
