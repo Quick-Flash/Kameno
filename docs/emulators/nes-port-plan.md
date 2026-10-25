@@ -917,21 +917,24 @@ these exact values.
 | S1e | cheap | done |
 | S1f | strong | done |
 | S1g | mixed | done |
+| S1h / D1 | mixed | done |
 | B6 | strong | done |
 | B7 | strong | omitted (existing fallback correct; audit complete) |
-| S1 | strong | pending |
+| S1 | strong | done |
 | S2 | strong | pending |
 | S3a | cheap | done |
-| S3 | strong | pending |
+| S3 | strong | done |
 | B3 | — | omitted (battery saves only, P1) |
 | B4 | strong | done |
 | B5 | strong | pending |
-| D1 | cheap | pending |
+| D1 | cheap | done (S1h) |
 | D2 | strong | pending |
 | D3 | strong | pending |
 | D4 | strong | pending |
 | D6 | cheap | pending |
-| C1–C9, T1, T2 | cheap | pending |
+| C1–C9 | mixed | conditional cleanup; pending audit |
+| T1 | mixed | done |
+| T2 | mixed | ready |
 | E1 | strong | pending |
 | E2 | strong | pending |
 | E3 | cheap | pending |
@@ -1338,3 +1341,28 @@ commercial traces/capture sets exact. Evidence: `target/nes-type-probe/s1g-*`,
 Next no_std probe failed at dependency c2rust-bitfields: existing no_std feature
 not enabled. Inspect/fix actual target build and link next; this is not hardware
 blocker and S1 remains incomplete.
+
+### S1h / D1 accepted; S1/S3/T1 complete (2026-10-25)
+
+Library is no_std outside unit tests; existing bitfield dependency now enables
+its no_std feature. Bare-metal mapper init excludes legacy heap allocation and
+deinit callback registration, retaining same emulation algorithm. Missing
+register backing returns before use; owned constructor supplies backing before
+init. MMC3 protection storage is inline. Host legacy storage remains unchanged.
+
+`python3 -B tools/emulators/nes-no-std-link.py` builds actual debug/release
+Cortex-M33 ELFs with computed non-slice ROM and all seven selected features.
+Symbol gate rejects std/alloc/legacy allocator/soft-float routines. Exact VM
+symbol is12,216 bytes; two8KiB cartridge RAM arrays make BSS28,600 bytes.
+Release text49,670 and rodata3,078 bytes. This standalone linker probe proves
+dependency readiness, not firmware RAM reservations, hot-code cost or speed.
+Report: `target/emulators/nes-no-std-link/report.json`; symbol lists beside it.
+
+Debug/release23 unit tests pass (external vector test normally ignored); explicit
+vectors, corrected replay17/17 each, system43/43 and commercial15/15 pass.
+All15 commercial trace/capture sets unchanged. Evidence: nes-run/s1h logs and
+`target/nes-type-probe/s1h-smoke-comparison.json`. Header parser plus owned
+constructor/feature-error tests and supported NES2 commercial corpus complete
+T1; S1 target size, pinned ownership, two-instance, no-heap and runner gates
+now proven. S3 target selected-feature link and disabled-mapper tests proven.
+Next: explicit T2 bank tables, battery persistence, PAL corrections and benches.

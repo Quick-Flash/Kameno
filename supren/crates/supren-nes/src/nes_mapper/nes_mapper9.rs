@@ -161,10 +161,13 @@ unsafe extern "C" fn mapper9_update_prg(mut nes: *mut nes_t) {
 }
 unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     if (*nes).nes_mapper.mapper_register.is_null() {
-        (*nes).nes_mapper.mapper_register = nes_mapper_register_alloc(
-            nes as *mut nes_t,
-            ::core::mem::size_of::<mapper9_reg_t>() as uint16_t,
-        );
+        #[cfg(not(target_os = "none"))]
+        {
+            (*nes).nes_mapper.mapper_register = nes_mapper_register_alloc(
+                nes as *mut nes_t,
+                ::core::mem::size_of::<mapper9_reg_t>() as uint16_t,
+            );
+        }
         if (*nes).nes_mapper.mapper_register.is_null() {
             return;
         }
@@ -306,9 +309,12 @@ unsafe extern "C" fn nes_mapper_ppu(mut nes: *mut nes_t, mut address: uint16_t) 
 pub unsafe extern "C" fn nes_mapper9_init(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     (*nes).nes_mapper.mapper_init = Some(nes_mapper_init as unsafe extern "C" fn(*mut nes_t) -> ())
         as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
-    (*nes).nes_mapper.mapper_deinit =
-        Some(nes_mapper_deinit as unsafe extern "C" fn(*mut nes_t) -> ())
-            as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
+    #[cfg(not(target_os = "none"))]
+    {
+        (*nes).nes_mapper.mapper_deinit =
+            Some(nes_mapper_deinit as unsafe extern "C" fn(*mut nes_t) -> ())
+                as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
+    }
     (*nes).nes_mapper.mapper_write =
         Some(nes_mapper_write as unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ())
             as Option<unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ()>;

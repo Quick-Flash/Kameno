@@ -320,10 +320,13 @@ unsafe extern "C" fn mapper4_update_banks(mut nes: *mut nes_t) {
 }
 unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     if (*nes).nes_mapper.mapper_register.is_null() {
-        (*nes).nes_mapper.mapper_register = nes_mapper_register_alloc(
-            nes as *mut nes_t,
-            ::core::mem::size_of::<mapper4_register_t>() as uint16_t,
-        );
+        #[cfg(not(target_os = "none"))]
+        {
+            (*nes).nes_mapper.mapper_register = nes_mapper_register_alloc(
+                nes as *mut nes_t,
+                ::core::mem::size_of::<mapper4_register_t>() as uint16_t,
+            );
+        }
         if (*nes).nes_mapper.mapper_register.is_null() {
             return;
         }
@@ -354,6 +357,7 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     if (*nes).nes_rom.chr_rom_size as ::core::ffi::c_int == 0 as ::core::ffi::c_int {
         nes_load_chrrom_8k(nes as *mut nes_t, 0 as uint8_t, 0 as uint16_t);
     }
+    #[cfg(not(target_os = "none"))]
     if !(*nes).owned_storage && (*nes).nes_rom.sram.is_null() {
         (*nes).nes_rom.sram = nes_malloc(SRAM_SIZE) as *mut uint8_t;
         if !(*nes).nes_rom.sram.is_null() {
@@ -381,7 +385,14 @@ unsafe extern "C" fn nes_mapper_apu_write(
             (*mapper_reg).prot_ram = if (*nes).owned_storage {
                 (*nes).owned_protection_ram
             } else {
-                nes_malloc(MAPPER4_PROTECT_RAM_SIZE as ::core::ffi::c_int) as *mut uint8_t
+                #[cfg(not(target_os = "none"))]
+                {
+                    nes_malloc(MAPPER4_PROTECT_RAM_SIZE as ::core::ffi::c_int) as *mut uint8_t
+                }
+                #[cfg(target_os = "none")]
+                {
+                    return;
+                }
             };
             if !(*mapper_reg).prot_ram.is_null() {
                 nes_memset(
@@ -501,9 +512,12 @@ unsafe extern "C" fn mapper4_state_reapply(mut nes: *mut nes_t) {
 pub unsafe extern "C" fn nes_mapper4_init(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     (*nes).nes_mapper.mapper_init = Some(nes_mapper_init as unsafe extern "C" fn(*mut nes_t) -> ())
         as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
-    (*nes).nes_mapper.mapper_deinit =
-        Some(nes_mapper_deinit as unsafe extern "C" fn(*mut nes_t) -> ())
-            as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
+    #[cfg(not(target_os = "none"))]
+    {
+        (*nes).nes_mapper.mapper_deinit =
+            Some(nes_mapper_deinit as unsafe extern "C" fn(*mut nes_t) -> ())
+                as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
+    }
     (*nes).nes_mapper.mapper_write =
         Some(nes_mapper_write as unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ())
             as Option<unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ()>;

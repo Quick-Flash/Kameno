@@ -220,3 +220,13 @@ Existing trace formatter receives explicit RAM; no context copies or fake SRAM
 pointers. Extra host mappers retain legacy storage, with same execution code.
 Direct198 outputs and all15 commercial trace/capture sets remain identical;
 vector/replay/system gates pass. no_std/link proof still pending.
+
+## S1h target proof
+
+Actual Cortex-M33 no_std debug/release link succeeds with all seven mapper
+features and computed ROM Host. VM symbol12,216 bytes; external cartridge RAM
+16,384 bytes. Release text49,670 bytes, rodata3,078 bytes. Symbol scan finds no
+allocator/std/soft-float routines. Bare-metal init excludes legacy allocation
+and deinit registration; same bank/CPU/PPU/APU code remains. Repro command:
+`python3 -B tools/emulators/nes-no-std-link.py`. Whole-firmware session/RAM and
+stack comparisons remain E/D gates; standalone sizes do not establish those.
