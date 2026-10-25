@@ -18,7 +18,7 @@ scope and baseline/correction policy are in [the work plan](../emulator-port-pla
 The old `emulator-rust-port-plan.md` is a redirect, not another task queue.
 NES translation remains
 blocked by measured upstream defects; Luna can execute diagnosis card N1 in
-[nes.md](nes.md). These are host tasks. No firmware, RGB444, display, or RP2350 work.
+[nes.md](nes.md); the full NES sequence is [nes-port-plan.md](nes-port-plan.md). These are host tasks. No firmware, RGB444, display, or RP2350 work.
 
 ## Reproduce preparation
 
