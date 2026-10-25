@@ -207,6 +207,14 @@ both profiles; record count. Under ~10 s per profile (see the
 Stop if: real CPU failures appear. Each becomes its own diagnosis card (strong)
 appended after B1; do not fix inside B1.
 
+**B1a. AHX/TAS high-byte defect.** Tier `strong`. Needs: B1. Found by A1
+([nes-cpu-diagnosis.md](nes-cpu-diagnosis.md)): `9F` AHX abs,Y, `93` AHX
+(zp),Y and `9B` TAS use the same `(address>>8)+1` from the already-indexed
+address with no page-cross handling that A3 fixes for SHX/SHY. No current
+gate covers them. Diagnose against B1's vectors (these are on B1's unstable
+probe list; decide per opcode whether the vectors' stable behavior is a
+gate), propose a pinned patch as a new correction file, same rules as A3.
+
 **B2. System ROM suites.** Tier `strong`. Needs: A4.
 Files: `tools/emulators/fixtures.json` (new NES entries only, marked
 `required`/`probe`), `tools/emulators/nes-suites.py` (new),
@@ -499,11 +507,12 @@ these exact values.
 | Card | Tier | Status |
 | --- | --- | --- |
 | P0 | user | done |
-| A1 (N1) | strong | ready |
-| A2 (N2) | strong | blocked |
+| A1 (N1) | strong | done |
+| A2 (N2) | strong | ready |
 | A3 | strong | blocked |
 | A4 (N3) | cheap | blocked |
 | B1 | strong | blocked |
+| B1a | strong | blocked |
 | B2 | strong | blocked |
 | S1 | strong | blocked |
 | S2 | strong | blocked |
