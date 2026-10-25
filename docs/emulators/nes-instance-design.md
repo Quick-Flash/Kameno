@@ -211,3 +211,12 @@ reject cleanly. Test Host includes 16 KiB inline RAM; complete host-sized wrappe
 is 28,936 bytes. This is not target runtime accounting. Miri unavailable in
 installed toolchain; no Miri claim. Full regression gates and runner migration
 remain separate acceptance steps.
+
+## S1g runner result
+
+Selected-mapper host runner now uses owned lifecycle by default. Safe split
+accessor borrows immutable core and mutable Host between steps for tracing.
+Existing trace formatter receives explicit RAM; no context copies or fake SRAM
+pointers. Extra host mappers retain legacy storage, with same execution code.
+Direct198 outputs and all15 commercial trace/capture sets remain identical;
+vector/replay/system gates pass. no_std/link proof still pending.

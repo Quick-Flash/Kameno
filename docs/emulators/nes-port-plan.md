@@ -569,6 +569,21 @@ allocation calls. Gate debug/release tests/builds and current replay/system/
 vector/smoke unchanged before runner migration. S1 remains incomplete until
 runner uses owned API and no_std target linkage/size gates pass.
 
+**S1g. Runner uses owned selected-mapper lifecycle.** Tier `mixed`.
+Needs: S1f. Files: `src/bin/nes_reference.rs`, `src/instance.rs` (one safe
+split accessor for immutable trace context plus mutable Host only), tests/docs.
+PC Host owns test RAM/full output frame and borrows loaded image; selected
+mappers0/1/2/3/4/7/9 must use Nes<H> initializer/stepping/drop by default.
+Extra host mappers retain legacy storage, same shared execution algorithms.
+Refactor existing trace formatter for explicit RAM input; preserve trace fields,
+input timing, raw captures/error exits and all CLI behavior. No fake core SRAM
+pointer and no per-frame context copies. Owned default path must not silently
+fall back after unsupported-board/backing/init errors. Known ROM DB override to
+extra host mapper may use that mapper's legacy storage. Gate: direct198 output
+comparisons, all15 commercial trace/capture sets exact, corrected replay17/17
+per profile, vectors/system43/43, focused API tests/mapper feature builds/fmt.
+No timing corrections or golden updates authorized by this card.
+
 **S1. Safe instance API.** Tier `strong`. Needs: S1e, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
@@ -901,7 +916,7 @@ these exact values.
 | S1d2 | mixed | done |
 | S1e | cheap | done |
 | S1f | strong | done |
-| S1g | mixed | next |
+| S1g | mixed | done |
 | B6 | strong | done |
 | B7 | strong | omitted (existing fallback correct; audit complete) |
 | S1 | strong | pending |
@@ -1305,3 +1320,21 @@ and commercial15/15 pass; all commercial traces/captures unchanged. Evidence:
 `target/nes-type-probe/s1f-smoke-comparison.json`. These corpus gates still use
 legacy runner lifecycle; S1g must migrate selected mapper runner to owned API
 and rerun full corpus before S1 acceptance. no_std/target-size proof remains.
+
+### S1g accepted (2026-10-25)
+
+Approved-mapper runner now constructs pinned Nes<H>, executes owned lifecycle
+and drops Host normally. PC Host owns RAM/output frame and borrows ROM image.
+Trace formatter takes explicit SRAM backing, avoiding fake core pointers and
+per-frame context copies. Extra host mappers keep existing storage and common
+execution algorithms. Unsupported owned board/init errors exit2 without fallback.
+
+Direct198 comparisons against saved pre-owned baseline exact. Corrected replay
+17/17 per profile, required vectors and system43/43/probes unchanged. All15
+commercial traces/capture sets exact. Evidence: `target/nes-type-probe/s1g-*`,
+`target/emulators/nes-run/s1g-*.log`,
+`target/emulators/nes-smoke/s1g-release.json`. No golden changes.
+
+Next no_std probe failed at dependency c2rust-bitfields: existing no_std feature
+not enabled. Inspect/fix actual target build and link next; this is not hardware
+blocker and S1 remains incomplete.

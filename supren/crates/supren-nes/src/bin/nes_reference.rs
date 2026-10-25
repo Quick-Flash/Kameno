@@ -225,6 +225,20 @@ struct RunnerState {
     prg_ram: *mut uint8_t,
     chr: *mut uint8_t,
 }
+impl RunnerState {
+    fn new() -> Self {
+        Self {
+            frames: 0,
+            pcm_hash: 14695981039346656037,
+            frame: vec![0; NES_DRAW_SIZE as usize],
+            raw_write_failed: false,
+            region: supren_nes::cartridge::Region::Ntsc,
+            prg_rom: ::core::ptr::null_mut(),
+            prg_ram: ::core::ptr::null_mut(),
+            chr: ::core::ptr::null_mut(),
+        }
+    }
+}
 static RUNNER_CONFIG: std::sync::OnceLock<RunnerConfig> = std::sync::OnceLock::new();
 static RUNNER_CPU_BUS: supren_nes::bus::BusVtable = supren_nes::bus::BusVtable {
     prg_read: runner_prg_read,
@@ -236,16 +250,7 @@ static RUNNER_CPU_BUS: supren_nes::bus::BusVtable = supren_nes::bus::BusVtable {
 
 #[no_mangle]
 pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
-    let state = Box::new(RunnerState {
-        frames: 0,
-        pcm_hash: 14695981039346656037,
-        frame: vec![0; NES_DRAW_SIZE as usize],
-        raw_write_failed: false,
-        region: supren_nes::cartridge::Region::Ntsc,
-        prg_rom: ::core::ptr::null_mut(),
-        prg_ram: ::core::ptr::null_mut(),
-        chr: ::core::ptr::null_mut(),
-    });
+    let state = Box::new(RunnerState::new());
     (*nes).output = supren_nes::output::OutputCallbacks {
         data: Box::into_raw(state) as *mut ::core::ffi::c_void,
         line: Some(runner_line),
@@ -368,6 +373,25 @@ unsafe fn runner_audio(data: *mut ::core::ffi::c_void, samples: &[u8]) {
 
 unsafe fn runner_frame(data: *mut ::core::ffi::c_void, nes: *mut nes_t) {
     let state = &mut *(data as *mut RunnerState);
+    emit_frame(state, nes, (*nes).nes_rom.sram);
+    let config = RUNNER_CONFIG.get().expect("runner config initialized");
+    if !config.input_masks.is_empty() {
+        (*nes).nes_cpu.joypad.c2rust_unnamed.joypad = next_buttons(state.frames);
+    }
+    if state.frames >= config.limit {
+        (*nes).nes_quit = 1;
+    }
+}
+fn next_buttons(frame: u32) -> u16 {
+    let config = RUNNER_CONFIG.get().expect("runner config initialized");
+    config
+        .input_masks
+        .binary_search_by_key(&frame.saturating_add(1), |(frame, _)| *frame)
+        .ok()
+        .map(|index| config.input_masks[index].1)
+        .unwrap_or(0)
+}
+unsafe fn emit_frame(state: &mut RunnerState, nes: *const nes_t, sram: *mut u8) {
     let config = RUNNER_CONFIG.get().expect("runner config initialized");
     state.frames = state.frames.wrapping_add(1);
     let current_frame = state.frames;
@@ -385,10 +409,10 @@ unsafe fn runner_frame(data: *mut ::core::ffi::c_void, nes: *mut nes_t) {
         memory = (memory ^ (*nes).nes_cpu.cpu_ram[i] as uint64_t).wrapping_mul(1099511628211);
         i += 1;
     }
-    if !(*nes).nes_rom.sram.is_null() {
+    if !sram.is_null() {
         let mut i = 0usize;
         while i < 8192 {
-            memory = (memory ^ *(*nes).nes_rom.sram.add(i) as uint64_t).wrapping_mul(1099511628211);
+            memory = (memory ^ *sram.add(i) as uint64_t).wrapping_mul(1099511628211);
             i += 1;
         }
     }
@@ -403,14 +427,6 @@ unsafe fn runner_frame(data: *mut ::core::ffi::c_void, nes: *mut nes_t) {
                 state.raw_write_failed = true;
             }
         }
-    }
-    if !config.input_masks.is_empty() {
-        (*nes).nes_cpu.joypad.c2rust_unnamed.joypad = config
-            .input_masks
-            .binary_search_by_key(&current_frame.saturating_add(1), |(frame, _)| *frame)
-            .ok()
-            .map(|index| config.input_masks[index].1)
-            .unwrap_or(0);
     }
     printf(
         b"%u %04x %02x %02x %02x %02x %02x %u %016llx %016llx %016llx\0" as *const u8
@@ -427,36 +443,116 @@ unsafe fn runner_frame(data: *mut ::core::ffi::c_void, nes: *mut nes_t) {
         hash as ::core::ffi::c_ulonglong,
         state.pcm_hash as ::core::ffi::c_ulonglong,
     );
-    if !(*nes).nes_rom.sram.is_null() {
+    if !sram.is_null() {
         printf(
             b" %02x%02x%02x%02x\0" as *const u8 as *const ::core::ffi::c_char,
-            *(*nes).nes_rom.sram.offset(0) as ::core::ffi::c_int,
-            *(*nes).nes_rom.sram.offset(1) as ::core::ffi::c_int,
-            *(*nes).nes_rom.sram.offset(2) as ::core::ffi::c_int,
-            *(*nes).nes_rom.sram.offset(3) as ::core::ffi::c_int,
+            *sram.offset(0) as ::core::ffi::c_int,
+            *sram.offset(1) as ::core::ffi::c_int,
+            *sram.offset(2) as ::core::ffi::c_int,
+            *sram.offset(3) as ::core::ffi::c_int,
         );
-        if *(*nes).nes_rom.sram.offset(1) as ::core::ffi::c_int == 0xde
-            && *(*nes).nes_rom.sram.offset(2) as ::core::ffi::c_int == 0xb0
-            && *(*nes).nes_rom.sram.offset(3) as ::core::ffi::c_int == 0x61
+        if *sram.offset(1) as ::core::ffi::c_int == 0xde
+            && *sram.offset(2) as ::core::ffi::c_int == 0xb0
+            && *sram.offset(3) as ::core::ffi::c_int == 0x61
         {
             fprintf(
                 stderr,
                 b"status=%u \0" as *const u8 as *const ::core::ffi::c_char,
-                *(*nes).nes_rom.sram.offset(0) as ::core::ffi::c_int,
+                *sram.offset(0) as ::core::ffi::c_int,
             );
             let mut i = 4usize;
-            while i < 8192 && *(*nes).nes_rom.sram.add(i) != 0 {
-                fputc(*(*nes).nes_rom.sram.add(i) as ::core::ffi::c_int, stderr);
+            while i < 8192 && *sram.add(i) != 0 {
+                fputc(*sram.add(i) as ::core::ffi::c_int, stderr);
                 i += 1;
             }
             fputc('\n' as i32, stderr);
         }
     }
     putchar('\n' as i32);
-    if current_frame >= config.limit {
-        (*nes).nes_quit = 1;
+}
+
+struct OwnedRunnerHost<'a> {
+    rom: &'a [u8],
+    ram: [u8; 8192],
+    chr_ram: [u8; 8192],
+    output: RunnerState,
+}
+impl supren_nes::Host for OwnedRunnerHost<'_> {
+    fn rom_len(&self) -> u32 {
+        self.rom.len() as u32
+    }
+    fn rom_read(&mut self, offset: u32) -> u8 {
+        self.rom[offset as usize]
+    }
+    fn prg_ram_len(&self) -> u32 {
+        8192
+    }
+    fn prg_ram_read(&mut self, offset: u16) -> u8 {
+        self.ram[offset as usize]
+    }
+    fn prg_ram_write(&mut self, offset: u16, value: u8) {
+        self.ram[offset as usize] = value;
+    }
+    fn chr_ram_len(&self) -> u32 {
+        8192
+    }
+    fn chr_ram_read(&mut self, offset: u32) -> u8 {
+        self.chr_ram[offset as usize]
+    }
+    fn chr_ram_write(&mut self, offset: u32, value: u8) {
+        self.chr_ram[offset as usize] = value;
+    }
+    fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8) {
+        unsafe {
+            runner_line(
+                (&mut self.output as *mut RunnerState).cast(),
+                y,
+                indices,
+                mask,
+            );
+        }
+    }
+    fn audio(&mut self, samples: &[u8]) {
+        unsafe {
+            runner_audio((&mut self.output as *mut RunnerState).cast(), samples);
+        }
     }
 }
+fn run_owned(rom: &[u8]) -> Result<i32, supren_nes::InitError> {
+    let host = OwnedRunnerHost {
+        rom,
+        ram: [0; 8192],
+        chr_ram: [0; 8192],
+        output: RunnerState::new(),
+    };
+    let mut slot = Box::<supren_nes::Nes<OwnedRunnerHost<'_>>>::new_uninit();
+    let mut vm = unsafe { supren_nes::Nes::init_in_place(slot.as_mut_ptr(), host)? };
+    let region = vm.cartridge().region;
+    vm.as_mut().host_mut().output.region = region;
+    let config = RUNNER_CONFIG.get().expect("runner config initialized");
+    for _ in 0..config.limit.max(1) {
+        vm.as_mut().run_frame();
+        let (context, host) = vm.as_mut().context_and_host();
+        unsafe {
+            emit_frame(&mut host.output, context, host.ram.as_mut_ptr());
+        }
+        let frame = host.output.frames;
+        if !config.input_masks.is_empty() {
+            vm.as_mut().set_buttons(next_buttons(frame));
+        }
+    }
+    let failed = vm.host().output.raw_write_failed;
+    unsafe {
+        ::core::ptr::drop_in_place(slot.as_mut_ptr());
+    }
+    if failed {
+        eprintln!("failed to write raw frame capture");
+        Ok(2)
+    } else {
+        Ok(0)
+    }
+}
+
 unsafe fn main_0(
     mut argc: ::core::ffi::c_int,
     mut argv: *mut *mut ::core::ffi::c_char,
@@ -501,6 +597,30 @@ unsafe fn main_0(
         return 2 as ::core::ffi::c_int;
     }
     fclose(file);
+    let bytes = ::core::slice::from_raw_parts(rom, size as usize);
+    let info = match supren_nes::cartridge::parse(bytes, bytes.len()) {
+        Ok(info) => info,
+        Err(error) => {
+            eprintln!("invalid cartridge: {error:?}");
+            free(rom.cast());
+            return 2;
+        }
+    };
+    if matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
+        match run_owned(bytes) {
+            Ok(status) => {
+                free(rom.cast());
+                return status;
+            }
+            Err(supren_nes::InitError::UnsupportedMapper(mapper))
+                if !matches!(mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) => {}
+            Err(error) => {
+                eprintln!("cannot initialize cartridge: {error:?}");
+                free(rom.cast());
+                return 2;
+            }
+        }
+    }
     let mut nes: *mut nes_t = nes_init();
     if nes.is_null() {
         free(rom as *mut ::core::ffi::c_void);

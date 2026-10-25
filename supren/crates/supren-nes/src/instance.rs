@@ -266,6 +266,13 @@ impl<H: Host> Nes<H> {
     pub fn host_mut(self: Pin<&mut Self>) -> &mut H {
         unsafe { &mut self.get_unchecked_mut().context.host }
     }
+    /// Borrow disjoint fields for trace/output reporting between steps.
+    pub fn context_and_host(self: Pin<&mut Self>) -> (&nes_t, &mut H) {
+        unsafe {
+            let this = self.get_unchecked_mut();
+            (&this.core, &mut this.context.host)
+        }
+    }
     pub fn cartridge(&self) -> CartridgeInfo {
         self.context.info
     }
