@@ -1,0 +1,81 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+
+# A3: pinned NES source corrections
+
+Card A3 ([nes-port-plan.md](nes-port-plan.md)), 2026-10-24. The frozen
+PeakRacing tree (`vendor/emulators/nes/`, `72326d82`) is unchanged. A pinned
+patch is applied to a copy under `target/` at build time, as GB does with
+`gb-timing.patch`. The unpatched check stays and stays red.
+
+## What is patched
+
+`tools/emulators/corrections/nes-source.patch` is the two diagnosis patches
+concatenated, byte for byte, and nothing else. It touches two files:
+
+| Correction | File | Defect | Diagnosis |
+| --- | --- | --- | --- |
+| `shx-shy-page-cross` | `src/nes_cpu.c` | SHY abs,X (`9C`) / SHX abs,Y (`9E`) took H from the indexed address and wrote to `B + I` on a page cross. Fixed: `value = reg & (base_hi + 1)`, cross writes to `(value << 8) \| low`. | [nes-cpu-diagnosis.md](nes-cpu-diagnosis.md) (N1) |
+| `mapper158-bank-select` | `src/nes_mapper/nes_mapper158.c` | `$8001` stored indexes 12-15 past `bank_values[12]` (UB) and RF was never implemented. Fixed: 0-9 and RF (15) only, RF maps the swappable PRG slot, 10-14 ignored, power-on layout unchanged. | [nes-mapper158-diagnosis.md](nes-mapper158-diagnosis.md) (N2) |
+
+Not patched (left to later cards, as the diagnoses say): AHX/TAS `93 9B 9F`
+(card B1a), mapper 158 K bit, TLSROM-style mirroring and RAMBO-1 IRQ.
+
+## Pins
+
+- `tools/emulators/corrections/nes-source.json`: patch path, input and
+  corrected SHA-256 of both patched files, the expected independent pass count
+  (17), `trace_changes` (`nes-cpu-07`), and each correction's rule, evidence,
+  regression case and diagnosis report.
+- `tools/emulators/sources.sha256.json`: new entries for the patch, the
+  ledger, both regression cases and `nes-corrected.py`. Every check command
+  verifies them; no existing entry changed.
+
+## How `--corrected` works
+
+`cargo xtask emulator-check|emulator-sanitize --console nes --corrected`
+routes to `tools/emulators/nes-regressions/nes-corrected.py` (xtask
+`emulators.rs`). `check.py` is not modified, so its pin and the unpatched path
+are untouched; the script imports it the way `gb-corrections.py` does.
+
+1. Verify `sources.sha256.json`; copy the frozen tree to
+   `target/emulators/nes-corrected-tree/`; check both input hashes;
+   `git apply` the patch (exact context, no fuzz); check both corrected hashes.
+2. Build the runner and the upstream unit suite with check.py's own compile
+   commands, frozen tree path swapped for the copy (normal or ASan+UBSan flags).
+3. Every NES fixture runs twice (identical trace and serial) and is scored by
+   its independent protocol (`$6000` status, `00deb061`). ROMs not in
+   `trace_changes` go through check.py's `check_case` unchanged: frozen golden
+   match and the corruption control. `nes-cpu-07` must differ from its frozen
+   golden. No corrected golden is stored, same as GB.
+4. Upstream suite: exit 0 and CSV membership/status equal to
+   `expected/nes-unit.json`.
+5. Each regression case in `tools/emulators/nes-regressions/` is built with
+   the unit flags against both trees: frozen must exit 1 with a `FAIL` line or a
+   sanitizer `runtime error`, corrected must exit 0 with `0 failure(s)`.
+
+Reports: `target/emulators/nes-corrected{,-san}/`,
+`target/emulators/nes-corrected-results.json`,
+`nes-corrected-sanitizer-results.json`.
+
+## Results
+
+| Command | Exit | Independent ROMs | Upstream suite | Regressions |
+| --- | --- | --- | --- | --- |
+| `emulator-check --console nes` (unpatched) | 1, `nes-cpu-07` | 16/17 | 99 ran / 95 pass / 0 fail / 4 skip | n/a |
+| `emulator-sanitize --console nes` (unpatched) | 1, `nes-cpu-07, nes-unit, nes-unit-membership-or-status` | 16/17 | UBSan stop, `nes_mapper158.c:108:13` index 12 | n/a |
+| `emulator-check --console nes --corrected` | 0 | 17/17 | 99 / 95 / 0 / 4, membership matches | both PASS |
+| `emulator-sanitize --console nes --corrected` | 0 | 17/17 | 99 / 95 / 0 / 4, write storm PASS, no runtime error | both PASS |
+
+The unpatched commands give the same output and the same results JSON before
+and after this card. Corrected traces: 16 byte-identical to the frozen C
+goldens; `nes-cpu-07` differs and ends `00deb061` (SHA-256 `0d620550…`, the
+same trace N1's scratch tree produced).
+
+Regression cases, frozen tree vs corrected tree:
+
+| Case | Frozen, normal | Frozen, sanitized | Corrected (both) |
+| --- | --- | --- | --- |
+| `shx-shy.c` | exit 1, 2 FAIL (both page-cross cases write `[$0300]=$00`) | same | exit 0, 0 failures |
+| `mapper158-rf.c` | exit 1, 3 FAIL (index 12 hits mirroring; RF P=0, P=1) | exit 1, UBSan `nes_mapper158.c:108:13` index 12 | exit 0, 0 failures |

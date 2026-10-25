@@ -1,0 +1,93 @@
+--- a/src/nes_cpu.c
++++ b/src/nes_cpu.c
+@@ -1476,8 +1476,14 @@
+     N  V  U  B  D  I  Z  C
+ 
+ */
+-static inline void nes_shy(nes_t* nes, const uint16_t address){
+-    nes_write_cpu(nes, address, nes->nes_cpu.Y & ((address >> 8) + 1));
++static inline void nes_shy(nes_t* nes, const uint16_t base_address){
++    const uint16_t address = base_address + nes->nes_cpu.X;
++    const uint8_t value = nes->nes_cpu.Y & ((base_address >> 8) + 1);
++    if ((address >> 8) != (base_address >> 8)){
++        nes_write_cpu(nes, (uint16_t)(value << 8) | (address & 0x00FF), value);
++    }else{
++        nes_write_cpu(nes, address, value);
++    }
+ }
+ 
+ /*
+@@ -1485,8 +1491,14 @@
+     N  V  U  B  D  I  Z  C
+ 
+ */
+-static inline void nes_shx(nes_t* nes, const uint16_t address){
+-    nes_write_cpu(nes, address, nes->nes_cpu.X & ((address >> 8) + 1));
++static inline void nes_shx(nes_t* nes, const uint16_t base_address){
++    const uint16_t address = base_address + nes->nes_cpu.Y;
++    const uint8_t value = nes->nes_cpu.X & ((base_address >> 8) + 1);
++    if ((address >> 8) != (base_address >> 8)){
++        nes_write_cpu(nes, (uint16_t)(value << 8) | (address & 0x00FF), value);
++    }else{
++        nes_write_cpu(nes, address, value);
++    }
+ }
+ 
+ /*
+@@ -1769,9 +1781,9 @@
+         case 0x99:{nes_sta(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// STA ABY     5
+         case 0x9A:{nes_txs(nes, 0);            nes->nes_cpu.cycles += 2;break;}// TXS         2
+         case 0x9B:{nes_tas(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// TAS ABY     5
+-        case 0x9C:{nes_shy(nes, nes_abx2(nes));nes->nes_cpu.cycles += 5;break;}// SHY ABX     5
++        case 0x9C:{nes_shy(nes, nes_abs(nes));nes->nes_cpu.cycles += 5;break;}// SHY ABX     5
+         case 0x9D:{nes_sta(nes, nes_abx2(nes));nes->nes_cpu.cycles += 5;break;}// STA ABX     5
+-        case 0x9E:{nes_shx(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// SHX ABY     5
++        case 0x9E:{nes_shx(nes, nes_abs(nes));nes->nes_cpu.cycles += 5;break;}// SHX ABY     5
+         case 0x9F:{nes_ahx(nes, nes_aby2(nes));nes->nes_cpu.cycles += 5;break;}// AHX ABY     5
+         case 0xA0:{nes_ldy(nes, nes_imm(nes)); nes->nes_cpu.cycles += 2;break;}// LDY IMM     2
+         case 0xA1:{nes_lda(nes, nes_izx(nes)); nes->nes_cpu.cycles += 6;break;}// LDA IZX     6
+--- a/src/nes_mapper/nes_mapper158.c
++++ b/src/nes_mapper/nes_mapper158.c
+@@ -26,6 +26,7 @@
+ typedef struct {
+     uint8_t bank_select;
+     uint8_t bank_values[12];
++    uint8_t prg_bank_f;     /* RF: $8000 index 15 */
+     uint8_t mirroring;
+     uint8_t irq_latch;
+     uint8_t irq_counter;
+@@ -51,10 +52,10 @@
+     if (prg_mode == 0u) {
+         nes_load_prgrom_8k(nes, 0, m->bank_values[6] % prg8);
+         nes_load_prgrom_8k(nes, 1, m->bank_values[7] % prg8);
+-        nes_load_prgrom_8k(nes, 2, (uint8_t)((prg8 - 2u) % prg8));
++        nes_load_prgrom_8k(nes, 2, m->prg_bank_f % prg8);
+         nes_load_prgrom_8k(nes, 3, (uint8_t)((prg8 - 1u) % prg8));
+     } else {
+-        nes_load_prgrom_8k(nes, 0, (uint8_t)((prg8 - 2u) % prg8));
++        nes_load_prgrom_8k(nes, 0, m->prg_bank_f % prg8);
+         nes_load_prgrom_8k(nes, 1, m->bank_values[7] % prg8);
+         nes_load_prgrom_8k(nes, 2, m->bank_values[6] % prg8);
+         nes_load_prgrom_8k(nes, 3, (uint8_t)((prg8 - 1u) % prg8));
+@@ -94,6 +95,7 @@
+     nes_memset(m, 0, sizeof(mapper158_t));
+     m->prg_bank_count = (uint8_t)(nes->nes_rom.prg_rom_size * 2u);
+     m->chr_bank_count = (uint8_t)(nes->nes_rom.chr_rom_size * 8u);
++    m->prg_bank_f = (uint8_t)(m->prg_bank_count - 2u);
+     mapper158_update_banks(nes);
+ }
+ 
+@@ -102,9 +104,10 @@
+     switch (address & 0xE001u) {
+     case 0x8000u: m->bank_select = data; mapper158_update_banks(nes); break;
+     case 0x8001u:
+-        if ((m->bank_select & 0x0Fu) < 8u)
+-            m->bank_values[m->bank_select & 0x0Fu] = data;
+-        else
++        /* RAMBO-1 R0-R9 and RF only; indexes 10-14 select no register. */
++        if ((m->bank_select & 0x0Fu) == 0x0Fu)
++            m->prg_bank_f = data;
++        else if ((m->bank_select & 0x0Fu) < 10u)
+             m->bank_values[m->bank_select & 0x0Fu] = data;
+         mapper158_update_banks(nes);
+         break;

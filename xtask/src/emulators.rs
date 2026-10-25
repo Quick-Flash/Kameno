@@ -8,8 +8,14 @@ use supren_build::DynError;
 
 pub fn run(root: &Path, task: &str) -> Result<(), DynError> {
     let mut command = Command::new("python3");
+    let corrected = std::env::args_os().any(|arg| arg == "--corrected");
     if task == "gb-public-coverage" {
         command.arg(root.join("tools/emulators/gb-public-coverage.py"));
+    } else if corrected {
+        // Patched NES reference; check.py and the frozen path stay unchanged.
+        command
+            .arg(root.join("tools/emulators/nes-regressions/nes-corrected.py"))
+            .arg(task);
     } else {
         command.arg(root.join("tools/emulators/check.py")).arg(task);
     }

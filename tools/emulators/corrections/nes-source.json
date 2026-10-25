@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "patch": "tools/emulators/corrections/nes-source.patch",
+  "files": {
+    "src/nes_cpu.c": {
+      "input_sha256": "b40486abcb6291d2ba3c0700d882283a7b3435e9cee4ff72b8dac011aaf94597",
+      "corrected_sha256": "bdb9613da6aaebfab579528003c24250c349a01581ed608f01562f652fea1da1"
+    },
+    "src/nes_mapper/nes_mapper158.c": {
+      "input_sha256": "afa2c0dc8c51598069960ee872fd84e8edd38a05c53430c5a3fd39b49febaaba",
+      "corrected_sha256": "2d420ba0ab55a831cf659e02db4c553674d543238d9c456f4926efb46695a368"
+    }
+  },
+  "independent_pass": 17,
+  "trace_changes": [
+    "nes-cpu-07"
+  ],
+  "corrections": [
+    {
+      "id": "shx-shy-page-cross",
+      "rule": "SHY abs,X (9C) and SHX abs,Y (9E): value = reg & (base_hi + 1) from the unindexed base; on a page cross the written address high byte becomes value. 5 cycles.",
+      "evidence": "https://www.nesdev.org/wiki/CPU_unofficial_opcodes; instr_test-v5 07-abs_xy at 95d8f621",
+      "regression": "tools/emulators/nes-regressions/shx-shy.c",
+      "report": "docs/emulators/nes-cpu-diagnosis.md"
+    },
+    {
+      "id": "mapper158-bank-select",
+      "rule": "RAMBO-1 bank data: $8000 index 0-9 select R0-R9, 15 selects RF (swappable PRG slot, $C000 for P=0, $8000 for P=1), 10-14 select no register. RF power-on value keeps the old fixed bank (count - 2).",
+      "evidence": "https://www.nesdev.org/wiki/RAMBO-1 (revision 23936); https://www.nesdev.org/wiki/INES_Mapper_158 (revision 21299)",
+      "regression": "tools/emulators/nes-regressions/mapper158-rf.c",
+      "report": "docs/emulators/nes-mapper158-diagnosis.md"
+    }
+  ]
+}

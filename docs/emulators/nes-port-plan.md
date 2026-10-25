@@ -492,7 +492,7 @@ these exact values.
 | Gate | Command | Required |
 | --- | --- | --- |
 | Unpatched C | `cargo xtask emulator-check --console nes` | exit 1, only `nes-cpu-07`; unit 99/95/0/4 |
-| Patched C | (A3) | 17/17, unit 99/95/0/4, sanitizer clean |
+| Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 2/2 regressions; sanitizer clean |
 | Rust replay | (A4) | all 17 match, both profiles |
 | 6502 vectors | (B1) | _tbd_ |
 | System suites | (B2) | required _tbd_ / probe _tbd_ |
@@ -511,8 +511,8 @@ these exact values.
 | P0 | user | done |
 | A1 (N1) | strong | done |
 | A2 (N2) | strong | done |
-| A3 | strong | ready |
-| A4 (N3) | cheap | blocked |
+| A3 | strong | done |
+| A4 (N3) | cheap | ready |
 | B1 | strong | blocked |
 | B1a | strong | blocked |
 | B2 | strong | blocked |
