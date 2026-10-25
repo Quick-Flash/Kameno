@@ -194,6 +194,8 @@ mod tests {
         frame_line_counts: Vec<usize>,
         audio_events: usize,
         audio_samples: usize,
+        line_hashes: Vec<u64>,
+        audio_hash: u64,
         bad_line: bool,
     }
 
@@ -204,12 +206,23 @@ mod tests {
         probe.lines_this_frame += 1;
         probe.bad_line |= mask != probe.expected_mask;
         probe.bad_line |= indices.iter().any(|index| *index != probe.expected_index);
+        let mut hash = 0xcbf29ce484222325u64;
+        for byte in [y as u8, (y >> 8) as u8, mask]
+            .into_iter()
+            .chain(indices.iter().copied())
+        {
+            hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+        }
+        probe.line_hashes.push(hash);
     }
 
     unsafe fn audio(data: *mut c_void, samples: &[u8]) {
         let probe = &mut *(data as *mut Probe);
         probe.audio_events += 1;
         probe.audio_samples += samples.len();
+        for sample in samples {
+            probe.audio_hash = (probe.audio_hash ^ *sample as u64).wrapping_mul(0x100000001b3);
+        }
     }
 
     unsafe fn frame(data: *mut c_void, _nes: *mut nes::nes_t) {
@@ -298,6 +311,80 @@ mod tests {
             nes::nes_deinit(first_nes);
             nes::nes_deinit(second_nes);
         }
+    }
+
+    #[test]
+    fn resumable_scanlines_match_frame_execution_for_ntsc_and_pal() {
+        fn compare_region(region: Region) {
+            let rom = synthetic_nrom();
+            let mut stepped_probe = Probe::default();
+            let mut frame_probe = Probe::default();
+            let (stepped_nes, frame_nes) = unsafe {
+                (
+                    make_context(&rom, &mut stepped_probe),
+                    make_context(&rom, &mut frame_probe),
+                )
+            };
+            if region == Region::Pal {
+                unsafe {
+                    nes::nes_timing_set_pal(stepped_nes);
+                    nes::nes_timing_set_pal(frame_nes);
+                }
+            }
+
+            let mut stepper = nes::FrameStepper::new(0);
+            let mut frame_remainder = 0;
+            for frame_index in 0..3 {
+                for line in 0..240 {
+                    let complete = unsafe { nes::step_scanline(stepped_nes, &mut stepper) };
+                    assert_eq!(complete, line == 239);
+                    assert_eq!(unsafe { (*stepped_nes).scanline }, (line + 1) as u16);
+                    std::thread::yield_now();
+                }
+
+                frame_remainder = unsafe { nes::run_frame(frame_nes, frame_remainder) };
+                assert_eq!(stepper.dot_remainder, frame_remainder);
+                let expected_remainders = match region {
+                    Region::Ntsc => [2, 1, 0],
+                    Region::Pal => [8, 0, 8],
+                };
+                assert_eq!(stepper.dot_remainder, expected_remainders[frame_index]);
+                unsafe {
+                    let stepped_cpu = &(*stepped_nes).nes_cpu;
+                    let frame_cpu = &(*frame_nes).nes_cpu;
+                    assert_eq!(stepped_cpu.PC, frame_cpu.PC);
+                    assert_eq!(stepped_cpu.cycles, frame_cpu.cycles);
+                    assert_eq!(stepped_cpu.cpu_ram, frame_cpu.cpu_ram);
+                }
+                assert!(!stepper.in_frame);
+                assert_eq!(stepped_probe.frames, frame_index + 1);
+                assert_eq!(frame_probe.frames, frame_index + 1);
+                assert_eq!(
+                    &stepped_probe.line_hashes[frame_index * 240..(frame_index + 1) * 240],
+                    &frame_probe.line_hashes[frame_index * 240..(frame_index + 1) * 240]
+                );
+                assert_eq!(stepped_probe.audio_hash, frame_probe.audio_hash);
+            }
+
+            for probe in [&stepped_probe, &frame_probe] {
+                assert_eq!(probe.lines, 3 * 240);
+                assert_eq!(probe.frame_line_counts, [240, 240, 240]);
+                assert_eq!(probe.audio_events, 3);
+                let samples_per_frame = unsafe { (*stepped_nes).timing.samples_per_frame as usize };
+                assert_eq!(probe.audio_samples, 3 * samples_per_frame);
+                assert!(!probe.bad_line);
+            }
+
+            unsafe {
+                nes_rom::nes_unload_rom(stepped_nes);
+                nes_rom::nes_unload_rom(frame_nes);
+                nes::nes_deinit(stepped_nes);
+                nes::nes_deinit(frame_nes);
+            }
+        }
+
+        compare_region(Region::Ntsc);
+        compare_region(Region::Pal);
     }
 
     #[no_mangle]

@@ -549,7 +549,7 @@ across NTSC/PAL frames. Gates: debug/release builds/tests, corrected 17/17 repla
 43/43 required system suite, required CPU vectors and 15 commercial traces/captures
 unchanged. Lead owns full gate run and source diff/order review before acceptance.
 
-**S1. Safe instance API.** Tier `strong`. Needs: S1d2, P1.
+**S1. Safe instance API.** Tier `strong`. Needs: S1e, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
 with exact-size line data preserving palette colors and emphasis,
@@ -879,7 +879,7 @@ these exact values.
 | S1c | mixed | done |
 | S1d1 | mixed | done |
 | S1d2 | mixed | done |
-| S1e | cheap | ready |
+| S1e | cheap | done |
 | B6 | strong | done |
 | B7 | strong | omitted (existing fallback correct; audit complete) |
 | S1 | strong | pending |
@@ -1230,3 +1230,33 @@ and audio pacing must remain explicit and safe. P1 RAM/stack gates unchanged.
 - Crate formatting and repository license check pass. Original vendor/goldens
   unchanged; original17 fixture trace-change ledger remains only nes-cpu-07.
 - Next: S1e resumable scanlines, then allocation-free owned instance lifecycle.
+
+### Execution handoff: Luna quota (2026-10-25)
+
+Luna usage limit interrupted S1e worker after patch, focused tests and runner
+builds. Lead takes over review/full gates; no scope or acceptance changes. PAL
+input audit worker also stopped before writing files. Lead recorded exact three
+Europe archive/member/ROM hashes and NES2 timing byte1 in
+`target/emulators/nes-pal-audit/library.json`. This is input evidence only, not
+PAL execution acceptance. Continue owned storage/API work after S1e gates.
+
+### S1e accepted (2026-10-25)
+
+- Frame begin, one visible-line step and frame finish extracted with exact old
+  operation bodies/order (lead whitespace-normalized comparison). FrameStepper
+  holds only remainder and in-frame flag; context scanline tracks progress.
+  No new frame cache, allocation, task or timing algorithm.
+- Final visible step performs existing blanking/prerender and frame callback.
+  Firmware can pause between visible lines to fill existing display strips.
+- NTSC/PAL focused test verifies 240 ordered lines, one completion, CPU/RAM/audio
+  equivalence and independent three-frame remainder sequences [2,1,0]/[8,0,8].
+  This tests existing timing preservation, not full PAL correctness.
+- Debug/release unit tests18 pass, one external-vector test normally ignored;
+  explicit required CPU vector gate passes. Corrected replay17/17 per profile,
+  system43/43/probes unchanged. Direct198 outputs exact; all15 commercial
+  traces/capture sets unchanged. Crate formatting passes.
+- Evidence: `target/nes-type-probe/s1e-{output,smoke}-comparison.json`,
+  `target/emulators/nes-smoke/s1e-release.json`,
+  `target/emulators/nes-run/s1e-{unit-debug,unit-release,vectors,accept,suites}.log`.
+- Next requirement: pinned allocation-free Nes<H>, inline selected mapper state,
+  Host ROM/RAM ownership and runner migration; framebuffer constraint stays fixed.
