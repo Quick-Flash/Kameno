@@ -139,8 +139,19 @@ unsafe extern "C" fn nes_read_ppu_memory(mut nes: *mut nes_t) -> uint8_t {
         < 0x3f00 as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int
     {
         let mut data: uint8_t = (*nes).nes_ppu.buffer;
-        (*nes).nes_ppu.buffer =
-            *(*nes).nes_ppu.c2rust_unnamed_7.chr_banks[index as usize].offset(offset as isize);
+        let bank = (*nes).nes_ppu.c2rust_unnamed_7.chr_banks[index as usize];
+        (*nes).nes_ppu.buffer = if index < 8 && bank.is_null() {
+            if let Some(table) = (*nes).bus.table {
+                (table.chr_read)(
+                    (*nes).bus.data,
+                    (*nes).chr_offsets[index as usize] + offset as u32,
+                )
+            } else {
+                0
+            }
+        } else {
+            *bank.add(offset as usize)
+        };
         return data;
     } else {
         let mirror: uint16_t = (address as ::core::ffi::c_uint)
@@ -169,12 +180,20 @@ unsafe extern "C" fn nes_write_ppu_memory(mut nes: *mut nes_t, mut data: uint8_t
         < 0x3f00 as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int
     {
         let index: uint8_t = (address as ::core::ffi::c_int >> 10 as ::core::ffi::c_int) as uint8_t;
-        if nes_ppu_chr_bank_is_rom(nes, index) == 0 {
-            *(*nes).nes_ppu.c2rust_unnamed_7.chr_banks[index as usize].offset(
-                (address as ::core::ffi::c_int
-                    & 0x3ff as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int)
-                    as uint16_t as isize,
-            ) = data;
+        let offset = address & 0x3ff;
+        let bank = (*nes).nes_ppu.c2rust_unnamed_7.chr_banks[index as usize];
+        if bank.is_null() {
+            if index < 8 && (*nes).nes_rom.chr_rom_size == 0 {
+                if let Some(table) = (*nes).bus.table {
+                    (table.chr_write)(
+                        (*nes).bus.data,
+                        (*nes).chr_offsets[index as usize] + offset as u32,
+                        data,
+                    );
+                }
+            }
+        } else if nes_ppu_chr_bank_is_rom(nes, index) == 0 {
+            *bank.add(offset as usize) = data;
         }
     } else {
         let raw: uint8_t =
@@ -454,4 +473,85 @@ pub unsafe extern "C" fn nes_ppu_screen_mirrors(
 #[no_mangle]
 pub unsafe extern "C" fn nes_ppu_init(mut nes: *mut nes_t) {
     nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
+}
+
+#[cfg(test)]
+mod host_chr_tests {
+    use super::{nes_ppu_init, nes_read_ppu_memory, nes_write_ppu_memory};
+    use crate::{bus::BusVtable, nes};
+    use core::ffi::c_void;
+
+    struct MockChr {
+        bytes: [u8; 8192],
+        writes: usize,
+    }
+
+    unsafe fn chr_read(data: *mut c_void, offset: u32) -> u8 {
+        (*(data as *mut MockChr)).bytes[offset as usize]
+    }
+
+    unsafe fn chr_write(data: *mut c_void, offset: u32, value: u8) {
+        let chr = &mut *(data as *mut MockChr);
+        chr.writes += 1;
+        chr.bytes[offset as usize] = value;
+    }
+
+    unsafe fn unused_prg_read(_data: *mut c_void, _offset: u32) -> u8 {
+        panic!("unexpected PRG read")
+    }
+
+    unsafe fn unused_ram_read(_data: *mut c_void, _offset: u16) -> u8 {
+        panic!("unexpected RAM read")
+    }
+
+    unsafe fn unused_ram_write(_data: *mut c_void, _offset: u16, _value: u8) {
+        panic!("unexpected RAM write")
+    }
+
+    static BUS: BusVtable = BusVtable {
+        prg_read: unused_prg_read,
+        ram_read: unused_ram_read,
+        ram_write: unused_ram_write,
+        chr_read,
+        chr_write,
+    };
+
+    #[test]
+    fn ppudata_buffers_chr_reads_blocks_rom_writes_and_keeps_nametable_io() {
+        unsafe {
+            let context = nes::nes_init();
+            assert!(!context.is_null());
+            let mut chr = Box::new(MockChr {
+                bytes: [0; 8192],
+                writes: 0,
+            });
+            chr.bytes[0x123] = 0x9a;
+            (*context).bus.data = &mut *chr as *mut MockChr as *mut c_void;
+            (*context).bus.table = Some(&BUS);
+            (*context).chr_offsets[0] = 0;
+            (*context).nes_ppu.buffer = 0x45;
+            (*context).nes_ppu.c2rust_unnamed_3.v_reg = 0x0123;
+            (*context).nes_rom.chr_rom_size = 1;
+
+            assert_eq!(nes_read_ppu_memory(context), 0x45);
+            assert_eq!((*context).nes_ppu.buffer, 0x9a);
+            nes_write_ppu_memory(context, 0x31);
+            assert_eq!(chr.writes, 0);
+
+            (*context).nes_rom.chr_rom_size = 0;
+            nes_write_ppu_memory(context, 0x31);
+            assert_eq!(chr.writes, 1);
+            assert_eq!(chr.bytes[0x123], 0x31);
+
+            nes_ppu_init(context);
+            (*context).nes_ppu.c2rust_unnamed_3.v_reg = 0x2000;
+            nes_write_ppu_memory(context, 0xa7);
+            assert_eq!((*context).nes_ppu.ppu_vram[0][0], 0xa7);
+            (*context).nes_ppu.buffer = 0x22;
+            assert_eq!(nes_read_ppu_memory(context), 0x22);
+            assert_eq!((*context).nes_ppu.buffer, 0xa7);
+
+            nes::nes_deinit(context);
+        }
+    }
 }

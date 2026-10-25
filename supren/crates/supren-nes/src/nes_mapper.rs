@@ -599,10 +599,14 @@ pub unsafe extern "C" fn nes_load_chrrom_1k(
     } else {
         src = des as uint16_t;
     }
-    (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[des as usize] = (*nes)
-        .nes_rom
-        .chr_rom
-        .offset((1024 as ::core::ffi::c_int as uint32_t).wrapping_mul(src as uint32_t) as isize);
+    let offset = 1024u32 * src as u32;
+    (*nes).chr_offsets[des as usize] = offset;
+    (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[des as usize] =
+        if (*nes).bus.table.is_some() {
+            ::core::ptr::null_mut()
+        } else {
+            (*nes).nes_rom.chr_rom.add(offset as usize)
+        };
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
 #[no_mangle]
@@ -622,15 +626,15 @@ pub unsafe extern "C" fn nes_load_chrrom_4k(
     }
     let mut i: size_t = 0 as size_t;
     while i < 4 as size_t {
-        (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[((des as ::core::ffi::c_int
-            * 4 as ::core::ffi::c_int)
-            as size_t)
-            .wrapping_add(i)
-            as usize] = (*nes).nes_rom.chr_rom.offset(
-            (1024 as ::core::ffi::c_int as uint32_t as size_t).wrapping_mul(
-                ((src as ::core::ffi::c_int * 4 as ::core::ffi::c_int) as size_t).wrapping_add(i),
-            ) as isize,
-        );
+        let slot = des as usize * 4 + i;
+        let offset = (src as u32 * 4 + i as u32) * 1024;
+        (*nes).chr_offsets[slot] = offset;
+        (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[slot] =
+            if (*nes).bus.table.is_some() {
+                ::core::ptr::null_mut()
+            } else {
+                (*nes).nes_rom.chr_rom.add(offset as usize)
+            };
         i = i.wrapping_add(1);
     }
     return NES_STREAM_OK as ::core::ffi::c_int;
@@ -651,12 +655,15 @@ pub unsafe extern "C" fn nes_load_chrrom_8k(
     }
     let mut i: size_t = 0 as size_t;
     while i < 8 as size_t {
-        (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table
-            [(des as size_t).wrapping_add(i) as usize] = (*nes).nes_rom.chr_rom.offset(
-            (1024 as ::core::ffi::c_int as uint32_t as size_t).wrapping_mul(
-                ((src as ::core::ffi::c_int * 8 as ::core::ffi::c_int) as size_t).wrapping_add(i),
-            ) as isize,
-        );
+        let slot = des as usize + i;
+        let offset = (src as u32 * 8 + i as u32) * 1024;
+        (*nes).chr_offsets[slot] = offset;
+        (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[slot] =
+            if (*nes).bus.table.is_some() {
+                ::core::ptr::null_mut()
+            } else {
+                (*nes).nes_rom.chr_rom.add(offset as usize)
+            };
         i = i.wrapping_add(1);
     }
     return NES_STREAM_OK as ::core::ffi::c_int;

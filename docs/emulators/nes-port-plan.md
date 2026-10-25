@@ -425,6 +425,15 @@ cards; NTSC gates stay unchanged. Lead supplies exact commands before dispatch.
 Gate: all selected PAL tests pass, visual review recorded, region timing flows
 through D benches, E pacing/audio and F device tests.
 
+**B7. SRAM OAM DMA audit (no correction needed).** Tier `strong`. Needs: S1d1.
+Direct source check and scratch regression disproved initial gap hypothesis:
+`nes_get_dma_address` returns null for SRAM, then caller already falls back to
+per-byte CPU bus reads. B6 baseline passes all 12 SRAM DMA/protection/cycle
+checks without proposed predicate change. Frozen failures are existing B2b
+MMC1 protection defects. Do not add source patch or duplicate correction entry.
+Investigation retained under `target/nes-sram-dma-probe`; extra scratch test
+is not shipping source. S1d1 callback-mode predicate preserves same behavior.
+
 ### Phase S — library shape (strong, design)
 
 **S1a. Canonical generated context types.** Tier `cheap`. Needs: B2a, B2b.
@@ -504,7 +513,24 @@ emulation algorithm. Gate: before/after 198 exact outputs plus 15 commercial
 traces/captures, CPU vectors, targeted PRG bank/DMA/RAM callback tests. This
 card does not finish allocation-free ownership or PPU host access.
 
-**S1. Safe instance API.** Tier `strong`. Needs: S1d1, P1.
+**S1d2. Host CHR/PPU bus.** Tier `strong` design, `cheap` implementation.
+Needs: S1d1. Files: `src/bus.rs`, `src/nes.rs`, `src/nes_cpu.rs` (test vtable
+initializers only), `src/nes_ppu.rs`, `src/nes_mapper.rs`,
+`src/nes_mapper/nes_mapper1.rs`, `src/bin/nes_reference.rs`.
+Do: extend mandatory bus table with CHR read/write callbacks; normalize eight
+CHR bank offsets. In host storage mode, ROM/RAM pattern slots have null direct
+pointers and use callbacks; internal MMC3 protection RAM/nametables retain real
+pointers. Common and MMC1 CHR-RAM banking update offsets without null-pointer
+arithmetic. Route PPUDATA and BG/sprite row fetches through mapped storage.
+Preserve MMC2 latch ordering: current tile's source is captured before latch
+changes; next tile sees new bank. Never read current bank after changing latch.
+Runner uses same CHR callbacks on approved mappers, keeping extra host mappers'
+existing contiguous storage. Gate: focused ROM-write protection, CHR-RAM banks,
+PPUDATA buffer and MMC2 old-tile/new-bank tests; 198 before/after outputs and
+15 commercial trace/capture hashes unchanged, CPU/replay/system gates green.
+No new allocation, dependencies, CLI mode or emulation algorithm.
+
+**S1. Safe instance API.** Tier `strong`. Needs: S1d2, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
 `chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
 with exact-size line data preserving palette colors and emphasis,
@@ -833,7 +859,9 @@ these exact values.
 | S1b | cheap | done |
 | S1c | mixed | done |
 | S1d1 | mixed | done |
+| S1d2 | mixed | done |
 | B6 | strong | pending |
+| B7 | strong | omitted (existing fallback correct; audit complete) |
 | S1 | strong | pending |
 | S2 | strong | pending |
 | S3a | cheap | done |
@@ -1151,3 +1179,19 @@ and audio pacing must remain explicit and safe. P1 RAM/stack gates unchanged.
 - Existing host allocations still back callbacks during migration; this does
   not prove allocation-free owned constructor. Next: CHR/PPU host bus with
   MMC2 latch-order preservation, then pinned ownership/in-place initialization.
+
+### S1d2 accepted (2026-10-25)
+
+- Host callbacks now cover CHR/PPU pattern reads and CHR-RAM writes. Eight
+  normalized offsets replace direct pattern pointers in host mode; internal
+  nametables and MMC3 protection RAM keep direct storage.
+- MMC2 tile row captures precede latch changes, preserving current tile bytes
+  while next tile observes new bank. Focused tests cover this ordering,
+  PPUDATA buffering, ROM write protection and MMC1 CHR-RAM windows.
+- Direct 198 outputs and 15 commercial trace/capture sets unchanged. Required
+  vectors, corrected replay 17/17 per profile and system 43/43 pass; probes
+  unchanged. Debug/release unit tests and crate formatting pass.
+- Evidence: `target/nes-type-probe/s1d2-*`,
+  `target/emulators/nes-smoke/s1d2-release.json`,
+  `target/emulators/nes-run/s1d2-{unit-debug,unit-release,vectors,accept,suites,fmt}.log`.
+- Allocation-free ownership and safe pinned lifecycle remain pending.

@@ -222,12 +222,15 @@ struct RunnerState {
     raw_write_failed: bool,
     prg_rom: *mut uint8_t,
     prg_ram: *mut uint8_t,
+    chr: *mut uint8_t,
 }
 static RUNNER_CONFIG: std::sync::OnceLock<RunnerConfig> = std::sync::OnceLock::new();
-static RUNNER_CPU_BUS: supren_nes::bus::CpuBusVtable = supren_nes::bus::CpuBusVtable {
+static RUNNER_CPU_BUS: supren_nes::bus::BusVtable = supren_nes::bus::BusVtable {
     prg_read: runner_prg_read,
     ram_read: runner_ram_read,
     ram_write: runner_ram_write,
+    chr_read: runner_chr_read,
+    chr_write: runner_chr_write,
 };
 
 #[no_mangle]
@@ -239,6 +242,7 @@ pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
         raw_write_failed: false,
         prg_rom: ::core::ptr::null_mut(),
         prg_ram: ::core::ptr::null_mut(),
+        chr: ::core::ptr::null_mut(),
     });
     (*nes).output = supren_nes::output::OutputCallbacks {
         data: Box::into_raw(state) as *mut ::core::ffi::c_void,
@@ -283,6 +287,16 @@ unsafe fn runner_ram_write(data: *mut ::core::ffi::c_void, offset: u16, value: u
     *state.prg_ram.add((offset & 0x1fff) as usize) = value;
 }
 
+unsafe fn runner_chr_read(data: *mut ::core::ffi::c_void, offset: u32) -> u8 {
+    let state = &mut *(data as *mut RunnerState);
+    *state.chr.add(offset as usize)
+}
+
+unsafe fn runner_chr_write(data: *mut ::core::ffi::c_void, offset: u32, value: u8) {
+    let state = &mut *(data as *mut RunnerState);
+    *state.chr.add(offset as usize) = value;
+}
+
 unsafe fn runner_install_cpu_bus(nes: *mut nes_t) {
     if !matches!((*nes).nes_rom.mapper_number, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
         return;
@@ -290,11 +304,15 @@ unsafe fn runner_install_cpu_bus(nes: *mut nes_t) {
     let state = (*nes).output.data as *mut RunnerState;
     (*state).prg_rom = (*nes).nes_rom.prg_rom;
     (*state).prg_ram = (*nes).nes_rom.sram;
+    (*state).chr = (*nes).nes_rom.chr_rom;
     (*nes).bus = supren_nes::bus::BusCallbacks {
         data: state as *mut ::core::ffi::c_void,
         table: Some(&RUNNER_CPU_BUS),
     };
     for bank in &mut (*nes).nes_cpu.prg_banks {
+        *bank = ::core::ptr::null_mut();
+    }
+    for bank in &mut (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table {
         *bank = ::core::ptr::null_mut();
     }
 }
@@ -308,6 +326,20 @@ unsafe fn runner_clear_cpu_bus_for_unload(nes: *mut nes_t) {
     if !state.is_null() && !(*state).prg_rom.is_null() {
         for (index, bank) in (*nes).nes_cpu.prg_banks.iter_mut().enumerate() {
             *bank = (*state).prg_rom.add((*nes).prg_offsets[index] as usize);
+        }
+    }
+    if !state.is_null() && !(*state).chr.is_null() {
+        for (index, bank) in (*nes)
+            .nes_ppu
+            .c2rust_unnamed_7
+            .c2rust_unnamed
+            .pattern_table
+            .iter_mut()
+            .enumerate()
+        {
+            if bank.is_null() {
+                *bank = (*state).chr.add((*nes).chr_offsets[index] as usize);
+            }
         }
     }
 }

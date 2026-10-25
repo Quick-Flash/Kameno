@@ -251,11 +251,15 @@ unsafe extern "C" fn nes_mapper_apply_chrbank(mut nes: *mut nes_t, window: uint8
         let first: uint16_t = ((bank & 1) as uint16_t) * 4;
         let mut i: uint16_t = 0;
         while i < 4 {
-            (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table
-                [(window as usize) * 4 + i as usize] = (*nes)
-                .nes_rom
-                .chr_rom
-                .offset((1024u32 * (first + i) as u32) as isize);
+            let slot = window as usize * 4 + i as usize;
+            let offset = 1024u32 * (first + i) as u32;
+            (*nes).chr_offsets[slot] = offset;
+            (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[slot] =
+                if (*nes).bus.table.is_some() {
+                    ::core::ptr::null_mut()
+                } else {
+                    (*nes).nes_rom.chr_rom.add(offset as usize)
+                };
             i += 1;
         }
     } else {
@@ -413,4 +417,69 @@ pub unsafe extern "C" fn nes_mapper1_init(mut nes: *mut nes_t) -> ::core::ffi::c
         Some(nes_mapper_write as unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ())
             as Option<unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ()>;
     return NES_OK;
+}
+
+#[cfg(test)]
+mod host_chr_window_tests {
+    use super::nes_mapper_apply_chrbank;
+    use crate::{bus::BusVtable, nes};
+    use core::ffi::c_void;
+
+    unsafe fn unused_prg_read(_data: *mut c_void, _offset: u32) -> u8 {
+        panic!("unexpected PRG read")
+    }
+    unsafe fn unused_ram_read(_data: *mut c_void, _offset: u16) -> u8 {
+        panic!("unexpected RAM read")
+    }
+    unsafe fn unused_ram_write(_data: *mut c_void, _offset: u16, _value: u8) {
+        panic!("unexpected RAM write")
+    }
+    unsafe fn unused_chr_read(_data: *mut c_void, _offset: u32) -> u8 {
+        panic!("unexpected CHR read")
+    }
+    unsafe fn unused_chr_write(_data: *mut c_void, _offset: u32, _value: u8) {
+        panic!("unexpected CHR write")
+    }
+
+    static BUS: BusVtable = BusVtable {
+        prg_read: unused_prg_read,
+        ram_read: unused_ram_read,
+        ram_write: unused_ram_write,
+        chr_read: unused_chr_read,
+        chr_write: unused_chr_write,
+    };
+
+    #[test]
+    fn host_chr_ram_keeps_both_mmc1_windows_as_offsets() {
+        unsafe {
+            let context = nes::nes_init();
+            assert!(!context.is_null());
+            (*context).bus.table = Some(&BUS);
+
+            nes_mapper_apply_chrbank(context, 0, 1);
+            nes_mapper_apply_chrbank(context, 1, 0);
+
+            for index in 0..4 {
+                assert_eq!((*context).chr_offsets[index], 4096 + index as u32 * 1024);
+                assert!((*context)
+                    .nes_ppu
+                    .c2rust_unnamed_7
+                    .c2rust_unnamed
+                    .pattern_table[index]
+                    .is_null());
+            }
+            for index in 0..4 {
+                let slot = index + 4;
+                assert_eq!((*context).chr_offsets[slot], index as u32 * 1024);
+                assert!((*context)
+                    .nes_ppu
+                    .c2rust_unnamed_7
+                    .c2rust_unnamed
+                    .pattern_table[slot]
+                    .is_null());
+            }
+
+            nes::nes_deinit(context);
+        }
+    }
 }

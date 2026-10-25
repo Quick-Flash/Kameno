@@ -1862,7 +1862,7 @@ pub unsafe extern "C" fn nes_cpu_reset(mut nes: *mut nes_t) {
 #[cfg(test)]
 mod bus_callback_tests {
     use super::{nes_cpu_dma_read, nes_read_cpu_inner, nes_write_cpu};
-    use crate::{bus::CpuBusVtable, nes, nes_mapper};
+    use crate::{bus::BusVtable, nes, nes_mapper};
     use core::ffi::c_void;
     use std::vec::Vec;
 
@@ -1892,10 +1892,20 @@ mod bus_callback_tests {
         bus.ram[offset as usize] = value;
     }
 
-    static BUS: CpuBusVtable = CpuBusVtable {
+    unsafe fn chr_read(_data: *mut c_void, _offset: u32) -> u8 {
+        panic!("CPU bus test unexpectedly read CHR")
+    }
+
+    unsafe fn chr_write(_data: *mut c_void, _offset: u32, _value: u8) {
+        panic!("CPU bus test unexpectedly wrote CHR")
+    }
+
+    static BUS: BusVtable = BusVtable {
         prg_read,
         ram_read,
         ram_write,
+        chr_read,
+        chr_write,
     };
 
     unsafe fn install_bus(nes: *mut nes::nes_t, bus: &mut MockBus) {

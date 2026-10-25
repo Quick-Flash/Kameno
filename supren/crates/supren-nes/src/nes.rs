@@ -49,6 +49,7 @@ pub struct nes {
     pub output: OutputCallbacks,
     pub bus: BusCallbacks,
     pub prg_offsets: [u32; 4],
+    pub chr_offsets: [u32; 8],
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -862,6 +863,129 @@ unsafe extern "C" fn nes_mapper_ppu_tile_fetch(
     }
 }
 #[inline]
+unsafe fn nes_capture_host_chr_row(
+    nes: *mut nes_t,
+    slot: uint8_t,
+    pattern: uint8_t,
+    row: uint8_t,
+) -> Option<(uint8_t, uint8_t)> {
+    let Some(table) = (*nes).bus.table else {
+        return None;
+    };
+    if !(*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[slot as usize].is_null() {
+        return None;
+    }
+    let offset = (*nes).chr_offsets[slot as usize] + ((pattern & 0x3f) as u32) * 16;
+    Some((
+        (table.chr_read)((*nes).bus.data, offset + row as u32),
+        (table.chr_read)((*nes).bus.data, offset + row as u32 + 8),
+    ))
+}
+
+#[cfg(all(test, any(feature = "mapper-all", feature = "mapper9")))]
+mod host_mmc2_render_tests {
+    use super::{nes_render_background_line, nes_t};
+    use crate::{bus::BusVtable, nes, nes_mapper, nes_ppu};
+    use core::ffi::c_void;
+
+    struct MockChr {
+        bytes: Vec<u8>,
+        reads: Vec<u32>,
+    }
+
+    unsafe fn chr_read(data: *mut c_void, offset: u32) -> u8 {
+        let chr = &mut *(data as *mut MockChr);
+        chr.reads.push(offset);
+        chr.bytes[offset as usize]
+    }
+    unsafe fn chr_write(_data: *mut c_void, _offset: u32, _value: u8) {
+        panic!("unexpected CHR write")
+    }
+    unsafe fn unused_prg_read(_data: *mut c_void, _offset: u32) -> u8 {
+        panic!("unexpected PRG read")
+    }
+    unsafe fn unused_ram_read(_data: *mut c_void, _offset: u16) -> u8 {
+        panic!("unexpected RAM read")
+    }
+    unsafe fn unused_ram_write(_data: *mut c_void, _offset: u16, _value: u8) {
+        panic!("unexpected RAM write")
+    }
+    static BUS: BusVtable = BusVtable {
+        prg_read: unused_prg_read,
+        ram_read: unused_ram_read,
+        ram_write: unused_ram_write,
+        chr_read,
+        chr_write,
+    };
+
+    #[test]
+    fn mmc2_reads_fd_from_old_bank_and_fe_from_latched_bank() {
+        unsafe {
+            let context = nes::nes_init();
+            assert!(!context.is_null());
+            let mut chr = Box::new(MockChr {
+                bytes: (0..32768)
+                    .map(|offset| 0x10 + (offset / 4096) as u8)
+                    .collect(),
+                reads: Vec::new(),
+            });
+            (*context).bus.data = &mut *chr as *mut MockChr as *mut c_void;
+            (*context).bus.table = Some(&BUS);
+            (*context).nes_rom.chr_rom_size = 4;
+            nes_mapper::nes_load_chrrom_4k(context, 0, 1);
+            nes_mapper::nes_load_chrrom_4k(context, 1, 2);
+            for bank in &mut (*context)
+                .nes_ppu
+                .c2rust_unnamed_7
+                .c2rust_unnamed
+                .pattern_table
+            {
+                *bank = ::core::ptr::null_mut();
+            }
+            nes_ppu::nes_ppu_init(context);
+            (*context)
+                .nes_ppu
+                .c2rust_unnamed_7
+                .c2rust_unnamed
+                .name_table[0]
+                .write(0xfd);
+            (*context)
+                .nes_ppu
+                .c2rust_unnamed_7
+                .c2rust_unnamed
+                .name_table[0]
+                .add(1)
+                .write(0xfe);
+
+            (*context).nes_rom.mapper_number = 9;
+            assert_eq!(crate::nes_mapper::nes_load_mapper(context), 0);
+            nes_mapper::nes_load_chrrom_4k(context, 0, 1);
+            nes_mapper::nes_load_chrrom_4k(context, 1, 2);
+            let register = Box::new(crate::nes_mapper::nes_mapper9::mapper9_reg_t {
+                prg: 0,
+                creg: [0, 1, 2, 3],
+                latch0: 1,
+                latch1: 1,
+            });
+            (*context).nes_mapper.mapper_register = Box::into_raw(register) as *mut c_void;
+
+            let mut line = [0u32; 256];
+            nes_render_background_line(context as *mut nes_t, 0, line.as_mut_ptr());
+
+            assert_eq!(&chr.reads[..4], &[8144, 8152, 4064, 4072]);
+            assert_eq!(chr.bytes[8144], 0x11);
+            assert_eq!(chr.bytes[4064], 0x10);
+
+            drop(Box::from_raw(
+                (*context).nes_mapper.mapper_register
+                    as *mut crate::nes_mapper::nes_mapper9::mapper9_reg_t,
+            ));
+            (*context).nes_mapper.mapper_register = ::core::ptr::null_mut();
+            nes::nes_deinit(context);
+        }
+    }
+}
+#[inline]
 unsafe extern "C" fn nes_draw_background_pixel(
     mut nes: *mut nes_t,
     mut draw_data: *mut uint32_t,
@@ -1054,6 +1178,7 @@ unsafe extern "C" fn nes_render_background_line(
         let pattern_id: uint8_t = *name_table
             .offset((tile_x as ::core::ffi::c_int + tile_y_offset as ::core::ffi::c_int) as isize);
         let mut bit0_p: *const uint8_t = ::core::ptr::null::<uint8_t>();
+        let mut host_row = None;
         let mut high_bit: uint8_t = 0;
         if ex_4k_banks as ::core::ffi::c_uint > 0 as ::core::ffi::c_uint {
             let ex_byte: uint8_t = *exram.offset(
@@ -1081,15 +1206,14 @@ unsafe extern "C" fn nes_render_background_line(
                 )
                 .wrapping_add(dy as ::core::ffi::c_uint)
                 as uint16_t;
-            let mut tile_p: *const uint8_t = (*pattern_table.offset(
-                (bg_base as ::core::ffi::c_int
-                    + (pattern_id as ::core::ffi::c_int >> 6 as ::core::ffi::c_int))
-                    as isize,
-            ))
-            .offset(
-                ((pattern_id as ::core::ffi::c_int & 0x3f as ::core::ffi::c_int)
-                    << 4 as ::core::ffi::c_int) as isize,
-            );
+            let slot = (bg_base as uint8_t).wrapping_add(pattern_id >> 6);
+            let bank = *pattern_table.offset(slot as isize);
+            let tile_p = if bank.is_null() {
+                ::core::ptr::null::<uint8_t>()
+            } else {
+                bank.add(((pattern_id & 0x3f) as usize) << 4)
+            };
+            host_row = nes_capture_host_chr_row(nes, slot, pattern_id, dy);
             let attribute: uint8_t = *name_table.offset(
                 (attr_y_offset as ::core::ffi::c_int
                     + (tile_x as ::core::ffi::c_int >> 2 as ::core::ffi::c_int))
@@ -1113,9 +1237,13 @@ unsafe extern "C" fn nes_render_background_line(
                 & 3 as ::core::ffi::c_int)
                 << 2 as ::core::ffi::c_int) as uint8_t;
         }
-        let bit0: uint8_t = *bit0_p.offset(dy as isize);
-        let bit1: uint8_t =
-            *bit0_p.offset((dy as ::core::ffi::c_int + 8 as ::core::ffi::c_int) as isize);
+        let (bit0, bit1) = match host_row {
+            Some(row) => row,
+            None => (
+                *bit0_p.offset(dy as isize),
+                *bit0_p.offset((dy as ::core::ffi::c_int + 8 as ::core::ffi::c_int) as isize),
+            ),
+        };
         if m as ::core::ffi::c_int == 7 as ::core::ffi::c_int {
             nes_draw_background_tile(nes, draw_data, p, bit0, bit1, high_bit);
             p = (p as ::core::ffi::c_int + 8 as ::core::ffi::c_int) as uint8_t;
@@ -1148,6 +1276,7 @@ unsafe extern "C" fn nes_render_background_line(
             (tile_x_0 as ::core::ffi::c_int + tile_y_offset as ::core::ffi::c_int) as isize,
         );
         let mut bit0_p_0: *const uint8_t = ::core::ptr::null::<uint8_t>();
+        let mut host_row_0 = None;
         let mut high_bit_0: uint8_t = 0;
         if ex_4k_banks as ::core::ffi::c_uint > 0 as ::core::ffi::c_uint {
             let ex_byte_0: uint8_t = *exram.offset(
@@ -1175,15 +1304,14 @@ unsafe extern "C" fn nes_render_background_line(
                 )
                 .wrapping_add(dy as ::core::ffi::c_uint)
                 as uint16_t;
-            let mut tile_p_0: *const uint8_t = (*pattern_table.offset(
-                (bg_base as ::core::ffi::c_int
-                    + (pattern_id_0 as ::core::ffi::c_int >> 6 as ::core::ffi::c_int))
-                    as isize,
-            ))
-            .offset(
-                ((pattern_id_0 as ::core::ffi::c_int & 0x3f as ::core::ffi::c_int)
-                    << 4 as ::core::ffi::c_int) as isize,
-            );
+            let slot_0 = (bg_base as uint8_t).wrapping_add(pattern_id_0 >> 6);
+            let bank_0 = *pattern_table.offset(slot_0 as isize);
+            let tile_p_0 = if bank_0.is_null() {
+                ::core::ptr::null::<uint8_t>()
+            } else {
+                bank_0.add(((pattern_id_0 & 0x3f) as usize) << 4)
+            };
+            host_row_0 = nes_capture_host_chr_row(nes, slot_0, pattern_id_0, dy);
             let attribute_0: uint8_t = *name_table.offset(
                 (attr_y_offset as ::core::ffi::c_int
                     + (tile_x_0 as ::core::ffi::c_int >> 2 as ::core::ffi::c_int))
@@ -1207,9 +1335,13 @@ unsafe extern "C" fn nes_render_background_line(
                 & 3 as ::core::ffi::c_int)
                 << 2 as ::core::ffi::c_int) as uint8_t;
         }
-        let bit0_0: uint8_t = *bit0_p_0.offset(dy as isize);
-        let bit1_0: uint8_t =
-            *bit0_p_0.offset((dy as ::core::ffi::c_int + 8 as ::core::ffi::c_int) as isize);
+        let (bit0_0, bit1_0) = match host_row_0 {
+            Some(row) => row,
+            None => (
+                *bit0_p_0.offset(dy as isize),
+                *bit0_p_0.offset((dy as ::core::ffi::c_int + 8 as ::core::ffi::c_int) as isize),
+            ),
+        };
         let mut skew: uint8_t = 0 as uint8_t;
         if tile_x_0 as ::core::ffi::c_int == dx as ::core::ffi::c_int {
             if !((*nes).nes_ppu.c2rust_unnamed_2.x() != 0) {
@@ -1351,15 +1483,15 @@ unsafe extern "C" fn nes_prepare_sprite_line(
                         )
                         .wrapping_add(dy as ::core::ffi::c_uint)
                         as uint16_t;
-                    let mut sprite_bit0_p: *const uint8_t = (*pattern_table.offset(
-                        (spr_base as ::core::ffi::c_int
-                            + (spr_pattern as ::core::ffi::c_int >> 6 as ::core::ffi::c_int))
-                            as isize,
-                    ))
-                    .offset(
-                        ((spr_pattern as ::core::ffi::c_int & 0x3f as ::core::ffi::c_int)
-                            << 4 as ::core::ffi::c_int) as isize,
-                    );
+                    let sprite_slot = (spr_base as uint8_t).wrapping_add(spr_pattern >> 6);
+                    let sprite_bank = *pattern_table.offset(sprite_slot as isize);
+                    let sprite_bit0_p = if sprite_bank.is_null() {
+                        ::core::ptr::null::<uint8_t>()
+                    } else {
+                        sprite_bank.add(((spr_pattern & 0x3f) as usize) << 4)
+                    };
+                    let host_sprite_row =
+                        nes_capture_host_chr_row(nes, sprite_slot, spr_pattern, dy);
                     let fresh0 = (*sprite_line).sprite_numbers;
                     (*sprite_line).sprite_numbers = (*sprite_line).sprite_numbers.wrapping_add(1);
                     let mut entry: *mut sprite_line_entry_t = (&raw mut (*sprite_line).sprite
@@ -1368,9 +1500,17 @@ unsafe extern "C" fn nes_prepare_sprite_line(
                         as *mut sprite_line_entry_t;
                     (*entry).sprite_id = i;
                     (*entry).sprite_info = sprite_info;
-                    (*entry).bit0 = *sprite_bit0_p.offset(dy as isize);
-                    (*entry).bit1 = *sprite_bit0_p
-                        .offset((dy as ::core::ffi::c_int + 8 as ::core::ffi::c_int) as isize);
+                    let (sprite_bit0, sprite_bit1) = match host_sprite_row {
+                        Some(row) => row,
+                        None => (
+                            *sprite_bit0_p.offset(dy as isize),
+                            *sprite_bit0_p.offset(
+                                (dy as ::core::ffi::c_int + 8 as ::core::ffi::c_int) as isize,
+                            ),
+                        ),
+                    };
+                    (*entry).bit0 = sprite_bit0;
+                    (*entry).bit1 = sprite_bit1;
                     nes_mapper_ppu_tile_fetch(
                         nes,
                         spr_pattern,
