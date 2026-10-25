@@ -1,7 +1,7 @@
 {
   "tools/emulators/check.py": "b10e95efca5b011f59280f3aab757c678034d346e2ac2413ba10a5b98ac3c2d1",
-  "tools/emulators/corrections/nes-source.json": "06bdb865e4ffd6d5bcba60b97ab7aa53ad584d68996da47b9b769b66b3ed32df",
-  "tools/emulators/corrections/nes-source.patch": "f4a78b6d015968ceea3c56395c771b402552a0fed2026603625105f8adbf6b34",
+  "tools/emulators/corrections/nes-source.json": "4b83c5f9b7896db5b1eb9068eaf9898eeff5d08ce57fc9043b6ee38dda1388bb",
+  "tools/emulators/corrections/nes-source.patch": "47c19c61bc64a6497cd25e68776ce78762404fd5e0307e464ac05c27ca53ed9a",
   "tools/emulators/expected/cgb-acid2.LICENSE": "2b5ed6f8abbded3913a08ebe8f4eedb340735efc3b024570244d6efa73418044",
   "tools/emulators/expected/cgb-acid2.png": "9ea9c262c5383353e77d715d021a0f7c5ccbe438f88082cb225756e50c4fdf01",
   "tools/emulators/expected/cgb-acid2.raw": "c587a0e67f4a9e7ceccfc3b1c1991510a6476bd6b4a8b2f109f83e94f97116cb",
@@ -293,5 +293,6 @@
   "vendor/emulators/walnut/walnut_cgb.h": "d4af629f597e8f3748d243d3605457dfcd7fbc867bc251a21f5760f63f0a075a",
   "supren/crates/supren-nes/src/cpu_test_bus.rs": "fce96be50175a450cd0df93cb65c8cf5ae1966a0d0a2542e700752fa63696ff0",
   "supren/crates/supren-nes/src/cpu_vectors.rs": "1361f9a17828c598cf983393d3bdacbd2a5c7a02d2d9fa13e0bcb8048f4c2fc5",
-  "tools/emulators/nes6502.py": "21330730c54ab148f8a67628bcfc1b8c4fd33c4908a8febcf33eb55a6fcae8d0"
+  "tools/emulators/nes6502.py": "21330730c54ab148f8a67628bcfc1b8c4fd33c4908a8febcf33eb55a6fcae8d0",
+  "tools/emulators/nes-regressions/mmc3-a12.c": "74e3d818fcd9d49526895d84f489cc3ed8f64d95cc5937685024228fdc0a0b51"
 }

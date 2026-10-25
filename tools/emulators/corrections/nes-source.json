@@ -9,6 +9,22 @@
     "src/nes_mapper/nes_mapper158.c": {
       "input_sha256": "afa2c0dc8c51598069960ee872fd84e8edd38a05c53430c5a3fd39b49febaaba",
       "corrected_sha256": "2d420ba0ab55a831cf659e02db4c553674d543238d9c456f4926efb46695a368"
+    },
+    "inc/nes_mapper.h": {
+      "input_sha256": "6a73867bcef7cc4dfef4c8c5892b0748dc6f1ea9196ab32438b0c1fd5af75313",
+      "corrected_sha256": "8dc81ade35ecfce7e78a12ea92d57938fe5da767339f768121491d95f8ff7c71"
+    },
+    "src/nes_ppu.c": {
+      "input_sha256": "6d36e4e0872563cb29084a34981e63e7072d2db517fb48a7aeb4d051ce818478",
+      "corrected_sha256": "0c9c6c5d70fcd301ce2a69c209b06b5d7c4dd6e35f53d6403c7b1c9250e2b200"
+    },
+    "src/nes_mapper/nes_mapper4.c": {
+      "input_sha256": "1ddafa9d657108c32cf92aef8b3ff6a1a5c9b93460122e72e3b0f00168cd2162",
+      "corrected_sha256": "90cd06ee57b4a664e71f11edae54c8f140f7a280cc1d630fcc0983690b2808ee"
+    },
+    "src/nes.c": {
+      "input_sha256": "0e29560b6ec949286cb12af52cfcaf6920bf84b27db2a8f21394bc28868dc554",
+      "corrected_sha256": "1b8916d63a0e1b1cd5170fb53c0855162db3e2e4c1d10ebce0102fce9eac25c6"
     }
   },
   "independent_pass": 17,
@@ -36,6 +52,13 @@
       "evidence": "https://www.nesdev.org/wiki/RAMBO-1 (revision 23936); https://www.nesdev.org/wiki/INES_Mapper_158 (revision 21299)",
       "regression": "tools/emulators/nes-regressions/mapper158-rf.c",
       "report": "docs/emulators/nes-mapper158-diagnosis.md"
+    },
+    {
+      "id": "mmc3-a12-irq",
+      "rule": "MMC3B: qualified A12 rises from CPU PPUADDR/PPUDATA clock IRQ; reload/decrement then assert when zero. Instruction-level low filter saturates at 3 CPU cycles. Scanline approximation includes pre-render (241 rendering clocks per NTSC frame).",
+      "evidence": "Pinned mmc3_test_2 readme and ROMs 1/2/3/5 at christopherpow/nes-test-roms 95d8f621; independent 241-clock assertion in 2-details; MMC3B reload-zero semantics documented by blargg hardware tests.",
+      "regression": "tools/emulators/nes-regressions/mmc3-a12.c",
+      "report": "docs/emulators/nes-suites.md"
     }
   ]
 }

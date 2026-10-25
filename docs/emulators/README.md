@@ -16,9 +16,11 @@ records before rerunning completed cards.
 G1 is complete; do not reimport or regenerate the library. The authoritative
 scope and baseline/correction policy are in [the work plan](../emulator-port-plan.md).
 The old `emulator-rust-port-plan.md` is a redirect, not another task queue.
-NES translation remains
-blocked by measured upstream defects; Luna can execute diagnosis card N1 in
-[nes.md](nes.md); the full NES sequence is [nes-port-plan.md](nes-port-plan.md). These are host tasks. No firmware, RGB444, display, or RP2350 work.
+NES corrected C baseline and standalone Rust import exist; CPU vectors pass.
+Six required MMC1/MMC3 system tests remain red. Active NES sequence and model
+routing live in [nes-port-plan.md](nes-port-plan.md); its cards authorize host
+readiness work followed by firmware integration. Do not restart translation.
+Hardware flashing remains outside unattended host goal.
 
 ## Reproduce preparation
 
@@ -80,8 +82,7 @@ checks all 16 cases in both profiles, and runs repeatability and corruption
 controls. C remains reference-only. Windows sanitizer runs need the Clang ASan
 DLL directory on PATH. Exact setup, results and accuracy limits are in
 [G2d](gb-g2d-acceptance.md); WSL is not required for host tests.
-The NES crate is absent intentionally. `--console nes`
-uses `supren/crates/supren-nes/Cargo.toml` and `nes_reference` identically.
+NES `--console nes` uses `supren/crates/supren-nes/Cargo.toml` and `nes_reference` identically.
 This is translation regression acceptance, not complete console compatibility.
 The workspace release profile uses `immediate-abort`, which host Rust cannot
 link against its prebuilt `core`; override host acceptance to `abort`. This
@@ -153,7 +154,9 @@ cleanup. Save-state/file support is compiled for baseline because disabling
 filesystem exposes upstream compile errors. No SDL/RTThread/Arduino frontend
 is included. Retain original vendor bytes, including upstream line endings.
 
-Source-local patches: **none**. Selected compiler/config options are in
+Frozen vendor files have no source-local edits. Explicit pinned corrections
+are applied to scratch copies by correction-aware tooling; see
+[nes-corrections.md](nes-corrections.md) and GB correction docs. Compiler/config options are in
 `check.py` and `nes_conf.h`. GB disables optional compiler arithmetic intrinsics:
 C2Rust 0.22.1 emitted 123 integer-type errors with them enabled. Portable path
 passes same independent tests. Other Walnut options remain upstream defaults,

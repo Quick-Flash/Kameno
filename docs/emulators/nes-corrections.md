@@ -158,3 +158,22 @@ change is in `supren-nes` `nes_cpu.rs`.
 Corrected check and sanitize: exit 0, 17/17, unit 99/95/0/4, 3 regressions
 PASS. Accept `--corrected`: debug 17/17, release 17/17. All 17 corrected
 traces byte-identical to before. Unpatched check unchanged.
+
+## B2a: MMC3B A12 and pre-render clock (2026-10-25)
+
+Pinned patch now also changes `inc/nes_mapper.h`, `src/nes_ppu.c`,
+`src/nes_mapper/nes_mapper4.c`, and `src/nes.c`. Physical CPU-driven PPU A12
+rises clock shared MMC3B reload/decrement logic; zero after clock asserts IRQ.
+Low qualification uses whole-instruction CPU clocks (three-cycle threshold),
+not a dot-stepped PPU. Synthetic rendering clock includes pre-render line.
+Corresponding Rust edits preserve C behavior, including known timing limits.
+See [suite evidence](nes-suites.md#b2a-correction-validation-2026-10-25-accepted).
+
+`mmc3-a12.c` passes 11 checks on corrected C; frozen C fails six, including
+manual PPUADDR/PPUDATA IRQs and reload-zero. Corrected check and ASan/UBSan
+pass 17/17 plus upstream 99/95/0/4 and four reduced regressions. Existing
+17-ROM trace-change list remains only `nes-cpu-07`; B2a changes none of those
+traces. Rust debug/release match corrected C 17/17; required CPU vectors
+2,420,000/2,420,000 unchanged. System suite improves 36/42 to 40/42; M4
+Holy Mapperel screen unchanged. Timing probe status update documented in suite
+report; original vendor/goldens unchanged.

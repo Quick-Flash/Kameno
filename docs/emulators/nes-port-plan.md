@@ -4,8 +4,8 @@
 
 # NES port: goal-runner plan
 
-End-to-end plan from the current NES state (N1 ready, import blocked; see
-[nes.md](nes.md)) to NES ROMs playing from the SD card on the radio. It
+End-to-end plan from imported Rust core (CPU vectors green; six required
+MMC1/MMC3 suite failures remain; see [nes-suites.md](nes-suites.md)) to NES ROMs playing from the SD card on the radio. It
 follows the GB path that worked: frozen C baseline → repaired source →
 mechanical C2Rust import → independent correctness gates → behavior-preserving
 cleanup → host speed work with instruction counts → host-side Supren
@@ -33,36 +33,56 @@ Every card has these fields. A runner needs nothing else to dispatch it.
   gate records its counts in [Gate table](#gate-table) in the same commit.
 - **Stop if.** Card-specific surprises, on top of the global rules.
 
-Status lives in [Status board](#status-board): `ready`, `blocked`, `done`,
+Status lives in [Status board](#status-board): `pending`, `ready`, `blocked`, `done`,
 `needs-strong`, `needs-user`. Only the runner edits it.
 
 ### Routing
 
-1. Pick the first card on the board whose status is `ready` and whose Needs
-   are all `done`. Never run two cards in one session.
-2. `user` card: stop the loop and print the card's question.
-3. `cheap` card: run it with the cheap model. On gate failure, revert, retry
-   once with the cheap model and the failure output in the prompt. Second
-   failure, or any *Stop if*: revert, set `needs-strong`, attach the report.
-4. `strong` card (or `needs-strong`): run with the strong model, including any
-   cheap report. On failure or stop: revert, set `needs-user`, stop the loop.
-5. On success: commit (one commit per card, message `nes <ID>: <title>`, no
-   Co-Authored-By trailer), set `done`, continue.
+Lead = current primary agent. Cheap worker = `gpt-6-luna`. This plan explicitly
+requests Luna subagent delegation for bounded work; workers never spawn workers.
+Lead owns architecture, hardware semantics, diagnosis, performance choices and
+acceptance. Lead may implement strong work directly or turn its mechanical
+parts into cheap child cards. Default: one writing worker; concurrent workers
+only for disjoint paths. Send fresh briefs with relevant context, not full history.
 
-Suggested mapping: cheap = Sonnet 5.5 (or Haiku 5.5 for C-cards marked
-*trivial*), strong = Opus 5.5. A strong card may split itself into new cheap
-cards appended to the board; that is the main way cost drops over time.
+1. Derive readiness from Needs. `pending` plus all Needs done means ready.
+   Pick next ready card; continue across cards and context compactions.
+2. Before dispatch, lead expands incomplete cards into executable contracts:
+   exact Files, commands, expected results, before metric, Stop if. Add child
+   cards here when needed. Documentation/status updates are allowed alongside
+   every card. No worker invents its own acceptance criterion.
+3. Cheap failure: preserve report, restore only that worker's edits, retry once
+   with failure evidence. Second failure or scope surprise returns to lead.
+4. Lead diagnoses failures, repairs or splits cards, then continues. A difficult
+   task is not a user decision. Work on independent ready cards while blocked.
+5. Ask user only for missing external access, physical action, or changes to
+   approved product scope/quality. Record question and continue unrelated work.
+6. Lead reviews patch and gate evidence. On success, update board and commit
+   scoped card (`nes <ID>: <title>`, no Co-Authored-By trailer). Never commit
+   unrelated existing changes. Continue until host acceptance H1, then hand off F.
+
+At run start record tracked diff and untracked paths. Existing changes belong
+to user; retain them, including B2 tooling currently untracked. No blanket reset,
+clean, stash, or rollback over user work. If shared edits prevent safe rollback,
+lead resolves patch ownership first. Workers report; lead controls commits.
 
 ### Runner prompt
 
-Paste into the goal/loop command:
-
 ```text
-Read AGENTS.md and docs/emulators/nes-port-plan.md. Follow "How to run this
-plan" exactly: pick the next ready card from the Status board, route it by
-Tier, execute it under "Worker contract", update the board, commit, repeat.
-Stop at any user card, any needs-user result, or when no card is ready.
-Print a one-line summary per card run: ID, tier used, result, gate counts.
+Finish NES through H1 in docs/emulators/nes-port-plan.md: host validation,
+Supren integration, release firmware and tooling ready for hardware tests.
+Read AGENTS.md. Follow Routing and Worker contract. Explicitly delegate bounded
+implementation and verification tasks to gpt-6-luna; lead owns design,
+diagnosis and acceptance. Repair incomplete card contracts before dispatch.
+Start B2a/B2b; honor approved P0/P1 decisions. Optimize without sound/support
+cuts; defer unresolved performance debt and finish other work. Battery saves
+only. NES RAM below GBC footprint, shared reservations without firmware growth.
+Preserve existing work and frozen inputs. Never weaken required correctness
+or smooth-gameplay goals to claim success. Continue across cards and context
+compactions; maintain durable status, evidence and next actions. One summary
+per completed card: ID, model, result, gate counts, performance change.
+Do not flash hardware. Finish H1 or report genuine external blocker and exact
+remaining work. Hardware smoothness remains unverified until Phase F.
 ```
 
 ### Worker contract
@@ -81,20 +101,27 @@ delete, skip, #[ignore] or weaken a test or an expected count, unless the
 card says so by name. A trace difference in a behavior-preserving card means
 the change is wrong, never that the snapshot is stale. Report: changed
 files, gate output before/after, the card's metric before/after, anything
-surprising. If a Stop-if condition or an unlisted file is needed, revert and
-report instead of working around it. Format only crates you changed
+surprising. If a Stop-if condition or an unlisted file is needed, report to lead.
+Restore only edits made for this card; preserve pre-existing changes. Format only crates you changed
 (`cargo fmt -p <crate>`); never run workspace-wide `cargo xtask fmt`.
 ```
 
-### Global stop rules
+### Global escalation rules
 
 - Changing an expected count, golden, hash pin or fixture list, except in a
   card whose Do says so and names the new value's source.
 - A fix that masks a sanitizer report (clamp, bigger array, disabling UBSan).
-- Speed gate below 0.95× of the card's before-run (see `B` gates).
+- Behavior-preserving speed gate below 0.95× before: reject patch. Correctness
+  corrections may cost speed; lead records cost and adds measured perf work.
 - Any source, license, mapper-scope or display-fit decision not already
   recorded here.
-- Firmware or `memory.x` changes before Phase E.
+- Firmware or production `memory.x` changes before Phase E. D3 scratch linker
+  scripts are allowed. Escalation returns to lead; does not end entire run.
+
+Correction cards may update named corrected expectations and their hash pins
+only from independent test protocols or documented hardware evidence. Preserve
+frozen vendor inputs and original goldens. Probe improvements are recorded and
+promoted with evidence; a changed expected status cannot hide a regression.
 
 ## Fixed numbers
 
@@ -113,9 +140,39 @@ The CPI is a GB-derived estimate, not an NES measurement. F2 re-measures it.
 The Unicorn count models no XIP cache or flash wait states, so hot code must be
 in RAM (`.nes_ramfunc`) for the estimate to mean anything.
 
+## Smooth gameplay acceptance
+
+User requirement (2026-10-25): normal gameplay has no noticeable stutters.
+Initial game loading and genuine scene/area transitions may pause. Average FPS
+alone cannot pass this requirement. Host measurements predict feasibility;
+only device runs and user observation establish final acceptance.
+
+- Emulation advances at selected region's native rate with stable pacing.
+  Preserve slowdown generated by original game; distinguish it from emulator
+  deadline misses. No recurring frame skip or audio drop as performance fix.
+- Device diagnostics record emulation time, full presentation intervals,
+  deadline misses, audio underruns/overruns, catch-up/skips, SD stall durations,
+  and longest consecutive misses. Report p50/p95/p99/max plus event timeline;
+  avoid per-frame logging that changes timing.
+- Initial engineering gate: each selected title gets at least 10 minutes of
+  active gameplay after warm-up in shipping build, including cache churn and
+  battery-dirty work. Zero emulator-caused missed presentation deadlines and
+  audio underruns/overruns during normal gameplay. Measure sustainable panel
+  cadence in E1; stable panel refresh repetition caused by rate mismatch is
+  documented separately from late emulator frames. If panel cannot present
+  native cadence smoothly, lead records physical limit and asks before cuts.
+- Mark load/transition intervals from reproducible input/video and scene events
+  before judging misses; cache misses alone never qualify as transitions.
+  Report excluded time and worst load pause. No blanket exclusions for hard games.
+- Synthetic worst-case counts ≤ 2.0M/frame remain headroom target, not proof of
+  smoothness. Profile and fix SD/cache/audio/display interference on device.
+- Scripted menus or demos cannot stand in for active gameplay; F3 records
+  routes/input scripts and observation evidence. User judges perceptible
+  smoothness and sound on representative demanding titles in F4.
+
 ## Decisions (recorded defaults)
 
-Change a default only through card P0.
+Approved defaults stay in force. New scope decisions go in P1 below.
 
 - **Source.** PeakRacing/nes `72326d82`, after N1/N2 repairs. Fallback rib
   only via a new user decision ([candidates](nes.md#source-candidates-reviewed-2026-10-24)).
@@ -126,8 +183,9 @@ Change a default only through card P0.
   these mappers have it).
 - **Picture.** 240×224 at 1:1: drop 8 px left and right (many games hide the
   left column already), drop the 8 overscan lines top and bottom, center at
-  y = 48. No scaling. Palette index per pixel (6 bits + emphasis), converted to
-  RGB444 while drawing. (in the future let the user decide as moving it may be the right move in some games)
+  y = 48. No scaling. Preserve 6-bit color plus all three emphasis bits. S1/E1 choose explicit
+  encoding (nine bits do not fit one byte); budget full storage and per-line
+  palette changes. Convert to RGB444 while drawing. Selectable crop offset deferred.
 - **Sound.** One mono APU stream into the GB-style ring and mixer voice,
   rate chosen in E4.
 - **Saves.** Battery PRG-RAM only, `<rom>.sav` beside the ROM in `/NES`, same
@@ -148,7 +206,28 @@ Fantasy (covers mappers 0/1/2/3/4/7 and battery RAM). Record path in
 [reference: ROM library](#rom-library). (3) install `qemu-system-arm`
 (≥ 9.0, with TCG plugins: `/usr/lib/qemu/plugins/libinsn.so`). Answered in
 [P0 answers](#p0-answers).
-Gate: the three answers are written into this file.
+Gate: the three answers are written into this file. Historical QEMU request
+was superseded by approved Unicorn choice; do not ask it again.
+
+**P1. Product decisions closed (2026-10-25).** Tier `user`. Needs: P0.
+Files: this doc. User answers:
+1. Optimize performance as far as practical without cutting sound or approved
+   game/mapper support. If targets remain unmet, record measured gap and next
+   experiments, defer performance work, and finish all other runnable work.
+   Revisit performance with user later; do not stop entire run or claim smoothness.
+2. Battery saves only. No full-machine save-state serialization, internal
+   snapshot subsystem, or save-state UI. B3 omitted. Trace/frame snapshots used
+   for regression comparison remain allowed; these are not restorable states.
+3. NES runtime RAM must be less than measured GBC runtime footprint. GB/GBC and
+   NES run exclusively; reuse/overlay existing emulator session memory, hot-code
+   storage and cache pools instead of adding simultaneous reservations. Combined
+   firmware RAM reservation must not increase from adding NES. Preserve stack
+   safety and other firmware needs. E1 verifies baseline from current GBC build;
+   historical 440.3 KB figure is reference, not substitute for measurement.
+Lead may choose cache shape, allocation-free layout, audio sample rate that
+preserves sound quality, and tests without another product approval. No sound
+quality cuts, recurring frame skip, scope cuts, or increased RAM cap authorized.
+Gate: answers recorded here; affected S/D/E/F cards follow them. Complete.
 
 ### Phase A — repaired source and Rust import
 
@@ -287,12 +366,34 @@ Gate: `python3 -B tools/emulators/nes-suites.py --candidate <debug> --candidate 
 → required all pass, probe score recorded. Mapper tests for 0/1/2/3/4/7 must
 be required; if one fails, it becomes a diagnosis card, not a probe.
 
-**B3. Save-state round trip.** Tier `strong`. Needs: A4b, S2.
-Files: `tools/emulators/nes-state-roundtrip.py` (new).
-Do: mirror `gb-state-roundtrip.py`: restore at four frames on every B2 ROM
-plus the commercial smoke set (D5), require the uninterrupted trace, and
-show a dropped register is detected.
-Gate: all round trips match, both profiles.
+**B2 result (2026-10-25).** Suite tooling landed (`nes-suites.py`, 81
+ROMs, ~15 s); gate red: 36/42 required, 0/39 probes; Rust equals corrected C
+on every ROM. Six mandatory mapper failures, details in
+[nes-suites.md](nes-suites.md). User decisions: B2a and B2b approved as strong
+cards; `mmc3_test_2` 6-MMC3_alt stays a probe (MMC3A behavior, cannot pass
+alongside 5-MMC3, which SMB3/MM3 boards need). B2's gate is met when B2a and
+B2b land.
+
+**B2a. MMC3 A12 IRQ clocking.** Tier `strong`. Needs: B2. `nes_mapper4.c`
+clocks the IRQ counter only from per-scanline `mapper_hsync`, so A12 rises
+from `$2006`/`$2007` never clock it, and it skips the IRQ on reload-to-0
+(MMC3A behavior; target is MMC3B). Pinned correction as A3 (C patch +
+`supren-nes` + regression in `nes-regressions/`, ledger, pins). Keep the
+scanline renderer's sprite/BG A12 behavior equivalent for games.
+Gate: `mmc3_test_2` 1/2/3/5 pass; 6 stays probe; Holy Mapperel M4 unchanged;
+corrected check/sanitize 17/17; accept 17/17; 6502 vectors unchanged;
+`nes-suites.py` no regressions; report which corrected traces changed.
+
+**B2b. MMC1 WRAM enable + CHR-RAM banking.** Tier `strong`. Needs: B2a.
+`nes_mapper1.c` keeps only `shift & 0x0F` (ignores `$E000` bit 4 WRAM
+disable), lacks SNROM `$A000` bit 4 WRAM disable, fails 4 KB CHR-RAM banking
+in both windows, and lacks SUROM PRG A18. Pinned correction as A3. Add
+SUROM to the suite gate if a Holy Mapperel build exists.
+Gate: Holy Mapperel SKROM and SNROM show 0000 (screens recorded as
+`pass_screen`), SUROM passes if added; same regression gates as B2a.
+
+**B3. Full-machine snapshot round trip.** Omitted by P1 (2026-10-25).
+Battery persistence is tested by S2/E3/F4; do not build save-state subsystem.
 
 **B4. Commercial smoke + visual review.** Tier `strong` (needs image reading).
 Needs: A4b, P0. Files: `supren/crates/supren-nes/src/bin/nes_reference.rs`
@@ -308,15 +409,34 @@ Gate: smoke passes for all ROMs; review written to
 `docs/emulators/nes-visual-review.md`. Frame-hash snapshot saved under
 `target/` for later regression checks (not a golden).
 
+**B5. PAL acceptance.** Tier `strong`. Needs: B2a, B2b.
+Files: `supren/crates/supren-nes/**`, `tools/emulators/nes-pal.py` (new),
+`tools/emulators/nes-smoke.py`, `tools/emulators/nes-suites.json`,
+`docs/emulators/nes-pal.md` (new); corrections/pins only via named child card.
+Do: inspect existing PAL timing and select explicit NTSC/PAL from cartridge
+metadata; reject unsupported timing modes clearly. Pin Europe counterparts of
+SMB1, SMB3 and Mega Man 2 from local library, plus suitable licensed PAL tests.
+Record hashes, timing sources, region frame period, CPU/PPU ratio and APU rates.
+Test PAL frame accounting, audio duration, repeatability, debug/release equality,
+and scripted 3,600-frame commercial smoke. Do not run PAL at NTSC speed or claim
+C agreement alone proves PAL correctness. Independent failures become correction
+cards; NTSC gates stay unchanged. Lead supplies exact commands before dispatch.
+Gate: all selected PAL tests pass, visual review recorded, region timing flows
+through D benches, E pacing/audio and F device tests.
+
 ### Phase S — library shape (strong, design)
 
-**S1. Safe instance API.** Tier `strong`. Needs: A4b.
+**S1. Safe instance API.** Tier `strong`. Needs: B2a, B2b, P1.
 Do: as GB S1. `Nes<H: Host>` owns its host; `Host` provides `prg_read`,
-`chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line(y,
-&[u8; 256])` with palette indices + emphasis bits, `audio_sample`. No heap:
+`chr_read`/`chr_write` (CHR-RAM), `prg_ram_read`/`write`, `draw_line`
+with exact-size line data preserving palette colors and emphasis,
+`audio_sample`. No heap:
 replace upstream `nes_malloc` for context, PRG/CHR and mapper state with
-fields sized by the supported mappers (CHR-RAM 8 KB, PRG-RAM 8 KB inline;
-ROM always through the host). Remove the 245,760-byte ARGB frame from the
+fields sized by supported firmware mappers; ROM always through host.
+Choose one owner for CHR-RAM and PRG-RAM; do not duplicate inline and cached
+RAM. Host mapper-all remains functional with host-only storage if needed.
+Record mapper state lifetimes and raw-pointer/alias invariants.
+Remove the 245,760-byte ARGB frame from the
 core; the reference runner keeps its own ARGB buffer so traces are identical.
 Two instances must work (test). A const constructor or in-place init (GB
 needed one for `ActiveGame`).
@@ -325,10 +445,12 @@ all B gates unchanged, `size_of::<Nes<_>>()` printed and recorded (target
 < 30 KB).
 
 **S2. Persistence.** Tier `strong`. Needs: S1.
-Do: as GB S2: `save_state`/`load_state` and `save_battery`/`load_battery`,
-magic, version, ROM identity (iNES header + PRG/CHR CRC), explicit LE
-fields, FNV trailer, every field destructured without `..`.
-Gate: unit tests per rejection; B3 then becomes runnable.
+Do: `save_battery`/`load_battery` only; conventional raw `<rom>.sav` PRG-RAM
+bytes, no private wrapper or full-machine serialization. Validate expected
+cartridge RAM size before publication. Preserve accepted writes across session
+exit and report I/O failures without silently discarding dirty data.
+Gate: battery write/reload preserves exact PRG-RAM; truncated/wrong-sized files
+and I/O failures leave live state safe. No B3 dependency.
 
 **S3. Mapper feature gates.** Tier `strong`. Needs: S1.
 Do: cargo features `mapper-all` (host default) and one per firmware mapper;
@@ -368,6 +490,10 @@ Each card is one run, one commit, files = the named module(s) plus `lib.rs`.
   stop and report (becomes a strong card).
 - **T2**. Bank-switch tables for mappers 1/2/3/4/7: register writes →
   selected PRG/CHR offsets, mirroring, MMC3 IRQ counter on A12 edges.
+
+C-cards are a task menu, not mandatory cosmetic work. Execute only changes
+needed for ownership, embedded builds, lint/panic policy or measured speed.
+Mark unnecessary cards omitted with reason. T1/T2 remain required.
 
 C-cards and D-cards may interleave; a cleaner core is easier to speed up, but
 D1–D4 do not wait for C.
@@ -425,15 +551,20 @@ avoid it without a user card.
 Files: this doc (Phase D results section).
 Do: record counts. Decision, worst case:
 - ≤ 2.0M: Phase D done; go to E.
-- 2.0–3.27M: run D5 perf cards until ≤ 2.0M, then E.
-- > 3.27M: D5 is required; if after three D5 cards the count is still
-  > 3.27M, user card: frame skip, mapper scope or source change.
+- > 2.0M: profile and run evidence-backed D5 cards. Above 3.27M flags
+  estimated NTSC real-time deficit, not permission to cut sound or support.
+- When remaining improvements need new evidence or show diminishing returns,
+  record unresolved performance debt and proceed to E under P1. D4 completion
+  means measurement/decision complete; does not imply performance target met.
+  Device profiling can reopen D5 later. No arbitrary three-attempt loop stop.
 
 **D5.n. Performance cards.** Tier `strong` to propose, `cheap` to execute.
 Needs: D4. The strong model reads `--hot` output and appends cards of the form
 "change X in file Y; expected saving Z instructions/frame". Each executes
 with: snapshot diff empty, all B gates unchanged, Unicorn count must drop by
-≥ 1% or the change is reverted (record the miss). Candidates from GB, in
+≥ 1% or change is rejected (record miss). For cache/pacing work whose purpose
+is tail latency, specify a reproducible stall/deadline metric instead of mean
+instruction reduction; correctness gates still apply. Candidates from GB, in
 expected-payoff order, only when `--hot` points at them:
 1. PPU line renderer: 8 pixels per tile fetch via 2-bit decode table into a
    padded line buffer; sprite loop with hoisted per-line checks.
@@ -449,32 +580,38 @@ expected-payoff order, only when `--hot` points at them:
 **D6. RAM code budget.** Tier `cheap`. Needs: D4.
 Do: report `.nes_ramfunc` size from the D3 image and any veneer from RAM
 code into flash (`arm-none-eabi-objdump -d`, branch targets outside the
-section). Gate: size ≤ 40 KB (GB's `.gb_ramfunc` is 38.5 KB); zero veneers
+section). Gate: initial target size ≤ 40 KB (GB's `.gb_ramfunc` is 38.5 KB); lead may
+rebalance hot-code/cache bytes within P1-approved total RAM budget using
+measured counts and stall evidence. Record revised section budget; zero veneers
 into flash on the hot path.
 
 ### Phase E — Supren integration, host-tested
 
 Mirror `supren-games/src/gameboy/`. Firmware builds but is not flashed.
 
-**E1. Design note.** Tier `strong`. Needs: D4, S2, S3.
+**E1. Design note.** Tier `strong`. Needs: D4, D6, S2, S3, B4, B5, T1, T2.
 Files: `docs/emulators/nes-supren-integration.md` (new).
 Do: concrete layout using the GB pieces: session scratch budget (frame
-240×224 indices = 53,760 B vs GB's 17 KB; or a line ring with `beam.rs`;
-pick by RAM math), RAM code, sound ring, page cache pool size for PRG + CHR
+240×224 one-byte indices = 53,760 B before emphasis metadata;
+16-bit pixels = 107,520 B; or line ring with `beam.rs`; pick by RAM math), RAM code, sound ring, page cache pool size for PRG + CHR
 (CHR-ROM is read ~80× per scanline: page cache last-page path or copying
-the active CHR banks into RAM, decided by host `working_set` numbers), PRG-RAM
-through the cache like GB cart RAM. `ActiveGame` size impact. Firmware RAM
-must stay within what GB uses (440.3 KB release) unless a user card
-approves more.
-Gate: note lists every buffer with bytes and total; a user card follows if
-the total exceeds the GB footprint.
+the active CHR banks into RAM, decided by host `working_set` numbers), PRG-RAM ownership fixed by S1; persistence must not add second copy.
+Inspect existing display/SD measurements; model panel transfer/refresh cadence,
+SD tail latency and shared-task interference. Device measurements deferred to F2. Budget prefetch/cache and audio buffering for normal-gameplay
+deadlines; define trace counters needed for Smooth gameplay acceptance. `ActiveGame` size impact. Firmware RAM
+must satisfy P1: NES runtime below measured GBC runtime footprint; combined
+firmware RAM reservation does not grow from adding NES. Overlay mutually
+exclusive session/code/cache memory with explicit ownership and lifetimes.
+Gate: note lists every buffer, baseline and NES peak bytes, linker reservations,
+stack margins and overlay layout. If RAM target remains unmet, record debt and
+continue independent work; do not silently raise cap or claim acceptance.
 
 **E2. Game module.** Tier `strong`. Needs: E1.
 Files: `supren/crates/games/src/nes/**` (new), `define_games!` entry,
 `session_scratch.rs`, `gameboy/cart.rs` only to share the page cache
 (extract, do not fork).
 Do: `GameId::Nes`, ROM list from `/NES` (`.nes`), iNES parse, `NesLive:
-GamePlugin`, runner at 60.0988 Hz with GB catch-up rules, input map,
+GamePlugin`, runner at region-specific native rate with bounded catch-up rules, input map,
 palette → RGB444 (a fixed 2C02 palette table, documented source), 240×224
 crop at y = 48.
 Gate: `cargo xtask test` passes; `active_game_size_is_known_and_bounded`
@@ -491,7 +628,8 @@ note.
 
 **E4. Sound.** Tier `strong`. Needs: E2.
 Do: APU rate parameter (host fixtures keep their rate so PCM hashes stay),
-ring + mixer voice as GB, skip-on-backlog rule. Gate: B2 APU gates unchanged;
+ring + mixer voice as GB. Backlog recovery may prevent runaway buffering,
+but any such recovery during normal gameplay fails smoothness gate. Gate: B2 APU gates unchanged;
 host test: 10 minutes of a bench APU case, zero ring under/overflows.
 
 **E5. Firmware tasks + diagnostics build.** Tier `strong`. Needs: E2, E4.
@@ -510,12 +648,28 @@ Do: `cargo xtask nes-upload <files>` (copy of `gb-upload`, folder `/NES`) and
 `gb-play-device`, `nes-play` lines). Gate: both build and `--help` works;
 `nes-play-device` dry-run prints the probe build path.
 
+**H1. Host-ready acceptance and hardware handoff.** Tier `strong`.
+Needs: B2a, B2b, B4, B5, S1, S2, S3, T1, T2, D4, D6, E3, E5, E6.
+Files: this doc, `docs/emulators/nes-supren-integration.md`.
+Gate: corrected C check/sanitize and Rust replay pass; 6502 vectors and required
+system suites pass in debug/release; probes show no regressions; PAL and library
+smoke pass; no_std mapper builds pass. Run `cargo xtask pre-commit` and resolve
+introduced failures; identify pre-existing failures with unchanged-baseline
+evidence. Preserve unrelated formatting/user edits. Record release/diagnostics
+ELFs, UF2, RAM/stack budget, hot-code placement, benchmark headroom and exact
+upload/play commands. Clearly label device smoothness unverified, list known
+accuracy limitations and remaining Phase F work. H1 completes unattended host
+goal only when required non-performance gates pass. Performance target debt
+may remain under P1, explicitly reported as unfinished optimization; never
+label smoothness achieved. Unmet RAM/correctness gates remain incomplete even
+if all independent work is finished. Does not certify device performance.
+
 ### Phase F — on hardware
 
 Only now is the radio needed. Each F-card starts with a `user` step: "radio
 connected over USB + debug probe, SD card in, ROMs uploaded".
 
-**F1. Upload and first boot.** Tier `user` then `cheap`. Needs: E6.
+**F1. Upload and first boot.** Tier `user` then `cheap`. Needs: H1.
 Do: `cargo xtask nes-upload` the library; `nes-play-device` each bench case
 built in (`#bench`), 30 s. Gate: device digest equals host digest; emu fps
 recorded.
@@ -528,14 +682,17 @@ check `.nes_ramfunc` placement and veneers before optimizing.
 **F3. Library run.** Tier `cheap`. Needs: F2.
 Do: every library ROM, `#input`, 40 s; table as GB's device results (emu,
 drawn, avg, max, drop, beam, sd/min, dry, ovf, skip, saves).
-Gate: table written to the integration note. Full speed = emu ≥ 59 for every
-ROM; any ROM below becomes a D5-style perf card (with `#profile` data) or a
-cache card.
+Gate: table written to integration note. Forty seconds is smoke only.
+Then run Smooth gameplay acceptance (10 minutes active gameplay per title,
+including PAL selections), record frame-time distributions/event timelines,
+zero gameplay deadline misses and zero audio under/overflows. Mean FPS alone
+cannot pass. Failures become measured D5-style perf/cache/pacing cards.
 
 **F4. Saves and edge cases.** Tier `user` then `strong`. Needs: F3.
 Do: battery save in Zelda and Final Fantasy survives power cycle; corrupt
 and truncated `.nes` file rejected with a message; leaving and re-entering
-resumes. User confirms the picture "looks right" on the panel for 3 games.
+restores battery-backed progress; full-machine resume out of scope. User confirms picture, sound and no noticeable gameplay stutter on
+at least 3 demanding/representative games. Record selected games and routes.
 
 ## Gate table
 
@@ -548,8 +705,11 @@ these exact values.
 | Patched C | `cargo xtask emulator-check --console nes --corrected` / `emulator-sanitize ... --corrected` | exit 0: 17/17, unit 99/95/0/4, 3/3 regressions; sanitizer clean |
 | Rust replay | (A4a/A4b) `emulator-accept --console nes --corrected` | all 17 match, both profiles |
 | 6502 vectors | `python3 tools/emulators/nes6502.py test` | B1 (before B1b): non-probe 1,942,291 pass / 125,118 fail / 442,591 unreachable; B1b: non-probe 2,390,000 run / 2,365,012 pass / 24,988 fail (00/08/40 P bit 4 only) / 0 unreachable. B1c: 0 non-probe fail (live-B rule, proof in nes-6502-vectors.md); probes 28,620/170,000. B1a: non-probe 2,420,000/2,420,000 (93/9B/9F gated); probes 13,323/140,000 (8B, AB, 12 JAM) |
-| System suites | (B2) | required _tbd_ / probe _tbd_ |
-| State round trip | (B3) | all match |
+| System suites | `python3 -B tools/emulators/nes-suites.py --candidate <debug> --candidate <release>` | B2: required 36/42, probes 0/39; B2a 40/42, probes 0/39; target 42/42 |
+| Battery saves | S2/E3/F4 | exact RAM reload; power-cycle persistence |
+| PAL | B5 commands recorded before dispatch | timing/audio/smoke pass |
+| Gameplay smoothness | F3/F4 | zero normal-gameplay deadline misses/audio gaps; user observation |
+| Host handoff | H1 | full checks; device claims explicitly deferred |
 | Smoke | (B4) | all library ROMs |
 | Unit tests | `cargo test -p supren-nes --lib` (+ `--release`) | _tbd_ |
 | Snapshot | C-card diff | empty |
@@ -562,6 +722,7 @@ these exact values.
 | Card | Tier | Status |
 | --- | --- | --- |
 | P0 | user | done |
+| P1 | user | done |
 | A1 (N1) | strong | done |
 | A2 (N2) | strong | done |
 | A3 | strong | done |
@@ -571,28 +732,36 @@ these exact values.
 | B1b | strong | done |
 | B1c | strong | done |
 | B1a | strong | done |
-| B2 | strong | ready |
-| S1 | strong | blocked |
-| S2 | strong | blocked |
-| S3 | strong | blocked |
-| B3 | strong | blocked |
-| B4 | strong | blocked |
-| D1 | cheap | blocked |
-| D2 | strong | blocked |
-| D3 | strong | blocked |
-| D4 | strong | blocked |
-| D6 | cheap | blocked |
-| C1–C9, T1, T2 | cheap | blocked |
-| E1 | strong | blocked |
-| E2 | strong | blocked |
-| E3 | cheap | blocked |
-| E4 | strong | blocked |
-| E5 | strong | blocked |
-| E6 | cheap | blocked |
-| F1–F4 | user/mixed | blocked |
+| B2 | strong | done (harness; gate via B2a/B2b) |
+| B2a | strong | done |
+| B2b | strong | ready |
+| S1 | strong | pending |
+| S2 | strong | pending |
+| S3 | strong | pending |
+| B3 | — | omitted (battery saves only, P1) |
+| B4 | strong | ready |
+| B5 | strong | pending |
+| D1 | cheap | pending |
+| D2 | strong | pending |
+| D3 | strong | pending |
+| D4 | strong | pending |
+| D6 | cheap | pending |
+| C1–C9, T1, T2 | cheap | pending |
+| E1 | strong | pending |
+| E2 | strong | pending |
+| E3 | cheap | pending |
+| E4 | strong | pending |
+| E5 | strong | pending |
+| E6 | cheap | pending |
+| H1 | strong | pending |
+| F1–F4 | user/mixed | pending |
 
-`blocked` here means "Needs not done"; the runner treats a blocked card whose
-Needs are all done as ready. D5.n and diagnosis cards are appended as created.
+`pending` means dependencies unfinished; derive readiness from Needs every
+iteration. `blocked` means real external blocker with reason. `needs-user`
+blocks only dependent work. D5.n, cleanup slices and diagnosis cards appended
+as created. Historical done cards retain recorded evidence; rerun relevant
+gates before new edits. Lead expands grouped rows into individual cards before
+dispatch. Starting priority: B2a → B2b; B4 may proceed independently.
 
 ## Reference
 
@@ -635,3 +804,63 @@ when the first PAL gate card is written.
   have; 256-wide picture needs the crop; mappers are a feature-gated set, not
   "all in"; GB's 2.3× timing-correction cost does not apply unless a B-card
   forces a timing rewrite (that rewrite would be a user decision).
+
+## Active run record (2026-10-25)
+
+- Goal attachment read; scope through E6/H1, no flashing. P1 answers remain
+  authoritative over older goal boilerplate: battery only, RAM below GBC,
+  preserve sound/support and defer unresolved performance while finishing rest.
+- Starting worktree diff/status preserved under `target/emulators/nes-run/`.
+  Existing modified GB/docs/tooling and untracked B2 suite files are user work.
+- B2a baseline: corrected C independent ROMs 17/17. System suites reproduced
+  36/42 required, 0/39 probes on C/debug/release; exact six mapper failures.
+- B2a lead contract: allowed production files `supren-nes/src/nes_ppu.rs`,
+  `supren-nes/src/nes_mapper/nes_mapper4.rs`, `supren-nes/src/nes.rs`;
+  pinned correction patch/ledger,
+  their entries in `sources.sha256.json`, new reduced regression and correction
+  harness registration, plus NES evidence docs. No vendor edits. Preserve
+  mapper struct ABI unless exact generated users are enumerated first.
+- B2a gates: corrected check/sanitize and accept 17/17, vectors unchanged;
+  system required 40/42 after MMC3 fixes (remaining two MMC1 failures only),
+  probes no regression; reduced case fails frozen C and passes corrected C.
+  Any improved probe status needs documented independent evidence.
+- Current action: Luna read-only hook audit complete; scratch C experiment
+  under `target/emulators/nes-b2a-experiment/` tests IRQ clock and PPU hooks
+  before any pinned correction changes. Lead reviews semantics/results.
+
+- B2a scratch evidence: required MMC3 ROMs 1/2/3/5 now pass; pre-render
+  clock omission explained 2-details remaining failure (241 vs 240). Reduced
+  regression 11/11 passes corrected scratch, frozen fails 6 checks. Holy M4
+  screen unchanged. Timing probe 4 improves from no IRQ (#14) to timing #2;
+  exact scanline IRQ timing remains probe. MMC3A probe unchanged #2.
+  Lead authorized exact Rust port and pinned correction for these four C files;
+  physical manual edges ungated by rendering masks. Low filter remains whole-
+  instruction approximation; no dot-accurate claim.
+
+- S1 preflight audit: [nes-instance-design.md](nes-instance-design.md) records
+  203 duplicated context declarations, allocation/pointer/callback hazards and
+  staged migration constraints. Consolidate/update layouts before shrink; no
+  separate host compatibility core. Audit is design input, not completed S1.
+- Source audit follow-up for S1: current `nes_palette_generate` maps static
+  RGB colors from palette indices; explicitly test grayscale/emphasis handling
+  and NTSC/PAL differences before promising preserved emphasis. If missing,
+  add named correctness card with primary evidence and corrected-reference
+  gates; do not silently discard bits in one-byte output encoding.
+
+### B2a accepted (2026-10-25)
+
+- Luna implemented approved scratch experiment and exact three-file Rust port;
+  lead reviewed source, reduced regression, independent screens and gates.
+- Corrected check and sanitizer: 17/17; upstream 99 run, 95 pass, 4 skip;
+  all four reduced regressions reject frozen core and pass corrected core.
+- Rust replay: 17/17 per debug/release profile; 2,420,000 required CPU vectors
+  pass per profile, probe counts unchanged.
+- System suite: 40/42 required, 0/39 probes on corrected C/debug/release; only
+  MMC1 SKROM/SNROM remain red. Probe 4 expected failure changed from missing IRQ
+  to documented timing failure with independent ROM evidence.
+- Evidence: `target/emulators/nes-run/b2a-{check,sanitize,accept,vectors,suites}.log`;
+  suite and corrected-reference JSON reports alongside normal tool outputs.
+- Initial check run collided with sanitizer over shared scratch tree; discarded
+  that run and reran sequentially. Final check/sanitize both pass.
+- Next: B2b scratch C screens verified 0000 on SKROM/SNROM/SUROM; finish
+  power-on/bank semantics review, reduced regressions, exact Rust port and gates.

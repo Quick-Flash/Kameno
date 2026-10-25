@@ -1875,7 +1875,23 @@ pub unsafe extern "C" fn nes_run(mut nes: *mut nes_t) {
                 as uint8_t;
             scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
         }
-        nes_opcode(nes as *mut nes_t, scanline_ticks_2);
+        if (*nes).nes_rom.mapper_number == 4 {
+            // MMC3 approximation includes pre-render A12 rise at scanline split.
+            nes_opcode(nes as *mut nes_t, (*nes).timing.line_split as uint16_t);
+            if (*nes).nes_mapper.mapper_hsync.is_some() {
+                (*nes)
+                    .nes_mapper
+                    .mapper_hsync
+                    .expect("non-null function pointer")(nes as *mut nes_t);
+            }
+            nes_opcode(
+                nes as *mut nes_t,
+                (scanline_ticks_2 as ::core::ffi::c_int
+                    - (*nes).timing.line_split as ::core::ffi::c_int) as uint16_t,
+            );
+        } else {
+            nes_opcode(nes as *mut nes_t, scanline_ticks_2);
+        }
         if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int != 0
             || (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() as ::core::ffi::c_int != 0
         {

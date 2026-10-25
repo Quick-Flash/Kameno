@@ -5,6 +5,7 @@
 use ::c2rust_bitfields;
 extern "C" {
     fn nes_palette_generate(nes: *mut nes_t);
+    fn nes_mapper4_ppu_address(nes: *mut nes_t, address: uint16_t);
 }
 pub type __int8_t = i8;
 pub type __uint8_t = u8;
@@ -870,6 +871,9 @@ pub unsafe extern "C" fn nes_read_ppu_register(
                     1 as ::core::ffi::c_int
                 }) as uint16_t as ::core::ffi::c_int)
                 as uint16_t;
+            if (*nes).nes_rom.mapper_number == 4 {
+                nes_mapper4_ppu_address(nes, (*nes).nes_ppu.c2rust_unnamed_3.v_reg);
+            }
         }
         _ => return (*nes).nes_ppu.oam_addr,
     }
@@ -944,6 +948,9 @@ pub unsafe extern "C" fn nes_write_ppu_register(
                         & 0xff00 as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int
                         | data as uint16_t as ::core::ffi::c_int) as uint16_t;
                 (*nes).nes_ppu.c2rust_unnamed_3.v_reg = (*nes).nes_ppu.c2rust_unnamed_4.t_reg;
+                if (*nes).nes_rom.mapper_number == 4 {
+                    nes_mapper4_ppu_address(nes, (*nes).nes_ppu.c2rust_unnamed_3.v_reg);
+                }
                 (*nes)
                     .nes_ppu
                     .c2rust_unnamed_2
@@ -972,6 +979,9 @@ pub unsafe extern "C" fn nes_write_ppu_register(
                     1 as ::core::ffi::c_int
                 }) as uint16_t as ::core::ffi::c_int)
                 as uint16_t;
+            if (*nes).nes_rom.mapper_number == 4 {
+                nes_mapper4_ppu_address(nes, (*nes).nes_ppu.c2rust_unnamed_3.v_reg);
+            }
         }
         _ => {}
     };

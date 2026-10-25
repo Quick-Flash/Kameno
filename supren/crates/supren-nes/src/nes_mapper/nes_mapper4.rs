@@ -773,6 +773,8 @@ pub struct mapper4_register_t {
     pub irq_counter: uint8_t,
     pub irq_reload: uint8_t,
     pub irq_enabled: uint8_t,
+    pub a12_high: uint8_t,
+    pub a12_low_cycles: uint8_t,
     pub prg_bank_count: uint16_t,
     pub chr_bank_count: uint16_t,
     pub prot_ram: *mut uint8_t,
@@ -981,6 +983,8 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     (*mapper_reg).irq_counter = 0 as uint8_t;
     (*mapper_reg).irq_reload = 0 as uint8_t;
     (*mapper_reg).irq_enabled = 0 as uint8_t;
+    (*mapper_reg).a12_high = 0 as uint8_t;
+    (*mapper_reg).a12_low_cycles = 3 as uint8_t;
     (*mapper_reg).prot_ram = ::core::ptr::null_mut::<uint8_t>();
     let mut i: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
     while i < 8 as ::core::ffi::c_int {
@@ -1080,16 +1084,9 @@ unsafe extern "C" fn nes_mapper_write(
         _ => {}
     };
 }
-unsafe extern "C" fn nes_mapper_hsync(mut nes: *mut nes_t) {
+unsafe extern "C" fn mapper4_clock_irq(mut nes: *mut nes_t) {
     let mut mapper_reg: *mut mapper4_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper4_register_t;
-    if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int
-        == 0 as ::core::ffi::c_int
-        && (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() as ::core::ffi::c_int
-            == 0 as ::core::ffi::c_int
-    {
-        return;
-    }
     if (*mapper_reg).irq_counter as ::core::ffi::c_int == 0 as ::core::ffi::c_int
         || (*mapper_reg).irq_reload as ::core::ffi::c_int != 0
     {
@@ -1097,12 +1094,44 @@ unsafe extern "C" fn nes_mapper_hsync(mut nes: *mut nes_t) {
         (*mapper_reg).irq_reload = 0 as uint8_t;
     } else {
         (*mapper_reg).irq_counter = (*mapper_reg).irq_counter.wrapping_sub(1);
-        if (*mapper_reg).irq_counter as ::core::ffi::c_int == 0 as ::core::ffi::c_int
-            && (*mapper_reg).irq_enabled as ::core::ffi::c_int != 0
-        {
-            nes_cpu_irq(nes as *mut nes_t);
-        }
-    };
+    }
+    if (*mapper_reg).irq_counter as ::core::ffi::c_int == 0 as ::core::ffi::c_int
+        && (*mapper_reg).irq_enabled as ::core::ffi::c_int != 0
+    {
+        nes_cpu_irq(nes as *mut nes_t);
+    }
+}
+unsafe extern "C" fn nes_mapper_hsync(mut nes: *mut nes_t) {
+    if (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_b() as ::core::ffi::c_int
+        == 0 as ::core::ffi::c_int
+        && (*nes).nes_ppu.c2rust_unnamed_0.c2rust_unnamed.MASK_s() as ::core::ffi::c_int
+            == 0 as ::core::ffi::c_int
+    {
+        return;
+    }
+    mapper4_clock_irq(nes);
+}
+unsafe extern "C" fn nes_mapper4_cpu_clock(mut nes: *mut nes_t, cycles: uint16_t) {
+    let mut mapper_reg: *mut mapper4_register_t =
+        (*nes).nes_mapper.mapper_register as *mut mapper4_register_t;
+    if (*mapper_reg).a12_high == 0 {
+        // Instruction-level cycle callback approximates the MMC3 eight-dot low filter.
+        let low = (*mapper_reg).a12_low_cycles as uint32_t + cycles as uint32_t;
+        (*mapper_reg).a12_low_cycles = if low > 3 { 3 } else { low as uint8_t };
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn nes_mapper4_ppu_address(mut nes: *mut nes_t, address: uint16_t) {
+    let mut mapper_reg: *mut mapper4_register_t =
+        (*nes).nes_mapper.mapper_register as *mut mapper4_register_t;
+    let high = ((address & 0x1000) != 0) as uint8_t;
+    if high != 0 && (*mapper_reg).a12_high == 0 && (*mapper_reg).a12_low_cycles >= 3 {
+        mapper4_clock_irq(nes);
+    }
+    if high == 0 && (*mapper_reg).a12_high != 0 {
+        (*mapper_reg).a12_low_cycles = 0;
+    }
+    (*mapper_reg).a12_high = high;
 }
 unsafe extern "C" fn mapper4_state_reapply(mut nes: *mut nes_t) {
     mapper4_update_banks(nes);
@@ -1123,6 +1152,9 @@ pub unsafe extern "C" fn nes_mapper4_init(mut nes: *mut nes_t) -> ::core::ffi::c
     (*nes).nes_mapper.mapper_hsync =
         Some(nes_mapper_hsync as unsafe extern "C" fn(*mut nes_t) -> ())
             as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
+    (*nes).nes_mapper.mapper_cpu_clock =
+        Some(nes_mapper4_cpu_clock as unsafe extern "C" fn(*mut nes_t, uint16_t) -> ())
+            as Option<unsafe extern "C" fn(*mut nes_t, uint16_t) -> ()>;
     (*nes).nes_mapper.mapper_state_reapply =
         Some(mapper4_state_reapply as unsafe extern "C" fn(*mut nes_t) -> ())
             as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;

@@ -122,3 +122,141 @@
              m->bank_values[m->bank_select & 0x0Fu] = data;
          mapper158_update_banks(nes);
          break;
+--- a/inc/nes_mapper.h
++++ b/inc/nes_mapper.h
+@@ -97,6 +97,8 @@
+ 
+ /* mapper */
+ int nes_load_mapper(nes_t* nes);
++/* MMC3-specific PPU address-bus observation. */
++void nes_mapper4_ppu_address(nes_t* nes, uint16_t address);
+ 
+ #ifdef __cplusplus          
+     }
+--- a/src/nes_ppu.c
++++ b/src/nes_ppu.c
+@@ -98,6 +98,7 @@
+         case 7://Data ($2007) <> read/write
+             data = nes_read_ppu_memory(nes);
+             nes->nes_ppu.v_reg += (uint16_t)((nes->nes_ppu.CTRL_I) ? 32 : 1);
++            if (nes->nes_rom.mapper_number == 4) nes_mapper4_ppu_address(nes, nes->nes_ppu.v_reg);
+             break;
+         default : // ($2000 $2001 $2003 $2005 $2006)
+             // NOTE: returning oam_addr here is a deliberate quirk, not open bus.
+@@ -166,6 +167,7 @@
+                 // w:                  <- 0
+                 nes->nes_ppu.t_reg = (nes->nes_ppu.t_reg & (uint16_t)0xFF00) | (uint16_t)data;
+                 nes->nes_ppu.v_reg = nes->nes_ppu.t_reg;
++                if (nes->nes_rom.mapper_number == 4) nes_mapper4_ppu_address(nes, nes->nes_ppu.v_reg);
+                 nes->nes_ppu.w = 0;
+             } else {                // w is 0
+                 // t: ..CDEFGH ........ <- d: ..CDEFGH
+@@ -179,6 +181,7 @@
+         case 7://Data ($2007) <> read/write
+             nes_write_ppu_memory(nes,data);
+             nes->nes_ppu.v_reg += (uint16_t)((nes->nes_ppu.CTRL_I) ? 32 : 1);
++            if (nes->nes_rom.mapper_number == 4) nes_mapper4_ppu_address(nes, nes->nes_ppu.v_reg);
+             break;
+         default :
+             NES_LOG_DEBUG("nes_write_ppu_register error %04X %02X\n",address,data);
+--- a/src/nes_mapper/nes_mapper4.c
++++ b/src/nes_mapper/nes_mapper4.c
+@@ -27,6 +27,8 @@
+     uint8_t irq_counter;    /* Current IRQ counter */
+     uint8_t irq_reload;     /* Flag: reload counter on next scanline */
+     uint8_t irq_enabled;    /* $E001: IRQ enabled */
++    uint8_t a12_high;
++    uint8_t a12_low_cycles;
+     uint16_t prg_bank_count; /* Number of 8KB PRG banks */
+     uint16_t chr_bank_count; /* Number of 1KB CHR banks */
+     /* Waixing protection board (Chinese originals such as 风云/Feng Yun):
+@@ -137,6 +139,8 @@
+     mapper_reg->irq_counter = 0;
+     mapper_reg->irq_reload = 0;
+     mapper_reg->irq_enabled = 0;
++    mapper_reg->a12_high = 0;
++    mapper_reg->a12_low_cycles = 3;
+     mapper_reg->prot_ram = NULL;
+ 
+     for (int i = 0; i < 8; i++) {
+@@ -255,28 +259,38 @@
+     }
+ }
+ 
+-/*
+- * MMC3 scanline counter (NESdev accurate):
+- * IRQ fires ONLY when the counter decrements to 0, not when it reloads to 0.
+- * With latch=0: reload always produces counter=0 but does NOT trigger IRQ.
+- * https://www.nesdev.org/wiki/MMC3#IRQ_Specifics
+- */
+-static void nes_mapper_hsync(nes_t* nes) {
+-    mapper4_register_t* mapper_reg = (mapper4_register_t*)nes->nes_mapper.mapper_register;
+-    if (nes->nes_ppu.MASK_b == 0 && nes->nes_ppu.MASK_s == 0) {
+-        return; /* Rendering disabled, counter not clocked */
+-    }
+-
++static void mapper4_clock_irq(nes_t* nes) {
++    mapper4_register_t* mapper_reg = (mapper4_register_t*)nes->nes_mapper.mapper_register;
+     if (mapper_reg->irq_counter == 0 || mapper_reg->irq_reload) {
+         mapper_reg->irq_counter = mapper_reg->irq_latch;
+         mapper_reg->irq_reload = 0;
+-        /* reload to 0 does NOT fire IRQ */
+     } else {
+         mapper_reg->irq_counter--;
+-        if (mapper_reg->irq_counter == 0 && mapper_reg->irq_enabled) {
+-            nes_cpu_irq(nes);
+-        }
+-    }
++    }
++    if (mapper_reg->irq_counter == 0 && mapper_reg->irq_enabled) nes_cpu_irq(nes);
++}
++
++static void nes_mapper_hsync(nes_t* nes) {
++    if (nes->nes_ppu.MASK_b == 0 && nes->nes_ppu.MASK_s == 0) return;
++    mapper4_clock_irq(nes);
++}
++
++static void nes_mapper4_cpu_clock(nes_t* nes, uint16_t cycles) {
++    mapper4_register_t* mapper_reg = (mapper4_register_t*)nes->nes_mapper.mapper_register;
++    if (!mapper_reg->a12_high) {
++        uint32_t low = (uint32_t)mapper_reg->a12_low_cycles + cycles;
++        mapper_reg->a12_low_cycles = (uint8_t)(low > 3u ? 3u : low);
++    }
++}
++
++void nes_mapper4_ppu_address(nes_t* nes, uint16_t address) {
++    mapper4_register_t* mapper_reg = (mapper4_register_t*)nes->nes_mapper.mapper_register;
++    const uint8_t high = (uint8_t)((address & 0x1000u) != 0);
++    if (high && !mapper_reg->a12_high && mapper_reg->a12_low_cycles >= 3u) {
++        mapper4_clock_irq(nes);
++    }
++    if (!high && mapper_reg->a12_high) mapper_reg->a12_low_cycles = 0;
++    mapper_reg->a12_high = high;
+ }
+ 
+ static void mapper4_state_reapply(nes_t* nes) {
+@@ -289,6 +303,7 @@
+     nes->nes_mapper.mapper_write = nes_mapper_write;
+     nes->nes_mapper.mapper_apu = nes_mapper_apu_write;
+     nes->nes_mapper.mapper_hsync = nes_mapper_hsync;
++    nes->nes_mapper.mapper_cpu_clock = nes_mapper4_cpu_clock;
+     nes->nes_mapper.mapper_state_reapply = mapper4_state_reapply;
+     return NES_OK;
+ }
+--- a/src/nes.c
++++ b/src/nes.c
+@@ -813,7 +813,13 @@
+             uint16_t scanline_ticks = nes->timing.line_clocks;
+             dot_remainder += nes->timing.remainder_add;
+             if (dot_remainder >= nes->timing.remainder_mod) { dot_remainder -= nes->timing.remainder_mod; scanline_ticks++; }
+-            nes_opcode(nes,scanline_ticks); // Pre-render scanline (-1 or 261)
++            if (nes->nes_rom.mapper_number == 4) {
++                nes_opcode(nes, nes->timing.line_split);
++                if (nes->nes_mapper.mapper_hsync) nes->nes_mapper.mapper_hsync(nes);
++                nes_opcode(nes, scanline_ticks - nes->timing.line_split);
++            } else {
++                nes_opcode(nes,scanline_ticks); // Pre-render scanline (-1 or 261)
++            }
+         }
+ 
+         if (nes->nes_ppu.MASK_b || nes->nes_ppu.MASK_s){
