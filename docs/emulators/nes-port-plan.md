@@ -508,8 +508,8 @@ these exact values.
 | --- | --- | --- |
 | P0 | user | done |
 | A1 (N1) | strong | done |
-| A2 (N2) | strong | ready |
-| A3 | strong | blocked |
+| A2 (N2) | strong | done |
+| A3 | strong | ready |
 | A4 (N3) | cheap | blocked |
 | B1 | strong | blocked |
 | B1a | strong | blocked |
