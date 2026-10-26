@@ -202,3 +202,14 @@ not measured analog color. [Color report](nes-colors.md) records independent
 gates pass six correction regressions; Rust replay17/17 and system43/43 pass.
 All15 commercial smoke runs pass. Ninja Gaiden has62 RGB-only frame changes;
 scripted corrected C trace matches new Rust exactly. No original golden changes.
+
+## B5a: PAL header and APU periods (2026-10-25)
+
+Header timing now selects/reset NTSC/PAL in legacy loaders, with dual default
+and Dendy rejection matching owned parser. Database region applies before APU
+initialization. PAL noise/DMC hardware periods replace NTSC-only lookup for PAL.
+Independent reduced C regression fails56 cases frozen and passes143 corrected
+assertions; normal/ASan/UBSan gates pass seven regressions and17 fixtures.
+Scripted PAL commercial C/Rust outputs match for three Europe titles. NTSC
+17-fixture trace-change list remains only nes-cpu-07. Details/source links in
+[PAL validation](nes-pal.md). Original vendor/goldens untouched.

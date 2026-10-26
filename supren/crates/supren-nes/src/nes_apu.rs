@@ -240,6 +240,10 @@ static mut noise_period_table: [uint16_t; 16] = [
     2034 as ::core::ffi::c_int as uint16_t,
     4068 as ::core::ffi::c_int as uint16_t,
 ];
+const NOISE_PERIOD_PAL: [u16; 16] = [
+    4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778,
+];
+
 #[inline]
 unsafe extern "C" fn nes_apu_update_irq_line(mut nes: *mut nes_t) {
     (*nes).nes_apu.irq_line = (if (*nes)
@@ -507,8 +511,12 @@ unsafe extern "C" fn nes_apu_play(mut nes: *mut nes_t) {
     } else {
         0 as ::core::ffi::c_int
     }) as uint8_t;
-    let noi_period: uint16_t =
-        noise_period_table[(*noi).c2rust_unnamed_0.c2rust_unnamed.noise_period() as usize];
+    let noise_rate = (*noi).c2rust_unnamed_0.c2rust_unnamed.noise_period() as usize;
+    let noi_period = if (*nes).timing.frame_rate == 50 {
+        NOISE_PERIOD_PAL[noise_rate]
+    } else {
+        noise_period_table[noise_rate]
+    };
     let noi_inc: uint32_t = if noi_active as ::core::ffi::c_int != 0 {
         ((*nes).timing.cpu_clock as uint64_t)
             .wrapping_mul(65536 as uint64_t)
@@ -669,6 +677,17 @@ static mut dmc_rate_table: [uint16_t; 16] = [
     72 as ::core::ffi::c_int as uint16_t,
     54 as ::core::ffi::c_int as uint16_t,
 ];
+const DMC_RATE_PAL: [u16; 16] = [
+    398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50,
+];
+unsafe fn dmc_period(nes: *const nes_t, rate: u8) -> u16 {
+    if (*nes).timing.frame_rate == 50 {
+        DMC_RATE_PAL[(rate & 15) as usize]
+    } else {
+        dmc_rate_table[(rate & 15) as usize]
+    }
+}
+
 unsafe extern "C" fn nes_apu_dmc_stop(mut d: *mut dmc_t) {
     (*d).bytes_remaining = 0 as uint16_t;
     (*d).silence = 1 as uint8_t;
@@ -802,7 +821,7 @@ pub unsafe extern "C" fn nes_apu_init(mut nes: *mut nes_t) {
     (*nes).nes_apu.noise.c2rust_unnamed_2.lfsr = 1 as uint16_t;
     (*nes).nes_apu.dmc.enabled = 0 as uint8_t;
     (*nes).nes_apu.dmc.silence = 1 as uint8_t;
-    (*nes).nes_apu.dmc.timer_period = dmc_rate_table[0 as ::core::ffi::c_int as usize];
+    (*nes).nes_apu.dmc.timer_period = dmc_period(nes, 0);
     (*nes).nes_apu.dmc.out_level = 0 as uint8_t;
     (*nes).nes_apu.dmc.bytes_remaining = 0 as uint16_t;
     (*nes).nes_apu.dmc.irq_flag = 0 as uint8_t;
@@ -1026,8 +1045,10 @@ pub unsafe extern "C" fn nes_write_apu_register(
         }
         16400 => {
             (*nes).nes_apu.dmc.c2rust_unnamed.control0 = data;
-            (*nes).nes_apu.dmc.timer_period = dmc_rate_table
-                [(*nes).nes_apu.dmc.c2rust_unnamed.c2rust_unnamed.frequency() as usize];
+            (*nes).nes_apu.dmc.timer_period = dmc_period(
+                nes,
+                (*nes).nes_apu.dmc.c2rust_unnamed.c2rust_unnamed.frequency(),
+            );
             if (*nes)
                 .nes_apu
                 .dmc
@@ -2751,4 +2772,64 @@ pub unsafe extern "C" fn nes_apu_expansion_render(
         }
         _ => {}
     };
+}
+
+#[cfg(test)]
+mod pal_period_tests {
+    use super::*;
+    use crate::nes;
+
+    #[test]
+    fn region_selects_literal_dmc_periods_and_noise_shift_states() {
+        // NESdev APU_DMC/APU_Noise hardware tables. Noise states result from
+        // 183 NTSC / 220 PAL samples, floor(N * CPU / (44100 * period))
+        // 15-bit shifts from 1 with bit0 XOR bit1 feedback into bit14.
+        const DMC: [[u16; 16]; 2] = [
+            [
+                428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54,
+            ],
+            [
+                398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50,
+            ],
+        ];
+        const NOISE: [[u16; 16]; 2] = [
+            [
+                13093, 32083, 8189, 383, 2079, 13056, 8199, 30720, 640, 16387, 3072, 2, 64, 256,
+                4096, 16384,
+            ],
+            [
+                21519, 24582, 10654, 864, 6168, 2720, 34, 30, 24578, 1280, 192, 12288, 16, 128,
+                2048, 8192,
+            ],
+        ];
+        unsafe {
+            let core = nes::nes_init();
+            assert!(!core.is_null());
+            for region in 0..2 {
+                if region == 0 {
+                    nes::nes_timing_set_ntsc(core);
+                } else {
+                    nes::nes_timing_set_pal(core);
+                }
+                for rate in 0..16 {
+                    core::ptr::write_bytes(core::ptr::addr_of_mut!((*core).nes_apu), 0, 1);
+                    nes_apu_init(core);
+                    assert_eq!((*core).nes_apu.dmc.timer_period, DMC[region][0]);
+                    nes_write_apu_register(core, 0x4010, rate as u8);
+                    assert_eq!((*core).nes_apu.dmc.timer_period, DMC[region][rate]);
+                    nes_write_apu_register(core, 0x4015, 8);
+                    nes_write_apu_register(core, 0x400c, 0x1f);
+                    nes_write_apu_register(core, 0x400e, rate as u8);
+                    nes_write_apu_register(core, 0x400f, 0);
+                    nes_apu_frame(core);
+                    assert_eq!(
+                        (*core).nes_apu.noise.c2rust_unnamed_2.lfsr,
+                        NOISE[region][rate],
+                        "region{region} rate{rate}"
+                    );
+                }
+            }
+            nes::nes_deinit(core);
+        }
+    }
 }

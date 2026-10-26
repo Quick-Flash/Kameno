@@ -946,10 +946,11 @@ these exact values.
 | S3 | strong | done |
 | B3 | — | omitted (battery saves only, P1) |
 | B4 | strong | done |
-| B5 | strong | pending |
+| B5 | strong | done |
+| B5a | strong | done |
 | D1 | cheap | done (S1h) |
-| D2 | strong | pending |
-| D3 | strong | pending |
+| D2 | strong | validation (Luna patch, lead fixes) |
+| D3 | strong | tooling preflight; awaits RAM placement |
 | D4 | strong | pending |
 | D6 | cheap | pending |
 | C1–C9 | mixed | conditional cleanup; pending audit |
@@ -1405,3 +1406,32 @@ unmodeled high-bank alias behavior. Sources:
 https://forums.nesdev.org/viewtopic.php?t=11370 and
 https://raw.githubusercontent.com/SourMesen/Mesen2/master/Core/NES/Mappers/Nintendo/MMC2.h.
 No speculative source change made from conflicting evidence.
+
+### B5 / B5a accepted (2026-10-25)
+
+PAL header selection/reset and noise/DMC tables corrected in C/Rust, database
+region overrides now precede APU defaults. Reduced MPL regression has56 frozen
+failures and143 corrected passing assertions. Full normal/ASan/UBSan C gates
+pass17 fixtures,99 upstream tests(4 skips) and7 correction regressions. Existing
+LSan ptrace limitation recorded with original diagnostic, not hidden.
+
+PAL units prove rate tables, noise rendered states, header reuse/rejection and
+actual ten-frame CPU budget332,475 with8,820 samples/2,400 visible lines. Three
+pinned Europe ROMs each run3,600 frames twice in debug/release; all repeatable
+and profile-equal. Separate stats run hasidenticaltrace and exactly864,000 lines/
+3,175,200 samples. Scripted C matches all3,600 rows for allthree titles. Lead
+reviewed9 captures; explicit title/demo/intro limits in `nes-pal.md`.
+
+NTSC replay17/17 perprofile, required vectors, system43/43/probes unchanged,
+and commercial15/15 pass; all15 traces/captures unchanged. no_std target link
+still passes allocator/soft-float symbol gate. Evidence: nes-run/b5a logs,
+`target/emulators/nes-pal/results.json`,
+`target/emulators/nes-pal-probe/scripted/report.json`,
+`target/nes-type-probe/b5a-smoke-comparison.json`. Core timing remains coarse
+scanline/quarter-frame model; hardware audio/pacing still needs device tests.
+
+D2 source review found sprite main dispatch shadowed by BG range; lead fixed
+and added actual ROM-byte dispatch checks. State digest now supplements shared
+frame image with audio/CPU state, strengthening D3 work identity. D3 preflight
+uses pinned Unicorn2.1.2/Capstone5.0.3 and matches host, but RAM section still
+empty; preflight20.842ms estimate is not final performance acceptance.

@@ -167,8 +167,6 @@ impl<H: Host> Nes<H> {
         (*core).nes_rom.four_screen = info.four_screen as u8;
         (*core).nes_rom.save_ram = info.battery as u8;
         nes_cpu::nes_cpu_init(core);
-        nes_apu::nes_apu_init(core);
-        nes_ppu::nes_ppu_init(core);
         // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
         let mut crc = 0xffff_ffff;
         for (offset, len) in [
@@ -195,6 +193,8 @@ impl<H: Host> Nes<H> {
         if mapper == 9 && info.prg_rom_bytes < 32768 {
             return Err(InitError::UnsupportedBoard);
         }
+        nes_apu::nes_apu_init(core);
+        nes_ppu::nes_ppu_init(core);
         if nes_mapper::nes_load_mapper(core) != 0 {
             return Err(InitError::UnsupportedMapper(mapper));
         }
@@ -351,6 +351,7 @@ mod tests {
         audio: usize,
         marker: u8,
         ram_limit: u32,
+        rom_reads: usize,
         dropped: Option<&'a Cell<usize>>,
     }
     impl<'a> TestHost<'a> {
@@ -363,6 +364,7 @@ mod tests {
                 audio: 0,
                 marker,
                 ram_limit: 8192,
+                rom_reads: 0,
                 dropped: None,
             }
         }
@@ -379,6 +381,7 @@ mod tests {
             self.rom.len() as u32
         }
         fn rom_read(&mut self, offset: u32) -> u8 {
+            self.rom_reads += 1;
             self.rom[offset as usize]
         }
         fn prg_ram_len(&self) -> u32 {
@@ -559,6 +562,34 @@ mod tests {
                 unsafe { Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)) }.err(),
                 Some(InitError::UnsupportedMapper(mapper))
             );
+        }
+    }
+    #[test]
+    fn pal_ten_frames_execute_hardware_cycle_budget_and_audio_count() {
+        if !mapper_enabled(0) {
+            return;
+        }
+        let mut rom = image(0, false);
+        rom[9] = 1;
+        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
+        unsafe {
+            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+            assert_eq!(vm.cartridge().region, Region::Pal);
+            let initial_cycles = vm.context().nes_cpu.cycles as usize;
+            vm.as_mut().host_mut().rom_reads = 0;
+            for _ in 0..10 {
+                vm.as_mut().run_frame();
+            }
+            // JMP $8000 consumes exactly three PRG reads and three CPU cycles.
+            // Hardware PAL budget: 10 * 312 * 341 / (16/5) = 332475 cycles.
+            assert_eq!(
+                vm.host().rom_reads + initial_cycles,
+                332475 + vm.context().nes_cpu.cycles as usize
+            );
+            assert_eq!(vm.host().lines, 2400);
+            assert_eq!(vm.host().audio, 8820);
+            assert_eq!(vm.as_ref().get_ref().stepper.dot_remainder, 0);
+            ptr::drop_in_place(slot.as_mut_ptr());
         }
     }
 }

@@ -24,11 +24,23 @@
     },
     "src/nes.c": {
       "input_sha256": "0e29560b6ec949286cb12af52cfcaf6920bf84b27db2a8f21394bc28868dc554",
-      "corrected_sha256": "59f59f967fe4b1edb3043fe8b9e3f25c410e27b93445afc2563e4f2c50ddab02"
+      "corrected_sha256": "38dd5a12962e11716dbffc41ef511ff7ff47bb771a800e25b1a852d72be47eef"
     },
     "src/nes_mapper/nes_mapper1.c": {
       "input_sha256": "428b240400a254001b05c98ed642588f2e1dcafd4541cd32a1a58a305f8f677d",
       "corrected_sha256": "157da761b9dfd065e8d5b1cdd89aa029a3f36265a6d90ab988dbd791a6b1304e"
+    },
+    "inc/nes.h": {
+      "input_sha256": "0accb52b2352e8a2989009d05818372f303aa50afe7e5af0a0079818019f4082",
+      "corrected_sha256": "f2060cb98fb33cef1ad0761c38cc1b0fa00d97a565c31b12680ce9c46dbfd100"
+    },
+    "src/nes_rom.c": {
+      "input_sha256": "6f53d02ca0b518ce9aad895b9076025a3785e9f929f30df07e96c0ff8dec5fe3",
+      "corrected_sha256": "c3102467ef6a6e4522eefc710b7505104f0e2ba2268a0d2f0d1bac904c6f1dc0"
+    },
+    "src/nes_apu.c": {
+      "input_sha256": "da2d9c3da57df9cf785ff4de6ac1b242177e4c560e7467dd82d71fd927d10516",
+      "corrected_sha256": "4ba048589d07fa03110a64e5b7064892c0330a04956e8d49f013a3b1e19bbac4"
     }
   },
   "independent_pass": 17,
@@ -77,6 +89,13 @@
       "evidence": "NESdev PPU_registers, Colour_emphasis, NTSC_video for grayscale/bit order; literal NTSC/PAL tint tables and all64 grayscale cases in reduced regression. Integer attenuation is explicit project approximation over frozen64-color palette.",
       "regression": "tools/emulators/nes-regressions/palette-mask.c",
       "report": "docs/emulators/nes-colors.md"
+    },
+    {
+      "id": "pal-header-apu-periods",
+      "rule": "Header selects iNES byte9 PAL or NES2 byte12 PAL; dual defaultsNTSC, Dendy rejects. Reset NTSC on context reuse before header selection. ROM DB timing precedes APU initialization. PAL noise/DMC periods follow hardware tables; NTSC periods unchanged. Existing quarter-frame sequencer approximation retained.",
+      "evidence": "https://www.nesdev.org/wiki/APU_Noise; https://www.nesdev.org/wiki/APU_DMC; header timing from existing checked cartridge parser; independent literal period and LFSR shift cases plus header/region tests.",
+      "regression": "tools/emulators/nes-regressions/pal-region.c",
+      "report": "docs/emulators/nes-pal.md"
     }
   ]
 }

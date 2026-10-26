@@ -230,3 +230,15 @@ allocator/std/soft-float routines. Bare-metal init excludes legacy allocation
 and deinit registration; same bank/CPU/PPU/APU code remains. Repro command:
 `python3 -B tools/emulators/nes-no-std-link.py`. Whole-firmware session/RAM and
 stack comparisons remain E/D gates; standalone sizes do not establish those.
+
+## Firmware placement constraint from pinned lifecycle
+
+VM should live in shared session scratch, where address stays fixed even if
+GamePlugin session value moves. Session stores pointer/handle; it must drop VM
+in place before releasing shared scratch. Existing strip buffers receive output
+through synchronous bounded callback target, cleared before any await/return.
+No full NES image. Shared scratch holds hot code, pinned VM, cartridge RAM,
+audio ring and cache; total reservation stays current SESSION_BYTES. Final E1
+must measure available cache and compare runtime use with GBC, rather than
+assuming ActiveGame's value storage supplies a pinning guarantee. This is
+placement decision for actual self-references, not completed integration.

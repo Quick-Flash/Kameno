@@ -211,6 +211,7 @@ pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
 pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
 struct RunnerConfig {
     limit: u32,
+    stats: bool,
     raw_dir: Option<std::path::PathBuf>,
     raw_frames: Vec<u32>,
     input_masks: Vec<(u32, u16)>,
@@ -218,6 +219,8 @@ struct RunnerConfig {
 struct RunnerState {
     frames: u32,
     pcm_hash: u64,
+    audio_samples: u64,
+    lines: u64,
     frame: Vec<u32>,
     raw_write_failed: bool,
     region: supren_nes::cartridge::Region,
@@ -230,6 +233,8 @@ impl RunnerState {
         Self {
             frames: 0,
             pcm_hash: 14695981039346656037,
+            audio_samples: 0,
+            lines: 0,
             frame: vec![0; NES_DRAW_SIZE as usize],
             raw_write_failed: false,
             region: supren_nes::cartridge::Region::Ntsc,
@@ -358,6 +363,7 @@ unsafe fn runner_clear_cpu_bus_for_unload(nes: *mut nes_t) {
 
 unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8; 256], mask: u8) {
     let state = &mut *(data as *mut RunnerState);
+    state.lines += 1;
     let offset = y as usize * NES_WIDTH as usize;
     for (x, index) in indices.iter().enumerate() {
         state.frame[offset + x] = supren_nes::output::rgb(*index, mask, state.region);
@@ -366,6 +372,7 @@ unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8
 
 unsafe fn runner_audio(data: *mut ::core::ffi::c_void, samples: &[u8]) {
     let state = &mut *(data as *mut RunnerState);
+    state.audio_samples += samples.len() as u64;
     for sample in samples {
         state.pcm_hash = (state.pcm_hash ^ *sample as u64).wrapping_mul(1099511628211);
     }
@@ -471,6 +478,20 @@ unsafe fn emit_frame(state: &mut RunnerState, nes: *const nes_t, sram: *mut u8) 
     putchar('\n' as i32);
 }
 
+fn report_stats(state: &RunnerState, core: &nes_t) {
+    if RUNNER_CONFIG
+        .get()
+        .expect("runner config initialized")
+        .stats
+    {
+        let timing = &core.timing;
+        eprintln!("NES_STATS {{\"frames\":{},\"lines\":{},\"audio_samples\":{},\"region\":\"{}\",\"samples_per_frame\":{},\"cpu_clock\":{},\"line_clocks\":{},\"remainder_add\":{},\"remainder_mod\":{},\"vblank_lines\":{}}}",
+            state.frames, state.lines, state.audio_samples,
+            if timing.frame_rate == 50 { "pal" } else { "ntsc" }, timing.samples_per_frame,
+            timing.cpu_clock, timing.line_clocks, timing.remainder_add, timing.remainder_mod, timing.vblank_lines);
+    }
+}
+
 struct OwnedRunnerHost<'a> {
     rom: &'a [u8],
     ram: [u8; 8192],
@@ -541,6 +562,7 @@ fn run_owned(rom: &[u8]) -> Result<i32, supren_nes::InitError> {
             vm.as_mut().set_buttons(next_buttons(frame));
         }
     }
+    report_stats(&vm.host().output, vm.context());
     let failed = vm.host().output.raw_write_failed;
     unsafe {
         ::core::ptr::drop_in_place(slot.as_mut_ptr());
@@ -635,6 +657,7 @@ unsafe fn main_0(
     nes_run(nes);
     let raw_write_failed = !(*nes).output.data.is_null()
         && (*((*nes).output.data as *const RunnerState)).raw_write_failed;
+    report_stats(&*((*nes).output.data as *const RunnerState), &*nes);
     runner_clear_cpu_bus_for_unload(nes);
     nes_unload_rom(nes);
     nes_deinit(nes);
@@ -654,9 +677,17 @@ pub fn main() {
     let mut saw_raw = false;
     let mut saw_at = false;
     let mut saw_input = false;
+    let mut stats = false;
     let mut i = 1;
     while i < original_args.len() {
         match original_args[i].as_str() {
+            "--stats" => {
+                if stats {
+                    eprintln!("--stats may appear once");
+                    ::std::process::exit(2);
+                }
+                stats = true;
+            }
             "--raw" => {
                 if saw_raw || original_args.get(i + 1).is_none() {
                     eprintln!("--raw requires one directory and may appear once");
@@ -754,6 +785,7 @@ pub fn main() {
         .unwrap_or(0);
     let _ = RUNNER_CONFIG.set(RunnerConfig {
         limit,
+        stats,
         raw_dir,
         raw_frames,
         input_masks,

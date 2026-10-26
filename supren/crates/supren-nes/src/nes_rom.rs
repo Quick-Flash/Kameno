@@ -795,6 +795,22 @@ pub(crate) unsafe fn nes_romdb_apply(nes: *mut nes_t, crc: u32) {
         i = i.wrapping_add(1);
     }
 }
+unsafe fn nes_rom_header_timing(nes: *mut nes_t, header: *const u8) -> i32 {
+    // Legacy unsafe loaders already require a complete 16-byte header.
+    let region = if *header.add(7) & 12 == 8 {
+        *header.add(12) & 3
+    } else {
+        *header.add(9) & 1
+    };
+    if region == 3 {
+        return NES_ERROR;
+    }
+    crate::nes::nes_timing_set_ntsc(nes);
+    if region == 1 {
+        crate::nes::nes_timing_set_pal(nes);
+    }
+    NES_OK
+}
 #[no_mangle]
 pub unsafe extern "C" fn nes_load_file(
     mut nes: *mut nes_t,
@@ -855,6 +871,7 @@ pub unsafe extern "C" fn nes_load_file(
                         as *const ::core::ffi::c_void,
                     4 as size_t,
                 ) != 0)
+                    && nes_rom_header_timing(nes, (&raw const nes_header_info).cast()) == NES_OK
                 {
                     if nes_header_info.c2rust_unnamed.trainer() != 0 {
                         nes_fseek(
@@ -963,9 +980,9 @@ pub unsafe extern "C" fn nes_load_file(
                                     445791754503656910 => {}
                                     _ => {
                                         nes_cpu_init(nes as *mut nes_t);
+                                        nes_romdb_lookup(nes);
                                         nes_apu_init(nes as *mut nes_t);
                                         nes_ppu_init(nes as *mut nes_t);
-                                        nes_romdb_lookup(nes);
                                         if !(nes_load_mapper(nes as *mut nes_t) != 0) {
                                             (*nes)
                                                 .nes_mapper
@@ -1058,6 +1075,7 @@ pub unsafe extern "C" fn nes_load_rom(
             b"NES\x1A\0" as *const u8 as *const ::core::ffi::c_char as *const ::core::ffi::c_void,
             4 as size_t,
         ) != 0)
+            && nes_rom_header_timing(nes, nes_rom) == NES_OK
         {
             nes_bin = (nes_rom as *mut uint8_t)
                 .offset(::core::mem::size_of::<nes_header_ines_t>() as usize as isize);
@@ -1143,9 +1161,9 @@ pub unsafe extern "C" fn nes_load_rom(
                 15854362023722020321 => {}
                 _ => {
                     nes_cpu_init(nes as *mut nes_t);
+                    nes_romdb_lookup(nes);
                     nes_apu_init(nes as *mut nes_t);
                     nes_ppu_init(nes as *mut nes_t);
-                    nes_romdb_lookup(nes);
                     if nes_load_mapper(nes as *mut nes_t) != 0 {
                         return NES_ERROR;
                     }
@@ -1198,4 +1216,41 @@ pub unsafe extern "C" fn nes_unload_rom(mut nes: *mut nes_t) -> ::core::ffi::c_i
         (*nes).nes_rom.chr_rom = ::core::ptr::null_mut::<uint8_t>();
     }
     return NES_OK;
+}
+
+#[cfg(test)]
+mod region_tests {
+    use super::*;
+    use crate::nes;
+
+    #[test]
+    fn header_region_resets_context_and_rejects_dendy() {
+        unsafe {
+            let core = nes::nes_init();
+            assert!(!core.is_null());
+            let mut header = [0u8; 16];
+            header[..4].copy_from_slice(b"NES\x1a");
+            for (nes2, mode, expected_rate) in [
+                (false, 1, 50),
+                (true, 1, 50),
+                (false, 0, 60),
+                (true, 2, 60),
+                (true, 0, 60),
+            ] {
+                header[7] = if nes2 { 8 } else { 0 };
+                header[9] = if nes2 { 0 } else { mode };
+                header[12] = if nes2 { mode } else { 0 };
+                assert_eq!(nes_rom_header_timing(core, header.as_ptr()), NES_OK);
+                assert_eq!((*core).timing.frame_rate, expected_rate);
+                assert_eq!(
+                    (*core).timing.samples_per_frame,
+                    if expected_rate == 50 { 882 } else { 735 }
+                );
+            }
+            header[7] = 8;
+            header[12] = 3;
+            assert_eq!(nes_rom_header_timing(core, header.as_ptr()), NES_ERROR);
+            nes::nes_deinit(core);
+        }
+    }
 }

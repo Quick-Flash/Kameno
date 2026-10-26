@@ -1,7 +1,7 @@
 {
   "tools/emulators/check.py": "b10e95efca5b011f59280f3aab757c678034d346e2ac2413ba10a5b98ac3c2d1",
-  "tools/emulators/corrections/nes-source.json": "3da548def009c3f62de6b372fd5d203a7dd6fccf93c031ec2090fa481fff5db5",
-  "tools/emulators/corrections/nes-source.patch": "5bacdf2129b6db509a58946038400e0a0ec426c956b2e339450e3662f6fac05c",
+  "tools/emulators/corrections/nes-source.json": "553570c17cc9a20b162ec0d7e985b957ef67dcc27da170023e6974d55da06e54",
+  "tools/emulators/corrections/nes-source.patch": "046dcc312661b9843f2966418fd68df3241580bcea55360863d440a265d63536",
   "tools/emulators/expected/cgb-acid2.LICENSE": "2b5ed6f8abbded3913a08ebe8f4eedb340735efc3b024570244d6efa73418044",
   "tools/emulators/expected/cgb-acid2.png": "9ea9c262c5383353e77d715d021a0f7c5ccbe438f88082cb225756e50c4fdf01",
   "tools/emulators/expected/cgb-acid2.raw": "c587a0e67f4a9e7ceccfc3b1c1991510a6476bd6b4a8b2f109f83e94f97116cb",

@@ -276,10 +276,40 @@
  }
 --- a/src/nes.c
 +++ b/src/nes.c
-@@ -153,6 +153,34 @@
-     return NES_OK;
+@@ -125,11 +125,7 @@
+     nes->timing.samples_per_frame = (uint16_t)(NES_APU_SAMPLE_RATE / 50u);
  }
  
+-nes_t* nes_init(void){
+-    nes_t* nes = nes_malloc(sizeof(nes_t));
+-    if (nes == NULL) { return NULL; }
+-    nes_memset(nes, 0, sizeof(nes_t));
+-    /* NTSC timing is the default; a PAL ROM only swaps these numbers (see nes_timing_t). */
++void nes_timing_set_ntsc(nes_t* nes) {
+     nes->timing.line_clocks       = 113u;
+     nes->timing.line_split        = 85u;
+     nes->timing.remainder_add     = 2u;
+@@ -139,6 +135,14 @@
+     nes->timing.apu_frame_divisor = 66u;
+     nes->timing.cpu_clock         = 1789773u;   /* NTSC 21.47727MHz / 12 */
+     nes->timing.samples_per_frame = (uint16_t)(NES_APU_SAMPLE_RATE / 60u);
++}
++
++nes_t* nes_init(void){
++    nes_t* nes = nes_malloc(sizeof(nes_t));
++    if (nes == NULL) { return NULL; }
++    nes_memset(nes, 0, sizeof(nes_t));
++    /* NTSC timing is the default; a PAL ROM only swaps these numbers (see nes_timing_t). */
++    nes_timing_set_ntsc(nes);
+     nes_initex(nes);
+     return nes;
+ }
+@@ -151,6 +155,34 @@
+         nes = NULL;
+     }
+     return NES_OK;
++}
++
 +static nes_color_t nes_color_apply_mask(nes_color_t color, uint8_t mask, uint8_t pal) {
 +    uint8_t tint = (uint8_t)((mask >> 5) & 7u);
 +    if (pal) tint = (uint8_t)((tint & 4u) | ((tint & 1u) << 1) | ((tint & 2u) >> 1));
@@ -306,12 +336,10 @@
 +    b = b * (other_b == 0u ? 16u : other_b == 1u ? 12u : 9u) / 16u;
 +    return (nes_color_t)(((r * 31u / 255u) << 11) | ((g * 63u / 255u) << 5) | (b * 31u / 255u));
 +#endif
-+}
-+
+ }
+ 
  /* Rebuild the RGB palette cache from palette_indexes[].
-  * Called once per frame and, importantly, on every palette RAM write:
-  * games change palette RAM mid-frame (raster splits) and the change must be
-@@ -170,12 +198,14 @@
+@@ -170,12 +202,14 @@
      }
  #endif
      for (uint8_t i = 0; i < 32; i++) {
@@ -330,7 +358,7 @@
      }
      for (uint8_t i = 1; i < 8; i++){
          nes->nes_ppu.palette[4 * i] = nes->nes_ppu.palette[0];
-@@ -813,7 +843,13 @@
+@@ -813,7 +847,13 @@
              uint16_t scanline_ticks = nes->timing.line_clocks;
              dot_remainder += nes->timing.remainder_add;
              if (dot_remainder >= nes->timing.remainder_mod) { dot_remainder -= nes->timing.remainder_mod; scanline_ticks++; }
@@ -492,3 +520,127 @@
  }
  
  static inline void nes_mapper_write_register(nes_t* nes, uint16_t address) {
+--- a/inc/nes.h
++++ b/inc/nes.h
+@@ -90,6 +90,7 @@
+  */
+ nes_t* nes_init(void);
+ void nes_timing_set_pal(nes_t* nes);
++void nes_timing_set_ntsc(nes_t* nes);
+ 
+ /*
+  * Deinitialize a NES instance created by nes_init and free its memory.
+--- a/src/nes_rom.c
++++ b/src/nes_rom.c
+@@ -270,6 +270,14 @@
+ }
+ 
+ #if (NES_USE_FS == 1)
++static int nes_rom_header_timing(nes_t* nes, const uint8_t* header) {
++    uint8_t region = ((header[7] & 0x0cu) == 0x08u) ? (header[12] & 3u) : (header[9] & 1u);
++    if (region == 3u) return NES_ERROR;
++    nes_timing_set_ntsc(nes);
++    if (region == 1u) nes_timing_set_pal(nes);
++    return NES_OK;
++}
++
+ int nes_load_file(nes_t* nes, const char* file_path ){
+     nes_header_ines_t nes_header_info = {0};
+ 
+@@ -298,6 +306,7 @@
+         if (nes_memcmp(nes_header_info.identification, "NES\x1a", 4)){
+             goto error;
+         }
++        if (nes_rom_header_timing(nes, (const uint8_t*)&nes_header_info) != NES_OK) goto error;
+         if (nes_header_info.trainer){
+             /* The 512 trainer bytes are copied to $7000-$71FF later, once mapper_init() has made
+              * sure the $6000-$7FFF window exists (see nes_rom_apply_trainer). */
+@@ -376,13 +385,13 @@
+     }
+     /* The file stays open until the trainer (if any) has been copied, see below. */
+     nes_cpu_init(nes);
++#if (NES_ROM_STREAM != 1)
++    nes_romdb_lookup(nes);
++#endif
+ #if (NES_ENABLE_SOUND==1)
+     nes_apu_init(nes);
+ #endif
+     nes_ppu_init(nes);
+-#if (NES_ROM_STREAM != 1)
+-    nes_romdb_lookup(nes);
+-#endif
+     if(nes_load_mapper(nes)){
+         goto error;
+     }
+@@ -464,6 +473,7 @@
+     if ( nes_memcmp( nes_header_info->identification, "NES\x1a", 4 )){
+         goto error;
+     }
++    if (nes_rom_header_timing(nes, nes_rom) != NES_OK) goto error;
+     uint8_t* nes_bin = (uint8_t*)nes_rom + sizeof(nes_header_ines_t);
+     if (nes_header_info->trainer){
+ #if (NES_USE_SRAM == 1)
+@@ -511,11 +521,11 @@
+         nes_memset(nes->nes_rom.chr_rom, 0, CHR_ROM_UNIT_SIZE);
+     }
+     nes_cpu_init(nes);
++    nes_romdb_lookup(nes);
+ #if (NES_ENABLE_SOUND==1)
+     nes_apu_init(nes);
+ #endif
+     nes_ppu_init(nes);
+-    nes_romdb_lookup(nes);
+     if(nes_load_mapper(nes)){
+         return NES_ERROR;
+     }
+--- a/src/nes_apu.c
++++ b/src/nes_apu.c
+@@ -42,6 +42,10 @@
+ static const uint16_t noise_period_table[16] = {
+     4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068
+ };
++static const uint16_t noise_period_pal[16] = {
++    4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778
++};
++
+ 
+ 
+ /* The APU's own IRQ line: frame counter and DMC both feed it.  Keeping it separate from
+@@ -189,7 +193,7 @@
+     noise_t* noi = &apu->noise;
+     const uint8_t noi_active = apu->status_noise && noi->length_counter > 0;
+     const uint8_t noi_vol = noi_active ? (noi->constant_volume ? noi->volume_envelope : noi->envelope_volume) : 0;
+-    const uint16_t noi_period = noise_period_table[noi->noise_period];
++    const uint16_t noi_period = (nes->timing.frame_rate == 50u ? noise_period_pal : noise_period_table)[noi->noise_period];
+     const uint32_t noi_inc = noi_active ?
+         (uint32_t)((uint64_t)nes->timing.cpu_clock * 65536 / ((uint64_t)NES_APU_SAMPLE_RATE * noi_period)) : 0;
+     const uint8_t noi_mode = noi->loop_noise;
+@@ -295,6 +299,10 @@
+ static const uint16_t dmc_rate_table[16] = {
+     428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54
+ };
++static const uint16_t dmc_rate_pal[16] = {
++    398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50
++};
++
+ 
+ static void nes_apu_dmc_stop(dmc_t* d) {
+     d->bytes_remaining = 0;
+@@ -423,7 +431,7 @@
+     /* DMC idle: 4KB sample window, rate index 0, DAC at 0, no IRQ. */
+     nes->nes_apu.dmc.enabled = 0;
+     nes->nes_apu.dmc.silence = 1;
+-    nes->nes_apu.dmc.timer_period = dmc_rate_table[0];
++    nes->nes_apu.dmc.timer_period = (nes->timing.frame_rate == 50u ? dmc_rate_pal : dmc_rate_table)[0];
+     nes->nes_apu.dmc.out_level = 0;
+     nes->nes_apu.dmc.bytes_remaining = 0;
+     nes->nes_apu.dmc.irq_flag = 0;
+@@ -542,7 +550,7 @@
+         // DMC ($4010–$4013)
+         case 0x4010:
+             nes->nes_apu.dmc.control0=data;
+-            nes->nes_apu.dmc.timer_period = dmc_rate_table[nes->nes_apu.dmc.frequency];
++            nes->nes_apu.dmc.timer_period = (nes->timing.frame_rate == 50u ? dmc_rate_pal : dmc_rate_table)[nes->nes_apu.dmc.frequency];
+             if (nes->nes_apu.dmc.irq_enable) {
+                 /* Writing $4010 with the IRQ enable bit set clears the DMC interrupt flag. */
+                 nes->nes_apu.dmc.irq_flag = 0;
