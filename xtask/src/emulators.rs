@@ -7,8 +7,31 @@ use std::{path::Path, process::Command};
 use supren_build::DynError;
 
 pub fn run(root: &Path, task: &str) -> Result<(), DynError> {
+    if task == "nes-build-reference" {
+        let status = Command::new("cargo")
+            .args([
+                "build",
+                "-p",
+                "supren-nes",
+                "--bin",
+                "nes_reference",
+                "--release",
+            ])
+            // Host std cannot use the firmware's immediate-abort profile.
+            .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
+            .current_dir(root)
+            .status()?;
+        if !status.success() {
+            return Err(format!("{task} failed ({status})").into());
+        }
+        return Ok(());
+    }
     if task == "nes-m33-bench" {
-        let python = root.join("target/emulators/unicorn-venv/bin/python");
+        let python = if cfg!(windows) {
+            root.join("target/emulators/unicorn-venv/Scripts/python.exe")
+        } else {
+            root.join("target/emulators/unicorn-venv/bin/python")
+        };
         if !python.exists() {
             return Err(format!(
                 "Unicorn venv missing at {}; create it and install unicorn==2.1.2 capstone==5.0.3",

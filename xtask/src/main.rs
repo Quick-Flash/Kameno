@@ -45,8 +45,8 @@ fn try_main() -> Result<(), DynError> {
         ) => {
             emulators::run(&project_root(), task.as_deref().unwrap_or_default())?;
         }
-        Some("nes-m33-bench") => {
-            emulators::run(&project_root(), "nes-m33-bench")?;
+        Some("nes-m33-bench" | "nes-build-reference") => {
+            emulators::run(&project_root(), task.as_deref().unwrap_or_default())?;
         }
         Some("gb-play-device") => {
             let rom = env::args()

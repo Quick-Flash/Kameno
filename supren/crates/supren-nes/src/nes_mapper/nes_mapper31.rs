@@ -2,234 +2,100 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-extern "C" {
-    fn nes_free(address: *mut ::core::ffi::c_void);
-    fn nes_memcpy(
-        str1: *mut ::core::ffi::c_void,
-        str2: *const ::core::ffi::c_void,
-        n: size_t,
-    ) -> *mut ::core::ffi::c_void;
-    fn nes_memset(
-        str: *mut ::core::ffi::c_void,
-        c: ::core::ffi::c_int,
-        n: size_t,
-    ) -> *mut ::core::ffi::c_void;
-    fn nes_mapper_register_alloc(nes: *mut nes_t, size: uint16_t) -> *mut ::core::ffi::c_void;
-    fn nes_load_chrrom_8k(nes: *mut nes_t, des: uint8_t, src: uint16_t) -> ::core::ffi::c_int;
-}
-pub type __int8_t = i8;
-pub type __uint8_t = u8;
-pub type __int16_t = i16;
-pub type __uint16_t = u16;
-pub type __int32_t = i32;
-pub type __uint32_t = u32;
-pub type __uint64_t = u64;
-pub type int8_t = __int8_t;
-pub type int16_t = __int16_t;
-pub type int32_t = __int32_t;
-pub type uint8_t = __uint8_t;
-pub type uint16_t = __uint16_t;
-pub type uint32_t = __uint32_t;
-pub type uint64_t = __uint64_t;
-pub type size_t = usize;
-pub type nes = crate::nes::nes;
-pub type nes_mapper_t = crate::nes::nes_mapper_t;
-pub type nes_t = nes;
-pub type nes_state_reader_t = nes_state_reader;
-pub type nes_state_reader = crate::nes::nes_state_reader;
-pub type nes_state_writer_t = nes_state_writer;
-pub type nes_state_writer = crate::nes::nes_state_writer;
-pub type nes_apu_t = nes_apu;
-pub type nes_apu = crate::nes::nes_apu;
-pub type nes_apu_exp_t = crate::nes::nes_apu_exp_t;
-pub type vrc7_t = crate::nes::vrc7_t;
-pub type vrc7_slot_t = crate::nes::vrc7_slot_t;
-pub type nes_apu_mmc5_square_t = crate::nes::nes_apu_mmc5_square_t;
-pub type C2RustUnnamed = crate::nes::C2RustUnnamed;
-pub type C2RustUnnamed_0 = crate::nes::C2RustUnnamed_0;
-pub type C2RustUnnamed_1 = crate::nes::C2RustUnnamed_1;
-pub type C2RustUnnamed_2 = crate::nes::C2RustUnnamed_2;
-pub type C2RustUnnamed_3 = crate::nes::C2RustUnnamed_3;
-pub type C2RustUnnamed_4 = crate::nes::C2RustUnnamed_4;
-pub type dmc_t = crate::nes::dmc_t;
-pub type C2RustUnnamed_5 = crate::nes::C2RustUnnamed_5;
-pub type C2RustUnnamed_6 = crate::nes::C2RustUnnamed_6;
-pub type C2RustUnnamed_7 = crate::nes::C2RustUnnamed_7;
-pub type C2RustUnnamed_8 = crate::nes::C2RustUnnamed_8;
-pub type noise_t = crate::nes::noise_t;
-pub type C2RustUnnamed_9 = crate::nes::C2RustUnnamed_9;
-pub type C2RustUnnamed_10 = crate::nes::C2RustUnnamed_10;
-pub type C2RustUnnamed_11 = crate::nes::C2RustUnnamed_11;
-pub type C2RustUnnamed_12 = crate::nes::C2RustUnnamed_12;
-pub type C2RustUnnamed_13 = crate::nes::C2RustUnnamed_13;
-pub type C2RustUnnamed_14 = crate::nes::C2RustUnnamed_14;
-pub type C2RustUnnamed_15 = crate::nes::C2RustUnnamed_15;
-pub type C2RustUnnamed_16 = crate::nes::C2RustUnnamed_16;
-pub type triangle_t = crate::nes::triangle_t;
-pub type C2RustUnnamed_17 = crate::nes::C2RustUnnamed_17;
-pub type C2RustUnnamed_18 = crate::nes::C2RustUnnamed_18;
-pub type C2RustUnnamed_19 = crate::nes::C2RustUnnamed_19;
-pub type C2RustUnnamed_20 = crate::nes::C2RustUnnamed_20;
-pub type pulse_t = crate::nes::pulse_t;
-pub type C2RustUnnamed_21 = crate::nes::C2RustUnnamed_21;
-pub type C2RustUnnamed_22 = crate::nes::C2RustUnnamed_22;
-pub type C2RustUnnamed_23 = crate::nes::C2RustUnnamed_23;
-pub type C2RustUnnamed_24 = crate::nes::C2RustUnnamed_24;
-pub type C2RustUnnamed_25 = crate::nes::C2RustUnnamed_25;
-pub type C2RustUnnamed_26 = crate::nes::C2RustUnnamed_26;
-pub type nes_timing_t = crate::nes::nes_timing_t;
-pub type nes_ppu_t = nes_ppu;
-pub type nes_ppu = crate::nes::nes_ppu;
-pub type C2RustUnnamed_27 = crate::nes::C2RustUnnamed_27;
-pub type C2RustUnnamed_28 = crate::nes::C2RustUnnamed_28;
-pub type C2RustUnnamed_29 = crate::nes::C2RustUnnamed_29;
-pub type C2RustUnnamed_30 = crate::nes::C2RustUnnamed_30;
-pub type C2RustUnnamed_31 = crate::nes::C2RustUnnamed_31;
-pub type sprite_info_t = crate::nes::sprite_info_t;
-pub type C2RustUnnamed_32 = crate::nes::C2RustUnnamed_32;
-pub type C2RustUnnamed_33 = crate::nes::C2RustUnnamed_33;
-pub type C2RustUnnamed_34 = crate::nes::C2RustUnnamed_34;
-pub type C2RustUnnamed_35 = crate::nes::C2RustUnnamed_35;
-pub type C2RustUnnamed_36 = crate::nes::C2RustUnnamed_36;
-pub type C2RustUnnamed_37 = crate::nes::C2RustUnnamed_37;
-pub type C2RustUnnamed_38 = crate::nes::C2RustUnnamed_38;
-pub type C2RustUnnamed_39 = crate::nes::C2RustUnnamed_39;
-pub type C2RustUnnamed_40 = crate::nes::C2RustUnnamed_40;
-pub type C2RustUnnamed_41 = crate::nes::C2RustUnnamed_41;
-pub type C2RustUnnamed_42 = crate::nes::C2RustUnnamed_42;
-pub type C2RustUnnamed_43 = crate::nes::C2RustUnnamed_43;
-pub type C2RustUnnamed_44 = crate::nes::C2RustUnnamed_44;
-pub type C2RustUnnamed_45 = crate::nes::C2RustUnnamed_45;
-pub type C2RustUnnamed_46 = crate::nes::C2RustUnnamed_46;
-pub type nes_cpu_t = nes_cpu;
-pub type nes_cpu = crate::nes::nes_cpu;
-pub type nes_joypad_t = nes_joypad;
-pub type nes_joypad = crate::nes::nes_joypad;
-pub type C2RustUnnamed_47 = crate::nes::C2RustUnnamed_47;
-pub type C2RustUnnamed_48 = crate::nes::C2RustUnnamed_48;
-pub type C2RustUnnamed_49 = crate::nes::C2RustUnnamed_49;
-pub type C2RustUnnamed_50 = crate::nes::C2RustUnnamed_50;
-pub type nes_rom_info_t = nes_rom_info;
-pub type nes_rom_info = crate::nes::nes_rom_info;
+use crate::nes::nes;
+use crate::nes_default::nes_memcpy;
+
+use crate::nes_default::{nes_free, nes_memset};
+
+use crate::nes_mapper::nes_load_chrrom_8k;
+
+use crate::nes_mapper::nes_mapper_register_alloc;
+
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct mapper31_state_t {
-    pub regs: [uint8_t; 8],
-    pub prg_buf: [uint8_t; 32768],
+    pub regs: [u8; 8],
+    pub prg_buf: [u8; 32768],
 }
-pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
-unsafe extern "C" fn mapper31_get(mut nes: *mut nes_t) -> *mut mapper31_state_t {
-    return (*nes).nes_mapper.mapper_register as *mut mapper31_state_t;
+pub const NULL: *mut () = ::core::ptr::null_mut::<()>();
+unsafe fn mapper31_get(mut nes: *mut nes) -> *mut mapper31_state_t {
+    (*nes).nes_mapper.mapper_register as *mut mapper31_state_t
 }
-unsafe extern "C" fn nes_mapper_deinit(mut nes: *mut nes_t) {
+unsafe fn nes_mapper_deinit(mut nes: *mut nes) {
     nes_free((*nes).nes_mapper.mapper_register);
     (*nes).nes_mapper.mapper_register = NULL;
 }
-unsafe extern "C" fn mapper31_load_4k(mut nes: *mut nes_t, mut slot: uint8_t, mut page: uint8_t) {
+unsafe fn mapper31_load_4k(mut nes: *mut nes, mut slot: u8, mut page: u8) {
     let mut state: *mut mapper31_state_t = mapper31_get(nes);
-    let mut prg_4k_count: uint32_t =
-        ((*nes).nes_rom.prg_rom_size as uint32_t).wrapping_mul(4 as uint32_t);
-    let mut idx: uint32_t = (page as uint32_t).wrapping_rem(prg_4k_count);
+    let prg_4k_count = u32::from((*nes).nes_rom.prg_rom_size).wrapping_mul(4);
+    let idx = u32::from(page) % prg_4k_count;
     (*state).regs[slot as usize] = page;
     nes_memcpy(
-        (&raw mut (*state).prg_buf as *mut uint8_t)
-            .offset((slot as uint32_t).wrapping_mul(4096 as uint32_t) as isize)
-            as *mut ::core::ffi::c_void,
+        (&raw mut (*state).prg_buf as *mut u8).add(usize::from(slot) * 4096) as *mut (),
         (*nes)
             .nes_rom
             .prg_rom
-            .offset(idx.wrapping_mul(4096 as uint32_t) as isize)
-            as *const ::core::ffi::c_void,
-        4096 as size_t,
+            .offset(idx.wrapping_mul(4096_u32) as isize) as *const (),
+        4096_usize,
     );
 }
-unsafe extern "C" fn mapper31_sync_banks(mut nes: *mut nes_t) {
+unsafe fn mapper31_sync_banks(mut nes: *mut nes) {
     let mut state: *mut mapper31_state_t = mapper31_get(nes);
-    (*nes).nes_cpu.prg_banks[0 as ::core::ffi::c_int as usize] =
-        &raw mut (*state).prg_buf as *mut uint8_t;
-    (*nes).nes_cpu.prg_banks[1 as ::core::ffi::c_int as usize] =
-        (&raw mut (*state).prg_buf as *mut uint8_t).offset(8192 as ::core::ffi::c_int as isize);
-    (*nes).nes_cpu.prg_banks[2 as ::core::ffi::c_int as usize] =
-        (&raw mut (*state).prg_buf as *mut uint8_t).offset(16384 as ::core::ffi::c_int as isize);
-    (*nes).nes_cpu.prg_banks[3 as ::core::ffi::c_int as usize] =
-        (&raw mut (*state).prg_buf as *mut uint8_t).offset(24576 as ::core::ffi::c_int as isize);
+    (*nes).nes_cpu.prg_banks[0_usize] = &raw mut (*state).prg_buf as *mut u8;
+    (*nes).nes_cpu.prg_banks[1_usize] = (&raw mut (*state).prg_buf as *mut u8).offset(8192_isize);
+    (*nes).nes_cpu.prg_banks[2_usize] = (&raw mut (*state).prg_buf as *mut u8).offset(16384_isize);
+    (*nes).nes_cpu.prg_banks[3_usize] = (&raw mut (*state).prg_buf as *mut u8).offset(24576_isize);
 }
-unsafe extern "C" fn mapper31_state_reapply(mut nes: *mut nes_t) {
+unsafe fn mapper31_state_reapply(mut nes: *mut nes) {
     let mut r: *mut mapper31_state_t = (*nes).nes_mapper.mapper_register as *mut mapper31_state_t;
     if r.is_null() {
         return;
     }
-    let mut i: uint8_t = 0 as uint8_t;
-    while (i as ::core::ffi::c_uint) < 8 as ::core::ffi::c_uint {
-        mapper31_load_4k(nes, i, (*r).regs[i as usize]);
-        i = i.wrapping_add(1);
+    for i in 0..8_u8 {
+        mapper31_load_4k(nes, i, (*r).regs[usize::from(i)]);
     }
-    nes_load_chrrom_8k(nes as *mut nes_t, 0 as uint8_t, 0 as uint16_t);
+    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
 }
-unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
+unsafe fn nes_mapper_init(mut nes: *mut nes) {
     if (*nes).nes_mapper.mapper_register.is_null() {
-        (*nes).nes_mapper.mapper_register = nes_mapper_register_alloc(
-            nes as *mut nes_t,
-            ::core::mem::size_of::<mapper31_state_t>() as uint16_t,
-        );
+        (*nes).nes_mapper.mapper_register =
+            nes_mapper_register_alloc(nes, ::core::mem::size_of::<mapper31_state_t>() as u16);
         if (*nes).nes_mapper.mapper_register.is_null() {
             return;
         }
     }
     nes_memset(
         (*nes).nes_mapper.mapper_register,
-        0 as ::core::ffi::c_int,
-        ::core::mem::size_of::<mapper31_state_t>() as size_t,
+        0_i32,
+        ::core::mem::size_of::<mapper31_state_t>() as usize,
     );
-    let mut prg_4k_count: uint32_t =
-        ((*nes).nes_rom.prg_rom_size as uint32_t).wrapping_mul(4 as uint32_t);
-    let mut i: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-    while i < 8 as ::core::ffi::c_int {
-        let mut page: uint32_t = prg_4k_count
-            .wrapping_sub(8 as uint32_t)
-            .wrapping_add(i as uint32_t)
-            .wrapping_rem(prg_4k_count);
-        mapper31_load_4k(nes, i as uint8_t, page as uint8_t);
-        i += 1;
+    let prg_4k_count = u32::from((*nes).nes_rom.prg_rom_size).wrapping_mul(4);
+    for i in 0..8_u32 {
+        let page = prg_4k_count.wrapping_sub(8).wrapping_add(i) % prg_4k_count;
+        mapper31_load_4k(nes, i as u8, page as u8);
     }
     mapper31_sync_banks(nes);
-    nes_load_chrrom_8k(nes as *mut nes_t, 0 as uint8_t, 0 as uint16_t);
+    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
 }
-unsafe extern "C" fn nes_mapper_apu_write(
-    mut nes: *mut nes_t,
-    mut address: uint16_t,
-    mut data: uint8_t,
-) {
-    if address as ::core::ffi::c_int >= 0x5000 as ::core::ffi::c_int
-        && address as ::core::ffi::c_int <= 0x5fff as ::core::ffi::c_int
-    {
-        let mut slot: uint8_t =
-            (address as ::core::ffi::c_int & 0x7 as ::core::ffi::c_int) as uint8_t;
+unsafe fn nes_mapper_apu_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
+    if (0x5000..=0x5fff).contains(&address) {
+        let slot = (address & 0x7) as u8;
         mapper31_load_4k(nes, slot, data);
         mapper31_sync_banks(nes);
     }
 }
-unsafe extern "C" fn nes_mapper_write(
-    mut nes: *mut nes_t,
-    mut address: uint16_t,
-    mut data: uint8_t,
-) {
-}
-#[no_mangle]
-pub unsafe extern "C" fn nes_mapper31_init(mut nes: *mut nes_t) -> ::core::ffi::c_int {
-    (*nes).nes_mapper.mapper_init = Some(nes_mapper_init as unsafe extern "C" fn(*mut nes_t) -> ())
-        as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
+unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {}
+pub unsafe fn nes_mapper31_init(mut nes: *mut nes) -> i32 {
+    (*nes).nes_mapper.mapper_init =
+        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
     (*nes).nes_mapper.mapper_state_reapply =
-        Some(mapper31_state_reapply as unsafe extern "C" fn(*mut nes_t) -> ())
-            as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
+        Some(mapper31_state_reapply as unsafe fn(*mut nes) -> ())
+            as Option<unsafe fn(*mut nes) -> ()>;
     (*nes).nes_mapper.mapper_deinit =
-        Some(nes_mapper_deinit as unsafe extern "C" fn(*mut nes_t) -> ())
-            as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;
-    (*nes).nes_mapper.mapper_write =
-        Some(nes_mapper_write as unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ())
-            as Option<unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ()>;
-    (*nes).nes_mapper.mapper_apu =
-        Some(nes_mapper_apu_write as unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ())
-            as Option<unsafe extern "C" fn(*mut nes_t, uint16_t, uint8_t) -> ()>;
-    return 0 as ::core::ffi::c_int;
+        Some(nes_mapper_deinit as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
+    (*nes).nes_mapper.mapper_write = Some(nes_mapper_write as unsafe fn(*mut nes, u16, u8) -> ())
+        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+    (*nes).nes_mapper.mapper_apu = Some(nes_mapper_apu_write as unsafe fn(*mut nes, u16, u8) -> ())
+        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+    0_i32
 }

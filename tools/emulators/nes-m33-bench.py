@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -18,7 +19,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 CRATE = ROOT / "tools/emulators/m33-bench"
 TARGET_DIR = ROOT / "target/emulators/m33-bench"
-PYTHON = ROOT / "target/emulators/unicorn-venv/bin/python"
+VENV = ROOT / "target/emulators/unicorn-venv"
+PYTHON = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 CONFIG_ADDR = 0x20081000
 RESULT_ADDR = 0x20081020
 CONFIG_MAGIC = 0x4E455343
@@ -129,7 +131,10 @@ def build_elf() -> Path:
         env=env,
         check=True,
     )
-    return TARGET_DIR / "thumbv8m.main-none-eabihf/release/supren-nes-m33-bench"
+    executable = TARGET_DIR / "thumbv8m.main-none-eabihf/release/supren-nes-m33-bench"
+    if os.name == "nt" and not executable.exists():
+        executable = executable.with_suffix(".exe")
+    return executable
 
 
 def run_target(elf: ElfImage, case_id: int, frames: int, hot: bool):
@@ -253,7 +258,10 @@ def resolve_hot(elf_path: Path, blocks: dict[int, int], limit: int = 20) -> None
         return
     print("hot blocks (instructions, address, function/location):")
     for address in addresses:
-        args = ["llvm-addr2line", "-f", "-C", "-i", "-e", str(elf_path), f"{address:#x}"]
+        if shutil.which("llvm-addr2line"):
+            args = ["llvm-addr2line", "-f", "-C", "-i", "-e", str(elf_path), f"{address:#x}"]
+        else:
+            args = ["llvm-symbolizer", "--functions", "--demangle", "--inlines", "--obj", str(elf_path), f"{address:#x}"]
         location = subprocess.check_output(args, text=True, stderr=subprocess.STDOUT).splitlines()
         print(f"  {blocks[address]:9d} {address:#010x} {' | '.join(location)}")
 
@@ -263,7 +271,11 @@ def main() -> int:
     parser.add_argument("--case", choices=("all", *CASE_IDS), default="all")
     parser.add_argument("--frames", type=int, default=6)
     parser.add_argument("--warmup", type=int, default=3)
-    parser.add_argument("--candidate", default=str(ROOT / "target/release/nes_reference"))
+    parser.add_argument("--elf", type=Path, help="measure a preserved target ELF instead of rebuilding")
+    candidate = ROOT / "target/release/nes_reference"
+    if os.name == "nt":
+        candidate = candidate.with_suffix(".exe")
+    parser.add_argument("--candidate", default=str(candidate))
     parser.add_argument("--hot", action="store_true")
     parser.add_argument("--preflight", action="store_true", help="one-frame smoke before .nes_ramfunc placement is complete")
     args = parser.parse_args()
@@ -274,7 +286,7 @@ def main() -> int:
         args.warmup = 1
 
     versions = require_venv()
-    elf_path = build_elf()
+    elf_path = args.elf.resolve() if args.elf is not None else build_elf()
     elf = ElfImage(elf_path)
     ramfunc_size = elf.ramfunc_bytes()
     if not args.preflight and ramfunc_size == 0:
@@ -308,6 +320,7 @@ def main() -> int:
             "candidate": str(Path(args.candidate).resolve()),
             "hot": args.hot,
             "preflight": args.preflight,
+            "prebuilt_elf": args.elf is not None,
         },
         "ramfunc": {
             "bytes": ramfunc_size,

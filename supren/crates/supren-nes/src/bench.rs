@@ -157,7 +157,7 @@ pub fn state_digest(vm: &crate::Nes<BenchHost>) -> u32 {
             hash = fnv_byte(hash, byte);
         }
     }
-    for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, unsafe { cpu.c2rust_unnamed.P }] {
+    for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, cpu.status.bits()] {
         hash = fnv_byte(hash, byte);
     }
     for &byte in &cpu.cpu_ram[..256] {
@@ -294,7 +294,7 @@ mod tests {
     use crate::{instance::Nes, nes};
     use std::{boxed::Box, ptr};
 
-    fn run(case: BenchCase, frames: u32) -> (u32, u32, u32, u32, u32, nes::nes_t) {
+    fn run(case: BenchCase, frames: u32) -> (u32, u32, u32, u32, u32, nes::nes) {
         let mut slot = Box::<Nes<BenchHost>>::new_uninit();
         let mut vm = unsafe { Nes::init_in_place(slot.as_mut_ptr(), BenchHost::new(case)) }
             .expect("bench NROM initializes");
@@ -322,10 +322,7 @@ mod tests {
     fn cases_render_240_lines_and_digest_repeatably() {
         for case in BenchCase::ALL {
             let (digest_a, lines, frames, _, _, core) = run(case, 3);
-            assert_eq!(
-                unsafe { core.nes_ppu.c2rust_unnamed_0.ppu_mask } & 0x18,
-                0x18
-            );
+            assert_eq!(core.nes_ppu.mask.bits() & 0x18, 0x18);
             assert!(
                 (0x80c0..=0x80c8).contains(&core.nes_cpu.PC),
                 "main loop must execute"
@@ -348,7 +345,7 @@ mod tests {
         );
         assert_eq!(&core.nes_cpu.cpu_ram[0x200..0x204], &[16, 1, 0, 8]);
         assert_eq!(&core.nes_cpu.cpu_ram[0x220..0x224], &[40, 1, 0, 8]);
-        let oam = unsafe { core.nes_ppu.c2rust_unnamed_5.oam_data };
+        let oam = core.nes_ppu.oam.bytes();
         assert_eq!(&oam[..4], &[16, 1, 0, 8]);
         assert_eq!(&oam[28..32], &[16, 1, 0, 218]);
         assert_eq!(&oam[32..36], &[40, 1, 0, 8]);
@@ -359,7 +356,7 @@ mod tests {
     #[test]
     fn apu_case_runs_all_channels_and_looping_dmc() {
         let (_, _, _, audio_hash, audio_samples, core) = run(BenchCase::BusyApu, 80);
-        assert_eq!(unsafe { core.nes_apu.c2rust_unnamed.status } & 0x1f, 0x1f);
+        assert_eq!(core.nes_apu.status.0 & 0x1f, 0x1f);
         assert!(core.nes_apu.pulse1.length_counter > 0);
         assert!(core.nes_apu.pulse2.length_counter > 0);
         assert!(core.nes_apu.triangle.length_counter > 0);
@@ -368,11 +365,8 @@ mod tests {
         assert_ne!(core.nes_apu.pulse1.phase_acc, 0);
         assert_ne!(core.nes_apu.pulse2.phase_acc, 0);
         assert_ne!(core.nes_apu.triangle.phase_acc, 0);
-        assert_ne!(unsafe { core.nes_apu.noise.c2rust_unnamed_2.lfsr }, 1);
-        assert_eq!(
-            unsafe { core.nes_apu.dmc.c2rust_unnamed.control0 } & 0x40,
-            0x40
-        );
+        assert_ne!(core.nes_apu.noise.lfsr, 1);
+        assert_eq!(core.nes_apu.dmc.control0.0 & 0x40, 0x40);
         assert!(core.nes_apu.dmc.cur_address > 0xc000);
         assert!(core.nes_apu.dmc.bytes_remaining > 0);
         assert_ne!(audio_samples, 0);

@@ -2,8 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::ffi::c_void;
-
 /// Mandatory synchronous callbacks for host-owned CPU and PPU cartridge storage.
 ///
 /// Callbacks run serially on the emulation caller. `data` and backing storage
@@ -13,11 +11,11 @@ use core::ffi::c_void;
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct BusVtable {
-    pub prg_read: unsafe fn(*mut c_void, u32) -> u8,
-    pub ram_read: unsafe fn(*mut c_void, u16) -> u8,
-    pub ram_write: unsafe fn(*mut c_void, u16, u8),
-    pub chr_read: unsafe fn(*mut c_void, u32) -> u8,
-    pub chr_write: unsafe fn(*mut c_void, u32, u8),
+    pub prg_read: unsafe fn(*mut (), u32) -> u8,
+    pub ram_read: unsafe fn(*mut (), u16) -> u8,
+    pub ram_write: unsafe fn(*mut (), u16, u8),
+    pub chr_read: unsafe fn(*mut (), u32) -> u8,
+    pub chr_write: unsafe fn(*mut (), u32, u8),
 }
 
 /// Optional CPU-bus storage for one NES context. A null table uses core-owned
@@ -25,6 +23,6 @@ pub struct BusVtable {
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct BusCallbacks {
-    pub data: *mut c_void,
+    pub data: *mut (),
     pub table: Option<&'static BusVtable>,
 }

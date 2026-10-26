@@ -2,213 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-#![allow(
-    dead_code,
-    non_camel_case_types,
-    non_snake_case,
-    non_upper_case_globals,
-    unused_assignments,
-    unused_mut
-)]
-#![feature(extern_types)]
-#[macro_use]
-extern crate c2rust_bitfields;
-#[allow(unused_imports)]
-use ::supren_nes;
-extern "C" {
-    pub type _IO_wide_data;
-    pub type _IO_codecvt;
-    pub type _IO_marker;
-    static mut stdout: *mut FILE;
-    static mut stderr: *mut FILE;
-    fn fclose(__stream: *mut FILE) -> ::core::ffi::c_int;
-    fn fopen(
-        __filename: *const ::core::ffi::c_char,
-        __modes: *const ::core::ffi::c_char,
-    ) -> *mut FILE;
-    fn fprintf(
-        __stream: *mut FILE,
-        __format: *const ::core::ffi::c_char,
-        ...
-    ) -> ::core::ffi::c_int;
-    fn printf(__format: *const ::core::ffi::c_char, ...) -> ::core::ffi::c_int;
-    fn fputc(__c: ::core::ffi::c_int, __stream: *mut FILE) -> ::core::ffi::c_int;
-    fn putc(__c: ::core::ffi::c_int, __stream: *mut FILE) -> ::core::ffi::c_int;
-    fn fread(
-        __ptr: *mut ::core::ffi::c_void,
-        __size: size_t,
-        __n: size_t,
-        __stream: *mut FILE,
-    ) -> ::core::ffi::c_ulong;
-    fn fseek(
-        __stream: *mut FILE,
-        __off: ::core::ffi::c_long,
-        __whence: ::core::ffi::c_int,
-    ) -> ::core::ffi::c_int;
-    fn ftell(__stream: *mut FILE) -> ::core::ffi::c_long;
-    fn strcmp(
-        __s1: *const ::core::ffi::c_char,
-        __s2: *const ::core::ffi::c_char,
-    ) -> ::core::ffi::c_int;
-    fn nes_init() -> *mut nes_t;
-    fn nes_deinit(nes: *mut nes_t) -> ::core::ffi::c_int;
-    fn nes_run(nes: *mut nes_t);
-    fn nes_load_rom(nes: *mut nes_t, nes_rom: *const uint8_t) -> ::core::ffi::c_int;
-    fn nes_unload_rom(nes: *mut nes_t) -> ::core::ffi::c_int;
-    fn strtoul(
-        __nptr: *const ::core::ffi::c_char,
-        __endptr: *mut *mut ::core::ffi::c_char,
-        __base: ::core::ffi::c_int,
-    ) -> ::core::ffi::c_ulong;
-    fn malloc(__size: size_t) -> *mut ::core::ffi::c_void;
-    fn free(__ptr: *mut ::core::ffi::c_void);
-}
-pub type __int8_t = i8;
-pub type __uint8_t = u8;
-pub type __int16_t = i16;
-pub type __uint16_t = u16;
-pub type __int32_t = i32;
-pub type __uint32_t = u32;
-pub type __uint64_t = u64;
-pub type __off_t = ::core::ffi::c_long;
-pub type __off64_t = ::core::ffi::c_long;
-pub type int8_t = __int8_t;
-pub type int16_t = __int16_t;
-pub type int32_t = __int32_t;
-pub type uint8_t = __uint8_t;
-pub type uint16_t = __uint16_t;
-pub type uint32_t = __uint32_t;
-pub type uint64_t = __uint64_t;
-pub type size_t = usize;
-#[derive(Copy, Clone, BitfieldStruct)]
-#[repr(C)]
-pub struct _IO_FILE {
-    pub _flags: ::core::ffi::c_int,
-    pub _IO_read_ptr: *mut ::core::ffi::c_char,
-    pub _IO_read_end: *mut ::core::ffi::c_char,
-    pub _IO_read_base: *mut ::core::ffi::c_char,
-    pub _IO_write_base: *mut ::core::ffi::c_char,
-    pub _IO_write_ptr: *mut ::core::ffi::c_char,
-    pub _IO_write_end: *mut ::core::ffi::c_char,
-    pub _IO_buf_base: *mut ::core::ffi::c_char,
-    pub _IO_buf_end: *mut ::core::ffi::c_char,
-    pub _IO_save_base: *mut ::core::ffi::c_char,
-    pub _IO_backup_base: *mut ::core::ffi::c_char,
-    pub _IO_save_end: *mut ::core::ffi::c_char,
-    pub _markers: *mut _IO_marker,
-    pub _chain: *mut _IO_FILE,
-    pub _fileno: ::core::ffi::c_int,
-    #[bitfield(name = "_flags2", ty = "::core::ffi::c_int", bits = "0..=23")]
-    pub _flags2: [u8; 3],
-    pub _short_backupbuf: [::core::ffi::c_char; 1],
-    pub _old_offset: __off_t,
-    pub _cur_column: ::core::ffi::c_ushort,
-    pub _vtable_offset: ::core::ffi::c_schar,
-    pub _shortbuf: [::core::ffi::c_char; 1],
-    pub _lock: *mut ::core::ffi::c_void,
-    pub _offset: __off64_t,
-    pub _codecvt: *mut _IO_codecvt,
-    pub _wide_data: *mut _IO_wide_data,
-    pub _freeres_list: *mut _IO_FILE,
-    pub _freeres_buf: *mut ::core::ffi::c_void,
-    pub _prevchain: *mut *mut _IO_FILE,
-    pub _mode: ::core::ffi::c_int,
-    pub _unused3: ::core::ffi::c_int,
-    pub _total_written: __uint64_t,
-    pub _unused2: [::core::ffi::c_char; 8],
-}
-pub type _IO_lock_t = ();
-pub type FILE = _IO_FILE;
-pub type nes = supren_nes::nes::nes;
-pub type nes_mapper_t = supren_nes::nes::nes_mapper_t;
-pub type nes_t = nes;
-pub type nes_state_reader_t = nes_state_reader;
-pub type nes_state_reader = supren_nes::nes::nes_state_reader;
-pub type nes_state_writer_t = nes_state_writer;
-pub type nes_state_writer = supren_nes::nes::nes_state_writer;
-pub type nes_apu_t = nes_apu;
-pub type nes_apu = supren_nes::nes::nes_apu;
-pub type nes_apu_exp_t = supren_nes::nes::nes_apu_exp_t;
-pub type vrc7_t = supren_nes::nes::vrc7_t;
-pub type vrc7_slot_t = supren_nes::nes::vrc7_slot_t;
-pub type nes_apu_mmc5_square_t = supren_nes::nes::nes_apu_mmc5_square_t;
-pub type C2RustUnnamed = supren_nes::nes::C2RustUnnamed;
-pub type C2RustUnnamed_0 = supren_nes::nes::C2RustUnnamed_0;
-pub type C2RustUnnamed_1 = supren_nes::nes::C2RustUnnamed_1;
-pub type C2RustUnnamed_2 = supren_nes::nes::C2RustUnnamed_2;
-pub type C2RustUnnamed_3 = supren_nes::nes::C2RustUnnamed_3;
-pub type C2RustUnnamed_4 = supren_nes::nes::C2RustUnnamed_4;
-pub type dmc_t = supren_nes::nes::dmc_t;
-pub type C2RustUnnamed_5 = supren_nes::nes::C2RustUnnamed_5;
-pub type C2RustUnnamed_6 = supren_nes::nes::C2RustUnnamed_6;
-pub type C2RustUnnamed_7 = supren_nes::nes::C2RustUnnamed_7;
-pub type C2RustUnnamed_8 = supren_nes::nes::C2RustUnnamed_8;
-pub type noise_t = supren_nes::nes::noise_t;
-pub type C2RustUnnamed_9 = supren_nes::nes::C2RustUnnamed_9;
-pub type C2RustUnnamed_10 = supren_nes::nes::C2RustUnnamed_10;
-pub type C2RustUnnamed_11 = supren_nes::nes::C2RustUnnamed_11;
-pub type C2RustUnnamed_12 = supren_nes::nes::C2RustUnnamed_12;
-pub type C2RustUnnamed_13 = supren_nes::nes::C2RustUnnamed_13;
-pub type C2RustUnnamed_14 = supren_nes::nes::C2RustUnnamed_14;
-pub type C2RustUnnamed_15 = supren_nes::nes::C2RustUnnamed_15;
-pub type C2RustUnnamed_16 = supren_nes::nes::C2RustUnnamed_16;
-pub type triangle_t = supren_nes::nes::triangle_t;
-pub type C2RustUnnamed_17 = supren_nes::nes::C2RustUnnamed_17;
-pub type C2RustUnnamed_18 = supren_nes::nes::C2RustUnnamed_18;
-pub type C2RustUnnamed_19 = supren_nes::nes::C2RustUnnamed_19;
-pub type C2RustUnnamed_20 = supren_nes::nes::C2RustUnnamed_20;
-pub type pulse_t = supren_nes::nes::pulse_t;
-pub type C2RustUnnamed_21 = supren_nes::nes::C2RustUnnamed_21;
-pub type C2RustUnnamed_22 = supren_nes::nes::C2RustUnnamed_22;
-pub type C2RustUnnamed_23 = supren_nes::nes::C2RustUnnamed_23;
-pub type C2RustUnnamed_24 = supren_nes::nes::C2RustUnnamed_24;
-pub type C2RustUnnamed_25 = supren_nes::nes::C2RustUnnamed_25;
-pub type C2RustUnnamed_26 = supren_nes::nes::C2RustUnnamed_26;
-pub type nes_timing_t = supren_nes::nes::nes_timing_t;
-pub type nes_ppu_t = nes_ppu;
-pub type nes_ppu = supren_nes::nes::nes_ppu;
-pub type C2RustUnnamed_27 = supren_nes::nes::C2RustUnnamed_27;
-pub type C2RustUnnamed_28 = supren_nes::nes::C2RustUnnamed_28;
-pub type C2RustUnnamed_29 = supren_nes::nes::C2RustUnnamed_29;
-pub type C2RustUnnamed_30 = supren_nes::nes::C2RustUnnamed_30;
-pub type C2RustUnnamed_31 = supren_nes::nes::C2RustUnnamed_31;
-pub type sprite_info_t = supren_nes::nes::sprite_info_t;
-pub type C2RustUnnamed_32 = supren_nes::nes::C2RustUnnamed_32;
-pub type C2RustUnnamed_33 = supren_nes::nes::C2RustUnnamed_33;
-pub type C2RustUnnamed_34 = supren_nes::nes::C2RustUnnamed_34;
-pub type C2RustUnnamed_35 = supren_nes::nes::C2RustUnnamed_35;
-pub type C2RustUnnamed_36 = supren_nes::nes::C2RustUnnamed_36;
-pub type C2RustUnnamed_37 = supren_nes::nes::C2RustUnnamed_37;
-pub type C2RustUnnamed_38 = supren_nes::nes::C2RustUnnamed_38;
-pub type C2RustUnnamed_39 = supren_nes::nes::C2RustUnnamed_39;
-pub type C2RustUnnamed_40 = supren_nes::nes::C2RustUnnamed_40;
-pub type C2RustUnnamed_41 = supren_nes::nes::C2RustUnnamed_41;
-pub type C2RustUnnamed_42 = supren_nes::nes::C2RustUnnamed_42;
-pub type C2RustUnnamed_43 = supren_nes::nes::C2RustUnnamed_43;
-pub type C2RustUnnamed_44 = supren_nes::nes::C2RustUnnamed_44;
-pub type C2RustUnnamed_45 = supren_nes::nes::C2RustUnnamed_45;
-pub type C2RustUnnamed_46 = supren_nes::nes::C2RustUnnamed_46;
-pub type nes_cpu_t = nes_cpu;
-pub type nes_cpu = supren_nes::nes::nes_cpu;
-pub type nes_joypad_t = nes_joypad;
-pub type nes_joypad = supren_nes::nes::nes_joypad;
-pub type C2RustUnnamed_47 = supren_nes::nes::C2RustUnnamed_47;
-pub type C2RustUnnamed_48 = supren_nes::nes::C2RustUnnamed_48;
-pub type C2RustUnnamed_49 = supren_nes::nes::C2RustUnnamed_49;
-pub type C2RustUnnamed_50 = supren_nes::nes::C2RustUnnamed_50;
-pub type nes_rom_info_t = nes_rom_info;
-pub type nes_rom_info = supren_nes::nes::nes_rom_info;
-pub const SEEK_SET: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const SEEK_END: ::core::ffi::c_int = 2 as ::core::ffi::c_int;
-#[inline]
-unsafe extern "C" fn putchar(mut __c: ::core::ffi::c_int) -> ::core::ffi::c_int {
-    return putc(__c, stdout);
-}
-pub const NES_DRAW_SIZE: ::core::ffi::c_int = NES_WIDTH * NES_HEIGHT;
-pub const NES_WIDTH: ::core::ffi::c_int = 256 as ::core::ffi::c_int;
-pub const NES_HEIGHT: ::core::ffi::c_int = 240 as ::core::ffi::c_int;
-pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
-pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
+use std::io::{self, Write};
+use supren_nes::nes::{nes, nes_deinit, nes_init, nes_run};
+use supren_nes::nes_rom::{nes_load_rom, nes_unload_rom};
+
+#[cfg(any(target_pointer_width = "32", target_os = "windows"))]
+const LEGACY_ULONG_MAX: u64 = u32::MAX as u64;
+#[cfg(all(target_pointer_width = "64", not(target_os = "windows")))]
+const LEGACY_ULONG_MAX: u64 = u64::MAX;
+
+pub const NES_DRAW_SIZE: i32 = NES_WIDTH * NES_HEIGHT;
+pub const NES_WIDTH: i32 = 256_i32;
+pub const NES_HEIGHT: i32 = 240_i32;
+pub const NES_OK: i32 = 0_i32;
+pub const NULL: *mut () = ::core::ptr::null_mut::<()>();
 struct RunnerConfig {
     limit: u32,
     stats: bool,
@@ -224,9 +31,78 @@ struct RunnerState {
     frame: Vec<u32>,
     raw_write_failed: bool,
     region: supren_nes::cartridge::Region,
-    prg_rom: *mut uint8_t,
-    prg_ram: *mut uint8_t,
-    chr: *mut uint8_t,
+    prg_rom: *mut u8,
+    prg_ram: *mut u8,
+    chr: *mut u8,
+}
+
+/// `strtoul(..., 10)` compatibility for the frame-limit argument: skip leading
+/// ASCII whitespace, accept a sign, and parse only the initial decimal run.
+fn parse_legacy_decimal_prefix(input: &str) -> u32 {
+    let bytes = input.as_bytes();
+    let mut index = 0;
+    while matches!(
+        bytes.get(index),
+        Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    ) {
+        index += 1;
+    }
+    let negative = match bytes.get(index) {
+        Some(b'+') => {
+            index += 1;
+            false
+        }
+        Some(b'-') => {
+            index += 1;
+            true
+        }
+        _ => false,
+    };
+    let max = LEGACY_ULONG_MAX;
+    let mut value = 0_u64;
+    let mut any_digit = false;
+    let mut overflow = false;
+    while let Some(byte @ b'0'..=b'9') = bytes.get(index).copied() {
+        any_digit = true;
+        let digit = u64::from(byte - b'0');
+        if value > (max - digit) / 10 {
+            overflow = true;
+            value = max;
+        } else if !overflow {
+            value = value * 10 + digit;
+        }
+        index += 1;
+    }
+    if !any_digit {
+        return 0;
+    }
+    if overflow {
+        return max as u32;
+    }
+    if negative {
+        value = 0_u64.wrapping_sub(value) & max;
+    }
+    value as u32
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::{parse_legacy_decimal_prefix, LEGACY_ULONG_MAX};
+
+    #[test]
+    fn decimal_prefix_matches_legacy_sign_whitespace_and_suffix_rules() {
+        assert_eq!(parse_legacy_decimal_prefix("  +123frames"), 123);
+        assert_eq!(parse_legacy_decimal_prefix("-1"), u32::MAX);
+        assert_eq!(parse_legacy_decimal_prefix("frames123"), 0);
+        assert_eq!(parse_legacy_decimal_prefix("  -"), 0);
+        assert_eq!(parse_legacy_decimal_prefix("4294967296"), {
+            if LEGACY_ULONG_MAX == u32::MAX as u64 {
+                u32::MAX
+            } else {
+                0
+            }
+        });
+    }
 }
 impl RunnerState {
     fn new() -> Self {
@@ -253,20 +129,17 @@ static RUNNER_CPU_BUS: supren_nes::bus::BusVtable = supren_nes::bus::BusVtable {
     chr_write: runner_chr_write,
 };
 
-#[no_mangle]
-pub unsafe extern "C" fn nes_initex(nes: *mut nes_t) -> ::core::ffi::c_int {
+unsafe fn runner_init_context(nes: *mut nes) {
     let state = Box::new(RunnerState::new());
     (*nes).output = supren_nes::output::OutputCallbacks {
-        data: Box::into_raw(state) as *mut ::core::ffi::c_void,
+        data: Box::into_raw(state) as *mut (),
         line: Some(runner_line),
         audio: Some(runner_audio),
         frame: Some(runner_frame),
     };
-    0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn nes_deinitex(nes: *mut nes_t) -> ::core::ffi::c_int {
+unsafe fn runner_deinit_context(nes: *mut nes) {
     let data = (*nes).output.data as *mut RunnerState;
     (*nes).bus = supren_nes::bus::BusCallbacks {
         data: ::core::ptr::null_mut(),
@@ -281,35 +154,34 @@ pub unsafe extern "C" fn nes_deinitex(nes: *mut nes_t) -> ::core::ffi::c_int {
     if !data.is_null() {
         drop(Box::from_raw(data));
     }
-    0
 }
 
-unsafe fn runner_prg_read(data: *mut ::core::ffi::c_void, offset: u32) -> u8 {
+unsafe fn runner_prg_read(data: *mut (), offset: u32) -> u8 {
     let state = &mut *(data as *mut RunnerState);
     *state.prg_rom.add(offset as usize)
 }
 
-unsafe fn runner_ram_read(data: *mut ::core::ffi::c_void, offset: u16) -> u8 {
+unsafe fn runner_ram_read(data: *mut (), offset: u16) -> u8 {
     let state = &mut *(data as *mut RunnerState);
     *state.prg_ram.add((offset & 0x1fff) as usize)
 }
 
-unsafe fn runner_ram_write(data: *mut ::core::ffi::c_void, offset: u16, value: u8) {
+unsafe fn runner_ram_write(data: *mut (), offset: u16, value: u8) {
     let state = &mut *(data as *mut RunnerState);
     *state.prg_ram.add((offset & 0x1fff) as usize) = value;
 }
 
-unsafe fn runner_chr_read(data: *mut ::core::ffi::c_void, offset: u32) -> u8 {
+unsafe fn runner_chr_read(data: *mut (), offset: u32) -> u8 {
     let state = &mut *(data as *mut RunnerState);
     *state.chr.add(offset as usize)
 }
 
-unsafe fn runner_chr_write(data: *mut ::core::ffi::c_void, offset: u32, value: u8) {
+unsafe fn runner_chr_write(data: *mut (), offset: u32, value: u8) {
     let state = &mut *(data as *mut RunnerState);
     *state.chr.add(offset as usize) = value;
 }
 
-unsafe fn runner_install_cpu_bus(nes: *mut nes_t) {
+unsafe fn runner_install_cpu_bus(nes: *mut nes) {
     let state = (*nes).output.data as *mut RunnerState;
     (*state).region = if (*nes).timing.frame_rate == 50 {
         supren_nes::cartridge::Region::Pal
@@ -323,7 +195,7 @@ unsafe fn runner_install_cpu_bus(nes: *mut nes_t) {
     (*state).prg_ram = (*nes).nes_rom.sram;
     (*state).chr = (*nes).nes_rom.chr_rom;
     (*nes).bus = supren_nes::bus::BusCallbacks {
-        data: state as *mut ::core::ffi::c_void,
+        data: state as *mut (),
         table: Some(&RUNNER_CPU_BUS),
     };
     for bank in &mut (*nes).nes_cpu.prg_banks {
@@ -334,7 +206,7 @@ unsafe fn runner_install_cpu_bus(nes: *mut nes_t) {
     }
 }
 
-unsafe fn runner_clear_cpu_bus_for_unload(nes: *mut nes_t) {
+unsafe fn runner_clear_cpu_bus_for_unload(nes: *mut nes) {
     let state = (*nes).output.data as *mut RunnerState;
     (*nes).bus = supren_nes::bus::BusCallbacks {
         data: ::core::ptr::null_mut(),
@@ -361,7 +233,7 @@ unsafe fn runner_clear_cpu_bus_for_unload(nes: *mut nes_t) {
     }
 }
 
-unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8; 256], mask: u8) {
+unsafe fn runner_line(data: *mut (), y: u16, indices: &[u8; 256], mask: u8) {
     let state = &mut *(data as *mut RunnerState);
     state.lines += 1;
     let offset = y as usize * NES_WIDTH as usize;
@@ -370,7 +242,7 @@ unsafe fn runner_line(data: *mut ::core::ffi::c_void, y: uint16_t, indices: &[u8
     }
 }
 
-unsafe fn runner_audio(data: *mut ::core::ffi::c_void, samples: &[u8]) {
+unsafe fn runner_audio(data: *mut (), samples: &[u8]) {
     let state = &mut *(data as *mut RunnerState);
     state.audio_samples += samples.len() as u64;
     for sample in samples {
@@ -378,12 +250,13 @@ unsafe fn runner_audio(data: *mut ::core::ffi::c_void, samples: &[u8]) {
     }
 }
 
-unsafe fn runner_frame(data: *mut ::core::ffi::c_void, nes: *mut nes_t) {
+unsafe fn runner_frame(data: *mut (), nes: *mut nes) {
     let state = &mut *(data as *mut RunnerState);
     emit_frame(state, nes, (*nes).nes_rom.sram);
     let config = RUNNER_CONFIG.get().expect("runner config initialized");
     if !config.input_masks.is_empty() {
-        (*nes).nes_cpu.joypad.c2rust_unnamed.joypad = next_buttons(state.frames);
+        (*nes).nes_cpu.joypad.buttons =
+            supren_nes::registers::ControllerButtons::from_bits(next_buttons(state.frames));
     }
     if state.frames >= config.limit {
         (*nes).nes_quit = 1;
@@ -398,28 +271,28 @@ fn next_buttons(frame: u32) -> u16 {
         .map(|index| config.input_masks[index].1)
         .unwrap_or(0)
 }
-unsafe fn emit_frame(state: &mut RunnerState, nes: *const nes_t, sram: *mut u8) {
+unsafe fn emit_frame(state: &mut RunnerState, nes: *const nes, sram: *mut u8) {
     let config = RUNNER_CONFIG.get().expect("runner config initialized");
     state.frames = state.frames.wrapping_add(1);
     let current_frame = state.frames;
-    let mut hash: uint64_t = 14695981039346656037;
+    let mut hash: u64 = 14695981039346656037;
     for pixel in &state.frame {
         let mut shift = 0;
         while shift < 32 {
-            hash = (hash ^ ((*pixel >> shift) & 255) as uint64_t).wrapping_mul(1099511628211);
+            hash = (hash ^ ((*pixel >> shift) & 255) as u64).wrapping_mul(1099511628211);
             shift += 8;
         }
     }
-    let mut memory: uint64_t = 14695981039346656037;
+    let mut memory: u64 = 14695981039346656037;
     let mut i = 0usize;
     while i < 2048 {
-        memory = (memory ^ (*nes).nes_cpu.cpu_ram[i] as uint64_t).wrapping_mul(1099511628211);
+        memory = (memory ^ (*nes).nes_cpu.cpu_ram[i] as u64).wrapping_mul(1099511628211);
         i += 1;
     }
     if !sram.is_null() {
         let mut i = 0usize;
         while i < 8192 {
-            memory = (memory ^ *sram.add(i) as uint64_t).wrapping_mul(1099511628211);
+            memory = (memory ^ *sram.add(i) as u64).wrapping_mul(1099511628211);
             i += 1;
         }
     }
@@ -435,47 +308,44 @@ unsafe fn emit_frame(state: &mut RunnerState, nes: *const nes_t, sram: *mut u8) 
             }
         }
     }
-    printf(
-        b"%u %04x %02x %02x %02x %02x %02x %u %016llx %016llx %016llx\0" as *const u8
-            as *const ::core::ffi::c_char,
+    let mut out = io::stdout().lock();
+    let _ = write!(
+        out,
+        "{} {:04x} {:02x} {:02x} {:02x} {:02x} {:02x} {} {:016x} {:016x} {:016x}",
         current_frame,
-        (*nes).nes_cpu.PC as ::core::ffi::c_int,
-        (*nes).nes_cpu.A as ::core::ffi::c_int,
-        (*nes).nes_cpu.X as ::core::ffi::c_int,
-        (*nes).nes_cpu.Y as ::core::ffi::c_int,
-        (*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int,
-        (*nes).nes_cpu.SP as ::core::ffi::c_int,
-        (*nes).nes_cpu.cycles as ::core::ffi::c_int,
-        memory as ::core::ffi::c_ulonglong,
-        hash as ::core::ffi::c_ulonglong,
-        state.pcm_hash as ::core::ffi::c_ulonglong,
+        (*nes).nes_cpu.PC,
+        (*nes).nes_cpu.A,
+        (*nes).nes_cpu.X,
+        (*nes).nes_cpu.Y,
+        (*nes).nes_cpu.status.bits(),
+        (*nes).nes_cpu.SP,
+        (*nes).nes_cpu.cycles,
+        memory,
+        hash,
+        state.pcm_hash,
     );
     if !sram.is_null() {
-        printf(
-            b" %02x%02x%02x%02x\0" as *const u8 as *const ::core::ffi::c_char,
-            *sram.offset(0) as ::core::ffi::c_int,
-            *sram.offset(1) as ::core::ffi::c_int,
-            *sram.offset(2) as ::core::ffi::c_int,
-            *sram.offset(3) as ::core::ffi::c_int,
+        let _ = write!(
+            out,
+            " {:02x}{:02x}{:02x}{:02x}",
+            *sram.add(0),
+            *sram.add(1),
+            *sram.add(2),
+            *sram.add(3),
         );
-        if *sram.offset(1) as ::core::ffi::c_int == 0xde
-            && *sram.offset(2) as ::core::ffi::c_int == 0xb0
-            && *sram.offset(3) as ::core::ffi::c_int == 0x61
-        {
-            fprintf(
-                stderr,
-                b"status=%u \0" as *const u8 as *const ::core::ffi::c_char,
-                *sram.offset(0) as ::core::ffi::c_int,
-            );
-            let mut i = 4usize;
-            while i < 8192 && *sram.add(i) != 0 {
-                fputc(*sram.add(i) as ::core::ffi::c_int, stderr);
-                i += 1;
+        if *sram.add(1) == 0xde && *sram.add(2) == 0xb0 && *sram.add(3) == 0x61 {
+            let mut err = io::stderr().lock();
+            let _ = write!(err, "status={} ", *sram.add(0));
+            let mut len = 4usize;
+            while len < 8192 && *sram.add(len) != 0 {
+                len += 1;
             }
-            fputc('\n' as i32, stderr);
+            // Test ROM messages may contain arbitrary bytes, so preserve them as bytes.
+            let _ = err.write_all(core::slice::from_raw_parts(sram.add(4), len - 4));
+            let _ = err.write_all(b"\n");
         }
     }
-    putchar('\n' as i32);
+    let _ = out.write_all(b"\n");
 }
 
 fn json_numbers(values: &[u32]) -> String {
@@ -486,7 +356,7 @@ fn json_numbers(values: &[u32]) -> String {
         .join(",")
 }
 
-fn report_stats(state: &RunnerState, core: &nes_t, rom_stats: Option<&RomPageStats>) {
+fn report_stats(state: &RunnerState, core: &nes, rom_stats: Option<&RomPageStats>) {
     if RUNNER_CONFIG
         .get()
         .expect("runner config initialized")
@@ -692,83 +562,52 @@ fn run_owned(rom: &[u8]) -> Result<i32, supren_nes::InitError> {
     }
 }
 
-unsafe fn main_0(
-    mut argc: ::core::ffi::c_int,
-    mut argv: *mut *mut ::core::ffi::c_char,
-) -> ::core::ffi::c_int {
-    if argc == 2 as ::core::ffi::c_int
-        && strcmp(
-            *argv.offset(1 as ::core::ffi::c_int as isize),
-            b"--sizes\0" as *const u8 as *const ::core::ffi::c_char,
-        ) == 0 as ::core::ffi::c_int
-    {
-        printf(
-            b"nes_t=%zu framebuffer=%zu\n\0" as *const u8 as *const ::core::ffi::c_char,
-            ::core::mem::size_of::<nes_t>(),
-            ::core::mem::size_of::<[uint32_t; 256]>(),
+unsafe fn run_rom(args: &[String]) -> i32 {
+    if args.len() == 2 && args[1] == "--sizes" {
+        println!(
+            "nes={} framebuffer={}",
+            core::mem::size_of::<nes>(),
+            core::mem::size_of::<[u32; 256]>(),
         );
-        return 0 as ::core::ffi::c_int;
+        return 0;
     }
-    if argc != 3 as ::core::ffi::c_int {
-        return 2 as ::core::ffi::c_int;
+    if args.len() != 3 {
+        return 2;
     }
-    let mut file: *mut FILE = fopen(
-        *argv.offset(1 as ::core::ffi::c_int as isize),
-        b"rb\0" as *const u8 as *const ::core::ffi::c_char,
-    ) as *mut FILE;
-    if file.is_null() || fseek(file, 0 as ::core::ffi::c_long, SEEK_END) != 0 {
-        return 2 as ::core::ffi::c_int;
-    }
-    let mut size: ::core::ffi::c_long = ftell(file);
-    if size < 16 as ::core::ffi::c_long || fseek(file, 0 as ::core::ffi::c_long, SEEK_SET) != 0 {
-        return 2 as ::core::ffi::c_int;
-    }
-    let mut rom: *mut uint8_t = malloc(size as size_t) as *mut uint8_t;
-    if rom.is_null()
-        || fread(
-            rom as *mut ::core::ffi::c_void,
-            1 as size_t,
-            size as size_t,
-            file,
-        ) as size_t
-            != size as size_t
-    {
-        return 2 as ::core::ffi::c_int;
-    }
-    fclose(file);
-    let bytes = ::core::slice::from_raw_parts(rom, size as usize);
+    let rom = match std::fs::read(&args[1]) {
+        Ok(rom) if rom.len() >= 16 => rom,
+        _ => return 2,
+    };
+    let bytes = rom.as_slice();
     let info = match supren_nes::cartridge::parse(bytes, bytes.len()) {
         Ok(info) => info,
         Err(error) => {
             eprintln!("invalid cartridge: {error:?}");
-            free(rom.cast());
             return 2;
         }
     };
     if matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
         match run_owned(bytes) {
             Ok(status) => {
-                free(rom.cast());
                 return status;
             }
             Err(supren_nes::InitError::UnsupportedMapper(mapper))
                 if !matches!(mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) => {}
             Err(error) => {
                 eprintln!("cannot initialize cartridge: {error:?}");
-                free(rom.cast());
                 return 2;
             }
         }
     }
-    let mut nes: *mut nes_t = nes_init();
+    let nes: *mut nes = nes_init();
     if nes.is_null() {
-        free(rom as *mut ::core::ffi::c_void);
-        return 2 as ::core::ffi::c_int;
+        return 2_i32;
     }
-    if nes_load_rom(nes, rom) != NES_OK {
+    runner_init_context(nes);
+    if nes_load_rom(nes, rom.as_ptr()) != NES_OK {
+        runner_deinit_context(nes);
         nes_deinit(nes);
-        free(rom as *mut ::core::ffi::c_void);
-        return 2 as ::core::ffi::c_int;
+        return 2_i32;
     }
     runner_install_cpu_bus(nes);
     nes_run(nes);
@@ -777,13 +616,13 @@ unsafe fn main_0(
     report_stats(&*((*nes).output.data as *const RunnerState), &*nes, None);
     runner_clear_cpu_bus_for_unload(nes);
     nes_unload_rom(nes);
+    runner_deinit_context(nes);
     nes_deinit(nes);
-    free(rom as *mut ::core::ffi::c_void);
     if raw_write_failed {
         eprintln!("failed to write raw frame capture");
-        return 2 as ::core::ffi::c_int;
+        return 2_i32;
     }
-    return 0 as ::core::ffi::c_int;
+    return 0_i32;
 }
 pub fn main() {
     let original_args: Vec<String> = ::std::env::args().collect();
@@ -949,11 +788,7 @@ pub fn main() {
     }
     let limit = args
         .get(2)
-        .map(|arg| {
-            let c_arg = ::std::ffi::CString::new(arg.as_bytes()).expect("argument has no NUL");
-            unsafe { strtoul(c_arg.as_ptr(), ::core::ptr::null_mut(), 10) as u32 }
-        })
-        .unwrap_or(0);
+        .map_or(0, |arg| parse_legacy_decimal_prefix(arg));
     let _ = RUNNER_CONFIG.set(RunnerConfig {
         limit,
         stats,
@@ -961,23 +796,7 @@ pub fn main() {
         raw_frames,
         input_masks,
     });
-    let mut args_strings: Vec<Vec<u8>> = args
-        .into_iter()
-        .map(|arg| {
-            ::std::ffi::CString::new(arg)
-                .expect("Failed to convert argument into CString.")
-                .into_bytes_with_nul()
-        })
-        .collect();
-    let mut args_ptrs: Vec<*mut ::core::ffi::c_char> = args_strings
-        .iter_mut()
-        .map(|arg| arg.as_mut_ptr() as *mut ::core::ffi::c_char)
-        .chain(::core::iter::once(::core::ptr::null_mut()))
-        .collect();
     unsafe {
-        ::std::process::exit(main_0(
-            (args_ptrs.len() - 1) as ::core::ffi::c_int,
-            args_ptrs.as_mut_ptr() as *mut *mut ::core::ffi::c_char,
-        ) as i32)
+        std::process::exit(run_rom(&args));
     }
 }

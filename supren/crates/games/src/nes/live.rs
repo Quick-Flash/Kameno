@@ -870,7 +870,7 @@ mod plugin_bench_tests {
                 hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
             }
         }
-        for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, unsafe { cpu.c2rust_unnamed.P }] {
+        for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, cpu.status.bits()] {
             hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
         for &byte in &cpu.cpu_ram[..256] {

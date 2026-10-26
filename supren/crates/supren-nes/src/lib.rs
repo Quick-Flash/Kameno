@@ -9,13 +9,7 @@
 #![allow(non_upper_case_globals)]
 #![allow(unused_assignments)]
 #![allow(unused_mut)]
-// C2Rust output keeps Rust callback pointers inside opaque `nes_t` and models
-// libc FILE handles as separate opaque stubs across modules.
-#![allow(clashing_extern_declarations, improper_ctypes, unused_variables)]
-#![feature(extern_types)]
-
-#[macro_use]
-extern crate c2rust_bitfields;
+#![allow(unused_variables)]
 
 pub mod bench;
 pub mod bus;
@@ -33,5 +27,5 @@ pub mod nes_default;
 pub mod nes_mapper;
 pub mod nes_ppu;
 pub mod nes_rom;
-pub mod nes_state;
 pub mod output;
+pub mod registers;

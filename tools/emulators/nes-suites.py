@@ -44,6 +44,35 @@ CACHE = OUT / "cache"
 MANIFEST = HERE / "nes-suites.json"
 EXPECTED = HERE / "expected/nes-suites.json"
 
+MSVC_DEFAULT_WRAPPERS = r"""/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Windows-only host defaults for vendor nes_default.c, whose implementations
+ * are excluded when _MSC_VER is defined. The signatures and behavior mirror
+ * those weak wrappers and use the standard C runtime.
+ */
+#include <nes_default.h>
+#include <stdlib.h>
+#include <string.h>
+
+void *nes_malloc(int num) { return malloc((size_t)num); }
+void nes_free(void *address) { free(address); }
+void *nes_memcpy(void *str1, const void *str2, size_t n) { return memcpy(str1, str2, n); }
+void *nes_memset(void *str, int c, size_t n) { return memset(str, c, n); }
+int nes_memcmp(const void *str1, const void *str2, size_t n) { return memcmp(str1, str2, n); }
+
+#if (NES_USE_FS == 1)
+FILE *nes_fopen(const char *filename, const char *mode) { return fopen(filename, mode); }
+size_t nes_fread(void *ptr, size_t size, size_t nmemb, FILE *stream) { return fread(ptr, size, nmemb, stream); }
+size_t nes_fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream) { return fwrite(ptr, size, nmemb, stream); }
+int nes_fseek(FILE *stream, long offset, int whence) { return fseek(stream, offset, whence); }
+int nes_fclose(FILE *stream) { return fclose(stream); }
+long nes_ftell(FILE *stream) { return ftell(stream); }
+int nes_remove(const char *filename) { return remove(filename); }
+#endif
+"""
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -119,7 +148,39 @@ def corrected_reference():
     tree = corrected.corrected_tree(json.loads(corrected.LEDGER.read_text()))
     directory = OUT / "reference"
     directory.mkdir(parents=True, exist_ok=True)
-    return corrected.build(tree, directory, sanitize=False, unit=False)
+    # Keep corrected.build's compile inputs and flags, but allow the large
+    # Windows Clang invocation enough time to compile the full mapper set.
+    # The frozen helper retains its 180-second timeout for other callers.
+    entries = corrected.commands(tree, directory, sanitize=False, unit=False)
+    if os.name == "nt":
+        # The vendor defaults use #ifndef _MSC_VER, so Clang targeting MSVC
+        # omits them. Supply equivalent standard-C wrappers as an extra TU;
+        # do not undefine _MSC_VER for Windows SDK headers or edit vendor files.
+        wrapper = directory / "nes-msvc-wrappers.c"
+        wrapper.write_text(MSVC_DEFAULT_WRAPPERS, encoding="utf-8")
+        wrapper_args = (
+            entries[0]["arguments"][:-4]
+            + ["-c", str(wrapper), "-o", str(directory / "nes-msvc-wrappers.o")]
+        )
+        entries.append(dict(directory=str(ROOT), file=str(wrapper), arguments=wrapper_args))
+        (directory / "compile_commands.json").write_text(json.dumps(entries, indent=2) + "\n")
+    args = (
+        entries[0]["arguments"][:-4]
+        + [entry["file"] for entry in entries]
+        + ["-o", str(directory / "reference")]
+    )
+    with (directory / "build.log").open("w") as log:
+        try:
+            subprocess.run(
+                [str(arg) for arg in args],
+                check=True,
+                timeout=600 if os.name == "nt" else 180,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        except subprocess.CalledProcessError:
+            raise RuntimeError(f"C build failed: {directory / 'build.log'}") from None
+    return directory / "reference"
 
 
 def status(rom, trace):

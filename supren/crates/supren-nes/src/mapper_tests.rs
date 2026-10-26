@@ -4,6 +4,7 @@
 
 use super::{Host, Nes};
 use crate::{cartridge::Mirroring, nes, nes_mapper};
+
 use core::{mem::MaybeUninit, pin::Pin, ptr};
 
 const PRG_BYTES: u32 = 16 * 16 * 1024;
@@ -59,7 +60,7 @@ fn with_mapper<R>(mapper: u8, test: impl FnOnce(Pin<&mut Nes<PatternHost>>) -> R
     result
 }
 
-unsafe fn core_mut<H: Host>(nes: Pin<&mut Nes<H>>) -> *mut nes::nes_t {
+unsafe fn core_mut<H: Host>(nes: Pin<&mut Nes<H>>) -> *mut nes::nes {
     ptr::addr_of_mut!(nes.get_unchecked_mut().core)
 }
 

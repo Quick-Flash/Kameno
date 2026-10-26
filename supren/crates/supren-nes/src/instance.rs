@@ -6,11 +6,11 @@
 use crate::{
     bus::{BusCallbacks, BusVtable},
     cartridge::{self, CartridgeInfo, Region},
-    nes::{self, nes_t, FrameStepper},
+    nes::{self, nes as NesContext, FrameStepper},
     nes_apu, nes_cpu, nes_mapper, nes_ppu, nes_rom,
     output::OutputCallbacks,
 };
-use core::{ffi::c_void, marker::PhantomPinned, pin::Pin, ptr};
+use core::{marker::PhantomPinned, pin::Pin, ptr};
 
 /// Cartridge storage and synchronous output belonging to one instance.
 /// ROM offsets include the file header/trainer. RAM offsets start at zero.
@@ -72,12 +72,22 @@ union MapperStorage {
 /// Contains self-references into inline PPU/mapper storage; initialize and keep
 /// pinned until dropped. Host owns writable cartridge backing; no ROM copy.
 pub struct Nes<H: Host> {
-    core: nes_t,
+    core: NesContext,
     context: HostContext<H>,
     mapper: MapperStorage,
     protection_ram: [u8; 2048],
     stepper: FrameStepper,
     _pinned: PhantomPinned,
+}
+
+impl<H: Host> Drop for Nes<H> {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(deinit) = self.core.nes_mapper.mapper_deinit {
+                deinit(ptr::addr_of_mut!(self.core));
+            }
+        }
+    }
 }
 
 impl<H: Host> Nes<H> {
@@ -153,8 +163,8 @@ impl<H: Host> Nes<H> {
         // The host exposes one flat 8 KiB PRG window; mixed RAM kinds need a
         // board-specific split that this instance API does not model.
         if !submapper_ok
-            || info.prg_rom_bytes % 16384 != 0
-            || info.chr_rom_bytes % 8192 != 0
+            || !info.prg_rom_bytes.is_multiple_of(16384)
+            || !info.chr_rom_bytes.is_multiple_of(8192)
             || info.prg_rom_bytes / 16384 > 32767
             || info.chr_rom_bytes / 8192 > 8191
             || (info.mapper == 9 && info.prg_rom_bytes < 32768)
@@ -177,7 +187,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.initialize")
     )]
-    unsafe fn initialize(slot: *mut Self, core: *mut nes_t) -> Result<(), InitError> {
+    unsafe fn initialize(slot: *mut Self, core: *mut NesContext) -> Result<(), InitError> {
         let context = ptr::addr_of_mut!((*slot).context);
         let info = (*context).info;
         nes::nes_timing_set_ntsc(core);
@@ -239,19 +249,19 @@ impl<H: Host> Nes<H> {
             #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
             1 => {
                 (*core).nes_mapper.mapper_register = ptr::addr_of_mut!((*storage).mmc1).cast();
-                (*core).nes_mapper.mapper_state_size =
+                (*core).nes_mapper.mapper_register_size =
                     core::mem::size_of::<nes_mapper::nes_mapper1::mapper1_register_t>() as u16;
             }
             #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
             4 => {
                 (*core).nes_mapper.mapper_register = ptr::addr_of_mut!((*storage).mmc3).cast();
-                (*core).nes_mapper.mapper_state_size =
+                (*core).nes_mapper.mapper_register_size =
                     core::mem::size_of::<nes_mapper::nes_mapper4::mapper4_register_t>() as u16;
             }
             #[cfg(any(feature = "mapper-all", feature = "mapper9"))]
             9 => {
                 (*core).nes_mapper.mapper_register = ptr::addr_of_mut!((*storage).mmc2).cast();
-                (*core).nes_mapper.mapper_state_size =
+                (*core).nes_mapper.mapper_register_size =
                     core::mem::size_of::<nes_mapper::nes_mapper9::mapper9_reg_t>() as u16;
             }
             _ => {}
@@ -290,12 +300,8 @@ impl<H: Host> Nes<H> {
     )]
     pub fn set_buttons(self: Pin<&mut Self>, buttons: u16) {
         unsafe {
-            self.get_unchecked_mut()
-                .core
-                .nes_cpu
-                .joypad
-                .c2rust_unnamed
-                .joypad = buttons;
+            self.get_unchecked_mut().core.nes_cpu.joypad.buttons =
+                crate::registers::ControllerButtons::from_bits(buttons);
         }
     }
     /// Read-only trace access. Raw pointers remain internal implementation details;
@@ -304,7 +310,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.context")
     )]
-    pub fn context(&self) -> &nes_t {
+    pub fn context(&self) -> &NesContext {
         &self.core
     }
     #[cfg_attr(
@@ -326,7 +332,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.context_and_host")
     )]
-    pub fn context_and_host(self: Pin<&mut Self>) -> (&nes_t, &mut H) {
+    pub fn context_and_host(self: Pin<&mut Self>) -> (&NesContext, &mut H) {
         unsafe {
             let this = self.get_unchecked_mut();
             (&this.core, &mut this.context.host)
@@ -467,7 +473,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.prg_read")
     )]
-    unsafe fn prg_read(data: *mut c_void, offset: u32) -> u8 {
+    unsafe fn prg_read(data: *mut (), offset: u32) -> u8 {
         let c = &mut *data.cast::<HostContext<H>>();
         c.host.rom_read(c.info.prg_rom_offset as u32 + offset)
     }
@@ -475,7 +481,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.ram_read")
     )]
-    unsafe fn ram_read(data: *mut c_void, offset: u16) -> u8 {
+    unsafe fn ram_read(data: *mut (), offset: u16) -> u8 {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .prg_ram_read(offset)
@@ -484,7 +490,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.ram_write")
     )]
-    unsafe fn ram_write(data: *mut c_void, offset: u16, value: u8) {
+    unsafe fn ram_write(data: *mut (), offset: u16, value: u8) {
         let context = &mut *data.cast::<HostContext<H>>();
         context.host.prg_ram_write(offset, value);
         if (offset as usize) < context.info.prg_nvram_bytes {
@@ -495,7 +501,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.chr_read")
     )]
-    unsafe fn chr_read(data: *mut c_void, offset: u32) -> u8 {
+    unsafe fn chr_read(data: *mut (), offset: u32) -> u8 {
         let c = &mut *data.cast::<HostContext<H>>();
         if c.info.chr_rom_bytes == 0 {
             c.host.chr_ram_read(offset)
@@ -507,7 +513,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.chr_write")
     )]
-    unsafe fn chr_write(data: *mut c_void, offset: u32, value: u8) {
+    unsafe fn chr_write(data: *mut (), offset: u32, value: u8) {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .chr_ram_write(offset, value);
@@ -516,7 +522,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.line")
     )]
-    unsafe fn line(data: *mut c_void, y: u16, indices: &[u8; 256], mask: u8) {
+    unsafe fn line(data: *mut (), y: u16, indices: &[u8; 256], mask: u8) {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .draw_line(y, indices, mask);
@@ -525,7 +531,7 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.audio")
     )]
-    unsafe fn audio(data: *mut c_void, samples: &[u8]) {
+    unsafe fn audio(data: *mut (), samples: &[u8]) {
         (&mut *data.cast::<HostContext<H>>()).host.audio(samples);
     }
 }

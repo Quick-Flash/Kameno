@@ -20,7 +20,8 @@ use std::{
 };
 
 use crate::cpu_test_bus::{self, BusAccess, FlatBus};
-use crate::nes_cpu::{nes_opcode, nes_t};
+use crate::nes::nes;
+use crate::nes_cpu::nes_opcode;
 
 const VECTOR_FILE_COUNT: usize = 256;
 const VECTORS_PER_FILE: usize = 10_000;
@@ -274,7 +275,7 @@ fn state_text(state: &State) -> String {
 /// only through the live-B rule.
 fn run_case(
     vector: &Vector,
-    nes: &mut nes_t,
+    nes: &mut nes,
     bus: &mut FlatBus,
     listed: &[u16],
     live_b_rule: bool,
@@ -290,7 +291,7 @@ fn run_case(
     cpu.A = initial.a;
     cpu.X = initial.x;
     cpu.Y = initial.y;
-    cpu.c2rust_unnamed.P = initial.p;
+    cpu.status = crate::registers::CpuStatus::from_bits(initial.p);
     cpu.cycles = 0;
     cpu.irq_nmi = 0;
     cpu.irq_nmi_delay = 0;
@@ -307,8 +308,7 @@ fn run_case(
     let elapsed = usize::from(nes.nes_cpu.cycles.wrapping_add(1));
 
     let expected = &vector.final_state;
-    // SAFETY: P is a plain byte view of the flag union.
-    let p = unsafe { nes.nes_cpu.c2rust_unnamed.P };
+    let p = nes.nes_cpu.status.bits();
     let cpu = &nes.nes_cpu;
     let actual = State {
         pc: cpu.PC,
@@ -415,11 +415,11 @@ fn all_single_step_vectors() {
         "missing or extra opcode files"
     );
 
-    // SAFETY: nes_t is plain C data (integers, nullable pointers, Option fn
+    // SAFETY: nes is plain C data (integers, nullable pointers, Option fn
     // pointers); all-zero is the state the C harness starts from.
-    let mut nes: Box<nes_t> = unsafe {
-        let layout = Layout::new::<nes_t>();
-        let pointer = alloc_zeroed(layout).cast::<nes_t>();
+    let mut nes: Box<nes> = unsafe {
+        let layout = Layout::new::<nes>();
+        let pointer = alloc_zeroed(layout).cast::<nes>();
         assert!(!pointer.is_null());
         Box::from_raw(pointer)
     };

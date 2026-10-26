@@ -119,8 +119,8 @@ impl FrameCadence {
 
     #[no_panic]
     pub fn set_rate_millihz(&mut self, rate_millihz: u32) {
-        let rate_millihz = core::num::NonZeroU32::new(rate_millihz)
-            .unwrap_or(core::num::NonZeroU32::MIN);
+        let rate_millihz =
+            core::num::NonZeroU32::new(rate_millihz).unwrap_or(core::num::NonZeroU32::MIN);
         if self.rate_millihz != rate_millihz {
             self.rate_millihz = rate_millihz;
             self.remainder = 0;
