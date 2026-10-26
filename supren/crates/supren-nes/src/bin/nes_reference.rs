@@ -670,6 +670,60 @@ unsafe fn main_0(
 }
 pub fn main() {
     let original_args: Vec<String> = ::std::env::args().collect();
+    if matches!(
+        original_args.get(1).map(String::as_str),
+        Some("--bench" | "--export-bench")
+    ) {
+        if original_args.len() != 4 {
+            eprintln!("usage: nes_reference --bench NAME FRAMES | --export-bench NAME OUTPUT.nes");
+            ::std::process::exit(2);
+        }
+        let Some(case) = supren_nes::bench::BenchCase::parse(&original_args[2]) else {
+            eprintln!("unknown bench case: {}", original_args[2]);
+            ::std::process::exit(2);
+        };
+        if original_args[1] == "--export-bench" {
+            let mut host = supren_nes::bench::BenchHost::new(case);
+            let bytes: Vec<u8> = (0..supren_nes::Host::rom_len(&host))
+                .map(|offset| supren_nes::Host::rom_read(&mut host, offset))
+                .collect();
+            if let Err(error) = std::fs::write(&original_args[3], bytes) {
+                eprintln!("cannot export benchmark ROM: {error}");
+                ::std::process::exit(2);
+            }
+            return;
+        }
+        let frames = match original_args[3].parse::<u32>() {
+            Ok(frames) if frames > 0 => frames,
+            _ => {
+                eprintln!("bench frame count must be positive");
+                ::std::process::exit(2);
+            }
+        };
+        let mut slot = Box::<supren_nes::Nes<supren_nes::bench::BenchHost>>::new_uninit();
+        let mut vm = match unsafe {
+            supren_nes::Nes::init_in_place(
+                slot.as_mut_ptr(),
+                supren_nes::bench::BenchHost::new(case),
+            )
+        } {
+            Ok(vm) => vm,
+            Err(error) => {
+                eprintln!("cannot initialize benchmark: {error:?}");
+                ::std::process::exit(2);
+            }
+        };
+        for _ in 0..frames {
+            vm.as_mut().run_frame();
+        }
+        println!(
+            "digest={:08x} state={:08x}",
+            vm.host().digest(),
+            supren_nes::bench::state_digest(vm.as_ref().get_ref())
+        );
+        unsafe { ::core::ptr::drop_in_place(slot.as_mut_ptr()) };
+        return;
+    }
     let mut args: Vec<String> = vec![original_args[0].clone()];
     let mut raw_dir = None;
     let mut raw_frames = Vec::new();

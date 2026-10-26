@@ -15,6 +15,7 @@
 #[macro_use]
 extern crate c2rust_bitfields;
 
+pub mod bench;
 pub mod bus;
 pub mod cartridge;
 pub mod instance;

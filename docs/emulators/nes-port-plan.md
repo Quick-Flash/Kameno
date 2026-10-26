@@ -713,6 +713,19 @@ FNV digest of the last frame; host test prints them. `nes-bench.py` runs
 candidates best of 3 × 6,000 frames and reports µs/frame and ratio.
 Gate: digests stable across debug/release; record host µs/frame per case.
 
+**D3a. Place reachable hot core code in SRAM.** Tier `strong` design,
+mechanical application. Needs: B5, D2 source frozen. Files: core nes/CPU/PPU/APU,
+mapper banking and seven selected mapper files; `nes_default.rs` memory helpers
+only, D1 probe accounting, D3 linker/driver. Add target-only per-function unique
+`.nes_ramfunc.<module>.<function>` sections. Separate sections allow linker GC
+to discard unreachable legacy allocation/deinit and unused expansion functions;
+do not KEEP all hot sections. Host code/behavior unchanged. D3 must verify
+nes_opcode/nes_apu_frame symbols in SRAM and record actual executed SRAM counts,
+not accept a dummy nonempty section. D1 still rejects allocator/std/softfloat.
+Gate: target links, startup copies correct LMA→VMA, host/target frame and state
+digests match, repeat instruction counts stable, hot-symbol report. No codegen
+flag workaround. Sourcebody edits/optimization belong separate D5 cards.
+
 **D3. Unicorn Cortex-M33 instruction counter.** Tier `strong`. Needs: D1, D2, P0.
 Files: `tools/emulators/m33-bench/` (new: bare-metal crate, `memory.x`),
 `tools/emulators/nes-m33-bench.py` (new), `xtask/src/emulators.rs`
@@ -949,7 +962,7 @@ these exact values.
 | B5 | strong | done |
 | B5a | strong | done |
 | D1 | cheap | done (S1h) |
-| D2 | strong | validation (Luna patch, lead fixes) |
+| D2 | strong | done |
 | D3 | strong | tooling preflight; awaits RAM placement |
 | D4 | strong | pending |
 | D6 | cheap | pending |
@@ -1435,3 +1448,16 @@ and added actual ROM-byte dispatch checks. State digest now supplements shared
 frame image with audio/CPU state, strengthening D3 work identity. D3 preflight
 uses pinned Unicorn2.1.2/Capstone5.0.3 and matches host, but RAM section still
 empty; preflight20.842ms estimate is not final performance acceptance.
+
+### D2 accepted (2026-10-25)
+
+Computed three-case NROM workload and host bench implemented. Lead fixed
+sprite dispatch, strengthened opcode/render/phase checks and added state digest
+for work identity when pixels match. Four focused tests pass debug/release;
+both runners build. Best3x6,000 frames match digests across profiles/runs.
+Release195/207/199us per frame for BG/SPR/APU; host numbers only.
+`nes-benchmarks.md` records exact results, commands and hardware-ROM exports.
+Allthree exported40,976-byte images match corrected C ten-frame traces;
+artifact hashes/report saved in target/emulators/nes-bench-roms.
+No emulator algorithm changes. D3 preparation and target-only RAM annotations
+remain separate uncommitted work.
