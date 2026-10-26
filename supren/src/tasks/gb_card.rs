@@ -20,8 +20,8 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embedded_io_async::{Read, Seek, SeekFrom, Write};
 use supren_games::gameboy::store::{
-    CARD_WANTED, EXTENTS_MAX, Extent, LIST_MAX, NAME_MAX, OpenError, RomLayout, RomName, RomStore,
-    SECTOR,
+    CARD_WANTED, EXTENTS_MAX, Extent, LIST_MAX, NAME_MAX, OpenError, RomFolder, RomLayout, RomName,
+    RomStore, SECTOR,
 };
 
 use super::sd_card::FatFs;
@@ -124,13 +124,6 @@ fn fs() -> &'static FatFs {
     unsafe { &*FS.load(Ordering::Acquire) }
 }
 
-fn is_rom(name: &[u8]) -> bool {
-    let lower = |ext: &[u8]| {
-        name.len() > ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
-    };
-    lower(b".gb") || lower(b".gbc")
-}
-
 fn as_str(name: &RomName) -> Option<&str> {
     core::str::from_utf8(name.as_bytes()).ok()
 }
@@ -146,9 +139,9 @@ impl RomStore for Store {
         LENT.load(Ordering::Acquire) == TICKET.load(Ordering::Acquire)
     }
 
-    fn list(&self, names: &mut [RomName]) -> Option<usize> {
+    fn list(&self, folder: RomFolder, names: &mut [RomName]) -> Option<usize> {
         block_on(async {
-            let dir = fs().root_dir().open_dir("GB").await.ok()?;
+            let dir = fs().root_dir().open_dir(folder.name()).await.ok()?;
             let mut iter = dir.iter();
             let mut count = 0;
             while let Some(entry) = iter.next().await {
@@ -159,7 +152,7 @@ impl RomStore for Store {
                 let mut name = [0u8; NAME_MAX + 1];
                 let len = super::sd_card::entry_name_into(&entry, &mut name);
                 // A name filling the buffer may be cut off; skip it.
-                if len > NAME_MAX || !is_rom(&name[..len]) {
+                if len > NAME_MAX || !folder.accepts_rom(&name[..len]) {
                     continue;
                 }
                 if let (Some(slot), Some(rom)) = (names.get_mut(count), RomName::new(&name[..len]))
@@ -173,12 +166,17 @@ impl RomStore for Store {
         })
     }
 
-    fn open(&self, name: &RomName, layout: &mut RomLayout) -> Result<(), OpenError> {
+    fn open(
+        &self,
+        folder: RomFolder,
+        name: &RomName,
+        layout: &mut RomLayout,
+    ) -> Result<(), OpenError> {
         let name = as_str(name).ok_or(OpenError::NotFound)?;
         block_on(async {
             let dir = fs()
                 .root_dir()
-                .open_dir("GB")
+                .open_dir(folder.name())
                 .await
                 .map_err(|_| OpenError::NotFound)?;
             let mut file = dir.open_file(name).await.map_err(|_| OpenError::NotFound)?;
@@ -212,12 +210,18 @@ impl RomStore for Store {
         })
     }
 
-    fn open_save(&self, name: &RomName, len: u32, layout: &mut RomLayout) -> Result<(), OpenError> {
+    fn open_save(
+        &self,
+        folder: RomFolder,
+        name: &RomName,
+        len: u32,
+        layout: &mut RomLayout,
+    ) -> Result<(), OpenError> {
         let name = as_str(name).ok_or(OpenError::NotFound)?;
         block_on(async {
             let dir = fs()
                 .root_dir()
-                .open_dir("GB")
+                .open_dir(folder.name())
                 .await
                 .map_err(|_| OpenError::NotFound)?;
             let mut file = match dir.open_file(name).await {

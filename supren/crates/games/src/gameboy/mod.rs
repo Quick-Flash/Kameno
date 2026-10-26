@@ -19,10 +19,9 @@ pub mod diag;
 pub mod runner;
 pub mod store;
 
-use core::cell::UnsafeCell;
 #[cfg(test)]
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::Ordering;
 
 use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::prelude::*;
@@ -42,7 +41,7 @@ use crate::ui::display::{
 };
 use crate::ui::game_theme::{draw_title_text, fill};
 use cart::{HEIGHT, Machine, ROW_BYTES};
-use store::{LIST_MAX, OpenError, RomLayout, RomName, RomStore};
+use store::{LIST_MAX, OpenError, RomFolder, RomLayout, RomName, RomStore};
 
 /// Scaled picture: 240×216, centered vertically.
 const OUT_H: i32 = HEIGHT as i32 * 3 / 2;
@@ -50,47 +49,17 @@ const OUT_H: i32 = HEIGHT as i32 * 3 / 2;
 const SAVE_AFTER_FRAMES: u32 = 60;
 /// Rows of the ROM list on screen.
 const LIST_ROWS: usize = 18;
-/// ROM file to open on entry instead of picking from the list.
-struct Autostart {
-    /// Set by `request_rom` after writing `name`; cleared by the session
-    /// after reading it. Each side touches `name` only on its own side of
-    /// the flag.
-    ready: AtomicBool,
-    name: UnsafeCell<RomName>,
-}
-// SAFETY: access to `name` alternates through `ready`, as described there.
-unsafe impl Sync for Autostart {}
-static AUTOSTART: Autostart = Autostart {
-    ready: AtomicBool::new(false),
-    name: UnsafeCell::new(RomName::EMPTY),
-};
-
 /// Asks the Game Boy session to open ROM file `name` from `/GB` when it
 /// next runs (USB `StartGame`). False while an earlier request is pending
 /// or `name` is too long.
 #[no_panic]
 pub fn request_rom(name: &[u8]) -> bool {
-    let Some(name) = RomName::new(name) else {
-        return false;
-    };
-    if AUTOSTART.ready.load(Ordering::Acquire) {
-        return false;
-    }
-    // SAFETY: `ready` is false, so the session is not reading `name`.
-    unsafe { *AUTOSTART.name.get() = name };
-    AUTOSTART.ready.store(true, Ordering::Release);
-    true
+    store::request_rom(RomFolder::GameBoy, name)
 }
 
 #[no_panic]
 fn take_autostart() -> Option<RomName> {
-    if !AUTOSTART.ready.load(Ordering::Acquire) {
-        return None;
-    }
-    // SAFETY: `ready` is true, so `request_rom` is not writing `name`.
-    let name = unsafe { *AUTOSTART.name.get() };
-    AUTOSTART.ready.store(false, Ordering::Release);
-    Some(name)
+    store::take_rom_request(RomFolder::GameBoy)
 }
 
 /// MBC3 clock after the RAM in a `.sav`, as VBA-M and mGBA write it: the
@@ -216,7 +185,7 @@ impl GameBoyLive {
         let Some(names) = gb.host.names_mut() else {
             return;
         };
-        let listed = store.list(names);
+        let listed = store.list(RomFolder::GameBoy, names);
         diag::listed(listed);
         self.phase = match listed {
             None => Phase::Message("No /GB folder on the SD card"),
@@ -257,7 +226,7 @@ impl GameBoyLive {
             extent_count: 0,
         };
         self.stamp = self.stamp.wrapping_add(1);
-        let opened = store.open(&name, &mut layout);
+        let opened = store.open(RomFolder::GameBoy, &name, &mut layout);
         diag::opened(name.as_str(), opened.is_ok(), layout.extent_count);
         if let Err(error) = opened {
             self.phase = Phase::Message(match error {
@@ -298,9 +267,9 @@ impl GameBoyLive {
                 extents: [store::Extent::default(); store::EXTENTS_MAX],
                 extent_count: 0,
             };
-            let opened = name
-                .save_name()
-                .map(|file| store.open_save(&file, save_len as u32, &mut layout));
+            let opened = name.save_name().map(|file| {
+                store.open_save(RomFolder::GameBoy, &file, save_len as u32, &mut layout)
+            });
             if opened != Some(Ok(())) {
                 self.phase = Phase::Message("Could not open the save file");
                 return;
@@ -910,13 +879,18 @@ mod tests {
         fn acquire(&self) -> bool {
             true
         }
-        fn list(&self, names: &mut [RomName]) -> Option<usize> {
+        fn list(&self, _folder: RomFolder, names: &mut [RomName]) -> Option<usize> {
             for (slot, name) in names.iter_mut().zip(NAMES) {
                 *slot = RomName::new(name.as_bytes())?;
             }
             Some(NAMES.len())
         }
-        fn open(&self, name: &RomName, layout: &mut RomLayout) -> Result<(), OpenError> {
+        fn open(
+            &self,
+            _folder: RomFolder,
+            name: &RomName,
+            layout: &mut RomLayout,
+        ) -> Result<(), OpenError> {
             self.opened.lock().unwrap().push(name.as_str().into());
             *layout = RomLayout {
                 len: 0x8000,
@@ -945,6 +919,7 @@ mod tests {
         }
         fn open_save(
             &self,
+            _folder: RomFolder,
             _name: &RomName,
             len: u32,
             layout: &mut RomLayout,

@@ -20,24 +20,17 @@ use core::mem::MaybeUninit;
 use supren_gb::core::{CgbState, Gb, Host};
 use supren_no_panic::{no_panic, panic_unproven};
 
-use super::store::{LIST_MAX, RomLayout, RomName, RomStore, SECTOR};
+#[path = "cache.rs"]
+pub(crate) mod cache;
+
+#[cfg(test)]
+use super::store::SECTOR;
+use super::store::{LIST_MAX, RomLayout, RomName, RomStore};
 
 pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 144;
 /// A frame row: 160 palette indices of 6 bits, four in three bytes.
 pub const ROW_BYTES: usize = WIDTH * 6 / 8;
-/// Most cache slots the pool can hold (bounded by the whole scratch, so the
-/// tables' size does not depend on the pool's, and by the `u8` map).
-const SLOTS_MAX: usize = {
-    let fit = crate::session_scratch::SESSION_BYTES / SECTOR;
-    if fit < NONE as usize {
-        fit
-    } else {
-        NONE as usize - 1
-    }
-};
-const NONE: u8 = u8::MAX;
-
 /// Session buffers kept outside `ActiveGame`. Any byte pattern is valid.
 #[repr(C)]
 pub struct GbScratch {
@@ -49,17 +42,9 @@ pub struct GbScratch {
 /// The cartridge's bookkeeping, kept out of `ActiveGame`.
 #[repr(C)]
 struct CartTables {
-    layout: RomLayout,
-    /// The battery-save file, which backs the cartridge RAM's pages.
-    save: RomLayout,
-    /// Page held by each slot (see `CartHost::page_lba`), `u16::MAX` none.
-    owner: [u16; SLOTS_MAX],
-    /// Slots whose cartridge RAM page differs from the save file.
-    dirty: [u32; SLOTS_MAX.div_ceil(32)],
-    /// Slots read since the replacement hand last passed them.
-    used: [u32; SLOTS_MAX.div_ceil(32)],
     /// The ROM file.
     rom: RomName,
+    cache: cache::CacheTables,
 }
 
 /// The frame, shared line by line by the PPU and the display (`beam`).
@@ -145,27 +130,7 @@ impl GbScratch {
         })),
         audio: super::audio::AudioRing::EMPTY,
         tables: CartTables {
-            layout: RomLayout {
-                len: 0,
-                extents: [super::store::Extent {
-                    file_sector: 0,
-                    lba: 0,
-                    sectors: 0,
-                }; super::store::EXTENTS_MAX],
-                extent_count: 0,
-            },
-            save: RomLayout {
-                len: 0,
-                extents: [super::store::Extent {
-                    file_sector: 0,
-                    lba: 0,
-                    sectors: 0,
-                }; super::store::EXTENTS_MAX],
-                extent_count: 0,
-            },
-            owner: [0; SLOTS_MAX],
-            dirty: [0; SLOTS_MAX.div_ceil(32)],
-            used: [0; SLOTS_MAX.div_ceil(32)],
+            cache: cache::CacheTables::ZERO,
             rom: RomName::EMPTY,
         },
     };
@@ -207,9 +172,6 @@ pub enum FitError {
     /// The cartridge has RAM but no save file to back it.
     NoSave,
 }
-
-/// Fewest cache slots worth running with (16 KiB).
-const MIN_SLOTS: usize = 32;
 
 /// A machine built in place in a session, present only when the shared
 /// scratch was free. Dropping it gives the scratch back.
@@ -277,50 +239,17 @@ impl Drop for Machine {
 }
 
 pub struct CartHost {
-    /// The page map and cache slots (see the module docs).
-    pool: &'static mut [u8],
+    cache: cache::SectorCache,
     frame: &'static Frame,
     audio: &'static super::audio::AudioRing,
     store: &'static dyn RomStore,
-    tables: &'static mut CartTables,
-    /// Pages of ROM, then of cartridge RAM, in the map.
-    rom_pages: usize,
-    ram_pages: usize,
-    ram_len: usize,
-    /// Pool offset of the first slot.
-    slots_at: usize,
+    rom: &'static mut RomName,
+    /// Kept for the cart diagnostics tests.
     slots: usize,
-    /// Next slot to replace.
-    hand: usize,
-    /// The ROM page read last (`u32::MAX` none) and its slot's pool
-    /// offset: most reads hit it, and skip the map.
-    last_page: u32,
-    last_at: usize,
     /// Cartridge RAM changed since the last flush.
     pub ram_dirty: bool,
     /// Cartridge RAM changed since the session last cleared this.
     pub ram_written: bool,
-}
-
-/// Bit `index` of `words`.
-#[inline(always)]
-#[no_panic]
-fn bit(words: &[u32], index: usize) -> bool {
-    words
-        .get(index / 32)
-        .is_some_and(|word| word & (1 << (index % 32)) != 0)
-}
-
-#[inline(always)]
-#[no_panic]
-fn set_bit(words: &mut [u32], index: usize, on: bool) {
-    if let Some(word) = words.get_mut(index / 32) {
-        if on {
-            *word |= 1 << (index % 32);
-        } else {
-            *word &= !(1 << (index % 32));
-        }
-    }
 }
 
 impl CartHost {
@@ -336,22 +265,18 @@ impl CartHost {
             audio,
             tables,
         } = scratch;
-        tables.layout.len = 0;
-        tables.layout.extent_count = 0;
+        let CartTables {
+            rom,
+            cache: cache_tables,
+        } = tables;
+        let cache = cache::SectorCache::new(pool, cache_tables, store, super::diag::card_read);
         CartHost {
-            pool,
+            cache,
             frame,
             audio,
             store,
-            tables,
-            rom_pages: 0,
-            ram_pages: 0,
-            ram_len: 0,
-            slots_at: 0,
+            rom,
             slots: 0,
-            hand: 0,
-            last_page: u32::MAX,
-            last_at: 0,
             ram_dirty: false,
             ram_written: false,
         }
@@ -362,8 +287,8 @@ impl CartHost {
     /// page map does not fit.
     #[no_panic]
     pub fn load(&mut self, layout: RomLayout, rom: RomName) -> Result<(), FitError> {
-        self.tables.layout = layout;
-        self.tables.rom = rom;
+        self.cache.configure_rom(layout);
+        *self.rom = rom;
         self.fit_ram(0, None)
     }
 
@@ -371,50 +296,35 @@ impl CartHost {
     /// save file at `save` (at least `ram_len` long), emptying the cache.
     #[no_panic]
     pub fn fit_ram(&mut self, ram_len: usize, save: Option<RomLayout>) -> Result<(), FitError> {
-        let rom_pages = (self.tables.layout.len as usize).div_ceil(SECTOR);
-        let ram_pages = ram_len.div_ceil(SECTOR);
-        match save {
-            Some(save) if save.len as usize >= ram_len => self.tables.save = save,
-            None if ram_len == 0 => self.tables.save.extent_count = 0,
-            _ => return Err(FitError::NoSave),
+        let result = self
+            .cache
+            .configure_ram(ram_len, save)
+            .map_err(|error| match error {
+                cache::CacheError::NoSave => FitError::NoSave,
+                cache::CacheError::TooLarge => FitError::TooLarge,
+            });
+        if result.is_ok() {
+            self.slots = self.cache.slots();
         }
-        let slots_at = (rom_pages + ram_pages).next_multiple_of(4);
-        let slots = (self.pool.len().saturating_sub(slots_at) / SECTOR).min(SLOTS_MAX);
-        if slots < MIN_SLOTS {
-            return Err(FitError::TooLarge);
-        }
-        self.rom_pages = rom_pages;
-        self.ram_pages = ram_pages;
-        self.ram_len = ram_len;
-        self.slots_at = slots_at;
-        self.slots = slots;
-        self.hand = 0;
-        self.last_page = u32::MAX;
-        self.tables.owner = [u16::MAX; SLOTS_MAX];
-        self.tables.dirty = [0; SLOTS_MAX.div_ceil(32)];
-        self.tables.used = [0; SLOTS_MAX.div_ceil(32)];
-        if let Some(map) = self.pool.get_mut(..slots_at) {
-            map.fill(NONE);
-        }
-        Ok(())
+        result
     }
 
     /// The loaded ROM file; empty when none is.
     #[no_panic]
     pub fn rom(&self) -> &RomName {
-        &self.tables.rom
+        self.rom
     }
 
     /// The save file's card sector holding byte `offset`.
     #[no_panic]
     pub fn save_lba(&self, offset: usize) -> Option<u32> {
-        self.tables.save.lba((offset / SECTOR) as u32)
+        self.cache.save_lba(offset)
     }
 
     /// Whether a ROM is loaded (the list has not borrowed the pool since).
     #[no_panic]
     pub fn loaded(&self) -> bool {
-        self.tables.layout.len != 0
+        self.cache.loaded()
     }
 
     /// The ROM list written by [`CartHost::names_mut`]; `None` while a ROM
@@ -422,6 +332,7 @@ impl CartHost {
     #[no_panic]
     pub fn names(&self) -> Option<&[RomName; LIST_MAX]> {
         let bytes = self
+            .cache
             .pool
             .first_chunk::<{ core::mem::size_of::<[RomName; LIST_MAX]>() }>()?;
         // SAFETY: `RomName` is bytes with alignment 1 and any value valid;
@@ -433,17 +344,10 @@ impl CartHost {
     /// Room for the ROM list, in the pool: unloads the ROM. Flush first.
     #[no_panic]
     pub fn names_mut(&mut self) -> Option<&mut [RomName; LIST_MAX]> {
-        self.tables.layout.len = 0;
-        self.tables.rom = RomName::EMPTY;
-        // Every page reads as unmapped until the next `load`.
-        self.last_page = u32::MAX;
-        self.rom_pages = 0;
-        self.ram_pages = 0;
-        self.ram_len = 0;
-        self.slots_at = 0;
-        self.slots = 0;
-        self.tables.dirty = [0; SLOTS_MAX.div_ceil(32)];
+        self.cache.clear_layout();
+        *self.rom = RomName::EMPTY;
         let bytes = self
+            .cache
             .pool
             .first_chunk_mut::<{ core::mem::size_of::<[RomName; LIST_MAX]>() }>()?;
         // SAFETY: `RomName` is bytes with alignment 1 and any value valid,
@@ -466,130 +370,20 @@ impl CartHost {
         self.store
     }
 
-    /// The card sector of page `page`: ROM pages first, then the cartridge
-    /// RAM's, in the save file.
-    #[no_panic]
-    fn page_lba(&self, page: usize) -> Option<u32> {
-        if page < self.rom_pages {
-            self.tables.layout.lba(page as u32)
-        } else {
-            self.tables.save.lba((page - self.rom_pages) as u32)
-        }
-    }
-
-    #[no_panic]
-    fn slot_dirty(&self, slot: usize) -> bool {
-        bit(&self.tables.dirty, slot)
-    }
-
-    #[no_panic]
-    fn set_dirty(&mut self, slot: usize, dirty: bool) {
-        set_bit(&mut self.tables.dirty, slot, dirty);
-    }
-
-    /// Writes slot `slot`'s changed RAM page back to the save file.
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
-    fn write_back(&mut self, slot: usize) -> bool {
-        if !self.slot_dirty(slot) {
-            return true;
-        }
-        let page = usize::from(self.tables.owner.get(slot).copied().unwrap_or(u16::MAX));
-        let start = self.slots_at + slot * SECTOR;
-        let (Some(lba), Some(data)) = (self.page_lba(page), self.pool.get(start..start + SECTOR))
-        else {
-            return false;
-        };
-        let written = self.store.write_sectors(lba, data);
-        if written {
-            self.set_dirty(slot, false);
-        }
-        written
-    }
-
-    /// Writes every changed cartridge RAM page to the save file; true when
-    /// all reached it.
+    /// Writes every changed cartridge RAM page to the save file.
     #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
     pub fn flush(&mut self) -> bool {
-        let mut ok = true;
-        for slot in 0..self.slots {
-            ok &= self.write_back(slot);
-        }
+        let ok = self.cache.flush();
         if ok {
             self.ram_dirty = false;
         }
         ok
     }
 
-    /// Writes one changed cartridge RAM page to the save file: whether it
-    /// reached it, or `None` when no page has changed.
+    /// Writes one changed cartridge RAM page; `None` means none changed.
     #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
     pub fn flush_one(&mut self) -> Option<bool> {
-        let slot = (0..self.slots).find(|&slot| self.slot_dirty(slot))?;
-        Some(self.write_back(slot))
-    }
-
-    /// Loads page `page` into the next slot, first writing back the RAM page
-    /// it replaces if changed; returns the slot.
-    #[inline(never)]
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
-    fn fill(&mut self, page: usize) -> Option<usize> {
-        let lba = self.page_lba(page)?;
-        // Clock: the hand passes over slots read since it last came by,
-        // clearing their mark, and takes the first unmarked one. Pages used
-        // all the time (bank 0) stay; a sweep through other banks replaces
-        // its own pages first. Changed RAM pages are passed over too, unless
-        // every slot holds one: writing one back here stalls the frame
-        // (card writes can take over 100 ms), and saving writes them anyway.
-        let mut slot = self.hand;
-        for _ in 0..2 * self.slots {
-            if !bit(&self.tables.used, slot) && !self.slot_dirty(slot) {
-                break;
-            }
-            set_bit(&mut self.tables.used, slot, false);
-            slot = if slot + 1 >= self.slots { 0 } else { slot + 1 };
-        }
-        self.hand = if slot + 1 >= self.slots { 0 } else { slot + 1 };
-        // A failed write-back loses that page's changes.
-        let _ = self.write_back(slot);
-        self.set_dirty(slot, false);
-        let old = usize::from(*self.tables.owner.get(slot)?);
-        if old as u32 == self.last_page {
-            self.last_page = u32::MAX;
-        }
-        if old < self.rom_pages + self.ram_pages
-            && let Some(entry) = self.pool.get_mut(old)
-        {
-            *entry = NONE;
-        }
-        let start = self.slots_at + slot * SECTOR;
-        let data = self.pool.get_mut(start..start + SECTOR)?;
-        let read = self.store.read_sectors(lba, data);
-        super::diag::card_read(read);
-        if !read {
-            // The page reads as 0xFF until read again.
-            data.fill(0xff);
-            *self.tables.owner.get_mut(slot)? = u16::MAX;
-            return Some(slot);
-        }
-        *self.tables.owner.get_mut(slot)? = page as u16;
-        *self.pool.get_mut(page)? = slot as u8;
-        Some(slot)
-    }
-
-    /// Pool offset of byte `offset` of page `page` (`page < pages`), loading
-    /// the page on a miss.
-    #[inline(always)]
-    #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
-    fn locate(&mut self, page: usize, pages: usize, offset: usize) -> Option<usize> {
-        let slot = match self.pool.get(page) {
-            Some(&slot) if slot != NONE && page < pages => {
-                set_bit(&mut self.tables.used, usize::from(slot), true);
-                usize::from(slot)
-            }
-            Some(_) if page < pages => self.fill(page)?,
-            _ => return None,
-        };
-        Some(self.slots_at + slot * SECTOR + (offset & (SECTOR - 1)))
+        self.cache.flush_one()
     }
 }
 
@@ -597,27 +391,7 @@ impl Host for CartHost {
     #[inline(always)]
     #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
     fn rom_read(&mut self, addr: u32) -> u8 {
-        let page = addr >> 9;
-        if page == self.last_page {
-            return self
-                .pool
-                .get(self.last_at + (addr as usize & (SECTOR - 1)))
-                .copied()
-                .unwrap_or(0xff);
-        }
-        let Some(at) = self.locate(page as usize, self.rom_pages, addr as usize) else {
-            return 0xff;
-        };
-        // Pages whose read failed stay out of the map, and so out of here.
-        if self
-            .pool
-            .get(page as usize)
-            .is_some_and(|&slot| slot != NONE)
-        {
-            self.last_page = page;
-            self.last_at = at - (addr as usize & (SECTOR - 1));
-        }
-        self.pool.get(at).copied().unwrap_or(0xff)
+        self.cache.read_rom(addr)
     }
 
     #[inline(always)]
@@ -628,45 +402,21 @@ impl Host for CartHost {
 
     #[no_panic]
     fn rom_len(&self) -> u32 {
-        self.tables.layout.len
+        self.cache.rom_len()
     }
 
     // Rare next to ROM reads; kept out of the many instruction copies.
     #[inline(never)]
     #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
     fn cart_ram_read(&mut self, addr: u32) -> u8 {
-        let a = addr as usize;
-        if a >= self.ram_len {
-            return 0xff;
-        }
-        let at = self.locate(
-            self.rom_pages + a / SECTOR,
-            self.rom_pages + self.ram_pages,
-            a,
-        );
-        at.and_then(|at| self.pool.get(at).copied()).unwrap_or(0xff)
+        self.cache.read_ram(addr)
     }
 
     // Rare next to ROM reads; kept out of the many instruction copies.
     #[inline(never)]
     #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
     fn cart_ram_write(&mut self, addr: u32, value: u8) {
-        let a = addr as usize;
-        if a >= self.ram_len {
-            return;
-        }
-        let Some(at) = self.locate(
-            self.rom_pages + a / SECTOR,
-            self.rom_pages + self.ram_pages,
-            a,
-        ) else {
-            return;
-        };
-        if let Some(byte) = self.pool.get_mut(at)
-            && *byte != value
-        {
-            *byte = value;
-            self.set_dirty((at - self.slots_at) / SECTOR, true);
+        if self.cache.write_ram(addr, value) {
             self.ram_dirty = true;
             self.ram_written = true;
         }
@@ -710,10 +460,19 @@ mod tests {
         fn acquire(&self) -> bool {
             true
         }
-        fn list(&self, _names: &mut [RomName]) -> Option<usize> {
+        fn list(
+            &self,
+            _folder: crate::gameboy::store::RomFolder,
+            _names: &mut [RomName],
+        ) -> Option<usize> {
             Some(0)
         }
-        fn open(&self, _name: &RomName, _layout: &mut RomLayout) -> Result<(), OpenError> {
+        fn open(
+            &self,
+            _folder: crate::gameboy::store::RomFolder,
+            _name: &RomName,
+            _layout: &mut RomLayout,
+        ) -> Result<(), OpenError> {
             Err(OpenError::NotFound)
         }
         fn read_sectors(&self, lba: u32, out: &mut [u8]) -> bool {
@@ -745,6 +504,7 @@ mod tests {
         /// The save file goes after everything on the card, zeroed.
         fn open_save(
             &self,
+            _folder: crate::gameboy::store::RomFolder,
             _name: &RomName,
             len: u32,
             layout: &mut RomLayout,
@@ -851,7 +611,12 @@ mod tests {
             extent_count: 0,
         };
         store
-            .open_save(&RomName::EMPTY, ram_len as u32, &mut save)
+            .open_save(
+                crate::gameboy::store::RomFolder::GameBoy,
+                &RomName::EMPTY,
+                ram_len as u32,
+                &mut save,
+            )
             .unwrap();
         let save_at = save.extents[0].lba as usize * SECTOR;
         cached.host.fit_ram(ram_len, Some(save)).unwrap();

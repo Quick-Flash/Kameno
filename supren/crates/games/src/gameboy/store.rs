@@ -6,6 +6,7 @@
 //! [`RomStore`] and registers it once with [`set_rom_store`]; host tests
 //! register an in-memory card.
 
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use supren_no_panic::no_panic;
 
@@ -17,11 +18,92 @@ pub const LIST_MAX: usize = 48;
 pub const EXTENTS_MAX: usize = 32;
 pub const SECTOR: usize = 512;
 
+/// Directory owned by the shared cartridge card service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RomFolder {
+    GameBoy,
+    Nes,
+}
+
+impl RomFolder {
+    #[no_panic]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::GameBoy => "GB",
+            Self::Nes => "NES",
+        }
+    }
+
+    #[no_panic]
+    pub fn accepts_rom(self, name: &[u8]) -> bool {
+        let has_extension = |extension: &[u8]| {
+            name.len() > extension.len()
+                && name
+                    .get(name.len() - extension.len()..)
+                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
+        };
+        match self {
+            Self::GameBoy => has_extension(b".gb") || has_extension(b".gbc"),
+            Self::Nes => has_extension(b".nes"),
+        }
+    }
+}
+
 /// A file name in `/GB`, UTF-8.
 #[derive(Clone, Copy)]
 pub struct RomName {
     pub bytes: [u8; NAME_MAX],
     pub len: u8,
+}
+
+struct RomRequestSlot {
+    ready: AtomicBool,
+    folder: UnsafeCell<RomFolder>,
+    name: UnsafeCell<RomName>,
+}
+// SAFETY: `ready` release/acquire handoff grants one side access to the
+// request fields at a time.
+unsafe impl Sync for RomRequestSlot {}
+
+static ROM_REQUEST: RomRequestSlot = RomRequestSlot {
+    ready: AtomicBool::new(false),
+    folder: UnsafeCell::new(RomFolder::GameBoy),
+    name: UnsafeCell::new(RomName::EMPTY),
+};
+
+/// Queues a ROM file to open when selected game session next runs.
+#[no_panic]
+pub fn request_rom(folder: RomFolder, name: &[u8]) -> bool {
+    let Some(name) = RomName::new(name) else {
+        return false;
+    };
+    if ROM_REQUEST.ready.load(Ordering::Acquire) {
+        return false;
+    }
+    // SAFETY: `ready` is false, so no session is reading these fields.
+    unsafe {
+        *ROM_REQUEST.folder.get() = folder;
+        *ROM_REQUEST.name.get() = name;
+    }
+    ROM_REQUEST.ready.store(true, Ordering::Release);
+    true
+}
+
+/// Takes pending request for `folder`; requests for another game stay queued.
+#[no_panic]
+pub fn take_rom_request(folder: RomFolder) -> Option<RomName> {
+    if !ROM_REQUEST.ready.load(Ordering::Acquire) {
+        return None;
+    }
+    // SAFETY: `ready` is true, so the writer has completed both fields.
+    unsafe {
+        if *ROM_REQUEST.folder.get() != folder {
+            return None;
+        }
+        let name = *ROM_REQUEST.name.get();
+        ROM_REQUEST.ready.store(false, Ordering::Release);
+        Some(name)
+    }
 }
 
 impl RomName {
@@ -117,9 +199,14 @@ pub trait RomStore: Sync {
     fn acquire(&self) -> bool;
     /// Fills `names` with the `.gb`/`.gbc` files in `/GB`; returns the
     /// count, or `None` when the folder cannot be read.
-    fn list(&self, names: &mut [RomName]) -> Option<usize>;
+    fn list(&self, folder: RomFolder, names: &mut [RomName]) -> Option<usize>;
     /// Maps ROM file `name` in `/GB` to its card sectors.
-    fn open(&self, name: &RomName, layout: &mut RomLayout) -> Result<(), OpenError>;
+    fn open(
+        &self,
+        folder: RomFolder,
+        name: &RomName,
+        layout: &mut RomLayout,
+    ) -> Result<(), OpenError>;
     /// Reads `out.len() / 512` card sectors from `lba`.
     fn read_sectors(&self, lba: u32, out: &mut [u8]) -> bool;
     /// Writes `data.len() / 512` card sectors from `lba`.
@@ -127,7 +214,13 @@ pub trait RomStore: Sync {
     /// Maps save file `name` in `/GB` to its card sectors, first creating
     /// it, or extending it with zeros, to at least `len` bytes. Its contents
     /// are then read and written through those sectors only.
-    fn open_save(&self, name: &RomName, len: u32, layout: &mut RomLayout) -> Result<(), OpenError>;
+    fn open_save(
+        &self,
+        folder: RomFolder,
+        name: &RomName,
+        len: u32,
+        layout: &mut RomLayout,
+    ) -> Result<(), OpenError>;
 }
 
 /// Set while a session wants the card; the firmware lends it until this
@@ -159,6 +252,16 @@ pub fn rom_store() -> Option<&'static dyn RomStore> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_share_one_card_service() {
+        assert_eq!(RomFolder::GameBoy.name(), "GB");
+        assert_eq!(RomFolder::Nes.name(), "NES");
+        assert!(RomFolder::GameBoy.accepts_rom(b"game.GBC"));
+        assert!(!RomFolder::GameBoy.accepts_rom(b"game.nes"));
+        assert!(RomFolder::Nes.accepts_rom(b"game.NES"));
+        assert!(!RomFolder::Nes.accepts_rom(b"game.gb"));
+    }
 
     #[test]
     fn save_name_replaces_the_extension() {

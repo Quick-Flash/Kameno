@@ -898,11 +898,25 @@ async fn dispatch_request<T: FrameTransport, A: AppDispatch>(
             let mut game = supren_games::GameId::ALL
                 .into_iter()
                 .find(|game| game.display_name().as_bytes() == name);
-            if game == Some(supren_games::GameId::GameBoy)
-                && !arg.is_empty()
-                && !supren_games::gameboy::request_rom(arg)
-            {
-                game = None;
+            if !arg.is_empty() {
+                let queued = match game {
+                    Some(supren_games::GameId::GameBoy) => {
+                        supren_games::gameboy::store::request_rom(
+                            supren_games::gameboy::store::RomFolder::GameBoy,
+                            arg,
+                        )
+                    }
+                    Some(id) if id.display_name().as_bytes() == b"NES" => {
+                        supren_games::gameboy::store::request_rom(
+                            supren_games::gameboy::store::RomFolder::Nes,
+                            arg,
+                        )
+                    }
+                    _ => false,
+                };
+                if !queued {
+                    game = None;
+                }
             }
             let n = encode_file_status_resp(u8::from(game.is_none()), &mut payload_buf);
             send_frame(

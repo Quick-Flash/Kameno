@@ -120,7 +120,12 @@ fn miss_bursts() {
         extent_count: 0,
     };
     store
-        .open_save(&RomName::EMPTY, ram_len as u32, &mut save)
+        .open_save(
+            crate::gameboy::store::RomFolder::GameBoy,
+            &RomName::EMPTY,
+            ram_len as u32,
+            &mut save,
+        )
         .unwrap();
     gb.host.fit_ram(ram_len, Some(save)).unwrap();
     gb.init_lcd();
@@ -176,7 +181,12 @@ fn host_speed_through_the_page_cache() {
         extent_count: 0,
     };
     store
-        .open_save(&RomName::EMPTY, ram_len as u32, &mut save)
+        .open_save(
+            crate::gameboy::store::RomFolder::GameBoy,
+            &RomName::EMPTY,
+            ram_len as u32,
+            &mut save,
+        )
         .unwrap();
     gb.host.fit_ram(ram_len, Some(save)).unwrap();
     gb.init_lcd();

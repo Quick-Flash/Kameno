@@ -803,6 +803,22 @@ P1 RAM limits.
 
 Mirror `supren-games/src/gameboy/`. Firmware builds but is not flashed.
 
+**E2a. Shared cartridge directory and autostart.** Tier `cheap`. Needs: P1.
+Files: `supren/crates/games/src/gameboy/store.rs`,
+`supren/crates/games/src/gameboy/mod.rs`,
+`supren/crates/games/src/gameboy/cart.rs`,
+`supren/crates/games/src/gameboy/cache.rs`,
+`supren/crates/games/src/gameboy/cart_diag_tests.rs`,
+`supren/src/tasks/gb_card.rs`, `supren/src/tasks/usb_serial.rs`, this doc.
+Do: make one registered `RomStore` select `/GB` or `/NES` for list/open/save;
+share extension filtering and one folder-tagged 100-byte autostart request.
+Extract GB's sector cache as reusable `SectorCache`, retaining one byte pool,
+sector read path, replacement/writeback policy and caller-selected diagnostics.
+Keep one SD card lease and existing Game Boy behavior. Gate:
+`cargo test -p supren-games` passes; firmware cross-check compiles; touched Rust
+files format and diff checks pass. Complete when host route and firmware
+service both compile.
+
 **E1. Design note.** Tier `strong`. Needs: D4, D6, S2a, S3, B4, B5, B6, T1, T2.
 Files: `docs/emulators/nes-supren-integration.md` (new).
 Do: concrete layout using existing display strip buffers and GB session storage.
@@ -982,8 +998,9 @@ these exact values.
 | C1–C9 | mixed | conditional cleanup; pending audit |
 | T1 | mixed | done |
 | T2 | mixed | done |
-| E1 | strong | pending (integration design drafted; S2a evidence and final RAM/cache accounting remain) |
-| E2 | strong | pending |
+| E2a | cheap | done (shared store/autostart and extracted SectorCache; 1781 package tests and firmware cross-check pass) |
+| E1 | strong | pending (S2a complete; final target RAM/cache layout and stack accounting remain) |
+| E2 | strong | pending (shared `/GB`/`/NES` RomStore folder API landed; NES runtime/plugin still absent) |
 | E3 | cheap | pending |
 | E4 | strong | pending |
 | E5 | strong | pending |
