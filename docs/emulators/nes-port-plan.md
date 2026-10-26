@@ -622,13 +622,22 @@ Gate: traces identical to before S1 on every fixture (snapshot as C-cards),
 all B gates unchanged, `size_of::<Nes<_>>()` printed and recorded (target
 < 30 KB).
 
-**S2. Persistence.** Tier `strong`. Needs: S1.
-Do: `save_battery`/`load_battery` only; conventional raw `<rom>.sav` PRG-RAM
-bytes, no private wrapper or full-machine serialization. Validate expected
-cartridge RAM size before publication. Preserve accepted writes across session
-exit and report I/O failures without silently discarding dirty data.
-Gate: battery write/reload preserves exact PRG-RAM; truncated/wrong-sized files
-and I/O failures leave live state safe. No B3 dependency.
+**S2a. Battery API.** Tier `strong`. Needs: S1.
+Do: expose conventional raw PRG-NVRAM bytes, exact capacity and dirty state;
+support sector-sized reads/writes without an 8 KiB staging copy. No private
+wrapper or full-machine serialization. Reject mixed volatile/NVRAM layouts
+until the core can map both correctly.
+Gate: raw round trip, wrong length leaves RAM unchanged, trainer ordering and
+dirty/mark-saved lifecycle pass. No B3 dependency.
+
+**S2b. Battery file lifecycle.** Tier `strong`. Needs: E1, E2.
+Do: `/NES/<rom>.sav` raw PRG-NVRAM bytes; load before publishing session,
+absent file initializes clean RAM, wrong size/I/O failure drops candidate
+session safely, and successful durable write alone clears dirty state. Flush
+on session exit and at safe save points. Never lose dirty bytes on rejected
+write; no second full-RAM staging copy.
+Gate: exact file write/reload, truncated/long file rejection, injected read
+and write failures, and dirty state remains retryable after failure.
 
 **S3a. Compile-time mapper wiring.** Tier `cheap`. Needs: S1a.
 Files: `supren-nes/Cargo.toml`, `src/nes_mapper.rs`, `src/nes_cpu.rs`,
@@ -782,18 +791,19 @@ expected-payoff order, only when `--hot` points at them:
 6. `repr(C)` with hot fields first (one-instruction `ldr` offsets).
 
 **D6. RAM code budget.** Tier `cheap`. Needs: D4.
-Do: report `.nes_ramfunc` size from the D3 image and any veneer from RAM
-code into flash (`arm-none-eabi-objdump -d`, branch targets outside the
-section). Gate: initial target size ≤ 40 KB (GB's `.gb_ramfunc` is 38.5 KB); lead may
-rebalance hot-code/cache bytes within P1-approved total RAM budget using
-measured counts and stall evidence. Record revised section budget; zero veneers
-into flash on the hot path.
+Do: report `.nes_ramfunc` size from D3 and classify veneers/XIP data reached
+from hot code. Gate: initial size ≤ 40,000 bytes (GB `.gb_ramfunc` is 38.5 KiB), no
+core hot-code veneer into flash. Synthetic host callbacks may remain in flash
+in the D3 harness only if explicitly reported; E5 must repeat the check on
+the real firmware host/cache path and close any production XIP dependency.
+Rebalance code/cache bytes only from measured counts and miss evidence; keep
+P1 RAM limits.
 
 ### Phase E — Supren integration, host-tested
 
 Mirror `supren-games/src/gameboy/`. Firmware builds but is not flashed.
 
-**E1. Design note.** Tier `strong`. Needs: D4, D6, S2, S3, B4, B5, B6, T1, T2.
+**E1. Design note.** Tier `strong`. Needs: D4, D6, S2a, S3, B4, B5, B6, T1, T2.
 Files: `docs/emulators/nes-supren-integration.md` (new).
 Do: concrete layout using existing display strip buffers and GB session storage.
 No additional NES full-frame buffer in firmware. Reuse `STRIP_BUF_A/B` and
@@ -844,8 +854,8 @@ if measured execution design needs separate task. Reuse `gb_card.rs` card lendin
 `.nes_session`, as GB), `nes/diag.rs` + `diag_off.rs` behind
 `nes-diagnostics`.
 Gate: `cargo xtask build-release` passes, RAM report recorded vs GB;
-`cargo xtask no-panic` passes; `cargo xtask clippy`; veneer check from D6 on
-the real firmware ELF.
+`cargo xtask no-panic` passes; `cargo xtask clippy`; real-firmware veneer/XIP
+check from D6 passes.
 
 **E6. Device tooling.** Tier `cheap`. Needs: E5.
 Files: `xtask/src/main.rs`, `xtask/src/emulators.rs`.
@@ -954,7 +964,9 @@ these exact values.
 | B6 | strong | done |
 | B7 | strong | omitted (existing fallback correct; audit complete) |
 | S1 | strong | done |
-| S2 | strong | pending |
+| S2 | strong | pending (instance battery API landed; caller filesystem integration and I/O failure gate remain) |
+| S2a | strong | done (40 passed debug/release; bounded 512-byte I/O API) |
+| S2b | strong | pending (depends on E1/E2) |
 | S3a | cheap | done |
 | S3 | strong | done |
 | B3 | — | omitted (battery saves only, P1) |
@@ -965,11 +977,12 @@ these exact values.
 | D2 | strong | done |
 | D3 | strong | done |
 | D4 | strong | done; performance debt measured |
-| D6 | cheap | pending |
+| D5.1 | cheap | done (all workloads improve ≥1%; section remains under 40,000 bytes) |
+| D6 | cheap | done (39,814 bytes; synthetic BenchHost flash callback reported; E5 production check required) |
 | C1–C9 | mixed | conditional cleanup; pending audit |
 | T1 | mixed | done |
 | T2 | mixed | done |
-| E1 | strong | pending |
+| E1 | strong | pending (integration design drafted; S2a evidence and final RAM/cache accounting remain) |
 | E2 | strong | pending |
 | E3 | cheap | pending |
 | E4 | strong | pending |
@@ -1401,6 +1414,26 @@ T1; S1 target size, pinned ownership, two-instance, no-heap and runner gates
 now proven. S3 target selected-feature link and disabled-mapper tests proven.
 Next: explicit T2 bank tables, battery persistence, PAL corrections and benches.
 
+### S2a instance battery API (2026-10-25)
+
+`Nes` now exposes declared PRG NVRAM length, raw exact-length load/save,
+callback-driven dirty state, and explicit mark-saved. Battery load applies raw
+bytes before trainer data, matching cartridge initialization order. No storage
+I/O or firmware caller integration is part of this change. Firmware path uses
+bounded range methods with buffers capped at 512 bytes; caller validates file
+size, keeps instance unpublished until all chunks load, and drops instance on
+read failure. Full-slice helpers remain host conveniences. S2b remains pending
+until caller durability and I/O failure handling pass.
+
+Focused gate: `cargo test -p supren-nes --lib` and
+`CARGO_PROFILE_RELEASE_PANIC=abort cargo test --release -p supren-nes --lib`
+and `cargo test -p supren-nes --lib` each report 40 passed, 0 failed, 1
+ignored. Tests cover raw and bounded-chunk round trips, oversized/out-of-range
+chunk rejection, short/long rejection without RAM or dirty-state mutation,
+dirty/mark-saved lifecycle, trainer ordering, and mixed volatile/NVRAM
+rejection. NES 2.0 parser test confirms both mixed sizes remain visible before
+instance init rejects unsupported flat-window mapping.
+
 ### T2 accepted (2026-10-25)
 
 Six independent literal bank/register tests cover MMC1 serial modes/CHR/reset/
@@ -1477,6 +1510,20 @@ performance not complete. `nes-m33-benchmarks.md` records sources, commands,
 ELF identity and limitations; target JSON contains raw repeats and hot blocks.
 262 attributes across14 files change placement only; source-body identity
 verified. no_std allocator/softfloat symbol gate still passes.
-Next measured experiment: inline existing background tile expansion; preserve
-all traces and record count/code-size delta. Battery API and firmware work
-continue after baseline is committed.
+First measured D5 experiment accepted: inline existing background tile
+expansion. It reduces all three M33 workloads by1.15–1.24%, preserves host/M33
+digests and smoke, and grows `.nes_ramfunc` to39,814 bytes, 186 bytes below the
+40,000-byte cap. Full results and ELF hash are in `nes-m33-benchmarks.md`.
+Further hot-code growth now needs an equally sized reduction or evidence-backed
+budget revision. Battery API and firmware integration continue.
+
+### Integration and D6 audit (2026-10-25)
+
+Created `nes-supren-integration.md` from current source contracts: pinned VM
+lease, unchanged session reservation, strip-buffer output, ROM/save ownership,
+frame cadence and audio path. E1 remains pending until S2a evidence and exact
+target RAM/cache accounting close. Optimized D3 ELF has39,814 bytes (within
+40,000); no core hot-code veneer into flash. One SRAM veneer reaches synthetic
+`BenchHost::rom_read` and its flash switch table. E5 must inspect actual
+firmware host/cache callbacks and data; benchmark-host placement is not accepted
+as firmware cache evidence.

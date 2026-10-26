@@ -1064,7 +1064,7 @@ unsafe extern "C" fn nes_extended_bg_tile(
         );
     return (*nes).nes_rom.chr_rom.offset(address as isize);
 }
-#[inline]
+#[inline(always)]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_draw_background_tile")

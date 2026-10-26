@@ -19,7 +19,7 @@ pub mod bench;
 pub mod bus;
 pub mod cartridge;
 pub mod instance;
-pub use instance::{Host, InitError, Nes};
+pub use instance::{BatteryError, Host, InitError, Nes};
 #[cfg(test)]
 mod cpu_test_bus;
 #[cfg(test)]

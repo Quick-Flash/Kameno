@@ -29,6 +29,22 @@ pub trait Host {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BatteryError {
+    LengthMismatch {
+        expected: usize,
+        actual: usize,
+    },
+    ChunkTooLarge {
+        actual: usize,
+    },
+    RangeOutOfBounds {
+        offset: usize,
+        len: usize,
+        expected: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InitError {
     Header(cartridge::HeaderError),
     UnsupportedMapper(u16),
@@ -39,6 +55,7 @@ pub enum InitError {
 struct HostContext<H> {
     host: H,
     info: CartridgeInfo,
+    battery_dirty: bool,
 }
 
 #[repr(C)]
@@ -103,7 +120,11 @@ impl<H: Host> Nes<H> {
         // pointers, arrays and nullable function/reference options only.
         let core = ptr::addr_of_mut!((*slot).core);
         ptr::write_bytes(core, 0, 1);
-        ptr::addr_of_mut!((*slot).context).write(HostContext { host, info });
+        ptr::addr_of_mut!((*slot).context).write(HostContext {
+            host,
+            info,
+            battery_dirty: false,
+        });
         ptr::write_bytes(ptr::addr_of_mut!((*slot).mapper), 0, 1);
         ptr::write_bytes(ptr::addr_of_mut!((*slot).protection_ram), 0, 1);
         ptr::addr_of_mut!((*slot).stepper).write(FrameStepper::new(0));
@@ -129,12 +150,15 @@ impl<H: Host> Nes<H> {
             info.submapper == 0 || matches!((info.mapper, info.submapper), (1, 5) | (2, 2));
         // Existing bank algorithms use 16 KiB PRG / 8 KiB CHR units; MMC3
         // stores counts in u16 after multiplication by two/eight respectively.
+        // The host exposes one flat 8 KiB PRG window; mixed RAM kinds need a
+        // board-specific split that this instance API does not model.
         if !submapper_ok
             || info.prg_rom_bytes % 16384 != 0
             || info.chr_rom_bytes % 8192 != 0
             || info.prg_rom_bytes / 16384 > 32767
             || info.chr_rom_bytes / 8192 > 8191
             || (info.mapper == 9 && info.prg_rom_bytes < 32768)
+            || (info.prg_ram_bytes != 0 && info.prg_nvram_bytes != 0)
             || info.prg_ram_bytes.saturating_add(info.prg_nvram_bytes) > 8192
             || info.chr_ram_bytes.saturating_add(info.chr_nvram_bytes) > 8192
             || info.chr_nvram_bytes != 0
@@ -236,12 +260,7 @@ impl<H: Host> Nes<H> {
             init(core);
         }
         nes_rom::nes_rom_apply_mirror_override(core);
-        if let Some(offset) = info.trainer_offset {
-            for i in 0..512 {
-                let value = (*context).host.rom_read((offset + i) as u32);
-                (*context).host.prg_ram_write(0x1000 + i as u16, value);
-            }
-        }
+        Self::apply_trainer(&mut *context);
         nes_cpu::nes_cpu_reset(core);
         Ok(())
     }
@@ -321,6 +340,129 @@ impl<H: Host> Nes<H> {
         self.context.info
     }
 
+    /// Number of raw PRG NVRAM bytes in conventional `.sav` data.
+    pub fn battery_len(&self) -> usize {
+        self.context.info.prg_nvram_bytes
+    }
+
+    /// Whether emulation wrote battery-backed PRG RAM since last load/save mark.
+    pub fn battery_dirty(&self) -> bool {
+        self.context.battery_dirty
+    }
+
+    /// Copy raw battery bytes out. Host convenience; firmware should use
+    /// `save_battery_chunk` with its bounded sector buffer. Caller marks saved
+    /// only after durable write.
+    pub fn save_battery(self: Pin<&mut Self>, bytes: &mut [u8]) -> Result<(), BatteryError> {
+        let this = unsafe { self.get_unchecked_mut() };
+        let expected = this.context.info.prg_nvram_bytes;
+        if bytes.len() != expected {
+            return Err(BatteryError::LengthMismatch {
+                expected,
+                actual: bytes.len(),
+            });
+        }
+        for (offset, byte) in bytes.iter_mut().enumerate() {
+            *byte = this.context.host.prg_ram_read(offset as u16);
+        }
+        Ok(())
+    }
+
+    /// Copy one raw PRG NVRAM range. Firmware sector buffers must be at most 512 bytes.
+    pub fn save_battery_chunk(
+        self: Pin<&mut Self>,
+        offset: usize,
+        bytes: &mut [u8],
+    ) -> Result<(), BatteryError> {
+        Self::validate_battery_chunk(self.battery_len(), offset, bytes.len())?;
+        let this = unsafe { self.get_unchecked_mut() };
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = this.context.host.prg_ram_read((offset + index) as u16);
+        }
+        Ok(())
+    }
+
+    /// Load exact raw battery bytes. Host convenience; firmware should use
+    /// `load_battery_chunk` and call `finish_battery_load` after every exact-size
+    /// file chunk succeeds. A rejected length leaves PRG RAM and dirty state untouched.
+    pub fn load_battery(self: Pin<&mut Self>, bytes: &[u8]) -> Result<(), BatteryError> {
+        let this = unsafe { self.get_unchecked_mut() };
+        let expected = this.context.info.prg_nvram_bytes;
+        if bytes.len() != expected {
+            return Err(BatteryError::LengthMismatch {
+                expected,
+                actual: bytes.len(),
+            });
+        }
+        for (offset, byte) in bytes.iter().copied().enumerate() {
+            this.context.host.prg_ram_write(offset as u16, byte);
+        }
+        Self::finish_battery_load_inner(&mut this.context);
+        Ok(())
+    }
+
+    /// Load one raw PRG NVRAM range into an unpublished instance. Caller must
+    /// drop instance if any file read fails, and finish only after validating
+    /// exact file size and loading every chunk.
+    pub fn load_battery_chunk(
+        self: Pin<&mut Self>,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<(), BatteryError> {
+        Self::validate_battery_chunk(self.battery_len(), offset, bytes.len())?;
+        let this = unsafe { self.get_unchecked_mut() };
+        for (index, byte) in bytes.iter().copied().enumerate() {
+            this.context
+                .host
+                .prg_ram_write((offset + index) as u16, byte);
+        }
+        Ok(())
+    }
+
+    /// Complete chunked load after every file chunk read succeeds. Applies
+    /// trainer after battery data, matching cartridge initialization order.
+    pub fn finish_battery_load(self: Pin<&mut Self>) {
+        Self::finish_battery_load_inner(&mut unsafe { self.get_unchecked_mut() }.context);
+    }
+
+    fn finish_battery_load_inner(context: &mut HostContext<H>) {
+        Self::apply_trainer(context);
+        context.battery_dirty =
+            context.info.trainer_offset.is_some() && context.info.prg_nvram_bytes > 0x1000;
+    }
+
+    fn validate_battery_chunk(
+        expected: usize,
+        offset: usize,
+        len: usize,
+    ) -> Result<(), BatteryError> {
+        if len > 512 {
+            return Err(BatteryError::ChunkTooLarge { actual: len });
+        }
+        match offset.checked_add(len) {
+            Some(end) if end <= expected => Ok(()),
+            _ => Err(BatteryError::RangeOutOfBounds {
+                offset,
+                len,
+                expected,
+            }),
+        }
+    }
+
+    /// Call only after caller has durably written bytes from `save_battery`.
+    pub fn mark_battery_saved(self: Pin<&mut Self>) {
+        unsafe { self.get_unchecked_mut() }.context.battery_dirty = false;
+    }
+
+    fn apply_trainer(context: &mut HostContext<H>) {
+        if let Some(offset) = context.info.trainer_offset {
+            for i in 0..512 {
+                let value = context.host.rom_read((offset + i) as u32);
+                context.host.prg_ram_write(0x1000 + i as u16, value);
+            }
+        }
+    }
+
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.prg_read")
@@ -343,9 +485,11 @@ impl<H: Host> Nes<H> {
         unsafe(link_section = ".nes_ramfunc.instance.ram_write")
     )]
     unsafe fn ram_write(data: *mut c_void, offset: u16, value: u8) {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .prg_ram_write(offset, value);
+        let context = &mut *data.cast::<HostContext<H>>();
+        context.host.prg_ram_write(offset, value);
+        if (offset as usize) < context.info.prg_nvram_bytes {
+            context.battery_dirty = true;
+        }
     }
     #[cfg_attr(
         target_os = "none",
@@ -613,6 +757,168 @@ mod tests {
         println!(
             "owned context with 16KiB inline test Host RAM: {} bytes",
             core::mem::size_of::<Nes<TestHost<'_>>>()
+        );
+    }
+
+    #[test]
+    fn battery_round_trip_checks_lengths_and_tracks_dirty_state() {
+        if !mapper_enabled(0) {
+            return;
+        }
+        let mut rom = image(0, false);
+        rom[6] |= 2;
+        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
+        unsafe {
+            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+            assert_eq!(vm.battery_len(), 8192);
+            assert!(!vm.battery_dirty());
+            for offset in 0..8192u16 {
+                vm.as_mut()
+                    .host_mut()
+                    .prg_ram_write(offset, offset as u8 ^ 0xa5);
+            }
+            let mut saved = [0; 8192];
+            vm.as_mut().save_battery(&mut saved).unwrap();
+
+            for offset in 0..8192u16 {
+                vm.as_mut().host_mut().prg_ram_write(offset, 0);
+            }
+            vm.as_mut().load_battery(&saved).unwrap();
+            assert!(!vm.battery_dirty());
+            assert_eq!(vm.host().prg, saved);
+
+            let before = vm.host().prg;
+            let too_short = [0x33; 8191];
+            assert_eq!(
+                vm.as_mut().load_battery(&too_short),
+                Err(BatteryError::LengthMismatch {
+                    expected: 8192,
+                    actual: 8191
+                })
+            );
+            assert_eq!(vm.host().prg, before);
+            let too_long = [0x44; 8193];
+            assert_eq!(
+                vm.as_mut().load_battery(&too_long),
+                Err(BatteryError::LengthMismatch {
+                    expected: 8192,
+                    actual: 8193
+                })
+            );
+            assert_eq!(vm.host().prg, before);
+
+            let data = ptr::addr_of_mut!(vm.as_mut().get_unchecked_mut().context).cast();
+            Nes::<TestHost<'_>>::ram_write(data, 23, 0);
+            assert!(vm.battery_dirty());
+            assert_eq!(
+                vm.as_mut().load_battery(&too_short),
+                Err(BatteryError::LengthMismatch {
+                    expected: 8192,
+                    actual: 8191
+                })
+            );
+            assert!(vm.battery_dirty());
+            Nes::<TestHost<'_>>::ram_write(data, 42, 0x7c);
+            assert!(vm.battery_dirty());
+            vm.as_mut().save_battery(&mut saved).unwrap();
+            assert_eq!(saved[42], 0x7c);
+            vm.as_mut().mark_battery_saved();
+            assert!(!vm.battery_dirty());
+            ptr::drop_in_place(slot.as_mut_ptr());
+        }
+    }
+
+    #[test]
+    fn battery_chunks_round_trip_with_bounded_buffer() {
+        if !mapper_enabled(0) {
+            return;
+        }
+        let mut rom = image(0, false);
+        rom[6] |= 2;
+        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
+        unsafe {
+            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+            for offset in 0..8192u16 {
+                vm.as_mut()
+                    .host_mut()
+                    .prg_ram_write(offset, offset as u8 ^ 0x5a);
+            }
+            let mut stored = [0; 8192];
+            let mut chunk = [0; 512];
+            let chunk_len = chunk.len();
+            for offset in (0..8192).step_by(chunk_len) {
+                vm.as_mut().save_battery_chunk(offset, &mut chunk).unwrap();
+                stored[offset..offset + chunk_len].copy_from_slice(&chunk);
+            }
+
+            vm.as_mut().host_mut().prg = [0; 8192];
+            for offset in (0..8192).step_by(chunk_len) {
+                chunk.copy_from_slice(&stored[offset..offset + chunk_len]);
+                vm.as_mut().load_battery_chunk(offset, &chunk).unwrap();
+            }
+            vm.as_mut().finish_battery_load();
+            assert_eq!(vm.host().prg, stored);
+
+            let oversized = [0; 513];
+            assert_eq!(
+                vm.as_mut().load_battery_chunk(0, &oversized),
+                Err(BatteryError::ChunkTooLarge { actual: 513 })
+            );
+            let one = [0x99];
+            assert_eq!(
+                vm.as_mut().load_battery_chunk(8192, &one),
+                Err(BatteryError::RangeOutOfBounds {
+                    offset: 8192,
+                    len: 1,
+                    expected: 8192
+                })
+            );
+            assert_eq!(vm.host().prg, stored);
+            ptr::drop_in_place(slot.as_mut_ptr());
+        }
+    }
+
+    #[test]
+    fn battery_load_applies_trainer_after_saved_ram() {
+        if !mapper_enabled(0) {
+            return;
+        }
+        let original = image(0, false);
+        let mut rom = Vec::with_capacity(original.len() + 512);
+        rom.extend_from_slice(&original[..16]);
+        rom[6] |= 0x06;
+        rom.extend((0..512).map(|i| (i as u8).wrapping_add(1)));
+        rom.extend_from_slice(&original[16..]);
+        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
+        unsafe {
+            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+            let saved = [0x44; 8192];
+            vm.as_mut().load_battery(&saved).unwrap();
+            assert_eq!(vm.host().prg[0x0fff], 0x44);
+            for i in 0..512 {
+                assert_eq!(vm.host().prg[0x1000 + i], (i as u8).wrapping_add(1));
+            }
+            assert!(vm.battery_dirty());
+            ptr::drop_in_place(slot.as_mut_ptr());
+        }
+    }
+
+    #[test]
+    fn mixed_volatile_and_battery_prg_ram_layout_is_rejected() {
+        if !mapper_enabled(0) {
+            return;
+        }
+        let mut rom = image(0, false);
+        rom[7] = 0x08;
+        rom[10] = 0x11;
+        let info = cartridge::parse(&rom[..16], rom.len()).unwrap();
+        assert_eq!(info.prg_ram_bytes, 128);
+        assert_eq!(info.prg_nvram_bytes, 128);
+
+        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
+        assert_eq!(
+            unsafe { Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)) }.err(),
+            Some(InitError::UnsupportedBoard)
         );
     }
 

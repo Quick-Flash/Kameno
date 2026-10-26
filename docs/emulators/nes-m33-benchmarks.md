@@ -58,3 +58,23 @@ line output hashing and sprite evaluation. First low-complexity experiment:
 force inline existing background tile expansion so caller can eliminate call/
 stack argument overhead and optimize known field offsets. Record actual target
 count and code-size delta before accepting it.
+
+## D5.1 accepted: inline background tile expansion
+
+Changed only `#[inline]` to `#[inline(always)]` on the existing tile helper.
+M33 instruction counts fell by at least 1% in all workloads, repeated runs
+matched, and host/M33 frame and state digests remained equal. Release hot code
+grew 380 bytes to 39,814, leaving 186 bytes below the 40,000-byte D6 cap.
+
+| Case | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| BG | 4,200,318.33 | 4,148,103.33 | 1.243% |
+| SPR | 4,472,612.50 | 4,421,213.50 | 1.149% |
+| APU | 4,251,497 | 4,199,282 | 1.228% |
+
+Host D2 frame/state traces matched for all three cases; SMB World smoke passed
+1,200 frames. ELF SHA-256:
+`f86a82b990a9ebfcc9eb751dc4073d3df0852dc208e3d8af14db3ee940aff4b9`.
+Artifacts: `target/emulators/nes-m33/m33-bench-results.json` and
+`target/emulators/nes-run/d5-inline-baseline.log`. Keep this measured change;
+remaining 186-byte section margin makes the next hot-code increase budget-bound.
