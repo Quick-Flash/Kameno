@@ -425,6 +425,26 @@ cards; NTSC gates stay unchanged. Lead supplies exact commands before dispatch.
 Gate: all selected PAL tests pass, visual review recorded, region timing flows
 through D benches, E pacing/audio and F device tests.
 
+**B5a. PAL header selection and noise/DMC periods.** Tier `strong`.
+Needs: S1/D1. Independent of T2 test-only edits. Files: Rust `src/nes_apu.rs`,
+`src/nes_rom.rs` (legacy header timing only), pinned C correction patch/ledger/
+pins, new `nes-regressions/pal-region.c`, PAL evidence docs. Frozen vendor and
+original goldens untouched. Correct header timing for iNES byte9 and NES2 byte12
+(dual defaults NTSC; Dendy rejects); ROM DB may override explicit default as
+existing policy. PAL noise/DMC lookup tables follow NESdev APU_Noise/APU_DMC.
+Preserve all NTSC period values and current quarter-frame sequencer model.
+Mirror observable C/Rust changes. C baseline helper may add explicit NTSC reset
+so reusing context cannot retain PAL timing. Core owned initializer already
+selects header timing; legacy loader/reference must match. Independent literal
+NTSC/PAL DMC periods plus noise LFSR states after183/220 output samples and
+header/region/audio sizing tests must fail frozen C and pass corrected C.
+No copied unlicensed PAL test binaries: new reduced regression is MPL-2.0,
+expected values derived from primary hardware tables/shift-register rule.
+Full quarter-cycle APU accuracy remains known source limitation, not claimed by
+this correction. Gate normal/ASan/UBSan C, Rust debug/release units, current
+replay/system/vectors/commercial unchanged. B5 overall still needs pinned Europe
+commercial harness, explicit frame/audio accounting and visual review.
+
 **B7. SRAM OAM DMA audit (no correction needed).** Tier `strong`. Needs: S1d1.
 Direct source check and scratch regression disproved initial gap hypothesis:
 `nes_get_dma_address` returns null for SRAM, then caller already falls back to
@@ -934,7 +954,7 @@ these exact values.
 | D6 | cheap | pending |
 | C1–C9 | mixed | conditional cleanup; pending audit |
 | T1 | mixed | done |
-| T2 | mixed | ready |
+| T2 | mixed | done |
 | E1 | strong | pending |
 | E2 | strong | pending |
 | E3 | cheap | pending |
@@ -1366,3 +1386,22 @@ constructor/feature-error tests and supported NES2 commercial corpus complete
 T1; S1 target size, pinned ownership, two-instance, no-heap and runner gates
 now proven. S3 target selected-feature link and disabled-mapper tests proven.
 Next: explicit T2 bank tables, battery persistence, PAL corrections and benches.
+
+### T2 accepted (2026-10-25)
+
+Six independent literal bank/register tests cover MMC1 serial modes/CHR/reset/
+mirroring, UxROM fixed-last, CNROM CHR, MMC3 mode inversions/mirroring/A12 IRQ,
+AxROM32KiB/one-screen and MMC2 PRG/CHR latch/mirroring tables. MMC2 low exact
+triggers and high endpoint/outside cases included. No production mapper edits.
+Existing SUROM/WRAM/CHR-RAM and current-tile-before-latch tests remain required.
+Focused debug/release6/6; default29 pass/1 ignored; mapper0-only20 pass/1 ignored.
+Evidence: `target/nes-type-probe/t2-test-*` and `t2-review-*`.
+
+Primary-source ambiguity retained for hardware accuracy notes:2014 NESdev
+hardware discussion describes cross-table MMC2 address aliases, while current
+Mesen2 and frozen source use separate low exact/high range triggers. Tests
+assert standard mapping and low-bank retention only; they do not establish
+unmodeled high-bank alias behavior. Sources:
+https://forums.nesdev.org/viewtopic.php?t=11370 and
+https://raw.githubusercontent.com/SourMesen/Mesen2/master/Core/NES/Mappers/Nintendo/MMC2.h.
+No speculative source change made from conflicting evidence.

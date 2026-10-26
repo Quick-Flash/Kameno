@@ -335,6 +335,10 @@ fn mapper_enabled(mapper: u16) -> bool {
 }
 
 #[cfg(test)]
+#[path = "mapper_tests.rs"]
+mod mapper_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use core::{cell::Cell, mem::MaybeUninit};
