@@ -963,8 +963,8 @@ these exact values.
 | B5a | strong | done |
 | D1 | cheap | done (S1h) |
 | D2 | strong | done |
-| D3 | strong | tooling preflight; awaits RAM placement |
-| D4 | strong | pending |
+| D3 | strong | done |
+| D4 | strong | done; performance debt measured |
 | D6 | cheap | pending |
 | C1–C9 | mixed | conditional cleanup; pending audit |
 | T1 | mixed | done |
@@ -1461,3 +1461,22 @@ Allthree exported40,976-byte images match corrected C ten-frame traces;
 artifact hashes/report saved in target/emulators/nes-bench-roms.
 No emulator algorithm changes. D3 preparation and target-only RAM annotations
 remain separate uncommitted work.
+
+### D3/D3a baseline and D4 decision (2026-10-25)
+
+Pinned Unicorn/Capstone M33 runner links at real memory addresses, copies39,418
+bytes hot code into SRAM and verifies CPU/APU symbol placement. Actual SRAM
+instruction count recorded. Host frame+state digests match warm/full runs for
+allthree cases; repeated instruction counts/results identical. Six measured
+frames afterthree warmup span complete NTSC remainder periods.
+
+Baseline BG4.200M / SPR4.473M / APU4.251M instructions/frame estimates
+21.383 /22.770 /21.644ms at1.4CPI/275MHz. Gap is unresolved; no sound/support
+cuts or skip workaround authorized. D4 measurement/decision complete, target
+performance not complete. `nes-m33-benchmarks.md` records sources, commands,
+ELF identity and limitations; target JSON contains raw repeats and hot blocks.
+262 attributes across14 files change placement only; source-body identity
+verified. no_std allocator/softfloat symbol gate still passes.
+Next measured experiment: inline existing background tile expansion; preserve
+all traces and record count/code-size delta. Battery API and firmware work
+continue after baseline is committed.

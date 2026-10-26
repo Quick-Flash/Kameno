@@ -113,10 +113,15 @@ def main():
             if forbidden:
                 raise SystemExit("Forbidden runtime symbols:\n" + "\n".join(forbidden))
             sizes = {}
+            hot_bytes = 0
             for line in sections.splitlines():
                 fields = line.split()
                 if len(fields) == 3 and fields[0] in (".text", ".rodata", ".data", ".bss"):
                     sizes[fields[0]] = int(fields[1])
+                if len(fields) == 3 and fields[0].startswith(".nes_ramfunc"):
+                    hot_bytes += int(fields[1])
+            sizes["hot_code_bytes"] = hot_bytes
+            sizes["total_code_bytes"] = sizes.get(".text", 0) + hot_bytes
             instance_sizes = [int(fields[1], 16) for line in symbols.splitlines()
                               if len(fields := line.split()) == 4 and fields[3].endswith("::VM")]
             if len(instance_sizes) != 1 or instance_sizes[0] >= 30 * 1024:

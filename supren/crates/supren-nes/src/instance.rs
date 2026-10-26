@@ -79,6 +79,10 @@ impl<H: Host> Nes<H> {
     /// at this address for returned borrow and until dropped. On error storage
     /// remains uninitialized and must not be dropped as Self. Host is consumed
     /// (and dropped on error). Caller must choose valid returned lifetime.
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.init_in_place")
+    )]
     pub unsafe fn init_in_place<'a>(
         slot: *mut Self,
         mut host: H,
@@ -113,6 +117,10 @@ impl<H: Host> Nes<H> {
         Ok(Pin::new_unchecked(&mut *slot))
     }
 
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.validate")
+    )]
     fn validate(info: &CartridgeInfo, host: &H) -> Result<(), InitError> {
         if !mapper_enabled(info.mapper) {
             return Err(InitError::UnsupportedMapper(info.mapper));
@@ -141,6 +149,10 @@ impl<H: Host> Nes<H> {
         Ok(())
     }
 
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.initialize")
+    )]
     unsafe fn initialize(slot: *mut Self, core: *mut nes_t) -> Result<(), InitError> {
         let context = ptr::addr_of_mut!((*slot).context);
         let info = (*context).info;
@@ -235,6 +247,10 @@ impl<H: Host> Nes<H> {
     }
 
     /// Execute through next visible line. True means frame finished, including blanking.
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.step_scanline")
+    )]
     pub fn step_scanline(self: Pin<&mut Self>) -> bool {
         unsafe {
             let this = self.get_unchecked_mut();
@@ -242,9 +258,17 @@ impl<H: Host> Nes<H> {
         }
     }
     /// Finish current frame, or execute one complete frame when at boundary.
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.run_frame")
+    )]
     pub fn run_frame(mut self: Pin<&mut Self>) {
         while !self.as_mut().step_scanline() {}
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.set_buttons")
+    )]
     pub fn set_buttons(self: Pin<&mut Self>, buttons: u16) {
         unsafe {
             self.get_unchecked_mut()
@@ -257,40 +281,76 @@ impl<H: Host> Nes<H> {
     }
     /// Read-only trace access. Raw pointers remain internal implementation details;
     /// callers must not mutate or free their targets through legacy entry points.
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.context")
+    )]
     pub fn context(&self) -> &nes_t {
         &self.core
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host")
+    )]
     pub fn host(&self) -> &H {
         &self.context.host
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_mut")
+    )]
     pub fn host_mut(self: Pin<&mut Self>) -> &mut H {
         unsafe { &mut self.get_unchecked_mut().context.host }
     }
     /// Borrow disjoint fields for trace/output reporting between steps.
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.context_and_host")
+    )]
     pub fn context_and_host(self: Pin<&mut Self>) -> (&nes_t, &mut H) {
         unsafe {
             let this = self.get_unchecked_mut();
             (&this.core, &mut this.context.host)
         }
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.cartridge")
+    )]
     pub fn cartridge(&self) -> CartridgeInfo {
         self.context.info
     }
 
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.prg_read")
+    )]
     unsafe fn prg_read(data: *mut c_void, offset: u32) -> u8 {
         let c = &mut *data.cast::<HostContext<H>>();
         c.host.rom_read(c.info.prg_rom_offset as u32 + offset)
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.ram_read")
+    )]
     unsafe fn ram_read(data: *mut c_void, offset: u16) -> u8 {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .prg_ram_read(offset)
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.ram_write")
+    )]
     unsafe fn ram_write(data: *mut c_void, offset: u16, value: u8) {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .prg_ram_write(offset, value);
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.chr_read")
+    )]
     unsafe fn chr_read(data: *mut c_void, offset: u32) -> u8 {
         let c = &mut *data.cast::<HostContext<H>>();
         if c.info.chr_rom_bytes == 0 {
@@ -299,21 +359,37 @@ impl<H: Host> Nes<H> {
             c.host.rom_read(c.info.chr_rom_offset as u32 + offset)
         }
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.chr_write")
+    )]
     unsafe fn chr_write(data: *mut c_void, offset: u32, value: u8) {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .chr_ram_write(offset, value);
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.line")
+    )]
     unsafe fn line(data: *mut c_void, y: u16, indices: &[u8; 256], mask: u8) {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .draw_line(y, indices, mask);
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.audio")
+    )]
     unsafe fn audio(data: *mut c_void, samples: &[u8]) {
         (&mut *data.cast::<HostContext<H>>()).host.audio(samples);
     }
 }
 
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.instance.mapper_enabled")
+)]
 fn mapper_enabled(mapper: u16) -> bool {
     match mapper {
         #[cfg(any(feature = "mapper-all", feature = "mapper0"))]

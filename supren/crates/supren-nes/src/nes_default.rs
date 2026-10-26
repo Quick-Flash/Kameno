@@ -105,6 +105,10 @@ pub unsafe extern "C" fn nes_free(mut address: *mut ::core::ffi::c_void) {
     free(address);
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_default.nes_memcpy")
+)]
 pub unsafe extern "C" fn nes_memcpy(
     mut str1: *mut ::core::ffi::c_void,
     mut str2: *const ::core::ffi::c_void,
@@ -113,6 +117,10 @@ pub unsafe extern "C" fn nes_memcpy(
     return memcpy(str1, str2, n);
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_default.nes_memset")
+)]
 pub unsafe extern "C" fn nes_memset(
     mut str: *mut ::core::ffi::c_void,
     mut c: ::core::ffi::c_int,
@@ -121,6 +129,10 @@ pub unsafe extern "C" fn nes_memset(
     return memset(str, c, n);
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_default.nes_memcmp")
+)]
 pub unsafe extern "C" fn nes_memcmp(
     mut str1: *const ::core::ffi::c_void,
     mut str2: *const ::core::ffi::c_void,

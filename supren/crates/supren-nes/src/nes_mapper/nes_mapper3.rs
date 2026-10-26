@@ -100,6 +100,10 @@ pub type C2RustUnnamed_50 = crate::nes::C2RustUnnamed_50;
 pub type nes_rom_info_t = nes_rom_info;
 pub type nes_rom_info = crate::nes::nes_rom_info;
 pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper3.nes_mapper_init")
+)]
 unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     nes_load_prgrom_16k(nes as *mut nes_t, 0 as uint8_t, 0 as uint16_t);
     nes_load_prgrom_16k(
@@ -109,6 +113,10 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     );
     nes_load_chrrom_8k(nes as *mut nes_t, 0 as uint8_t, 0 as uint16_t);
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper3.nes_mapper_write")
+)]
 unsafe extern "C" fn nes_mapper_write(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -125,6 +133,10 @@ unsafe extern "C" fn nes_mapper_write(
     );
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper3.nes_mapper3_init")
+)]
 pub unsafe extern "C" fn nes_mapper3_init(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     (*nes).nes_mapper.mapper_init = Some(nes_mapper_init as unsafe extern "C" fn(*mut nes_t) -> ())
         as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;

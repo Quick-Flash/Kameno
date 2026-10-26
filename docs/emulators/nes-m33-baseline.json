@@ -1,0 +1,241 @@
+{
+  "elf": "target/emulators/nes-m33/baseline.elf",
+  "elf_sha256": "0c4cb914721cbc5fec60e694030cda5dcd2f9e718fb27701f038bc40f56e1f0e",
+  "hot_symbols": {
+    "nes_apu_frame": 536898964,
+    "nes_opcode": 536875268
+  },
+  "options": {
+    "candidate": "/home/quickflash/dev/Supren/target/release/nes_reference",
+    "case": "all",
+    "frames": 6,
+    "hot": true,
+    "preflight": false,
+    "warmup": 3
+  },
+  "ramfunc": {
+    "bytes": 39418,
+    "vma": 536870912
+  },
+  "results": {
+    "nes-busy-apu": {
+      "estimated_ms_per_frame": 21.643984727272727,
+      "full_repeats": [
+        {
+          "instructions": 41277207,
+          "result": {
+            "audio_hash": 4087565030,
+            "audio_samples": 6615,
+            "case": 2,
+            "frame_digest": 1791752805,
+            "frames": 9,
+            "magic": 1313166157,
+            "ram_instructions": 30607570,
+            "state_digest": 2029211664
+          }
+        },
+        {
+          "instructions": 41277207,
+          "result": {
+            "audio_hash": 4087565030,
+            "audio_samples": 6615,
+            "case": 2,
+            "frame_digest": 1791752805,
+            "frames": 9,
+            "magic": 1313166157,
+            "ram_instructions": 30607570,
+            "state_digest": 2029211664
+          }
+        }
+      ],
+      "host_full": {
+        "frame_digest": "6acbfa65",
+        "state_digest": "78f35010"
+      },
+      "host_warmup": {
+        "frame_digest": "6acbfa65",
+        "state_digest": "5d020f0d"
+      },
+      "instruction_delta": 25508982,
+      "instructions_per_frame": 4251497.0,
+      "ram_instructions_per_frame": 3461101.0,
+      "warmup_repeats": [
+        {
+          "instructions": 15768225,
+          "result": {
+            "audio_hash": 2995831549,
+            "audio_samples": 2205,
+            "case": 2,
+            "frame_digest": 1791752805,
+            "frames": 3,
+            "magic": 1313166157,
+            "ram_instructions": 9840964,
+            "state_digest": 1560416013
+          }
+        },
+        {
+          "instructions": 15768225,
+          "result": {
+            "audio_hash": 2995831549,
+            "audio_samples": 2205,
+            "case": 2,
+            "frame_digest": 1791752805,
+            "frames": 3,
+            "magic": 1313166157,
+            "ram_instructions": 9840964,
+            "state_digest": 1560416013
+          }
+        }
+      ]
+    },
+    "nes-busy-bg": {
+      "estimated_ms_per_frame": 21.383438787878784,
+      "full_repeats": [
+        {
+          "instructions": 40719318,
+          "result": {
+            "audio_hash": 3326946535,
+            "audio_samples": 6615,
+            "case": 0,
+            "frame_digest": 1791752805,
+            "frames": 9,
+            "magic": 1313166157,
+            "ram_instructions": 29959403,
+            "state_digest": 351827954
+          }
+        },
+        {
+          "instructions": 40719318,
+          "result": {
+            "audio_hash": 3326946535,
+            "audio_samples": 6615,
+            "case": 0,
+            "frame_digest": 1791752805,
+            "frames": 9,
+            "magic": 1313166157,
+            "ram_instructions": 29959403,
+            "state_digest": 351827954
+          }
+        }
+      ],
+      "host_full": {
+        "frame_digest": "6acbfa65",
+        "state_digest": "14f877f2"
+      },
+      "host_warmup": {
+        "frame_digest": "6acbfa65",
+        "state_digest": "4b6c2b07"
+      },
+      "instruction_delta": 25201910,
+      "instructions_per_frame": 4200318.333333333,
+      "ram_instructions_per_frame": 3383590.0,
+      "warmup_repeats": [
+        {
+          "instructions": 15517408,
+          "result": {
+            "audio_hash": 840034991,
+            "audio_samples": 2205,
+            "case": 0,
+            "frame_digest": 1791752805,
+            "frames": 3,
+            "magic": 1313166157,
+            "ram_instructions": 9657863,
+            "state_digest": 1265380103
+          }
+        },
+        {
+          "instructions": 15517408,
+          "result": {
+            "audio_hash": 840034991,
+            "audio_samples": 2205,
+            "case": 0,
+            "frame_digest": 1791752805,
+            "frames": 3,
+            "magic": 1313166157,
+            "ram_instructions": 9657863,
+            "state_digest": 1265380103
+          }
+        }
+      ]
+    },
+    "nes-busy-spr": {
+      "estimated_ms_per_frame": 22.769663636363635,
+      "full_repeats": [
+        {
+          "instructions": 42763715,
+          "result": {
+            "audio_hash": 3326946535,
+            "audio_samples": 6615,
+            "case": 1,
+            "frame_digest": 1791752805,
+            "frames": 9,
+            "magic": 1313166157,
+            "ram_instructions": 31610533,
+            "state_digest": 3251120764
+          }
+        },
+        {
+          "instructions": 42763715,
+          "result": {
+            "audio_hash": 3326946535,
+            "audio_samples": 6615,
+            "case": 1,
+            "frame_digest": 1791752805,
+            "frames": 9,
+            "magic": 1313166157,
+            "ram_instructions": 31610533,
+            "state_digest": 3251120764
+          }
+        }
+      ],
+      "host_full": {
+        "frame_digest": "6acbfa65",
+        "state_digest": "c1c82a7c"
+      },
+      "host_warmup": {
+        "frame_digest": "6acbfa65",
+        "state_digest": "f5c16179"
+      },
+      "instruction_delta": 26835675,
+      "instructions_per_frame": 4472612.5,
+      "ram_instructions_per_frame": 3602654.5,
+      "warmup_repeats": [
+        {
+          "instructions": 15928040,
+          "result": {
+            "audio_hash": 840034991,
+            "audio_samples": 2205,
+            "case": 1,
+            "frame_digest": 1791752805,
+            "frames": 3,
+            "magic": 1313166157,
+            "ram_instructions": 9994606,
+            "state_digest": 4123091321
+          }
+        },
+        {
+          "instructions": 15928040,
+          "result": {
+            "audio_hash": 840034991,
+            "audio_samples": 2205,
+            "case": 1,
+            "frame_digest": 1791752805,
+            "frames": 3,
+            "magic": 1313166157,
+            "ram_instructions": 9994606,
+            "state_digest": 4123091321
+          }
+        }
+      ]
+    }
+  },
+  "schema": 1,
+  "scope": "D3 baseline with target-only SRAM placement; no emulator body changes",
+  "source_base": "beb00bd",
+  "tool_versions": {
+    "capstone": "5.0.3",
+    "cpu_model": "UC_CPU_ARM_CORTEX_M33",
+    "cpu_model_id": 11,
+    "unicorn": "2.1.2"
+  }
+}

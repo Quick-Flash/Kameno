@@ -155,6 +155,10 @@ static mut nes_mapper1_mirror_table: [nes_mirror_type_t; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
 ];
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_deinit")
+)]
 unsafe extern "C" fn nes_mapper_deinit(mut nes: *mut nes_t) {
     nes_free((*nes).nes_mapper.mapper_register);
     (*nes).nes_mapper.mapper_register = NULL;
@@ -163,6 +167,10 @@ unsafe extern "C" fn nes_mapper_deinit(mut nes: *mut nes_t) {
         (*nes).nes_rom.sram = ::core::ptr::null_mut::<uint8_t>();
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_init")
+)]
 unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     if (*nes).nes_mapper.mapper_register.is_null() {
         #[cfg(not(target_os = "none"))]
@@ -215,6 +223,10 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     nes_mapper_apply_chr(nes);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_apply_prgbank")
+)]
 unsafe extern "C" fn nes_mapper_apply_prgbank(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
@@ -250,6 +262,10 @@ unsafe extern "C" fn nes_mapper_apply_prgbank(mut nes: *mut nes_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_apply_chrbank")
+)]
 unsafe extern "C" fn nes_mapper_apply_chrbank(mut nes: *mut nes_t, window: uint8_t, bank: uint8_t) {
     if (*nes).nes_rom.chr_rom_size == 0 {
         let first: uint16_t = ((bank & 1) as uint16_t) * 4;
@@ -271,6 +287,10 @@ unsafe extern "C" fn nes_mapper_apply_chrbank(mut nes: *mut nes_t, window: uint8
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_apply_chr")
+)]
 unsafe extern "C" fn nes_mapper_apply_chr(mut nes: *mut nes_t) {
     let r: *mut mapper1_register_t = (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
     if (*r).c2rust_unnamed.control.C() != 0 {
@@ -281,6 +301,10 @@ unsafe extern "C" fn nes_mapper_apply_chr(mut nes: *mut nes_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_control")
+)]
 unsafe extern "C" fn nes_mapper_write_control(mut nes: *mut nes_t, mut data: uint8_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
@@ -296,6 +320,10 @@ unsafe extern "C" fn nes_mapper_write_control(mut nes: *mut nes_t, mut data: uin
     nes_mapper_apply_chr(nes);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_chrbank0")
+)]
 unsafe extern "C" fn nes_mapper_write_chrbank0(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
@@ -306,6 +334,10 @@ unsafe extern "C" fn nes_mapper_write_chrbank0(mut nes: *mut nes_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_chrbank1")
+)]
 unsafe extern "C" fn nes_mapper_write_chrbank1(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
@@ -313,6 +345,10 @@ unsafe extern "C" fn nes_mapper_write_chrbank1(mut nes: *mut nes_t) {
     nes_mapper_apply_chr(nes);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_prgbank")
+)]
 unsafe extern "C" fn nes_mapper_write_prgbank(mut nes: *mut nes_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
@@ -320,6 +356,10 @@ unsafe extern "C" fn nes_mapper_write_prgbank(mut nes: *mut nes_t) {
     nes_mapper_apply_prgbank(nes);
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper1_wram_enabled")
+)]
 pub unsafe extern "C" fn nes_mapper1_wram_enabled(mut nes: *mut nes_t) -> uint8_t {
     let r: *mut mapper1_register_t = (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
     if (*r).prg_bank & 0x10 != 0 {
@@ -334,6 +374,10 @@ pub unsafe extern "C" fn nes_mapper1_wram_enabled(mut nes: *mut nes_t) -> uint8_
     1
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_register")
+)]
 unsafe extern "C" fn nes_mapper_write_register(mut nes: *mut nes_t, mut address: uint16_t) {
     let mut r: *mut mapper1_register_t =
         (*nes).nes_mapper.mapper_register as *mut mapper1_register_t;
@@ -354,6 +398,10 @@ unsafe extern "C" fn nes_mapper_write_register(mut nes: *mut nes_t, mut address:
         _ => {}
     };
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write")
+)]
 unsafe extern "C" fn nes_mapper_write(
     mut nes: *mut nes_t,
     mut write_addr: uint16_t,
@@ -411,6 +459,10 @@ unsafe extern "C" fn nes_mapper_write(
     }
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper1_init")
+)]
 pub unsafe extern "C" fn nes_mapper1_init(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     (*nes).nes_mapper.mapper_init = Some(nes_mapper_init as unsafe extern "C" fn(*mut nes_t) -> ())
         as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;

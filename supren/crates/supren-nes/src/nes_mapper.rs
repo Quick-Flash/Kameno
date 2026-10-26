@@ -500,6 +500,10 @@ pub const NES_STREAM_OK: C2RustUnnamed_51 = 0;
 pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
 pub const NES_ERROR: ::core::ffi::c_int = -(1 as ::core::ffi::c_int);
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_mapper_register_alloc")
+)]
 pub unsafe extern "C" fn nes_mapper_register_alloc(
     mut nes: *mut nes_t,
     mut size: uint16_t,
@@ -516,6 +520,10 @@ pub unsafe extern "C" fn nes_mapper_register_alloc(
     return block;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_prgrom_8k_wrap")
+)]
 unsafe extern "C" fn nes_prgrom_8k_wrap(mut nes: *mut nes_t, mut src: uint16_t) -> uint16_t {
     let total_8k: uint16_t = ((*nes).nes_rom.prg_rom_size as ::core::ffi::c_uint)
         .wrapping_mul(2 as ::core::ffi::c_uint) as uint16_t;
@@ -530,6 +538,10 @@ unsafe extern "C" fn nes_prgrom_8k_wrap(mut nes: *mut nes_t, mut src: uint16_t) 
     }) as uint16_t;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_8k")
+)]
 pub unsafe extern "C" fn nes_load_prgrom_8k(
     mut nes: *mut nes_t,
     mut des: uint8_t,
@@ -546,6 +558,10 @@ pub unsafe extern "C" fn nes_load_prgrom_8k(
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_16k")
+)]
 pub unsafe extern "C" fn nes_load_prgrom_16k(
     mut nes: *mut nes_t,
     mut des: uint8_t,
@@ -566,6 +582,10 @@ pub unsafe extern "C" fn nes_load_prgrom_16k(
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_32k")
+)]
 pub unsafe extern "C" fn nes_load_prgrom_32k(
     mut nes: *mut nes_t,
     mut des: uint8_t,
@@ -585,6 +605,10 @@ pub unsafe extern "C" fn nes_load_prgrom_32k(
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_1k")
+)]
 pub unsafe extern "C" fn nes_load_chrrom_1k(
     mut nes: *mut nes_t,
     mut des: uint8_t,
@@ -610,6 +634,10 @@ pub unsafe extern "C" fn nes_load_chrrom_1k(
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_4k")
+)]
 pub unsafe extern "C" fn nes_load_chrrom_4k(
     mut nes: *mut nes_t,
     mut des: uint8_t,
@@ -640,6 +668,10 @@ pub unsafe extern "C" fn nes_load_chrrom_4k(
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_8k")
+)]
 pub unsafe extern "C" fn nes_load_chrrom_8k(
     mut nes: *mut nes_t,
     mut des: uint8_t,
@@ -668,6 +700,10 @@ pub unsafe extern "C" fn nes_load_chrrom_8k(
     }
     return NES_STREAM_OK as ::core::ffi::c_int;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_mapper_write_ignore")
+)]
 unsafe extern "C" fn nes_mapper_write_ignore(
     mut nes: *mut nes_t,
     mut write_addr: uint16_t,
@@ -675,6 +711,10 @@ unsafe extern "C" fn nes_mapper_write_ignore(
 ) {
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_mapper")
+)]
 pub unsafe extern "C" fn nes_load_mapper(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     nes_memset(
         &raw mut (*nes).nes_mapper as *mut ::core::ffi::c_void,

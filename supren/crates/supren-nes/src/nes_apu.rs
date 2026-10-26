@@ -245,6 +245,10 @@ const NOISE_PERIOD_PAL: [u16; 16] = [
 ];
 
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_update_irq_line")
+)]
 unsafe extern "C" fn nes_apu_update_irq_line(mut nes: *mut nes_t) {
     (*nes).nes_apu.irq_line = (if (*nes)
         .nes_apu
@@ -260,10 +264,18 @@ unsafe extern "C" fn nes_apu_update_irq_line(mut nes: *mut nes_t) {
     }) as uint8_t;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_irq_pending")
+)]
 pub unsafe extern "C" fn nes_apu_irq_pending(mut nes: *const nes_t) -> uint8_t {
     return (*nes).nes_apu.irq_line;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_pulse_sweep")
+)]
 unsafe extern "C" fn nes_apu_pulse_sweep(mut pulse: *mut pulse_t, mut period_one: uint8_t) {
     if (*pulse).sweep_divider as ::core::ffi::c_int == 0 as ::core::ffi::c_int
         && (*pulse).c2rust_unnamed_0.c2rust_unnamed.enabled() as ::core::ffi::c_int != 0
@@ -296,6 +308,10 @@ unsafe extern "C" fn nes_apu_pulse_sweep(mut pulse: *mut pulse_t, mut period_one
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_length_counter_and_sweep")
+)]
 unsafe extern "C" fn nes_apu_length_counter_and_sweep(mut nes: *mut nes_t) {
     if (*nes)
         .nes_apu
@@ -346,6 +362,10 @@ unsafe extern "C" fn nes_apu_length_counter_and_sweep(mut nes: *mut nes_t) {
     nes_apu_pulse_sweep(&raw mut (*nes).nes_apu.pulse2, 0 as uint8_t);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_pulse_envelopes")
+)]
 unsafe extern "C" fn nes_apu_pulse_envelopes(mut pulse: *mut pulse_t) {
     if (*pulse).envelope_restart != 0 {
         (*pulse).envelope_restart = 0 as uint8_t;
@@ -363,6 +383,10 @@ unsafe extern "C" fn nes_apu_pulse_envelopes(mut pulse: *mut pulse_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_noise_envelopes")
+)]
 unsafe extern "C" fn nes_apu_noise_envelopes(mut noise: *mut noise_t) {
     if (*noise).envelope_restart != 0 {
         (*noise).envelope_restart = 0 as uint8_t;
@@ -380,6 +404,10 @@ unsafe extern "C" fn nes_apu_noise_envelopes(mut noise: *mut noise_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_triangle_linear_counter")
+)]
 unsafe extern "C" fn nes_apu_triangle_linear_counter(mut triangle: *mut triangle_t) {
     if (*triangle).linear_restart != 0 {
         (*triangle).linear_counter = (*triangle)
@@ -394,6 +422,10 @@ unsafe extern "C" fn nes_apu_triangle_linear_counter(mut triangle: *mut triangle
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_envelopes_and_linear_counter")
+)]
 unsafe extern "C" fn nes_apu_envelopes_and_linear_counter(mut nes: *mut nes_t) {
     nes_apu_pulse_envelopes(&raw mut (*nes).nes_apu.pulse1);
     nes_apu_pulse_envelopes(&raw mut (*nes).nes_apu.pulse2);
@@ -401,6 +433,10 @@ unsafe extern "C" fn nes_apu_envelopes_and_linear_counter(mut nes: *mut nes_t) {
     nes_apu_noise_envelopes(&raw mut (*nes).nes_apu.noise);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_play")
+)]
 unsafe extern "C" fn nes_apu_play(mut nes: *mut nes_t) {
     let mut apu: *mut nes_apu_t = &raw mut (*nes).nes_apu;
     let seg: uint16_t = ((*apu).clock_count & 3 as uint64_t) as uint16_t;
@@ -622,6 +658,10 @@ unsafe extern "C" fn nes_apu_play(mut nes: *mut nes_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_render_expansion")
+)]
 unsafe extern "C" fn nes_apu_render_expansion(mut nes: *mut nes_t) {
     let mut apu: *mut nes_apu_t = &raw mut (*nes).nes_apu;
     let seg: uint16_t = ((*apu).clock_count & 3 as uint64_t) as uint16_t;
@@ -643,6 +683,10 @@ unsafe extern "C" fn nes_apu_render_expansion(mut nes: *mut nes_t) {
     );
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_frame_irq")
+)]
 unsafe extern "C" fn nes_apu_frame_irq(mut nes: *mut nes_t) {
     if (*nes)
         .nes_apu
@@ -680,6 +724,10 @@ static mut dmc_rate_table: [uint16_t; 16] = [
 const DMC_RATE_PAL: [u16; 16] = [
     398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50,
 ];
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.dmc_period")
+)]
 unsafe fn dmc_period(nes: *const nes_t, rate: u8) -> u16 {
     if (*nes).timing.frame_rate == 50 {
         DMC_RATE_PAL[(rate & 15) as usize]
@@ -688,11 +736,19 @@ unsafe fn dmc_period(nes: *const nes_t, rate: u8) -> u16 {
     }
 }
 
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_stop")
+)]
 unsafe extern "C" fn nes_apu_dmc_stop(mut d: *mut dmc_t) {
     (*d).bytes_remaining = 0 as uint16_t;
     (*d).silence = 1 as uint8_t;
     (*d).bits_remaining = 0 as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_restart")
+)]
 unsafe extern "C" fn nes_apu_dmc_restart(mut d: *mut dmc_t) {
     (*d).cur_address = (0xc000 as ::core::ffi::c_uint).wrapping_add(
         (((*d).sample_address as uint16_t as ::core::ffi::c_int) << 6 as ::core::ffi::c_int)
@@ -704,6 +760,10 @@ unsafe extern "C" fn nes_apu_dmc_restart(mut d: *mut dmc_t) {
     (*d).silence = 0 as uint8_t;
     (*d).bits_remaining = 0 as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_tick")
+)]
 unsafe extern "C" fn nes_apu_dmc_tick(mut nes: *mut nes_t) {
     let mut d: *mut dmc_t = &raw mut (*nes).nes_apu.dmc;
     if (*d).enabled == 0 {
@@ -754,6 +814,10 @@ unsafe extern "C" fn nes_apu_dmc_tick(mut nes: *mut nes_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_advance")
+)]
 unsafe extern "C" fn nes_apu_dmc_advance(mut nes: *mut nes_t, mut cycles_q8: uint32_t) {
     let mut d: *mut dmc_t = &raw mut (*nes).nes_apu.dmc;
     let mut period: uint32_t = ((*d).timer_period as uint32_t) << 8 as ::core::ffi::c_int;
@@ -772,6 +836,10 @@ unsafe extern "C" fn nes_apu_dmc_advance(mut nes: *mut nes_t, mut cycles_q8: uin
     }
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_frame")
+)]
 pub unsafe extern "C" fn nes_apu_frame(mut nes: *mut nes_t) {
     if (*nes).nes_apu.c2rust_unnamed_0.c2rust_unnamed.mode() != 0 {
         match (*nes).nes_apu.clock_count.wrapping_rem(5 as uint64_t) {
@@ -816,6 +884,10 @@ pub unsafe extern "C" fn nes_apu_frame(mut nes: *mut nes_t) {
     (*nes).nes_apu.clock_count = (*nes).nes_apu.clock_count.wrapping_add(1);
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_init")
+)]
 pub unsafe extern "C" fn nes_apu_init(mut nes: *mut nes_t) {
     (*nes).nes_apu.c2rust_unnamed.status = 0 as uint8_t;
     (*nes).nes_apu.noise.c2rust_unnamed_2.lfsr = 1 as uint16_t;
@@ -830,6 +902,10 @@ pub unsafe extern "C" fn nes_apu_init(mut nes: *mut nes_t) {
     nes_apu_expansion_init(nes);
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_read_apu_register")
+)]
 pub unsafe extern "C" fn nes_read_apu_register(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -885,6 +961,10 @@ pub unsafe extern "C" fn nes_read_apu_register(
     return data;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_write_apu_register")
+)]
 pub unsafe extern "C" fn nes_write_apu_register(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -1136,6 +1216,10 @@ pub unsafe extern "C" fn nes_write_apu_register(
         _ => {}
     };
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_frequency")
+)]
 unsafe extern "C" fn n163_frequency(mut a: *mut nes_apu_exp_t, mut channel: uint8_t) -> uint32_t {
     let base: uint8_t = (0x40 as ::core::ffi::c_uint)
         .wrapping_add((channel as ::core::ffi::c_uint).wrapping_mul(8 as ::core::ffi::c_uint))
@@ -1150,6 +1234,10 @@ unsafe extern "C" fn n163_frequency(mut a: *mut nes_apu_exp_t, mut channel: uint
         | (*a).n163_ram[(base as ::core::ffi::c_int + 0 as ::core::ffi::c_int) as usize]
             as uint32_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_set_phase")
+)]
 unsafe extern "C" fn n163_set_phase(
     mut a: *mut nes_apu_exp_t,
     mut channel: uint8_t,
@@ -1165,11 +1253,19 @@ unsafe extern "C" fn n163_set_phase(
     (*a).n163_ram[(base as ::core::ffi::c_int + 1 as ::core::ffi::c_int) as usize] =
         (phase & 0xff as uint32_t) as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_channel_count")
+)]
 unsafe extern "C" fn n163_channel_count(mut a: *mut nes_apu_exp_t) -> uint8_t {
     return (((*a).n163_ram[0x7f as ::core::ffi::c_int as usize] as ::core::ffi::c_int
         >> 4 as ::core::ffi::c_int) as ::core::ffi::c_uint
         & 0x7 as ::core::ffi::c_uint) as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_output_level")
+)]
 unsafe extern "C" fn n163_output_level(mut a: *mut nes_apu_exp_t) -> int16_t {
     let count: uint8_t = n163_channel_count(a) as uint8_t;
     let mut summed: int16_t = 0 as int16_t;
@@ -1184,6 +1280,10 @@ unsafe extern "C" fn n163_output_level(mut a: *mut nes_apu_exp_t) -> int16_t {
         / (count as ::core::ffi::c_uint).wrapping_add(1 as ::core::ffi::c_uint) as int16_t
             as ::core::ffi::c_int) as int16_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_update_channel")
+)]
 unsafe extern "C" fn n163_update_channel(mut a: *mut nes_apu_exp_t, mut channel: uint8_t) {
     let base: uint8_t = (0x40 as ::core::ffi::c_uint)
         .wrapping_add((channel as ::core::ffi::c_uint).wrapping_mul(8 as ::core::ffi::c_uint))
@@ -1232,6 +1332,10 @@ unsafe extern "C" fn n163_update_channel(mut a: *mut nes_apu_exp_t, mut channel:
     (*a).n163_last_output = n163_output_level(a);
     n163_set_phase(a, channel, phase);
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_advance")
+)]
 unsafe extern "C" fn n163_advance(mut a: *mut nes_apu_exp_t, mut cycles_q8: uint32_t) -> int16_t {
     if (*a).n163_disable != 0 {
         return 0 as int16_t;
@@ -1252,6 +1356,10 @@ unsafe extern "C" fn n163_advance(mut a: *mut nes_apu_exp_t, mut cycles_q8: uint
     }
     return (*a).n163_last_output;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_pulse_write")
+)]
 unsafe extern "C" fn vrc6_pulse_write(
     mut a: *mut nes_apu_exp_t,
     mut index: uint8_t,
@@ -1292,6 +1400,10 @@ unsafe extern "C" fn vrc6_pulse_write(
         }
     };
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_saw_write")
+)]
 unsafe extern "C" fn vrc6_saw_write(
     mut a: *mut nes_apu_exp_t,
     mut address: uint16_t,
@@ -1324,6 +1436,10 @@ unsafe extern "C" fn vrc6_saw_write(
         }
     };
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_pulse_volume")
+)]
 unsafe extern "C" fn vrc6_pulse_volume(mut a: *const nes_apu_exp_t, mut index: uint8_t) -> uint8_t {
     let volume: uint8_t = (*a).vrc6_pulse[index as usize].volume;
     if (*a).vrc6_pulse[index as usize].enabled == 0 {
@@ -1340,6 +1456,10 @@ unsafe extern "C" fn vrc6_pulse_volume(mut a: *const nes_apu_exp_t, mut index: u
         0 as ::core::ffi::c_uint
     }) as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_clock")
+)]
 unsafe extern "C" fn vrc6_clock(mut a: *mut nes_apu_exp_t) {
     if (*a).vrc6_halt != 0 {
         return;
@@ -1384,6 +1504,10 @@ unsafe extern "C" fn vrc6_clock(mut a: *mut nes_apu_exp_t) {
         }
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_level")
+)]
 unsafe extern "C" fn vrc6_level(mut a: *const nes_apu_exp_t) -> uint8_t {
     let pulses: uint8_t = (vrc6_pulse_volume(a, 0 as uint8_t) as ::core::ffi::c_int
         + vrc6_pulse_volume(a, 1 as uint8_t) as ::core::ffi::c_int)
@@ -1396,6 +1520,10 @@ unsafe extern "C" fn vrc6_level(mut a: *const nes_apu_exp_t) -> uint8_t {
     }) as uint8_t;
     return (pulses as ::core::ffi::c_int + saw as ::core::ffi::c_int) as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.s5b_build_volume_lut")
+)]
 unsafe extern "C" fn s5b_build_volume_lut(mut a: *mut nes_apu_exp_t) {
     let mut output_q16: uint32_t = 65536 as uint32_t;
     (*a).s5b_volume_lut[0 as ::core::ffi::c_int as usize] = 0 as uint8_t;
@@ -1407,6 +1535,10 @@ unsafe extern "C" fn s5b_build_volume_lut(mut a: *mut nes_apu_exp_t) {
         i += 1;
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.s5b_clock")
+)]
 unsafe extern "C" fn s5b_clock(mut a: *mut nes_apu_exp_t) {
     let mut ch: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
     while ch < 3 as ::core::ffi::c_int {
@@ -1425,6 +1557,10 @@ unsafe extern "C" fn s5b_clock(mut a: *mut nes_apu_exp_t) {
         ch += 1;
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.s5b_level")
+)]
 unsafe extern "C" fn s5b_level(mut a: *const nes_apu_exp_t) -> uint16_t {
     let mut summed: uint16_t = 0 as uint16_t;
     let mut ch: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
@@ -1523,6 +1659,10 @@ static mut mmc5_length_table: [uint8_t; 32] = [
     32 as ::core::ffi::c_int as uint8_t,
     30 as ::core::ffi::c_int as uint8_t,
 ];
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_square_write")
+)]
 unsafe extern "C" fn mmc5_square_write(
     mut a: *mut nes_apu_exp_t,
     mut index: uint8_t,
@@ -1570,6 +1710,10 @@ unsafe extern "C" fn mmc5_square_write(
         }
     };
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_square_tick")
+)]
 unsafe extern "C" fn mmc5_square_tick(mut a: *mut nes_apu_exp_t, mut index: uint8_t) {
     let mut sq: *mut nes_apu_mmc5_square_t =
         (&raw mut (*a).mmc5_square as *mut nes_apu_mmc5_square_t).offset(index as isize)
@@ -1597,6 +1741,10 @@ unsafe extern "C" fn mmc5_square_tick(mut a: *mut nes_apu_exp_t, mut index: uint
         (*sq).length_counter = (*sq).length_counter.wrapping_sub(1);
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_square_output")
+)]
 unsafe extern "C" fn mmc5_square_output(
     mut a: *const nes_apu_exp_t,
     mut index: uint8_t,
@@ -1610,6 +1758,10 @@ unsafe extern "C" fn mmc5_square_output(
     }
     return mmc5_duty_table[(*sq).duty as usize][(*sq).duty_pos as usize];
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_render")
+)]
 unsafe extern "C" fn mmc5_render(
     mut nes: *mut nes_t,
     mut buffer: *mut uint8_t,
@@ -1665,6 +1817,10 @@ unsafe extern "C" fn mmc5_render(
     }
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_init")
+)]
 pub unsafe extern "C" fn nes_apu_expansion_init(mut nes: *mut nes_t) {
     nes_memset(
         &raw mut (*nes).nes_apu.exp_audio.vrc7 as *mut ::core::ffi::c_void,
@@ -2138,6 +2294,10 @@ static mut vrc7_mul_x2: [uint8_t; 16] = [
     30 as ::core::ffi::c_int as uint8_t,
 ];
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_sine_at")
+)]
 unsafe extern "C" fn vrc7_sine_at(mut index: uint32_t) -> int16_t {
     let quad: uint8_t = (index >> 8 as ::core::ffi::c_int & 3 as uint32_t) as uint8_t;
     let pos: uint8_t = (index & 0xff as uint32_t) as uint8_t;
@@ -2153,6 +2313,10 @@ unsafe extern "C" fn vrc7_sine_at(mut index: uint32_t) -> int16_t {
         s as ::core::ffi::c_int
     }) as int16_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_decode")
+)]
 unsafe extern "C" fn vrc7_decode(mut dump: *const uint8_t, mut s: *mut vrc7_slot_t) {
     (*s).mul = (*dump.offset(0 as ::core::ffi::c_int as isize) as ::core::ffi::c_uint
         & 0xf as ::core::ffi::c_uint) as uint8_t;
@@ -2175,6 +2339,10 @@ unsafe extern "C" fn vrc7_decode(mut dump: *const uint8_t, mut s: *mut vrc7_slot
         & 0x40 as ::core::ffi::c_uint
         != 0 as ::core::ffi::c_uint) as ::core::ffi::c_int as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_set_instrument")
+)]
 unsafe extern "C" fn vrc7_set_instrument(mut v: *mut vrc7_t, mut ch: uint8_t, mut inst: uint8_t) {
     let mut d: *const uint8_t = if inst as ::core::ffi::c_uint == 0 as ::core::ffi::c_uint {
         &raw mut (*v).inst_dump as *mut uint8_t as *const uint8_t
@@ -2198,6 +2366,10 @@ unsafe extern "C" fn vrc7_set_instrument(mut v: *mut vrc7_t, mut ch: uint8_t, mu
         ) as *mut vrc7_slot_t,
     );
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_update_inc")
+)]
 unsafe extern "C" fn vrc7_update_inc(mut v: *mut vrc7_t, mut ch: uint8_t) {
     let ctl: uint8_t =
         (*v).reg[(0x20 as ::core::ffi::c_uint).wrapping_add(ch as ::core::ffi::c_uint) as usize];
@@ -2219,6 +2391,10 @@ unsafe extern "C" fn vrc7_update_inc(mut v: *mut vrc7_t, mut ch: uint8_t) {
         .wrapping_add(1 as ::core::ffi::c_uint) as usize]
         .inc = steps;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_key_on")
+)]
 unsafe extern "C" fn vrc7_key_on(mut v: *mut vrc7_t, mut ch: uint8_t, mut on: uint8_t) {
     let mut m: *mut vrc7_slot_t = (&raw mut (*v).slot as *mut vrc7_slot_t)
         .offset((ch as ::core::ffi::c_uint).wrapping_mul(2 as ::core::ffi::c_uint) as isize)
@@ -2254,6 +2430,10 @@ unsafe extern "C" fn vrc7_key_on(mut v: *mut vrc7_t, mut ch: uint8_t, mut on: ui
     (*v).active = ((*v).key_status as ::core::ffi::c_uint != 0 as ::core::ffi::c_uint)
         as ::core::ffi::c_int as uint8_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_sustain_level")
+)]
 unsafe extern "C" fn vrc7_sustain_level(mut sl: uint8_t) -> uint16_t {
     return (0x3ff as ::core::ffi::c_uint).wrapping_sub(
         (sl as uint32_t)
@@ -2263,6 +2443,10 @@ unsafe extern "C" fn vrc7_sustain_level(mut sl: uint8_t) -> uint16_t {
             .wrapping_div(4 as uint32_t) as uint16_t as ::core::ffi::c_uint,
     ) as uint16_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_eg_tick")
+)]
 unsafe extern "C" fn vrc7_eg_tick(mut s: *mut vrc7_slot_t) {
     match (*s).eg_state as ::core::ffi::c_int {
         VRC7_EG_ATTACK => {
@@ -2316,6 +2500,10 @@ unsafe extern "C" fn vrc7_eg_tick(mut s: *mut vrc7_slot_t) {
         }
     };
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_sample")
+)]
 unsafe extern "C" fn vrc7_sample(mut v: *mut vrc7_t) -> int16_t {
     let mut acc: int32_t = 0 as int32_t;
     let mut ch: uint8_t = 0 as uint8_t;
@@ -2372,6 +2560,10 @@ unsafe extern "C" fn vrc7_sample(mut v: *mut vrc7_t) -> int16_t {
     }
     return (acc >> 6 as ::core::ffi::c_int) as int16_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_exp_vrc7_write")
+)]
 unsafe extern "C" fn nes_exp_vrc7_write(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -2447,6 +2639,10 @@ unsafe extern "C" fn nes_exp_vrc7_write(
         );
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_exp_vrc7_render")
+)]
 unsafe extern "C" fn nes_exp_vrc7_render(
     mut nes: *mut nes_t,
     mut buffer: *mut uint8_t,
@@ -2506,6 +2702,10 @@ unsafe extern "C" fn nes_exp_vrc7_render(
     }
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_write")
+)]
 pub unsafe extern "C" fn nes_apu_expansion_write(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -2628,6 +2828,10 @@ pub unsafe extern "C" fn nes_apu_expansion_write(
     };
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_read")
+)]
 pub unsafe extern "C" fn nes_apu_expansion_read(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -2673,6 +2877,10 @@ pub unsafe extern "C" fn nes_apu_expansion_read(
     return 0 as uint8_t;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_render")
+)]
 pub unsafe extern "C" fn nes_apu_expansion_render(
     mut nes: *mut nes_t,
     mut buffer: *mut uint8_t,

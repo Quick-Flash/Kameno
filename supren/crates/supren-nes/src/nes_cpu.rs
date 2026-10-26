@@ -116,6 +116,10 @@ pub const NES_VERCTOR_RESET: ::core::ffi::c_int = 0xfffc as ::core::ffi::c_int;
 pub const NES_VERCTOR_IRQBRK: ::core::ffi::c_int = 0xfffe as ::core::ffi::c_int;
 pub const NES_PPU_OAM_SIZE: ::core::ffi::c_int = 0x100 as ::core::ffi::c_int;
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_joypad")
+)]
 unsafe extern "C" fn nes_read_joypad(mut nes: *mut nes_t, mut address: uint16_t) -> uint8_t {
     let mut state: uint8_t = 0 as uint8_t;
     if address as ::core::ffi::c_int == 0x4016 as ::core::ffi::c_int {
@@ -149,6 +153,10 @@ unsafe extern "C" fn nes_read_joypad(mut nes: *mut nes_t, mut address: uint16_t)
     return state;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_write_joypad")
+)]
 unsafe extern "C" fn nes_write_joypad(mut nes: *mut nes_t, mut data: uint8_t) {
     (*nes).nes_cpu.joypad.mask = (if data as ::core::ffi::c_int & 1 as ::core::ffi::c_int != 0 {
         0 as ::core::ffi::c_int
@@ -167,6 +175,10 @@ unsafe extern "C" fn nes_write_joypad(mut nes: *mut nes_t, mut data: uint8_t) {
         }) as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_mapper_cpu_tick")
+)]
 unsafe extern "C" fn nes_mapper_cpu_tick(mut nes: *mut nes_t, mut cycles: uint16_t) {
     if cycles as ::core::ffi::c_int != 0 && (*nes).nes_mapper.mapper_cpu_clock.is_some() {
         (*nes)
@@ -176,10 +188,18 @@ unsafe extern "C" fn nes_mapper_cpu_tick(mut nes: *mut nes_t, mut cycles: uint16
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_cpu")
+)]
 unsafe extern "C" fn nes_read_cpu(mut nes: *mut nes_t, mut address: uint16_t) -> uint8_t {
     return nes_read_cpu_inner(nes, address);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_cpu_inner")
+)]
 unsafe extern "C" fn nes_read_cpu_inner(mut nes: *mut nes_t, mut address: uint16_t) -> uint8_t {
     #[cfg(test)]
     if let Some(value) = crate::cpu_test_bus::read(address) {
@@ -256,10 +276,18 @@ unsafe extern "C" fn nes_read_cpu_inner(mut nes: *mut nes_t, mut address: uint16
     };
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_dma_read")
+)]
 pub unsafe extern "C" fn nes_cpu_dma_read(mut nes: *mut nes_t, mut address: uint16_t) -> uint8_t {
     return nes_read_cpu_inner(nes, address);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_readw_cpu")
+)]
 unsafe extern "C" fn nes_readw_cpu(mut nes: *mut nes_t, mut address: uint16_t) -> uint16_t {
     return (nes_read_cpu(nes, address) as ::core::ffi::c_int
         | (nes_read_cpu(
@@ -269,6 +297,10 @@ unsafe extern "C" fn nes_readw_cpu(mut nes: *mut nes_t, mut address: uint16_t) -
             << 8 as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_get_dma_address")
+)]
 unsafe extern "C" fn nes_get_dma_address(mut nes: *mut nes_t, mut data: uint8_t) -> *mut uint8_t {
     // Caller sends bus-backed pages through per-byte reads before this memcpy path.
     match data as ::core::ffi::c_int >> 5 as ::core::ffi::c_int {
@@ -292,6 +324,10 @@ unsafe extern "C" fn nes_get_dma_address(mut nes: *mut nes_t, mut data: uint8_t)
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dma_needs_bus_read")
+)]
 unsafe extern "C" fn nes_dma_needs_bus_read(
     mut nes: *const nes_t,
     mut data: uint8_t,
@@ -301,6 +337,10 @@ unsafe extern "C" fn nes_dma_needs_bus_read(
         || (page >= 3 && (*nes).bus.table.is_some())) as ::core::ffi::c_int;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_write_cpu")
+)]
 unsafe extern "C" fn nes_write_cpu(mut nes: *mut nes_t, mut address: uint16_t, mut data: uint8_t) {
     (*nes).nes_cpu.write_burst = (*nes).nes_cpu.write_burst.wrapping_add(1);
     #[cfg(test)]
@@ -453,16 +493,28 @@ pub const NES_FLAG_U: ::core::ffi::c_int = (1 as ::core::ffi::c_int) << 5 as ::c
 pub const NES_FLAG_V: ::core::ffi::c_int = (1 as ::core::ffi::c_int) << 6 as ::core::ffi::c_int;
 pub const NES_FLAG_N: ::core::ffi::c_int = (1 as ::core::ffi::c_int) << 7 as ::core::ffi::c_int;
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dummy_read")
+)]
 unsafe extern "C" fn nes_dummy_read(mut nes: *mut nes_t) {
     nes_read_cpu(nes, (*nes).nes_cpu.PC);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_imm")
+)]
 unsafe extern "C" fn nes_imm(mut nes: *mut nes_t) -> uint16_t {
     let fresh11 = (*nes).nes_cpu.PC;
     (*nes).nes_cpu.PC = (*nes).nes_cpu.PC.wrapping_add(1);
     return fresh11;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rel")
+)]
 unsafe extern "C" fn nes_rel(mut nes: *mut nes_t) -> uint16_t {
     let fresh10 = (*nes).nes_cpu.PC;
     (*nes).nes_cpu.PC = (*nes).nes_cpu.PC.wrapping_add(1);
@@ -470,6 +522,10 @@ unsafe extern "C" fn nes_rel(mut nes: *mut nes_t) -> uint16_t {
     return ((*nes).nes_cpu.PC as ::core::ffi::c_int + data as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_abs")
+)]
 unsafe extern "C" fn nes_abs(mut nes: *mut nes_t) -> uint16_t {
     let fresh7 = (*nes).nes_cpu.PC;
     (*nes).nes_cpu.PC = (*nes).nes_cpu.PC.wrapping_add(1);
@@ -481,6 +537,10 @@ unsafe extern "C" fn nes_abs(mut nes: *mut nes_t) -> uint16_t {
     return (high_byte as ::core::ffi::c_int | low_byte as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_abx")
+)]
 unsafe extern "C" fn nes_abx(mut nes: *mut nes_t) -> uint16_t {
     let base_address: uint16_t = nes_abs(nes) as uint16_t;
     let address: uint16_t =
@@ -493,12 +553,20 @@ unsafe extern "C" fn nes_abx(mut nes: *mut nes_t) -> uint16_t {
     return address;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_abx2")
+)]
 unsafe extern "C" fn nes_abx2(mut nes: *mut nes_t) -> uint16_t {
     let base_address: uint16_t = nes_abs(nes) as uint16_t;
     return (base_address as ::core::ffi::c_int + (*nes).nes_cpu.X as ::core::ffi::c_int)
         as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_aby")
+)]
 unsafe extern "C" fn nes_aby(mut nes: *mut nes_t) -> uint16_t {
     let base_address: uint16_t = nes_abs(nes) as uint16_t;
     let address: uint16_t =
@@ -511,28 +579,48 @@ unsafe extern "C" fn nes_aby(mut nes: *mut nes_t) -> uint16_t {
     return address;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_aby2")
+)]
 unsafe extern "C" fn nes_aby2(mut nes: *mut nes_t) -> uint16_t {
     let base_address: uint16_t = nes_abs(nes) as uint16_t;
     return (base_address as ::core::ffi::c_int + (*nes).nes_cpu.Y as ::core::ffi::c_int)
         as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_zp")
+)]
 unsafe extern "C" fn nes_zp(mut nes: *mut nes_t) -> uint16_t {
     let fresh9 = (*nes).nes_cpu.PC;
     (*nes).nes_cpu.PC = (*nes).nes_cpu.PC.wrapping_add(1);
     return nes_read_cpu(nes, fresh9) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_zpx")
+)]
 unsafe extern "C" fn nes_zpx(mut nes: *mut nes_t) -> uint16_t {
     return (nes_zp(nes) as ::core::ffi::c_int + (*nes).nes_cpu.X as ::core::ffi::c_int
         & 0xff as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_zpy")
+)]
 unsafe extern "C" fn nes_zpy(mut nes: *mut nes_t) -> uint16_t {
     return (nes_zp(nes) as ::core::ffi::c_int + (*nes).nes_cpu.Y as ::core::ffi::c_int
         & 0xff as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_izx")
+)]
 unsafe extern "C" fn nes_izx(mut nes: *mut nes_t) -> uint16_t {
     let address: uint8_t = (nes_zp(nes) as uint8_t as ::core::ffi::c_int
         + (*nes).nes_cpu.X as ::core::ffi::c_int) as uint8_t;
@@ -547,6 +635,10 @@ unsafe extern "C" fn nes_izx(mut nes: *mut nes_t) -> uint16_t {
             << 8 as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_izy")
+)]
 unsafe extern "C" fn nes_izy(mut nes: *mut nes_t) -> uint16_t {
     let value: uint8_t = nes_zp(nes) as uint8_t;
     let address: uint16_t = ((*nes).nes_cpu.cpu_ram[value as usize] as ::core::ffi::c_int
@@ -565,6 +657,10 @@ unsafe extern "C" fn nes_izy(mut nes: *mut nes_t) -> uint16_t {
     return (address as ::core::ffi::c_int + (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_izy2")
+)]
 unsafe extern "C" fn nes_izy2(mut nes: *mut nes_t) -> uint16_t {
     let value: uint8_t = nes_zp(nes) as uint8_t;
     let address: uint16_t = ((*nes).nes_cpu.cpu_ram[value as usize] as ::core::ffi::c_int
@@ -577,6 +673,10 @@ unsafe extern "C" fn nes_izy2(mut nes: *mut nes_t) -> uint16_t {
     return (address as ::core::ffi::c_int + (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ind")
+)]
 unsafe extern "C" fn nes_ind(mut nes: *mut nes_t) -> uint16_t {
     let address: uint16_t = nes_abs(nes) as uint16_t;
     return (nes_read_cpu(nes, address) as ::core::ffi::c_int
@@ -591,6 +691,10 @@ unsafe extern "C" fn nes_ind(mut nes: *mut nes_t) -> uint16_t {
             << 8 as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ora")
+)]
 unsafe extern "C" fn nes_ora(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = ((*nes).nes_cpu.A as ::core::ffi::c_int
         | nes_read_cpu(nes, address) as ::core::ffi::c_int) as uint8_t;
@@ -604,6 +708,10 @@ unsafe extern "C" fn nes_ora(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_and")
+)]
 unsafe extern "C" fn nes_and(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = ((*nes).nes_cpu.A as ::core::ffi::c_int
         & nes_read_cpu(nes, address) as ::core::ffi::c_int) as uint8_t;
@@ -617,6 +725,10 @@ unsafe extern "C" fn nes_and(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_eor")
+)]
 unsafe extern "C" fn nes_eor(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = ((*nes).nes_cpu.A as ::core::ffi::c_int
         ^ nes_read_cpu(nes, address) as ::core::ffi::c_int) as uint8_t;
@@ -630,6 +742,10 @@ unsafe extern "C" fn nes_eor(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_adc")
+)]
 unsafe extern "C" fn nes_adc(mut nes: *mut nes_t, address: uint16_t) {
     let src: uint8_t = nes_read_cpu(nes, address) as uint8_t;
     let a: uint8_t = (*nes).nes_cpu.A;
@@ -658,6 +774,10 @@ unsafe extern "C" fn nes_adc(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = result8;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sbc")
+)]
 unsafe extern "C" fn nes_sbc(mut nes: *mut nes_t, address: uint16_t) {
     let src: uint8_t = nes_read_cpu(nes, address) as uint8_t;
     let a: uint8_t = (*nes).nes_cpu.A;
@@ -686,6 +806,10 @@ unsafe extern "C" fn nes_sbc(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = result8;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cmp")
+)]
 unsafe extern "C" fn nes_cmp(mut nes: *mut nes_t, address: uint16_t) {
     let value: uint16_t = ((*nes).nes_cpu.A as uint16_t as ::core::ffi::c_int
         - nes_read_cpu(nes, address) as uint16_t as ::core::ffi::c_int)
@@ -705,6 +829,10 @@ unsafe extern "C" fn nes_cmp(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = flags;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpx")
+)]
 unsafe extern "C" fn nes_cpx(mut nes: *mut nes_t, address: uint16_t) {
     let value: uint16_t = ((*nes).nes_cpu.X as uint16_t as ::core::ffi::c_int
         - nes_read_cpu(nes, address) as uint16_t as ::core::ffi::c_int)
@@ -724,6 +852,10 @@ unsafe extern "C" fn nes_cpx(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = flags;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpy")
+)]
 unsafe extern "C" fn nes_cpy(mut nes: *mut nes_t, address: uint16_t) {
     let value: uint16_t = ((*nes).nes_cpu.Y as uint16_t as ::core::ffi::c_int
         - nes_read_cpu(nes, address) as uint16_t as ::core::ffi::c_int)
@@ -743,12 +875,20 @@ unsafe extern "C" fn nes_cpy(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = flags;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rmw_read")
+)]
 unsafe extern "C" fn nes_rmw_read(mut nes: *mut nes_t, address: uint16_t) -> uint8_t {
     let value: uint8_t = nes_read_cpu(nes, address) as uint8_t;
     nes_write_cpu(nes, address, value);
     return value;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dec")
+)]
 unsafe extern "C" fn nes_dec(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint8_t =
         (nes_rmw_read(nes, address) as ::core::ffi::c_int - 1 as ::core::ffi::c_int) as uint8_t;
@@ -763,6 +903,10 @@ unsafe extern "C" fn nes_dec(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dex")
+)]
 unsafe extern "C" fn nes_dex(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.X = (*nes).nes_cpu.X.wrapping_sub(1);
     let _nz_val: uint8_t = (*nes).nes_cpu.X;
@@ -775,6 +919,10 @@ unsafe extern "C" fn nes_dex(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dey")
+)]
 unsafe extern "C" fn nes_dey(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.Y = (*nes).nes_cpu.Y.wrapping_sub(1);
     let _nz_val: uint8_t = (*nes).nes_cpu.Y;
@@ -787,6 +935,10 @@ unsafe extern "C" fn nes_dey(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_inc")
+)]
 unsafe extern "C" fn nes_inc(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint8_t =
         (nes_rmw_read(nes, address) as ::core::ffi::c_int + 1 as ::core::ffi::c_int) as uint8_t;
@@ -801,6 +953,10 @@ unsafe extern "C" fn nes_inc(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_inx")
+)]
 unsafe extern "C" fn nes_inx(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.X = (*nes).nes_cpu.X.wrapping_add(1);
     let _nz_val: uint8_t = (*nes).nes_cpu.X;
@@ -813,6 +969,10 @@ unsafe extern "C" fn nes_inx(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_iny")
+)]
 unsafe extern "C" fn nes_iny(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.Y = (*nes).nes_cpu.Y.wrapping_add(1);
     let _nz_val: uint8_t = (*nes).nes_cpu.Y;
@@ -825,6 +985,10 @@ unsafe extern "C" fn nes_iny(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_asl")
+)]
 unsafe extern "C" fn nes_asl(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint8_t = nes_rmw_read(nes, address);
     (*nes)
@@ -844,6 +1008,10 @@ unsafe extern "C" fn nes_asl(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_asla")
+)]
 unsafe extern "C" fn nes_asla(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.set_C(
         ((*nes).nes_cpu.A as ::core::ffi::c_int >> 7 as ::core::ffi::c_int) as uint8_t as uint8_t,
@@ -860,6 +1028,10 @@ unsafe extern "C" fn nes_asla(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rol")
+)]
 unsafe extern "C" fn nes_rol(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint16_t = nes_rmw_read(nes, address) as uint16_t;
     data = ((data as ::core::ffi::c_int) << 1 as ::core::ffi::c_int) as uint16_t;
@@ -882,6 +1054,10 @@ unsafe extern "C" fn nes_rol(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rola")
+)]
 unsafe extern "C" fn nes_rola(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint16_t = (*nes).nes_cpu.A as uint16_t;
     data = ((data as ::core::ffi::c_int) << 1 as ::core::ffi::c_int) as uint16_t;
@@ -904,6 +1080,10 @@ unsafe extern "C" fn nes_rola(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_lsr")
+)]
 unsafe extern "C" fn nes_lsr(mut nes: *mut nes_t, address: uint16_t) {
     let mut value: uint8_t = nes_rmw_read(nes, address);
     (*nes)
@@ -923,6 +1103,10 @@ unsafe extern "C" fn nes_lsr(mut nes: *mut nes_t, address: uint16_t) {
     nes_write_cpu(nes, address, value);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_lsra")
+)]
 unsafe extern "C" fn nes_lsra(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.set_C(
         ((*nes).nes_cpu.A as ::core::ffi::c_int & 0x1 as ::core::ffi::c_int) as uint8_t as uint8_t,
@@ -939,6 +1123,10 @@ unsafe extern "C" fn nes_lsra(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ror")
+)]
 unsafe extern "C" fn nes_ror(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint16_t = nes_rmw_read(nes, address) as uint16_t;
     data = (data as ::core::ffi::c_int
@@ -961,6 +1149,10 @@ unsafe extern "C" fn nes_ror(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rora")
+)]
 unsafe extern "C" fn nes_rora(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint16_t = (*nes).nes_cpu.A as uint16_t;
     data = (data as ::core::ffi::c_int
@@ -983,6 +1175,10 @@ unsafe extern "C" fn nes_rora(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_lda")
+)]
 unsafe extern "C" fn nes_lda(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = nes_read_cpu(nes, address);
     let _nz_val: uint8_t = (*nes).nes_cpu.A;
@@ -995,10 +1191,18 @@ unsafe extern "C" fn nes_lda(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sta")
+)]
 unsafe extern "C" fn nes_sta(mut nes: *mut nes_t, address: uint16_t) {
     nes_write_cpu(nes, address, (*nes).nes_cpu.A);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ldx")
+)]
 unsafe extern "C" fn nes_ldx(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.X = nes_read_cpu(nes, address);
     let _nz_val: uint8_t = (*nes).nes_cpu.X;
@@ -1011,10 +1215,18 @@ unsafe extern "C" fn nes_ldx(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_stx")
+)]
 unsafe extern "C" fn nes_stx(mut nes: *mut nes_t, address: uint16_t) {
     nes_write_cpu(nes, address, (*nes).nes_cpu.X);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ldy")
+)]
 unsafe extern "C" fn nes_ldy(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.Y = nes_read_cpu(nes, address);
     let _nz_val: uint8_t = (*nes).nes_cpu.Y;
@@ -1027,10 +1239,18 @@ unsafe extern "C" fn nes_ldy(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sty")
+)]
 unsafe extern "C" fn nes_sty(mut nes: *mut nes_t, address: uint16_t) {
     nes_write_cpu(nes, address, (*nes).nes_cpu.Y);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_tax")
+)]
 unsafe extern "C" fn nes_tax(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.X = (*nes).nes_cpu.A;
     let _nz_val: uint8_t = (*nes).nes_cpu.X;
@@ -1043,6 +1263,10 @@ unsafe extern "C" fn nes_tax(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_txa")
+)]
 unsafe extern "C" fn nes_txa(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = (*nes).nes_cpu.X;
     let _nz_val: uint8_t = (*nes).nes_cpu.A;
@@ -1055,6 +1279,10 @@ unsafe extern "C" fn nes_txa(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_tay")
+)]
 unsafe extern "C" fn nes_tay(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.Y = (*nes).nes_cpu.A;
     let _nz_val: uint8_t = (*nes).nes_cpu.Y;
@@ -1067,6 +1295,10 @@ unsafe extern "C" fn nes_tay(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_tya")
+)]
 unsafe extern "C" fn nes_tya(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = (*nes).nes_cpu.Y;
     let _nz_val: uint8_t = (*nes).nes_cpu.A;
@@ -1079,6 +1311,10 @@ unsafe extern "C" fn nes_tya(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_tsx")
+)]
 unsafe extern "C" fn nes_tsx(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.X = (*nes).nes_cpu.SP;
     let _nz_val: uint8_t = (*nes).nes_cpu.X;
@@ -1091,10 +1327,18 @@ unsafe extern "C" fn nes_tsx(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_txs")
+)]
 unsafe extern "C" fn nes_txs(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.SP = (*nes).nes_cpu.X;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_pla")
+)]
 unsafe extern "C" fn nes_pla(mut nes: *mut nes_t, address: uint16_t) {
     nes_dummy_read(nes);
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_add(1);
@@ -1115,6 +1359,10 @@ unsafe extern "C" fn nes_pla(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_pha")
+)]
 unsafe extern "C" fn nes_pha(mut nes: *mut nes_t, address: uint16_t) {
     let fresh12 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
@@ -1125,6 +1373,10 @@ unsafe extern "C" fn nes_pha(mut nes: *mut nes_t, address: uint16_t) {
         .offset(fresh12 as isize) = (*nes).nes_cpu.A;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_plp")
+)]
 unsafe extern "C" fn nes_plp(mut nes: *mut nes_t, address: uint16_t) {
     nes_dummy_read(nes);
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_add(1);
@@ -1144,6 +1396,10 @@ unsafe extern "C" fn nes_plp(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.I() == 0;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_php")
+)]
 unsafe extern "C" fn nes_php(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         | NES_FLAG_U as uint8_t as ::core::ffi::c_int)
@@ -1160,6 +1416,10 @@ unsafe extern "C" fn nes_php(mut nes: *mut nes_t, address: uint16_t) {
         .offset(fresh15 as isize) = (*nes).nes_cpu.c2rust_unnamed.P;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_branch")
+)]
 unsafe extern "C" fn nes_branch(mut nes: *mut nes_t, address: uint16_t) {
     nes_dummy_read(nes);
     let pc_old: uint16_t = (*nes).nes_cpu.PC;
@@ -1174,6 +1434,10 @@ unsafe extern "C" fn nes_branch(mut nes: *mut nes_t, address: uint16_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bpl")
+)]
 unsafe extern "C" fn nes_bpl(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & NES_FLAG_N as uint8_t as ::core::ffi::c_int
@@ -1183,6 +1447,10 @@ unsafe extern "C" fn nes_bpl(mut nes: *mut nes_t, address: uint16_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bmi")
+)]
 unsafe extern "C" fn nes_bmi(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & NES_FLAG_N as uint8_t as ::core::ffi::c_int
@@ -1192,6 +1460,10 @@ unsafe extern "C" fn nes_bmi(mut nes: *mut nes_t, address: uint16_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bvc")
+)]
 unsafe extern "C" fn nes_bvc(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.V() as ::core::ffi::c_int
         == 0 as ::core::ffi::c_int
@@ -1200,12 +1472,20 @@ unsafe extern "C" fn nes_bvc(mut nes: *mut nes_t, address: uint16_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bvs")
+)]
 unsafe extern "C" fn nes_bvs(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.V() != 0 {
         nes_branch(nes, address);
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bcc")
+)]
 unsafe extern "C" fn nes_bcc(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.C() as ::core::ffi::c_int
         == 0 as ::core::ffi::c_int
@@ -1214,12 +1494,20 @@ unsafe extern "C" fn nes_bcc(mut nes: *mut nes_t, address: uint16_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bcs")
+)]
 unsafe extern "C" fn nes_bcs(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.C() != 0 {
         nes_branch(nes, address);
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bne")
+)]
 unsafe extern "C" fn nes_bne(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.Z() as ::core::ffi::c_int
         == 0 as ::core::ffi::c_int
@@ -1228,12 +1516,20 @@ unsafe extern "C" fn nes_bne(mut nes: *mut nes_t, address: uint16_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_beq")
+)]
 unsafe extern "C" fn nes_beq(mut nes: *mut nes_t, address: uint16_t) {
     if (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.Z() != 0 {
         nes_branch(nes, address);
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_brk")
+)]
 unsafe extern "C" fn nes_brk(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.PC = (*nes).nes_cpu.PC.wrapping_add(1);
     let fresh16 = (*nes).nes_cpu.SP;
@@ -1274,6 +1570,10 @@ unsafe extern "C" fn nes_brk(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.PC = nes_readw_cpu(nes, NES_VERCTOR_IRQBRK as uint16_t);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rti")
+)]
 unsafe extern "C" fn nes_rti(mut nes: *mut nes_t, address: uint16_t) {
     nes_dummy_read(nes);
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_add(1);
@@ -1303,6 +1603,10 @@ unsafe extern "C" fn nes_rti(mut nes: *mut nes_t, address: uint16_t) {
         | low_byte as ::core::ffi::c_int) as uint16_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_jsr")
+)]
 unsafe extern "C" fn nes_jsr(mut nes: *mut nes_t, address: uint16_t) {
     nes_dummy_read(nes);
     let fresh13 = (*nes).nes_cpu.SP;
@@ -1334,6 +1638,10 @@ unsafe extern "C" fn nes_jsr(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.PC = address;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rts")
+)]
 unsafe extern "C" fn nes_rts(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_add(1);
     let low_byte: uint8_t = *(&raw mut (*nes).nes_cpu.cpu_ram as *mut uint8_t)
@@ -1354,10 +1662,18 @@ unsafe extern "C" fn nes_rts(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.PC = (*nes).nes_cpu.PC.wrapping_add(1);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_jmp")
+)]
 unsafe extern "C" fn nes_jmp(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.PC = address;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_bit")
+)]
 unsafe extern "C" fn nes_bit(mut nes: *mut nes_t, address: uint16_t) {
     let value: uint8_t = nes_read_cpu(nes, address) as uint8_t;
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
@@ -1369,50 +1685,86 @@ unsafe extern "C" fn nes_bit(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_clc")
+)]
 unsafe extern "C" fn nes_clc(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & !(NES_FLAG_C as uint8_t as ::core::ffi::c_int))
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sec")
+)]
 unsafe extern "C" fn nes_sec(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         | NES_FLAG_C as uint8_t as ::core::ffi::c_int)
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cld")
+)]
 unsafe extern "C" fn nes_cld(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & !(NES_FLAG_D as uint8_t as ::core::ffi::c_int))
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sed")
+)]
 unsafe extern "C" fn nes_sed(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         | NES_FLAG_D as uint8_t as ::core::ffi::c_int)
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cli")
+)]
 unsafe extern "C" fn nes_cli(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & !(NES_FLAG_I as uint8_t as ::core::ffi::c_int))
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sei")
+)]
 unsafe extern "C" fn nes_sei(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         | NES_FLAG_I as uint8_t as ::core::ffi::c_int)
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_clv")
+)]
 unsafe extern "C" fn nes_clv(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & !(NES_FLAG_V as uint8_t as ::core::ffi::c_int))
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_nop")
+)]
 unsafe extern "C" fn nes_nop(mut nes: *mut nes_t, address: uint16_t) {}
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_slo")
+)]
 unsafe extern "C" fn nes_slo(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint8_t = nes_rmw_read(nes, address);
     (*nes)
@@ -1434,6 +1786,10 @@ unsafe extern "C" fn nes_slo(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rla")
+)]
 unsafe extern "C" fn nes_rla(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint16_t = nes_rmw_read(nes, address) as uint16_t;
     data = ((data as ::core::ffi::c_int) << 1 as ::core::ffi::c_int) as uint16_t;
@@ -1458,6 +1814,10 @@ unsafe extern "C" fn nes_rla(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sre")
+)]
 unsafe extern "C" fn nes_sre(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint8_t = nes_rmw_read(nes, address);
     (*nes)
@@ -1479,6 +1839,10 @@ unsafe extern "C" fn nes_sre(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rra")
+)]
 unsafe extern "C" fn nes_rra(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint16_t = nes_rmw_read(nes, address) as uint16_t;
     let old_c: uint8_t =
@@ -1515,6 +1879,10 @@ unsafe extern "C" fn nes_rra(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = result8;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_sax")
+)]
 unsafe extern "C" fn nes_sax(mut nes: *mut nes_t, address: uint16_t) {
     nes_write_cpu(
         nes,
@@ -1524,6 +1892,10 @@ unsafe extern "C" fn nes_sax(mut nes: *mut nes_t, address: uint16_t) {
     );
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_lax")
+)]
 unsafe extern "C" fn nes_lax(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.X = nes_read_cpu(nes, address);
     (*nes).nes_cpu.A = (*nes).nes_cpu.X;
@@ -1537,6 +1909,10 @@ unsafe extern "C" fn nes_lax(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dcp")
+)]
 unsafe extern "C" fn nes_dcp(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint8_t = nes_rmw_read(nes, address);
     data = data.wrapping_sub(1);
@@ -1558,6 +1934,10 @@ unsafe extern "C" fn nes_dcp(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = flags;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_isc")
+)]
 unsafe extern "C" fn nes_isc(mut nes: *mut nes_t, address: uint16_t) {
     let mut data: uint8_t = nes_rmw_read(nes, address);
     data = data.wrapping_add(1);
@@ -1588,6 +1968,10 @@ unsafe extern "C" fn nes_isc(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = result8;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_anc")
+)]
 unsafe extern "C" fn nes_anc(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = ((*nes).nes_cpu.A as ::core::ffi::c_int
         & nes_read_cpu(nes, address) as ::core::ffi::c_int) as uint8_t;
@@ -1604,6 +1988,10 @@ unsafe extern "C" fn nes_anc(mut nes: *mut nes_t, address: uint16_t) {
     );
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_alr")
+)]
 unsafe extern "C" fn nes_alr(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = ((*nes).nes_cpu.A as ::core::ffi::c_int
         & nes_read_cpu(nes, address) as ::core::ffi::c_int) as uint8_t;
@@ -1622,6 +2010,10 @@ unsafe extern "C" fn nes_alr(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_arr")
+)]
 unsafe extern "C" fn nes_arr(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = ((*nes).nes_cpu.A as ::core::ffi::c_int
         & nes_read_cpu(nes, address) as ::core::ffi::c_int) as uint8_t;
@@ -1659,6 +2051,10 @@ unsafe extern "C" fn nes_arr(mut nes: *mut nes_t, address: uint16_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_xaa")
+)]
 unsafe extern "C" fn nes_xaa(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.A = (((*nes).nes_cpu.A as ::core::ffi::c_int | 0xff as ::core::ffi::c_int)
         & (*nes).nes_cpu.X as ::core::ffi::c_int
@@ -1673,6 +2069,10 @@ unsafe extern "C" fn nes_xaa(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_axs")
+)]
 unsafe extern "C" fn nes_axs(mut nes: *mut nes_t, address: uint16_t) {
     let data: uint16_t = (((*nes).nes_cpu.A as ::core::ffi::c_int
         & (*nes).nes_cpu.X as ::core::ffi::c_int)
@@ -1692,6 +2092,10 @@ unsafe extern "C" fn nes_axs(mut nes: *mut nes_t, address: uint16_t) {
     );
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ahx")
+)]
 unsafe extern "C" fn nes_ahx(mut nes: *mut nes_t, address: uint16_t) {
     let base_address: uint16_t =
         (address as ::core::ffi::c_int - (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
@@ -1715,6 +2119,10 @@ unsafe extern "C" fn nes_ahx(mut nes: *mut nes_t, address: uint16_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_shy")
+)]
 unsafe extern "C" fn nes_shy(mut nes: *mut nes_t, base_address: uint16_t) {
     let address: uint16_t =
         (base_address as ::core::ffi::c_int + (*nes).nes_cpu.X as ::core::ffi::c_int) as uint16_t;
@@ -1737,6 +2145,10 @@ unsafe extern "C" fn nes_shy(mut nes: *mut nes_t, base_address: uint16_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_shx")
+)]
 unsafe extern "C" fn nes_shx(mut nes: *mut nes_t, base_address: uint16_t) {
     let address: uint16_t =
         (base_address as ::core::ffi::c_int + (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
@@ -1759,6 +2171,10 @@ unsafe extern "C" fn nes_shx(mut nes: *mut nes_t, base_address: uint16_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_tas")
+)]
 unsafe extern "C" fn nes_tas(mut nes: *mut nes_t, address: uint16_t) {
     let base_address: uint16_t =
         (address as ::core::ffi::c_int - (*nes).nes_cpu.Y as ::core::ffi::c_int) as uint16_t;
@@ -1783,6 +2199,10 @@ unsafe extern "C" fn nes_tas(mut nes: *mut nes_t, address: uint16_t) {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_las")
+)]
 unsafe extern "C" fn nes_las(mut nes: *mut nes_t, address: uint16_t) {
     let mut value: uint8_t = (nes_read_cpu(nes, address) as ::core::ffi::c_int
         & (*nes).nes_cpu.SP as ::core::ffi::c_int) as uint8_t;
@@ -1799,6 +2219,10 @@ unsafe extern "C" fn nes_las(mut nes: *mut nes_t, address: uint16_t) {
         as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_nmi")
+)]
 unsafe extern "C" fn nes_nmi(mut nes: *mut nes_t) {
     let fresh4 = (*nes).nes_cpu.SP;
     (*nes).nes_cpu.SP = (*nes).nes_cpu.SP.wrapping_sub(1);
@@ -1844,10 +2268,18 @@ unsafe extern "C" fn nes_nmi(mut nes: *mut nes_t) {
     nes_mapper_cpu_tick(nes, 7 as uint16_t);
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_irq")
+)]
 pub unsafe extern "C" fn nes_cpu_irq(mut nes: *mut nes_t) {
     (*nes).nes_cpu.irq_pending = 1 as uint8_t;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_reset")
+)]
 pub unsafe extern "C" fn nes_cpu_reset(mut nes: *mut nes_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         | NES_FLAG_I as uint8_t as ::core::ffi::c_int)
@@ -2011,6 +2443,10 @@ mod bus_callback_tests {
     }
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_init")
+)]
 pub unsafe extern "C" fn nes_cpu_init(mut nes: *mut nes_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = 0 as uint8_t;
     (*nes).nes_cpu.Y = (*nes).nes_cpu.c2rust_unnamed.P;
@@ -2026,6 +2462,10 @@ pub unsafe extern "C" fn nes_cpu_init(mut nes: *mut nes_t) {
     (*nes).nes_cpu.SP = 0 as uint8_t;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_opcode")
+)]
 pub unsafe extern "C" fn nes_opcode(mut nes: *mut nes_t, mut ticks: uint16_t) {
     while ticks as ::core::ffi::c_int > (*nes).nes_cpu.cycles as ::core::ffi::c_int {
         let mut cpu_cycles_before: uint16_t = (*nes).nes_cpu.cycles;

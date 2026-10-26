@@ -127,10 +127,18 @@ pub struct mapper9_reg_t {
 }
 pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
 pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_deinit")
+)]
 unsafe extern "C" fn nes_mapper_deinit(mut nes: *mut nes_t) {
     nes_free((*nes).nes_mapper.mapper_register);
     (*nes).nes_mapper.mapper_register = NULL;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper9.mapper9_update_prg")
+)]
 unsafe extern "C" fn mapper9_update_prg(mut nes: *mut nes_t) {
     let mut mapper_reg: *mut mapper9_reg_t =
         (*nes).nes_mapper.mapper_register as *mut mapper9_reg_t;
@@ -159,6 +167,10 @@ unsafe extern "C" fn mapper9_update_prg(mut nes: *mut nes_t) {
         (num_8k as ::core::ffi::c_int - 1 as ::core::ffi::c_int) as uint16_t,
     );
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_init")
+)]
 unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     if (*nes).nes_mapper.mapper_register.is_null() {
         #[cfg(not(target_os = "none"))]
@@ -203,6 +215,10 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
         }) as nes_mirror_type_t,
     );
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_write")
+)]
 unsafe extern "C" fn nes_mapper_write(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -268,6 +284,10 @@ unsafe extern "C" fn nes_mapper_write(
         _ => {}
     };
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_ppu")
+)]
 unsafe extern "C" fn nes_mapper_ppu(mut nes: *mut nes_t, mut address: uint16_t) {
     let mut mapper_reg: *mut mapper9_reg_t =
         (*nes).nes_mapper.mapper_register as *mut mapper9_reg_t;
@@ -306,6 +326,10 @@ unsafe extern "C" fn nes_mapper_ppu(mut nes: *mut nes_t, mut address: uint16_t) 
     }
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper9_init")
+)]
 pub unsafe extern "C" fn nes_mapper9_init(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     (*nes).nes_mapper.mapper_init = Some(nes_mapper_init as unsafe extern "C" fn(*mut nes_t) -> ())
         as Option<unsafe extern "C" fn(*mut nes_t) -> ()>;

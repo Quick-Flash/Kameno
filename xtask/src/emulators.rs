@@ -7,6 +7,26 @@ use std::{path::Path, process::Command};
 use supren_build::DynError;
 
 pub fn run(root: &Path, task: &str) -> Result<(), DynError> {
+    if task == "nes-m33-bench" {
+        let python = root.join("target/emulators/unicorn-venv/bin/python");
+        if !python.exists() {
+            return Err(format!(
+                "Unicorn venv missing at {}; create it and install unicorn==2.1.2 capstone==5.0.3",
+                python.display()
+            )
+            .into());
+        }
+        let status = Command::new(python)
+            .arg(root.join("tools/emulators/nes-m33-bench.py"))
+            .args(std::env::args_os().skip(2))
+            .current_dir(root)
+            .status()?;
+        if !status.success() {
+            return Err(format!("{task} failed ({status})").into());
+        }
+        return Ok(());
+    }
+
     let mut command = Command::new("python3");
     let corrected = std::env::args_os().any(|arg| arg == "--corrected");
     if task == "gb-public-coverage" {

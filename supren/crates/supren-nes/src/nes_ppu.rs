@@ -113,6 +113,10 @@ pub const NES_MIRROR_FOUR_SCREEN: nes_mirror_type_t = 0;
 pub const NULL: *mut ::core::ffi::c_void = ::core::ptr::null_mut::<::core::ffi::c_void>();
 pub const CHR_ROM_UNIT_SIZE: ::core::ffi::c_int = 0x2000 as ::core::ffi::c_int;
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_ppu_chr_bank_is_rom")
+)]
 unsafe extern "C" fn nes_ppu_chr_bank_is_rom(mut nes: *mut nes_t, mut index: uint8_t) -> uint8_t {
     if (*nes).nes_rom.chr_rom_size as ::core::ffi::c_uint == 0 as ::core::ffi::c_uint
         || (*nes).nes_rom.chr_rom.is_null()
@@ -127,6 +131,10 @@ unsafe extern "C" fn nes_ppu_chr_bank_is_rom(mut nes: *mut nes_t, mut index: uin
     return (bank >= chr_rom && bank < chr_rom_end) as ::core::ffi::c_int as uint8_t;
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_read_ppu_memory")
+)]
 unsafe extern "C" fn nes_read_ppu_memory(mut nes: *mut nes_t) -> uint8_t {
     let address: uint16_t = ((*nes).nes_ppu.c2rust_unnamed_3.v_reg as ::core::ffi::c_int
         & 0x3fff as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int)
@@ -172,6 +180,10 @@ unsafe extern "C" fn nes_read_ppu_memory(mut nes: *mut nes_t) -> uint8_t {
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_write_ppu_memory")
+)]
 unsafe extern "C" fn nes_write_ppu_memory(mut nes: *mut nes_t, mut data: uint8_t) {
     let address: uint16_t = ((*nes).nes_ppu.c2rust_unnamed_3.v_reg as ::core::ffi::c_int
         & 0x3fff as ::core::ffi::c_int as uint16_t as ::core::ffi::c_int)
@@ -214,6 +226,10 @@ unsafe extern "C" fn nes_write_ppu_memory(mut nes: *mut nes_t, mut data: uint8_t
     };
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_read_ppu_register")
+)]
 pub unsafe extern "C" fn nes_read_ppu_register(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -259,6 +275,10 @@ pub unsafe extern "C" fn nes_read_ppu_register(
     return data;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_write_ppu_register")
+)]
 pub unsafe extern "C" fn nes_write_ppu_register(
     mut nes: *mut nes_t,
     mut address: uint16_t,
@@ -406,6 +426,10 @@ static mut nes_mirror_table: [[uint8_t; 4]; 6] = [
     ],
 ];
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_ppu_screen_mirrors")
+)]
 pub unsafe extern "C" fn nes_ppu_screen_mirrors(
     mut nes: *mut nes_t,
     mut mirror_type: nes_mirror_type_t,
@@ -471,6 +495,10 @@ pub unsafe extern "C" fn nes_ppu_screen_mirrors(
         (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.name_table[3 as ::core::ffi::c_int as usize];
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_ppu_init")
+)]
 pub unsafe extern "C" fn nes_ppu_init(mut nes: *mut nes_t) {
     nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
 }

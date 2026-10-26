@@ -782,6 +782,10 @@ pub const NES_HEIGHT: ::core::ffi::c_int = 240 as ::core::ffi::c_int;
 pub const NES_OK: ::core::ffi::c_int = 0 as ::core::ffi::c_int;
 
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_timing_set_pal")
+)]
 pub unsafe extern "C" fn nes_timing_set_pal(mut nes: *mut nes_t) {
     (*nes).timing.line_clocks = 106 as uint16_t;
     (*nes).timing.line_split = 80 as uint8_t;
@@ -794,6 +798,10 @@ pub unsafe extern "C" fn nes_timing_set_pal(mut nes: *mut nes_t) {
     (*nes).timing.samples_per_frame = (NES_APU_SAMPLE_RATE as ::core::ffi::c_uint)
         .wrapping_div(50 as ::core::ffi::c_uint) as uint16_t;
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_timing_set_ntsc")
+)]
 pub(crate) unsafe fn nes_timing_set_ntsc(nes: *mut nes_t) {
     (*nes).timing.line_clocks = 113 as uint16_t;
     (*nes).timing.line_split = 85 as uint8_t;
@@ -807,6 +815,7 @@ pub(crate) unsafe fn nes_timing_set_ntsc(nes: *mut nes_t) {
         .wrapping_div(60 as ::core::ffi::c_uint) as uint16_t;
 }
 #[no_mangle]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.nes.nes_init"))]
 pub unsafe extern "C" fn nes_init() -> *mut nes_t {
     let mut nes: *mut nes_t =
         nes_malloc(::core::mem::size_of::<nes_t>() as ::core::ffi::c_int) as *mut nes_t;
@@ -823,6 +832,10 @@ pub unsafe extern "C" fn nes_init() -> *mut nes_t {
     return nes;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_deinit")
+)]
 pub unsafe extern "C" fn nes_deinit(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     (*nes).nes_quit = 1 as uint8_t;
     nes_deinitex(nes);
@@ -833,6 +846,10 @@ pub unsafe extern "C" fn nes_deinit(mut nes: *mut nes_t) -> ::core::ffi::c_int {
     return NES_OK;
 }
 #[no_mangle]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_palette_generate")
+)]
 pub unsafe extern "C" fn nes_palette_generate(mut nes: *mut nes_t) {
     let mut i: uint8_t = 0 as uint8_t;
     while (i as ::core::ffi::c_int) < 32 as ::core::ffi::c_int {
@@ -849,6 +866,10 @@ pub unsafe extern "C" fn nes_palette_generate(mut nes: *mut nes_t) {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_mapper_ppu_tile_fetch")
+)]
 unsafe extern "C" fn nes_mapper_ppu_tile_fetch(
     mut nes: *mut nes_t,
     mut tile: uint8_t,
@@ -868,6 +889,10 @@ unsafe extern "C" fn nes_mapper_ppu_tile_fetch(
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_capture_host_chr_row")
+)]
 unsafe fn nes_capture_host_chr_row(
     nes: *mut nes_t,
     slot: uint8_t,
@@ -991,6 +1016,10 @@ mod host_mmc2_render_tests {
     }
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_draw_background_pixel")
+)]
 unsafe extern "C" fn nes_draw_background_pixel(
     mut nes: *mut nes_t,
     mut draw_data: *mut uint32_t,
@@ -1018,6 +1047,10 @@ unsafe extern "C" fn nes_draw_background_pixel(
     };
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_extended_bg_tile")
+)]
 unsafe extern "C" fn nes_extended_bg_tile(
     mut nes: *mut nes_t,
     mut ex_bank: uint16_t,
@@ -1032,6 +1065,10 @@ unsafe extern "C" fn nes_extended_bg_tile(
     return (*nes).nes_rom.chr_rom.offset(address as isize);
 }
 #[inline]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_draw_background_tile")
+)]
 unsafe extern "C" fn nes_draw_background_tile(
     mut nes: *mut nes_t,
     mut out: *mut uint32_t,
@@ -1138,6 +1175,10 @@ unsafe extern "C" fn nes_draw_background_tile(
         }
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_render_background_line")
+)]
 unsafe extern "C" fn nes_render_background_line(
     mut nes: *mut nes_t,
     mut scanline: uint16_t,
@@ -1383,6 +1424,10 @@ unsafe extern "C" fn nes_render_background_line(
         tile_x_0 = tile_x_0.wrapping_add(1);
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_prepare_sprite_line")
+)]
 unsafe extern "C" fn nes_prepare_sprite_line(
     mut nes: *mut nes_t,
     mut scanline: uint16_t,
@@ -1530,6 +1575,10 @@ unsafe extern "C" fn nes_prepare_sprite_line(
         i = i.wrapping_add(1);
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.nes_render_sprite_line")
+)]
 unsafe extern "C" fn nes_render_sprite_line(
     mut nes: *mut nes_t,
     mut sprite_line: *const sprite_line_t,
@@ -1706,6 +1755,10 @@ unsafe extern "C" fn nes_render_sprite_line(
         sprite_number = sprite_number.wrapping_sub(1);
     }
 }
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.begin_frame")
+)]
 unsafe fn begin_frame(nes: *mut nes_t) {
     nes_palette_generate(nes);
     nes_apu_frame(nes as *mut nes_t);
@@ -1722,6 +1775,10 @@ unsafe fn begin_frame(nes: *mut nes_t) {
     (*nes).scanline = 0 as uint16_t;
 }
 
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.step_visible_line")
+)]
 unsafe fn step_visible_line(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
     let mut scanline_ticks: uint16_t = (*nes).timing.line_clocks;
     let mut sprite_line: sprite_line_t = sprite_line_t {
@@ -1872,6 +1929,10 @@ unsafe fn step_visible_line(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
     dot_remainder
 }
 
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.finish_frame")
+)]
 unsafe fn finish_frame(nes: *mut nes_t, mut dot_remainder: u8) -> u8 {
     let mut scanline_ticks_0: uint16_t = (*nes).timing.line_clocks;
     dot_remainder = (dot_remainder as ::core::ffi::c_int
@@ -1963,6 +2024,10 @@ impl FrameStepper {
     }
 }
 
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.step_scanline")
+)]
 pub(crate) unsafe fn step_scanline(nes: *mut nes_t, stepper: &mut FrameStepper) -> bool {
     if !stepper.in_frame {
         begin_frame(nes);
@@ -1978,6 +2043,10 @@ pub(crate) unsafe fn step_scanline(nes: *mut nes_t, stepper: &mut FrameStepper) 
     }
 }
 
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes.run_frame")
+)]
 pub(crate) unsafe fn run_frame(nes: *mut nes_t, dot_remainder: u8) -> u8 {
     let mut stepper = FrameStepper::new(dot_remainder);
     while !step_scanline(nes, &mut stepper) {}
@@ -1985,6 +2054,7 @@ pub(crate) unsafe fn run_frame(nes: *mut nes_t, dot_remainder: u8) -> u8 {
 }
 
 #[no_mangle]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.nes.nes_run"))]
 pub unsafe extern "C" fn nes_run(mut nes: *mut nes_t) {
     nes_cpu_reset(nes as *mut nes_t);
     let mut dot_remainder: uint8_t = 0 as uint8_t;
