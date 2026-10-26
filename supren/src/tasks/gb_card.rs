@@ -174,12 +174,18 @@ impl RomStore for Store {
     ) -> Result<(), OpenError> {
         let name = as_str(name).ok_or(OpenError::NotFound)?;
         block_on(async {
-            let dir = fs()
-                .root_dir()
-                .open_dir(folder.name())
-                .await
-                .map_err(|_| OpenError::NotFound)?;
-            let mut file = dir.open_file(name).await.map_err(|_| OpenError::NotFound)?;
+            let dir =
+                fs().root_dir()
+                    .open_dir(folder.name())
+                    .await
+                    .map_err(|error| match error {
+                        embedded_fatfs::Error::NotFound => OpenError::NotFound,
+                        _ => OpenError::Io,
+                    })?;
+            let mut file = dir.open_file(name).await.map_err(|error| match error {
+                embedded_fatfs::Error::NotFound => OpenError::NotFound,
+                _ => OpenError::Io,
+            })?;
             map_file(&mut file, layout).await
         })
     }

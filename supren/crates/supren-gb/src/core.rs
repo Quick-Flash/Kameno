@@ -2,13 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-
 // C2Rust output from Walnut-CGB; see retained upstream MIT license files.
 use crate::apu::{minigb_apu_audio_read, minigb_apu_audio_write};
 
 /// Audio register access through the APU owned by this core.
-
-
 
 /// Cartridge memory-bank controller. `RomOnly` is the zero value, which
 /// [`Gb::init_in_place`] relies on.
@@ -706,7 +703,11 @@ impl Registers {
     /// Sets or clears one flag bit. Only the low bit of `value` is used.
     #[inline]
     pub fn set_flag(&mut self, mask: u8, value: u8) {
-        self.f = if value & 1 != 0 { self.f | mask } else { self.f & !mask };
+        self.f = if value & 1 != 0 {
+            self.f | mask
+        } else {
+            self.f & !mask
+        };
     }
 }
 
@@ -786,8 +787,7 @@ pub const SEEK_END: i32 = 2;
 pub const AUDIO_SAMPLE_RATE: i32 = 32768;
 pub const AUDIO_SAMPLES: u32 =
     (AUDIO_SAMPLE_RATE as u64 * SCREEN_REFRESH_CYCLES as u64 / DMG_CLOCK_FREQ as u64) as u32;
-pub const AUDIO_SAMPLES_TOTAL: u32 =
-    AUDIO_SAMPLES.wrapping_mul(2);
+pub const AUDIO_SAMPLES_TOTAL: u32 = AUDIO_SAMPLES.wrapping_mul(2);
 /// Interrupt request bits shared by `IF` and `IE`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -831,10 +831,8 @@ pub const ROM_BANK_SIZE: i32 = 0x4000;
 pub const CRAM_BANK_SIZE: i32 = 0x2000;
 pub const DIV_CYCLES: u32 = 256;
 pub const SERIAL_CYCLES: u32 = 4096;
-pub const SERIAL_CYCLES_1KB: u32 =
-    SERIAL_CYCLES.wrapping_div(1);
-pub const SERIAL_CYCLES_32KB: u32 =
-    SERIAL_CYCLES.wrapping_div(32);
+pub const SERIAL_CYCLES_1KB: u32 = SERIAL_CYCLES.wrapping_div(1);
+pub const SERIAL_CYCLES_32KB: u32 = SERIAL_CYCLES.wrapping_div(32);
 pub const DMG_CLOCK_FREQ: u32 = 4194304;
 pub const SCREEN_REFRESH_CYCLES: u32 = 70224;
 pub const RTC_CYCLES: u32 = DMG_CLOCK_FREQ;
@@ -864,8 +862,7 @@ pub const LCD_MODE2_OAM_SCAN_DURATION: i32 = 80;
 pub const LCD_MODE3_LCD_DRAW_MIN_DURATION: u32 = 172;
 pub const LCD_FRAME_CYCLES: u32 = LCD_LINE_CYCLES * LCD_VERT_LINES as u32;
 pub const LCD_MODE2_OAM_SCAN_END: u32 = 80;
-pub const LCD_MODE3_LCD_DRAW_END: u32 =
-    LCD_MODE2_OAM_SCAN_END + LCD_MODE3_LCD_DRAW_MIN_DURATION;
+pub const LCD_MODE3_LCD_DRAW_END: u32 = LCD_MODE2_OAM_SCAN_END + LCD_MODE3_LCD_DRAW_MIN_DURATION;
 pub const VRAM_TILES_1: i32 = 0x8000 - VRAM_ADDR;
 pub const VRAM_TILES_2: i32 = 0x8800 - VRAM_ADDR;
 pub const VRAM_BMAP_1: i32 = 0x9800 - VRAM_ADDR;
@@ -887,15 +884,10 @@ pub const ROM_HEADER_CHECKSUM_LOC: i32 = 0x14d;
 #[inline]
 pub(crate) fn bgr555_to_rgb565_accurate(c: u16) -> u16 {
     let r: u16 = (c as i32 & 0x1f) as u16;
-    let mut g: u16 = (c as i32 >> 5
-        & 0x1f) as u16;
-    let b: u16 = (c as i32 >> 10
-        & 0x1f) as u16;
-    g = ((g as i32) << 1
-        | g as i32 >> 4) as u16;
-    return ((r as i32) << 11
-        | (g as i32) << 5
-        | b as i32) as u16;
+    let mut g: u16 = (c as i32 >> 5 & 0x1f) as u16;
+    let b: u16 = (c as i32 >> 10 & 0x1f) as u16;
+    g = ((g as i32) << 1 | g as i32 >> 4) as u16;
+    return ((r as i32) << 11 | (g as i32) << 5 | b as i32) as u16;
 }
 pub const LCD_PALETTE_BG: i32 = 0x20;
 pub const IO_JOYP: usize = 0;
@@ -928,11 +920,8 @@ pub const IO_STAT_MODE_VBLANK: u8 = 1;
 pub const IO_STAT_MODE_OAM_SCAN: u8 = 2;
 pub const IO_STAT_MODE_LCD_DRAW: u8 = 3;
 
-
-
 pub const ROM_TITLE_START_ADDR: i32 = 0x134;
 pub const ROM_TITLE_END_ADDR: i32 = 0x143;
-
 
 #[cfg(test)]
 mod flag_tests {
@@ -1052,8 +1041,6 @@ mod timer_tests {
 mod lcd_timing_tests {
     use super::*;
 
-
-
     /// HALT at the entry point.
     struct HaltRom;
 
@@ -1105,8 +1092,7 @@ mod lcd_timing_tests {
                 let mut gb = machine(HaltRom, ly, mode, start, speed);
                 gb.step_cpu_x();
                 let expected = ((144 - u32::from(ly)) * 456 - start) << speed;
-                let divider =
-                    u32::from(gb.div()) * 256 + gb.counter.div_count;
+                let divider = u32::from(gb.div()) * 256 + gb.counter.div_count;
                 assert_eq!(
                     divider,
                     expected & 0xffff,
@@ -1138,10 +1124,7 @@ mod lcd_timing_tests {
                     let mode = if ly < 144 { 0 } else { 1 };
                     let mut gb = machine(NopRom, ly, mode, start, speed);
                     gb.step_cpu_x();
-                    assert_eq!(
-                        gb.ly(),
-                        if ly == 153 { 0 } else { ly + 1 }
-                    );
+                    assert_eq!(gb.ly(), if ly == 153 { 0 } else { ly + 1 });
                     assert_eq!(
                         gb.counter.lcd_count,
                         start + dots - 456,
@@ -1153,7 +1136,6 @@ mod lcd_timing_tests {
         }
     }
 }
-
 
 impl<H: Host> Gb<H> {
     pub(crate) fn audio_read(&mut self, addr: u16) -> u8 {

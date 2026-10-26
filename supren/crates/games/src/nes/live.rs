@@ -1,0 +1,1064 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Live NES cartridge browser and scanline-paced renderer.
+
+use core::pin::Pin;
+use embassy_time::Instant;
+use embedded_graphics::{
+    draw_target::DrawTarget, geometry::Point, prelude::*, primitives::Rectangle, text::Alignment,
+};
+use multi_mono_font::MultiMonoTextStyle;
+use supren_nes::{
+    cartridge::Region,
+    instance::{InitError, Nes},
+};
+use supren_no_panic::{no_panic, panic_unproven};
+use supren_render::Rgb444;
+
+use crate::{
+    ScoresMeta,
+    gameboy::{
+        cart::cache::SectorCache,
+        store::{self, LIST_MAX, OpenError, RomFolder, RomLayout, RomName, RomStore},
+    },
+    input::{ButtonAction, GameControls, RawButtons},
+    plugin::{GameData, GamePlugin, GameRequest, SessionContext, StripBuf},
+    ui::{
+        display::{
+            ACCENT_TITLE, BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT,
+            TOKYO_FG,
+        },
+        game_theme::{draw_title_text, fill},
+    },
+};
+
+use super::{NesScratch, host::NesHost};
+
+const LIST_ROWS: usize = 18;
+const VIEW_HEIGHT: i32 = 224;
+const FIRST_SOURCE_LINE: usize = 8;
+const LAST_SOURCE_LINE: usize = 232;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    WaitCard,
+    List,
+    Message(&'static str),
+    Playing,
+}
+
+/// Session handle stays small; pinned machine, RAM, audio and cache use the
+/// existing exclusive session scratch.
+pub struct NesLive {
+    scratch: usize,
+    pool: usize,
+    pool_len: usize,
+    store: Option<&'static dyn RomStore>,
+    card_held: bool,
+    vm_live: bool,
+    current: RomName,
+    phase: Phase,
+    count: usize,
+    selected: usize,
+    buttons: u16,
+    region: Region,
+    frame_started: bool,
+    frame_complete: bool,
+    frame_next_line: usize,
+    first_draws: u8,
+    stamp: u32,
+    wake_audio: bool,
+    audio_live: bool,
+    dc_q16: i32,
+    frame_start_us: u32,
+}
+
+impl NesLive {
+    #[no_panic]
+    fn empty() -> Self {
+        Self {
+            scratch: 0,
+            pool: 0,
+            pool_len: 0,
+            store: None,
+            card_held: false,
+            vm_live: false,
+            current: RomName::EMPTY,
+            phase: Phase::Message("NES needs session scratch"),
+            count: 0,
+            selected: 0,
+            buttons: 0,
+            region: Region::Ntsc,
+            frame_started: false,
+            frame_complete: false,
+            frame_next_line: 0,
+            first_draws: 0,
+            stamp: 0,
+            wake_audio: false,
+            audio_live: false,
+            dc_q16: 0,
+            frame_start_us: 0,
+        }
+    }
+
+    #[no_panic]
+    fn scratch_mut(&mut self) -> Option<&mut NesScratch> {
+        if self.scratch == 0 {
+            return None;
+        }
+        // SAFETY: the session owns `TAKEN` until `release_session`; all uses
+        // are synchronous on the active GamePlugin call.
+        Some(unsafe { &mut *(self.scratch as *mut NesScratch) })
+    }
+
+    #[no_panic]
+    fn vm_ptr(&self) -> Option<*mut Nes<NesHost>> {
+        if !self.vm_live || self.scratch == 0 {
+            return None;
+        }
+        // SAFETY: session owns scratch while VM is live.
+        Some(unsafe { (*(self.scratch as *mut NesScratch)).vm.as_mut_ptr() })
+    }
+
+    #[panic_unproven(reason = "calls the firmware's SD card through RomStore")]
+    fn refresh_list(&mut self) {
+        let (Some(store), Some(scratch)) = (self.store, self.scratch_mut()) else {
+            self.phase = Phase::Message("SD card unavailable");
+            return;
+        };
+        let listed = store.list(RomFolder::Nes, &mut scratch.roms);
+        super::diag::listed(listed);
+        self.phase = match listed {
+            None => Phase::Message("No /NES folder on the SD card"),
+            Some(0) => Phase::Message("No .nes files in /NES"),
+            Some(count) => {
+                self.count = count.min(LIST_MAX);
+                self.selected = self.selected.min(self.count - 1);
+                Phase::List
+            }
+        };
+        self.stamp = self.stamp.wrapping_add(1);
+    }
+
+    #[no_panic]
+    fn selected_name(&mut self) -> Option<RomName> {
+        let selected = self.selected;
+        let scratch = self.scratch_mut()?;
+        scratch.roms.get(selected).copied()
+    }
+
+    #[panic_unproven(reason = "ROM initialization reads the SD card through the cache")]
+    fn start_named(&mut self, name: RomName) {
+        if self.vm_live && !self.save_battery() {
+            self.phase = Phase::Message("Battery save failed; retry exit");
+            self.stamp = self.stamp.wrapping_add(1);
+            return;
+        }
+        super::diag::starting();
+        self.drop_vm();
+        let mut name = name;
+        let request = super::diag::parse_request(&mut name);
+        let Some(store) = self.store else {
+            self.phase = Phase::Message("SD card unavailable");
+            return;
+        };
+        if self.scratch == 0 || self.pool == 0 {
+            self.phase = Phase::Message("NES session scratch unavailable");
+            return;
+        }
+        let mut layout = RomLayout {
+            len: 0,
+            extents: [store::Extent::default(); store::EXTENTS_MAX],
+            extent_count: 0,
+        };
+        if let Err(error) = store.open(RomFolder::Nes, &name, &mut layout) {
+            let message = match error {
+                OpenError::NotFound => "ROM file not found",
+                OpenError::Fragmented => "ROM file is fragmented: copy it again",
+                OpenError::Io => "SD card read failed",
+            };
+            super::diag::opened(name.as_str(), false, 0);
+            super::diag::error(name.as_str(), message);
+            self.phase = Phase::Message(message);
+            return;
+        }
+        super::diag::opened(name.as_str(), true, layout.extent_count);
+        super::diag::phase(name.as_str(), "session");
+        // SAFETY: pointers refer to exclusive, aligned subregions returned by
+        // take_nes; their lifetimes last until drop_vm and release_session.
+        let scratch_ptr = self.scratch as *mut NesScratch;
+        let pool_ptr = self.pool as *mut u8;
+        let pool_len = self.pool_len;
+        let (vm, cache_tables, prg_ram, chr_ram, audio_samples, audio) = unsafe {
+            (
+                (*scratch_ptr).vm.as_mut_ptr(),
+                &mut (*scratch_ptr).cache_tables,
+                &mut (*scratch_ptr).prg_ram,
+                &mut (*scratch_ptr).chr_ram,
+                &mut (*scratch_ptr).audio_samples,
+                &(*scratch_ptr).audio,
+            )
+        };
+        let pool = unsafe { core::slice::from_raw_parts_mut(pool_ptr, pool_len) };
+        let mut cache = SectorCache::new(pool, cache_tables, store, super::diag::card_read);
+        cache.configure_rom(layout);
+        if cache.configure_ram(0, None).is_err() {
+            super::diag::error(name.as_str(), "ROM cache does not fit");
+            self.phase = Phase::Message("ROM cache does not fit");
+            return;
+        }
+        super::diag::phase(name.as_str(), "cache-ready");
+        let host = NesHost::new(cache, prg_ram, chr_ram, audio_samples, audio);
+        // SAFETY: `vm` points to uninitialized pinned storage in the shared
+        // session scratch, valid until this session releases it.
+        super::diag::phase(name.as_str(), "before-core-init");
+        let mut nes = match unsafe { Nes::init_in_place(vm, host) } {
+            Ok(nes) => {
+                super::diag::phase(name.as_str(), "core-ready");
+                nes
+            }
+            Err(error) => {
+                super::diag::error(name.as_str(), init_error(error));
+                self.phase = Phase::Message(init_error(error));
+                return;
+            }
+        };
+        self.vm_live = true;
+        let battery_len = nes.as_ref().battery_len();
+        super::diag::phase(name.as_str(), "battery-load");
+        if battery_len != 0
+            && let Err(error) = super::battery::load(nes.as_mut(), store, &name)
+        {
+            super::diag::error(name.as_str(), error.message());
+            self.drop_vm();
+            self.phase = Phase::Message(error.message());
+            return;
+        }
+        self.region = nes.as_ref().cartridge().region;
+        let info = nes.as_ref().cartridge();
+        nes.as_mut().host_mut().set_region(self.region);
+        super::diag::started(
+            name.as_str(),
+            info.mapper,
+            match self.region {
+                Region::Ntsc => "NTSC",
+                Region::Pal => "PAL",
+            },
+            request,
+        );
+        self.current = name;
+        super::diag::phase(name.as_str(), "started");
+        self.phase = Phase::Playing;
+        self.frame_started = false;
+        self.frame_complete = false;
+        self.frame_next_line = 0;
+        self.first_draws = 0;
+        let ring = unsafe { &(*scratch_ptr).audio };
+        crate::gameboy::audio::start(ring);
+        self.audio_live = true;
+        self.wake_audio = true;
+        self.dc_q16 = 0;
+        self.frame_start_us = 0;
+        self.stamp = self.stamp.wrapping_add(1);
+    }
+
+    #[panic_unproven(reason = "battery writes reach the SD card through RomStore")]
+    fn save_battery(&mut self) -> bool {
+        let (Some(store), Some(vm)) = (self.store, self.vm_ptr()) else {
+            return false;
+        };
+        let nes = unsafe { Pin::new_unchecked(&mut *vm) };
+        let current = self.current;
+        if let Err(error) = super::battery::save(nes, store, &current) {
+            super::diag::error(current.as_str(), error.message());
+            return false;
+        }
+        true
+    }
+
+    #[no_panic]
+    fn drop_vm(&mut self) {
+        super::diag::stopping();
+        if self.audio_live {
+            crate::gameboy::audio::stop();
+            self.audio_live = false;
+        }
+        if !self.vm_live {
+            return;
+        }
+        if self.scratch != 0 {
+            let scratch = unsafe { &mut *(self.scratch as *mut NesScratch) };
+            // SAFETY: vm_live means init_in_place initialized this pinned VM;
+            // no runner or callback can use it after this synchronous call.
+            unsafe { core::ptr::drop_in_place(scratch.vm.as_mut_ptr()) };
+        }
+        self.vm_live = false;
+    }
+
+    #[no_panic]
+    fn release_session(&mut self) {
+        self.drop_vm();
+        if self.card_held {
+            store::release_card();
+            self.card_held = false;
+        }
+        if self.scratch != 0 {
+            crate::session_scratch::release();
+            self.scratch = 0;
+            self.pool = 0;
+            self.pool_len = 0;
+        }
+    }
+
+    #[panic_unproven(reason = "writes battery RAM to SD before leaving the game")]
+    fn leave(&mut self) -> GameRequest {
+        if self.vm_live && !self.save_battery() {
+            self.phase = Phase::Message("Battery save failed; retry exit");
+            self.stamp = self.stamp.wrapping_add(1);
+            return GameRequest::None;
+        }
+        self.release_session();
+        GameRequest::Quit
+    }
+
+    #[no_panic]
+    fn render_menu<D>(&mut self, target: &mut D)
+    where
+        D: DrawTarget<Color = Rgb444>,
+    {
+        Rectangle::new(
+            Point::zero(),
+            Size::new(DISPLAY_WIDTH as u32, DISPLAY_HEIGHT as u32),
+        )
+        .into_styled(fill(TOKYO_BG))
+        .draw(target)
+        .ok();
+        draw_title_text(target, "NINTENDO NES", 34, TOKYO_FG);
+        let body = MultiMonoTextStyle::new(BODY_FONT, TOKYO_FG);
+        let dim = MultiMonoTextStyle::new(BODY_FONT, TOKYO_COMMENT);
+        let accent = MultiMonoTextStyle::new(BODY_FONT, ACCENT_TITLE);
+        let center = |y| Point::new(DISPLAY_WIDTH / 2, y);
+        match self.phase {
+            Phase::WaitCard => draw_text(
+                target,
+                "Waiting for the SD card...",
+                center(150),
+                body,
+                Alignment::Center,
+            ),
+            Phase::Message(message) => {
+                draw_text(target, message, center(150), body, Alignment::Center);
+                draw_text(
+                    target,
+                    "Copy ROMs to /NES over USB",
+                    center(170),
+                    dim,
+                    Alignment::Center,
+                );
+            }
+            Phase::List => {
+                let selected = self.selected;
+                let count = self.count;
+                if let Some(scratch) = self.scratch_mut() {
+                    let first = selected
+                        .saturating_sub(LIST_ROWS / 2)
+                        .min(count.saturating_sub(LIST_ROWS));
+                    for (row, (index, name)) in scratch
+                        .roms
+                        .iter()
+                        .enumerate()
+                        .take(count)
+                        .skip(first)
+                        .take(LIST_ROWS)
+                        .enumerate()
+                    {
+                        let style = if index == selected { accent } else { body };
+                        let mut line = NesLine::new();
+                        line.push(if index == selected { "> " } else { "  " })
+                            .push(name.as_str());
+                        draw_text(
+                            target,
+                            line.as_str(),
+                            Point::new(6, 62 + row as i32 * 13),
+                            style,
+                            Alignment::Left,
+                        );
+                    }
+                }
+            }
+            Phase::Playing => {}
+        }
+        draw_text(
+            target,
+            "A: play   back: quit",
+            center(312),
+            dim,
+            Alignment::Center,
+        );
+    }
+}
+
+#[no_panic]
+fn init_error(error: InitError) -> &'static str {
+    match error {
+        InitError::Header(_) => "Bad NES ROM header",
+        InitError::UnsupportedMapper(_) | InitError::UnsupportedBoard => "Cartridge not supported",
+        InitError::InsufficientRam => "Not enough NES session memory",
+    }
+}
+
+impl GamePlugin for NesLive {
+    const DISPLAY_NAME: &'static str = "NES";
+    const SCORES_META: ScoresMeta = ScoresMeta {
+        header: b"",
+        sub_unit: "",
+        show_level: false,
+    };
+    const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+    type Options = ();
+    type Scores = ();
+    type Save = ();
+
+    #[no_panic]
+    fn new_session(_ctx: SessionContext, _data: &GameData<Self>) -> Self {
+        Self::empty()
+    }
+
+    #[panic_unproven(reason = "takes shared session storage and card service")]
+    unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
+        let mut this = Self::empty();
+        this.store = store::rom_store();
+        if this.store.is_none() {
+            this.phase = Phase::Message("SD card unavailable");
+        } else if let Some((scratch, pool)) = crate::session_scratch::take_nes() {
+            set_nes_code_base();
+            this.scratch = scratch as *mut NesScratch as usize;
+            this.pool = pool.as_mut_ptr() as usize;
+            this.pool_len = pool.len();
+            this.phase = Phase::WaitCard;
+        } else {
+            this.phase = Phase::Message("NES session is busy");
+        }
+        // SAFETY: caller supplies uninitialized, aligned session storage.
+        unsafe { destination.write(this) };
+    }
+
+    #[panic_unproven(reason = "reads ROM files and initializes the NES core")]
+    fn handle_input(
+        &mut self,
+        c: &GameControls,
+        _data: &mut GameData<Self>,
+    ) -> (bool, GameRequest) {
+        match self.phase {
+            Phase::Playing => {
+                if c.raw.center && c.raw.back {
+                    return (true, self.leave());
+                }
+                self.buttons = controller_buttons(c.raw);
+                (false, GameRequest::None)
+            }
+            Phase::List => {
+                if c.cancel_pressed() {
+                    return (true, self.leave());
+                }
+                if c.menu_previous() {
+                    self.selected = if self.selected == 0 {
+                        self.count.saturating_sub(1)
+                    } else {
+                        self.selected - 1
+                    };
+                } else if c.menu_next() {
+                    self.selected = if self.selected + 1 >= self.count {
+                        0
+                    } else {
+                        self.selected + 1
+                    };
+                } else if c.confirm_pressed() || c.a == ButtonAction::Pressed {
+                    if let Some(name) = self.selected_name() {
+                        self.start_named(name);
+                    }
+                } else {
+                    return (false, GameRequest::None);
+                }
+                self.stamp = self.stamp.wrapping_add(1);
+                (true, GameRequest::None)
+            }
+            Phase::WaitCard | Phase::Message(_) => {
+                if c.cancel_pressed() {
+                    return (true, self.leave());
+                }
+                (false, GameRequest::None)
+            }
+        }
+    }
+
+    #[panic_unproven(reason = "acquires shared SD card and initializes selected ROM")]
+    fn tick(&mut self, _now_ms: u64, _data: &mut GameData<Self>) -> GameRequest {
+        match self.phase {
+            Phase::WaitCard => {
+                if self.store.is_some_and(|store| store.acquire()) {
+                    self.card_held = true;
+                    if let Some(name) = store::take_rom_request(RomFolder::Nes) {
+                        super::diag::autostart(name.as_str(), None);
+                        self.refresh_list();
+                        self.start_named(name);
+                    } else {
+                        self.refresh_list();
+                    }
+                }
+            }
+            Phase::List | Phase::Message(_) => {
+                if let Some(name) = store::take_rom_request(RomFolder::Nes) {
+                    super::diag::autostart(name.as_str(), None);
+                    self.refresh_list();
+                    self.start_named(name);
+                }
+            }
+            Phase::Playing => {
+                self.stamp = self.stamp.wrapping_add(1);
+                super::diag::tick(self.current.as_str());
+            }
+        }
+        GameRequest::None
+    }
+
+    #[no_panic]
+    fn is_frozen(&self) -> bool {
+        false
+    }
+
+    #[no_panic]
+    fn visual_key(&self, _now_ms: u64) -> u64 {
+        u64::from(self.stamp)
+    }
+
+    #[no_panic]
+    fn stamp(&self) -> u32 {
+        self.stamp
+    }
+
+    #[no_panic]
+    fn take_audio_event(&mut self) -> Option<crate::GameAudioEvent> {
+        core::mem::take(&mut self.wake_audio).then_some(crate::GameAudioEvent::NesStream)
+    }
+
+    #[no_panic]
+    fn content_rows(&self, display_w: i32, display_h: i32) -> Option<(i32, i32)> {
+        if self.phase != Phase::Playing || self.first_draws == 0 {
+            return None;
+        }
+        let top = (display_h - VIEW_HEIGHT) / 2;
+        let _ = display_w;
+        Some((top, top + VIEW_HEIGHT))
+    }
+
+    #[no_panic]
+    fn preferred_frame_rate_millihz(&self) -> Option<u32> {
+        (self.phase == Phase::Playing).then_some(match self.region {
+            Region::Ntsc => 60_099,
+            Region::Pal => 50_007,
+        })
+    }
+
+    #[no_panic]
+    fn prepare_draw(&mut self) {
+        if self.phase == Phase::Playing {
+            self.frame_started = false;
+            self.frame_complete = false;
+            self.frame_next_line = 0;
+            self.first_draws = self.first_draws.saturating_add(1);
+        }
+    }
+
+    #[no_panic]
+    fn draw<D>(
+        &mut self,
+        target: &mut D,
+        _needs_full: bool,
+        _back_idx: usize,
+        _data: &GameData<Self>,
+    ) -> bool
+    where
+        D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes,
+    {
+        if self.phase == Phase::Playing {
+            return false;
+        }
+        self.render_menu(target);
+        true
+    }
+
+    #[panic_unproven(reason = "draws and advances NES scanlines through synchronous callbacks")]
+    fn draw_raw(&mut self, mut buf: StripBuf<'_>, _data: &GameData<Self>) -> bool {
+        if self.phase != Phase::Playing {
+            return true;
+        }
+        let top = (buf.display_h - VIEW_HEIGHT) / 2;
+        buf.letterbox(0, top, buf.display_w, VIEW_HEIGHT);
+        if self.frame_complete {
+            return true;
+        }
+        let screen_bottom = buf.window_y0 + buf.rows.len() as i32;
+        if screen_bottom <= top {
+            return true;
+        }
+        let Some(vm) = self.vm_ptr() else {
+            return true;
+        };
+        let mut nes = unsafe { Pin::new_unchecked(&mut *vm) };
+        let buttons = super::diag::joypad().unwrap_or(self.buttons);
+        let target_end = ((screen_bottom - top).clamp(0, VIEW_HEIGHT) as usize)
+            .saturating_add(FIRST_SOURCE_LINE)
+            .min(LAST_SOURCE_LINE);
+        nes.as_mut()
+            .host_mut()
+            .begin_strip(buf.rows, buf.window_y0, buf.display_h);
+        if !self.frame_started {
+            nes.as_mut().set_buttons(buttons);
+            self.frame_started = true;
+            self.frame_start_us = Instant::now().as_micros() as u32;
+        }
+        // Sampling is enabled only around this synchronous CPU advancement;
+        // it is disabled before this strip call can return or migrate.
+        let samples = unsafe { &mut (*(self.scratch as *mut NesScratch)).profiler };
+        let sampled = super::diag::draw_begin(samples);
+        let mut complete = false;
+        while self.frame_next_line < target_end && !complete {
+            complete = nes.as_mut().step_scanline();
+            self.frame_next_line = if complete {
+                LAST_SOURCE_LINE + 8
+            } else {
+                usize::from(nes.as_ref().context().scanline)
+            };
+        }
+        if target_end == LAST_SOURCE_LINE && !complete {
+            while !complete {
+                complete = nes.as_mut().step_scanline();
+            }
+        }
+        super::diag::draw_end(sampled);
+        if complete {
+            let elapsed = (Instant::now().as_micros() as u32).wrapping_sub(self.frame_start_us);
+            super::diag::frame_done(elapsed, samples);
+            let host = nes.as_mut().host_mut();
+            let (ring, samples) = host.take_audio_samples();
+            crate::gameboy::audio::push_nes(ring, samples, &mut self.dc_q16);
+        }
+        nes.as_mut().host_mut().end_strip();
+        self.frame_complete = complete;
+        true
+    }
+}
+
+#[cfg(target_os = "none")]
+#[no_panic]
+fn set_nes_code_base() {
+    unsafe extern "C" {
+        static __nes_code_start: u8;
+    }
+    super::diag::code_loaded((&raw const __nes_code_start) as usize as u32);
+}
+
+#[cfg(not(target_os = "none"))]
+#[no_panic]
+fn set_nes_code_base() {}
+
+/// Core serializes controller 1 from bit 15 (A) through bit 8 (Right).
+#[no_panic]
+fn controller_buttons(raw: RawButtons) -> u16 {
+    (u16::from(raw.a) << 15)
+        | (u16::from(raw.b) << 14)
+        | (u16::from(raw.back) << 13)
+        | (u16::from(raw.center || raw.start) << 12)
+        | (u16::from(raw.up) << 11)
+        | (u16::from(raw.down) << 10)
+        | (u16::from(raw.left) << 9)
+        | (u16::from(raw.right) << 8)
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn radio_buttons_reach_controller_one_in_serial_order() {
+        let buttons = [
+            RawButtons {
+                a: true,
+                ..RawButtons::default()
+            },
+            RawButtons {
+                b: true,
+                ..RawButtons::default()
+            },
+            RawButtons {
+                back: true,
+                ..RawButtons::default()
+            },
+            RawButtons {
+                center: true,
+                ..RawButtons::default()
+            },
+            RawButtons {
+                up: true,
+                ..RawButtons::default()
+            },
+            RawButtons {
+                down: true,
+                ..RawButtons::default()
+            },
+            RawButtons {
+                left: true,
+                ..RawButtons::default()
+            },
+            RawButtons {
+                right: true,
+                ..RawButtons::default()
+            },
+        ];
+        for (index, raw) in buttons.into_iter().enumerate() {
+            assert_eq!(controller_buttons(raw), 0x8000 >> index);
+        }
+        assert_eq!(controller_buttons(RawButtons::default()), 0);
+        assert_eq!(
+            controller_buttons(RawButtons {
+                start: true,
+                ..RawButtons::default()
+            }),
+            0x1000
+        );
+    }
+}
+
+#[cfg(test)]
+mod plugin_bench_tests {
+    extern crate std;
+
+    use super::*;
+    use core::mem::MaybeUninit;
+    use std::{boxed::Box, vec};
+    use supren_nes::{
+        bench::{self, BenchCase, BenchHost},
+        instance::Host,
+    };
+
+    use crate::{
+        gameboy::audio::{self, GbVoice},
+        plugin::GameData,
+    };
+
+    const CACHE_BYTES: usize = 64 * 1024;
+    const STRIP_ROWS: usize = 32;
+    const DISPLAY_HEIGHT: i32 = 320;
+    const FRAMES: usize = 6;
+
+    struct MemoryStore {
+        bytes: &'static [u8],
+    }
+
+    impl RomStore for MemoryStore {
+        fn acquire(&self) -> bool {
+            true
+        }
+        fn list(&self, _: RomFolder, _: &mut [RomName]) -> Option<usize> {
+            Some(0)
+        }
+        fn open(&self, _: RomFolder, _: &RomName, layout: &mut RomLayout) -> Result<(), OpenError> {
+            *layout = layout_for(self.bytes.len());
+            Ok(())
+        }
+        fn read_sectors(&self, lba: u32, out: &mut [u8]) -> bool {
+            let start = lba as usize * store::SECTOR;
+            for (offset, byte) in out.iter_mut().enumerate() {
+                *byte = self.bytes.get(start + offset).copied().unwrap_or(0);
+            }
+            true
+        }
+        fn write_sectors(&self, _: u32, _: &[u8]) -> bool {
+            false
+        }
+        fn open_save(
+            &self,
+            _: RomFolder,
+            _: &RomName,
+            _: u32,
+            _: &mut RomLayout,
+        ) -> Result<(), OpenError> {
+            Err(OpenError::NotFound)
+        }
+    }
+
+    fn layout_for(len: usize) -> RomLayout {
+        let mut layout = RomLayout {
+            len: len as u32,
+            extents: [store::Extent::default(); store::EXTENTS_MAX],
+            extent_count: 1,
+        };
+        layout.extents[0] = store::Extent {
+            file_sector: 0,
+            lba: 0,
+            sectors: len.div_ceil(store::SECTOR) as u32,
+        };
+        layout
+    }
+
+    struct Harness {
+        live: NesLive,
+        _scratch: Box<MaybeUninit<NesScratch>>,
+        _pool: Box<[u8]>,
+    }
+
+    impl Harness {
+        fn new(case: BenchCase) -> Self {
+            let mut source = BenchHost::new(case);
+            let mut bytes = vec![0; source.rom_len() as usize];
+            for (offset, byte) in bytes.iter_mut().enumerate() {
+                *byte = source.rom_read(offset as u32);
+            }
+            let store: &'static MemoryStore = Box::leak(Box::new(MemoryStore {
+                bytes: Box::leak(bytes.into_boxed_slice()),
+            }));
+            let mut scratch = Box::new(MaybeUninit::<NesScratch>::uninit());
+            let scratch_ptr = scratch.as_mut_ptr();
+            unsafe { NesScratch::reset_in_place(scratch_ptr) };
+            let mut pool = vec![0; CACHE_BYTES].into_boxed_slice();
+            let mut live = NesLive::empty();
+            live.store = Some(store);
+            live.scratch = scratch_ptr as usize;
+            live.pool = pool.as_mut_ptr() as usize;
+            live.pool_len = pool.len();
+            live.start_named(RomName::new(b"bench.nes").unwrap());
+            assert!(matches!(live.phase, Phase::Playing));
+            Self {
+                live,
+                _scratch: scratch,
+                _pool: pool,
+            }
+        }
+
+        fn nes(&self) -> Pin<&mut Nes<NesHost>> {
+            let ptr = self.live.vm_ptr().unwrap();
+            unsafe { Pin::new_unchecked(&mut *ptr) }
+        }
+    }
+
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            self.live.drop_vm();
+            // This harness owns independent allocations, never session_scratch::TAKEN.
+            self.live.scratch = 0;
+            self.live.pool = 0;
+            self.live.pool_len = 0;
+        }
+    }
+
+    fn live_state_digest(vm: &Nes<NesHost>) -> u32 {
+        let host = vm.host().test_trace();
+        let cpu = &vm.context().nes_cpu;
+        let mut hash = host.digest();
+        for value in [
+            host.audio_hash,
+            host.audio_samples,
+            host.frames,
+            host.lines,
+            u32::from(cpu.PC),
+            u32::from(cpu.cycles),
+        ] {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+            }
+        }
+        for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, unsafe { cpu.c2rust_unnamed.P }] {
+            hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+        }
+        for &byte in &cpu.cpu_ram[..256] {
+            hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+        }
+        hash
+    }
+
+    #[test]
+    fn plugin_scanline_session_matches_direct_core_for_bench_roms() {
+        let _audio_guard = audio::TEST_AUDIO_LOCK.lock().unwrap();
+        for case in BenchCase::ALL {
+            let mut direct_slot = Box::new(MaybeUninit::<Nes<BenchHost>>::uninit());
+            let mut direct = unsafe {
+                Nes::init_in_place(direct_slot.as_mut_ptr(), BenchHost::new(case)).unwrap()
+            };
+            let mut plugin = Harness::new(case);
+            let data = GameData::<NesLive>::default();
+            let mut voice = GbVoice::new_nes();
+            let mut mix = [0u32; 64];
+
+            for frame in 0..FRAMES {
+                let prior_audio_samples = direct.as_ref().host().audio_samples;
+                direct.as_mut().run_frame();
+                plugin.live.prepare_draw();
+                for y0 in (0..DISPLAY_HEIGHT).step_by(STRIP_ROWS) {
+                    let mut rows: [supren_render::PixelRow; STRIP_ROWS] =
+                        [[[0; 3]; 120]; STRIP_ROWS];
+                    let strip = StripBuf {
+                        rows: &mut rows,
+                        window_y0: y0,
+                        display_w: 240,
+                        display_h: DISPLAY_HEIGHT,
+                        back_idx: frame & 1,
+                    };
+                    assert!(plugin.live.draw_raw(strip, &data));
+                }
+                assert!(
+                    plugin.live.frame_complete,
+                    "{case:?} frame {frame} did not finish"
+                );
+                let before = {
+                    let vm = plugin.nes();
+                    let vm_ref = vm.as_ref();
+                    let trace = vm_ref.host().test_trace();
+                    (
+                        trace.digest(),
+                        trace.lines,
+                        trace.frames,
+                        trace.audio_hash,
+                        trace.audio_samples,
+                    )
+                };
+                let mut duplicate_rows: [supren_render::PixelRow; STRIP_ROWS] =
+                    [[[0; 3]; 120]; STRIP_ROWS];
+                let duplicate = StripBuf {
+                    rows: &mut duplicate_rows,
+                    window_y0: DISPLAY_HEIGHT - STRIP_ROWS as i32,
+                    display_w: 240,
+                    display_h: DISPLAY_HEIGHT,
+                    back_idx: frame & 1,
+                };
+                assert!(plugin.live.draw_raw(duplicate, &data));
+                let after = {
+                    let vm = plugin.nes();
+                    let vm_ref = vm.as_ref();
+                    let trace = vm_ref.host().test_trace();
+                    (
+                        trace.digest(),
+                        trace.lines,
+                        trace.frames,
+                        trace.audio_hash,
+                        trace.audio_samples,
+                    )
+                };
+                assert_eq!(after, before, "duplicate completed draw advanced frame");
+
+                let direct_ref = direct.as_ref();
+                let direct_host = direct_ref.host();
+                let plugin_vm = plugin.nes();
+                let plugin_ref = plugin_vm.as_ref();
+                let trace = plugin_ref.host().test_trace();
+                assert_eq!(
+                    trace.digest(),
+                    direct_host.digest(),
+                    "{case:?} frame {frame} pixels"
+                );
+                assert_eq!(
+                    trace.lines, direct_host.lines,
+                    "{case:?} frame {frame} line callbacks"
+                );
+                assert_eq!(
+                    trace.frames, direct_host.frames,
+                    "{case:?} frame {frame} frame callbacks"
+                );
+                assert_eq!(
+                    trace.audio_hash, direct_host.audio_hash,
+                    "{case:?} frame {frame} audio hash"
+                );
+                assert_eq!(
+                    trace.audio_samples, direct_host.audio_samples,
+                    "{case:?} frame {frame} audio sample callbacks"
+                );
+                assert_eq!(
+                    live_state_digest(plugin_vm.as_ref().get_ref()),
+                    bench::state_digest(direct.as_ref().get_ref()),
+                    "{case:?} frame {frame} machine state"
+                );
+                assert_eq!(
+                    plugin_vm.as_ref().host().test_output_state(),
+                    (false, 0),
+                    "strip/audio staging leaked after frame"
+                );
+
+                let mut consumed = (direct_host.audio_samples - prior_audio_samples) as usize;
+                while consumed != 0 {
+                    let block = consumed.min(mix.len());
+                    voice.mix_into(&mut mix[..block], 100);
+                    consumed -= block;
+                }
+                let (written, read) = audio::test_counts();
+                assert_eq!(
+                    written, trace.audio_samples,
+                    "{case:?} audio samples not queued exactly once"
+                );
+                assert!(
+                    written.wrapping_sub(read) <= 2048,
+                    "{case:?} audio ring overflow"
+                );
+            }
+            let plugin_vm = plugin.nes();
+            let plugin_ref = plugin_vm.as_ref();
+            let trace = plugin_ref.host().test_trace();
+            assert_eq!(
+                trace.frames, FRAMES as u32,
+                "{case:?} missed or duplicated frames"
+            );
+            drop(direct);
+            unsafe { core::ptr::drop_in_place(direct_slot.as_mut_ptr()) };
+        }
+    }
+}
+
+impl Drop for NesLive {
+    #[no_panic]
+    fn drop(&mut self) {
+        self.release_session();
+    }
+}
+
+#[no_panic]
+fn draw_text<D: DrawTarget<Color = Rgb444>>(
+    target: &mut D,
+    text: &str,
+    position: Point,
+    style: MultiMonoTextStyle<'_, Rgb444>,
+    alignment: Alignment,
+) {
+    supren_render::text::draw_text(target, text, position, style, alignment);
+}
+
+struct NesLine {
+    bytes: [u8; 40],
+    len: usize,
+}
+
+impl NesLine {
+    #[no_panic]
+    fn new() -> Self {
+        Self {
+            bytes: [0; 40],
+            len: 0,
+        }
+    }
+
+    #[no_panic]
+    fn push(&mut self, text: &str) -> &mut Self {
+        for &byte in text.as_bytes() {
+            if let Some(slot) = self.bytes.get_mut(self.len) {
+                *slot = byte;
+                self.len += 1;
+            }
+        }
+        self
+    }
+
+    #[no_panic]
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(self.bytes.get(..self.len).unwrap_or_default()).unwrap_or_default()
+    }
+}

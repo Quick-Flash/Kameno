@@ -1393,7 +1393,7 @@ unsafe extern "C" fn nes_plp(mut nes: *mut nes_t, address: uint16_t) {
     (*nes).nes_cpu.c2rust_unnamed.P = ((*nes).nes_cpu.c2rust_unnamed.P as ::core::ffi::c_int
         & !(NES_FLAG_B as uint8_t as ::core::ffi::c_int))
         as uint8_t;
-    (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.I() == 0;
+    let _ = (*nes).nes_cpu.c2rust_unnamed.c2rust_unnamed.I() == 0;
 }
 #[inline]
 #[cfg_attr(

@@ -16,6 +16,8 @@ pub struct SystemTelemetry {
     pub scheduler0_overhead_x10: AtomicU32,
     /// Core 1 scheduler-overhead, scaled ×10.
     pub scheduler1_overhead_x10: AtomicU32,
+    /// Filtered battery voltage in mV. 0 = no reading.
+    pub battery_mv: AtomicU32,
 }
 
 impl SystemTelemetry {
@@ -26,6 +28,7 @@ impl SystemTelemetry {
             cpu1_load_x10: AtomicU32::new(0),
             scheduler0_overhead_x10: AtomicU32::new(0),
             scheduler1_overhead_x10: AtomicU32::new(0),
+            battery_mv: AtomicU32::new(0),
         }
     }
 
@@ -55,6 +58,14 @@ impl SystemTelemetry {
 
     pub fn scheduler1_overhead_x10(&self) -> u32 {
         self.scheduler1_overhead_x10.load(Ordering::Relaxed)
+    }
+
+    pub fn battery_mv(&self) -> u32 {
+        self.battery_mv.load(Ordering::Relaxed)
+    }
+
+    pub fn set_battery_mv(&self, mv: u32) {
+        self.battery_mv.store(mv, Ordering::Relaxed);
     }
 
     /// Update CPU load from the cpu_monitor snapshot. `core0_pct` and

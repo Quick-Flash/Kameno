@@ -81,6 +81,12 @@ where
         self.address = address;
     }
 
+    /// Borrow the bus for other devices sharing it.
+    #[no_panic]
+    pub fn i2c(&mut self) -> &mut I2C {
+        &mut self.i2c
+    }
+
     /// Consume driver and return the underlying I2C bus
     #[no_panic]
     pub fn free(self) -> I2C {

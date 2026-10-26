@@ -13,12 +13,16 @@ use supren_no_panic::no_panic;
 
 use crate::drone_sim::renderer::Scratch as DroneScratch;
 use crate::gameboy::cart::GbScratch;
+use crate::nes::NesScratch;
 
 /// Bytes past the drone sim's scratch, which only the Game Boy's ROM cache
 /// uses: Pokémon Puzzle Challenge reads ~75 KB of ROM a second in play, and
 /// with 64 KB more its cache misses fall from ~29 a frame to under one (host,
 /// `miss_bursts` with input); the other titles gain little past 32 KB.
 const GB_CACHE_EXTRA: usize = 64 * 1024;
+/// NES cache profile uses the measured 64 KiB candidate, leaving the rest of
+/// the shared Game Boy reservation unused instead of consuming a larger pool.
+const NES_CACHE_BYTES: usize = 64 * 1024;
 /// Size of the shared buffers.
 pub const SESSION_BYTES: usize = core::mem::size_of::<DroneScratch>() + GB_CACHE_EXTRA;
 
@@ -28,6 +32,7 @@ pub const SESSION_BYTES: usize = core::mem::size_of::<DroneScratch>() + GB_CACHE
 struct Buffers([u8; SESSION_BYTES]);
 const _: () = assert!(core::mem::align_of::<DroneScratch>() <= 8);
 const _: () = assert!(core::mem::align_of::<GbScratch>() <= 8);
+const _: () = assert!(core::mem::align_of::<NesScratch>() <= 8);
 
 struct Shared(UnsafeCell<Buffers>);
 // SAFETY: `TAKEN` grants exclusive access for a whole session; release
@@ -44,6 +49,7 @@ static TAKEN: AtomicBool = AtomicBool::new(false);
 static LAST: AtomicU8 = AtomicU8::new(GB);
 const DRONE: u8 = 0;
 const GB: u8 = 1;
+const NES: u8 = 2;
 
 #[no_panic]
 fn take() -> Option<*mut u8> {
@@ -96,6 +102,36 @@ pub fn take_gb() -> Option<(&'static mut GbScratch, &'static mut [u8])> {
     }
 }
 
+/// The pinned NES VM scratch and page pool after it, or `None` while another
+/// session owns the shared storage. `.nes_ramfunc` overlays `.gb_session`.
+#[no_panic]
+pub(crate) fn take_nes() -> Option<(&'static mut NesScratch, &'static mut [u8])> {
+    let buffers = take()?;
+    LAST.store(NES, Ordering::Relaxed);
+    let Some(code) = load_nes_code(buffers) else {
+        release();
+        return None;
+    };
+    let fixed = code.next_multiple_of(8);
+    let pool = fixed + core::mem::size_of::<NesScratch>();
+    let Some(pool_len) = core::mem::size_of::<Buffers>()
+        .checked_sub(pool)
+        .map(|remaining| remaining.min(NES_CACHE_BYTES))
+    else {
+        release();
+        return None;
+    };
+    // SAFETY: `take` grants exclusive access. The code, NES scratch and page
+    // pool are disjoint, 8-aligned ranges within the fixed reservation.
+    unsafe {
+        let scratch_ptr = buffers.add(fixed).cast::<NesScratch>();
+        NesScratch::reset_in_place(scratch_ptr);
+        let scratch = &mut *scratch_ptr;
+        let pool = core::slice::from_raw_parts_mut(buffers.add(pool), pool_len);
+        Some((scratch, pool))
+    }
+}
+
 /// Copies the hot code to `buffers` and returns its length; `None` if the
 /// buffers are not where it was linked to run.
 #[cfg(target_os = "none")]
@@ -129,6 +165,33 @@ fn load_gb_code(buffers: *mut u8) -> Option<usize> {
 #[cfg(not(target_os = "none"))]
 #[no_panic]
 fn load_gb_code(_buffers: *mut u8) -> Option<usize> {
+    Some(0)
+}
+
+#[cfg(target_os = "none")]
+#[no_panic]
+fn load_nes_code(buffers: *mut u8) -> Option<usize> {
+    unsafe extern "C" {
+        static __nes_code_start: u8;
+        static __nes_code_end: u8;
+        static __nes_code_load: u8;
+    }
+    let start = (&raw const __nes_code_start).cast_mut();
+    let len = (&raw const __nes_code_end) as usize - start as usize;
+    if core::hint::black_box(start as usize) != core::hint::black_box(buffers as usize) {
+        return None;
+    }
+    // SAFETY: `.nes_code` overlays `.gb_session`; the image is in flash.
+    unsafe {
+        core::ptr::copy_nonoverlapping(&raw const __nes_code_load, start, len);
+        core::arch::asm!("dsb", "isb");
+    }
+    Some(len)
+}
+
+#[cfg(not(target_os = "none"))]
+#[no_panic]
+fn load_nes_code(_buffers: *mut u8) -> Option<usize> {
     Some(0)
 }
 

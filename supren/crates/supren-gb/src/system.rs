@@ -8,7 +8,6 @@
 //! opcode-fetch observations remain in the CPU step; real device execution
 //! additionally consumes STOP padding and resolves its hardware state here.
 
-
 use crate::core::{self, Gb, Host};
 
 const RUNNING: u8 = 0;
@@ -27,19 +26,11 @@ pub enum Step {
     Stopped,
 }
 
-
-
-
-
-
-
 /// Advance one instruction or bounded device event.
 ///
 /// # Safety
 /// `gb` must point to a live, exclusively accessed initialized core, with valid
 /// ROM/RAM/audio callbacks and state. A stopped result consumes no clock time.
-
-
 
 impl<H: Host> Gb<H> {
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]

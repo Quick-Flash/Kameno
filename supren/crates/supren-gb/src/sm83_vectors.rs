@@ -19,8 +19,6 @@ use crate::{core, sm83_test_bus};
 const VECTOR_FILE_COUNT: usize = 500;
 const VECTORS_PER_FILE: usize = 1_000;
 
-
-
 #[derive(Deserialize)]
 struct Vector {
     name: String,
@@ -68,17 +66,17 @@ fn vector_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-
-
-
-
-fn compare_vector(vector: &Vector, gb: &mut core::Gb<VectorHost>, bus: &mut sm83_test_bus::FlatBus) {
+fn compare_vector(
+    vector: &Vector,
+    gb: &mut core::Gb<VectorHost>,
+    bus: &mut sm83_test_bus::FlatBus,
+) {
     bus.reset_case();
     for &(address, value) in &vector.initial.ram {
         bus.initialize(address, value);
     }
 
-     {
+    {
         gb.reset();
         gb.set_registers(&vector.initial);
         gb.counter.div_count = 0;
@@ -178,7 +176,8 @@ fn compare_vector(vector: &Vector, gb: &mut core::Gb<VectorHost>, bus: &mut sm83
         // RGBDS leaves STOP and HALT elapsed cycles unspecified. Keep state,
         // memory, and bus checks; compare elapsed cycles only when defined.
         if !vector.name.starts_with("10 ") && !vector.name.starts_with("76 ") {
-            let elapsed_t_cycles = gb.counter.div_count as usize + gb.hram_io[core::IO_DIV].0 as usize * 256;
+            let elapsed_t_cycles =
+                gb.counter.div_count as usize + gb.hram_io[core::IO_DIV].0 as usize * 256;
             assert_eq!(
                 elapsed_t_cycles,
                 vector.cycles.len() * 4,
@@ -248,8 +247,6 @@ impl core::Host for ZeroRom {
     }
 }
 
-
-
 /// Mapped-bus check of the 16-bit read at `0xFFFF`, using SM83 vectors as the
 /// expected source. Each case that begins at PC `0xFFFF` with both bytes in its
 /// initial RAM must read `ram[0x0000] << 8 | ram[0xFFFF]`.
@@ -275,14 +272,19 @@ fn mapped_read16_at_ffff_matches_vectors() {
             gb.set_interrupt_enable(last);
             let value = gb.read16(0xffff);
             let expected = u16::from(zero) << 8 | u16::from(last);
-            assert_eq!(value, expected, "vector {} in {}", vector.name, file.display());
+            assert_eq!(
+                value,
+                expected,
+                "vector {} in {}",
+                vector.name,
+                file.display()
+            );
             checked += 1;
         }
     }
     assert!(checked > 0, "no FFFF vector cases were checked");
     std::eprintln!("mapped 16-bit FFFF reads checked against vectors: {checked}");
 }
-
 
 impl<H: core::Host> core::Gb<H> {
     fn set_registers(&mut self, state: &State) {

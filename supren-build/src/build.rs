@@ -413,7 +413,7 @@ pub fn build_probe_release_elf_quiet(project_root: &Path) -> Result<std::path::P
         .iter_mut()
         .find(|arg| arg.contains("defmt-rtt-transport"))
     {
-        features.push_str(",rtt-nonblocking,gb-diagnostics");
+        features.push_str(",rtt-nonblocking,gb-diagnostics,nes-diagnostics");
     }
     run_command_quiet("cargo", args, project_root, DEFMT_ENV)?;
     Ok(probe_elf_path(project_root, true))

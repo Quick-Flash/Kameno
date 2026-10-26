@@ -214,7 +214,11 @@ fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), Dyn
 
         if parts.len() >= 5
             && parts[4].starts_with('.')
-            && let (Ok(addr), Ok(size)) = (parse_address(parts[0]), parse_address(parts[2]))
+            && let (Ok(addr), Ok(load_addr), Ok(size)) = (
+                parse_address(parts[0]),
+                parse_address(parts[1]),
+                parse_address(parts[2]),
+            )
             && size > 0
         {
             for region in regions.iter_mut() {
@@ -223,11 +227,22 @@ fn parse_memory_map(path: &Path, regions: &mut [MemoryRegion]) -> Result<(), Dyn
                         // Core-0 stack starts beyond allocated section span.
                         // Alignment gaps cannot be reclaimed by that stack.
                         region.used = region.used.max(addr + size - region.origin);
-                    } else {
+                    } else if region.name != "FLASH" {
                         region.used += size;
                     }
                     break;
                 }
+            }
+
+            // Count each output section's stored image in FLASH. This catches
+            // initialized RAM data and both overlay images; VMA=LMA sections
+            // are still counted only once because FLASH comes only from LMA.
+            if let Some(flash) = regions.iter_mut().find(|region| {
+                region.name == "FLASH"
+                    && load_addr >= region.origin
+                    && load_addr < region.origin + region.length
+            }) {
+                flash.used += size;
             }
         }
     }
@@ -348,6 +363,50 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         result.unwrap();
         assert_eq!(regions[0].used, 0x900);
+    }
+
+    #[test]
+    fn reports_flash_load_images_and_ram_overlay_high_water_once() {
+        let root = std::env::temp_dir().join(format!("supren-overlay-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let memory_x = root.join("memory.x");
+        let memory_map = root.join("memory.map");
+        std::fs::write(
+            &memory_x,
+            concat!(
+                "MEMORY {\n",
+                "    FLASH : ORIGIN = 0x10000000, LENGTH = 1M\n",
+                "    RAM : ORIGIN = 0x20000000, LENGTH = 512K\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &memory_map,
+            concat!(
+                "     VMA      LMA     Size Align Out     In      Symbol\n",
+                "10000000 10000000      100     8 .text\n",
+                "20000000 10000100       80     8 .data\n",
+                "20000100 20000100      200     8 .gb_session\n",
+                "20000100 10000180       80     8 .gb_code\n",
+                "20000100 10000200       90     8 .nes_code\n",
+            ),
+        )
+        .unwrap();
+
+        let mut regions = parse_memory_x(&memory_x).unwrap();
+        assert_eq!(
+            regions
+                .iter()
+                .map(|region| region.name.as_str())
+                .collect::<Vec<_>>(),
+            ["FLASH", "RAM"]
+        );
+        parse_memory_map(&memory_map, &mut regions).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(regions[0].used, 0x290); // text + data + both overlay images
+        assert_eq!(regions[1].used, 0x300); // physical RAM high-water mark
     }
 
     #[test]

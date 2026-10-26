@@ -232,9 +232,17 @@ extend_registry! {
         baud: CrsfBaud = CrsfBaud::Baud1870k,
         arm_switch: ArmSwitch = ArmSwitch::None,
     }
+    // Battery sense on ADS7830 CH0. Own entity for the same reason.
+    pub struct BatterySettings {
+        // Battery volts per ADC-pin volt, x1000. Equal divider resistors = 2000.
+        voltage_scale: u16 = 2000 in 2000..=4000 by 1,
+        // PT1 filter time constant.
+        filter_time_s: u8 = 10 in 1..=60,
+    }
     registry {
         hardware_settings: HardwareSettings,
         elrs_settings: ElrsSettings,
+        battery_settings: BatterySettings,
     }
 }
 

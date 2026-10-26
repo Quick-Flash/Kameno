@@ -2352,7 +2352,7 @@ pub unsafe extern "C" fn nes_sram_load(mut nes: *mut nes_t) -> ::core::ffi::c_in
     if !(*nes).nes_mapper.mapper_battery.is_null()
         && (*nes).nes_mapper.mapper_battery_size != 0 as uint32_t
     {
-        let mut got_battery: size_t = 0;
+        let mut _got_battery: size_t = 0;
         if nes_state_build_path(
             &raw mut (*nes).nes_rom.rom_path as *mut ::core::ffi::c_char,
             NES_STATE_SRAM_EXT.as_ptr(),
@@ -2374,7 +2374,7 @@ pub unsafe extern "C" fn nes_sram_load(mut nes: *mut nes_t) -> ::core::ffi::c_in
             0 as ::core::ffi::c_int,
             (*nes).nes_mapper.mapper_battery_size as size_t,
         );
-        got_battery = nes_fread(
+        _got_battery = nes_fread(
             (*nes).nes_mapper.mapper_battery as *mut ::core::ffi::c_void,
             1 as size_t,
             (*nes).nes_mapper.mapper_battery_size as size_t,

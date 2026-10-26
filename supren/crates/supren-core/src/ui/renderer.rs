@@ -94,6 +94,55 @@ struct SgrpState {
     category: Option<&'static str>,
 }
 
+/// Converts a millihertz frame rate into an exact sequence of microsecond
+/// intervals. Remainder accumulation distributes fractional microseconds
+/// across frames without long-term drift.
+pub struct FrameCadence {
+    rate_millihz: core::num::NonZeroU32,
+    remainder: u64,
+}
+
+impl FrameCadence {
+    #[no_panic]
+    pub fn new(rate_millihz: u32) -> Self {
+        Self {
+            rate_millihz: core::num::NonZeroU32::new(rate_millihz)
+                .unwrap_or(core::num::NonZeroU32::MIN),
+            remainder: 0,
+        }
+    }
+
+    #[no_panic]
+    pub fn rate_millihz(&self) -> u32 {
+        self.rate_millihz.get()
+    }
+
+    #[no_panic]
+    pub fn set_rate_millihz(&mut self, rate_millihz: u32) {
+        let rate_millihz = core::num::NonZeroU32::new(rate_millihz)
+            .unwrap_or(core::num::NonZeroU32::MIN);
+        if self.rate_millihz != rate_millihz {
+            self.rate_millihz = rate_millihz;
+            self.remainder = 0;
+        }
+    }
+
+    #[no_panic]
+    pub fn next_interval_us(&mut self) -> u64 {
+        const MICROS_PER_SECOND_MILLI: u64 = 1_000_000_000;
+
+        let rate = core::num::NonZeroU64::from(self.rate_millihz);
+        let interval = MICROS_PER_SECOND_MILLI / rate;
+        self.remainder += MICROS_PER_SECOND_MILLI % rate;
+        if self.remainder >= rate.get() {
+            self.remainder -= rate.get();
+            interval + 1
+        } else {
+            interval
+        }
+    }
+}
+
 impl SgrpState {
     #[no_panic]
     fn new() -> Self {
@@ -381,6 +430,12 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     elrs_revision: u32,
     elrs_bytes: [u8; 16],
     elrs_bytes_len: usize,
+    battery_bytes: [u8; 8],
+    battery_bytes_len: usize,
+    /// Shown battery voltage in 0.01 V, 0 = no reading.
+    battery_centivolts: u16,
+    /// Readout changed since the last strip render.
+    battery_dirty: bool,
 }
 
 impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
@@ -451,6 +506,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             elrs_revision: 0,
             elrs_bytes: [0; 16],
             elrs_bytes_len: 0,
+            battery_bytes: [0; 8],
+            battery_bytes_len: 0,
+            battery_centivolts: 0,
+            battery_dirty: false,
         }
     }
 
@@ -460,6 +519,31 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             self.menu_system.current_page,
             MenuState::Elrs | MenuState::ElrsConfig
         )
+    }
+
+    #[no_panic]
+    pub fn update_battery_settings_snapshot(&mut self, bytes: &[u8]) {
+        let len = bytes.len().min(self.battery_bytes.len());
+        if let (Some(dst), Some(src)) = (self.battery_bytes.get_mut(..len), bytes.get(..len)) {
+            dst.copy_from_slice(src);
+        }
+        self.battery_bytes_len = len;
+        if matches!(self.menu_system.current_page, MenuState::SettingsGroup(5)) {
+            self.buffer_page_kind = None;
+        }
+    }
+
+    /// Feeds the latest battery voltage. Returns true when the shown
+    /// readout changes, so the caller renders its corner.
+    #[no_panic]
+    pub fn update_battery_mv(&mut self, mv: u32) -> bool {
+        let centivolts = (mv.saturating_add(5) / 10).min(u32::from(u16::MAX)) as u16;
+        if centivolts == self.battery_centivolts {
+            return false;
+        }
+        self.battery_centivolts = centivolts;
+        self.battery_dirty = true;
+        true
     }
 
     #[no_panic]
@@ -1325,6 +1409,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 )
             },
             4 => text::prefix(&self.elrs_bytes, self.elrs_bytes_len),
+            5 => text::prefix(&self.battery_bytes, self.battery_bytes_len),
             _ => text::prefix(&self.hw_bytes, self.hw_bytes_len),
         }
     }
@@ -1461,6 +1546,19 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
     }
 
+    /// Preferred game frame interval, exposed only while gameplay page is
+    /// current. Other pages follow configured target FPS.
+    #[no_panic]
+    pub fn preferred_game_frame_rate_millihz(&self) -> Option<u32> {
+        if matches!(self.menu_system.current_page, MenuState::GamePlay) {
+            self.screen_session
+                .game()
+                .and_then(supren_games::GamesHost::preferred_frame_rate_millihz)
+        } else {
+            None
+        }
+    }
+
     #[no_panic]
     pub fn take_calib_result(&mut self) -> Option<CalibrationResult> {
         self.pending_calib_result.take()
@@ -1587,6 +1685,24 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     #[inline(never)]
     #[no_panic]
     pub fn render_strip_window<D: RawPixelBytes>(
+        &mut self,
+        display: &mut D,
+        window_y0: i32,
+        window_height: i32,
+        cpu_stats: &CpuStats<TASKS, CORES>,
+    ) {
+        self.render_page_strip(display, window_y0, window_height, cpu_stats);
+        common::render_battery_strip(
+            display,
+            &*self.glyph_cache,
+            self.battery_centivolts,
+            window_y0,
+            window_height,
+        );
+    }
+
+    #[no_panic]
+    fn render_page_strip<D: RawPixelBytes>(
         &mut self,
         display: &mut D,
         window_y0: i32,
@@ -1823,6 +1939,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     profile: &self.settings_profile,
                     hw_bytes: match g {
                         4 => text::prefix(&self.elrs_bytes, self.elrs_bytes_len),
+                        5 => text::prefix(&self.battery_bytes, self.battery_bytes_len),
                         _ => text::prefix(&self.hw_bytes, self.hw_bytes_len),
                     },
                     position_scaled: position,
@@ -1941,6 +2058,15 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     /// (same logic as the framebuffer path's `occupied_band`).
     #[no_panic]
     pub fn strip_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
+        let mut regions = self.page_dirty_regions();
+        if core::mem::take(&mut self.battery_dirty) {
+            add_dirty_band(&mut regions, (common::BATTERY_Y0, DISPLAY_HEIGHT));
+        }
+        regions
+    }
+
+    #[no_panic]
+    fn page_dirty_regions(&mut self) -> [Option<(i32, i32)>; 3] {
         use crate::ui::display::DISPLAY_HEIGHT;
         use crate::ui::pages::common::{TITLE_MARGIN, TITLE_Y};
 
@@ -2025,6 +2151,27 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     pub fn mark_strip_rendered(&mut self) {
         let page_id = self.menu_system.current_page.page_id();
         self.buffer_page_kind = Some(page_id);
+    }
+}
+
+/// Adds `band` to `regions`: widens an overlapping region, else fills a free
+/// slot, else widens the last region to cover it.
+#[no_panic]
+fn add_dirty_band(regions: &mut [Option<(i32, i32)>; 3], band: (i32, i32)) {
+    let widen = |region: &mut (i32, i32)| {
+        region.0 = region.0.min(band.0);
+        region.1 = region.1.max(band.1);
+    };
+    if let Some(region) = regions
+        .iter_mut()
+        .flatten()
+        .find(|region| region.0 <= band.1 && band.0 <= region.1)
+    {
+        widen(region);
+    } else if let Some(slot) = regions.iter_mut().find(|slot| slot.is_none()) {
+        *slot = Some(band);
+    } else if let [.., Some(last)] = regions {
+        widen(last);
     }
 }
 
@@ -2160,6 +2307,52 @@ mod music_tests {
 
     fn music_controls() -> UIControls {
         crate::io::RadioIOState::<0, 0>::empty().ui
+    }
+
+    fn assert_cadence(rate_millihz: u32, frames: u64, low: u64, high_count: u64) {
+        let mut cadence = FrameCadence::new(rate_millihz);
+        let mut elapsed = 0;
+        let mut high_intervals = 0;
+        for frame in 0..frames {
+            let interval = cadence.next_interval_us();
+            let expected_elapsed = (frame + 1) * 1_000_000_000 / u64::from(rate_millihz);
+            assert_eq!(interval, expected_elapsed - elapsed);
+            assert!(interval == low || interval == low + 1);
+            high_intervals += u64::from(interval == low + 1);
+            elapsed = expected_elapsed;
+        }
+        assert_eq!(high_intervals, high_count);
+    }
+
+    #[test]
+    fn fractional_game_cadence_has_exact_pattern_and_resets_on_rate_change() {
+        // 60.099 Hz: 48 intervals of 16,639 us and 12 of 16,640 us.
+        assert_cadence(60_099, 60, 16_639, 12);
+
+        // PAL 50.007 Hz: 40 intervals of 19,997 us and 10 of 19,998 us.
+        let mut cadence = FrameCadence::new(60_099);
+        for _ in 0..3 {
+            cadence.next_interval_us();
+        }
+        cadence.set_rate_millihz(50_007);
+        assert_eq!(cadence.rate_millihz(), 50_007);
+        let mut fresh = FrameCadence::new(50_007);
+        for _ in 0..50 {
+            assert_eq!(cadence.next_interval_us(), fresh.next_interval_us());
+        }
+        assert_cadence(50_007, 50, 19_997, 10);
+    }
+
+    #[test]
+    fn game_frame_interval_defaults_to_none_and_is_page_scoped() {
+        let mut r = renderer_with_tracks(&[]);
+        for id in supren_games::GameId::ALL {
+            r.screen_session.enter_game(id, 0, &r.game_data);
+            r.menu_system.current_page = MenuState::GamePlay;
+            assert_eq!(r.preferred_game_frame_rate_millihz(), None);
+            r.menu_system.current_page = MenuState::Menu;
+            assert_eq!(r.preferred_game_frame_rate_millihz(), None);
+        }
     }
 
     #[test]

@@ -4,268 +4,20 @@
 
 //! SM83 instruction execution: opcode dispatch and CB-prefixed operations.
 
-
 use crate::core::*;
 
 /// Machine cycles (T-cycles) for each opcode, before branch and interrupt adjustments.
 const OP_CYCLES: [u8; 256] = [
-        4,
-        12,
-        8,
-        8,
-        4,
-        4,
-        8,
-        4,
-        20,
-        8,
-        8,
-        8,
-        4,
-        4,
-        8,
-        4,
-        4,
-        12,
-        8,
-        8,
-        4,
-        4,
-        8,
-        4,
-        12,
-        8,
-        8,
-        8,
-        4,
-        4,
-        8,
-        4,
-        8,
-        12,
-        8,
-        8,
-        4,
-        4,
-        8,
-        4,
-        8,
-        8,
-        8,
-        8,
-        4,
-        4,
-        8,
-        4,
-        8,
-        12,
-        8,
-        8,
-        12,
-        12,
-        12,
-        4,
-        8,
-        8,
-        8,
-        8,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        8,
-        8,
-        8,
-        8,
-        8,
-        8,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        4,
-        8,
-        4,
-        8,
-        12,
-        12,
-        16,
-        12,
-        16,
-        8,
-        16,
-        8,
-        16,
-        12,
-        8,
-        12,
-        24,
-        8,
-        16,
-        8,
-        12,
-        12,
-        0,
-        12,
-        16,
-        8,
-        16,
-        8,
-        16,
-        12,
-        0,
-        12,
-        0,
-        8,
-        16,
-        12,
-        12,
-        8,
-        0,
-        0,
-        16,
-        8,
-        16,
-        16,
-        4,
-        16,
-        0,
-        0,
-        0,
-        8,
-        16,
-        12,
-        12,
-        8,
-        4,
-        0,
-        16,
-        8,
-        16,
-        12,
-        8,
-        16,
-        4,
-        0,
-        0,
-        8,
-        16,
-    ];
+    4, 12, 8, 8, 4, 4, 8, 4, 20, 8, 8, 8, 4, 4, 8, 4, 4, 12, 8, 8, 4, 4, 8, 4, 12, 8, 8, 8, 4, 4,
+    8, 4, 8, 12, 8, 8, 4, 4, 8, 4, 8, 8, 8, 8, 4, 4, 8, 4, 8, 12, 8, 8, 12, 12, 12, 4, 8, 8, 8, 8,
+    4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4,
+    4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 8, 8, 8, 8, 8, 8, 4, 8, 4, 4, 4, 4,
+    4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4,
+    4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4, 4, 4, 8, 4, 4, 4, 4, 4,
+    4, 4, 8, 4, 8, 12, 12, 16, 12, 16, 8, 16, 8, 16, 12, 8, 12, 24, 8, 16, 8, 12, 12, 0, 12, 16, 8,
+    16, 8, 16, 12, 0, 12, 0, 8, 16, 12, 12, 8, 0, 0, 16, 8, 16, 16, 4, 16, 0, 0, 0, 8, 16, 12, 12,
+    8, 4, 0, 16, 8, 16, 12, 8, 16, 4, 0, 0, 8, 16,
+];
 
 /// CB-prefixed cycles: (HL) operands take 16 (BIT b,(HL) takes 12), register operands 8.
 const fn cb_cycles(cbop: usize) -> u8 {
@@ -304,163 +56,104 @@ const CYCLES: [[u8; 2]; 512] = build_cycles();
 
 /// CB-prefixed operations. The operand is read once and written back once.
 
-
 /// CB 0x00-0x3F: RLC, RRC, RL, RR, SLA, SRA, SWAP, SRL. `op` is opcode bits 3-5.
 
-
 /// BIT b: Z from the bit, N clear, H set; C unchanged.
-
 
 /// Clears HALT and, when IME allows, services the highest-priority pending interrupt.
 /// Returns the extra cycles the service costs.
 
-
 /// Reads an 8-bit operand in SM83 encoding order: B C D E H L (HL) A.
-
 
 /// Writes an 8-bit operand in SM83 encoding order: B C D E H L (HL) A.
 
-
 /// Condition code from opcode bits 3-4: NZ, Z, NC, C.
-
 
 /// Reads a 16-bit immediate, low byte first.
 
-
-
-
 /// Pushes high byte first, then low byte.
-
 
 /// Pops low byte first, then high byte. Returns (lo, hi).
 
-
 /// Register pair in PUSH/POP encoding: BC, DE, HL, AF. Returns (hi, lo).
-
 
 /// Inverse of `r16_pair`. POP AF takes flags from the low byte's top nibble.
 
-
 /// JR e: relative jump, always taken.
-
 
 /// JR cc, e: operand is always read; taken adds 4 cycles.
 
-
 /// JP cc, nn: address always read; taken adds 4 cycles.
-
 
 /// CALL nn.
 
-
 /// CALL cc, nn: address always read; taken pushes and adds 12 cycles.
-
 
 /// RET.
 
-
 /// RET cc: taken adds 12 cycles.
-
 
 /// RST: push PC, jump to `target` (0x00-0x38).
 
-
 /// 16-bit register by SM83 encoding: BC, DE, HL, SP.
-
 
 /// LD rr, nn: BC, DE, HL or SP (index 3).
 
-
-
-
-
-
 /// ADD HL, rr: N=0, H from bit 11 carry, C from bit 15 carry.
-
 
 /// ADD HL, HL: H uses bit 12 of the shifted result, as the original arm did.
 
-
 /// LD (BC|DE|HL+|HL-), A. Opcode bits 4-5 select the address register; 0x22/0x32 step HL.
-
 
 /// LD A, (BC|DE|HL+|HL-). Opcode bits 4-5 select the address register; 0x2A/0x3A step HL.
 
-
 /// RLCA: rotate A left, bit 7 into C and bit 0.
-
 
 /// RRCA: rotate A right, bit 0 into C and bit 7.
 
-
 /// RLA: rotate A left through C.
-
 
 /// RRA: rotate A right through C.
 
-
 /// DAA: decimal-adjust A after BCD add or subtract.
-
 
 /// CPL: complement A; sets N and H.
 
-
 /// SCF: set carry; clears N and H.
-
 
 /// CCF: invert carry; clears N and H.
 
-
 /// LD (nn), SP: low byte at nn, high byte at nn+1.
-
 
 /// LDH (n), A.
 
-
 /// LDH A, (n).
-
 
 /// LD (C), A.
 
-
 /// LD A, (C).
-
 
 /// LD (nn), A.
 
-
 /// LD A, (nn).
-
 
 /// ADD SP, e: signed offset; H and C come from the low byte; Z and N clear.
 
-
 /// LD HL, SP+e: same flag rule as ADD SP, e; SP unchanged.
-
 
 /// INC r (op 4) and DEC r (op 5) on an 8-bit operand; C is unchanged.
 
-
 /// LD dst, src for the 0x40-0x7F block (HALT is matched before this arm).
-
 
 /// Sets Z/N/H/C for ADD, ADC, SUB, SBC and CP from the 9-bit-wide result `temp`.
 
-
 /// ADD (carry 0) and ADC (carry from flags).
-
 
 /// SUB/SBC store the result in A; CP only sets flags.
 
-
 /// AND sets H; XOR and OR clear H.
 
-
 /// ALU group 0x80-0xBF: op index is opcode bits 3-5, operand is already read.
-
-
-
-
 
 /// `match $opcode { N => $gb.execute::<N>(..), .. }` for all 256 opcodes.
 macro_rules! dispatch_opcodes {
@@ -1004,20 +697,32 @@ impl<H: Host> Gb<H> {
         let hl = self.cpu_reg.hl;
         let temp = u32::from(hl) + u32::from(value);
         self.cpu_reg.set_flag(FLAG_N, 0);
-        self.cpu_reg.set_flag(FLAG_H, ((u32::from(hl) ^ u32::from(value) ^ temp) & 0x1000 != 0) as u8);
-        self.cpu_reg.set_flag(FLAG_C, (temp & 0xffff0000 != 0) as u8);
+        self.cpu_reg.set_flag(
+            FLAG_H,
+            ((u32::from(hl) ^ u32::from(value) ^ temp) & 0x1000 != 0) as u8,
+        );
+        self.cpu_reg
+            .set_flag(FLAG_C, (temp & 0xffff0000 != 0) as u8);
         self.cpu_reg.hl = (temp & 0xffff) as u16;
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn add_hl_hl(&mut self) {
-        self.cpu_reg.set_flag(FLAG_C, (i32::from(self.cpu_reg.hl) & 0x8000 > 0) as u8);
+        self.cpu_reg
+            .set_flag(FLAG_C, (i32::from(self.cpu_reg.hl) & 0x8000 > 0) as u8);
         self.cpu_reg.hl = (i32::from(self.cpu_reg.hl) << 1) as u16;
         self.cpu_reg.set_flag(FLAG_N, 0);
-        self.cpu_reg.set_flag(FLAG_H, (i32::from(self.cpu_reg.hl) & 0x1000 > 0) as u8);
+        self.cpu_reg
+            .set_flag(FLAG_H, (i32::from(self.cpu_reg.hl) & 0x1000 > 0) as u8);
     }
     #[inline(always)]
     fn ld_rr_ind_a(&mut self, opcode: u8) {
-        let address = if opcode >> 4 & 3 == 0 { self.cpu_reg.bc } else if opcode >> 4 & 3 == 1 { self.cpu_reg.de } else { self.cpu_reg.hl };
+        let address = if opcode >> 4 & 3 == 0 {
+            self.cpu_reg.bc
+        } else if opcode >> 4 & 3 == 1 {
+            self.cpu_reg.de
+        } else {
+            self.cpu_reg.hl
+        };
         self.write(u32::from(address), self.cpu_reg.a);
         match opcode {
             0x22 => self.cpu_reg.hl = self.cpu_reg.hl.wrapping_add(1),
@@ -1027,7 +732,13 @@ impl<H: Host> Gb<H> {
     }
     #[inline(always)]
     fn ld_a_rr_ind(&mut self, opcode: u8) {
-        let address = if opcode >> 4 & 3 == 0 { self.cpu_reg.bc } else if opcode >> 4 & 3 == 1 { self.cpu_reg.de } else { self.cpu_reg.hl };
+        let address = if opcode >> 4 & 3 == 0 {
+            self.cpu_reg.bc
+        } else if opcode >> 4 & 3 == 1 {
+            self.cpu_reg.de
+        } else {
+            self.cpu_reg.hl
+        };
         self.cpu_reg.a = self.read(address);
         match opcode {
             0x2A => self.cpu_reg.hl = self.cpu_reg.hl.wrapping_add(1),
@@ -1052,12 +763,14 @@ impl<H: Host> Gb<H> {
         let old = self.cpu_reg.a;
         self.cpu_reg.a = (i32::from(self.cpu_reg.a) << 1 | self.cpu_reg.flag(FLAG_C) as i32) as u8;
         self.cpu_reg.f = 0;
-        self.cpu_reg.set_flag(FLAG_C, (i32::from(old) >> 7 & 0x1) as u8);
+        self.cpu_reg
+            .set_flag(FLAG_C, (i32::from(old) >> 7 & 0x1) as u8);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn rra(&mut self) {
         let old = self.cpu_reg.a;
-        self.cpu_reg.a = (i32::from(self.cpu_reg.a) >> 1 | (self.cpu_reg.flag(FLAG_C) as i32) << 7) as u8;
+        self.cpu_reg.a =
+            (i32::from(self.cpu_reg.a) >> 1 | (self.cpu_reg.flag(FLAG_C) as i32) << 7) as u8;
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, old & 0x1);
     }
@@ -1102,7 +815,8 @@ impl<H: Host> Gb<H> {
     fn ccf(&mut self) {
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg.set_flag(FLAG_H, 0);
-        self.cpu_reg.set_flag(FLAG_C, !(self.cpu_reg.flag(FLAG_C) as i32) as u8);
+        self.cpu_reg
+            .set_flag(FLAG_C, !(self.cpu_reg.flag(FLAG_C) as i32) as u8);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_nn_sp(&mut self) {
@@ -1126,7 +840,10 @@ impl<H: Host> Gb<H> {
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_c_a(&mut self) {
-        self.write((0xff00 | i32::from(self.cpu_reg.c())) as u32, self.cpu_reg.a);
+        self.write(
+            (0xff00 | i32::from(self.cpu_reg.c())) as u32,
+            self.cpu_reg.a,
+        );
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_a_c(&mut self) {
@@ -1147,8 +864,14 @@ impl<H: Host> Gb<H> {
         let offset = self.fetch_pc() as i8;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
         self.cpu_reg.f = 0;
-        self.cpu_reg.set_flag(FLAG_H, ((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf) as u8);
-        self.cpu_reg.set_flag(FLAG_C, ((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff) as u8);
+        self.cpu_reg.set_flag(
+            FLAG_H,
+            ((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf) as u8,
+        );
+        self.cpu_reg.set_flag(
+            FLAG_C,
+            ((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff) as u8,
+        );
         self.cpu_reg.sp = (i32::from(self.cpu_reg.sp) + i32::from(offset)) as u16;
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
@@ -1157,14 +880,27 @@ impl<H: Host> Gb<H> {
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
         self.cpu_reg.hl = (i32::from(self.cpu_reg.sp) + i32::from(offset)) as u16;
         self.cpu_reg.f = 0;
-        self.cpu_reg.set_flag(FLAG_H, ((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf) as u8);
-        self.cpu_reg.set_flag(FLAG_C, ((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff) as u8);
+        self.cpu_reg.set_flag(
+            FLAG_H,
+            ((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf) as u8,
+        );
+        self.cpu_reg.set_flag(
+            FLAG_C,
+            ((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff) as u8,
+        );
     }
     #[inline(always)]
     fn inc_dec_r8(&mut self, index: u8, decrement: bool) {
         let old = self.r8_read(index);
-        let value = if decrement { old.wrapping_sub(1) } else { old.wrapping_add(1) };
-        self.cpu_reg.set_flag(FLAG_H, ((value & 0xf) == if decrement { 0xf } else { 0 }) as u8);
+        let value = if decrement {
+            old.wrapping_sub(1)
+        } else {
+            old.wrapping_add(1)
+        };
+        self.cpu_reg.set_flag(
+            FLAG_H,
+            ((value & 0xf) == if decrement { 0xf } else { 0 }) as u8,
+        );
         self.cpu_reg.set_flag(FLAG_N, u8::from(decrement));
         self.cpu_reg.set_flag(FLAG_Z, (value == 0) as u8);
         self.r8_write(index, value);
@@ -1176,10 +912,15 @@ impl<H: Host> Gb<H> {
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn set_arith_flags(&mut self, a: u8, value: u8, temp: u16, subtract: u8) {
-        self.cpu_reg.set_flag(FLAG_C, (i32::from(temp) & 0xff00 != 0) as u8);
-        self.cpu_reg.set_flag(FLAG_H, ((i32::from(a) ^ i32::from(value) ^ i32::from(temp)) & 0x10 > 0) as u8);
+        self.cpu_reg
+            .set_flag(FLAG_C, (i32::from(temp) & 0xff00 != 0) as u8);
+        self.cpu_reg.set_flag(
+            FLAG_H,
+            ((i32::from(a) ^ i32::from(value) ^ i32::from(temp)) & 0x10 > 0) as u8,
+        );
         self.cpu_reg.set_flag(FLAG_N, subtract);
-        self.cpu_reg.set_flag(FLAG_Z, (i32::from(temp) & 0xff == 0) as u8);
+        self.cpu_reg
+            .set_flag(FLAG_Z, (i32::from(temp) & 0xff == 0) as u8);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn alu_add(&mut self, value: u8, carry: u8) {
@@ -1256,8 +997,10 @@ impl<H: Host> Gb<H> {
             23 => self.rla(),
             24 => self.jr(),
             31 => self.rra(),
-            32 | 40 | 48 | 56 => if self.jr_cc(opcode) {
-                inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+            32 | 40 | 48 | 56 => {
+                if self.jr_cc(opcode) {
+                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                }
             }
             39 => self.daa(),
             41 => self.add_hl_hl(),
@@ -1275,22 +1018,28 @@ impl<H: Host> Gb<H> {
                 let value = self.r8_read(opcode & 7);
                 self.alu_op((opcode >> 3) & 7, value);
             }
-            192 | 200 | 208 | 216 => if self.ret_cc(opcode) {
-                inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+            192 | 200 | 208 | 216 => {
+                if self.ret_cc(opcode) {
+                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                }
             }
             193 | 209 | 225 | 241 => {
                 let (lo, hi) = self.pop16();
                 self.set_r16_pair((opcode >> 4) & 3, hi, lo);
             }
-            194 | 202 | 210 | 218 => if self.jp_cc(opcode) {
-                inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+            194 | 202 | 210 | 218 => {
+                if self.jp_cc(opcode) {
+                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                }
             }
             195 => {
                 let (lo, hi) = self.read_imm16();
                 self.set_pc(lo, hi);
             }
-            196 | 204 | 212 | 220 => if self.call_cc(opcode) {
-                inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+            196 | 204 | 212 | 220 => {
+                if self.call_cc(opcode) {
+                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                }
             }
             197 | 213 | 229 | 245 => {
                 let (hi, lo) = self.r16_pair((opcode >> 4) & 3);
@@ -1327,13 +1076,13 @@ impl<H: Host> Gb<H> {
             249 => self.cpu_reg.sp = self.cpu_reg.hl,
             250 => self.ld_a_nn(),
             251 => {
-            // EI enables IME after the next instruction. A further EI does not
-            // restart that delay. Source: Mooneye acceptance/ei_sequence
-            // (verified on DMG0, DMG, MGB, SGB, SGB2, CGB, AGB, AGS).
-            if self.counter.ime_enable_delay == 0 {
-                self.counter.ime_enable_delay = 2;
+                // EI enables IME after the next instruction. A further EI does not
+                // restart that delay. Source: Mooneye acceptance/ei_sequence
+                // (verified on DMG0, DMG, MGB, SGB, SGB2, CGB, AGB, AGS).
+                if self.counter.ime_enable_delay == 0 {
+                    self.counter.ime_enable_delay = 2;
+                }
             }
-        }
             _ => {
                 // Undefined opcodes hang the CPU; the LCD and other devices
                 // keep running and interrupts are never serviced. The PC stays
@@ -1364,10 +1113,8 @@ impl<H: Host> Gb<H> {
             0
         } else if self.flags.gb_halt
             || self.flags.gb_ime
-                && self.interrupt_flag()
-                    & self.interrupt_enable()
-                    & Interrupt::ALL_MASK
-                    != 0 {
+                && self.interrupt_flag() & self.interrupt_enable() & Interrupt::ALL_MASK != 0
+        {
             if self.flags.gb_halt
                 && self.interrupt_flag() & self.interrupt_enable() & Interrupt::ALL_MASK == 0
             {
@@ -1438,7 +1185,9 @@ impl<H: Host> Gb<H> {
         // WRAM and HRAM change only by writes; STAT and LY only at events,
         // which end the budget.
         let memory = |address: u16| {
-            (0xc000..0xe000).contains(&address) || (0xff80..0xffff).contains(&address) || matches!(address, 0xff41 | 0xff44)
+            (0xc000..0xe000).contains(&address)
+                || (0xff80..0xffff).contains(&address)
+                || matches!(address, 0xff41 | 0xff44)
         };
         // (loop length in bytes, cycles per iteration, polled address, whether
         // it is compared with A rather than loaded into A) for the recognised

@@ -40,6 +40,7 @@ pub const MENU_ORDER: [GameId; GameId::COUNT] = [
     GameId::HotWax,
     GameId::Checkmate,
     GameId::GameBoy,
+    GameId::NES,
     GameId::DroneSim,
 ];
 

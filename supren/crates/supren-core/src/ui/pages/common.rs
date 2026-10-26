@@ -287,6 +287,44 @@ pub(super) fn resolve_monospace_left_start(
     Point::new(start_x, anchor.y)
 }
 
+/// First row of the battery readout, which sits in the bottom-right corner
+/// of every page.
+pub(crate) const BATTERY_Y0: i32 = DISPLAY_HEIGHT - 12;
+/// "Batt N.NNV" in `FONT_SMALL`, one pixel from the right edge.
+const BATTERY_X0: i32 = DISPLAY_WIDTH - 10 * FONT_SMALL_CHAR_W - 1;
+
+/// Draws `centivolts` as "Batt N.NNV". Called after the page so it stays
+/// on top; 0 means no reading and draws nothing.
+#[no_panic]
+pub(crate) fn render_battery_strip<D: RawPixelBytes>(
+    display: &mut D,
+    glyph_cache: &GlyphCache,
+    centivolts: u16,
+    window_y0: i32,
+    window_height: i32,
+) {
+    if centivolts == 0 || window_y0 + window_height <= BATTERY_Y0 {
+        return;
+    }
+    let v = centivolts.min(999);
+    let mut text = *b"Batt 0.00V";
+    text[5] = b'0' + (v / 100) as u8;
+    text[7] = b'0' + (v / 10 % 10) as u8;
+    text[8] = b'0' + (v % 10) as u8;
+    supren_render::draw_str_cached_direct(
+        display,
+        window_y0,
+        window_height,
+        glyph_cache,
+        FONT_SMALL_ID,
+        // SAFETY: every byte is ASCII.
+        unsafe { core::str::from_utf8_unchecked(&text) },
+        Point::new(BATTERY_X0, DISPLAY_HEIGHT - 4),
+        FONT_SMALL_CHAR_W,
+        TEXT_COLOR,
+    );
+}
+
 /// Direct-to-buffer title draw for strip rendering — same text placement
 /// as [`draw_title_cached`], just rasterized via [`supren_render::draw_str_cached_direct`]
 /// instead of through a `CommandSink`.

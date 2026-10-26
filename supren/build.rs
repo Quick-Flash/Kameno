@@ -90,7 +90,7 @@ fn main() {
         .write_all(include_bytes!("memory.x"))
         .unwrap();
     println!("cargo:rustc-link-search={}", out.display());
-    // `.gb_code` runs from inside `.gb_session` (see memory.x).
+    // Emulator code output sections overlay `.gb_session` (see memory.x).
     println!("cargo:rustc-link-arg-bins=--no-check-sections");
 
     // By default, Cargo will re-run a build script whenever

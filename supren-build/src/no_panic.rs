@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use object::{Object, ObjectSection, ObjectSymbol};
 use syn::visit::Visit;
 
 use crate::build::{DynError, build_panic_check_diagnostics_elf, build_panic_check_elf};
@@ -552,7 +553,7 @@ fn print_failures(reports: &[ConfigReport], options: &Options) -> usize {
                 let shown: Vec<String> = addresses
                     .iter()
                     .take(6)
-                    .map(|a| format!("{a:#x}"))
+                    .map(|a| format!("{:#x} [{}]", raw_address(*a), image_name(*a)))
                     .collect();
                 let more = addresses.len().saturating_sub(shown.len());
                 println!(
@@ -659,7 +660,9 @@ fn group_sites(
             Some(frame) => short_path(&frame.location, project_root),
             // No project line info (e.g. RAM-resident code): name the address.
             None => format!(
-                "{address:#x} in {} (no line info)",
+                "{:#x} [{}] in {} (no line info)",
+                raw_address(*address),
+                image_name(*address),
                 chain.first().map_or("??", |frame| frame.function.as_str())
             ),
         };
@@ -1053,23 +1056,109 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
     }
     let text = String::from_utf8_lossy(&output.stdout);
 
-    Ok(disassembly_sites(&text))
+    let data = fs::read(elf).map_err(|error| format!("{}: {error}", elf.display()))?;
+    let file = object::File::parse(&*data)?;
+    let overlays: Vec<(u64, u64)> = file
+        .sections()
+        .filter_map(|section| {
+            matches!(section.name().ok()?, ".gb_code" | ".nes_code")
+                .then_some((section.address(), section.address() + section.size()))
+        })
+        .collect();
+    let mut thunk_symbols: HashMap<u64, u64> = HashMap::new();
+    let symbols: Vec<_> = file
+        .symbols()
+        .filter_map(|symbol| {
+            Some((
+                symbol.name().ok()?.to_string(),
+                symbol.address() & !1,
+                symbol.section_index()?,
+            ))
+        })
+        .collect();
+    for (thunk, thunk_address, thunk_section) in symbols
+        .iter()
+        .filter(|(name, _, _)| name.starts_with("__Thumbv7ABSLongThunk_"))
+    {
+        let target_name = thunk
+            .strip_prefix("__Thumbv7ABSLongThunk_")
+            .unwrap_or_default();
+        let target = symbols.iter().find(|(name, _, _)| name == target_name);
+        if let Some((_, address, section_index)) = target {
+            let section = file.section_by_index(*section_index)?;
+            let domain = match section.name()? {
+                ".gb_code" => 1,
+                ".nes_code" => 2,
+                _ => 0,
+            };
+            let thunk_domain = match file.section_by_index(*thunk_section)?.name()? {
+                ".gb_code" => 1,
+                ".nes_code" => 2,
+                _ => 0,
+            };
+            thunk_symbols.insert(
+                tag_address(*thunk_address, thunk_domain),
+                tag_address(*address, domain),
+            );
+        }
+    }
+    Ok(disassembly_sites_with_overlays(
+        &text,
+        &overlays,
+        &thunk_symbols,
+    ))
 }
 
+// Overlay images share RAM VMAs. Keep image identity in the high word during
+// analysis; strip it before showing an address to users.
+fn tag_address(address: u64, domain: u64) -> u64 {
+    (domain << 32) | (address & 0xffff_ffff)
+}
+fn raw_address(address: u64) -> u64 {
+    address & 0xffff_ffff
+}
+
+fn image_name(address: u64) -> &'static str {
+    match address >> 32 {
+        1 => ".gb_code",
+        2 => ".nes_code",
+        _ => "common",
+    }
+}
+
+#[cfg(test)]
 fn disassembly_sites(text: &str) -> Sites {
+    disassembly_sites_with_overlays(text, &[], &HashMap::new())
+}
+
+fn disassembly_sites_with_overlays(
+    text: &str,
+    overlay_ranges: &[(u64, u64)],
+    thunk_symbols: &HashMap<u64, u64>,
+) -> Sites {
     // Symbols as (start address, name); instructions as (address, mnemonic,
     // operands, symbol index). None separates symbols so fallthrough never
     // crosses one.
-    let mut symbols: Vec<(u64, &str)> = Vec::new();
+    let mut symbols: Vec<(u64, &str, u64)> = Vec::new();
     let mut instructions: Vec<Option<(u64, &str, &str, usize)>> = Vec::new();
+    let mut domain = 0;
     for line in text.lines() {
+        if let Some(section) = line.strip_prefix("Disassembly of section ") {
+            let section = section.trim_end_matches(':');
+            domain = match section {
+                ".gb_code" => 1,
+                ".nes_code" => 2,
+                _ => 0,
+            };
+            continue;
+        }
         if line.ends_with(">:") {
             if let Some((address, name)) = line.split_once(' ')
                 && let Ok(address) = u64::from_str_radix(address, 16)
             {
                 let name = name.strip_prefix('<').unwrap_or(name);
                 let name = name.strip_suffix(">:").unwrap_or(name);
-                symbols.push((address, name));
+                symbols.push((tag_address(address, domain), name, domain));
             }
             instructions.push(None);
             continue;
@@ -1086,13 +1175,30 @@ fn disassembly_sites(text: &str) -> Sites {
             continue;
         }
         let operands = parts.next().unwrap_or_default();
-        instructions.push(Some((address, mnemonic, operands, symbols.len() - 1)));
+        instructions.push(Some((
+            tag_address(address, domain),
+            mnemonic,
+            operands,
+            symbols.len() - 1,
+        )));
     }
     let symbol_at: HashMap<u64, usize> = symbols
         .iter()
         .enumerate()
-        .map(|(index, (address, _))| (*address, index))
+        .map(|(index, (address, _, _))| (*address, index))
         .collect();
+    let mut common_at = HashMap::new();
+    let mut overlays_at: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (index, (address, _, domain)) in symbols.iter().enumerate() {
+        if *domain == 0 {
+            common_at.insert(*address, index);
+        } else {
+            overlays_at
+                .entry(raw_address(*address))
+                .or_default()
+                .push(index);
+        }
+    }
 
     let is_trap = |mnemonic: &str| mnemonic == "trap" || mnemonic.starts_with("udf");
     let traps: HashSet<u64> = instructions
@@ -1144,6 +1250,7 @@ fn disassembly_sites(text: &str) -> Sites {
         let base = base_mnemonic(mnemonic);
         if (is_mnemonic(base, "b") || matches!(base, "cbz" | "cbnz"))
             && let Some(target) = branch_target(mnemonic, operands)
+                .map(|raw| tag_branch_target(raw, symbols[*symbol].2, overlay_ranges))
         {
             branch_sources
                 .entry(target)
@@ -1170,7 +1277,8 @@ fn disassembly_sites(text: &str) -> Sites {
             }
             continue;
         }
-        let target = branch_target(mnemonic, operands);
+        let target = branch_target(mnemonic, operands)
+            .map(|raw| tag_branch_target(raw, symbols[symbol].2, overlay_ranges));
         if target.is_some_and(|target| traps.contains(&target)) {
             direct.push(address);
             may_panic[symbol] = true;
@@ -1213,18 +1321,56 @@ fn disassembly_sites(text: &str) -> Sites {
                 direct.push(source);
                 may_panic[source_symbol] = true;
             }
-        } else if let Some(callee) = target.and_then(|target| symbol_at.get(&target)) {
+        } else if let Some(callee) = target.and_then(|target| {
+            resolve_target(
+                target,
+                operands,
+                symbols[symbol].2,
+                &symbol_at,
+                &common_at,
+                &overlays_at,
+                &symbols,
+            )
+        }) {
             // bl, or tail call by branch into another symbol's entry.
-            if *callee != symbol {
-                edges.push((address, symbol, Some(*callee)));
+            if callee != symbol {
+                edges.push((address, symbol, Some(callee)));
             }
         } else if let Some(callee) = thunk_targets
             .get(&symbol)
             .filter(|_| operands.trim() == "r12")
-            .and_then(|target| symbol_at.get(target))
+            .and_then(|target| {
+                let thunk = symbols[symbol].0;
+                let explicit = thunk_symbols.get(&thunk).copied();
+                explicit
+                    .and_then(|target| {
+                        symbol_at
+                            .get(&target)
+                            .copied()
+                            .or_else(|| common_at.get(&raw_address(target)).copied())
+                    })
+                    .or_else(|| {
+                        symbol_at
+                            .get(&tag_address(*target, symbols[symbol].2))
+                            .copied()
+                    })
+                    .or_else(|| common_at.get(target).copied())
+            })
         {
-            edges.push((address, symbol, Some(*callee)));
+            edges.push((address, symbol, Some(callee)));
         } else if is_indirect_call(mnemonic, operands) {
+            edges.push((address, symbol, None));
+        } else if is_call(mnemonic)
+            && target.is_some_and(|target| {
+                let raw = raw_address(target);
+                overlays_at.contains_key(&raw)
+                    || overlay_ranges
+                        .iter()
+                        .any(|(start, end)| (*start..*end).contains(&raw))
+            })
+        {
+            // Direct call into a shared overlay VMA without a uniquely named
+            // target is not safely resolvable. Treat as unknown call.
             edges.push((address, symbol, None));
         }
     }
@@ -1254,6 +1400,57 @@ fn disassembly_sites(text: &str) -> Sites {
     direct.sort_unstable();
     direct.dedup();
     Sites { direct, calls }
+}
+
+fn is_call(mnemonic: &str) -> bool {
+    is_mnemonic(base_mnemonic(mnemonic), "bl") || is_mnemonic(base_mnemonic(mnemonic), "blx")
+}
+
+fn tag_branch_target(raw: u64, caller_domain: u64, overlays: &[(u64, u64)]) -> u64 {
+    let is_overlay = overlays
+        .iter()
+        .any(|(start, end)| (*start..*end).contains(&raw));
+    tag_address(raw, if is_overlay { caller_domain } else { 0 })
+}
+
+fn resolve_target(
+    target: u64,
+    operands: &str,
+    caller_domain: u64,
+    symbol_at: &HashMap<u64, usize>,
+    common_at: &HashMap<u64, usize>,
+    overlays: &HashMap<u64, Vec<usize>>,
+    symbols: &[(u64, &str, u64)],
+) -> Option<usize> {
+    if caller_domain != 0 {
+        return symbol_at
+            .get(&target)
+            .copied()
+            .or_else(|| common_at.get(&raw_address(target)).copied());
+    }
+    let Some(candidates) = overlays.get(&raw_address(target)) else {
+        return common_at.get(&raw_address(target)).copied();
+    };
+    let explicit = operands.split_once('<')?.1.trim_end_matches('>');
+    let explicit = explicit.split('+').next().unwrap_or(explicit);
+    let mut matched = candidates
+        .iter()
+        .filter(|&&index| symbols[index].1 == explicit);
+    let mut found = matched.next().copied();
+    if matched.next().is_some() {
+        return None;
+    }
+    if let Some(common) = common_at
+        .get(&raw_address(target))
+        .copied()
+        .filter(|&index| symbols[index].1 == explicit)
+    {
+        if found.is_some() {
+            return None;
+        }
+        found = Some(common);
+    }
+    found
 }
 
 const CONDITIONS: &[&str] = &[
@@ -1380,6 +1577,88 @@ mod tests {
     fn entry_trap_is_reported_without_a_predecessor() {
         let sites = disassembly_sites("10000000 <always_panics>:\n10000000: trap\n");
         assert_eq!(sites.direct, [0x10000000]);
+    }
+
+    #[test]
+    fn overlay_calls_resolve_by_image_and_explicit_target_name() {
+        let sites = disassembly_sites(
+            "Disassembly of section .gb_code:\n\
+             1000 <gb_bad>:\n1000: trap\n\
+             Disassembly of section .nes_code:\n\
+             1000 <nes_clean>:\n1000: bx lr\n\
+             Disassembly of section .text:\n\
+             3000 <common_calls_gb>:\n3000: bl 0x1000 <gb_bad>\n\
+             3004 <common_calls_nes>:\n3004: bl 0x1000 <nes_clean>\n",
+        );
+        assert_eq!(sites.direct, [tag_address(0x1000, 1)]);
+        assert_eq!(
+            sites.calls.get(&0x3000).map(String::as_str),
+            Some("calls gb_bad")
+        );
+        assert!(!sites.calls.contains_key(&0x3004));
+    }
+
+    #[test]
+    fn conditional_branch_in_overlay_is_not_unknown_call() {
+        let sites = disassembly_sites_with_overlays(
+            "Disassembly of section .nes_code:\n\
+             2000 <clean>:\n2000: blt 0x2008 <clean+0x8>\n2002: bx lr\n2008: bx lr\n",
+            &[(0x2000, 0x2010)],
+            &HashMap::new(),
+        );
+        assert!(sites.all().is_empty());
+    }
+
+    #[test]
+    fn overlay_branch_to_common_trap_uses_common_domain() {
+        let sites = disassembly_sites_with_overlays(
+            "Disassembly of section .nes_code:\n\
+             2000 <overlay>:\n2000: b 0x3000 <common_trap>\n\
+             Disassembly of section .text:\n3000 <common_trap>:\n3000: trap\n",
+            &[(0x2000, 0x2010)],
+            &HashMap::new(),
+        );
+        assert!(sites.direct.contains(&tag_address(0x2000, 2)));
+        assert!(sites.direct.contains(&0x3000));
+    }
+
+    #[test]
+    fn overlay_thunks_at_same_address_keep_separate_targets() {
+        let text = "Disassembly of section .text:\n\
+                    1000 <bad>:\n1000: trap\n\
+                    1010 <good>:\n1010: bx lr\n\
+                    Disassembly of section .gb_code:\n\
+                    2000 <gb_call>:\n2000: bl 0x2010 <__Thumbv7ABSLongThunk_bad>\n2004: bx lr\n\
+                    2010 <__Thumbv7ABSLongThunk_bad>:\n\
+                    2010: movw r12, #0x1000\n2014: movt r12, #0x0\n2018: bx r12\n\
+                    Disassembly of section .nes_code:\n\
+                    2000 <nes_call>:\n2000: bl 0x2010 <__Thumbv7ABSLongThunk_good>\n2004: bx lr\n\
+                    2010 <__Thumbv7ABSLongThunk_good>:\n\
+                    2010: movw r12, #0x1010\n2014: movt r12, #0x0\n2018: bx r12\n";
+        let targets = HashMap::from([
+            (tag_address(0x2010, 1), 0x1000),
+            (tag_address(0x2010, 2), 0x1010),
+        ]);
+        let sites = disassembly_sites_with_overlays(text, &[(0x2000, 0x2020)], &targets);
+        assert!(sites.calls.contains_key(&tag_address(0x2000, 1)));
+        assert!(!sites.calls.contains_key(&tag_address(0x2000, 2)));
+        assert!(!sites.calls.contains_key(&tag_address(0x2018, 2)));
+    }
+
+    #[test]
+    fn common_long_thunk_resolves_to_overlay_target() {
+        let thunk = "Disassembly of section .text:\n\
+                     1000 <__Thumbv7ABSLongThunk_nes_bad>:\n\
+                     1000: movw r12, #0x2000\n1004: movt r12, #0x0\n1008: bx r12\n\
+                     Disassembly of section .nes_code:\n2000 <nes_bad>:\n2000: trap\n";
+        let mut targets = HashMap::new();
+        targets.insert(0x1000, tag_address(0x2000, 2));
+        let sites = disassembly_sites_with_overlays(thunk, &[(0x2000, 0x2010)], &targets);
+        assert_eq!(sites.direct, [tag_address(0x2000, 2)]);
+        assert_eq!(
+            sites.calls.get(&0x1008).map(String::as_str),
+            Some("calls nes_bad")
+        );
     }
 
     #[test]

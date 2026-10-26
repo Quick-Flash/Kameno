@@ -149,4 +149,3 @@ fn send_request(kind: MessageType) -> Result<(), DynError> {
     }
     Ok(())
 }
-

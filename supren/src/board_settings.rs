@@ -13,7 +13,8 @@ pub use crate::boards::feather_rp2350::{
     TWO_POS_SWITCH_MAX_COUNT, all_entity_group_names, all_setting_descriptors,
     check_storage_version, dispatch_apply_setting, dispatch_get, dispatch_get_default,
     dispatch_set_instance, dispatch_set_multiple, entity_instance_count, get_cached__selection,
-    get_cached_active_profiles, get_cached_elrs_settings, get_cached_global_settings,
-    get_cached_hardware_settings, init_entity_defaults, load_instance_into_cache, refresh_cache,
-    reset_all_to_defaults, update_and_queue_hardware_settings, update_and_queue_profiles,
+    get_cached_active_profiles, get_cached_battery_settings, get_cached_elrs_settings,
+    get_cached_global_settings, get_cached_hardware_settings, init_entity_defaults,
+    load_instance_into_cache, refresh_cache, reset_all_to_defaults,
+    update_and_queue_hardware_settings, update_and_queue_profiles,
 };

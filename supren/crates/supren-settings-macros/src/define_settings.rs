@@ -49,6 +49,8 @@ pub(crate) enum FieldSpec {
         step: Option<usize>,
         min: Option<Expr>,
         max: Option<Expr>,
+        /// On-device editor increment (`by N`); u16 only.
+        edit_step: Option<u16>,
     },
     Enum {
         ty: Path,
@@ -131,6 +133,7 @@ pub(crate) enum LeafSpec {
         prim: PrimType,
         min: Option<Expr>,
         max: Option<Expr>,
+        edit_step: Option<u16>,
     },
     Enum {
         ty: Path,
@@ -303,7 +306,7 @@ fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
         });
     }
 
-    // Leaf: = default [step N] [in min..=max]
+    // Leaf: = default [step N] [in min..=max] [by N]
     if let Some(prim) = primitive_type(&ty) {
         input.parse::<Token![=]>()?;
         let default: Expr = input.parse()?;
@@ -326,12 +329,22 @@ fn parse_field_spec(input: ParseStream) -> Result<FieldSpec> {
         } else {
             (None, None)
         };
+        let edit_step = if input.peek(syn::Ident) && input.fork().parse::<syn::Ident>()? == "by" {
+            let by: syn::Ident = input.parse()?;
+            if prim != PrimType::U16 {
+                return Err(syn::Error::new(by.span(), "`by` is only supported on u16"));
+            }
+            Some(input.parse::<syn::LitInt>()?.base10_parse::<u16>()?)
+        } else {
+            None
+        };
         return Ok(FieldSpec::Primitive {
             prim,
             default,
             step,
             min,
             max,
+            edit_step,
         });
     }
 
@@ -596,13 +609,20 @@ pub(crate) fn collect_spec_leaves(
     spec: &FieldSpec,
 ) -> Vec<LeafInfo> {
     match spec {
-        FieldSpec::Primitive { prim, min, max, .. } => vec![LeafInfo {
+        FieldSpec::Primitive {
+            prim,
+            min,
+            max,
+            edit_step,
+            ..
+        } => vec![LeafInfo {
             path,
             readonly,
             spec: LeafSpec::Primitive {
                 prim: *prim,
                 min: min.clone(),
                 max: max.clone(),
+                edit_step: *edit_step,
             },
         }],
         FieldSpec::Enum { ty, .. } => vec![LeafInfo {
@@ -691,7 +711,12 @@ pub(crate) fn leaf_flags_byte(leaf: &LeafInfo) -> u8 {
 pub(crate) fn leaf_constraints_bytes(leaf: &LeafInfo) -> [u8; 16] {
     let mut bytes = [0u8; 16];
     match &leaf.spec {
-        LeafSpec::Primitive { prim, min, max } => match prim {
+        LeafSpec::Primitive {
+            prim,
+            min,
+            max,
+            edit_step,
+        } => match prim {
             PrimType::F32 => {
                 if let Some(v) = min.as_ref().and_then(eval_as_f64) {
                     bytes[0..4].copy_from_slice(&(v as f32).to_le_bytes());
@@ -730,6 +755,9 @@ pub(crate) fn leaf_constraints_bytes(leaf: &LeafInfo) -> [u8; 16] {
                 }
                 if let Some(v) = max.as_ref().and_then(eval_as_i128) {
                     bytes[2..4].copy_from_slice(&(v as u16).to_le_bytes());
+                }
+                if let Some(step) = edit_step {
+                    bytes[4..6].copy_from_slice(&step.to_le_bytes());
                 }
             }
             PrimType::I16 => {
@@ -2019,7 +2047,7 @@ pub(crate) fn generate_struct(s: &StructDef) -> Result<TokenStream> {
             let full_path = path_access_ts(&leaf.path);
 
             match &leaf.spec {
-                LeafSpec::Primitive { prim, min, max } if !leaf.readonly => {
+                LeafSpec::Primitive { prim, min, max, .. } if !leaf.readonly => {
                     match (min.as_ref(), max.as_ref()) {
                         (Some(mn), Some(mx)) => validation_stmts.push(quote! {
                             validated.#full_path = validated.#full_path.clamp(#mn, #mx);

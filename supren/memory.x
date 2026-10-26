@@ -91,10 +91,9 @@ SECTIONS {
     } > RAM
 } INSERT BEFORE .data;
 
-/* Shared game-session buffers (supren_games::session_scratch). While a Game
- * Boy machine exists its hot code (`.gb_ramfunc`) runs from their start,
- * copied there from flash; the drone sim overwrites it otherwise. The
- * buffers are not zeroed at boot (any bytes are valid for them). */
+/* Shared game-session buffers (supren_games::session_scratch). Game Boy or
+ * NES hot code runs from their start, copied there from flash; the drone sim
+ * overwrites them otherwise. These buffers are not zeroed at boot. */
 SECTIONS {
     .gb_session (NOLOAD) : ALIGN(8)
     {
@@ -104,20 +103,33 @@ SECTIONS {
     } > RAM
 } INSERT BEFORE .bss;
 
-/* The code overlaps `.gb_session` on purpose (build.rs: --no-check-sections).
- * It is the last RAM section, so the RAM cursor it advances past the
- * buffers places nothing. */
+/* GB and NES code sections intentionally share `.gb_session` VMA. Each
+ * firmware build includes both images in flash and only copies selected image
+ * into SRAM when its exclusive session starts. */
 SECTIONS {
     .gb_code __gb_session_start : ALIGN(8)
     {
-        __gb_code_start = .;
         *(.gb_ramfunc .gb_ramfunc.*);
-        . = ALIGN(8);
-        __gb_code_end = .;
     } > RAM AT > FLASH
+    __gb_code_start = ADDR(.gb_code);
+    __gb_code_end = ADDR(.gb_code) + SIZEOF(.gb_code);
     __gb_code_load = LOADADDR(.gb_code);
     ASSERT(__gb_code_end <= __gb_session_end, "Game Boy code does not fit the session buffers")
 } INSERT AFTER .uninit;
+
+SECTIONS {
+    /* Explicit LMA keeps both images in flash despite identical RAM VMA. */
+    .nes_code __gb_session_start : AT(ALIGN(LOADADDR(.gb_code) + SIZEOF(.gb_code), 8))
+    {
+        *(.nes_ramfunc .nes_ramfunc.*);
+    } > RAM
+    __nes_code_start = ADDR(.nes_code);
+    __nes_code_end = ADDR(.nes_code) + SIZEOF(.nes_code);
+    __nes_code_load = LOADADDR(.nes_code);
+    ASSERT(LOADADDR(.nes_code) >= LOADADDR(.gb_code) + SIZEOF(.gb_code), "NES and Game Boy flash images overlap")
+    ASSERT(LOADADDR(.nes_code) + SIZEOF(.nes_code) <= ORIGIN(FLASH) + LENGTH(FLASH), "NES image exceeds firmware flash")
+    ASSERT(__nes_code_end <= __gb_session_end, "NES code does not fit the shared session buffers")
+} INSERT AFTER .gb_code;
 
 /* SRAM8 - dedicated bank for core 0 */
 SECTIONS {

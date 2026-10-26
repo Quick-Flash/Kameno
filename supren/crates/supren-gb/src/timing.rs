@@ -4,27 +4,7 @@
 
 //! Timers, OAM DMA and CPU-bus clocking.
 
-
 use crate::core::*;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 impl<H: Host> Gb<H> {
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
@@ -32,8 +12,7 @@ impl<H: Host> Gb<H> {
         if tac & IO_TAC_ENABLE_MASK == 0 {
             return false;
         }
-        let divider =
-            u16::from(self.div()) << 8 | self.counter.div_count as u16;
+        let divider = u16::from(self.div()) << 8 | self.counter.div_count as u16;
         let bit = match tac & IO_TAC_RATE_MASK {
             0 => 9,
             1 => 3,
@@ -54,8 +33,7 @@ impl<H: Host> Gb<H> {
         self.flush_quiet();
         let mut cycles = INT_FAST16_MAX;
         if self.sc() & SERIAL_SC_TX_START != 0 {
-            cycles =
-                cycles.min(SERIAL_CYCLES.wrapping_sub(self.counter.serial_count));
+            cycles = cycles.min(SERIAL_CYCLES.wrapping_sub(self.counter.serial_count));
         }
         if self.tac() & IO_TAC_ENABLE_MASK != 0 {
             cycles = cycles.min(self.timer_cycles_until_edge());

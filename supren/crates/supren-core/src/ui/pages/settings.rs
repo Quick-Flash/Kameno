@@ -27,7 +27,7 @@ use crate::ui::display::RawPixelBytes;
 use crate::ui::menu::MenuState;
 use crate::ui::pages::common;
 
-pub const ITEM_COUNT: usize = 6;
+pub const ITEM_COUNT: usize = 7;
 
 /// Index of the "Switch Profile" item — special-cased in input handling
 /// (needs the full `ProfileSelect` entry setup `OpenProfileSelect`'s
@@ -46,6 +46,7 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
     MenuState::Menu, // placeholder — see SWITCH_PROFILE_INDEX
     MenuState::SettingsGroup(3),
     MenuState::SettingsGroup(4),
+    MenuState::SettingsGroup(5),
     MenuState::Menu,
 ];
 
@@ -81,6 +82,7 @@ pub fn render_strip<D>(
         "Switch Profile",
         "Hardware",
         "ELRS",
+        "Battery",
         "Back",
     ];
 

@@ -4,7 +4,6 @@
 
 //! LCD scanline rendering: background, window and sprite pixels.
 
-
 use crate::core::*;
 
 #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
@@ -15,11 +14,6 @@ pub(crate) fn compare_sprites(sd1: &SpriteData, sd2: &SpriteData) -> i32 {
     }
     i32::from(sd1.sprite_number) - i32::from(sd2.sprite_number)
 }
-
-
-
-
-
 
 /// Bit i of a nibble in byte i: the four shifted copies the multiply makes
 /// do not overlap, so nothing carries.
@@ -34,9 +28,16 @@ fn spread4(nibble: u32) -> u32 {
 #[inline(always)]
 fn tile_bytes(low: u8, high: u8, flip: bool) -> [u32; 2] {
     // Bit 7 is the leftmost pixel; spreading puts bit i in byte i.
-    let (low, high) = if flip { (low, high) } else { (low.reverse_bits(), high.reverse_bits()) };
+    let (low, high) = if flip {
+        (low, high)
+    } else {
+        (low.reverse_bits(), high.reverse_bits())
+    };
     let (low, high) = (u32::from(low), u32::from(high));
-    [spread4(low) | spread4(high) << 1, spread4(low >> 4) | spread4(high >> 4) << 1]
+    [
+        spread4(low) | spread4(high) << 1,
+        spread4(low >> 4) | spread4(high >> 4) << 1,
+    ]
 }
 
 /// Line buffers carry `PAD` spare bytes on each side, so every tile is one
@@ -52,9 +53,14 @@ const LINE: usize = PAD + 160 + PAD;
 fn tile_colors(indices: [u32; 2], cgb_base: Option<u8>, dmg_colors: &[u8; 4]) -> [u8; 8] {
     let [left, right] = match cgb_base {
         // Indices are at most 3 and bases at most 28: no byte carries.
-        Some(base) => [indices[0] + u32::from(base) * 0x0101_0101, indices[1] + u32::from(base) * 0x0101_0101],
+        Some(base) => [
+            indices[0] + u32::from(base) * 0x0101_0101,
+            indices[1] + u32::from(base) * 0x0101_0101,
+        ],
         None => {
-            let color = |word: u32, byte: u32| u32::from(dmg_colors[((word >> (8 * byte)) & 3) as usize]) << (8 * byte);
+            let color = |word: u32, byte: u32| {
+                u32::from(dmg_colors[((word >> (8 * byte)) & 3) as usize]) << (8 * byte)
+            };
             let word = |w: u32| color(w, 0) | color(w, 1) | color(w, 2) | color(w, 3);
             [word(indices[0]), word(indices[1])]
         }
@@ -65,7 +71,10 @@ fn tile_colors(indices: [u32; 2], cgb_base: Option<u8>, dmg_colors: &[u8; 4]) ->
 /// Stores `bytes` at `at` in a line buffer.
 #[inline(always)]
 fn put8(line: &mut [u8; LINE], at: usize, bytes: [u8; 8]) {
-    if let Some(slot) = line.get_mut(at..).and_then(|rest| rest.first_chunk_mut::<8>()) {
+    if let Some(slot) = line
+        .get_mut(at..)
+        .and_then(|rest| rest.first_chunk_mut::<8>())
+    {
         *slot = bytes;
     }
 }
@@ -91,11 +100,8 @@ impl<H: Host> Gb<H> {
         }
         let mut pixels_prio = [0u8; LINE];
         if self.direct.interlace {
-            if !self.display.interlace_count
-                && i32::from(hram_io_ly) & 1 == 0
-                || self.display.interlace_count
-                    && i32::from(hram_io_ly) & 1
-                        == 1
+            if !self.display.interlace_count && i32::from(hram_io_ly) & 1 == 0
+                || self.display.interlace_count && i32::from(hram_io_ly) & 1 == 1
             {
                 if self.lcdc() & LCDC_WINDOW_ENABLE != 0
                     && i32::from(hram_io_ly) >= i32::from(self.display.window_y)
@@ -107,7 +113,10 @@ impl<H: Host> Gb<H> {
             }
         }
         // DMG background and window colours by 2-bit index.
-        let dmg_colors = self.display.bg_palette.map(|shade| shade | LCD_PALETTE_BG as u8);
+        let dmg_colors = self
+            .display
+            .bg_palette
+            .map(|shade| shade | LCD_PALETTE_BG as u8);
         let window_visible = self.lcdc() & LCDC_WINDOW_ENABLE != 0
             && i32::from(hram_io_ly) >= i32::from(self.display.window_y)
             && (self.wx() as i32) <= 166;
@@ -118,9 +127,7 @@ impl<H: Host> Gb<H> {
         } else {
             usize::from(LCD_WIDTH)
         };
-        if cgb_mode != 0
-            || self.lcdc() & LCDC_BG_ENABLE != 0
-        {
+        if cgb_mode != 0 || self.lcdc() & LCDC_BG_ENABLE != 0 {
             // Each pixel depends only on its own column, so fetch once per
             // tile and emit the tile's visible pixels.
             let scx = self.scx();
@@ -161,7 +168,11 @@ impl<H: Host> Gb<H> {
                 let count = usize::from(8 - first).min(background_end - disp_x);
                 let at = PAD + disp_x - usize::from(first);
                 let base = (cgb_mode != 0).then_some((idx_att & 0x7) << 2);
-                put8(&mut pixels, at, tile_colors(tile_bytes(t1, t2, flip), base, &dmg_colors));
+                put8(
+                    &mut pixels,
+                    at,
+                    tile_colors(tile_bytes(t1, t2, flip), base, &dmg_colors),
+                );
                 if cgb_mode != 0 {
                     // Only CGB background tiles carry a priority bit.
                     put8(&mut pixels_prio, at, [idx_att >> 7; 8]);
@@ -210,7 +221,11 @@ impl<H: Host> Gb<H> {
                 let count = usize::from(8 - first).min(usize::from(LCD_WIDTH) - disp_x);
                 let at = PAD + disp_x - usize::from(first);
                 let base = (cgb_mode != 0).then_some((idx_att & 0x7) << 2);
-                put8(&mut pixels, at, tile_colors(tile_bytes(t1, t2, flip), base, &dmg_colors));
+                put8(
+                    &mut pixels,
+                    at,
+                    tile_colors(tile_bytes(t1, t2, flip), base, &dmg_colors),
+                );
                 if cgb_mode != 0 {
                     // Only CGB background tiles carry a priority bit.
                     put8(&mut pixels_prio, at, [idx_att >> 7; 8]);
@@ -229,12 +244,8 @@ impl<H: Host> Gb<H> {
             }; 11];
             sprite_number = 0;
             while i32::from(sprite_number) < NUM_SPRITES {
-                let oam_y: u8 = self.oam[(4
-                    * i32::from(sprite_number)
-                    + 0) as usize];
-                let oam_x: u8 = self.oam[(4
-                    * i32::from(sprite_number)
-                    + 1) as usize];
+                let oam_y: u8 = self.oam[(4 * i32::from(sprite_number) + 0) as usize];
+                let oam_x: u8 = self.oam[(4 * i32::from(sprite_number) + 1) as usize];
                 if !(i32::from(hram_io_ly)
                     + (if self.lcdc() & LCDC_OBJ_SIZE != 0 {
                         0
@@ -242,8 +253,7 @@ impl<H: Host> Gb<H> {
                         8
                     })
                     >= i32::from(oam_y)
-                    || (i32::from(hram_io_ly) + 16)
-                        < i32::from(oam_y))
+                    || (i32::from(hram_io_ly) + 16) < i32::from(oam_y))
                 {
                     if cgb_mode == 0 {
                         let mut current: SpriteData = SpriteData {
@@ -267,8 +277,8 @@ impl<H: Host> Gb<H> {
                         if !(i32::from(place) >= MAX_SPRITES_LINE) {
                             let mut i: u8 = number_of_sprites;
                             while i32::from(i) > i32::from(place) {
-                                sprites_to_render[usize::from(i)] = sprites_to_render
-                                    [(i32::from(i) - 1) as usize];
+                                sprites_to_render[usize::from(i)] =
+                                    sprites_to_render[(i32::from(i) - 1) as usize];
                                 i = i.wrapping_sub(1);
                             }
                             if i32::from(number_of_sprites) < MAX_SPRITES_LINE {
@@ -277,58 +287,45 @@ impl<H: Host> Gb<H> {
                             sprites_to_render[usize::from(place)] = current;
                         }
                     } else if !(i32::from(number_of_sprites) >= MAX_SPRITES_LINE) {
-                        sprites_to_render[usize::from(number_of_sprites)].sprite_number = sprite_number;
+                        sprites_to_render[usize::from(number_of_sprites)].sprite_number =
+                            sprite_number;
                         sprites_to_render[usize::from(number_of_sprites)].x = oam_x;
                         number_of_sprites = number_of_sprites.wrapping_add(1);
                     }
                 }
                 sprite_number = sprite_number.wrapping_add(1);
             }
-            sprite_number =
-                number_of_sprites.wrapping_sub(1);
+            sprite_number = number_of_sprites.wrapping_sub(1);
             while sprite_number != 0xff {
                 let s: u8 = sprites_to_render[usize::from(sprite_number)].sprite_number;
                 let mut py_1: u8;
                 let t1_1: u8;
                 let t2_1: u8;
-                let oam_y_0: u8 = self.oam[(4 * i32::from(s)
-                    + 0) as usize];
-                let oam_x_0: u8 = self.oam[(4 * i32::from(s)
-                    + 1) as usize];
-                let oam_tile: u8 = (self.oam[(4 * i32::from(s)
-                    + 2) as usize]
-                    as i32
+                let oam_y_0: u8 = self.oam[(4 * i32::from(s) + 0) as usize];
+                let oam_x_0: u8 = self.oam[(4 * i32::from(s) + 1) as usize];
+                let oam_tile: u8 = (self.oam[(4 * i32::from(s) + 2) as usize] as i32
                     & (if self.lcdc() & LCDC_OBJ_SIZE != 0 {
                         0xfe
                     } else {
                         0xff
                     })) as u8;
-                let oam_flags: u8 = self.oam[(4 * i32::from(s)
-                    + 3) as usize];
-                if !(oam_x_0 == 0
-                    || i32::from(oam_x_0) >= 168)
-                {
-                    py_1 = (i32::from(hram_io_ly) - i32::from(oam_y_0)
-                        + 16) as u8;
+                let oam_flags: u8 = self.oam[(4 * i32::from(s) + 3) as usize];
+                if !(oam_x_0 == 0 || i32::from(oam_x_0) >= 168) {
+                    py_1 = (i32::from(hram_io_ly) - i32::from(oam_y_0) + 16) as u8;
                     if i32::from(oam_flags) & OBJ_FLIP_Y != 0 {
-                        py_1 = ((if self.lcdc()
-                            & LCDC_OBJ_SIZE
-                            != 0
-                        {
+                        py_1 = ((if self.lcdc() & LCDC_OBJ_SIZE != 0 {
                             15
                         } else {
                             7
                         }) - i32::from(py_1)) as u8;
                     }
                     if cgb_mode != 0 {
-                        t1_1 = self.vram[(((i32::from(oam_flags) & OBJ_BANK)
-                            << 10)
+                        t1_1 = self.vram[(((i32::from(oam_flags) & OBJ_BANK) << 10)
                             + VRAM_TILES_1
                             + i32::from(oam_tile) * 0x10
                             + 2 * i32::from(py_1))
                             as usize];
-                        t2_1 = self.vram[(((i32::from(oam_flags) & OBJ_BANK)
-                            << 10)
+                        t2_1 = self.vram[(((i32::from(oam_flags) & OBJ_BANK) << 10)
                             + VRAM_TILES_1
                             + i32::from(oam_tile) * 0x10
                             + 2 * i32::from(py_1)
@@ -349,9 +346,16 @@ impl<H: Host> Gb<H> {
                     let left = i32::from(oam_x_0) - 8;
                     let behind = i32::from(oam_flags) & OBJ_PRIORITY != 0;
                     let cgb_color = (((i32::from(oam_flags) & OBJ_CGB_PALETTE) << 2) + 0x20) as u8;
-                    let dmg_palette = if i32::from(oam_flags) & OBJ_PALETTE != 0 { 4 } else { 0 };
+                    let dmg_palette = if i32::from(oam_flags) & OBJ_PALETTE != 0 {
+                        4
+                    } else {
+                        0
+                    };
                     let [left_half, right_half] = indices;
-                    let row = left_half.to_le_bytes().into_iter().chain(right_half.to_le_bytes());
+                    let row = left_half
+                        .to_le_bytes()
+                        .into_iter()
+                        .chain(right_half.to_le_bytes());
                     for (k, c_1) in row.enumerate() {
                         let Ok(x) = usize::try_from(left + k as i32) else {
                             continue;
@@ -359,7 +363,9 @@ impl<H: Host> Gb<H> {
                         if x >= usize::from(LCD_WIDTH) {
                             continue;
                         }
-                        let (Some(pixel), Some(&prio)) = (pixels.get_mut(PAD + x), pixels_prio.get(PAD + x)) else {
+                        let (Some(pixel), Some(&prio)) =
+                            (pixels.get_mut(PAD + x), pixels_prio.get(PAD + x))
+                        else {
                             continue;
                         };
                         if c_1 == 0 {

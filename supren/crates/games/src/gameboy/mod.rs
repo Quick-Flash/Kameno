@@ -950,6 +950,7 @@ mod tests {
 
     #[test]
     fn autostart_opens_the_named_rom_and_the_runner_plays_it() {
+        let _audio_guard = audio::TEST_AUDIO_LOCK.lock().unwrap();
         let card: &'static Card = std::boxed::Box::leak(std::boxed::Box::new(Card {
             opened: Mutex::new(std::vec::Vec::new()),
         }));

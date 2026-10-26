@@ -96,6 +96,7 @@ impl GameAudioPlayer {
                 self.arduventure_voice = crate::arduventure::audio::MusicVoice::default();
             }
             GameAudioEvent::GameBoyStream => self.gameboy = crate::gameboy::audio::GbVoice::new(),
+            GameAudioEvent::NesStream => self.gameboy = crate::gameboy::audio::GbVoice::new_nes(),
             GameAudioEvent::ArdyniaSfx(effect) => self.ardynia_voice.start(effect),
             GameAudioEvent::ArduventureMusic(song) => self.arduventure_voice.start(song),
             GameAudioEvent::CryomancerSfx(id) => self.game_voice.start(id),
@@ -227,6 +228,7 @@ mod tests {
 
     #[test]
     fn poisoned_in_place_mixer_matches_default_pcm_and_activity() {
+        let _audio_guard = crate::gameboy::audio::TEST_AUDIO_LOCK.lock().unwrap();
         let mut storage = core::mem::MaybeUninit::<GameAudioPlayer>::uninit();
         let mut placed = unsafe {
             storage.as_mut_ptr().write_bytes(0xa5, 1);
@@ -242,6 +244,7 @@ mod tests {
             }),
             GameAudioEvent::Mario(crate::mario::audio::Command::Sound { id: 1, slot: 0 }),
             GameAudioEvent::StopGameAudio,
+            GameAudioEvent::NesStream,
             GameAudioEvent::CelesteMusic(0),
             GameAudioEvent::CelesteSfx(0),
             GameAudioEvent::BloodMoonSfx(0),
@@ -272,6 +275,7 @@ mod tests {
 
     #[test]
     fn sd_mixing_preserves_background_music_position() {
+        let _audio_guard = crate::gameboy::audio::TEST_AUDIO_LOCK.lock().unwrap();
         let mut player = GameAudioPlayer::default();
         player.handle_event(GameAudioEvent::CelesteMusic(0));
         let mut direct = MusicPlayer::new();
@@ -289,6 +293,7 @@ mod tests {
 
     #[test]
     fn stop_resets_all_backends_and_leaves_existing_pcm_untouched() {
+        let _audio_guard = crate::gameboy::audio::TEST_AUDIO_LOCK.lock().unwrap();
         let mut player = GameAudioPlayer::default();
         player.handle_event(GameAudioEvent::CelesteMusic(0));
         player.handle_event(GameAudioEvent::BloodMoonSfx(0));
@@ -310,6 +315,7 @@ mod tests {
 
     #[test]
     fn ardynia_dispatch_matches_direct_voice_in_both_playback_paths() {
+        let _audio_guard = crate::gameboy::audio::TEST_AUDIO_LOCK.lock().unwrap();
         let effect = crate::ardynia::audio::Effect::Sword;
         let mut direct = crate::ardynia::audio::ScoreVoice::default();
         direct.start(effect);

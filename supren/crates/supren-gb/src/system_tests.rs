@@ -6,8 +6,6 @@ use crate::core::IoReg;
 use crate::core::*;
 use crate::system::Step;
 
-
-
 /// STOP 00; LD A,99; STOP 00 at the entry point.
 struct StopRom;
 
@@ -47,7 +45,11 @@ struct TestRom {
 
 impl TestRom {
     fn image(image: &[u8], len: u32) -> Self {
-        TestRom { image: image.to_vec(), len, banked: false }
+        TestRom {
+            image: image.to_vec(),
+            len,
+            banked: false,
+        }
     }
 }
 
@@ -81,15 +83,12 @@ fn machine_with<H: Host>(host: H, cgb: u8, speed: u8, armed: u8) -> std::boxed::
     gb
 }
 
-
-
-
 fn switch_consumes_padding(speed: u8) {
     let mut gb = machine(1, speed, 1);
     assert_eq!(gb.step(), Step::Executed);
     assert_eq!(gb.cgb.double_speed, speed ^ 1);
     assert_eq!(gb.cgb.double_speed_prep, 0);
-    assert_eq!( { gb.cpu_reg.pc }, 0x102);
+    assert_eq!({ gb.cpu_reg.pc }, 0x102);
     assert_eq!(gb.divider(), 0);
 }
 
@@ -118,16 +117,16 @@ fn stopped_cpu_does_not_execute_without_input_wake() {
         assert_eq!(gb.step(), Step::Stopped);
     }
     assert_eq!(gb.cpu_reg.a, 0);
-    assert_eq!( { gb.cpu_reg.pc }, 0x102);
+    assert_eq!({ gb.cpu_reg.pc }, 0x102);
     assert_eq!(gb.divider(), 0);
 }
 
 #[test]
 fn stopped_frame_call_returns_without_fabricating_a_frame() {
     let mut gb = machine(0, 0, 0);
-     gb.run_frame();
+    gb.run_frame();
     assert!(!gb.flags.gb_frame);
-    assert_eq!( { gb.cpu_reg.pc }, 0x102);
+    assert_eq!({ gb.cpu_reg.pc }, 0x102);
     assert_eq!(gb.divider(), 0);
 }
 
@@ -139,10 +138,13 @@ fn selected_button_wakes_and_allows_stop_reentry() {
     gb.direct.joypad = 0xfe;
     assert_eq!(gb.step(), Step::Executed);
     assert_eq!(gb.cpu_reg.a, 0x99);
-    assert_eq!(gb.hram_io[IO_IF as usize].0 & Interrupt::Joypad.mask() as u8, 0x10);
+    assert_eq!(
+        gb.hram_io[IO_IF as usize].0 & Interrupt::Joypad.mask() as u8,
+        0x10
+    );
     gb.direct.joypad = 0xff;
     gb.step();
-    assert_eq!( { gb.cpu_reg.pc }, 0x106);
+    assert_eq!({ gb.cpu_reg.pc }, 0x106);
     assert_eq!(gb.step(), Step::Stopped);
     assert_eq!(gb.divider(), 0);
 }
@@ -195,7 +197,7 @@ fn pending_interrupt_uses_one_byte_stop_without_input_wake() {
     gb.hram_io[IO_IE as usize] = IoReg(Interrupt::VBlank.mask());
     gb.hram_io[IO_IF as usize] = IoReg(Interrupt::VBlank.mask());
     gb.step();
-    assert_eq!( { gb.cpu_reg.pc }, 0x101);
+    assert_eq!({ gb.cpu_reg.pc }, 0x101);
     assert_eq!(gb.divider(), 0);
     assert_eq!(gb.step(), Step::Stopped);
 }
@@ -209,7 +211,7 @@ fn speed_switch_wait_advances_devices_without_retiring_opcodes() {
         assert_ne!(before, 0);
         assert_eq!(gb.step(), Step::Advanced);
         assert!(gb.counter.speed_switch_remaining < before);
-        assert_eq!( { gb.cpu_reg.pc }, 0x102);
+        assert_eq!({ gb.cpu_reg.pc }, 0x102);
         assert_eq!(gb.cpu_reg.a, 0);
         gb.hram_io[IO_IE as usize] = IoReg(Interrupt::VBlank.mask());
         gb.hram_io[IO_IF as usize] = IoReg(Interrupt::VBlank.mask());
@@ -222,13 +224,13 @@ fn speed_switch_wait_advances_devices_without_retiring_opcodes() {
 #[test]
 fn key1_arms_and_disarms_only_with_bit_zero() {
     let mut gb = machine(1, 0, 0);
-     gb.write(0xff4d, 0xff);
+    gb.write(0xff4d, 0xff);
     assert_eq!(gb.cgb.double_speed_prep, 1);
     assert_eq!(gb.cgb.double_speed, 0);
-    assert_eq!( { gb.read(0xff4d) }, 0x7f);
-     gb.write(0xff4d, 0xfe);
+    assert_eq!({ gb.read(0xff4d) }, 0x7f);
+    gb.write(0xff4d, 0xfe);
     assert_eq!(gb.cgb.double_speed_prep, 0);
-    assert_eq!( { gb.read(0xff4d) }, 0x7e);
+    assert_eq!({ gb.read(0xff4d) }, 0x7e);
 }
 
 #[test]
@@ -265,13 +267,11 @@ fn reset_clears_stop_and_speed_transition_state() {
     let mut gb = machine(1, 0, 1);
     gb.step();
     assert_ne!(gb.counter.speed_switch_remaining, 0);
-     gb.reset();
+    gb.reset();
     assert_eq!(gb.counter.speed_switch_remaining, 0);
     assert_eq!(gb.counter.stop_state, 0);
     assert!(!gb.counter.stop_requested);
 }
-
-
 
 #[test]
 fn read16_at_ffff_takes_high_byte_from_address_zero() {
@@ -312,7 +312,6 @@ fn rtc_bank_reads_and_writes_stay_inside_the_registers() {
     }
     assert_eq!(gb.rtc_real, [0; 5]);
 }
-
 
 impl<H: Host> Gb<H> {
     fn divider(&mut self) -> u32 {
@@ -382,7 +381,11 @@ fn init_rejects_rom_smaller_than_declared_banks() {
 /// A machine on MBC `mbc` with bank code `banks` and a 2 MiB image, whose
 /// switchable window reads back the selected bank number.
 fn banked_machine(mbc: u8, banks: u8) -> std::boxed::Box<Gb<TestRom>> {
-    let rom = TestRom { image: cartridge_image(mbc, banks, 0x00).to_vec(), len: 0x0020_0000, banked: true };
+    let rom = TestRom {
+        image: cartridge_image(mbc, banks, 0x00).to_vec(),
+        len: 0x0020_0000,
+        banked: true,
+    };
     let mut gb = machine_with(rom, 0, 0, 0);
     assert_eq!(gb.init(), GbInitError::NoError);
     gb
@@ -525,7 +528,9 @@ fn dma_machine() -> std::boxed::Box<Gb<WrapRom>> {
     let mut gb = machine_with(WrapRom, 1, 0, 0);
     gb.reset();
     gb.set_lcdc(0);
-    for (index, byte) in gb.wram[..48].iter_mut().enumerate() { *byte = index as u8 + 1; }
+    for (index, byte) in gb.wram[..48].iter_mut().enumerate() {
+        *byte = index as u8 + 1;
+    }
     gb.write(0xff51, 0xc0);
     gb.write(0xff52, 0x0f);
     gb.write(0xff53, 0x60);
@@ -585,7 +590,9 @@ fn cgb_dma_destination_wrap_stops_at_full_address_overflow() {
 #[test]
 fn cgb_dma_address_registers_are_write_only() {
     let mut gb = dma_machine();
-    for address in 0xff51..=0xff54 { assert_eq!(gb.read(address), 0xff); }
+    for address in 0xff51..=0xff54 {
+        assert_eq!(gb.read(address), 0xff);
+    }
 }
 
 #[test]

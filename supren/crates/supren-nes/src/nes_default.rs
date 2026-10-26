@@ -114,7 +114,20 @@ pub unsafe extern "C" fn nes_memcpy(
     mut str2: *const ::core::ffi::c_void,
     mut n: size_t,
 ) -> *mut ::core::ffi::c_void {
-    return memcpy(str1, str2, n);
+    // Keep the small OAM/audio copies inside this image. Volatile accesses
+    // prevent LLVM from replacing the loop with a libc call through a veneer
+    // in the other emulator image. Caller supplies disjoint valid byte ranges,
+    // as required by memcpy; this does not support memory-mapped I/O.
+    let destination = str1.cast::<u8>();
+    let source = str2.cast::<u8>();
+    let mut offset = 0;
+    while offset < n {
+        destination
+            .add(offset)
+            .write_volatile(source.add(offset).read_volatile());
+        offset += 1;
+    }
+    str1
 }
 #[no_mangle]
 #[cfg_attr(

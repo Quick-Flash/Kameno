@@ -24,12 +24,12 @@ use embassy_sync::signal::Signal;
 use supren_core::elrs_menu::ElrsMenu;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
-use supren_core::ui::renderer::{GlyphCache, UiRenderer};
+use supren_core::ui::renderer::{FrameCadence, GlyphCache, UiRenderer};
 use supren_protocol::entity::EntityValue;
 use supren_protocol::messages::CalibrationTarget;
 use supren_render::STRIP_HEIGHT;
 use task_runtime::event_task;
-use task_runtime::macros::{advance_deadline, looprate_to_interval_us};
+use task_runtime::macros::advance_deadline;
 use task_runtime::task_handle::TaskHandle;
 
 // ── Strip / DMA-window renderer ─────────────────────────────────────────
@@ -95,6 +95,13 @@ fn apply_cache_snapshot<const TASKS: usize, const CORES: usize>(
         core::slice::from_raw_parts(
             core::ptr::from_ref(&elrs).cast::<u8>(),
             core::mem::size_of_val(&elrs),
+        )
+    });
+    let battery = snapshot.battery_settings;
+    renderer.update_battery_settings_snapshot(unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::from_ref(&battery).cast::<u8>(),
+            core::mem::size_of_val(&battery),
         )
     });
     renderer.set_calibration_center(hardware.io_config.ui.center);
@@ -231,8 +238,9 @@ async fn display_task_impl(
     let mut settings = snapshot.global_settings;
     backlight.set_config(&backlight_config(settings.backlight));
     apply_cache_snapshot(&mut renderer, &snapshot);
-    let mut frame_interval =
-        embassy_time::Duration::from_micros(looprate_to_interval_us(settings.target_fps as u32));
+    let initial_rate_millihz = u32::from(settings.target_fps.max(1)) * 1_000;
+    let mut cadence = FrameCadence::new(initial_rate_millihz);
+    let mut frame_interval = embassy_time::Duration::from_micros(cadence.next_interval_us());
     let mut next_deadline = embassy_time::Instant::now() + frame_interval;
 
     let mut input_received = false;
@@ -340,6 +348,8 @@ async fn display_task_impl(
             false
         };
         let hid_outputs_updated = renderer.update_hid_outputs(hid_axes(), hid_buttons());
+        let battery_updated =
+            renderer.update_battery_mv(supren_core::telemetry::SYSTEM_TELEMETRY.battery_mv());
 
         let cpu_stats_updated = if let Some(fresh) = CPU_STATE.try_take() {
             supren_core::telemetry::SYSTEM_TELEMETRY.set_cpu_load(
@@ -371,7 +381,10 @@ async fn display_task_impl(
             embassy_time::Instant::now().as_millis(),
         );
         while let Some(event) = renderer.take_game_audio_event() {
-            if matches!(event, supren_games::GameAudioEvent::Mario(_)) {
+            if matches!(
+                event,
+                supren_games::GameAudioEvent::Mario(_) | supren_games::GameAudioEvent::NesStream
+            ) {
                 // Packed RAM writes and playback calls must retain source order.
                 GAME_AUDIO_EVENTS.send(event).await;
                 continue;
@@ -465,18 +478,25 @@ async fn display_task_impl(
             last_cache_version = current_version;
             let snapshot = get_cached_app_cache();
             let new_settings = snapshot.global_settings;
-            if new_settings.target_fps != settings.target_fps {
-                frame_interval = embassy_time::Duration::from_micros(looprate_to_interval_us(
-                    new_settings.target_fps as u32,
-                ));
-                next_deadline = embassy_time::Instant::now() + frame_interval;
-            }
             if new_settings.backlight != settings.backlight {
                 backlight.set_config(&backlight_config(new_settings.backlight));
             }
             settings = new_settings;
             apply_cache_snapshot(&mut renderer, &snapshot);
         }
+
+        let effective_rate_millihz = renderer
+            .preferred_game_frame_rate_millihz()
+            .unwrap_or(u32::from(settings.target_fps.max(1)) * 1_000)
+            .max(1);
+        let cadence_reanchored = if cadence.rate_millihz() != effective_rate_millihz {
+            cadence.set_rate_millihz(effective_rate_millihz);
+            frame_interval = embassy_time::Duration::from_micros(cadence.next_interval_us());
+            next_deadline = embassy_time::Instant::now() + frame_interval;
+            true
+        } else {
+            false
+        };
 
         // ── Strip rendering ──────────────────────────────────────────────
         // All pages render through strips. `should_render_strip` checks
@@ -497,6 +517,7 @@ async fn display_task_impl(
             || cpu_stats_updated
             || stick_values_updated
             || hid_outputs_updated
+            || battery_updated
             || blink_dirty
             || strip_bench
         {
@@ -717,7 +738,10 @@ async fn display_task_impl(
         // ahead — bounding catch-up to a single immediate tick instead of
         // bursting through every missed deadline (what caused hangs at
         // >60fps).
-        next_deadline = advance_deadline(next_deadline, frame_interval);
+        if !cadence_reanchored {
+            frame_interval = embassy_time::Duration::from_micros(cadence.next_interval_us());
+            next_deadline = advance_deadline(next_deadline, frame_interval);
+        }
         input_received = false;
 
         // Keep an overdue frame from immediately re-entering this loop and

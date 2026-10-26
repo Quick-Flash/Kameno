@@ -41,6 +41,11 @@ separately audited APU. NES source candidate:
 licenses, tested scope, and baseline results are recorded in the console handoffs.
 PeakRacing remains provisional until required failures are repaired. Do not substitute another
 core silently. InfoNES, Agnes, Anemoia, and Nofrendo are outside this plan.
+Rust alternatives (Potatis, rust-nes-emulator-embedded, rib, Pinky,
+dustinbowers, Nicolfo) were reviewed on 2026-10-24 in
+[NES source candidates](emulators/nes.md#source-candidates-reviewed-2026-10-24):
+none replaces PeakRacing; rib is the fallback if N1/N2 repairs fail, Pinky's
+PPU suites are test assets, and GPL-3.0 cores serve only as host oracles.
 
 Library work includes CPU, bus, timers, interrupts, DMA, cartridge banking,
 native video generation, audio, and explicit persistence state. It excludes panel drivers, scaling,

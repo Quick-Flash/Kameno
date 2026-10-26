@@ -16,6 +16,8 @@ rtt-nonblocking = ["defmt-rtt?/disable-blocking-mode"]
 # Game Boy device-tool diagnostics for `cargo xtask gb-play-device` (speed
 # lines, `#profile` PC sampling with 4 KB of buckets, `#input` buttons).
 gb-diagnostics = ["supren-games/gb-diagnostics"]
+# NES device-tool diagnostics (start marker and periodic frame/cache/audio data).
+nes-diagnostics = ["supren-games/nes-diagnostics"]
 
 [dependencies]
 supren-core = { path = "crates/supren-core" }

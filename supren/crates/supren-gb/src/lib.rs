@@ -10,19 +10,19 @@ extern crate std;
 
 pub mod apu;
 pub mod bench;
-pub mod peripherals;
-pub mod machine;
-pub mod cpu;
-pub mod lcd;
 pub mod bus;
 pub mod cartridge;
 pub mod core;
+pub mod cpu;
+pub mod lcd;
+pub mod machine;
+pub mod peripherals;
 #[cfg(test)]
 mod sm83_test_bus;
 #[cfg(test)]
 mod sm83_vectors;
 pub mod state;
 pub mod system;
-pub mod timing;
 #[cfg(test)]
 mod system_tests;
+pub mod timing;

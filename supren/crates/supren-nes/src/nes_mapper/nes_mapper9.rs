@@ -144,6 +144,9 @@ unsafe extern "C" fn mapper9_update_prg(mut nes: *mut nes_t) {
         (*nes).nes_mapper.mapper_register as *mut mapper9_reg_t;
     let mut num_8k: uint16_t =
         ((*nes).nes_rom.prg_rom_size as ::core::ffi::c_int * 2 as ::core::ffi::c_int) as uint16_t;
+    if num_8k < 4 {
+        return;
+    }
     nes_load_prgrom_8k(
         nes as *mut nes_t,
         0 as uint8_t,
@@ -193,17 +196,19 @@ unsafe extern "C" fn nes_mapper_init(mut nes: *mut nes_t) {
     );
     (*mapper_reg).latch0 = 1 as uint8_t;
     (*mapper_reg).latch1 = 1 as uint8_t;
+    if ((*nes).nes_rom.prg_rom_size as ::core::ffi::c_int * 2) < 4 {
+        return;
+    }
     mapper9_update_prg(nes);
     nes_load_chrrom_4k(
         nes as *mut nes_t,
         0 as uint8_t,
-        (*mapper_reg).creg[(*mapper_reg).latch0 as usize] as uint16_t,
+        (*mapper_reg).creg[((*mapper_reg).latch0 & 1) as usize] as uint16_t,
     );
     nes_load_chrrom_4k(
         nes as *mut nes_t,
         1 as uint8_t,
-        (*mapper_reg).creg
-            [(2 as ::core::ffi::c_int + (*mapper_reg).latch1 as ::core::ffi::c_int) as usize]
+        (*mapper_reg).creg[(2 + ((*mapper_reg).latch1 & 1) as ::core::ffi::c_int) as usize]
             as uint16_t,
     );
     nes_ppu_screen_mirrors(
@@ -237,7 +242,7 @@ unsafe extern "C" fn nes_mapper_write(
             nes_load_chrrom_4k(
                 nes as *mut nes_t,
                 0 as uint8_t,
-                (*mapper_reg).creg[(*mapper_reg).latch0 as usize] as uint16_t,
+                (*mapper_reg).creg[((*mapper_reg).latch0 & 1) as usize] as uint16_t,
             );
         }
         49152 => {
@@ -256,7 +261,7 @@ unsafe extern "C" fn nes_mapper_write(
                 nes as *mut nes_t,
                 1 as uint8_t,
                 (*mapper_reg).creg[(2 as ::core::ffi::c_int
-                    + (*mapper_reg).latch1 as ::core::ffi::c_int)
+                    + ((*mapper_reg).latch1 & 1) as ::core::ffi::c_int)
                     as usize] as uint16_t,
             );
         }
@@ -267,7 +272,7 @@ unsafe extern "C" fn nes_mapper_write(
                 nes as *mut nes_t,
                 1 as uint8_t,
                 (*mapper_reg).creg[(2 as ::core::ffi::c_int
-                    + (*mapper_reg).latch1 as ::core::ffi::c_int)
+                    + ((*mapper_reg).latch1 & 1) as ::core::ffi::c_int)
                     as usize] as uint16_t,
             );
         }

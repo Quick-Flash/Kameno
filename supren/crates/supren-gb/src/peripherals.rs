@@ -4,11 +4,7 @@
 
 //! Per-instruction peripheral clocking: LCD scheduling, serial, RTC and timers.
 
-
 use crate::core::*;
-
-
-
 
 impl<H: Host> Gb<H> {
     /// Copies one aligned CGB DMA block; CPU stall clocks remain unmodelled.
@@ -131,7 +127,11 @@ impl<H: Host> Gb<H> {
         // ends at its period, as in `advance_peripherals_body`. Games that
         // wait for a link partner leave one pending with the external clock.
         let serial = if self.sc() & SERIAL_SC_TX_START != 0 {
-            let period = if self.sc() & 0x3 != 0 { SERIAL_CYCLES_32KB } else { SERIAL_CYCLES_1KB };
+            let period = if self.sc() & 0x3 != 0 {
+                SERIAL_CYCLES_32KB
+            } else {
+                SERIAL_CYCLES_1KB
+            };
             if c.serial_count == 0 {
                 return 0;
             }
@@ -173,19 +173,11 @@ impl<H: Host> Gb<H> {
             self.tick_timer(timer_cycles);
             let dma_cycles = inst_cycles.saturating_sub(self.counter.cpu_bus_cycles);
             self.tick_oam_dma(dma_cycles);
-            if self.mbc == Mbc::Mbc3
-                && self.rtc_real[RTC_DAY_HIGH] & 0x40
-                    == 0
-            {
-                self.counter.rtc_count = self.counter.rtc_count
-                    .wrapping_add(inst_cycles);
-                while self.counter.rtc_count >= 4194304
-                {
+            if self.mbc == Mbc::Mbc3 && self.rtc_real[RTC_DAY_HIGH] & 0x40 == 0 {
+                self.counter.rtc_count = self.counter.rtc_count.wrapping_add(inst_cycles);
+                while self.counter.rtc_count >= 4194304 {
                     self.counter.rtc_count = self.counter.rtc_count.wrapping_sub(RTC_CYCLES);
-                    if (self.rtc_real[RTC_SEC] == 63)
-                        as i32
-                        != 0
-                    {
+                    if (self.rtc_real[RTC_SEC] == 63) as i32 != 0 {
                         self.rtc_real[RTC_SEC] = 0;
                     } else {
                         self.rtc_real[RTC_SEC] = self.rtc_real[RTC_SEC].wrapping_add(1);
@@ -197,33 +189,26 @@ impl<H: Host> Gb<H> {
                             self.rtc_real[RTC_MIN] = 0;
                         } else {
                             self.rtc_real[RTC_MIN] = self.rtc_real[RTC_MIN].wrapping_add(1);
-                            if self.rtc_real[RTC_MIN] != 60
-                            {
+                            if self.rtc_real[RTC_MIN] != 60 {
                                 continue;
                             }
                             self.rtc_real[RTC_MIN] = 0;
-                            if self.rtc_real[RTC_HOUR] == 31
-                            {
+                            if self.rtc_real[RTC_HOUR] == 31 {
                                 self.rtc_real[RTC_HOUR] = 0;
                             } else {
                                 self.rtc_real[RTC_HOUR] = self.rtc_real[RTC_HOUR].wrapping_add(1);
-                                if self.rtc_real[RTC_HOUR]
-                                    != 24
-                                {
+                                if self.rtc_real[RTC_HOUR] != 24 {
                                     continue;
                                 }
                                 self.rtc_real[RTC_HOUR] = 0;
-                                self.rtc_real[RTC_DAY_LOW] = self.rtc_real[RTC_DAY_LOW].wrapping_add(1);
-                                if self.rtc_real[RTC_DAY_LOW]
-                                    != 0
-                                {
+                                self.rtc_real[RTC_DAY_LOW] =
+                                    self.rtc_real[RTC_DAY_LOW].wrapping_add(1);
+                                if self.rtc_real[RTC_DAY_LOW] != 0 {
                                     continue;
                                 }
-                                if self.rtc_real[RTC_DAY_HIGH]
-                                    & 1
-                                    != 0
-                                {
-                                    self.rtc_real[RTC_DAY_HIGH] = self.rtc_real[RTC_DAY_HIGH] | 0x80;
+                                if self.rtc_real[RTC_DAY_HIGH] & 1 != 0 {
+                                    self.rtc_real[RTC_DAY_HIGH] =
+                                        self.rtc_real[RTC_DAY_HIGH] | 0x80;
                                 }
                                 self.rtc_real[RTC_DAY_HIGH] = self.rtc_real[RTC_DAY_HIGH] ^ 1;
                             }
@@ -237,26 +222,19 @@ impl<H: Host> Gb<H> {
                     let byte = self.sb();
                     self.host.serial_tx(byte);
                 }
-                if self.sc() & 0x3 != 0
-                {
+                if self.sc() & 0x3 != 0 {
                     serial_cycles_0 = SERIAL_CYCLES_32KB;
                 }
                 self.counter.serial_count = self.counter.serial_count.wrapping_add(inst_cycles);
                 if self.counter.serial_count >= serial_cycles_0 {
                     let mut rx: u8 = 0;
-                    if self.host.serial_rx(&mut rx)
-                            == GbSerialRxRet::Success
-                    {
+                    if self.host.serial_rx(&mut rx) == GbSerialRxRet::Success {
                         self.set_sb(rx);
-                        self.set_sc(self.sc()
-                                & 0x1);
+                        self.set_sc(self.sc() & 0x1);
                         self.set_interrupt_flag(self.interrupt_flag() | Interrupt::Serial.mask());
-                    } else if self.sc() & SERIAL_SC_CLOCK_SRC
-                        != 0
-                    {
+                    } else if self.sc() & SERIAL_SC_CLOCK_SRC != 0 {
                         self.set_sb(0xff);
-                        self.set_sc(self.sc()
-                                & 0x1);
+                        self.set_sc(self.sc() & 0x1);
                         self.set_interrupt_flag(self.interrupt_flag() | Interrupt::Serial.mask());
                     }
                     self.counter.serial_count = 0;
@@ -264,13 +242,10 @@ impl<H: Host> Gb<H> {
             }
 
             if self.lcdc() & LCDC_ENABLE == 0 {
-                self.counter.lcd_off_count = self.counter.lcd_off_count
-                    .wrapping_add(inst_cycles);
+                self.counter.lcd_off_count = self.counter.lcd_off_count.wrapping_add(inst_cycles);
                 if self.counter.lcd_off_count >= LCD_FRAME_CYCLES {
-                    self.counter.lcd_off_count = (*self)
-                        .counter
-                        .lcd_off_count
-                        .wrapping_sub(LCD_FRAME_CYCLES);
+                    self.counter.lcd_off_count =
+                        (*self).counter.lcd_off_count.wrapping_sub(LCD_FRAME_CYCLES);
                     self.flags.gb_frame = true;
                 }
             } else {
@@ -283,83 +258,69 @@ impl<H: Host> Gb<H> {
                     self.counter.lcd_count = self.counter.lcd_count.wrapping_add(inst_cycles);
                 }
                 if self.counter.lcd_count >= LCD_LINE_CYCLES {
-                    self.counter.lcd_count = (*self)
-                        .counter
-                        .lcd_count
-                        .wrapping_sub(LCD_LINE_CYCLES);
+                    self.counter.lcd_count =
+                        (*self).counter.lcd_count.wrapping_sub(LCD_LINE_CYCLES);
                     self.set_ly(self.ly() + 1);
                     if self.ly() == LCD_VERT_LINES {
                         self.set_ly(0);
                     }
-                    if self.ly()
-                        == self.lyc()
-                    {
+                    if self.ly() == self.lyc() {
                         self.set_stat(self.stat() | STAT_LYC_COINC);
                         if self.stat() & STAT_LYC_INTR != 0 {
-                            self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
+                            self.set_interrupt_flag(
+                                self.interrupt_flag() | Interrupt::LcdStat.mask(),
+                            );
                         }
                     } else {
-                        self.set_stat(self.stat()
-                                & 0xfb);
+                        self.set_stat(self.stat() & 0xfb);
                     }
                     if self.ly() == LCD_HEIGHT {
-                        self.set_stat(self.stat() & !STAT_MODE
-                                | IO_STAT_MODE_VBLANK);
+                        self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_VBLANK);
                         self.flags.gb_frame = true;
                         self.set_interrupt_flag(self.interrupt_flag() | Interrupt::VBlank.mask());
                         self.flags.lcd_blank = false;
-                        if self.stat() & STAT_MODE_1_INTR != 0
-                        {
-                            self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
+                        if self.stat() & STAT_MODE_1_INTR != 0 {
+                            self.set_interrupt_flag(
+                                self.interrupt_flag() | Interrupt::LcdStat.mask(),
+                            );
                         }
                         if self.direct.frame_skip {
-                            (*self)
-                                .display
-                                .frame_skip_count = !self.display.frame_skip_count;
+                            (*self).display.frame_skip_count = !self.display.frame_skip_count;
                         }
                         if self.direct.interlace
-                            && (!self.direct.frame_skip
-                                || self.display.frame_skip_count)
+                            && (!self.direct.frame_skip || self.display.frame_skip_count)
                         {
-                            (*self)
-                                .display
-                                .interlace_count = !self.display.interlace_count;
+                            (*self).display.interlace_count = !self.display.interlace_count;
                         }
                     } else if (self.ly()) < LCD_HEIGHT {
-                        if self.ly()
-                            == 0
-                        {
+                        if self.ly() == 0 {
                             self.display.window_y = self.wy();
                             self.display.window_clear = 0;
                         }
-                        self.set_stat(self.stat() & !STAT_MODE
-                                | IO_STAT_MODE_OAM_SCAN);
+                        self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_OAM_SCAN);
                         if self.cgb.cgb_mode != 0
                             && self.cgb.dma_active == 0
                             && self.cgb.dma_mode != 0
                         {
                             self.copy_cgb_dma_block();
                         }
-                        if self.stat() & STAT_MODE_2_INTR != 0
-                        {
-                            self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
+                        if self.stat() & STAT_MODE_2_INTR != 0 {
+                            self.set_interrupt_flag(
+                                self.interrupt_flag() | Interrupt::LcdStat.mask(),
+                            );
                         }
                     }
-                } else if self.stat() & STAT_MODE
-                    == IO_STAT_MODE_LCD_DRAW
+                } else if self.stat() & STAT_MODE == IO_STAT_MODE_LCD_DRAW
                     && self.counter.lcd_count >= LCD_MODE3_LCD_DRAW_END
                 {
-                    self.set_stat(self.stat() & !STAT_MODE
-                            | IO_STAT_MODE_HBLANK);
+                    self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_HBLANK);
                     if self.stat() & STAT_MODE_0_INTR != 0 {
                         self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
                     }
-                } else if self.stat() & STAT_MODE
-                    == IO_STAT_MODE_OAM_SCAN
+                } else if self.stat() & STAT_MODE == IO_STAT_MODE_OAM_SCAN
                     && self.counter.lcd_count >= LCD_MODE2_OAM_SCAN_END
                 {
-                    self.set_stat(self.stat() & !STAT_MODE
-                            | IO_STAT_MODE_LCD_DRAW);
+                    self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_LCD_DRAW);
                     if !self.flags.lcd_blank {
                         self.draw_line();
                     }
@@ -371,10 +332,7 @@ impl<H: Host> Gb<H> {
             }
             // A halted CPU with nothing to wake it returns at each frame end
             // (LCD on or off), so the frame loop never spins forever.
-            if !(self.flags.gb_halt
-                && self.interrupt_flag()
-                    & self.interrupt_enable()
-                    == 0)
+            if !(self.flags.gb_halt && self.interrupt_flag() & self.interrupt_enable() == 0)
                 || self.flags.gb_frame
             {
                 break;

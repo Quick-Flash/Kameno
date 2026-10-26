@@ -251,7 +251,11 @@ pub fn adjust(desc: &SettingDescriptor, bytes: &mut [u8; EDIT_BYTES_LEN], delta:
                 };
                 (mn, mx)
             };
-            let step = ((range.1 as i32 - range.0 as i32) / 50).max(1);
+            // Field's `by N` edit step, else 1/50 of the range.
+            let step = match u16::from_le_bytes([desc.constraints[4], desc.constraints[5]]) {
+                0 => ((range.1 as i32 - range.0 as i32) / 50).max(1),
+                by => i32::from(by),
+            };
             let v = cur as i32 + delta * step;
             let clamped = clamp(v, range.0 as i32, range.1 as i32) as u16;
             bytes[0..2].copy_from_slice(&clamped.to_le_bytes());

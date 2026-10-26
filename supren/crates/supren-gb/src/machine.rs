@@ -4,24 +4,7 @@
 
 //! Core lifecycle API: initialization, reset, frame execution and host hooks.
 
-
 use crate::core::*;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 impl<H: Host> Gb<H> {
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
@@ -53,9 +36,7 @@ impl<H: Host> Gb<H> {
         let mut i: u16;
         i = ROM_TITLE_START_ADDR as u16;
         while i32::from(i) <= ROM_TITLE_END_ADDR {
-            x = (i32::from(x)
-                + self.host.rom_read(u32::from(i))
-                    as i32) as u8;
+            x = (i32::from(x) + self.host.rom_read(u32::from(i)) as i32) as u8;
             i = i.wrapping_add(1);
         }
         return x;
@@ -66,10 +47,8 @@ impl<H: Host> Gb<H> {
         self.rtc_real[0] = time.tm_sec as u8;
         self.rtc_real[1] = time.tm_min as u8;
         self.rtc_real[2] = time.tm_hour as u8;
-        self.rtc_real[3] =
-            (time.tm_yday & 0xff) as u8;
-        self.rtc_real[4] =
-            (time.tm_yday >> 8) as u8;
+        self.rtc_real[3] = (time.tm_yday & 0xff) as u8;
+        self.rtc_real[4] = (time.tm_yday >> 8) as u8;
     }
     pub fn reset(&mut self) {
         self.counter.stop_requested = false;
@@ -87,9 +66,7 @@ impl<H: Host> Gb<H> {
         self.cart_mode_select = 0;
         if !self.host.has_bootrom() {
             let hdr_chk: u8;
-            hdr_chk = (self.host.rom_read(ROM_HEADER_CHECKSUM_LOC as u32,
-            ) as i32
-                != 0) as i32 as u8;
+            hdr_chk = (self.host.rom_read(ROM_HEADER_CHECKSUM_LOC as u32) as i32 != 0) as i32 as u8;
             self.cpu_reg.a = 0x1;
             self.cpu_reg.set_flag(FLAG_Z, 1);
             self.cpu_reg.set_flag(FLAG_N, 0);
@@ -166,10 +143,8 @@ impl<H: Host> Gb<H> {
         let mut i: i32 = 0;
         while i < 0x20 {
             self.cgb.bg_palette[(i << 1) as usize] = 0x7f;
-            self.cgb.oam_palette[(i << 1) as usize] =
-                self.cgb.bg_palette[(i << 1) as usize];
-            self.cgb.bg_palette[((i << 1) + 1) as usize] =
-                0xff;
+            self.cgb.oam_palette[(i << 1) as usize] = self.cgb.bg_palette[(i << 1) as usize];
+            self.cgb.bg_palette[((i << 1) + 1) as usize] = 0xff;
             self.cgb.oam_palette[((i << 1) + 1) as usize] =
                 self.cgb.bg_palette[((i << 1) + 1) as usize];
             i += 1;
@@ -227,94 +202,34 @@ impl<H: Host> Gb<H> {
             None,
         ];
         let cart_ram: [u8; 32] = [
-            0,
-            0,
-            1,
-            1,
-            0,
-            1,
-            1,
-            0,
-            1,
-            1,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            1,
-            0,
-            1,
-            1,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            1,
-            1,
-            0,
-            0,
-            0,
-            0,
+            0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0,
+            0, 0, 0,
         ];
-        let num_rom_banks_mask: [u16; 9] = [
-            2,
-            4,
-            8,
-            16,
-            32,
-            64,
-            128,
-            256,
-            512,
-        ];
-        let num_ram_banks: [u8; 6] = [
-            0,
-            1,
-            1,
-            4,
-            16,
-            8,
-        ];
+        let num_rom_banks_mask: [u16; 9] = [2, 4, 8, 16, 32, 64, 128, 256, 512];
+        let num_ram_banks: [u8; 6] = [0, 1, 1, 4, 16, 8];
         let mut x: u8 = 0;
         let mut i: u16;
         i = 0x134;
         while i32::from(i) <= 0x14c {
-            x = (i32::from(x)
-                - self.host.rom_read(u32::from(i))
-                    as i32
-                - 1) as u8;
+            x = (i32::from(x) - self.host.rom_read(u32::from(i)) as i32 - 1) as u8;
             i = i.wrapping_add(1);
         }
-        if i32::from(x)
-            != self.host.rom_read(ROM_HEADER_CHECKSUM_LOC as u32,
-            ) as i32
-        {
+        if i32::from(x) != self.host.rom_read(ROM_HEADER_CHECKSUM_LOC as u32) as i32 {
             return GbInitError::InvalidChecksum;
         }
-        self.cgb.cgb_mode =
-            ((self.host.rom_read(u32::from(cgb_flag))
-                as i32
-                & 0x80)
-                >> 7) as u8;
-        let mbc_value: u8 =
-            self.host.rom_read(u32::from(mbc_location));
+        self.cgb.cgb_mode = ((self.host.rom_read(u32::from(cgb_flag)) as i32 & 0x80) >> 7) as u8;
+        let mbc_value: u8 = self.host.rom_read(u32::from(mbc_location));
         let Some(mbc) = cart_mbc.get(usize::from(mbc_value)).copied().flatten() else {
             return GbInitError::CartridgeUnsupported;
         };
-        let bank_code: u8 =
-            self.host.rom_read(u32::from(bank_count_location));
+        let bank_code: u8 = self.host.rom_read(u32::from(bank_count_location));
         let Some(&bank_count) = num_rom_banks_mask.get(usize::from(bank_code)) else {
             return GbInitError::CartridgeUnsupported;
         };
         if u32::from(bank_count) * 0x4000 > rom_size {
             return GbInitError::CartridgeUnsupported;
         }
-        let ram_code: u8 =
-            self.host.rom_read(u32::from(ram_size_location));
+        let ram_code: u8 = self.host.rom_read(u32::from(ram_size_location));
         let Some(&ram_banks) = num_ram_banks.get(usize::from(ram_code)) else {
             return GbInitError::CartridgeUnsupported;
         };
@@ -322,15 +237,13 @@ impl<H: Host> Gb<H> {
         self.num_rom_banks_mask = (i32::from(bank_count) - 1) as u16;
         self.cart_ram = cart_ram[usize::from(mbc_value)];
         self.num_ram_banks = ram_banks;
-        if self.cart_ram == 0
-            || self.num_ram_banks == 0
-        {
+        if self.cart_ram == 0 || self.num_ram_banks == 0 {
             self.cart_ram = 0;
             self.num_ram_banks = 0;
         }
         if self.mbc == Mbc::Mbc3 {
-            self.flags.cart_is_mbc3 = i32::from(self.num_rom_banks_mask) > 128
-                    || i32::from(self.num_ram_banks) > 4;
+            self.flags.cart_is_mbc3 =
+                i32::from(self.num_rom_banks_mask) > 128 || i32::from(self.num_ram_banks) > 4;
         }
         self.flags.lcd_blank = false;
         self.reset();

@@ -643,9 +643,15 @@ pub unsafe extern "C" fn nes_load_chrrom_4k(
     mut des: uint8_t,
     mut src: uint16_t,
 ) -> ::core::ffi::c_int {
+    if des >= 2 {
+        return NES_STREAM_ERR_READ as ::core::ffi::c_int;
+    }
     if (*nes).nes_rom.chr_rom_size as ::core::ffi::c_int > 0 as ::core::ffi::c_int {
         let mut total_4k: uint16_t = ((*nes).nes_rom.chr_rom_size as ::core::ffi::c_int
             * 2 as ::core::ffi::c_int) as uint16_t;
+        if total_4k == 0 {
+            return NES_STREAM_ERR_READ as ::core::ffi::c_int;
+        }
         if src as ::core::ffi::c_int >= total_4k as ::core::ffi::c_int {
             src = (src as ::core::ffi::c_int % total_4k as ::core::ffi::c_int) as uint16_t;
         }
@@ -656,13 +662,19 @@ pub unsafe extern "C" fn nes_load_chrrom_4k(
     while i < 4 as size_t {
         let slot = des as usize * 4 + i;
         let offset = (src as u32 * 4 + i as u32) * 1024;
-        (*nes).chr_offsets[slot] = offset;
-        (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[slot] =
-            if (*nes).bus.table.is_some() {
-                ::core::ptr::null_mut()
-            } else {
-                (*nes).nes_rom.chr_rom.add(offset as usize)
-            };
+        // SAFETY: `des < 2` and `i < 4`, so `slot` stays in both eight-entry
+        // mapper arrays. The guard also makes invalid mapper calls harmless.
+        *(*nes).chr_offsets.get_unchecked_mut(slot) = offset;
+        *(*nes)
+            .nes_ppu
+            .c2rust_unnamed_7
+            .c2rust_unnamed
+            .pattern_table
+            .get_unchecked_mut(slot) = if (*nes).bus.table.is_some() {
+            ::core::ptr::null_mut()
+        } else {
+            (*nes).nes_rom.chr_rom.add(offset as usize)
+        };
         i = i.wrapping_add(1);
     }
     return NES_STREAM_OK as ::core::ffi::c_int;

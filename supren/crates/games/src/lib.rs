@@ -30,6 +30,7 @@ pub mod input;
 pub mod just_one_boss;
 pub mod mario;
 pub mod minesweeper;
+pub mod nes;
 pub mod pico2048;
 pub mod pico8;
 pub mod pico_checkmate;

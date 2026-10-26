@@ -2,15 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::board_settings::get_cached_hardware_settings;
 use crate::board_settings::{THREE_POS_SWITCH_MAX_COUNT, TWO_POS_SWITCH_MAX_COUNT};
+use crate::board_settings::{get_cached_battery_settings, get_cached_hardware_settings};
 use crate::bus::AnyI2c;
+use crate::driver::ads7830;
 use crate::driver::mcp23017::Mcp23017;
 use embassy_rp::gpio::Input;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
+use supren_core::telemetry::SYSTEM_TELEMETRY;
 use supren_core::{RadioIO, RadioIOState, UIControls};
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
@@ -23,6 +25,11 @@ pub static UI_CONTROLS: Signal<CriticalSectionRawMutex, UIControls> = Signal::ne
 /// Raw MCP23017 GPIO bitmask before io_config processing. Buffered for calibration wizard
 /// so each transition is processed in order (temporal ordering matters for encoder A/B).
 pub static RAW_IO: Channel<CriticalSectionRawMutex, u64, 8> = Channel::new();
+
+/// ADS7830 input wired to the battery divider.
+const BATTERY_CHANNEL: u8 = 0;
+const BATTERY_PERIOD: Duration = Duration::from_millis(100);
+const BATTERY_PERIOD_S: f32 = 0.1;
 
 /// MCP23017 GPIO-expander task. The I2C bus and four interrupt input lines are
 /// constructed in the board's `init_and_spawn` (physical pins chosen at runtime from
@@ -90,6 +97,9 @@ async fn mcp23017_task_impl(
     let mut previous_state = initial_state;
     let poll_interval = Duration::from_millis(5);
     let mut next_poll = Instant::now() + poll_interval;
+    let mut next_battery = Instant::now();
+    let mut battery_address = None;
+    let mut battery_code = None;
 
     // Use event_task! macro for event-driven behavior with a fallback timer
     event_task!(handle = handle, {
@@ -200,6 +210,11 @@ async fn mcp23017_task_impl(
 
         previous_state = current_state;
 
+        if now >= next_battery {
+            next_battery = now + BATTERY_PERIOD;
+            sample_battery(expander.i2c(), &mut battery_address, &mut battery_code).await;
+        }
+
         // Small delay for debounce
         Timer::after_micros(250).await;
 
@@ -211,4 +226,42 @@ async fn mcp23017_task_impl(
             }
         }
     });
+}
+
+/// Reads the battery divider and publishes the filtered voltage. `address`
+/// stays `None` until a probe finds the ADC; a failed read clears it so the
+/// next sample probes again.
+async fn sample_battery(i2c: &mut AnyI2c, address: &mut Option<u8>, filtered: &mut Option<f32>) {
+    let Some(addr) = *address else {
+        // The probe conversion runs while the reference powers up; discard it.
+        for candidate in ads7830::ADDRESSES {
+            if ads7830::read(i2c, candidate, BATTERY_CHANNEL).await.is_ok() {
+                defmt::info!("ADS7830 found at {=u8:#x}", candidate);
+                *address = Some(candidate);
+                break;
+            }
+        }
+        return;
+    };
+    let Ok(code) = ads7830::read(i2c, addr, BATTERY_CHANNEL).await else {
+        defmt::warn!("ADS7830 read failed; probing again");
+        *address = None;
+        *filtered = None;
+        SYSTEM_TELEMETRY.set_battery_mv(0);
+        return;
+    };
+    let settings = get_cached_battery_settings();
+    let code = f32::from(code);
+    let code = match *filtered {
+        Some(previous) => {
+            let tau = f32::from(settings.filter_time_s);
+            previous + BATTERY_PERIOD_S / (tau + BATTERY_PERIOD_S) * (code - previous)
+        }
+        None => code,
+    };
+    *filtered = Some(code);
+    // Scale applies after the filter so a calibration edit shows at once.
+    let scale = f32::from(settings.voltage_scale) / 1000.0;
+    let pin_mv = code * (ads7830::REFERENCE_MV as f32 / 256.0);
+    SYSTEM_TELEMETRY.set_battery_mv((pin_mv * scale) as u32);
 }

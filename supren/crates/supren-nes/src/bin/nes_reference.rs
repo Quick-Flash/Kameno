@@ -478,17 +478,34 @@ unsafe fn emit_frame(state: &mut RunnerState, nes: *const nes_t, sram: *mut u8) 
     putchar('\n' as i32);
 }
 
-fn report_stats(state: &RunnerState, core: &nes_t) {
+fn json_numbers(values: &[u32]) -> String {
+    values
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn report_stats(state: &RunnerState, core: &nes_t, rom_stats: Option<&RomPageStats>) {
     if RUNNER_CONFIG
         .get()
         .expect("runner config initialized")
         .stats
     {
         let timing = &core.timing;
-        eprintln!("NES_STATS {{\"frames\":{},\"lines\":{},\"audio_samples\":{},\"region\":\"{}\",\"samples_per_frame\":{},\"cpu_clock\":{},\"line_clocks\":{},\"remainder_add\":{},\"remainder_mod\":{},\"vblank_lines\":{}}}",
+        let rom_fields = rom_stats
+            .map(|stats| format!(
+                ",\"rom_page_size_bytes\":512,\"rom_page_reads_per_frame\":[{}],\"rom_unique_pages_per_frame\":[{}],\"rom_rolling_60_frame_unique_pages\":[{}]",
+                json_numbers(&stats.frame_reads),
+                json_numbers(&stats.frame_unique_pages),
+                json_numbers(&stats.rolling_unique_pages),
+            ))
+            .unwrap_or_default();
+        eprintln!("NES_STATS {{\"frames\":{},\"lines\":{},\"audio_samples\":{},\"region\":\"{}\",\"samples_per_frame\":{},\"cpu_clock\":{},\"line_clocks\":{},\"remainder_add\":{},\"remainder_mod\":{},\"vblank_lines\":{}{}}}",
             state.frames, state.lines, state.audio_samples,
             if timing.frame_rate == 50 { "pal" } else { "ntsc" }, timing.samples_per_frame,
-            timing.cpu_clock, timing.line_clocks, timing.remainder_add, timing.remainder_mod, timing.vblank_lines);
+            timing.cpu_clock, timing.line_clocks, timing.remainder_add, timing.remainder_mod, timing.vblank_lines,
+            rom_fields);
     }
 }
 
@@ -497,12 +514,97 @@ struct OwnedRunnerHost<'a> {
     ram: [u8; 8192],
     chr_ram: [u8; 8192],
     output: RunnerState,
+    rom_stats: Option<RomPageStats>,
 }
+
+struct RomPageStats {
+    seen_this_frame: Vec<bool>,
+    current_pages: Vec<usize>,
+    current_reads: u32,
+    frame_reads: Vec<u32>,
+    frame_unique_pages: Vec<u32>,
+    rolling_unique_pages: Vec<u32>,
+    window: std::collections::VecDeque<Vec<usize>>,
+    page_window_counts: Vec<u8>,
+    window_unique_pages: usize,
+}
+impl RomPageStats {
+    const PAGE_SIZE: usize = 512;
+    const WINDOW_FRAMES: usize = 60;
+
+    fn new(rom_len: usize) -> Self {
+        let page_count = rom_len.div_ceil(Self::PAGE_SIZE);
+        Self {
+            seen_this_frame: vec![false; page_count],
+            current_pages: Vec::new(),
+            current_reads: 0,
+            frame_reads: Vec::new(),
+            frame_unique_pages: Vec::new(),
+            rolling_unique_pages: Vec::new(),
+            window: std::collections::VecDeque::new(),
+            page_window_counts: vec![0; page_count],
+            window_unique_pages: 0,
+        }
+    }
+
+    fn read(&mut self, offset: u32) {
+        self.current_reads = self.current_reads.saturating_add(1);
+        let page = offset as usize / Self::PAGE_SIZE;
+        if !self.seen_this_frame[page] {
+            self.seen_this_frame[page] = true;
+            self.current_pages.push(page);
+        }
+    }
+
+    fn finish_frame(&mut self) {
+        self.frame_reads.push(self.current_reads);
+        self.frame_unique_pages
+            .push(self.current_pages.len() as u32);
+        if self.window.len() == Self::WINDOW_FRAMES {
+            for page in self.window.pop_front().unwrap() {
+                let count = &mut self.page_window_counts[page];
+                *count -= 1;
+                if *count == 0 {
+                    self.window_unique_pages -= 1;
+                }
+            }
+        }
+        for &page in &self.current_pages {
+            let count = &mut self.page_window_counts[page];
+            if *count == 0 {
+                self.window_unique_pages += 1;
+            }
+            *count += 1;
+            self.seen_this_frame[page] = false;
+        }
+        self.window
+            .push_back(std::mem::take(&mut self.current_pages));
+        self.rolling_unique_pages
+            .push(self.window_unique_pages as u32);
+        self.current_reads = 0;
+    }
+
+    fn reset(&mut self) {
+        self.seen_this_frame.fill(false);
+        self.current_pages.clear();
+        self.current_reads = 0;
+        self.frame_reads.clear();
+        self.frame_unique_pages.clear();
+        self.rolling_unique_pages.clear();
+        self.window.clear();
+        self.page_window_counts.fill(0);
+        self.window_unique_pages = 0;
+    }
+}
+
 impl supren_nes::Host for OwnedRunnerHost<'_> {
     fn rom_len(&self) -> u32 {
         self.rom.len() as u32
     }
     fn rom_read(&mut self, offset: u32) -> u8 {
+        if let Some(stats) = &mut self.rom_stats {
+            stats.read(offset);
+        }
         self.rom[offset as usize]
     }
     fn prg_ram_len(&self) -> u32 {
@@ -545,15 +647,26 @@ fn run_owned(rom: &[u8]) -> Result<i32, supren_nes::InitError> {
         ram: [0; 8192],
         chr_ram: [0; 8192],
         output: RunnerState::new(),
+        rom_stats: RUNNER_CONFIG
+            .get()
+            .expect("runner config initialized")
+            .stats
+            .then(|| RomPageStats::new(rom.len())),
     };
     let mut slot = Box::<supren_nes::Nes<OwnedRunnerHost<'_>>>::new_uninit();
     let mut vm = unsafe { supren_nes::Nes::init_in_place(slot.as_mut_ptr(), host)? };
     let region = vm.cartridge().region;
     vm.as_mut().host_mut().output.region = region;
+    if let Some(stats) = &mut vm.as_mut().host_mut().rom_stats {
+        stats.reset();
+    }
     let config = RUNNER_CONFIG.get().expect("runner config initialized");
     for _ in 0..config.limit.max(1) {
         vm.as_mut().run_frame();
         let (context, host) = vm.as_mut().context_and_host();
+        if let Some(stats) = &mut host.rom_stats {
+            stats.finish_frame();
+        }
         unsafe {
             emit_frame(&mut host.output, context, host.ram.as_mut_ptr());
         }
@@ -562,7 +675,11 @@ fn run_owned(rom: &[u8]) -> Result<i32, supren_nes::InitError> {
             vm.as_mut().set_buttons(next_buttons(frame));
         }
     }
-    report_stats(&vm.host().output, vm.context());
+    report_stats(
+        &vm.host().output,
+        vm.context(),
+        vm.host().rom_stats.as_ref(),
+    );
     let failed = vm.host().output.raw_write_failed;
     unsafe {
         ::core::ptr::drop_in_place(slot.as_mut_ptr());
@@ -657,7 +774,7 @@ unsafe fn main_0(
     nes_run(nes);
     let raw_write_failed = !(*nes).output.data.is_null()
         && (*((*nes).output.data as *const RunnerState)).raw_write_failed;
-    report_stats(&*((*nes).output.data as *const RunnerState), &*nes);
+    report_stats(&*((*nes).output.data as *const RunnerState), &*nes, None);
     runner_clear_cpu_bus_for_unload(nes);
     nes_unload_rom(nes);
     nes_deinit(nes);

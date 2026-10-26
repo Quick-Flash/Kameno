@@ -219,11 +219,16 @@ impl SectorCache {
     pub(crate) fn read_rom(&mut self, addr: u32) -> u8 {
         let page = addr >> 9;
         if page == self.last_page {
-            return self
-                .pool
-                .get(self.last_at + (addr as usize & (SECTOR - 1)))
-                .copied()
-                .unwrap_or(0xff);
+            // SAFETY: last_at is the start of a complete resident sector,
+            // published below only for an owned slot returned by locate.
+            // Cache reconfiguration and eviction of that page invalidate
+            // last_page before any slot can move or be reused. The masked
+            // offset stays within that sector, including a partial EOF page.
+            return unsafe {
+                *self
+                    .pool
+                    .get_unchecked(self.last_at + (addr as usize & (SECTOR - 1)))
+            };
         }
         let Some(at) = self.locate(page as usize, self.rom_pages, addr as usize) else {
             return 0xff;
@@ -368,9 +373,204 @@ impl SectorCache {
                 set_bit(&mut self.tables.used, usize::from(slot), true);
                 usize::from(slot)
             }
-            Some(_) if page < pages => self.fill(page)?,
+            Some(_) if page < pages => {
+                // GB and NES overwrite each other's RAM code, including lld
+                // veneers. Call shared XIP miss handler directly by address.
+                core::hint::black_box(Self::fill as fn(&mut Self, usize) -> Option<usize>)(
+                    self, page,
+                )?
+            }
             _ => return None,
         };
         Some(self.slots_at + slot * SECTOR + (offset & (SECTOR - 1)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gameboy::store::{EXTENTS_MAX, Extent, OpenError, RomFolder, RomName};
+    extern crate std;
+    use std::boxed::Box;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::vec;
+    use std::vec::Vec;
+
+    struct FakeStore {
+        bytes: Mutex<Vec<u8>>,
+        failed_lba: AtomicU32,
+        reads: Mutex<Vec<u32>>,
+    }
+
+    impl RomStore for FakeStore {
+        fn acquire(&self) -> bool {
+            true
+        }
+        fn list(&self, _: RomFolder, _: &mut [RomName]) -> Option<usize> {
+            Some(0)
+        }
+        fn open(&self, _: RomFolder, _: &RomName, _: &mut RomLayout) -> Result<(), OpenError> {
+            Err(OpenError::NotFound)
+        }
+        fn read_sectors(&self, lba: u32, out: &mut [u8]) -> bool {
+            self.reads.lock().unwrap().push(lba);
+            if self.failed_lba.load(Ordering::Relaxed) == lba {
+                return false;
+            }
+            let bytes = self.bytes.lock().unwrap();
+            let start = lba as usize * SECTOR;
+            let Some(source) = bytes.get(start..start + out.len()) else {
+                return false;
+            };
+            out.copy_from_slice(source);
+            true
+        }
+        fn write_sectors(&self, lba: u32, data: &[u8]) -> bool {
+            let mut bytes = self.bytes.lock().unwrap();
+            let start = lba as usize * SECTOR;
+            let Some(target) = bytes.get_mut(start..start + data.len()) else {
+                return false;
+            };
+            target.copy_from_slice(data);
+            true
+        }
+        fn open_save(
+            &self,
+            _: RomFolder,
+            _: &RomName,
+            _: u32,
+            _: &mut RomLayout,
+        ) -> Result<(), OpenError> {
+            Err(OpenError::NotFound)
+        }
+    }
+
+    fn make_cache(len: usize) -> (SectorCache, &'static FakeStore) {
+        let sectors = len.div_ceil(SECTOR);
+        let bytes: Vec<u8> = (0..sectors * SECTOR)
+            .map(|i| (i.wrapping_mul(37) + 19) as u8)
+            .collect();
+        let store = Box::leak(Box::new(FakeStore {
+            bytes: Mutex::new(bytes),
+            failed_lba: AtomicU32::new(u32::MAX),
+            reads: Mutex::new(Vec::new()),
+        }));
+        let pool_len = sectors.next_multiple_of(4) + MIN_SLOTS * SECTOR;
+        let pool = Box::leak(vec![0; pool_len].into_boxed_slice());
+        let tables = Box::leak(Box::new(CacheTables::ZERO));
+        let mut cache = SectorCache::new(pool, tables, store, |_| {});
+        let mut layout = RomLayout {
+            len: len as u32,
+            extents: [Extent::default(); EXTENTS_MAX],
+            extent_count: 1,
+        };
+        layout.extents[0] = Extent {
+            file_sector: 0,
+            lba: 0,
+            sectors: sectors as u32,
+        };
+        cache.configure_rom(layout);
+        cache.configure_ram(0, None).unwrap();
+        (cache, store)
+    }
+
+    fn byte(store: &FakeStore, addr: usize) -> u8 {
+        store.bytes.lock().unwrap()[addr]
+    }
+
+    #[test]
+    fn last_page_hit_covers_all_sector_offsets() {
+        let (mut cache, store) = make_cache(SECTOR);
+        assert_eq!(cache.read_rom(0), byte(store, 0));
+        let reads = store.reads.lock().unwrap().len();
+        assert_eq!(cache.last_page, 0);
+        assert!(cache.last_at + SECTOR <= cache.pool.len());
+        for offset in 0..SECTOR {
+            assert_eq!(
+                cache.read_rom(offset as u32),
+                byte(store, offset),
+                "offset {offset}"
+            );
+        }
+        assert_eq!(store.reads.lock().unwrap().len(), reads);
+    }
+
+    #[test]
+    fn last_page_is_invalidated_when_rotating_cache_evicts_it() {
+        let (mut cache, store) = make_cache(40 * SECTOR);
+        assert_eq!(cache.read_rom(0), byte(store, 0));
+        assert_eq!(cache.read_rom(0), byte(store, 0));
+        for page in 1..=MIN_SLOTS as u32 {
+            let addr = page * SECTOR as u32;
+            assert_eq!(cache.read_rom(addr), byte(store, addr as usize));
+        }
+        assert_eq!(cache.last_page, MIN_SLOTS as u32);
+        assert_eq!(cache.read_rom(0), byte(store, 0));
+        assert_eq!(cache.last_page, 0);
+        assert_eq!(
+            store
+                .reads
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|&&lba| lba == 0)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn failed_fill_returns_ff_without_publishing_fast_page() {
+        let (mut cache, store) = make_cache(SECTOR);
+        store.failed_lba.store(0, Ordering::Relaxed);
+        assert_eq!(cache.read_rom(15), 0xff);
+        assert_eq!(cache.last_page, u32::MAX);
+        store.failed_lba.store(u32::MAX, Ordering::Relaxed);
+        assert_eq!(cache.read_rom(15), byte(store, 15));
+        assert_eq!(cache.last_page, 0);
+    }
+
+    #[test]
+    fn clear_layout_and_ram_reconfigure_invalidate_fast_page() {
+        let (mut cache, store) = make_cache(SECTOR);
+        assert_eq!(cache.read_rom(3), byte(store, 3));
+        assert_eq!(cache.last_page, 0);
+        cache.clear_layout();
+        assert_eq!(cache.last_page, u32::MAX);
+        assert_eq!(cache.read_rom(3), 0xff);
+
+        let mut layout = RomLayout {
+            len: SECTOR as u32,
+            extents: [Extent::default(); EXTENTS_MAX],
+            extent_count: 1,
+        };
+        layout.extents[0] = Extent {
+            file_sector: 0,
+            lba: 0,
+            sectors: 1,
+        };
+        cache.configure_rom(layout);
+        cache.configure_ram(0, None).unwrap();
+        assert_eq!(cache.last_page, u32::MAX);
+        assert_eq!(cache.read_rom(3), byte(store, 3));
+
+        store.bytes.lock().unwrap()[3] ^= 0xff;
+        cache.configure_ram(0, None).unwrap();
+        assert_eq!(cache.last_page, u32::MAX);
+        assert_eq!(cache.read_rom(3), byte(store, 3));
+    }
+
+    #[test]
+    fn partial_eof_sector_and_out_of_rom_page_stay_bounded() {
+        let len = SECTOR + 17;
+        let (mut cache, store) = make_cache(len);
+        for addr in [SECTOR - 1, SECTOR, len - 1, 2 * SECTOR - 1] {
+            assert_eq!(cache.read_rom(addr as u32), byte(store, addr));
+            assert!(cache.last_at + SECTOR <= cache.pool.len());
+        }
+        assert_eq!(cache.read_rom((2 * SECTOR) as u32), 0xff);
+        assert_eq!(cache.last_page, 1);
+        assert_eq!(cache.read_rom((len - 1) as u32), byte(store, len - 1));
     }
 }

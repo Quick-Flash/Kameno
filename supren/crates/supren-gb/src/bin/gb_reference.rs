@@ -68,7 +68,11 @@ impl core::Host for Runner {
         };
         for (out, &pixel) in row.iter_mut().zip(pixels) {
             *out = if cgb.cgb_mode != 0 {
-                let palette = if pixel < 32 { &cgb.bg_palette } else { &cgb.oam_palette };
+                let palette = if pixel < 32 {
+                    &cgb.bg_palette
+                } else {
+                    &cgb.oam_palette
+                };
                 let offset = usize::from(pixel & 31) * 2;
                 u16::from(palette[offset]) | (u16::from(palette[offset + 1]) << 8)
             } else {
@@ -106,9 +110,11 @@ fn start(runner: Runner) -> io::Result<Box<core::Gb<Runner>>> {
 fn round_trip(gb: &mut Box<core::Gb<Runner>>) -> io::Result<()> {
     let fail = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_owned());
     let mut snapshot = VecSink(Vec::new());
-    gb.save_state(&mut snapshot).map_err(|_| fail("save_state failed"))?;
+    gb.save_state(&mut snapshot)
+        .map_err(|_| fail("save_state failed"))?;
     let mut battery = VecSink(Vec::new());
-    gb.save_battery(&mut battery).map_err(|_| fail("save_battery failed"))?;
+    gb.save_battery(&mut battery)
+        .map_err(|_| fail("save_battery failed"))?;
 
     let runner = Runner {
         rom: gb.host.rom.clone(),
@@ -116,13 +122,19 @@ fn round_trip(gb: &mut Box<core::Gb<Runner>>) -> io::Result<()> {
         video: gb.host.video.clone(),
     };
     let mut fresh = start(runner)?;
-    fresh.load_battery(&battery.0).map_err(|_| fail("load_battery failed"))?;
+    fresh
+        .load_battery(&battery.0)
+        .map_err(|_| fail("load_battery failed"))?;
     let mut again = VecSink(Vec::new());
-    fresh.save_battery(&mut again).map_err(|_| fail("save_battery failed"))?;
+    fresh
+        .save_battery(&mut again)
+        .map_err(|_| fail("save_battery failed"))?;
     if again.0 != battery.0 {
         return Err(fail("battery round trip changed bytes"));
     }
-    fresh.load_state(&snapshot.0).map_err(|_| fail("load_state failed"))?;
+    fresh
+        .load_state(&snapshot.0)
+        .map_err(|_| fail("load_state failed"))?;
     *gb = fresh;
     Ok(())
 }
@@ -265,7 +277,12 @@ fn main() {
         Some(frames) => frames,
         None => process::exit(2),
     };
-    if let Err(error) = run_rom(&args[1], frames, args.get(3).map(|arg| arg.as_os_str()), round_trip_at) {
+    if let Err(error) = run_rom(
+        &args[1],
+        frames,
+        args.get(3).map(|arg| arg.as_os_str()),
+        round_trip_at,
+    ) {
         eprintln!("{error}");
         process::exit(2);
     }

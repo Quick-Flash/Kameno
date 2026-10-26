@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gimli::Reader as _;
-use object::{Object, ObjectSection};
+use object::{Object, ObjectSection, ObjectSymbol};
 
 use super::{CodeRanges, Frame, Function};
 use crate::build::DynError;
@@ -24,6 +24,8 @@ type SharedUnit = Rc<gimli::Unit<Reader>>;
 pub struct DebugInfo {
     dwarf: Arc<gimli::Dwarf<Reader>>,
     context: addr2line::Context<Reader>,
+    overlay_symbols: HashMap<String, u64>,
+    overlay_ranges: Vec<(u64, u64)>,
 }
 
 impl DebugInfo {
@@ -43,13 +45,37 @@ impl DebugInfo {
                 .unwrap_or(Cow::Borrowed(&[]));
             Ok(Reader::new(Arc::from(&*bytes), endian))
         })?;
-        Self::from_dwarf(dwarf)
+        let mut info = Self::from_dwarf(dwarf)?;
+        for section in file.sections() {
+            let Ok(name) = section.name() else { continue };
+            let domain = match name {
+                ".gb_code" => 1,
+                ".nes_code" => 2,
+                _ => continue,
+            };
+            info.overlay_ranges
+                .push((section.address(), section.address() + section.size()));
+            for symbol in file
+                .symbols()
+                .filter(|symbol| symbol.section_index() == Some(section.index()))
+            {
+                if let Ok(name) = symbol.name() {
+                    info.overlay_symbols.insert(name.to_string(), domain);
+                }
+            }
+        }
+        Ok(info)
     }
 
     fn from_dwarf(dwarf: gimli::Dwarf<Reader>) -> Result<Self, DynError> {
         let dwarf = Arc::new(dwarf);
         let context = addr2line::Context::from_arc_dwarf(dwarf.clone())?;
-        Ok(Self { dwarf, context })
+        Ok(Self {
+            dwarf,
+            context,
+            overlay_symbols: HashMap::new(),
+            overlay_ranges: Vec::new(),
+        })
     }
 
     /// Inline chain per address, innermost frame first. Addresses with no
@@ -58,6 +84,12 @@ impl DebugInfo {
         let mut chains = BTreeMap::new();
         for &site in sites {
             let mut chain = Vec::new();
+            // addr2line sees only numeric VMA, so it cannot choose between
+            // overlaid images. Function-range matching remains authoritative.
+            if site >> 32 != 0 {
+                chains.insert(site, chain);
+                continue;
+            }
             if let Ok(mut frames) = self.context.find_frames(site).skip_all_loads() {
                 while let Ok(Some(frame)) = frames.next() {
                     let function = frame
@@ -106,19 +138,44 @@ impl DebugInfo {
         for start in starts {
             let unit = units.unit_at(start)?;
             let mut entries = unit.entries();
-            while let Some(entry) = entries.next_dfs()? {
+            let mut owners: Vec<(isize, u64)> = Vec::new();
+            while let Some(entry) = entries.next_dfs()?.cloned() {
+                let depth = entries.depth();
+                while owners
+                    .last()
+                    .is_some_and(|(owner_depth, _)| *owner_depth >= depth)
+                {
+                    owners.pop();
+                }
                 if !matches!(
                     entry.tag(),
                     gimli::DW_TAG_subprogram | gimli::DW_TAG_inlined_subroutine
                 ) {
                     continue;
                 }
+                let domain = if entry.tag() == gimli::DW_TAG_subprogram {
+                    linkage_name(dwarf, &mut units, unit.clone(), &entry)?
+                        .and_then(|name| self.overlay_symbols.get(&name).copied())
+                        .unwrap_or_else(|| owners.last().map_or(0, |(_, domain)| *domain))
+                } else {
+                    owners.last().map_or(0, |(_, domain)| *domain)
+                };
+                if entry.tag() == gimli::DW_TAG_subprogram {
+                    owners.push((depth, domain));
+                }
                 let mut ranges = Vec::new();
-                let mut iter = dwarf.die_ranges(&unit, entry)?;
+                let mut iter = dwarf.die_ranges(&unit, &entry)?;
                 while let Some(range) = iter.next()? {
                     // Address 0 is a tombstone for code removed by the linker.
                     if range.begin != 0 && range.begin < range.end {
-                        ranges.push((range.begin, range.end));
+                        let overlay = self
+                            .overlay_ranges
+                            .iter()
+                            .any(|(low, high)| range.begin >= *low && range.begin < *high);
+                        if overlay && domain == 0 {
+                            return Err(format!("DWARF range {:#x}..{:#x} overlaps overlay code but has no section owner", range.begin, range.end).into());
+                        }
+                        ranges.push((tag_addr(range.begin, domain), tag_addr(range.end, domain)));
                     }
                 }
                 if ranges.is_empty() {
@@ -128,7 +185,7 @@ impl DebugInfo {
                     line,
                     file: file_index,
                     unit: declaring,
-                }) = declaration(&mut units, unit.clone(), entry)?
+                }) = declaration(&mut units, unit.clone(), &entry)?
                 else {
                     continue;
                 };
@@ -156,6 +213,48 @@ impl DebugInfo {
             ranges.retain(|range| seen.insert(*range));
         }
         Ok(result)
+    }
+}
+
+fn tag_addr(address: u64, domain: u64) -> u64 {
+    (domain << 32) | (address & 0xffff_ffff)
+}
+
+fn linkage_name(
+    dwarf: &gimli::Dwarf<Reader>,
+    units: &mut Units<'_>,
+    unit: SharedUnit,
+    entry: &gimli::DebuggingInformationEntry<Reader>,
+) -> Result<Option<String>, DynError> {
+    let mut unit = unit;
+    let mut current = entry.clone();
+    let mut seen = HashSet::new();
+    loop {
+        if !seen.insert((unit_start(&unit.header), current.offset().0)) {
+            return Ok(None);
+        }
+        if let Some(value) = current
+            .attr(gimli::DW_AT_linkage_name)
+            .or(current.attr(gimli::DW_AT_MIPS_linkage_name))
+            .or(current.attr(gimli::DW_AT_name))
+        {
+            let string = dwarf.attr_string(&unit, value.raw_value())?;
+            return Ok(Some(string.to_string_lossy()?.into_owned()));
+        }
+        let reference = current
+            .attr_value(gimli::DW_AT_abstract_origin)
+            .or_else(|| current.attr_value(gimli::DW_AT_specification));
+        match reference {
+            Some(gimli::AttributeValue::UnitRef(offset)) => current = unit.entry(offset)?,
+            Some(gimli::AttributeValue::DebugInfoRef(offset)) => {
+                let Some((target, offset)) = units.locate(offset)? else {
+                    return Ok(None);
+                };
+                current = target.entry(offset)?;
+                unit = target;
+            }
+            _ => return Ok(None),
+        }
     }
 }
 
@@ -409,6 +508,56 @@ mod tests {
         let ranges = fixture_ranges(&fixture(), "plain");
         assert_eq!(ranges.len(), 1);
         assert!(inside(&ranges[0], &symbol("plain")));
+    }
+
+    #[test]
+    fn overlay_owner_tags_dwarf_ranges_by_linkage_name() {
+        let mut info = fixture();
+        let data = fs::read(fixture_elf()).unwrap();
+        let file = object::File::parse(&*data).unwrap();
+        let plain = file
+            .symbols()
+            .find(|symbol| {
+                symbol.size() > 0 && symbol.name().is_ok_and(|name| name.contains("plain"))
+            })
+            .unwrap();
+        let name = plain.name().unwrap().to_string();
+        let start = plain.address() & !1;
+        let end = start + plain.size();
+        info.overlay_symbols.insert(name, 1);
+        info.overlay_ranges.push((start, end));
+        let ranges = fixture_ranges(&info, "plain");
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0].0 >> 32, 1);
+        assert_eq!(ranges[0].0 & 0xffff_ffff, start);
+    }
+
+    #[test]
+    fn inline_copy_inherits_physical_parent_section() {
+        let mut info = fixture();
+        let data = fs::read(fixture_elf()).unwrap();
+        let file = object::File::parse(&*data).unwrap();
+        let mut caller_ranges = Vec::new();
+        for symbol in file.symbols().filter(|symbol| symbol.size() > 0) {
+            let name = symbol.name().unwrap_or_default();
+            if name.contains("caller_a") || name.contains("caller_b") {
+                let start = symbol.address() & !1;
+                caller_ranges.push((start, start + symbol.size()));
+                info.overlay_symbols.insert(name.to_string(), 1);
+                info.overlay_ranges.push((start, start + symbol.size()));
+            } else if name.contains("inlined") {
+                // Abstract callee symbol lives in NES image, but copies compile
+                // into callers' GB image and must inherit caller placement.
+                info.overlay_symbols.insert(name.to_string(), 2);
+            }
+        }
+        let ranges = fixture_ranges(&info, "inlined");
+        assert!(ranges.iter().any(|(low, high)| {
+            low >> 32 == 1
+                && caller_ranges.iter().any(|(start, end)| {
+                    (*start..*end).contains(&(low & 0xffff_ffff)) && (high & 0xffff_ffff) <= *end
+                })
+        }));
     }
 
     #[test]

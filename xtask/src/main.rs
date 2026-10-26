@@ -59,6 +59,41 @@ fn try_main() -> Result<(), DynError> {
             let files: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();
             supren_build::gb_upload::run(&files)?;
         }
+        Some("nes-upload") => {
+            let files: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();
+            if files.len() == 1 && files[0] == Path::new("--help") {
+                println!("usage: cargo xtask nes-upload <file>...");
+                println!("Copies NES ROMs and saves to the radio SD card's /NES folder.");
+            } else {
+                supren_build::nes_upload::run(&files)?;
+            }
+        }
+        Some("nes-play-device") => {
+            let args: Vec<_> = env::args().skip(2).collect();
+            if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+                println!(
+                    "usage: cargo xtask nes-play-device <rom[#profile][#input]> [seconds] [--dry-run]"
+                );
+                println!("Builds NES diagnostic probe image, then opens ROM from /NES.");
+                println!(
+                    "--dry-run builds image and prints probe ELF path; does not connect to hardware."
+                );
+            } else {
+                let dry_run = args.iter().any(|arg| arg == "--dry-run");
+                let positional: Vec<_> = args
+                    .iter()
+                    .filter(|arg| arg.as_str() != "--dry-run")
+                    .collect();
+                let rom = positional
+                    .first()
+                    .ok_or("usage: cargo xtask nes-play-device <rom[#profile][#input]> [seconds] [--dry-run]")?;
+                let seconds = positional.get(1).map_or(Ok(30), |s| s.parse())?;
+                if positional.len() > 2 {
+                    return Err("too many arguments: cargo xtask nes-play-device <rom> [seconds] [--dry-run]".into());
+                }
+                supren_build::nes_play_device::play(&project_root(), rom, seconds, dry_run)?;
+            }
+        }
         Some("stack-high-water") => {
             let dumps: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();
             stack_high_water(&dumps)?;

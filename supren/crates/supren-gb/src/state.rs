@@ -24,7 +24,9 @@
 //! Host-side output (frame buffers, queued audio) is not machine state: after a
 //! load the host should drop queued audio and wait for the next drawn frame.
 
-use crate::apu::{ApuCtx, Chan, ChanFreqSweep, ChanLenCtr, ChanVolEnv, NoiseChannel, SquareChannel, WaveChannel};
+use crate::apu::{
+    ApuCtx, Chan, ChanFreqSweep, ChanLenCtr, ChanVolEnv, NoiseChannel, SquareChannel, WaveChannel,
+};
 use crate::core::{
     CgbState, CoreFlags, Counters, DirectIo, DisplayState, Gb, Host, IoReg, Mbc, Registers,
 };
@@ -304,8 +306,22 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
         apu,
     } = gb;
 
-    let CoreFlags { gb_halt, gb_ime, gb_frame, lcd_blank, cart_is_mbc3, cpu_locked } = flags;
-    for value in [gb_halt, gb_ime, gb_frame, lcd_blank, cart_is_mbc3, cpu_locked] {
+    let CoreFlags {
+        gb_halt,
+        gb_ime,
+        gb_frame,
+        lcd_blank,
+        cart_is_mbc3,
+        cpu_locked,
+    } = flags;
+    for value in [
+        gb_halt,
+        gb_ime,
+        gb_frame,
+        lcd_blank,
+        cart_is_mbc3,
+        cpu_locked,
+    ] {
         bool_field(c, value);
     }
 
@@ -320,7 +336,15 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     c.block(rtc_latched);
     c.block(rtc_real);
 
-    let Registers { f, a, bc, de, hl, sp, pc } = cpu_reg;
+    let Registers {
+        f,
+        a,
+        bc,
+        de,
+        hl,
+        sp,
+        pc,
+    } = cpu_reg;
     u8_field(c, f);
     u8_field(c, a);
     for value in [bc, de, hl, sp, pc] {
@@ -394,8 +418,14 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
         u8_field(c, value);
     }
 
-    let DisplayState { bg_palette, sp_palette, window_clear, window_y, frame_skip_count, interlace_count } =
-        display;
+    let DisplayState {
+        bg_palette,
+        sp_palette,
+        window_clear,
+        window_y,
+        frame_skip_count,
+        interlace_count,
+    } = display;
     c.block(bg_palette);
     c.block(sp_palette);
     u8_field(c, window_clear);
@@ -435,18 +465,37 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     }
     c.block(oam_palette);
     c.block(bg_palette);
-    for value in [oam_palette_id, bg_palette_id, oam_palette_inc, bg_palette_inc, dma_active, dma_mode, dma_size] {
+    for value in [
+        oam_palette_id,
+        bg_palette_id,
+        oam_palette_inc,
+        bg_palette_inc,
+        dma_active,
+        dma_mode,
+        dma_size,
+    ] {
         u8_field(c, value);
     }
     u16_field(c, dma_source);
     u16_field(c, dma_dest);
 
-    let DirectIo { interlace, frame_skip, joypad } = direct;
+    let DirectIo {
+        interlace,
+        frame_skip,
+        joypad,
+    } = direct;
     bool_field(c, interlace);
     bool_field(c, frame_skip);
     u8_field(c, joypad);
 
-    let ApuCtx { chans, vol_l, vol_r, audio_mem, frame_step, cgb_mode } = apu;
+    let ApuCtx {
+        chans,
+        vol_l,
+        vol_r,
+        audio_mem,
+        frame_step,
+        cgb_mode,
+    } = apu;
     bounded_u8_field(c, frame_step, 7);
     bool_field(c, cgb_mode);
     for chan in chans.iter_mut() {
@@ -488,13 +537,26 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
     u8_field(c, enabled);
     u32_field(c, counter);
 
-    let ChanVolEnv { step, up, counter, inc } = env;
+    let ChanVolEnv {
+        step,
+        up,
+        counter,
+        inc,
+    } = env;
     u8_field(c, step);
     u8_field(c, up);
     u32_field(c, counter);
     u32_field(c, inc);
 
-    let ChanFreqSweep { rate, shift, down, freq, counter, enabled, negate_used } = sweep;
+    let ChanFreqSweep {
+        rate,
+        shift,
+        down,
+        freq,
+        counter,
+        enabled,
+        negate_used,
+    } = sweep;
     for value in [rate, shift, down] {
         u8_field(c, value);
     }
@@ -507,13 +569,22 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
     u8_field(c, duty);
     u8_field(c, duty_counter);
 
-    let WaveChannel { sample, position, timer, read_window } = wave;
+    let WaveChannel {
+        sample,
+        position,
+        timer,
+        read_window,
+    } = wave;
     u8_field(c, sample);
     bounded_u8_field(c, position, 31);
     u16_field(c, timer);
     bounded_u8_field(c, read_window, 2);
 
-    let NoiseChannel { lfsr_reg, lfsr_wide, lfsr_div } = noise;
+    let NoiseChannel {
+        lfsr_reg,
+        lfsr_wide,
+        lfsr_div,
+    } = noise;
     u16_field(c, lfsr_reg);
     u8_field(c, lfsr_wide);
     u8_field(c, lfsr_div);
@@ -564,14 +635,22 @@ impl<H: Host> Gb<H> {
     }
 
     fn cart_ram_len(&mut self) -> u32 {
-        if self.cart_ram == 0 { 0 } else { self.get_save_size() }
+        if self.cart_ram == 0 {
+            0
+        } else {
+            self.get_save_size()
+        }
     }
 
     /// Streams magic, version, ROM identity, the payload and the checksum.
     fn write_save<S: StateSink>(&mut self, sink: &mut S, kind: Kind) -> Result<(), StateError> {
         self.flush_quiet();
         let id = self.rom_id();
-        let mut w = Writer { sink, hash: FNV_OFFSET, failed: false };
+        let mut w = Writer {
+            sink,
+            hash: FNV_OFFSET,
+            failed: false,
+        };
         w.emit(&kind.magic());
         w.emit(&kind.version().to_le_bytes());
         w.emit(&id);
@@ -581,7 +660,11 @@ impl<H: Host> Gb<H> {
         }
         let hash = w.hash;
         w.emit(&hash.to_le_bytes());
-        if w.failed { Err(StateError::Write) } else { Ok(()) }
+        if w.failed {
+            Err(StateError::Write)
+        } else {
+            Ok(())
+        }
     }
 
     /// Checks header, length and checksum; returns the payload.
@@ -655,7 +738,10 @@ impl<H: Host> Gb<H> {
     /// the first field changes; on error the machine is untouched.
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), StateError> {
         let payload = self.check_save(data, Kind::State)?;
-        let mut checker = Checker { reader: Reader { data: payload }, invalid: false };
+        let mut checker = Checker {
+            reader: Reader { data: payload },
+            invalid: false,
+        };
         self.state_payload(&mut checker);
         if checker.invalid {
             return Err(StateError::InvalidField);
@@ -680,7 +766,9 @@ impl<H: Host> Gb<H> {
     /// `init`. On error neither cartridge RAM nor the RTC changes.
     pub fn load_battery(&mut self, data: &[u8]) -> Result<(), StateError> {
         let payload = self.check_save(data, Kind::Battery)?;
-        let ram_len = payload.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let ram_len = payload
+            .get(..4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         if ram_len != Some(self.cart_ram_len()) {
             return Err(StateError::Length);
         }
@@ -721,7 +809,10 @@ mod tests {
                 checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
             }
             rom[0x14d] = checksum;
-            Cart { rom, ram: std::vec![0u8; 0x2000] }
+            Cart {
+                rom,
+                ram: std::vec![0u8; 0x2000],
+            }
         }
     }
 
@@ -843,7 +934,11 @@ mod tests {
     #[test]
     fn battery_round_trip_restores_ram_and_rtc() {
         let mut gb = machine(b'A');
-        gb.host.ram.iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
+        gb.host
+            .ram
+            .iter_mut()
+            .enumerate()
+            .for_each(|(i, b)| *b = i as u8);
         gb.rtc_real = [1, 2, 3, 4, 5];
         gb.rtc_latched = [6, 7, 8, 9, 10];
         gb.counter.rtc_count = 12345;
@@ -875,7 +970,10 @@ mod tests {
         let mut fresh = machine(b'A');
         assert_eq!(fresh.load_battery(&corrupt), Err(StateError::Checksum));
         assert_eq!(fresh.host.ram[0], 0);
-        assert_eq!(fresh.load_battery(&battery[..battery.len() - 1]), Err(StateError::Length));
+        assert_eq!(
+            fresh.load_battery(&battery[..battery.len() - 1]),
+            Err(StateError::Length)
+        );
         assert_eq!(fresh.load_state(&battery), Err(StateError::Magic));
     }
 }

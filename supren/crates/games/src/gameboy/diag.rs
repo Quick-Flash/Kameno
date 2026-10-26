@@ -264,16 +264,16 @@ impl Samples {
         total: 0,
     };
 
-    /// Logs the flash/other shares and the hottest buckets as `gb-play
-    /// samples ...` and `gb-play sample <address> <tenths %>` lines.
+    /// Logs the flash/other shares and hottest buckets under `tag`.
     #[panic_unproven(reason = "defmt logging, which is outside the panic policy")]
-    fn log(&self) {
+    pub(crate) fn log_tag(&self, tag: &str) {
         let total = u64::from(self.total.max(1));
         let flash = u64::from(self.flash) * 1000 / total;
         let other = u64::from(self.other) * 1000 / total;
         #[cfg(target_os = "none")]
         defmt::info!(
-            "gb-play samples {=u32}: flash {=u64} other {=u64} (tenths %)",
+            "{=str} samples {=u32}: flash {=u64} other {=u64} (tenths %)",
+            tag,
             self.total,
             flash,
             other
@@ -283,12 +283,13 @@ impl Samples {
         for (address, count) in self.top() {
             #[cfg(target_os = "none")]
             defmt::info!(
-                "gb-play sample {=u32:08x} {=u64}",
+                "{=str} sample {=u32:08x} {=u64}",
+                tag,
                 address,
                 u64::from(count) * 1000 / total
             );
             #[cfg(not(target_os = "none"))]
-            let _ = (address, count, total);
+            let _ = (address, count, total, tag);
         }
     }
 
@@ -357,7 +358,7 @@ fn log_profile() {
         // SAFETY: `PROFILE_LEFT` is 0, so the runner does not use it; only
         // `set_profile_buffer` stores non-null values, from a `&'static mut`.
         if let Some(samples) = unsafe { PROFILE.load(SeqCst).as_ref() } {
-            samples.log();
+            samples.log_tag("gb-play");
         }
     }
 }
@@ -405,7 +406,7 @@ const SIO_CPUID: *const u32 = 0xD000_0000 as *const u32;
 
 /// Starts sampling this core's PCs into `samples` at 10 kHz (at 275 MHz).
 #[no_panic]
-fn start_sampling(samples: &mut Samples) {
+pub(crate) fn start_sampling(samples: &mut Samples) {
     SAMPLES.store(samples, SeqCst);
     #[cfg(target_os = "none")]
     // SAFETY: SIO_CPUID is read-only; the SysTick registers belong to this
@@ -420,13 +421,14 @@ fn start_sampling(samples: &mut Samples) {
 }
 
 #[no_panic]
-fn stop_sampling() {
+pub(crate) fn stop_sampling() {
     SAMPLE_CORE.store(u32::MAX, SeqCst);
     #[cfg(target_os = "none")]
     // SAFETY: stops this core's SysTick, which only `start_sampling` starts.
     unsafe {
         SYST_CSR.write_volatile(0);
     }
+    SAMPLES.store(core::ptr::null_mut(), SeqCst);
 }
 
 /// SysTick exception: passes the interrupted PC (offset 24 of the stacked

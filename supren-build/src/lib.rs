@@ -9,6 +9,8 @@ pub mod device;
 pub mod gb_play_device;
 pub mod gb_upload;
 pub mod license_checker;
+pub mod nes_play_device;
+pub mod nes_upload;
 pub mod no_panic;
 pub mod stack_high_water;
 pub mod unused_deps;

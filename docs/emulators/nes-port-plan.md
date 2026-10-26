@@ -631,13 +631,23 @@ Gate: raw round trip, wrong length leaves RAM unchanged, trainer ordering and
 dirty/mark-saved lifecycle pass. No B3 dependency.
 
 **S2b. Battery file lifecycle.** Tier `strong`. Needs: E1, E2.
+Files: `games/src/nes/battery.rs` (new, including host failure tests),
+`games/src/nes/mod.rs`, `games/src/nes/live.rs`, this plan. Paths relative to
+`supren/crates/`.
 Do: `/NES/<rom>.sav` raw PRG-NVRAM bytes; load before publishing session,
 absent file initializes clean RAM, wrong size/I/O failure drops candidate
 session safely, and successful durable write alone clears dirty state. Flush
 on session exit and at safe save points. Never lose dirty bytes on rejected
 write; no second full-RAM staging copy.
+Implementation contract: extract current load/save loops into testable helpers
+over `Nes<H>` and `RomStore`, retaining one 512-byte sector. Read-only `open`
+first distinguishes absent from existing save; reject existing wrong length
+before `open_save` can extend it. Create absent files only, then verify length.
 Gate: exact file write/reload, truncated/long file rejection, injected read
 and write failures, and dirty state remains retryable after failure.
+Command: `cargo test -p supren-games nes::battery::tests` must pass every case;
+target probe dry-run must compile after integration. Stop if storage contract
+cannot distinguish missing from unreadable files or preserve dirty RAM.
 
 **S3a. Compile-time mapper wiring.** Tier `cheap`. Needs: S1a.
 Files: `supren-nes/Cargo.toml`, `src/nes_mapper.rs`, `src/nes_cpu.rs`,
@@ -838,9 +848,13 @@ stack margins and overlay layout. If RAM target remains unmet, record debt and
 continue independent work; do not silently raise cap or claim acceptance.
 
 **E2. Game module.** Tier `strong`. Needs: E1.
-Files: `supren/crates/games/src/nes/**` (new), `define_games!` entry,
-`session_scratch.rs`, `gameboy/cart.rs` only to share the page cache
-(extract, do not fork).
+Files: `supren/crates/games/src/nes/**` (new), `games/src/lib.rs`,
+`games/src/host.rs` (`define_games!` entry), `session_scratch.rs`,
+`gameboy/cart.rs` only to share the page cache (extract, do not fork),
+`gameboy/store.rs`, `gameboy/mod.rs` (shared autostart slot), `plugin.rs`,
+`supren-games-macros/src/define_games.rs`, `supren-core/src/ui/renderer.rs`,
+`supren/src/tasks/display.rs`, `supren/src/tasks/gb_card.rs`, and
+`supren/src/tasks/usb_serial.rs` for the optional native interval and ROM path.
 Do: `GameId::Nes`, ROM list from `/NES` (`.nes`), iNES parse, `NesLive:
 GamePlugin`, runner at region-specific native rate with bounded catch-up rules, input map,
 palette → RGB444 (a fixed 2C02 palette table, documented source), 240×224
@@ -858,10 +872,14 @@ Gate: equality test passes for every ROM; miss numbers recorded in the E1
 note.
 
 **E4. Sound.** Tier `strong`. Needs: E2.
-Do: APU rate parameter (host fixtures keep their rate so PCM hashes stay),
-ring + mixer voice as GB. Backlog recovery may prevent runaway buffering,
-but any such recovery during normal gameplay fails smoothness gate. Gate: B2 APU gates unchanged;
-host test: 10 minutes of a bench APU case, zero ring under/overflows.
+Do: reuse GB's one ring and emulator mixer voice with a per-session source
+rate/format. NES core already emits 735 NTSC or 882 PAL mono samples per frame;
+do not change that core output unless B2 PCM evidence requires it. Convert its
+unsigned 0..255 levels (silence 0) without introducing DC, then resample to
+44.1 kHz. Backlog recovery may prevent runaway buffering, but any such recovery
+during normal play fails smoothness gate. Gate: B2 APU gates unchanged; host
+test runs 10 minutes of bench APU with zero ring under/overflows and verifies
+silence/DC and level conversion.
 
 **E5. Firmware execution + diagnostics build.** Tier `strong`. Needs: E2, E4.
 Files: existing display/task integration; add `supren/src/tasks/nes_emu.rs` only
@@ -1000,11 +1018,11 @@ these exact values.
 | T2 | mixed | done |
 | E2a | cheap | done (shared store/autostart and extracted SectorCache; 1781 package tests and firmware cross-check pass) |
 | E1 | strong | pending (S2a complete; final target RAM/cache layout and stack accounting remain) |
-| E2 | strong | pending (shared `/GB`/`/NES` RomStore folder API landed; NES runtime/plugin still absent) |
-| E3 | cheap | pending |
-| E4 | strong | pending |
-| E5 | strong | pending |
-| E6 | cheap | pending |
+| E2 | strong | in progress (runtime and strip adapter registered; bench digest gate pending) |
+| E3 | cheap | done (15 approved ROMs, 3,600 frames each; cached/direct output, audio and RAM equality) |
+| E4 | strong | done (native NTSC/PAL ten-minute APU-to-ring tests pass; device underruns remain performance debt) |
+| E5 | strong | pending (initial release build passed; final rebuild, RAM, XIP and no-panic gates remain) |
+| E6 | cheap | in progress (tooling helper scope expanded after GB APIs proved folder-specific) |
 | H1 | strong | pending |
 | F1–F4 | user/mixed | pending |
 
@@ -1539,8 +1557,92 @@ budget revision. Battery API and firmware integration continue.
 Created `nes-supren-integration.md` from current source contracts: pinned VM
 lease, unchanged session reservation, strip-buffer output, ROM/save ownership,
 frame cadence and audio path. E1 remains pending until S2a evidence and exact
-target RAM/cache accounting close. Optimized D3 ELF has39,814 bytes (within
+target RAM/cache accounting close. New optional `--stats` profile ran15
+commercial ROMs for3,600 frames each, with default/stat trace equality.
+Distinct ROM pages peaked at85 per frame and135 over a rolling60-frame window;
+the64KiB candidate pool leaves124 data slots after the largest ROM/PRG-RAM map.
+E3 still must run the real replacement policy for all library ROMs. Optimized
+D3 ELF has39,814 bytes (within
 40,000); no core hot-code veneer into flash. One SRAM veneer reaches synthetic
 `BenchHost::rom_read` and its flash switch table. E5 must inspect actual
 firmware host/cache callbacks and data; benchmark-host placement is not accepted
 as firmware cache evidence.
+
+### NES runtime integration in progress (2026-10-26)
+
+`RomStore` now takes `RomFolder` for list/open/save. The firmware keeps one
+card lease and one store registration while selecting `/GB` or `/NES`; file
+filtering is shared and case-insensitive. Game Boy passes `GameBoy`; tests
+cover folder names and extension selection. Game Boy's replacement and
+writeback path now lives in reusable `gameboy::cart::cache::SectorCache`; its
+per-miss diagnostics callback is selected by the caller. `NesLive` is now
+registered as `GameId::NES`; it acquires shared session scratch, opens `/NES`,
+uses `SectorCache`, restores/saves PRG-NVRAM, renders 240x224 through existing
+display strips, and advances at NTSC/PAL cadence. NES mono samples now enter
+the shared audio ring using 44.1 kHz playback and tested DC rejection. Target
+firmware check and final release UF2 build pass. E3's 15-game, 3,600-frame
+cached/direct comparisons pass exact output, audio, RAM, CHR and battery
+equality. Gameplay cache profile peaks at 85 unique pages per frame and 135 over
+60 frames. Final `.nes_code` is 39,824 bytes; shared `.gb_session` reservation
+remains 171,112 bytes; firmware RAM use is 439.34 KiB. The no-panic run reports
+no NES path failures, but still fails on 12 existing GBC/display paths. E1 exact
+active-session and stack accounting remain open; release stack scan reports
+8,448-byte maximum explicit frame, with two frames above the 8,192-byte progress
+goal. `cargo xtask test` and
+`cargo xtask unused-deps` pass. Clippy passes embedded firmware and build
+tooling, then fails on 109 legacy game-crate lints; no NES source appears in
+remaining errors. Final release UF2 rebuilt after the source fixes.
+
+Hardware attempt: uploaded all 15 approved ROMs to `/NES`; flashed diagnostics
+UF2 and device reported 15 listed files. First play request incorrectly included
+the host-only `#profile` suffix, so device rejected that filename. Fixed the
+tool to strip host options before sending ROM name. Retry could not see USB
+bootloader after its 1200-baud trigger; no NES gameplay or performance result is
+confirmed from that attempt. User subsequently authorized elevated SWD runs.
+SMB opened and emitted its start marker, but produced no periodic health lines.
+Punch-Out opened successfully, then hardfaulted during core initialization
+(PC `0x200288fa`, BFAR `0x25744a00`). Matching ELF inspection found `.gb_code`
+and `.nes_code` shared both VMA **and LMA** (`0x105f3428`), so NES loaded GB
+instructions. Overlapping address disassembly initially misattributed the
+return address to mapper 1; that attribution is invalid.
+
+Linker fix assigns NES an explicit flash load address after the GB image and
+asserts image separation and flash capacity. Rebuilt probe ELF now has separate
+file offsets and LOAD segments: GB LMA `0x105f3428`, size `0x9b40`; NES LMA
+`0x105fcf68`, size `0x9ba0`. Both retain VMA `0x200246b8`; shared reservation
+is unchanged. Corrected-image Punch-Out run exposed a second overlay issue:
+NES `prg_read` branches to a shared `SectorCache::fill` veneer at `0x2002e1a2`
+inside `.gb_code`, which NES instructions overwrite. Debugger frame shows
+INVSTATE, PC `0x20030d14`, LR `0x20024a17`. RAM readback confirms NES image
+is now copied correctly. NES also reuses GB's `__aeabi_memcpy` veneer.
+Broad `+long-calls` experiment booted Punch-Out, but ran about 30 FPS with
+audio underruns. A separate LLVM 23 explicit-overlay experiment booted Mario
+at about 33 FPS. User rejected requiring a newer external linker; that
+requirement and global call-generation change are removed.
+
+Source fix keeps bundled linker and normal direct core calls. Shared
+`SectorCache::fill` and NES libc copy boundary use opaque function pointers,
+preventing calls through veneers belonging to the other image. NES audio
+staging uses that same copy boundary. Code-copy lengths now use `SIZEOF`,
+including linker-added veneers. Probe ELF audit finds zero direct calls to
+foreign-image veneers in either emulator. Latest probe sizes: GB 40,240 bytes;
+NES 39,926 bytes. Both fit existing shared storage; source-fix Punch-Out boots
+as mapper 9 and runs for 30 seconds without a crash. Steady title-screen
+cadence is about 30 FPS, frame-span average about 31 ms, with audio underruns,
+zero SD errors and no audio overflow. Boot-config readback confirms 275 MHz.
+Memory report now counts RAM code/data's FLASH load images rather
+than omitting them.
+
+Post-fix 15-ROM cached/direct gate rerun passes 54,000 frames (24.45 seconds
+host runtime). Targeted NES host tests pass 9 tests. Updated no-panic run fails
+16 functions, including impossible NES-to-GB call reports: prover keys sites
+and DWARF ranges by raw RAM address and conflates overlaid images. Fixing
+section identity in the prover is required before accepting that gate; do not
+remove annotations or call these new reports proven source bugs.
+
+E4: generated tone ROM through real APU, producer and DAC mixer passes at
+least ten simulated minutes each at native 60,099/50,007 mHz. Rational DAC
+consumption exposes source-rate drift; no producer samples drop, ring stays
+bounded, and voice never refills after prebuffer. This host gate does not
+certify the slower device frame cadence. Do not claim no-stutter until device
+timing, audio and display measurements pass.

@@ -110,6 +110,8 @@ pub enum GameAudioEvent {
     /// The Game Boy stream started: wakes the mixer, which then plays it
     /// for as long as it streams.
     GameBoyStream,
+    /// NES APU stream started; samples use native 44.1 kHz cadence.
+    NesStream,
 }
 
 /// Which save-slot flow the save-slot picker overlay is showing — reached
@@ -522,6 +524,13 @@ pub trait GamePlugin: Sized {
     #[no_panic]
     fn wants_single_buffer(&self) -> bool {
         false
+    }
+
+    /// Preferred simulation and display rate in millihertz while this game is
+    /// active. `None` keeps the user-selected frame rate.
+    #[no_panic]
+    fn preferred_frame_rate_millihz(&self) -> Option<u32> {
+        None
     }
 
     /// Render the current frame into a [`DrawTarget`]. Returns `true` when the

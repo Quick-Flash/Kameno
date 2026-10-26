@@ -35,8 +35,8 @@ const FNV_PRIME: u32 = 0x0100_0193;
 ///        jr loop           ; 18 ef
 /// ```
 const LOOP: [u8; 17] = [
-    0x21, 0x00, 0xc0, 0x11, 0x00, 0x98, 0x06, 0x00, 0x2a, 0x3c, 0x12, 0x13, 0x05, 0x20, 0xf9,
-    0x18, 0xef,
+    0x21, 0x00, 0xc0, 0x11, 0x00, 0x98, 0x06, 0x00, 0x2a, 0x3c, 0x12, 0x13, 0x05, 0x20, 0xf9, 0x18,
+    0xef,
 ];
 
 /// DMG start: `di; ld a, $91; ldh ($40), a; ld sp, $fffe` (LCD and BG on).
@@ -44,8 +44,9 @@ const DMG_START: [u8; 8] = [0xf3, 0x3e, 0x91, 0xe0, 0x40, 0x31, 0xfe, 0xff];
 
 /// CGB start: switch to double speed (`ld a, 1; ldh ($4d), a; stop`), then the
 /// DMG start sequence.
-const CGB_START: [u8; 14] =
-    [0xf3, 0x3e, 0x01, 0xe0, 0x4d, 0x10, 0x00, 0x3e, 0x91, 0xe0, 0x40, 0x31, 0xfe, 0xff];
+const CGB_START: [u8; 14] = [
+    0xf3, 0x3e, 0x01, 0xe0, 0x4d, 0x10, 0x00, 0x3e, 0x91, 0xe0, 0x40, 0x31, 0xfe, 0xff,
+];
 
 const fn image(cgb: bool) -> [u8; IMAGE_LEN] {
     let mut rom = [0u8; IMAGE_LEN];
@@ -105,8 +106,14 @@ pub struct BenchCase {
 /// DMG at normal speed, then CGB in double speed (about twice the CPU work
 /// per frame).
 pub const CASES: [BenchCase; 2] = [
-    BenchCase { name: "dmg-busy", image: &DMG_IMAGE },
-    BenchCase { name: "cgb-busy-ds", image: &CGB_IMAGE },
+    BenchCase {
+        name: "dmg-busy",
+        image: &DMG_IMAGE,
+    },
+    BenchCase {
+        name: "cgb-busy-ds",
+        image: &CGB_IMAGE,
+    },
 ];
 
 impl BenchCase {
@@ -117,7 +124,12 @@ impl BenchCase {
 
     /// A fresh host for this cartridge.
     pub fn host(&self) -> BenchRom {
-        BenchRom { image: self.image, pixel_hash: FNV_OFFSET, lines: 0, profiler: None }
+        BenchRom {
+            image: self.image,
+            pixel_hash: FNV_OFFSET,
+            lines: 0,
+            profiler: None,
+        }
     }
 }
 
@@ -250,8 +262,15 @@ impl Host for BenchRom {
 pub fn digest(gb: &Gb<BenchRom>) -> u32 {
     let mut hash = gb.host.pixel_hash;
     let r = &gb.cpu_reg;
-    for value in [u32::from(r.pc), u32::from(r.sp), u32::from(r.hl), u32::from(r.de), u32::from(r.bc), u32::from(r.a), gb.host.lines]
-    {
+    for value in [
+        u32::from(r.pc),
+        u32::from(r.sp),
+        u32::from(r.hl),
+        u32::from(r.de),
+        u32::from(r.bc),
+        u32::from(r.a),
+        gb.host.lines,
+    ] {
         hash = (hash ^ value).wrapping_mul(FNV_PRIME);
     }
     hash
@@ -292,12 +311,29 @@ mod tests {
             let first = run(case);
             let second = run(case);
             // The LCD turns on during the first frame, so it draws one line short.
-            assert!(first.host.lines >= 144 * (FRAMES - 1), "{} must keep the LCD on", case.name);
-            assert_eq!(digest(&first), digest(&second), "{} is not deterministic", case.name);
-            std::println!("bench {} digest {:08x} after {FRAMES} frames", case.name, digest(&first));
+            assert!(
+                first.host.lines >= 144 * (FRAMES - 1),
+                "{} must keep the LCD on",
+                case.name
+            );
+            assert_eq!(
+                digest(&first),
+                digest(&second),
+                "{} is not deterministic",
+                case.name
+            );
+            std::println!(
+                "bench {} digest {:08x} after {FRAMES} frames",
+                case.name,
+                digest(&first)
+            );
         }
         assert_eq!(run(&CASES[0]).cgb.double_speed, 0);
-        assert_eq!(run(&CASES[1]).cgb.double_speed, 1, "CGB case must reach double speed");
+        assert_eq!(
+            run(&CASES[1]).cgb.double_speed,
+            1,
+            "CGB case must reach double speed"
+        );
     }
 
     #[test]
@@ -319,7 +355,12 @@ mod tests {
         }
         assert_eq!(digest(&gb), digest(&plain), "profiling changed execution");
         let cycles = gb.host.profile_cycles().expect("profiling on");
-        for zone in [ProfileZone::Cpu, ProfileZone::Timer, ProfileZone::Peripherals, ProfileZone::Render] {
+        for zone in [
+            ProfileZone::Cpu,
+            ProfileZone::Timer,
+            ProfileZone::Peripherals,
+            ProfileZone::Render,
+        ] {
             assert!(cycles[zone as usize] > 0, "{zone:?} never charged");
         }
     }
@@ -341,8 +382,17 @@ mod tests {
                 let (mut a, mut b) = (Bytes(Vec::new()), Bytes(Vec::new()));
                 batched.save_state(&mut a).expect("save");
                 stepped.save_state(&mut b).expect("save");
-                assert!(a.0 == b.0, "{} state differs after frame {frame}", case.name);
-                assert_eq!(digest(&batched), digest(&stepped), "{} frame {frame}", case.name);
+                assert!(
+                    a.0 == b.0,
+                    "{} state differs after frame {frame}",
+                    case.name
+                );
+                assert_eq!(
+                    digest(&batched),
+                    digest(&stepped),
+                    "{} frame {frame}",
+                    case.name
+                );
             }
         }
     }

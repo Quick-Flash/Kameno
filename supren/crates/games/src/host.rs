@@ -110,6 +110,7 @@ define_games! {
     Mario:        crate::mario::session::MarioLive,
     DroneSim:     crate::drone_sim::DroneSim,
     GameBoy:      crate::gameboy::GameBoyLive,
+    NES:           crate::nes::NesLive,
 }
 
 // ── GamesHost bridge methods ──────────────────────────────────────────

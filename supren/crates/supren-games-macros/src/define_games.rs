@@ -639,6 +639,18 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 }
             }
 
+            /// Preferred frame rate in millihertz for the active game.
+            pub fn preferred_frame_rate_millihz(&self) -> Option<u32> {
+                match &self.active {
+                    ActiveGame::None => None,
+                    #(
+                        ActiveGame::#variant_names(live) =>
+                            <#live_types as crate::plugin::GamePlugin>
+                                ::preferred_frame_rate_millihz(live),
+                    )*
+                }
+            }
+
             /// Tight screen-row damage bands for the strip renderer. Returns
             /// `None` when no game is active or the game has no band-level info.
             pub fn dirty_regions(

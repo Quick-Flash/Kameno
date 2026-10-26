@@ -9,8 +9,10 @@
 #![allow(non_upper_case_globals)]
 #![allow(unused_assignments)]
 #![allow(unused_mut)]
+// C2Rust output keeps Rust callback pointers inside opaque `nes_t` and models
+// libc FILE handles as separate opaque stubs across modules.
+#![allow(clashing_extern_declarations, improper_ctypes, unused_variables)]
 #![feature(extern_types)]
-#![feature(raw_ref_op)]
 
 #[macro_use]
 extern crate c2rust_bitfields;
