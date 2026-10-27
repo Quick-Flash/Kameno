@@ -64,6 +64,20 @@ unsafe fn core_mut<H: Host>(nes: Pin<&mut Nes<H>>) -> *mut nes::nes {
     ptr::addr_of_mut!(nes.get_unchecked_mut().core)
 }
 
+// Mapper tables below assert logical bank positions. Runtime tables include
+// the host's file-header base so byte callbacks need no repeated addition.
+unsafe fn prg_bank_offsets(core: *const nes::nes) -> [u32; 4] {
+    (*core)
+        .prg_offsets
+        .map(|offset| offset - (*core).bus.prg_base)
+}
+
+unsafe fn chr_bank_offsets(core: *const nes::nes) -> [u32; 8] {
+    (*core)
+        .chr_offsets
+        .map(|offset| offset - (*core).bus.chr_base)
+}
+
 unsafe fn mapper_write<H: Host>(nes: Pin<&mut Nes<H>>, address: u16, value: u8) {
     let core = core_mut(nes);
     let write = (*core)
@@ -92,7 +106,7 @@ fn mmc1_serial_registers_select_prg_chr_and_mirroring_tables() {
     with_mapper(1, |mut nes| unsafe {
         let core = core_mut(nes.as_mut());
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [0, 8192, 15 * 16 * 1024, 15 * 16 * 1024 + 8192]
         );
 
@@ -100,7 +114,7 @@ fn mmc1_serial_registers_select_prg_chr_and_mirroring_tables() {
         write_mmc1(nes.as_mut(), 0x8000, 0x0f);
         write_mmc1(nes.as_mut(), 0xe000, 5);
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [
                 5 * 16 * 1024,
                 5 * 16 * 1024 + 8192,
@@ -114,7 +128,7 @@ fn mmc1_serial_registers_select_prg_chr_and_mirroring_tables() {
         write_mmc1(nes.as_mut(), 0x8000, 0x08);
         write_mmc1(nes.as_mut(), 0xe000, 3);
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [0, 8192, 3 * 16 * 1024, 3 * 16 * 1024 + 8192]
         );
 
@@ -123,7 +137,7 @@ fn mmc1_serial_registers_select_prg_chr_and_mirroring_tables() {
         write_mmc1(nes.as_mut(), 0xa000, 3);
         write_mmc1(nes.as_mut(), 0xc000, 5);
         assert_eq!(
-            (*core).chr_offsets,
+            chr_bank_offsets(core),
             [
                 12 * 1024,
                 13 * 1024,
@@ -139,7 +153,7 @@ fn mmc1_serial_registers_select_prg_chr_and_mirroring_tables() {
         // Reset serial shift register; reset selects fixed-last-bank mode.
         mapper_write(nes.as_mut(), 0x8000, 0x80);
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [
                 3 * 16 * 1024,
                 3 * 16 * 1024 + 8192,
@@ -156,12 +170,12 @@ fn uxrom_switches_lower_prg_and_keeps_last_bank_fixed() {
     with_mapper(2, |mut nes| unsafe {
         let core = core_mut(nes.as_mut());
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [0, 8192, 15 * 16 * 1024, 16 * 16 * 1024 - 8192]
         );
         mapper_write(nes.as_mut(), 0x8000, 6);
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [
                 6 * 16 * 1024,
                 6 * 16 * 1024 + 8192,
@@ -177,10 +191,10 @@ fn uxrom_switches_lower_prg_and_keeps_last_bank_fixed() {
 fn cnrom_selects_chr_8k_bank_without_changing_prg() {
     with_mapper(3, |mut nes| unsafe {
         let core = core_mut(nes.as_mut());
-        let prg = (*core).prg_offsets;
+        let prg = prg_bank_offsets(core);
         mapper_write(nes.as_mut(), 0x8000, 3);
         assert_eq!(
-            (*core).chr_offsets,
+            chr_bank_offsets(core),
             [
                 24 * 1024,
                 25 * 1024,
@@ -192,7 +206,7 @@ fn cnrom_selects_chr_8k_bank_without_changing_prg() {
                 31 * 1024
             ]
         );
-        assert_eq!((*core).prg_offsets, prg);
+        assert_eq!(prg_bank_offsets(core), prg);
     });
 }
 
@@ -203,18 +217,24 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
         let core = core_mut(nes.as_mut());
         mapper_write(nes.as_mut(), 0x8000, 0x06);
         mapper_write(nes.as_mut(), 0x8001, 5);
-        assert_eq!((*core).prg_offsets, [5 * 8192, 8192, 30 * 8192, 31 * 8192]);
+        assert_eq!(
+            prg_bank_offsets(core),
+            [5 * 8192, 8192, 30 * 8192, 31 * 8192]
+        );
 
         mapper_write(nes.as_mut(), 0x8000, 0x46);
         mapper_write(nes.as_mut(), 0x8001, 5);
-        assert_eq!((*core).prg_offsets, [30 * 8192, 8192, 5 * 8192, 31 * 8192]);
+        assert_eq!(
+            prg_bank_offsets(core),
+            [30 * 8192, 8192, 5 * 8192, 31 * 8192]
+        );
 
         mapper_write(nes.as_mut(), 0x8000, 0x00);
         mapper_write(nes.as_mut(), 0x8001, 6);
         mapper_write(nes.as_mut(), 0x8000, 0x01);
         mapper_write(nes.as_mut(), 0x8001, 8);
         assert_eq!(
-            (*core).chr_offsets,
+            chr_bank_offsets(core),
             [6 * 1024, 7 * 1024, 8 * 1024, 9 * 1024, 0, 0, 0, 0]
         );
 
@@ -224,7 +244,7 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
             mapper_write(nes.as_mut(), 0x8001, bank);
         }
         assert_eq!(
-            (*core).chr_offsets,
+            chr_bank_offsets(core),
             [
                 10 * 1024,
                 11 * 1024,
@@ -251,10 +271,28 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
             .cast::<nes_mapper::nes_mapper4::mapper4_register_t>();
         assert_eq!((*state).irq_counter, 1);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
-        ((*core).nes_mapper.mapper_cpu_clock.unwrap())(core, 8);
+        assert_eq!((*state).a12_low_cycles, 0);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_some());
+        ((*core).nes_mapper.mapper_cpu_clock.unwrap())(core, 1);
+        assert_eq!((*state).a12_low_cycles, 1);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_some());
+        ((*core).nes_mapper.mapper_cpu_clock.unwrap())(core, 1);
+        assert_eq!((*state).a12_low_cycles, 2);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_some());
+        ((*core).nes_mapper.mapper_cpu_clock.unwrap())(core, 1);
+        assert_eq!((*state).a12_low_cycles, 3);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_none());
+        ((*core).nes_mapper.mapper_state_reapply.unwrap())(core);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_none());
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x1000);
         assert_eq!((*state).irq_counter, 0);
         assert_eq!((*core).nes_cpu.irq_pending, 1);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_none());
+        nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
+        assert_eq!((*state).a12_low_cycles, 0);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_some());
+        ((*core).nes_mapper.mapper_state_reapply.unwrap())(core);
+        assert!((*core).nes_mapper.mapper_cpu_clock.is_some());
     });
 }
 
@@ -265,7 +303,7 @@ fn axrom_selects_32k_prg_and_one_screen_page() {
         let core = core_mut(nes.as_mut());
         mapper_write(nes.as_mut(), 0x8000, 0x13);
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [
                 3 * 32 * 1024,
                 3 * 32 * 1024 + 8192,
@@ -286,7 +324,7 @@ fn mmc2_registers_select_latch_banks_and_mirroring() {
         let core = core_mut(nes.as_mut());
         mapper_write(nes.as_mut(), 0xa000, 5);
         assert_eq!(
-            (*core).prg_offsets,
+            prg_bank_offsets(core),
             [5 * 8192, 29 * 8192, 30 * 8192, 31 * 8192]
         );
 
@@ -294,7 +332,7 @@ fn mmc2_registers_select_latch_banks_and_mirroring() {
             mapper_write(nes.as_mut(), address, bank);
         }
         assert_eq!(
-            (*core).chr_offsets,
+            chr_bank_offsets(core),
             [
                 4 * 4096,
                 4 * 4096 + 1024,
@@ -310,41 +348,41 @@ fn mmc2_registers_select_latch_banks_and_mirroring() {
         // MMC2 low-table switches occur at exact FD8/FE8 addresses.
         ppu_access(core, 0x0fd9);
         ppu_access(core, 0x0fdf);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(chr_offsets[0], 4 * 4096);
         ppu_access(core, 0x0fd8);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[0..4],
             [3 * 4096, 3 * 4096 + 1024, 3 * 4096 + 2048, 3 * 4096 + 3072]
         );
         ppu_access(core, 0x0fef);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[0..4],
             [3 * 4096, 3 * 4096 + 1024, 3 * 4096 + 2048, 3 * 4096 + 3072]
         );
         ppu_access(core, 0x0fe8);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[0..4],
             [4 * 4096, 4 * 4096 + 1024, 4 * 4096 + 2048, 4 * 4096 + 3072]
         );
 
         ppu_access(core, 0x1fd7);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(chr_offsets[4], 6 * 4096);
         ppu_access(core, 0x1fdf);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[4..8],
             [5 * 4096, 5 * 4096 + 1024, 5 * 4096 + 2048, 5 * 4096 + 3072]
         );
         ppu_access(core, 0x1ff0);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(chr_offsets[4], 5 * 4096);
         ppu_access(core, 0x1fef);
-        let chr_offsets = (*core).chr_offsets;
+        let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[4..8],
             [6 * 4096, 6 * 4096 + 1024, 6 * 4096 + 2048, 6 * 4096 + 3072]

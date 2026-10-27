@@ -32,6 +32,7 @@ use crate::tasks::display::display_task;
 use crate::tasks::gb_emu::gb_emu_task;
 use crate::tasks::mcp23017::mcp23017_task;
 use crate::tasks::neopixel::neopixel_task;
+use crate::tasks::nes_pack::nes_pack_task;
 use crate::tasks::rm2::rm2_bluetooth_task;
 use crate::tasks::sd_card::sd_card_task;
 use crate::tasks::sd_service::split_playback_channels;
@@ -187,6 +188,11 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
                     spawner = spawner,
                     name = "ADC_PROCESS",
                     task = adc_process_task()
+                );
+                task_runtime::spawn_task!(
+                    spawner = spawner,
+                    name = "NES_PACK",
+                    task = nes_pack_task()
                 );
                 task_runtime::spawn_task!(
                     spawner = spawner,

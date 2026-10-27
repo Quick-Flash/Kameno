@@ -5,6 +5,28 @@
 use crate::cartridge::Region;
 use crate::nes::nes;
 
+/// One fetched background row. Fetches and mapper hooks remain on the caller;
+/// the worker consumes only these copied bitplanes and palette selections.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct TileRow {
+    pub lo: u8,
+    pub hi: u8,
+    pub palette: u8,
+}
+
+/// Immutable input to pixel generation for one scanline. No live core, host,
+/// mapper or cartridge references may escape to the pixel worker.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct LineJob {
+    pub(crate) background: [TileRow; 33],
+    pub(crate) fine_x: u8,
+    pub mask: u8,
+    pub(crate) palette_indexes: [u8; 32],
+    pub(crate) sprites: crate::nes::sprite_line_t,
+}
+
 /// Synchronous outputs owned by one NES context.
 ///
 /// `data` must stay valid while context can call callbacks. Callbacks execute
@@ -14,6 +36,12 @@ use crate::nes::nes;
 pub struct OutputCallbacks {
     pub data: *mut (),
     pub line: Option<unsafe fn(*mut (), u16, &[u8; 256], u8)>,
+    /// True accepts this copied pixel job; false renders it synchronously and
+    /// sends the usual indexed line. Neither path repeats cartridge fetches.
+    pub line_job: Option<unsafe fn(*mut (), u16, &LineJob) -> bool>,
+    /// Destination for the next line's indices. Null means the core renders
+    /// into its own buffer and `line` receives that buffer.
+    pub line_buffer: Option<unsafe fn(*mut ()) -> *mut [u8; 256]>,
     pub audio: Option<unsafe fn(*mut (), &[u8])>,
     pub frame: Option<unsafe fn(*mut (), *mut nes)>,
 }
@@ -239,8 +267,10 @@ mod tests {
         (*context).nes_ppu.palette_indexes[0] = probe.expected_index;
         (*context).nes_ppu.mask = crate::registers::PpuMask::from_bits(probe.expected_mask);
         (*context).output = OutputCallbacks {
+            line_job: None,
             data: probe as *mut Probe as *mut (),
             line: Some(line),
+            line_buffer: None,
             audio: Some(audio),
             frame: Some(frame),
         };

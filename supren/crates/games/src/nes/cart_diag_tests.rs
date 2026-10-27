@@ -42,6 +42,7 @@ struct FrameOutput {
     audio: u64,
     lines: u16,
     samples: u16,
+    state: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -115,7 +116,7 @@ enum RomBacking {
     Cached(SectorCache),
 }
 
-struct ReplayHost {
+struct ReplayHost<const PREFETCH: bool, const LINE_JOBS: bool> {
     backing: RomBacking,
     prg_ram: &'static mut [u8; PRG_RAM_BYTES],
     chr_ram: &'static mut [u8; 8192],
@@ -130,7 +131,7 @@ struct ReplayHost {
     stats: Vec<FrameStats>,
 }
 
-impl ReplayHost {
+impl<const PREFETCH: bool, const LINE_JOBS: bool> ReplayHost<PREFETCH, LINE_JOBS> {
     fn new(
         backing: RomBacking,
         prg_ram: &'static mut [u8; PRG_RAM_BYTES],
@@ -157,12 +158,13 @@ impl ReplayHost {
         *hash = (*hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
     }
 
-    fn finish_frame(&mut self, miss_lbas: Vec<u32>) {
+    fn finish_frame(&mut self, miss_lbas: Vec<u32>, state: u64) {
         self.output.push(FrameOutput {
             pixels: self.pixels_hash,
             audio: self.audio_hash,
             lines: self.lines,
             samples: self.samples,
+            state,
         });
         self.stats.push(FrameStats {
             unique_pages: self.touched.iter().copied().collect(),
@@ -183,7 +185,27 @@ impl ReplayHost {
     }
 }
 
-impl Host for ReplayHost {
+impl<const PREFETCH: bool, const LINE_JOBS: bool> Host for ReplayHost<PREFETCH, LINE_JOBS> {
+    const ROM_PREFETCH: bool = PREFETCH;
+    const LINE_JOBS: bool = LINE_JOBS;
+
+    fn draw_line_job(&mut self, y: u16, job: &supren_nes::output::LineJob) -> bool {
+        let mut indices = [0; 256];
+        supren_nes::nes::render_line_job(job, &mut indices);
+        self.draw_line(y, &indices, job.mask);
+        true
+    }
+
+    fn rom_prefetch(&mut self, offset: u32, out: &mut [u8; 16]) -> bool {
+        if !PREFETCH || self.collect_pages {
+            return false;
+        }
+        match &self.backing {
+            RomBacking::Cached(cache) => cache.copy_rom_line(offset, out),
+            RomBacking::Direct(_) => false,
+        }
+    }
+
     fn rom_len(&self) -> u32 {
         match &self.backing {
             RomBacking::Direct(bytes) => bytes.len() as u32,
@@ -199,6 +221,25 @@ impl Host for ReplayHost {
         match &mut self.backing {
             RomBacking::Direct(bytes) => bytes.get(offset as usize).copied().unwrap_or(0xff),
             RomBacking::Cached(cache) => cache.read_rom(offset),
+        }
+    }
+
+    fn rom_read_row(&mut self, offset: u32) -> u16 {
+        if self.collect_pages {
+            return u16::from(self.rom_read(offset))
+                | (u16::from(self.rom_read(offset.wrapping_add(8))) << 8);
+        }
+        match &mut self.backing {
+            RomBacking::Direct(bytes) => {
+                u16::from(bytes.get(offset as usize).copied().unwrap_or(0xff))
+                    | (u16::from(
+                        bytes
+                            .get(offset.wrapping_add(8) as usize)
+                            .copied()
+                            .unwrap_or(0xff),
+                    ) << 8)
+            }
+            RomBacking::Cached(cache) => cache.read_rom_row(offset),
         }
     }
 
@@ -267,6 +308,30 @@ fn layout(len: usize) -> RomLayout {
 }
 
 fn run(rom: &'static [u8], cached: bool, frames: usize, collect_pages: bool) -> ReplayResult {
+    run_mode(rom, cached, frames, collect_pages, false)
+}
+
+fn run_mode(
+    rom: &'static [u8],
+    cached: bool,
+    frames: usize,
+    collect_pages: bool,
+    line_jobs: bool,
+) -> ReplayResult {
+    match (cached && !collect_pages, line_jobs) {
+        (true, true) => run_inner::<true, true>(rom, cached, frames, collect_pages),
+        (true, false) => run_inner::<true, false>(rom, cached, frames, collect_pages),
+        (false, true) => run_inner::<false, true>(rom, cached, frames, collect_pages),
+        (false, false) => run_inner::<false, false>(rom, cached, frames, collect_pages),
+    }
+}
+
+fn run_inner<const PREFETCH: bool, const LINE_JOBS: bool>(
+    rom: &'static [u8],
+    cached: bool,
+    frames: usize,
+    collect_pages: bool,
+) -> ReplayResult {
     let store: &'static MemoryStore = Box::leak(Box::new(MemoryStore {
         bytes: rom,
         lbas: Mutex::new(Vec::new()),
@@ -283,8 +348,8 @@ fn run(rom: &'static [u8], cached: bool, frames: usize, collect_pages: bool) -> 
     };
     let prg_ram = Box::leak(Box::new([0u8; PRG_RAM_BYTES]));
     let chr_ram = Box::leak(Box::new([0u8; 8192]));
-    let host = ReplayHost::new(backing, prg_ram, chr_ram, collect_pages);
-    let mut slot = Box::new(MaybeUninit::<Nes<ReplayHost>>::uninit());
+    let host = ReplayHost::<PREFETCH, LINE_JOBS>::new(backing, prg_ram, chr_ram, collect_pages);
+    let mut slot = Box::new(MaybeUninit::<Nes<ReplayHost<PREFETCH, LINE_JOBS>>>::uninit());
     let slot_ptr = slot.as_mut_ptr();
     let mut vm = unsafe { Nes::init_in_place(slot_ptr, host) }.expect("initialize ROM");
     // Cartridge parsing and mapper bank setup can touch the whole image; keep
@@ -306,11 +371,12 @@ fn run(rom: &'static [u8], cached: bool, frames: usize, collect_pages: bool) -> 
         };
         vm.as_mut().set_buttons(button);
         vm.as_mut().run_frame();
+        let state = state_checksum(vm.as_ref().context());
         let lbas = store.lbas.lock().unwrap();
         let current_lbas = lbas.len();
         let miss_lbas = lbas[last_lba_index..current_lbas].to_vec();
         last_lba_index = current_lbas;
-        vm.as_mut().host_mut().finish_frame(miss_lbas);
+        vm.as_mut().host_mut().finish_frame(miss_lbas, state);
     }
     let elapsed = started.elapsed();
     let battery_len = vm.as_ref().battery_len();
@@ -336,6 +402,56 @@ fn run(rom: &'static [u8], cached: bool, frames: usize, collect_pages: bool) -> 
     drop(vm);
     unsafe { core::ptr::drop_in_place(slot_ptr) };
     result
+}
+
+fn state_checksum(context: &supren_nes::nes::nes) -> u64 {
+    let mut hash = FNV_OFFSET;
+    let cpu = &context.nes_cpu;
+    for byte in [
+        cpu.A,
+        cpu.X,
+        cpu.Y,
+        cpu.SP,
+        cpu.PC as u8,
+        (cpu.PC >> 8) as u8,
+        cpu.status.bits(),
+        cpu.irq_counter,
+        cpu.irq_nmi,
+        cpu.irq_nmi_delay,
+        cpu.irq_pending,
+        cpu.opcode,
+        cpu.write_burst,
+        cpu.cycles as u8,
+        (cpu.cycles >> 8) as u8,
+    ] {
+        ReplayHost::<false, false>::hash(&mut hash, byte);
+    }
+    for &byte in &cpu.cpu_ram {
+        ReplayHost::<false, false>::hash(&mut hash, byte);
+    }
+    let ppu = &context.nes_ppu;
+    for byte in [
+        ppu.control.bits(),
+        ppu.mask.bits(),
+        ppu.status.bits(),
+        ppu.oam_addr,
+        ppu.v.bits() as u8,
+        (ppu.v.bits() >> 8) as u8,
+        ppu.t.bits() as u8,
+        (ppu.t.bits() >> 8) as u8,
+        ppu.buffer,
+    ] {
+        ReplayHost::<false, false>::hash(&mut hash, byte);
+    }
+    for &byte in ppu.oam.bytes() {
+        ReplayHost::<false, false>::hash(&mut hash, byte);
+    }
+    for offset in context.prg_offsets.into_iter().chain(context.chr_offsets) {
+        for byte in offset.to_le_bytes() {
+            ReplayHost::<false, false>::hash(&mut hash, byte);
+        }
+    }
+    hash
 }
 
 fn generated_nrom() -> &'static [u8] {
@@ -460,6 +576,35 @@ fn commercial_cache_matches_direct() {
             "{name}: {FRAMES} frames equal, {:.1} us/frame direct {:.1} us/frame cached",
             direct.elapsed.as_secs_f64() * 1e6 / FRAMES as f64,
             cached.elapsed.as_secs_f64() * 1e6 / FRAMES as f64
+        );
+    }
+}
+
+#[test]
+#[ignore = "set NES_ROMS to extracted Punch-Out!! and Kirby's Adventure ROMs"]
+fn line_jobs_match_direct_for_punch_and_kirby() {
+    let paths = rom_paths();
+    for needle in ["punch", "kirby"] {
+        let path = paths
+            .iter()
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.to_ascii_lowercase().contains(needle))
+            })
+            .unwrap_or_else(|| panic!("NES_ROMS lacks {needle} ROM"));
+        let name = path.display().to_string();
+        let rom = Box::leak(fs::read(path).expect("read ROM").into_boxed_slice());
+        let direct = run_mode(rom, false, FRAMES, false, false);
+        let jobs = run_mode(rom, true, FRAMES, false, true);
+        assert_eq!(direct.output, jobs.output, "frame output for {name}");
+        assert_eq!(direct.prg_ram, jobs.prg_ram, "PRG RAM for {name}");
+        assert_eq!(direct.chr_ram, jobs.chr_ram, "CHR RAM for {name}");
+        assert_eq!(direct.battery, jobs.battery, "battery payload for {name}");
+        std::println!(
+            "{name}: line-job output equal over {FRAMES} frames, {:.1} us/frame direct {:.1} us/frame line-job",
+            direct.elapsed.as_secs_f64() * 1e6 / FRAMES as f64,
+            jobs.elapsed.as_secs_f64() * 1e6 / FRAMES as f64
         );
     }
 }

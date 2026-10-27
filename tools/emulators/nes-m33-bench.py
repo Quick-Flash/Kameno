@@ -296,12 +296,20 @@ def main() -> int:
         if not RAMFUNC_START <= section[3] < RAMFUNC_LIMIT or section[3] + section[5] > RAMFUNC_LIMIT:
             raise RuntimeError(f".nes_ramfunc outside reserved executable SRAM range: {section[3]:#x}+{section[5]}")
 
-    symbols = subprocess.check_output(["llvm-nm", "--defined-only", str(elf_path)], text=True)
+    symbols = subprocess.check_output(
+        ["llvm-nm", "--defined-only", "--demangle", "--print-size", str(elf_path)], text=True
+    )
     hot_symbols = {}
+    functions = []
     for line in symbols.splitlines():
-        fields = line.split()
-        if len(fields) == 3 and fields[2] in ("nes_opcode", "nes_apu_frame"):
-            hot_symbols[fields[2]] = int(fields[0], 16) & ~1
+        fields = line.split(maxsplit=3)
+        if len(fields) != 4 or fields[2].lower() != "t":
+            continue
+        address, size, name = int(fields[0], 16) & ~1, int(fields[1], 16), fields[3]
+        functions.append((address, address + size, name))
+        for expected in ("nes_opcode", "nes_apu_frame"):
+            if name == expected or name.endswith("::" + expected):
+                hot_symbols[expected] = address
     if not args.preflight:
         section = elf.sections[".nes_ramfunc"]
         if len(hot_symbols) != 2 or not all(section[3] <= address < section[3] + section[5] for address in hot_symbols.values()):
@@ -312,6 +320,8 @@ def main() -> int:
         "schema": 1,
         "elf": str(elf_path),
         "elf_sha256": hashlib.sha256(elf.data).hexdigest(),
+        "candidate_sha256": hashlib.sha256(Path(args.candidate).read_bytes()).hexdigest(),
+        "rustc": subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
         "tool_versions": versions,
         "options": {
             "case": args.case,
@@ -381,6 +391,48 @@ def main() -> int:
                 if count - warm_blocks.get(address, 0) > 0
             }
             report["results"][name]["hot_blocks"] = {f"{address:#x}": count for address, count in delta_blocks.items()}
+            # Resolve inlining too: otherwise renderer code inlined into the
+            # harness's `_start` is incorrectly attributed to harness overhead.
+            locations = subprocess.run(
+                ["llvm-symbolizer", "--output-style=JSON", "--inlines", "--demangle",
+                 "--obj", str(elf_path)],
+                input="".join(f"{address:#x}\n" for address in delta_blocks),
+                capture_output=True, text=True, check=True,
+            )
+            inline_functions = {}
+            for line in locations.stdout.splitlines():
+                location = json.loads(line)
+                names = [symbol["FunctionName"] for symbol in location["Symbol"]]
+                inline_functions[int(location["Address"], 16)] = next(
+                    (function for function in names if "supren_nes::" in function),
+                    names[0] if names else "unknown",
+                )
+            groups = {}
+            function_counts = {}
+            for address, count in delta_blocks.items():
+                function = inline_functions.get(address) or next(
+                    (n for start, end, n in functions if start <= address < end), "unknown"
+                )
+                group = "other"
+                for module, label in (("nes_cpu", "CPU"), ("nes_apu", "APU"),
+                                      ("nes_ppu", "PPU/render"), ("nes_mapper", "mapper"),
+                                      ("bench", "host"), ("instance", "host"),
+                                      ("nes", "PPU/render")):
+                    if f"supren_nes::{module}::" in function:
+                        group = label
+                        break
+                groups[group] = groups.get(group, 0) + count
+                function_counts[function] = function_counts.get(function, 0) + count
+            report["results"][name]["subsystem_instructions_per_frame"] = {
+                group: count / args.frames for group, count in sorted(groups.items())
+            }
+            report["results"][name]["function_instructions_per_frame"] = {
+                function: count / args.frames
+                for function, count in sorted(function_counts.items(), key=lambda item: -item[1])
+            }
+            print("subsystems (instructions/frame): " + ", ".join(
+                f"{group}={count / args.frames:.0f}" for group, count in sorted(groups.items())
+            ))
             resolve_hot(elf_path, delta_blocks)
         if args.preflight:
             print("PREFLIGHT ONLY: `.nes_ramfunc` placement/gate remains pending")

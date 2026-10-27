@@ -220,7 +220,7 @@ impl SectorCache {
         let page = addr >> 9;
         if page == self.last_page {
             // SAFETY: last_at is the start of a complete resident sector,
-            // published below only for an owned slot returned by locate.
+            // published below only for an owned slot in the ROM page map.
             // Cache reconfiguration and eviction of that page invalidate
             // last_page before any slot can move or be reused. The masked
             // offset stays within that sector, including a partial EOF page.
@@ -230,18 +230,91 @@ impl SectorCache {
                     .get_unchecked(self.last_at + (addr as usize & (SECTOR - 1)))
             };
         }
-        let Some(at) = self.locate(page as usize, self.rom_pages, addr as usize) else {
-            return 0xff;
-        };
-        if self
-            .pool
-            .get(page as usize)
-            .is_some_and(|&slot| slot != NONE)
-        {
-            self.last_page = page;
-            self.last_at = at - (addr as usize & (SECTOR - 1));
+        // Keep register-heavy map lookup and I/O out of each inlined byte
+        // callback. Shared XIP helper must not use another overlay's veneer.
+        core::hint::black_box(Self::read_rom_slow as fn(&mut Self, u32) -> u8)(self, addr)
+    }
+
+    /// Copy a resident instruction line without fetching or changing cache
+    /// ownership. A miss leaves output untouched and the normal byte read runs.
+    #[inline(always)]
+    #[no_panic]
+    pub(crate) fn copy_rom_line(&self, addr: u32, out: &mut [u8; 16]) -> bool {
+        let within = addr as usize & (SECTOR - 1);
+        if addr >> 9 != self.last_page || within > SECTOR - 16 {
+            return false;
         }
-        self.pool.get(at).copied().unwrap_or(0xff)
+        // SAFETY: last_at owns a complete resident sector and all 16 bytes
+        // fit inside it. The copy owns its bytes even after sector eviction.
+        *out = unsafe {
+            *self
+                .pool
+                .as_ptr()
+                .add(self.last_at + within)
+                .cast::<[u8; 16]>()
+        };
+        true
+    }
+
+    /// Read both pattern planes. Keep resident rows leaf calls: doing two
+    /// independent reads makes the caller save registers for their miss paths.
+    #[inline(always)]
+    #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
+    pub(crate) fn read_rom_row(&mut self, addr: u32) -> u16 {
+        let within = addr as usize & (SECTOR - 1);
+        if addr >> 9 == self.last_page && within < SECTOR - 8 {
+            // SAFETY: last_at names a complete resident sector. Both offsets
+            // are in that sector; the second plane is eight bytes after first.
+            return unsafe {
+                u16::from(*self.pool.get_unchecked(self.last_at + within))
+                    | (u16::from(*self.pool.get_unchecked(self.last_at + within + 8)) << 8)
+            };
+        }
+        core::hint::black_box(Self::read_rom_row_slow as fn(&mut Self, u32) -> u16)(self, addr)
+    }
+
+    #[inline(never)]
+    #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
+    fn read_rom_row_slow(&mut self, addr: u32) -> u16 {
+        u16::from(self.read_rom(addr)) | (u16::from(self.read_rom(addr.wrapping_add(8))) << 8)
+    }
+
+    #[inline(never)]
+    #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
+    fn read_rom_slow(&mut self, addr: u32) -> u8 {
+        let page = addr >> 9;
+        let page_index = page as usize;
+        if page_index >= self.rom_pages {
+            return 0xff;
+        }
+        // SAFETY: configure_ram reserves the complete ROM page map before
+        // any data slots. Only fill publishes slot indices, all below slots.
+        let mut slot = unsafe { *self.pool.get_unchecked(page_index) };
+        if slot == NONE {
+            // Shared XIP code must not use a veneer in the other overlay.
+            let Some(_) = core::hint::black_box(
+                Self::fill as fn(&mut Self, usize) -> Option<usize>,
+            )(self, page_index) else {
+                return 0xff;
+            };
+            // A failed backing read returns an unowned FF-filled slot. Do
+            // not cache it: the next read must retry the backing store.
+            slot = unsafe { *self.pool.get_unchecked(page_index) };
+            if slot == NONE {
+                return 0xff;
+            }
+        } else {
+            set_bit(&mut self.tables.used, usize::from(slot), true);
+        }
+        self.last_page = page;
+        self.last_at = self.slots_at + usize::from(slot) * SECTOR;
+        // SAFETY: a published slot owns a complete sector in pool. Masked
+        // offset cannot leave it, including a partially populated EOF page.
+        unsafe {
+            *self
+                .pool
+                .get_unchecked(self.last_at + (addr as usize & (SECTOR - 1)))
+        }
     }
 
     #[inline(never)]
@@ -353,7 +426,11 @@ impl SectorCache {
         }
         let start = self.slots_at + slot * SECTOR;
         let data = self.pool.get_mut(start..start + SECTOR)?;
+        #[cfg(feature = "nes-diagnostics")]
+        let t0 = embassy_time::Instant::now();
         let read = self.store.read_sectors(lba, data);
+        #[cfg(feature = "nes-diagnostics")]
+        crate::nes::diag::card_time(t0.elapsed().as_micros() as u32);
         (self.card_read)(read);
         if !read {
             data.fill(0xff);
@@ -477,6 +554,107 @@ mod tests {
 
     fn byte(store: &FakeStore, addr: usize) -> u8 {
         store.bytes.lock().unwrap()[addr]
+    }
+
+    #[test]
+    fn rom_row_reads_both_planes_and_reuses_resident_sector() {
+        let (mut cache, store) = make_cache(SECTOR);
+        let row = cache.read_rom_row(24);
+        assert_eq!(row as u8, byte(store, 24));
+        assert_eq!((row >> 8) as u8, byte(store, 32));
+        assert_eq!(*store.reads.lock().unwrap(), [0]);
+
+        store.bytes.lock().unwrap()[24] ^= 0xff;
+        assert_eq!(cache.read_rom_row(24), row);
+        assert_eq!(*store.reads.lock().unwrap(), [0]);
+    }
+
+    #[test]
+    fn rom_row_falls_back_when_second_plane_crosses_sector() {
+        let (mut cache, store) = make_cache(2 * SECTOR);
+        let addr = (SECTOR - 8) as u32;
+        let row = cache.read_rom_row(addr);
+        assert_eq!(row as u8, byte(store, SECTOR - 8));
+        assert_eq!((row >> 8) as u8, byte(store, SECTOR));
+        assert_eq!(*store.reads.lock().unwrap(), [0, 1]);
+    }
+
+    #[test]
+    fn rom_row_returns_ff_for_second_plane_past_eof() {
+        let (mut cache, store) = make_cache(SECTOR);
+        let addr = (SECTOR - 8) as u32;
+        let row = cache.read_rom_row(addr);
+        assert_eq!(row as u8, byte(store, SECTOR - 8));
+        assert_eq!((row >> 8) as u8, 0xff);
+        assert_eq!(*store.reads.lock().unwrap(), [0]);
+    }
+
+    #[test]
+    fn rom_row_retries_after_failed_sector_read() {
+        let (mut cache, store) = make_cache(SECTOR);
+        store.failed_lba.store(0, Ordering::Relaxed);
+        assert_eq!(cache.read_rom_row(24), 0xffff);
+        assert_eq!(*store.reads.lock().unwrap(), [0, 0]);
+        assert_eq!(cache.last_page, u32::MAX);
+
+        store.failed_lba.store(u32::MAX, Ordering::Relaxed);
+        let row = cache.read_rom_row(24);
+        assert_eq!(row as u8, byte(store, 24));
+        assert_eq!((row >> 8) as u8, byte(store, 32));
+        assert_eq!(*store.reads.lock().unwrap(), [0, 0, 0]);
+    }
+
+    #[test]
+    fn copy_rom_line_miss_leaves_output_and_backing_reads_unchanged() {
+        let (cache, store) = make_cache(SECTOR);
+        let mut out = [0xa5; 16];
+        assert!(!cache.copy_rom_line(0, &mut out));
+        assert_eq!(out, [0xa5; 16]);
+        assert!(store.reads.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn copy_rom_line_hit_copies_resident_bytes_without_io_or_eviction() {
+        let (mut cache, store) = make_cache(2 * SECTOR);
+        assert_eq!(cache.read_rom(0), byte(store, 0));
+        let page = cache.last_page;
+        let reads = store.reads.lock().unwrap().clone();
+        let mut out = [0; 16];
+        assert!(cache.copy_rom_line(32, &mut out));
+        assert_eq!(out, store.bytes.lock().unwrap()[32..48]);
+        assert_eq!(cache.last_page, page);
+        assert_eq!(*store.reads.lock().unwrap(), reads);
+    }
+
+    #[test]
+    fn copy_rom_line_rejects_sector_crossing_and_matches_partial_eof_reads() {
+        let (mut cache, store) = make_cache(SECTOR + 4);
+        assert_eq!(cache.read_rom((SECTOR - 1) as u32), byte(store, SECTOR - 1));
+        let mut out = [0x5a; 16];
+        assert!(!cache.copy_rom_line((SECTOR - 8) as u32, &mut out));
+        assert_eq!(out, [0x5a; 16]);
+        assert_eq!(cache.read_rom(SECTOR as u32), byte(store, SECTOR));
+        let reads = store.reads.lock().unwrap().clone();
+        assert!(cache.copy_rom_line(SECTOR as u32, &mut out));
+        for (index, &value) in out.iter().enumerate() {
+            assert_eq!(cache.read_rom(SECTOR as u32 + index as u32), value);
+        }
+        assert_eq!(*store.reads.lock().unwrap(), reads);
+    }
+
+    #[test]
+    fn copy_rom_line_retry_works_after_failed_sector_read() {
+        let (mut cache, store) = make_cache(SECTOR);
+        store.failed_lba.store(0, Ordering::Relaxed);
+        assert_eq!(cache.read_rom(0), 0xff);
+        let mut out = [0x3c; 16];
+        assert!(!cache.copy_rom_line(0, &mut out));
+        assert_eq!(out, [0x3c; 16]);
+        store.failed_lba.store(u32::MAX, Ordering::Relaxed);
+        assert_eq!(cache.read_rom(0), byte(store, 0));
+        assert!(cache.copy_rom_line(0, &mut out));
+        assert_eq!(out, store.bytes.lock().unwrap()[..16]);
+        assert_eq!(*store.reads.lock().unwrap(), [0, 0]);
     }
 
     #[test]

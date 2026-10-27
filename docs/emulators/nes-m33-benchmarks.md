@@ -4,6 +4,17 @@
 
 # NES Cortex-M33 baseline
 
+Current-source refresh and matched device profiles:
+[2026-10-26 performance report](nes-performance-2026-10-26.md).
+Follow-up code changes and matched device gains:
+[cached-read and tile optimization](nes-optimization-2026-10-26.md).
+Latest callback, byte-row, and packed-rendering measurements:
+[fast-read results](nes-fast-read-2026-10-26.md).
+Current pipeline work and ongoing device comparisons:
+[optimization loop](nes-optimization-loop.md).
+The measurements below describe earlier revisions; the refresh preserves its
+own ELF/JSON snapshots rather than treating this historical baseline as current.
+
 D3 uses actual `thumbv8m.main-none-eabihf` machine code, opt-level 3, fat LTO,
 two codegen units and panic abort. Standalone image maps 8 MiB XIP flash at
 0x10000000 and 520 KiB SRAM at 0x20000000. Startup copies hot code/data and

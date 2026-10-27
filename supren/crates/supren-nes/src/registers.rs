@@ -724,10 +724,11 @@ mod tests {
         assert_eq!(core::mem::size_of::<nes_joypad>(), 6);
         assert_eq!(core::mem::align_of::<nes_joypad>(), 2);
         assert_eq!(core::mem::offset_of!(crate::nes::nes_cpu, status), 6);
+        // Includes the owned 16-byte instruction fetch line and its tag.
         let expected_cpu_size = if core::mem::size_of::<usize>() == 8 {
-            2104
+            2128
         } else {
-            2088
+            2108
         };
         assert_eq!(
             core::mem::size_of::<crate::nes::nes_cpu>(),

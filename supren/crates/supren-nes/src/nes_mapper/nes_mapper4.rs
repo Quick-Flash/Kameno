@@ -362,6 +362,11 @@ unsafe fn nes_mapper4_cpu_clock(mut nes: *mut nes, cycles: u16) {
         // Instruction-level cycle callback approximates the MMC3 eight-dot low filter.
         let low = (*mapper_reg).a12_low_cycles as u32 + cycles as u32;
         (*mapper_reg).a12_low_cycles = if low > 3 { 3 } else { low as u8 };
+        if low >= 3 {
+            // No further CPU clocks can change the saturated low filter.
+            // The next A12 falling edge rearms this callback.
+            (*nes).nes_mapper.mapper_cpu_clock = None;
+        }
     }
 }
 #[cfg_attr(
@@ -377,6 +382,10 @@ pub(crate) unsafe fn nes_mapper4_ppu_address(mut nes: *mut nes, address: u16) {
     }
     if high == 0 && (*mapper_reg).a12_high != 0 {
         (*mapper_reg).a12_low_cycles = 0;
+        (*nes).nes_mapper.mapper_cpu_clock = Some(nes_mapper4_cpu_clock);
+    } else if high != 0 {
+        // While A12 is high the CPU clock callback has no work.
+        (*nes).nes_mapper.mapper_cpu_clock = None;
     }
     (*mapper_reg).a12_high = high;
 }
@@ -386,6 +395,15 @@ pub(crate) unsafe fn nes_mapper4_ppu_address(mut nes: *mut nes, address: u16) {
 )]
 unsafe fn mapper4_state_reapply(mut nes: *mut nes) {
     mapper4_update_banks(nes);
+    let state = &*(*nes)
+        .nes_mapper
+        .mapper_register
+        .cast::<mapper4_register_t>();
+    (*nes).nes_mapper.mapper_cpu_clock = if state.a12_high == 0 && state.a12_low_cycles < 3 {
+        Some(nes_mapper4_cpu_clock)
+    } else {
+        None
+    };
 }
 #[cfg_attr(
     target_os = "none",

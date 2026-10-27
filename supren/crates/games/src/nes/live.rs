@@ -624,6 +624,8 @@ impl GamePlugin for NesLive {
         // it is disabled before this strip call can return or migrate.
         let samples = unsafe { &mut (*(self.scratch as *mut NesScratch)).profiler };
         let sampled = super::diag::draw_begin(samples);
+        #[cfg(feature = "nes-diagnostics")]
+        let core_t0 = Instant::now();
         let mut complete = false;
         while self.frame_next_line < target_end && !complete {
             complete = nes.as_mut().step_scanline();
@@ -638,15 +640,25 @@ impl GamePlugin for NesLive {
                 complete = nes.as_mut().step_scanline();
             }
         }
+        #[cfg(feature = "nes-diagnostics")]
+        super::diag::core_time(core_t0.elapsed().as_micros() as u32);
         super::diag::draw_end(sampled);
         if complete {
             let elapsed = (Instant::now().as_micros() as u32).wrapping_sub(self.frame_start_us);
             super::diag::frame_done(elapsed, samples);
             let host = nes.as_mut().host_mut();
             let (ring, samples) = host.take_audio_samples();
+            #[cfg(feature = "nes-diagnostics")]
+            let audio_t0 = Instant::now();
             crate::gameboy::audio::push_nes(ring, samples, &mut self.dc_q16);
+            #[cfg(feature = "nes-diagnostics")]
+            super::diag::audio_time(audio_t0.elapsed().as_micros() as u32);
         }
+        #[cfg(feature = "nes-diagnostics")]
+        let pack_t0 = Instant::now();
         nes.as_mut().host_mut().end_strip();
+        #[cfg(feature = "nes-diagnostics")]
+        super::diag::pack_end_time(pack_t0.elapsed().as_micros() as u32);
         self.frame_complete = complete;
         true
     }

@@ -66,24 +66,30 @@ unsafe fn nes_read_cpu_inner(mut nes: *mut nes, mut address: u16) -> u8 {
     if let Some(value) = crate::cpu_test_bus::read(address) {
         return value;
     }
-    if address as u32 >= 0x8000_u32 {
-        if (*nes).nes_mapper.mapper_read_prg.is_some() {
-            return (*nes)
-                .nes_mapper
-                .mapper_read_prg
-                .expect("non-null function pointer")(nes, address);
+    if address >= 0x8000 {
+        #[cfg(feature = "mapper-all")]
+        if let Some(read) = (*nes).nes_mapper.mapper_read_prg {
+            return read(nes, address);
         }
-        let bank = ((address as u32 >> 13_u32) & 3) as usize;
+        if (*nes).nes_cpu.fetch_base == address & 0xfff0 {
+            return (*nes).nes_cpu.fetch_bytes[usize::from(address & 15)];
+        }
+        // PC advances before instruction/operand reads. Only code fetches
+        // refill this line; unrelated ROM data cannot evict hot loop bytes.
+        if (*nes).bus.prg_prefetch.is_some() && address.wrapping_add(1) == (*nes).nes_cpu.PC {
+            return nes_read_prg_prefetch_miss(nes, address);
+        }
+        let bank = usize::from((address >> 13) & 3);
         if let Some(table) = (*nes).bus.table {
-            let offset = (*nes).prg_offsets[bank] + (address as u32 & 0x1fff_u32);
+            let offset = (*nes).prg_offsets[bank] + u32::from(address & 0x1fff);
             return (table.prg_read)((*nes).bus.data, offset);
         }
-        return *(*nes).nes_cpu.prg_banks[bank].offset((address as u32 & 0x1fff_u32) as isize);
+        return *(*nes).nes_cpu.prg_banks[bank].add(usize::from(address & 0x1fff));
+    }
+    if address < 0x2000 {
+        return (*nes).nes_cpu.cpu_ram[usize::from(address & 0x7ff)];
     }
     match address as i32 & 0xe000_i32 {
-        0 => {
-            return (*nes).nes_cpu.cpu_ram[(address as i32 & 0x7ff_i32) as usize];
-        }
         8192 => return nes_read_ppu_register(nes, address),
         16384 => {
             if address as i32 == 0x4016_i32 || address as i32 == 0x4017_i32 {
@@ -123,6 +129,33 @@ unsafe fn nes_read_cpu_inner(mut nes: *mut nes, mut address: u16) -> u8 {
         _ => (address as i32 >> 8_i32) as u8,
     }
 }
+// Keep callback/refill register saves off the per-byte hit path.
+#[inline(never)]
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_prg_prefetch_miss")
+)]
+unsafe fn nes_read_prg_prefetch_miss(nes: *mut nes, address: u16) -> u8 {
+    let bank = usize::from((address >> 13) & 3);
+    if let Some(table) = (*nes).bus.table {
+        let base = address & 0xfff0;
+        let offset = (*nes).prg_offsets[bank] + u32::from(base & 0x1fff);
+        if let Some(prefetch) = (*nes).bus.prg_prefetch {
+            // A provider may touch output before failing. Never leave the old
+            // line's tag attached to bytes from an unsuccessful replacement.
+            (*nes).nes_cpu.fetch_base = 0;
+            if prefetch((*nes).bus.data, offset, &mut (*nes).nes_cpu.fetch_bytes) {
+                (*nes).nes_cpu.fetch_base = base;
+                return (*nes).nes_cpu.fetch_bytes[usize::from(address & 15)];
+            }
+        }
+        // Failed prefetch performs no backing read. Preserve the original
+        // single-byte read and its SD failure/retry behavior.
+        return (table.prg_read)((*nes).bus.data, offset + u32::from(address & 15));
+    }
+    *(*nes).nes_cpu.prg_banks[bank].add(usize::from(address & 0x1fff))
+}
+
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_dma_read")
@@ -165,8 +198,11 @@ unsafe fn nes_get_dma_address(mut nes: *mut nes, mut data: u8) -> *mut u8 {
 )]
 unsafe fn nes_dma_needs_bus_read(mut nes: *const nes, mut data: u8) -> i32 {
     let page = data as i32 >> 5_i32;
-    ((page >= 4 && (*nes).nes_mapper.mapper_read_prg.is_some())
-        || (page >= 3 && (*nes).bus.table.is_some())) as i32
+    #[cfg(feature = "mapper-all")]
+    if page >= 4 && (*nes).nes_mapper.mapper_read_prg.is_some() {
+        return 1;
+    }
+    (page >= 3 && (*nes).bus.table.is_some()) as i32
 }
 #[inline]
 #[cfg_attr(
@@ -1272,6 +1308,9 @@ mod bus_callback_tests {
         prg: Vec<u8>,
         ram: [u8; 8192],
         prg_reads: Vec<u32>,
+        prg_prefetches: Vec<u32>,
+        allow_prefetch: bool,
+        clobber_failed_prefetch: bool,
         ram_reads: Vec<u16>,
         ram_writes: Vec<(u16, u8)>,
     }
@@ -1280,6 +1319,21 @@ mod bus_callback_tests {
         let bus = &mut *(data as *mut MockBus);
         bus.prg_reads.push(offset);
         bus.prg[offset as usize]
+    }
+
+    unsafe fn prg_prefetch(data: *mut (), offset: u32, out: &mut [u8; 16]) -> bool {
+        let bus = &mut *(data as *mut MockBus);
+        bus.prg_prefetches.push(offset);
+        let start = offset as usize;
+        let len = out.len();
+        if !bus.allow_prefetch || start + len > bus.prg.len() {
+            if bus.clobber_failed_prefetch {
+                out[0] = 0xee;
+            }
+            return false;
+        }
+        out.copy_from_slice(&bus.prg[start..start + len]);
+        true
     }
 
     unsafe fn ram_read(data: *mut (), offset: u16) -> u8 {
@@ -1302,18 +1356,25 @@ mod bus_callback_tests {
         panic!("CPU bus test unexpectedly wrote CHR")
     }
 
+    unsafe fn read_chr_row(data: *mut (), offset: u32) -> u16 {
+        u16::from(chr_read(data, offset)) | (u16::from(chr_read(data, offset + 8)) << 8)
+    }
     static BUS: BusVtable = BusVtable {
         prg_read,
         ram_read,
         ram_write,
         chr_read,
+        chr_read_row: read_chr_row,
         chr_write,
     };
 
-    unsafe fn install_bus(nes: *mut nes::nes, bus: &mut MockBus) {
+    unsafe fn install_bus(nes: *mut nes::nes, bus: &mut MockBus, prefetch: bool) {
         (*nes).bus = crate::bus::BusCallbacks {
+            prg_prefetch: prefetch.then_some(prg_prefetch),
             data: bus as *mut MockBus as *mut (),
             table: Some(&BUS),
+            prg_base: 0,
+            chr_base: 0,
         };
     }
 
@@ -1321,6 +1382,21 @@ mod bus_callback_tests {
         let nes = nes::nes_init();
         assert!(!nes.is_null());
         nes
+    }
+
+    fn prefetch_bus(allow_prefetch: bool) -> MockBus {
+        MockBus {
+            prg: (0..8 * 8192)
+                .map(|offset| (offset / 8192 + 0x10) as u8)
+                .collect(),
+            ram: [0; 8192],
+            prg_reads: Vec::new(),
+            prg_prefetches: Vec::new(),
+            allow_prefetch,
+            clobber_failed_prefetch: false,
+            ram_reads: Vec::new(),
+            ram_writes: Vec::new(),
+        }
     }
 
     #[test]
@@ -1331,6 +1407,9 @@ mod bus_callback_tests {
                 .collect(),
             ram: [0; 8192],
             prg_reads: Vec::new(),
+            prg_prefetches: Vec::new(),
+            allow_prefetch: true,
+            clobber_failed_prefetch: false,
             ram_reads: Vec::new(),
             ram_writes: Vec::new(),
         };
@@ -1338,7 +1417,7 @@ mod bus_callback_tests {
         unsafe {
             (*nes).nes_rom.prg_rom_size = 4;
             (*nes).nes_rom.prg_rom = bus.prg.as_mut_ptr();
-            install_bus(nes, &mut bus);
+            install_bus(nes, &mut bus, false);
 
             nes_mapper::nes_load_prgrom_8k(nes, 0, 1);
             assert!((*nes).nes_cpu.prg_banks[0].is_null());
@@ -1376,6 +1455,137 @@ mod bus_callback_tests {
         }
     }
 
+    #[test]
+    fn prg_prefetch_hit_skips_callback_and_rom_data_read_keeps_line() {
+        let mut bus = prefetch_bus(true);
+        let nes = unsafe { new_context() };
+        unsafe {
+            (*nes).nes_rom.prg_rom_size = 4;
+            (*nes).nes_rom.prg_rom = bus.prg.as_mut_ptr();
+            install_bus(nes, &mut bus, true);
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 1);
+
+            (*nes).nes_cpu.PC = 0x8001;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x11);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0x8000);
+            assert_eq!(bus.prg_prefetches, [8192]);
+            assert!(bus.prg_reads.is_empty());
+
+            (*nes).nes_cpu.PC = 0x8002;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8001), 0x11);
+            assert_eq!(bus.prg_prefetches, [8192]);
+            assert!(bus.prg_reads.is_empty());
+
+            (*nes).nes_cpu.PC = 0x9000;
+            assert_eq!(nes_read_cpu_inner(nes, 0x9000), 0x11);
+            assert_eq!(bus.prg_reads, [12288]);
+            assert_eq!(bus.prg_prefetches, [8192]);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0x8000);
+
+            (*nes).nes_cpu.PC = 0x8003;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8002), 0x11);
+            assert_eq!(bus.prg_prefetches, [8192]);
+            assert!(bus.prg_reads.len() == 1);
+            nes::nes_deinit(nes);
+        }
+    }
+
+    #[test]
+    fn prg_prefetch_fallback_retries_and_bank_remap_invalidates() {
+        let mut bus = prefetch_bus(false);
+        let nes = unsafe { new_context() };
+        unsafe {
+            (*nes).nes_rom.prg_rom_size = 4;
+            (*nes).nes_rom.prg_rom = bus.prg.as_mut_ptr();
+            install_bus(nes, &mut bus, true);
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 1);
+
+            (*nes).nes_cpu.PC = 0x8001;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x11);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0);
+            assert_eq!(bus.prg_prefetches, [8192]);
+            assert_eq!(bus.prg_reads, [8192]);
+
+            bus.allow_prefetch = true;
+            (*nes).nes_cpu.PC = 0x8001;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x11);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0x8000);
+            assert_eq!(bus.prg_prefetches, [8192, 8192]);
+            assert_eq!(bus.prg_reads, [8192]);
+
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 1);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0x8000);
+            (*nes).nes_cpu.PC = 0x8002;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8001), 0x11);
+            assert_eq!(bus.prg_prefetches, [8192, 8192]);
+
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 2);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0);
+            (*nes).nes_cpu.PC = 0x8001;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x12);
+            assert_eq!(bus.prg_prefetches, [8192, 8192, 16384]);
+            nes::nes_deinit(nes);
+        }
+    }
+
+    #[test]
+    fn failed_prefetch_cannot_keep_stale_valid_tag_after_partial_copy() {
+        let mut bus = prefetch_bus(true);
+        let nes = unsafe { new_context() };
+        unsafe {
+            (*nes).nes_rom.prg_rom_size = 4;
+            (*nes).nes_rom.prg_rom = bus.prg.as_mut_ptr();
+            install_bus(nes, &mut bus, true);
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 1);
+
+            (*nes).nes_cpu.PC = 0x8001;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x11);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0x8000);
+
+            bus.allow_prefetch = false;
+            bus.clobber_failed_prefetch = true;
+            (*nes).nes_cpu.PC = 0x8011;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8010), 0x11);
+            assert_eq!((*nes).nes_cpu.fetch_base, 0);
+            assert_eq!(bus.prg_reads, [8192 + 0x10]);
+
+            (*nes).nes_cpu.PC = 0x9000;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8000), 0x11);
+            assert_eq!(bus.prg_reads, [8192 + 0x10, 8192]);
+            nes::nes_deinit(nes);
+        }
+    }
+
+    #[test]
+    fn prg_prefetch_handles_sector_edge_and_writable_ram_without_cache() {
+        let mut bus = prefetch_bus(true);
+        let nes = unsafe { new_context() };
+        unsafe {
+            (*nes).nes_rom.prg_rom_size = 4;
+            (*nes).nes_rom.prg_rom = bus.prg.as_mut_ptr();
+            install_bus(nes, &mut bus, true);
+            nes_mapper::nes_load_prgrom_8k(nes, 0, 1);
+
+            (*nes).nes_cpu.PC = 0x81f1;
+            assert_eq!(nes_read_cpu_inner(nes, 0x81f0), 0x11);
+            assert_eq!(bus.prg_prefetches, [8192 + 0x1f0]);
+            (*nes).nes_cpu.PC = 0x8200;
+            assert_eq!(nes_read_cpu_inner(nes, 0x81ff), 0x11);
+            assert_eq!(bus.prg_prefetches.len(), 1);
+            (*nes).nes_cpu.PC = 0x8201;
+            assert_eq!(nes_read_cpu_inner(nes, 0x8200), 0x11);
+            assert_eq!(bus.prg_prefetches, [8192 + 0x1f0, 8192 + 0x200]);
+
+            nes_write_cpu(nes, 0x6000, 0xa6);
+            assert_eq!(nes_read_cpu_inner(nes, 0x6000), 0xa6);
+            assert_eq!(bus.ram_reads, [0]);
+            assert_eq!(bus.ram_writes, [(0, 0xa6)]);
+            assert_eq!(bus.prg_prefetches.len(), 2);
+            assert!(bus.prg_reads.is_empty());
+            nes::nes_deinit(nes);
+        }
+    }
+
     #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
     #[test]
     fn host_sram_callbacks_follow_mmc1_write_protection() {
@@ -1385,6 +1595,9 @@ mod bus_callback_tests {
             prg: vec![0; 8 * 8192],
             ram: [0x5a; 8192],
             prg_reads: Vec::new(),
+            prg_prefetches: Vec::new(),
+            allow_prefetch: true,
+            clobber_failed_prefetch: false,
             ram_reads: Vec::new(),
             ram_writes: Vec::new(),
         };
@@ -1394,7 +1607,7 @@ mod bus_callback_tests {
         unsafe {
             (*nes).nes_rom.mapper_number = 1;
             (*nes).nes_mapper.mapper_register = &mut *registers as *mut _ as *mut ();
-            install_bus(nes, &mut bus);
+            install_bus(nes, &mut bus, false);
 
             assert_eq!(nes_read_cpu_inner(nes, 0x6000), 0);
             nes_write_cpu(nes, 0x6000, 0x33);

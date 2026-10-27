@@ -16,8 +16,23 @@ use core::{marker::PhantomPinned, pin::Pin, ptr};
 /// ROM offsets include the file header/trainer. RAM offsets start at zero.
 /// Output slices are borrowed only for callback duration.
 pub trait Host {
+    /// ROM is immutable and resident lines can be copied without backing I/O.
+    const ROM_PREFETCH: bool = false;
+    /// Accept copied scanline jobs rather than generate pixels on the caller.
+    const LINE_JOBS: bool = false;
+    fn draw_line_job(&mut self, _y: u16, _job: &crate::output::LineJob) -> bool {
+        false
+    }
+
+    fn rom_prefetch(&mut self, _offset: u32, _out: &mut [u8; 16]) -> bool {
+        false
+    }
     fn rom_len(&self) -> u32;
     fn rom_read(&mut self, offset: u32) -> u8;
+    /// Fetch both pattern planes in original read order.
+    fn rom_read_row(&mut self, offset: u32) -> u16 {
+        u16::from(self.rom_read(offset)) | (u16::from(self.rom_read(offset + 8)) << 8)
+    }
     fn prg_ram_len(&self) -> u32;
     fn prg_ram_read(&mut self, offset: u16) -> u8;
     fn prg_ram_write(&mut self, offset: u16, value: u8);
@@ -25,6 +40,12 @@ pub trait Host {
     fn chr_ram_read(&mut self, offset: u32) -> u8;
     fn chr_ram_write(&mut self, offset: u32, value: u8);
     fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8);
+    /// Storage the core may render the next line's indices into. When the
+    /// returned buffer is passed to `draw_line` unchanged, the host can use it
+    /// without copying. `None` keeps the core's own buffer.
+    fn line_buffer(&mut self) -> Option<&mut [u8; 256]> {
+        None
+    }
     fn audio(&mut self, samples: &[u8]);
 }
 
@@ -91,11 +112,20 @@ impl<H: Host> Drop for Nes<H> {
 }
 
 impl<H: Host> Nes<H> {
-    const BUS: BusVtable = BusVtable {
-        prg_read: Self::prg_read,
+    const ROM_BUS: BusVtable = BusVtable {
+        prg_read: Self::rom_read,
         ram_read: Self::ram_read,
         ram_write: Self::ram_write,
-        chr_read: Self::chr_read,
+        chr_read: Self::rom_read,
+        chr_read_row: Self::rom_read_row,
+        chr_write: Self::chr_write,
+    };
+    const RAM_BUS: BusVtable = BusVtable {
+        prg_read: Self::rom_read,
+        ram_read: Self::ram_read,
+        ram_write: Self::ram_write,
+        chr_read: Self::chr_ram_read,
+        chr_read_row: Self::chr_ram_read_row,
         chr_write: Self::chr_write,
     };
 
@@ -198,11 +228,33 @@ impl<H: Host> Nes<H> {
         (*core).owned_protection_ram = ptr::addr_of_mut!((*slot).protection_ram).cast::<u8>();
         (*core).bus = BusCallbacks {
             data: context.cast(),
-            table: Some(&Self::BUS),
+            // These boards map PRG only through the invalidating bank loader.
+            prg_prefetch: if H::ROM_PREFETCH && matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
+                Some(Self::rom_prefetch)
+            } else {
+                None
+            },
+            table: Some(if info.chr_rom_bytes == 0 {
+                &Self::RAM_BUS
+            } else {
+                &Self::ROM_BUS
+            }),
+            prg_base: info.prg_rom_offset as u32,
+            chr_base: if info.chr_rom_bytes == 0 {
+                0
+            } else {
+                info.chr_rom_offset as u32
+            },
         };
         (*core).output = OutputCallbacks {
             data: context.cast(),
+            line_job: if H::LINE_JOBS && matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
+                Some(Self::line_job)
+            } else {
+                None
+            },
             line: Some(Self::line),
+            line_buffer: Some(Self::line_buffer),
             audio: Some(Self::audio),
             frame: None,
         };
@@ -471,11 +523,46 @@ impl<H: Host> Nes<H> {
 
     #[cfg_attr(
         target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.prg_read")
+        unsafe(link_section = ".nes_ramfunc.instance.rom_read")
     )]
-    unsafe fn prg_read(data: *mut (), offset: u32) -> u8 {
+    unsafe fn rom_read(data: *mut (), offset: u32) -> u8 {
         let c = &mut *data.cast::<HostContext<H>>();
-        c.host.rom_read(c.info.prg_rom_offset as u32 + offset)
+        c.host.rom_read(offset)
+    }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.line_job")
+    )]
+    unsafe fn line_job(data: *mut (), y: u16, job: &crate::output::LineJob) -> bool {
+        (&mut *data.cast::<HostContext<H>>())
+            .host
+            .draw_line_job(y, job)
+    }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.rom_prefetch")
+    )]
+    unsafe fn rom_prefetch(data: *mut (), offset: u32, out: &mut [u8; 16]) -> bool {
+        (&mut *data.cast::<HostContext<H>>())
+            .host
+            .rom_prefetch(offset, out)
+    }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.rom_read_row")
+    )]
+    unsafe fn rom_read_row(data: *mut (), offset: u32) -> u16 {
+        (&mut *data.cast::<HostContext<H>>())
+            .host
+            .rom_read_row(offset)
+    }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.chr_ram_read_row")
+    )]
+    unsafe fn chr_ram_read_row(data: *mut (), offset: u32) -> u16 {
+        let host = &mut (&mut *data.cast::<HostContext<H>>()).host;
+        u16::from(host.chr_ram_read(offset)) | (u16::from(host.chr_ram_read(offset + 8)) << 8)
     }
     #[cfg_attr(
         target_os = "none",
@@ -499,15 +586,11 @@ impl<H: Host> Nes<H> {
     }
     #[cfg_attr(
         target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.chr_read")
+        unsafe(link_section = ".nes_ramfunc.instance.chr_ram_read")
     )]
-    unsafe fn chr_read(data: *mut (), offset: u32) -> u8 {
+    unsafe fn chr_ram_read(data: *mut (), offset: u32) -> u8 {
         let c = &mut *data.cast::<HostContext<H>>();
-        if c.info.chr_rom_bytes == 0 {
-            c.host.chr_ram_read(offset)
-        } else {
-            c.host.rom_read(c.info.chr_rom_offset as u32 + offset)
-        }
+        c.host.chr_ram_read(offset)
     }
     #[cfg_attr(
         target_os = "none",
@@ -526,6 +609,16 @@ impl<H: Host> Nes<H> {
         (&mut *data.cast::<HostContext<H>>())
             .host
             .draw_line(y, indices, mask);
+    }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.line_buffer")
+    )]
+    unsafe fn line_buffer(data: *mut ()) -> *mut [u8; 256] {
+        (&mut *data.cast::<HostContext<H>>())
+            .host
+            .line_buffer()
+            .map_or(core::ptr::null_mut(), core::ptr::from_mut)
     }
     #[cfg_attr(
         target_os = "none",

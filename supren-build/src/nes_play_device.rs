@@ -34,7 +34,11 @@ const RETRY: Duration = Duration::from_secs(2);
 /// Plays ROM file `rom` from `/NES` for `seconds` after it starts, printing
 /// the session's speed lines.
 pub fn play(project_root: &Path, rom: &str, seconds: u64, dry_run: bool) -> Result<(), DynError> {
-    let elf = build_probe_release_elf_quiet(project_root)?;
+    // A/B measurements must run the saved image, even after source changes.
+    let elf = match std::env::var_os("NES_PLAY_ELF") {
+        Some(path) => path.into(),
+        None => build_probe_release_elf_quiet(project_root)?,
+    };
     if dry_run {
         println!("NES probe build: {}", elf.display());
         return Ok(());

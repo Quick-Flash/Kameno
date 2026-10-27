@@ -105,10 +105,10 @@ unsafe fn mapper254_update_banks(mut nes: *mut nes) {
     } else {
         let mut i_0 = 0_usize;
         while i_0 < 4 {
-            (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[i_0] =
-                (&raw mut (*m).chr_ram as *mut u8).offset(
-                    (u32::from((*m).bank_values[2 + i_0]) & 0x7).wrapping_mul(1024) as isize,
-                );
+            (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[i_0] = (&raw mut (*m)
+                .chr_ram
+                as *mut u8)
+                .offset((u32::from((*m).bank_values[2 + i_0]) & 0x7).wrapping_mul(1024) as isize);
             i_0 += 1;
         }
         (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[4_usize] =

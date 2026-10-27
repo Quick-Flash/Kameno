@@ -54,7 +54,7 @@ impl RomStore for EmptyStore {
 
 static STORE: EmptyStore = EmptyStore;
 
-fn host() -> NesHost {
+pub(super) fn host() -> NesHost {
     let pool = std::boxed::Box::leak(std::vec![0; SECTOR * 40].into_boxed_slice());
     let tables = std::boxed::Box::leak(std::boxed::Box::new(CacheTables::ZERO));
     let mut cache = SectorCache::new(pool, tables, &STORE, |_| {});
@@ -172,6 +172,9 @@ fn packed_palette_matches_scalar_oracle_for_all_masks_and_regions() {
         host.begin_strip(&mut rows, 0, 224);
         for mask in 0..=u8::MAX {
             Host::draw_line(&mut host, 8, &indices, mask);
+            // Rows are packed when the strip ends, before display reads them.
+            host.end_strip();
+            host.begin_strip(&mut rows, 0, 224);
             for x in 0..240 {
                 assert_eq!(
                     raw_pixels::read_rgb444(&rows[0], x),
@@ -207,6 +210,8 @@ fn palette_reuses_mask_and_rebuilds_after_mask_or_region_change() {
         }
         Host::draw_line(&mut host, 8, &indices, mask);
         assert_eq!(host.cached_palette_mask(), mask);
+        host.end_strip();
+        host.begin_strip(&mut rows, 0, 224);
         for x in 0..240 {
             assert_eq!(
                 raw_pixels::read_rgb444(&rows[0], x),

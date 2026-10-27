@@ -11,6 +11,7 @@ mod live;
 #[cfg_attr(not(feature = "nes-diagnostics"), path = "diag_off.rs")]
 pub mod diag;
 
+pub use host::{mark_line_packer_running, pack_next_line};
 pub use live::NesLive;
 
 #[cfg(test)]

@@ -29,6 +29,88 @@ static AUDIO_QUEUED: AtomicU32 = AtomicU32::new(0);
 static AUDIO_DRY: AtomicU32 = AtomicU32::new(0);
 static AUDIO_OVERFLOW: AtomicU32 = AtomicU32::new(0);
 static LOG_SINCE_US: AtomicU32 = AtomicU32::new(0);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static CORE_US: AtomicU32 = AtomicU32::new(0);
+static PIXEL_US: AtomicU32 = AtomicU32::new(0);
+static PACK_END_US: AtomicU32 = AtomicU32::new(0);
+static AUDIO_US: AtomicU32 = AtomicU32::new(0);
+static CARD_US: AtomicU32 = AtomicU32::new(0);
+static MAX_CARD_US: AtomicU32 = AtomicU32::new(0);
+static DISPLAY_FRAMES: AtomicU32 = AtomicU32::new(0);
+static DISPLAY_US: AtomicU32 = AtomicU32::new(0);
+static RENDER_US: AtomicU32 = AtomicU32::new(0);
+static DEADLINE_MISSES: AtomicU32 = AtomicU32::new(0);
+static MAX_LATE_US: AtomicU32 = AtomicU32::new(0);
+// Render wall-time bins: <=16.64, <=20, <=25, <=33.34, <=50, <=100, >100 ms.
+static FRAME_BINS: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
+
+#[no_panic]
+pub fn active() -> bool {
+    ACTIVE.load(SeqCst)
+}
+
+#[no_panic]
+pub(super) fn core_time(us: u32) {
+    CORE_US.fetch_add(us, SeqCst);
+}
+
+/// Time spent closing strips, including the worker wait and reader handshake.
+#[no_panic]
+pub(super) fn pack_end_time(us: u32) {
+    PACK_END_US.fetch_add(us, SeqCst);
+}
+
+#[no_panic]
+pub(super) fn pixel_time(us: u32) {
+    PIXEL_US.fetch_add(us, SeqCst);
+}
+
+#[no_panic]
+pub(super) fn audio_time(us: u32) {
+    AUDIO_US.fetch_add(us, SeqCst);
+}
+
+#[no_panic]
+pub(crate) fn card_time(us: u32) {
+    if active() {
+        CARD_US.fetch_add(us, SeqCst);
+        MAX_CARD_US.fetch_max(us, SeqCst);
+    }
+}
+
+#[no_panic]
+fn frame_bin(us: u32) -> usize {
+    match us {
+        0..=16_640 => 0,
+        16_641..=20_000 => 1,
+        20_001..=25_000 => 2,
+        25_001..=33_340 => 3,
+        33_341..=50_000 => 4,
+        50_001..=100_000 => 5,
+        _ => 6,
+    }
+}
+
+/// Display wall time includes DMA and scheduling. Synchronous render time
+/// includes core, pixel conversion and cache I/O; their timings are nested.
+/// `late_us` measures completion past scheduled start plus native frame period.
+#[no_panic]
+pub fn display_frame(wall_us: u32, render_us: u32, late_us: u32) {
+    if !active() {
+        return;
+    }
+    DISPLAY_FRAMES.fetch_add(1, SeqCst);
+    DISPLAY_US.fetch_add(wall_us, SeqCst);
+    RENDER_US.fetch_add(render_us, SeqCst);
+    if late_us != 0 {
+        DEADLINE_MISSES.fetch_add(1, SeqCst);
+        MAX_LATE_US.fetch_max(late_us, SeqCst);
+    }
+    // frame_bin always returns 0..7.
+    if let Some(bin) = FRAME_BINS.get(frame_bin(wall_us)) {
+        bin.fetch_add(1, SeqCst);
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Request {
@@ -65,6 +147,7 @@ pub(super) fn parse_request(name: &mut RomName) -> Request {
 /// Reset per-ROM counters before opening a cartridge.
 #[panic_unproven(reason = "reads Embassy monotonic clock")]
 pub(super) fn starting() {
+    ACTIVE.store(false, SeqCst);
     crate::gameboy::diag::stop_sampling();
     SCRIPTED.store(false, SeqCst);
     PROFILE_REQUESTED.store(false, SeqCst);
@@ -78,8 +161,22 @@ pub(super) fn starting() {
         &CACHE_ERRORS,
         &AUDIO_DRY,
         &AUDIO_OVERFLOW,
+        &CORE_US,
+        &PIXEL_US,
+        &PACK_END_US,
+        &AUDIO_US,
+        &CARD_US,
+        &MAX_CARD_US,
+        &DISPLAY_FRAMES,
+        &DISPLAY_US,
+        &RENDER_US,
+        &DEADLINE_MISSES,
+        &MAX_LATE_US,
     ] {
         counter.store(0, SeqCst);
+    }
+    for bin in &FRAME_BINS {
+        bin.store(0, SeqCst);
     }
     AUDIO_QUEUED.store(0, SeqCst);
     LOG_SINCE_US.store(Instant::now().as_micros() as u32, SeqCst);
@@ -88,6 +185,7 @@ pub(super) fn starting() {
 /// Log ROM start marker consumed by `nes-play-device`.
 #[panic_unproven(reason = "defmt logging is outside panic policy")]
 pub(super) fn started(rom: &str, mapper: u16, region: &str, request: Request) {
+    ACTIVE.store(true, SeqCst);
     SCRIPTED.store(request.input, SeqCst);
     PROFILE_REQUESTED.store(request.profile, SeqCst);
     PROFILE_STARTED.store(false, SeqCst);
@@ -206,6 +304,7 @@ pub(super) fn draw_end(sampled: bool) {
 /// Disable SysTick and detach its pointer before session scratch is released.
 #[no_panic]
 pub(super) fn stopping() {
+    ACTIVE.store(false, SeqCst);
     crate::gameboy::diag::stop_sampling();
     SCRIPTED.store(false, SeqCst);
     PROFILE_REQUESTED.store(false, SeqCst);
@@ -269,6 +368,22 @@ pub(super) fn tick(rom: &str) {
     let queued = AUDIO_QUEUED.load(SeqCst);
     let dry = AUDIO_DRY.swap(0, SeqCst);
     let overflow = AUDIO_OVERFLOW.swap(0, SeqCst);
+    let timings = [
+        CORE_US.swap(0, SeqCst) / frames.max(1),
+        PIXEL_US.swap(0, SeqCst) / frames.max(1),
+        AUDIO_US.swap(0, SeqCst) / frames.max(1),
+        CARD_US.swap(0, SeqCst) / frames.max(1),
+        MAX_CARD_US.swap(0, SeqCst),
+    ];
+    let pack_end = PACK_END_US.swap(0, SeqCst) / frames.max(1);
+    let display_frames = DISPLAY_FRAMES.swap(0, SeqCst).max(1);
+    let display = [
+        DISPLAY_US.swap(0, SeqCst) / display_frames,
+        RENDER_US.swap(0, SeqCst) / display_frames,
+        DEADLINE_MISSES.swap(0, SeqCst),
+        MAX_LATE_US.swap(0, SeqCst),
+    ];
+    let bins = FRAME_BINS.each_ref().map(|bin| bin.swap(0, SeqCst));
     #[cfg(target_os = "none")]
     defmt::info!(
         "nes-play {=str}: emu {=u64} fps avg {=u32} us max {=u32} us cache reads {=u32} errors {=u32} audio queued {=u32} dry {=u32} overflow {=u32}",
@@ -282,13 +397,54 @@ pub(super) fn tick(rom: &str) {
         dry,
         overflow
     );
+    #[cfg(target_os = "none")]
+    defmt::info!(
+        "nes-play costs us/frame core {} pixels {} audio {} sd {} sd-max {} display {} render {} deadline-misses {} late-max {} bins {:?}",
+        timings[0],
+        timings[1],
+        timings[2],
+        timings[3],
+        timings[4],
+        display[0],
+        display[1],
+        display[2],
+        display[3],
+        bins
+    );
+    #[cfg(target_os = "none")]
+    defmt::info!("nes-play pack end us/frame {}", pack_end);
     #[cfg(not(target_os = "none"))]
-    let _ = (rom, fps, average, max, reads, errors, queued, dry, overflow);
+    let _ = (
+        rom, fps, average, max, reads, errors, queued, dry, overflow, timings, display, bins,
+        pack_end,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_latency_bins_cover_boundaries() {
+        for (us, expected) in [
+            (0, 0),
+            (16_640, 0),
+            (16_641, 1),
+            (20_000, 1),
+            (20_001, 2),
+            (25_000, 2),
+            (25_001, 3),
+            (33_340, 3),
+            (33_341, 4),
+            (50_000, 4),
+            (50_001, 5),
+            (100_000, 5),
+            (100_001, 6),
+            (u32::MAX, 6),
+        ] {
+            assert_eq!(frame_bin(us), expected);
+        }
+    }
 
     #[test]
     fn request_suffixes_strip_in_either_order() {

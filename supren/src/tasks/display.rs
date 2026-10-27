@@ -61,6 +61,23 @@ pub static GAME_REQUEST: Signal<CriticalSectionRawMutex, supren_games::GameId> =
 /// 150–275 MHz clock presets — above audible range and flicker-free.
 const BL_TOP: u16 = 7499;
 
+/// Height of the next strip with `remaining` rows left in the window. Tapered
+/// windows end with 24, 16, 12, 8 and 4 row strips; otherwise strips are full.
+fn strip_height(remaining: i32, taper: bool) -> i32 {
+    let full = STRIP_HEIGHT as i32;
+    if !taper {
+        return remaining.min(full);
+    }
+    match remaining {
+        r if r > 64 => (r - 64).min(full),
+        r if r > 40 => r - 40,
+        r if r > 24 => r - 24,
+        r if r > 12 => r - 12,
+        r if r > 4 => r - 4,
+        r => r,
+    }
+}
+
 /// Builds a PWM config for a backlight brightness percentage (0–100).
 /// `compare_b = brightness * 75` maps 0 → off and 100 → `BL_TOP + 1` (full on).
 /// Public so the board can build the initial `Pwm` before handing it to the task.
@@ -545,7 +562,10 @@ async fn display_task_impl(
                     let buf: &AboutStrip = if is_a { &*strip_buf_a } else { &*strip_buf_b };
                     disp.send_pixels(&buf.as_bytes()[..bytes]).await;
                 }
-                let window_count = ((window_y1 - window_y0) as usize).div_ceil(STRIP_HEIGHT);
+                // Large windows taper their last strips so each send hides under
+                // the next, shorter render and the final send (which nothing
+                // overlaps) is only a few rows.
+                let taper = window_y1 - window_y0 >= 96;
                 disp.begin_window(
                     0,
                     window_y0 as u16,
@@ -555,9 +575,9 @@ async fn display_task_impl(
                 // Ping-ponged strip buffers within this disjoint damage band.
                 let mut cur_is_a = true;
                 let mut prev_sent: Option<usize> = None;
-                for i in 0..window_count {
-                    let strip_y0 = window_y0 + (i * STRIP_HEIGHT) as i32;
-                    let strip_height = (window_y1 - strip_y0).min(STRIP_HEIGHT as i32);
+                let mut strip_y0 = window_y0;
+                while strip_y0 < window_y1 {
+                    let strip_height = strip_height(window_y1 - strip_y0, taper);
                     let strip_bytes = DISPLAY_WIDTH as usize * strip_height as usize / 2 * 3;
                     let (prev_buf, render_buf): (&AboutStrip, &mut AboutStrip) = if cur_is_a {
                         (&*strip_buf_b, &mut *strip_buf_a)
@@ -585,6 +605,7 @@ async fn display_task_impl(
                     .await;
                     prev_sent = Some(strip_bytes);
                     cur_is_a = !cur_is_a;
+                    strip_y0 += strip_height;
                 }
                 // The last rendered strip is in the buffer just toggled away from.
                 pending_last = prev_sent.map(|bytes| (!cur_is_a, bytes));
@@ -608,6 +629,17 @@ async fn display_task_impl(
             .await;
 
             let frame_us = frame_t0.elapsed().as_micros();
+            #[cfg(feature = "nes-diagnostics")]
+            {
+                let late_us = embassy_time::Instant::now()
+                    .saturating_duration_since(next_deadline + frame_interval)
+                    .as_micros();
+                supren_games::nes::diag::display_frame(
+                    frame_us as u32,
+                    cpu_render_us as u32,
+                    late_us.min(u64::from(u32::MAX)) as u32,
+                );
+            }
             render_us_accum += frame_us;
             strip_cpu_us_accum += cpu_render_us;
             renderer.mark_strip_rendered();

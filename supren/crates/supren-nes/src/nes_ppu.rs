@@ -331,11 +331,15 @@ mod host_chr_tests {
         panic!("unexpected RAM write")
     }
 
+    unsafe fn read_chr_row(data: *mut (), offset: u32) -> u16 {
+        u16::from(chr_read(data, offset)) | (u16::from(chr_read(data, offset + 8)) << 8)
+    }
     static BUS: BusVtable = BusVtable {
         prg_read: unused_prg_read,
         ram_read: unused_ram_read,
         ram_write: unused_ram_write,
         chr_read,
+        chr_read_row: read_chr_row,
         chr_write,
     };
 

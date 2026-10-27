@@ -630,7 +630,11 @@ unsafe fn nes_prgrom_8k_wrap(mut nes: *mut nes, mut src: u16) -> u16 {
 pub(crate) unsafe fn nes_load_prgrom_8k(mut nes: *mut nes, mut des: u8, mut src: u16) -> i32 {
     src = nes_prgrom_8k_wrap(nes, src);
     let offset = 8192_u32 * u32::from(src);
-    (*nes).prg_offsets[usize::from(des)] = offset;
+    let mapped = (*nes).bus.prg_base + offset;
+    if (*nes).prg_offsets[usize::from(des)] != mapped {
+        (*nes).nes_cpu.fetch_base = 0;
+    }
+    (*nes).prg_offsets[usize::from(des)] = mapped;
     if (*nes).bus.table.is_some() {
         (*nes).nes_cpu.prg_banks[usize::from(des)] = ::core::ptr::null_mut();
     } else {
@@ -677,7 +681,7 @@ pub(crate) unsafe fn nes_load_chrrom_1k(mut nes: *mut nes, mut des: u8, mut src:
         src = u16::from(des);
     }
     let offset = 1024_u32 * u32::from(src);
-    (*nes).chr_offsets[usize::from(des)] = offset;
+    (*nes).chr_offsets[usize::from(des)] = (*nes).bus.chr_base + offset;
     (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[usize::from(des)] =
         if (*nes).bus.table.is_some() {
             ::core::ptr::null_mut()
@@ -711,7 +715,7 @@ pub(crate) unsafe fn nes_load_chrrom_4k(mut nes: *mut nes, mut des: u8, mut src:
         let offset = (u32::from(src) * 4 + i as u32) * 1024;
         // SAFETY: `des < 2` and `i < 4`, so `slot` stays in both eight-entry
         // mapper arrays. The guard also makes invalid mapper calls harmless.
-        *(*nes).chr_offsets.get_unchecked_mut(slot) = offset;
+        *(*nes).chr_offsets.get_unchecked_mut(slot) = (*nes).bus.chr_base + offset;
         *(*nes)
             .nes_ppu
             .c2rust_unnamed_7
@@ -742,7 +746,7 @@ pub(crate) unsafe fn nes_load_chrrom_8k(mut nes: *mut nes, mut des: u8, mut src:
     while i < 8_usize {
         let slot = usize::from(des) + i;
         let offset = (u32::from(src) * 8 + i as u32) * 1024;
-        (*nes).chr_offsets[slot] = offset;
+        (*nes).chr_offsets[slot] = (*nes).bus.chr_base + offset;
         (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[slot] =
             if (*nes).bus.table.is_some() {
                 ::core::ptr::null_mut()
