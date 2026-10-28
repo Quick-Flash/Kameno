@@ -3,10 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::nes::nes;
-use crate::nes_default::nes_free;
-
-use crate::nes_mapper::nes_mapper_register_alloc;
-
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -24,48 +20,28 @@ pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub struct mapper242_t {
     pub page: u8,
 }
-pub const NULL: *mut () = ::core::ptr::null_mut::<()>();
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_deinit(mut nes: *mut nes) {
-    nes_free((*nes).nes_mapper.mapper_register);
-    (*nes).nes_mapper.mapper_register = NULL;
-}
-unsafe fn mapper242_apply(mut nes: *mut nes) {
-    let mut m: *mut mapper242_t = (*nes).nes_mapper.mapper_register as *mut mapper242_t;
-    if m.is_null() {
-        return;
-    }
-    nes_load_prgrom_16k(nes, 0_u8, (((*m).page as i32) << 1_i32) as u16);
+unsafe fn mapper242_apply(nes: &mut nes) {
+    let page = nes.nes_mapper.mapper242.page;
+    nes_load_prgrom_16k(0_u8, ((page as i32) << 1_i32) as u16, nes);
     nes_load_prgrom_16k(
-        nes,
         1_u8,
-        ((((*m).page as i32) << 1_i32) as u32).wrapping_add(1_u32) as u16,
+        (((page as i32) << 1_i32) as u32).wrapping_add(1_u32) as u16,
+        nes,
     );
 }
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    if (*nes).nes_mapper.mapper_register.is_null() {
-        (*nes).nes_mapper.mapper_register =
-            nes_mapper_register_alloc(nes, ::core::mem::size_of::<mapper242_t>() as u16);
-        if (*nes).nes_mapper.mapper_register.is_null() {
-            return;
-        }
-    }
-    let mut m: *mut mapper242_t = (*nes).nes_mapper.mapper_register as *mut mapper242_t;
-    (*m).page = 0_u8;
-    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    nes.nes_mapper.mapper242 = mapper242_t { page: 0 };
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
     mapper242_apply(nes);
-    if (*nes).nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen as i32 == 0_i32 {
         nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
     }
 }
-unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
-    let mut m: *mut mapper242_t = (*nes).nes_mapper.mapper_register as *mut mapper242_t;
-    if m.is_null() {
-        return;
-    }
-    (*m).page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
+unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
+    nes.nes_mapper.mapper242.page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
     mapper242_apply(nes);
-    if (*nes).nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen as i32 == 0_i32 {
         nes_ppu_screen_mirrors(
             nes,
             (if address as u32 & 0x2_u32 != 0 {
@@ -76,18 +52,13 @@ unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
         );
     }
 }
-unsafe fn nes_mapper_state_reapply(mut nes: *mut nes) {
+unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper242_apply(nes);
 }
-pub unsafe fn nes_mapper242_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_deinit =
-        Some(nes_mapper_deinit as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_write = Some(nes_mapper_write as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
-    (*nes).nes_mapper.mapper_state_reapply =
-        Some(nes_mapper_state_reapply as unsafe fn(*mut nes) -> ())
-            as Option<unsafe fn(*mut nes) -> ()>;
+pub unsafe fn nes_mapper242_init(nes: &mut nes) -> i32 {
+    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_deinit = None;
+    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
     NES_OK
 }

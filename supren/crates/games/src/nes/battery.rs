@@ -4,8 +4,6 @@
 
 //! NES battery RAM persistence.
 
-use core::pin::Pin;
-
 use supren_nes::instance::{Host, Nes};
 use supren_no_panic::{no_panic, panic_unproven};
 
@@ -55,12 +53,12 @@ fn save_layout(store: &dyn RomStore, name: &RomName, len: usize) -> Result<RomLa
 
 #[panic_unproven(reason = "battery file reads and writes reach the SD card through RomStore")]
 pub(super) fn load<H: Host>(
-    mut nes: Pin<&mut Nes<H>>,
+    nes: &mut Nes<'_, H>,
     store: &dyn RomStore,
     rom_name: &RomName,
 ) -> Result<(), Error> {
     let name = rom_name.save_name().ok_or(Error::BadName)?;
-    let len = nes.as_ref().battery_len();
+    let len = nes.battery_len();
     let layout = save_layout(store, &name, len)?;
     let mut sector = [0; store::SECTOR];
     let mut offset = 0;
@@ -72,23 +70,22 @@ pub(super) fn load<H: Host>(
         if !store.read_sectors(lba, &mut sector) {
             return Err(Error::Read);
         }
-        nes.as_mut()
-            .load_battery_chunk(offset, &sector[..chunk_len])
+        nes.load_battery_chunk(offset, &sector[..chunk_len])
             .map_err(|_| Error::Core)?;
         offset += chunk_len;
     }
-    nes.as_mut().finish_battery_load();
+    nes.finish_battery_load();
     Ok(())
 }
 
 #[panic_unproven(reason = "battery file reads and writes reach the SD card through RomStore")]
 pub(super) fn save<H: Host>(
-    mut nes: Pin<&mut Nes<H>>,
+    nes: &mut Nes<'_, H>,
     store: &dyn RomStore,
     rom_name: &RomName,
 ) -> Result<(), Error> {
-    let len = nes.as_ref().battery_len();
-    if len == 0 || !nes.as_ref().battery_dirty() {
+    let len = nes.battery_len();
+    if len == 0 || !nes.battery_dirty() {
         return Ok(());
     }
     let name = rom_name.save_name().ok_or(Error::BadName)?;
@@ -100,15 +97,14 @@ pub(super) fn save<H: Host>(
             .lba((offset / store::SECTOR) as u32)
             .ok_or(Error::Fragmented)?;
         let chunk_len = (len - offset).min(store::SECTOR);
-        nes.as_mut()
-            .save_battery_chunk(offset, &mut sector[..chunk_len])
+        nes.save_battery_chunk(offset, &mut sector[..chunk_len])
             .map_err(|_| Error::Core)?;
         if !store.write_sectors(lba, &sector) {
             return Err(Error::Write);
         }
         offset += chunk_len;
     }
-    nes.as_mut().mark_battery_saved();
+    nes.mark_battery_saved();
     Ok(())
 }
 
@@ -128,7 +124,7 @@ mod tests {
     use super::*;
     use core::mem::MaybeUninit;
     use std::{boxed::Box, sync::Mutex, vec, vec::Vec};
-    use supren_nes::instance::Host;
+    use supren_nes::instance::{Host, HostContext};
 
     #[derive(Default)]
     struct State {
@@ -248,7 +244,7 @@ mod tests {
         fn audio(&mut self, _: &[u8]) {}
     }
 
-    fn machine() -> Pin<&'static mut Nes<TestHost>> {
+    fn machine() -> &'static mut Nes<'static, TestHost> {
         let mut rom = vec![0u8; 16 + 16 * 1024];
         rom[..4].copy_from_slice(b"NES\x1a");
         rom[4] = 1;
@@ -262,8 +258,10 @@ mod tests {
             rom,
             ram: [0; 8192],
         };
-        let slot = Box::leak(Box::new(MaybeUninit::<Nes<TestHost>>::uninit()));
-        unsafe { Nes::init_in_place(slot.as_mut_ptr(), host) }.unwrap()
+        let context = Box::leak(Box::new(HostContext::new(host)));
+        let slot = Box::leak(Box::new(MaybeUninit::<Nes<'static, TestHost>>::uninit()));
+        // SAFETY: leaked slot is fresh uninitialized storage.
+        unsafe { Nes::init_in_place(slot, context) }.unwrap()
     }
 
     fn name() -> RomName {
@@ -273,14 +271,14 @@ mod tests {
     #[test]
     fn absent_save_creates_exact_zero_file_and_loads_it() {
         let store = MemoryStore(Mutex::new(State::default()));
-        let mut nes = machine();
-        load(nes.as_mut(), &store, &name()).unwrap();
+        let nes = machine();
+        load(nes, &store, &name()).unwrap();
         let state = store.0.lock().unwrap();
         assert_eq!(state.save.as_ref().unwrap().len(), 8192);
         assert!(state.save.as_ref().unwrap().iter().all(|&b| b == 0));
         assert_eq!(state.opens, 1);
         drop(state);
-        assert!(!nes.as_ref().battery_dirty());
+        assert!(!nes.battery_dirty());
     }
 
     #[test]
@@ -289,18 +287,18 @@ mod tests {
             save: Some(vec![0; 8192]),
             ..State::default()
         }));
-        let mut nes = machine();
-        load(nes.as_mut(), &store, &name()).unwrap();
-        nes.as_mut().run_frame();
-        assert!(nes.as_ref().battery_dirty());
-        save(nes.as_mut(), &store, &name()).unwrap();
-        assert!(!nes.as_ref().battery_dirty());
+        let nes = machine();
+        load(nes, &store, &name()).unwrap();
+        nes.run_frame();
+        assert!(nes.battery_dirty());
+        save(nes, &store, &name()).unwrap();
+        assert!(!nes.battery_dirty());
         assert_eq!(store.0.lock().unwrap().save.as_ref().unwrap()[0], 0x42);
 
-        let mut reloaded = machine();
-        load(reloaded.as_mut(), &store, &name()).unwrap();
+        let reloaded = machine();
+        load(reloaded, &store, &name()).unwrap();
         let mut first = [0];
-        reloaded.as_mut().save_battery_chunk(0, &mut first).unwrap();
+        reloaded.save_battery_chunk(0, &mut first).unwrap();
         assert_eq!(first[0], 0x42);
     }
 
@@ -312,11 +310,8 @@ mod tests {
                 ..State::default()
             }));
             let before = store.0.lock().unwrap().save.clone();
-            let mut nes = machine();
-            assert!(matches!(
-                load(nes.as_mut(), &store, &name()),
-                Err(Error::Size)
-            ));
+            let nes = machine();
+            assert!(matches!(load(nes, &store, &name()), Err(Error::Size)));
             assert_eq!(store.0.lock().unwrap().save, before);
         }
     }
@@ -328,14 +323,11 @@ mod tests {
             fail_read: true,
             ..State::default()
         }));
-        let mut nes = machine();
-        nes.as_mut().run_frame();
-        assert!(nes.as_ref().battery_dirty());
-        assert!(matches!(
-            load(nes.as_mut(), &store, &name()),
-            Err(Error::Read)
-        ));
-        assert!(nes.as_ref().battery_dirty());
+        let nes = machine();
+        nes.run_frame();
+        assert!(nes.battery_dirty());
+        assert!(matches!(load(nes, &store, &name()), Err(Error::Read)));
+        assert!(nes.battery_dirty());
     }
 
     #[test]
@@ -345,16 +337,13 @@ mod tests {
             fail_write_at: Some(1),
             ..State::default()
         }));
-        let mut nes = machine();
-        load(nes.as_mut(), &store, &name()).unwrap();
-        nes.as_mut().run_frame();
-        assert!(matches!(
-            save(nes.as_mut(), &store, &name()),
-            Err(Error::Write)
-        ));
-        assert!(nes.as_ref().battery_dirty());
+        let nes = machine();
+        load(nes, &store, &name()).unwrap();
+        nes.run_frame();
+        assert!(matches!(save(nes, &store, &name()), Err(Error::Write)));
+        assert!(nes.battery_dirty());
         store.0.lock().unwrap().fail_write_at = None;
-        save(nes.as_mut(), &store, &name()).unwrap();
-        assert!(!nes.as_ref().battery_dirty());
+        save(nes, &store, &name()).unwrap();
+        assert!(!nes.battery_dirty());
     }
 }

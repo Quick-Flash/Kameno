@@ -2,15 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Pinned, allocation-free lifecycle for supported cartridge mappers.
+//! Allocation-free lifecycle for supported cartridge mappers.
 use crate::{
-    bus::{BusCallbacks, BusVtable},
+    bus::{BusCallbacks, BusHost},
     cartridge::{self, CartridgeInfo, Region},
     nes::{self, nes as NesContext, FrameStepper},
     nes_apu, nes_cpu, nes_mapper, nes_ppu, nes_rom,
     output::OutputCallbacks,
 };
-use core::{marker::PhantomPinned, pin::Pin, ptr};
+use core::{cell::RefCell, mem::MaybeUninit};
 
 /// Cartridge storage and synchronous output belonging to one instance.
 /// ROM offsets include the file header/trainer. RAM offsets start at zero.
@@ -40,12 +40,6 @@ pub trait Host {
     fn chr_ram_read(&mut self, offset: u32) -> u8;
     fn chr_ram_write(&mut self, offset: u32, value: u8);
     fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8);
-    /// Storage the core may render the next line's indices into. When the
-    /// returned buffer is passed to `draw_line` unchanged, the host can use it
-    /// without copying. `None` keeps the core's own buffer.
-    fn line_buffer(&mut self) -> Option<&mut [u8; 256]> {
-        None
-    }
     fn audio(&mut self, samples: &[u8]);
 }
 
@@ -71,82 +65,184 @@ pub enum InitError {
     UnsupportedMapper(u16),
     UnsupportedBoard,
     InsufficientRam,
+    AlreadyInitialized,
 }
 
-struct HostContext<H> {
-    host: H,
-    info: CartridgeInfo,
-    battery_dirty: bool,
+pub struct HostContext<H> {
+    host: RefCell<H>,
+    info: core::cell::Cell<Option<CartridgeInfo>>,
+    battery_dirty: core::cell::Cell<bool>,
 }
 
-#[repr(C)]
-union MapperStorage {
-    empty: u8,
-    #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-    mmc1: nes_mapper::nes_mapper1::mapper1_register_t,
-    #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-    mmc3: nes_mapper::nes_mapper4::mapper4_register_t,
-    #[cfg(any(feature = "mapper-all", feature = "mapper9"))]
-    mmc2: nes_mapper::nes_mapper9::mapper9_reg_t,
+impl<H> HostContext<H> {
+    pub fn new(host: H) -> Self {
+        Self {
+            host: RefCell::new(host),
+            info: core::cell::Cell::new(None),
+            battery_dirty: core::cell::Cell::new(false),
+        }
+    }
 }
 
-/// Contains self-references into inline PPU/mapper storage; initialize and keep
-/// pinned until dropped. Host owns writable cartridge backing; no ROM copy.
-pub struct Nes<H: Host> {
-    core: NesContext,
-    context: HostContext<H>,
-    mapper: MapperStorage,
-    protection_ram: [u8; 2048],
+impl<H: Host> BusHost for HostContext<H> {
+    fn supports_line_jobs(&self) -> bool {
+        H::LINE_JOBS
+    }
+    fn supports_prefetch(&self) -> bool {
+        H::ROM_PREFETCH
+    }
+    fn prg_read(&self, offset: u32) -> u8 {
+        self.host.borrow_mut().rom_read(offset)
+    }
+    fn ram_read(&self, offset: u16) -> u8 {
+        self.host.borrow_mut().prg_ram_read(offset)
+    }
+    fn ram_write(&self, offset: u16, value: u8) {
+        self.host.borrow_mut().prg_ram_write(offset, value);
+        if self
+            .info
+            .get()
+            .is_some_and(|info| usize::from(offset) < info.prg_nvram_bytes)
+        {
+            self.battery_dirty.set(true);
+        }
+    }
+    fn chr_read(&self, offset: u32) -> u8 {
+        let info = self.info.get().expect("cartridge info initialized");
+        if info.chr_rom_bytes == 0 {
+            self.host.borrow_mut().chr_ram_read(offset)
+        } else {
+            self.host.borrow_mut().rom_read(offset)
+        }
+    }
+    fn chr_read_row(&self, offset: u32) -> u16 {
+        let info = self.info.get().expect("cartridge info initialized");
+        if info.chr_rom_bytes == 0 {
+            let mut host = self.host.borrow_mut();
+            u16::from(host.chr_ram_read(offset)) | (u16::from(host.chr_ram_read(offset + 8)) << 8)
+        } else {
+            let mut host = self.host.borrow_mut();
+            u16::from(host.rom_read(offset)) | (u16::from(host.rom_read(offset + 8)) << 8)
+        }
+    }
+    fn chr_write(&self, offset: u32, value: u8) {
+        self.host.borrow_mut().chr_ram_write(offset, value);
+    }
+    fn prg_prefetch(&self, offset: u32, out: &mut [u8; 16]) -> bool {
+        self.host.borrow_mut().rom_prefetch(offset, out)
+    }
+    fn draw_line_job(&self, y: u16, job: &crate::output::LineJob) -> bool {
+        self.host.borrow_mut().draw_line_job(y, job)
+    }
+    fn draw_line(&self, _core: &NesContext<'_>, y: u16, indices: &[u8; 256], mask: u8) {
+        self.host.borrow_mut().draw_line(y, indices, mask)
+    }
+    fn audio(&self, samples: &[u8]) {
+        self.host.borrow_mut().audio(samples);
+    }
+}
+
+/// Owns emulator state and borrows caller-owned host context. Host owns writable
+/// cartridge backing; no ROM copy.
+pub struct Nes<'a, H: Host> {
+    core: NesContext<'a>,
+    context: &'a HostContext<H>,
     stepper: FrameStepper,
-    _pinned: PhantomPinned,
 }
 
-impl<H: Host> Drop for Nes<H> {
+/// Owns caller-provided storage and drops initialized instance in place.
+pub struct NesStorage<'a, H: Host> {
+    value: MaybeUninit<Nes<'a, H>>,
+    initialized: bool,
+}
+
+impl<'a, H: Host> NesStorage<'a, H> {
+    pub const fn new() -> Self {
+        Self {
+            value: MaybeUninit::uninit(),
+            initialized: false,
+        }
+    }
+
+    pub fn initialize<'slot>(
+        &'slot mut self,
+        context: &'a HostContext<H>,
+    ) -> Result<&'slot mut Nes<'a, H>, InitError> {
+        if self.initialized {
+            return Err(InitError::AlreadyInitialized);
+        }
+        // SAFETY: `initialized` tracks whether value contains a live Nes. It is
+        // false here and init_in_place leaves storage uninitialized on Err.
+        let instance = unsafe { Nes::init_in_place(&mut self.value, context)? };
+        self.initialized = true;
+        Ok(instance)
+    }
+
+    /// Drop current machine and leave this storage ready for another initialize.
+    pub fn deinitialize(&mut self) {
+        if self.initialized {
+            self.initialized = false;
+            // SAFETY: initialized tracks the live value owned by this storage.
+            unsafe { self.value.assume_init_drop() };
+        }
+    }
+
+    /// Replace current machine, dropping it before validating the new cartridge.
+    pub fn reinitialize<'slot>(
+        &'slot mut self,
+        context: &'a HostContext<H>,
+    ) -> Result<&'slot mut Nes<'a, H>, InitError> {
+        self.deinitialize();
+        self.initialize(context)
+    }
+}
+
+impl<H: Host> Drop for NesStorage<'_, H> {
+    fn drop(&mut self) {
+        self.deinitialize();
+    }
+}
+
+impl<H: Host> Drop for Nes<'_, H> {
     fn drop(&mut self) {
         unsafe {
-            if let Some(deinit) = self.core.nes_mapper.mapper_deinit {
-                deinit(ptr::addr_of_mut!(self.core));
+            if let Some(deinit) = self.core.nes_mapper.mapper_deinit.take() {
+                deinit(&mut self.core);
             }
         }
     }
 }
 
-impl<H: Host> Nes<H> {
-    const ROM_BUS: BusVtable = BusVtable {
-        prg_read: Self::rom_read,
-        ram_read: Self::ram_read,
-        ram_write: Self::ram_write,
-        chr_read: Self::rom_read,
-        chr_read_row: Self::rom_read_row,
-        chr_write: Self::chr_write,
-    };
-    const RAM_BUS: BusVtable = BusVtable {
-        prg_read: Self::rom_read,
-        ram_read: Self::ram_read,
-        ram_write: Self::ram_write,
-        chr_read: Self::chr_ram_read,
-        chr_read_row: Self::chr_ram_read_row,
-        chr_write: Self::chr_write,
-    };
+struct NesInitGuard<'a, H: Host> {
+    instance: *mut Nes<'a, H>,
+    armed: bool,
+}
 
-    /// Initialize caller storage without placing large context on stack.
+impl<H: Host> Drop for NesInitGuard<'_, H> {
+    fn drop(&mut self) {
+        if self.armed {
+            // SAFETY: guard is created only after all Nes fields are initialized
+            // and disarmed only after setup succeeds.
+            unsafe { core::ptr::drop_in_place(self.instance) };
+        }
+    }
+}
+
+impl<'a, H: Host> Nes<'a, H> {
+    /// Initialize caller-owned uninitialized storage without a large stack temporary.
     ///
     /// # Safety
-    /// `slot` must be aligned, writable, uninitialized storage for Self and stay
-    /// at this address for returned borrow and until dropped. On error storage
-    /// remains uninitialized and must not be dropped as Self. Host is consumed
-    /// (and dropped on error). Caller must choose valid returned lifetime.
+    /// `slot` must not contain a live `Nes`. On error, slot contains no live
+    /// value and may be initialized again. Prefer `NesStorage` when available.
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.init_in_place")
     )]
-    pub unsafe fn init_in_place<'a>(
-        slot: *mut Self,
-        mut host: H,
-    ) -> Result<Pin<&'a mut Self>, InitError>
-    where
-        H: 'a,
-    {
+    pub unsafe fn init_in_place<'slot>(
+        slot: &'slot mut MaybeUninit<Self>,
+        context: &'a HostContext<H>,
+    ) -> Result<&'slot mut Self, InitError> {
+        let mut host = context.host.borrow_mut();
         let mut header = [0u8; 16];
         if host.rom_len() < 16 {
             return Err(InitError::Header(cartridge::HeaderError::HeaderTooShort));
@@ -156,26 +252,27 @@ impl<H: Host> Nes<H> {
         }
         let info = cartridge::parse(&header, host.rom_len() as usize).map_err(InitError::Header)?;
         Self::validate(&info, &host)?;
-        // Every zero bit-pattern in canonical core is valid: integers, raw
-        // pointers, arrays and nullable function/reference options only.
-        let core = ptr::addr_of_mut!((*slot).core);
-        ptr::write_bytes(core, 0, 1);
-        ptr::addr_of_mut!((*slot).context).write(HostContext {
-            host,
-            info,
-            battery_dirty: false,
-        });
-        ptr::write_bytes(ptr::addr_of_mut!((*slot).mapper), 0, 1);
-        ptr::write_bytes(ptr::addr_of_mut!((*slot).protection_ram), 0, 1);
-        ptr::addr_of_mut!((*slot).stepper).write(FrameStepper::new(0));
-        ptr::addr_of_mut!((*slot)._pinned).write(PhantomPinned);
-        let result = Self::initialize(slot, core);
-        if let Err(error) = result {
-            // No heap/resource acquisition in initialize; only Host needs drop.
-            ptr::drop_in_place(ptr::addr_of_mut!((*slot).context));
-            return Err(error);
+        context.info.set(Some(info));
+        context.battery_dirty.set(false);
+        let destination = slot.as_mut_ptr();
+        // SAFETY: this function's contract requires fresh uninitialized storage.
+        unsafe {
+            nes::nes_init_in_place(core::ptr::addr_of_mut!((*destination).core));
+            core::ptr::addr_of_mut!((*destination).context).write(context);
+            core::ptr::addr_of_mut!((*destination).stepper).write(FrameStepper::new(0));
         }
-        Ok(Pin::new_unchecked(&mut *slot))
+        // SAFETY: every Nes field is initialized above.
+        let instance = unsafe { &mut *destination };
+        let mut guard = NesInitGuard {
+            instance: destination,
+            armed: true,
+        };
+        drop(host);
+        // On Err or unwind, guard drops constructed state and any installed
+        // mapper teardown. Storage is uninitialized again before returning.
+        unsafe { Self::initialize(instance)? };
+        guard.armed = false;
+        Ok(instance)
     }
 
     #[cfg_attr(
@@ -217,28 +314,17 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.initialize")
     )]
-    unsafe fn initialize(slot: *mut Self, core: *mut NesContext) -> Result<(), InitError> {
-        let context = ptr::addr_of_mut!((*slot).context);
-        let info = (*context).info;
+    unsafe fn initialize(slot: &mut Self) -> Result<(), InitError> {
+        let context = slot.context;
+        let core = &mut slot.core;
+        let info = context.info.get().expect("cartridge info initialized");
         nes::nes_timing_set_ntsc(core);
         if info.region == Region::Pal {
             nes::nes_timing_set_pal(core);
         }
-        (*core).owned_storage = true;
-        (*core).owned_protection_ram = ptr::addr_of_mut!((*slot).protection_ram).cast::<u8>();
-        (*core).bus = BusCallbacks {
-            data: context.cast(),
-            // These boards map PRG only through the invalidating bank loader.
-            prg_prefetch: if H::ROM_PREFETCH && matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
-                Some(Self::rom_prefetch)
-            } else {
-                None
-            },
-            table: Some(if info.chr_rom_bytes == 0 {
-                &Self::RAM_BUS
-            } else {
-                &Self::ROM_BUS
-            }),
+        core.owned_storage = true;
+        core.bus = BusCallbacks {
+            host: Some(context),
             prg_base: info.prg_rom_offset as u32,
             chr_base: if info.chr_rom_bytes == 0 {
                 0
@@ -246,24 +332,18 @@ impl<H: Host> Nes<H> {
                 info.chr_rom_offset as u32
             },
         };
-        (*core).output = OutputCallbacks {
-            data: context.cast(),
-            line_job: if H::LINE_JOBS && matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
-                Some(Self::line_job)
-            } else {
-                None
-            },
-            line: Some(Self::line),
-            line_buffer: Some(Self::line_buffer),
-            audio: Some(Self::audio),
+        core.output = OutputCallbacks {
+            line_job: None,
+            line: None,
+            audio: None,
             frame: None,
         };
-        (*core).nes_rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
-        (*core).nes_rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
-        (*core).nes_rom.mapper_number = info.mapper;
-        (*core).nes_rom.mirroring_type = (info.mirroring == cartridge::Mirroring::Vertical) as u8;
-        (*core).nes_rom.four_screen = info.four_screen as u8;
-        (*core).nes_rom.save_ram = info.battery as u8;
+        core.nes_rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
+        core.nes_rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
+        core.nes_rom.mapper_number = info.mapper;
+        core.nes_rom.mirroring_type = (info.mirroring == cartridge::Mirroring::Vertical) as u8;
+        core.nes_rom.four_screen = info.four_screen as u8;
+        core.nes_rom.save_ram = info.battery as u8;
         nes_cpu::nes_cpu_init(core);
         // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
         let mut crc = 0xffff_ffff;
@@ -272,19 +352,21 @@ impl<H: Host> Nes<H> {
             (info.chr_rom_offset, info.chr_rom_bytes),
         ] {
             for i in 0..len {
-                let byte = (*context).host.rom_read((offset + i) as u32);
-                crc = nes_rom::nes_crc32_update(crc, &byte, 1);
+                let byte = context.host.borrow_mut().rom_read((offset + i) as u32);
+                crc = nes_rom::nes_crc32_update(crc, &[byte]);
             }
         }
         nes_rom::nes_romdb_apply(core, crc ^ 0xffff_ffff);
-        let mapper = (*core).nes_rom.mapper_number;
-        (*context).info.mapper = mapper;
-        (*context).info.region = if (*core).timing.frame_rate == 50 {
+        let mapper = core.nes_rom.mapper_number;
+        let mut info = info;
+        info.mapper = mapper;
+        info.region = if core.timing.frame_rate == 50 {
             Region::Pal
         } else {
             Region::Ntsc
         };
-        Self::validate(&(*context).info, &(*context).host)?;
+        context.info.set(Some(info));
+        Self::validate(&info, &context.host.borrow())?;
         if !mapper_enabled(mapper) {
             return Err(InitError::UnsupportedMapper(mapper));
         }
@@ -296,33 +378,14 @@ impl<H: Host> Nes<H> {
         if nes_mapper::nes_load_mapper(core) != 0 {
             return Err(InitError::UnsupportedMapper(mapper));
         }
-        let storage = ptr::addr_of_mut!((*slot).mapper);
         match mapper {
-            #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-            1 => {
-                (*core).nes_mapper.mapper_register = ptr::addr_of_mut!((*storage).mmc1).cast();
-                (*core).nes_mapper.mapper_register_size =
-                    core::mem::size_of::<nes_mapper::nes_mapper1::mapper1_register_t>() as u16;
-            }
-            #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-            4 => {
-                (*core).nes_mapper.mapper_register = ptr::addr_of_mut!((*storage).mmc3).cast();
-                (*core).nes_mapper.mapper_register_size =
-                    core::mem::size_of::<nes_mapper::nes_mapper4::mapper4_register_t>() as u16;
-            }
-            #[cfg(any(feature = "mapper-all", feature = "mapper9"))]
-            9 => {
-                (*core).nes_mapper.mapper_register = ptr::addr_of_mut!((*storage).mmc2).cast();
-                (*core).nes_mapper.mapper_register_size =
-                    core::mem::size_of::<nes_mapper::nes_mapper9::mapper9_reg_t>() as u16;
-            }
             _ => {}
         }
-        if let Some(init) = (*core).nes_mapper.mapper_init {
+        if let Some(init) = core.nes_mapper.mapper_init {
             init(core);
         }
         nes_rom::nes_rom_apply_mirror_override(core);
-        Self::apply_trainer(&mut *context);
+        Self::apply_trainer(context);
         nes_cpu::nes_cpu_reset(core);
         Ok(())
     }
@@ -332,88 +395,86 @@ impl<H: Host> Nes<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.step_scanline")
     )]
-    pub fn step_scanline(self: Pin<&mut Self>) -> bool {
-        unsafe {
-            let this = self.get_unchecked_mut();
-            nes::step_scanline(ptr::addr_of_mut!(this.core), &mut this.stepper)
-        }
+    pub fn step_scanline(&mut self) -> bool {
+        unsafe { nes::step_scanline(&mut self.core, &mut self.stepper) }
     }
     /// Finish current frame, or execute one complete frame when at boundary.
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.run_frame")
     )]
-    pub fn run_frame(mut self: Pin<&mut Self>) {
-        while !self.as_mut().step_scanline() {}
+    pub fn run_frame(&mut self) {
+        while !self.step_scanline() {}
     }
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.set_buttons")
     )]
-    pub fn set_buttons(self: Pin<&mut Self>, buttons: u16) {
-        unsafe {
-            self.get_unchecked_mut().core.nes_cpu.joypad.buttons =
-                crate::registers::ControllerButtons::from_bits(buttons);
-        }
+    pub fn set_buttons(&mut self, buttons: u16) {
+        self.core.nes_cpu.joypad.buttons = crate::registers::ControllerButtons::from_bits(buttons);
     }
-    /// Read-only trace access. Raw pointers remain internal implementation details;
-    /// callers must not mutate or free their targets through legacy entry points.
+    /// Read-only trace access to the emulator core.
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.context")
     )]
-    pub fn context(&self) -> &NesContext {
+    pub fn context(&self) -> &NesContext<'a> {
         &self.core
     }
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.host")
     )]
-    pub fn host(&self) -> &H {
-        &self.context.host
+    pub fn host(&self) -> core::cell::Ref<'_, H> {
+        self.context.host.borrow()
     }
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.host_mut")
     )]
-    pub fn host_mut(self: Pin<&mut Self>) -> &mut H {
-        unsafe { &mut self.get_unchecked_mut().context.host }
+    pub fn host_mut(&mut self) -> core::cell::RefMut<'_, H> {
+        self.context.host.borrow_mut()
     }
     /// Borrow disjoint fields for trace/output reporting between steps.
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.context_and_host")
     )]
-    pub fn context_and_host(self: Pin<&mut Self>) -> (&NesContext, &mut H) {
-        unsafe {
-            let this = self.get_unchecked_mut();
-            (&this.core, &mut this.context.host)
-        }
+    pub fn context_and_host(&mut self) -> (&NesContext<'a>, core::cell::RefMut<'_, H>) {
+        (&self.core, self.context.host.borrow_mut())
     }
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.cartridge")
     )]
     pub fn cartridge(&self) -> CartridgeInfo {
-        self.context.info
+        self.context.info.get().expect("cartridge info initialized")
     }
 
     /// Number of raw PRG NVRAM bytes in conventional `.sav` data.
     pub fn battery_len(&self) -> usize {
-        self.context.info.prg_nvram_bytes
+        self.context
+            .info
+            .get()
+            .expect("cartridge info initialized")
+            .prg_nvram_bytes
     }
 
     /// Whether emulation wrote battery-backed PRG RAM since last load/save mark.
     pub fn battery_dirty(&self) -> bool {
-        self.context.battery_dirty
+        self.context.battery_dirty.get()
     }
 
     /// Copy raw battery bytes out. Host convenience; firmware should use
     /// `save_battery_chunk` with its bounded sector buffer. Caller marks saved
     /// only after durable write.
-    pub fn save_battery(self: Pin<&mut Self>, bytes: &mut [u8]) -> Result<(), BatteryError> {
-        let this = unsafe { self.get_unchecked_mut() };
-        let expected = this.context.info.prg_nvram_bytes;
+    pub fn save_battery(&mut self, bytes: &mut [u8]) -> Result<(), BatteryError> {
+        let expected = self
+            .context
+            .info
+            .get()
+            .expect("cartridge info initialized")
+            .prg_nvram_bytes;
         if bytes.len() != expected {
             return Err(BatteryError::LengthMismatch {
                 expected,
@@ -421,21 +482,24 @@ impl<H: Host> Nes<H> {
             });
         }
         for (offset, byte) in bytes.iter_mut().enumerate() {
-            *byte = this.context.host.prg_ram_read(offset as u16);
+            *byte = self.context.host.borrow_mut().prg_ram_read(offset as u16);
         }
         Ok(())
     }
 
     /// Copy one raw PRG NVRAM range. Firmware sector buffers must be at most 512 bytes.
     pub fn save_battery_chunk(
-        self: Pin<&mut Self>,
+        &mut self,
         offset: usize,
         bytes: &mut [u8],
     ) -> Result<(), BatteryError> {
         Self::validate_battery_chunk(self.battery_len(), offset, bytes.len())?;
-        let this = unsafe { self.get_unchecked_mut() };
         for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte = this.context.host.prg_ram_read((offset + index) as u16);
+            *byte = self
+                .context
+                .host
+                .borrow_mut()
+                .prg_ram_read((offset + index) as u16);
         }
         Ok(())
     }
@@ -443,9 +507,13 @@ impl<H: Host> Nes<H> {
     /// Load exact raw battery bytes. Host convenience; firmware should use
     /// `load_battery_chunk` and call `finish_battery_load` after every exact-size
     /// file chunk succeeds. A rejected length leaves PRG RAM and dirty state untouched.
-    pub fn load_battery(self: Pin<&mut Self>, bytes: &[u8]) -> Result<(), BatteryError> {
-        let this = unsafe { self.get_unchecked_mut() };
-        let expected = this.context.info.prg_nvram_bytes;
+    pub fn load_battery(&mut self, bytes: &[u8]) -> Result<(), BatteryError> {
+        let expected = self
+            .context
+            .info
+            .get()
+            .expect("cartridge info initialized")
+            .prg_nvram_bytes;
         if bytes.len() != expected {
             return Err(BatteryError::LengthMismatch {
                 expected,
@@ -453,25 +521,24 @@ impl<H: Host> Nes<H> {
             });
         }
         for (offset, byte) in bytes.iter().copied().enumerate() {
-            this.context.host.prg_ram_write(offset as u16, byte);
+            self.context
+                .host
+                .borrow_mut()
+                .prg_ram_write(offset as u16, byte);
         }
-        Self::finish_battery_load_inner(&mut this.context);
+        Self::finish_battery_load_inner(self.context);
         Ok(())
     }
 
     /// Load one raw PRG NVRAM range into an unpublished instance. Caller must
     /// drop instance if any file read fails, and finish only after validating
     /// exact file size and loading every chunk.
-    pub fn load_battery_chunk(
-        self: Pin<&mut Self>,
-        offset: usize,
-        bytes: &[u8],
-    ) -> Result<(), BatteryError> {
+    pub fn load_battery_chunk(&mut self, offset: usize, bytes: &[u8]) -> Result<(), BatteryError> {
         Self::validate_battery_chunk(self.battery_len(), offset, bytes.len())?;
-        let this = unsafe { self.get_unchecked_mut() };
         for (index, byte) in bytes.iter().copied().enumerate() {
-            this.context
+            self.context
                 .host
+                .borrow_mut()
                 .prg_ram_write((offset + index) as u16, byte);
         }
         Ok(())
@@ -479,14 +546,16 @@ impl<H: Host> Nes<H> {
 
     /// Complete chunked load after every file chunk read succeeds. Applies
     /// trainer after battery data, matching cartridge initialization order.
-    pub fn finish_battery_load(self: Pin<&mut Self>) {
-        Self::finish_battery_load_inner(&mut unsafe { self.get_unchecked_mut() }.context);
+    pub fn finish_battery_load(&mut self) {
+        Self::finish_battery_load_inner(self.context);
     }
 
-    fn finish_battery_load_inner(context: &mut HostContext<H>) {
+    fn finish_battery_load_inner(context: &HostContext<H>) {
         Self::apply_trainer(context);
-        context.battery_dirty =
-            context.info.trainer_offset.is_some() && context.info.prg_nvram_bytes > 0x1000;
+        let info = context.info.get().expect("cartridge info initialized");
+        context
+            .battery_dirty
+            .set(info.trainer_offset.is_some() && info.prg_nvram_bytes > 0x1000);
     }
 
     fn validate_battery_chunk(
@@ -508,124 +577,25 @@ impl<H: Host> Nes<H> {
     }
 
     /// Call only after caller has durably written bytes from `save_battery`.
-    pub fn mark_battery_saved(self: Pin<&mut Self>) {
-        unsafe { self.get_unchecked_mut() }.context.battery_dirty = false;
+    pub fn mark_battery_saved(&mut self) {
+        self.context.battery_dirty.set(false);
     }
 
-    fn apply_trainer(context: &mut HostContext<H>) {
-        if let Some(offset) = context.info.trainer_offset {
+    fn apply_trainer(context: &HostContext<H>) {
+        if let Some(offset) = context
+            .info
+            .get()
+            .expect("cartridge info initialized")
+            .trainer_offset
+        {
             for i in 0..512 {
-                let value = context.host.rom_read((offset + i) as u32);
-                context.host.prg_ram_write(0x1000 + i as u16, value);
+                let value = context.host.borrow_mut().rom_read((offset + i) as u32);
+                context
+                    .host
+                    .borrow_mut()
+                    .prg_ram_write(0x1000 + i as u16, value);
             }
         }
-    }
-
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.rom_read")
-    )]
-    unsafe fn rom_read(data: *mut (), offset: u32) -> u8 {
-        let c = &mut *data.cast::<HostContext<H>>();
-        c.host.rom_read(offset)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.line_job")
-    )]
-    unsafe fn line_job(data: *mut (), y: u16, job: &crate::output::LineJob) -> bool {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .draw_line_job(y, job)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.rom_prefetch")
-    )]
-    unsafe fn rom_prefetch(data: *mut (), offset: u32, out: &mut [u8; 16]) -> bool {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .rom_prefetch(offset, out)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.rom_read_row")
-    )]
-    unsafe fn rom_read_row(data: *mut (), offset: u32) -> u16 {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .rom_read_row(offset)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.chr_ram_read_row")
-    )]
-    unsafe fn chr_ram_read_row(data: *mut (), offset: u32) -> u16 {
-        let host = &mut (&mut *data.cast::<HostContext<H>>()).host;
-        u16::from(host.chr_ram_read(offset)) | (u16::from(host.chr_ram_read(offset + 8)) << 8)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.ram_read")
-    )]
-    unsafe fn ram_read(data: *mut (), offset: u16) -> u8 {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .prg_ram_read(offset)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.ram_write")
-    )]
-    unsafe fn ram_write(data: *mut (), offset: u16, value: u8) {
-        let context = &mut *data.cast::<HostContext<H>>();
-        context.host.prg_ram_write(offset, value);
-        if (offset as usize) < context.info.prg_nvram_bytes {
-            context.battery_dirty = true;
-        }
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.chr_ram_read")
-    )]
-    unsafe fn chr_ram_read(data: *mut (), offset: u32) -> u8 {
-        let c = &mut *data.cast::<HostContext<H>>();
-        c.host.chr_ram_read(offset)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.chr_write")
-    )]
-    unsafe fn chr_write(data: *mut (), offset: u32, value: u8) {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .chr_ram_write(offset, value);
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.line")
-    )]
-    unsafe fn line(data: *mut (), y: u16, indices: &[u8; 256], mask: u8) {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .draw_line(y, indices, mask);
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.line_buffer")
-    )]
-    unsafe fn line_buffer(data: *mut ()) -> *mut [u8; 256] {
-        (&mut *data.cast::<HostContext<H>>())
-            .host
-            .line_buffer()
-            .map_or(core::ptr::null_mut(), core::ptr::from_mut)
-    }
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.audio")
-    )]
-    unsafe fn audio(data: *mut (), samples: &[u8]) {
-        (&mut *data.cast::<HostContext<H>>()).host.audio(samples);
     }
 }
 
@@ -660,7 +630,7 @@ mod mapper_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::{cell::Cell, mem::MaybeUninit};
+    use core::cell::Cell;
 
     struct TestHost<'a> {
         rom: &'a [u8],
@@ -671,6 +641,7 @@ mod tests {
         marker: u8,
         ram_limit: u32,
         rom_reads: usize,
+        panic_on_rom_read: Option<usize>,
         dropped: Option<&'a Cell<usize>>,
     }
     impl<'a> TestHost<'a> {
@@ -684,6 +655,7 @@ mod tests {
                 marker,
                 ram_limit: 8192,
                 rom_reads: 0,
+                panic_on_rom_read: None,
                 dropped: None,
             }
         }
@@ -701,6 +673,9 @@ mod tests {
         }
         fn rom_read(&mut self, offset: u32) -> u8 {
             self.rom_reads += 1;
+            if self.panic_on_rom_read == Some(self.rom_reads) {
+                panic!("test host ROM read failure");
+            }
             self.rom[offset as usize]
         }
         fn prg_ram_len(&self) -> u32 {
@@ -744,8 +719,18 @@ mod tests {
         }
         rom
     }
+    fn init_error(host: impl Host) -> Option<InitError> {
+        let context = HostContext::new(host);
+        let mut storage = NesStorage::new();
+        storage.initialize(&context).err()
+    }
+    static DEINIT_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+    unsafe fn count_mapper_deinit(_core: &mut NesContext<'_>) {
+        DEINIT_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     #[test]
-    fn selected_mappers_initialize_run_and_drop_without_legacy_heap() {
+    fn selected_mappers_initialize_run_and_drop() {
         for mapper in [0, 1, 2, 3, 4, 7, 9] {
             if !mapper_enabled(mapper) {
                 continue;
@@ -754,37 +739,29 @@ mod tests {
             let drops = Cell::new(0);
             let mut host = TestHost::new(&rom, mapper as u8);
             host.dropped = Some(&drops);
-            let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-            let (_, calls) = crate::nes_default::counted_heap_calls(|| unsafe {
-                let mut vm = Nes::init_in_place(slot.as_mut_ptr(), host).unwrap();
-                assert!(vm.context().nes_rom.prg_rom.is_null());
-                assert!(vm.context().nes_rom.chr_rom.is_null());
-                assert!(vm.context().nes_rom.sram.is_null());
-                vm.as_mut().run_frame();
+            let context = HostContext::new(host);
+            let mut slot = NesStorage::new();
+            {
+                let mut vm = slot.initialize(&context).unwrap();
+                assert!(vm.context().loaded_rom().is_empty());
+                assert_eq!(vm.context().nes_rom.chr_ram, [0; 0x2000]);
+                assert_eq!(vm.context().nes_rom.sram, [0; 0x2000]);
+                vm.run_frame();
                 assert_eq!(vm.host().lines, 240);
                 assert_eq!(vm.host().audio, 735);
                 assert_eq!(vm.host().marker, mapper as u8);
                 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
                 if mapper == 4 {
-                    let core = ptr::addr_of_mut!(vm.as_mut().get_unchecked_mut().core);
-                    ((*core).nes_mapper.mapper_apu.unwrap())(core, 0x5010, 0x8c);
-                    let state = (*core)
-                        .nes_mapper
-                        .mapper_register
-                        .cast::<nes_mapper::nes_mapper4::mapper4_register_t>();
-                    assert_eq!((*state).prot_ram, (*core).owned_protection_ram);
-                    assert_eq!(
-                        (*core)
-                            .nes_ppu
-                            .c2rust_unnamed_7
-                            .c2rust_unnamed
-                            .pattern_table[2],
-                        (*state).prot_ram
-                    );
+                    let core = &mut vm.core;
+                    unsafe { (core.nes_mapper.mapper_apu.unwrap())(core, 0x5010, 0x8c) };
+                    let state = &core.nes_mapper.mapper4;
+                    assert_eq!(state.prot_ram_enabled, 1);
                 }
-                ptr::drop_in_place(slot.as_mut_ptr());
-            });
-            assert_eq!(calls, 0, "mapper {mapper}");
+            }
+            drop(slot);
+            // VM borrows its host; only the caller-owned context drops it.
+            assert_eq!(drops.get(), 0);
+            drop(context);
             assert_eq!(drops.get(), 1);
         }
     }
@@ -794,26 +771,26 @@ mod tests {
             return;
         }
         let rom = image(0, true);
-        let mut first = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        let mut second = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        unsafe {
-            let mut a = Nes::init_in_place(first.as_mut_ptr(), TestHost::new(&rom, 1)).unwrap();
-            let mut b = Nes::init_in_place(second.as_mut_ptr(), TestHost::new(&rom, 2)).unwrap();
-            a.as_mut().host_mut().prg_ram_write(7, 0x42);
-            a.as_mut().host_mut().chr_ram_write(9, 0xa5);
+        let first_context = HostContext::new(TestHost::new(&rom, 1));
+        let second_context = HostContext::new(TestHost::new(&rom, 2));
+        let mut first = NesStorage::new();
+        let mut second = NesStorage::new();
+        {
+            let mut a = first.initialize(&first_context).unwrap();
+            let mut b = second.initialize(&second_context).unwrap();
+            a.host_mut().prg_ram_write(7, 0x42);
+            a.host_mut().chr_ram_write(9, 0xa5);
             for _ in 0..17 {
-                assert!(!a.as_mut().step_scanline());
+                assert!(!a.step_scanline());
             }
-            b.as_mut().run_frame();
-            a.as_mut().run_frame();
+            b.run_frame();
+            a.run_frame();
             assert_eq!(a.host().lines, 240);
             assert_eq!(b.host().lines, 240);
             assert_eq!(a.host().prg[7], 0x42);
             assert_eq!(b.host().prg[7], 0);
             assert_eq!(a.host().chr[9], 0xa5);
             assert_eq!(b.host().chr[9], 0);
-            ptr::drop_in_place(first.as_mut_ptr());
-            ptr::drop_in_place(second.as_mut_ptr());
         }
     }
     #[test]
@@ -822,9 +799,68 @@ mod tests {
         let drops = Cell::new(0);
         let mut host = TestHost::new(&rom, 0);
         host.dropped = Some(&drops);
-        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        let error = unsafe { Nes::init_in_place(slot.as_mut_ptr(), host) }.err();
+        let error = init_error(host);
         assert_eq!(error, Some(InitError::UnsupportedMapper(255)));
+        assert_eq!(drops.get(), 1);
+    }
+
+    #[test]
+    fn storage_requires_explicit_reinitialize_and_resets_machine_state() {
+        if !mapper_enabled(0) {
+            return;
+        }
+        let rom = image(0, true);
+        let context = HostContext::new(TestHost::new(&rom, 0));
+        let mut storage = NesStorage::new();
+        {
+            let vm = storage.initialize(&context).unwrap();
+            vm.set_buttons(0xffff);
+            assert_eq!(vm.context().nes_cpu.joypad.buttons.bits(), 0xffff);
+        }
+        assert_eq!(
+            storage.initialize(&context).err(),
+            Some(InitError::AlreadyInitialized)
+        );
+        {
+            let vm = storage.reinitialize(&context).unwrap();
+            assert_eq!(vm.context().nes_cpu.joypad.buttons.bits(), 0);
+        }
+        storage.deinitialize();
+        storage.deinitialize();
+        assert!(!storage.initialized);
+    }
+
+    #[test]
+    fn partial_initialization_unwinds_and_allows_retry() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        DEINIT_CALLS.store(0, core::sync::atomic::Ordering::Relaxed);
+        let rom = image(0, false);
+        let drops = Cell::new(0);
+        let mut host = TestHost::new(&rom, 0);
+        host.dropped = Some(&drops);
+        host.panic_on_rom_read = Some(16 + 32);
+        let context = HostContext::new(host);
+        let mut storage = NesStorage::new();
+
+        let failed = catch_unwind(AssertUnwindSafe(|| {
+            let _ = storage.initialize(&context);
+        }));
+        assert!(failed.is_err(), "ROM read panic did not trigger");
+        assert!(!storage.initialized);
+
+        context.host.borrow_mut().panic_on_rom_read = None;
+        {
+            let vm = storage.initialize(&context).unwrap();
+            assert_eq!(vm.cartridge().mapper, 0);
+            vm.core.nes_mapper.mapper_deinit = Some(count_mapper_deinit);
+        }
+        storage.deinitialize();
+        storage.deinitialize();
+        drop(storage);
+        assert_eq!(DEINIT_CALLS.load(core::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(drops.get(), 0);
+        drop(context);
         assert_eq!(drops.get(), 1);
     }
     #[test]
@@ -838,25 +874,20 @@ mod tests {
         rom[6] |= 4;
         rom.extend((0..512).map(|i| i as u8));
         rom.extend_from_slice(&original[16..]);
-        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        unsafe {
-            let vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+        let context = HostContext::new(TestHost::new(&rom, 0));
+        let mut slot = NesStorage::new();
+        {
+            let vm = slot.initialize(&context).unwrap();
+            assert!(core::ptr::eq(vm.context, &context));
             for i in 0..512 {
                 assert_eq!(vm.host().prg[0x1000 + i], i as u8);
             }
-            ptr::drop_in_place(slot.as_mut_ptr());
         }
         let mut host = TestHost::new(&rom, 0);
         host.ram_limit = 0;
-        assert_eq!(
-            unsafe { Nes::init_in_place(slot.as_mut_ptr(), host) }.err(),
-            Some(InitError::InsufficientRam)
-        );
-        assert!(core::mem::size_of::<Nes<TestHost<'_>>>() < 30 * 1024);
-        println!(
-            "owned context with 16KiB inline test Host RAM: {} bytes",
-            core::mem::size_of::<Nes<TestHost<'_>>>()
-        );
+        assert_eq!(init_error(host), Some(InitError::InsufficientRam));
+        // Firmware capacity is checked against SESSION_BYTES in games/session_scratch.rs.
+        // Host mapper-all state embeds RAM for every mapper, unlike firmware's feature set.
     }
 
     #[test]
@@ -866,30 +897,29 @@ mod tests {
         }
         let mut rom = image(0, false);
         rom[6] |= 2;
-        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        unsafe {
-            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+        let context = HostContext::new(TestHost::new(&rom, 0));
+        let mut slot = NesStorage::new();
+        {
+            let mut vm = slot.initialize(&context).unwrap();
             assert_eq!(vm.battery_len(), 8192);
             assert!(!vm.battery_dirty());
             for offset in 0..8192u16 {
-                vm.as_mut()
-                    .host_mut()
-                    .prg_ram_write(offset, offset as u8 ^ 0xa5);
+                vm.host_mut().prg_ram_write(offset, offset as u8 ^ 0xa5);
             }
             let mut saved = [0; 8192];
-            vm.as_mut().save_battery(&mut saved).unwrap();
+            vm.save_battery(&mut saved).unwrap();
 
             for offset in 0..8192u16 {
-                vm.as_mut().host_mut().prg_ram_write(offset, 0);
+                vm.host_mut().prg_ram_write(offset, 0);
             }
-            vm.as_mut().load_battery(&saved).unwrap();
+            vm.load_battery(&saved).unwrap();
             assert!(!vm.battery_dirty());
             assert_eq!(vm.host().prg, saved);
 
             let before = vm.host().prg;
             let too_short = [0x33; 8191];
             assert_eq!(
-                vm.as_mut().load_battery(&too_short),
+                vm.load_battery(&too_short),
                 Err(BatteryError::LengthMismatch {
                     expected: 8192,
                     actual: 8191
@@ -898,7 +928,7 @@ mod tests {
             assert_eq!(vm.host().prg, before);
             let too_long = [0x44; 8193];
             assert_eq!(
-                vm.as_mut().load_battery(&too_long),
+                vm.load_battery(&too_long),
                 Err(BatteryError::LengthMismatch {
                     expected: 8192,
                     actual: 8193
@@ -906,24 +936,22 @@ mod tests {
             );
             assert_eq!(vm.host().prg, before);
 
-            let data = ptr::addr_of_mut!(vm.as_mut().get_unchecked_mut().context).cast();
-            Nes::<TestHost<'_>>::ram_write(data, 23, 0);
+            BusHost::ram_write(&context, 23, 0);
             assert!(vm.battery_dirty());
             assert_eq!(
-                vm.as_mut().load_battery(&too_short),
+                vm.load_battery(&too_short),
                 Err(BatteryError::LengthMismatch {
                     expected: 8192,
                     actual: 8191
                 })
             );
             assert!(vm.battery_dirty());
-            Nes::<TestHost<'_>>::ram_write(data, 42, 0x7c);
+            BusHost::ram_write(&context, 42, 0x7c);
             assert!(vm.battery_dirty());
-            vm.as_mut().save_battery(&mut saved).unwrap();
+            vm.save_battery(&mut saved).unwrap();
             assert_eq!(saved[42], 0x7c);
-            vm.as_mut().mark_battery_saved();
+            vm.mark_battery_saved();
             assert!(!vm.battery_dirty());
-            ptr::drop_in_place(slot.as_mut_ptr());
         }
     }
 
@@ -934,38 +962,37 @@ mod tests {
         }
         let mut rom = image(0, false);
         rom[6] |= 2;
-        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        unsafe {
-            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+        let context = HostContext::new(TestHost::new(&rom, 0));
+        let mut slot = NesStorage::new();
+        {
+            let mut vm = slot.initialize(&context).unwrap();
             for offset in 0..8192u16 {
-                vm.as_mut()
-                    .host_mut()
-                    .prg_ram_write(offset, offset as u8 ^ 0x5a);
+                vm.host_mut().prg_ram_write(offset, offset as u8 ^ 0x5a);
             }
             let mut stored = [0; 8192];
             let mut chunk = [0; 512];
             let chunk_len = chunk.len();
             for offset in (0..8192).step_by(chunk_len) {
-                vm.as_mut().save_battery_chunk(offset, &mut chunk).unwrap();
+                vm.save_battery_chunk(offset, &mut chunk).unwrap();
                 stored[offset..offset + chunk_len].copy_from_slice(&chunk);
             }
 
-            vm.as_mut().host_mut().prg = [0; 8192];
+            vm.host_mut().prg = [0; 8192];
             for offset in (0..8192).step_by(chunk_len) {
                 chunk.copy_from_slice(&stored[offset..offset + chunk_len]);
-                vm.as_mut().load_battery_chunk(offset, &chunk).unwrap();
+                vm.load_battery_chunk(offset, &chunk).unwrap();
             }
-            vm.as_mut().finish_battery_load();
+            vm.finish_battery_load();
             assert_eq!(vm.host().prg, stored);
 
             let oversized = [0; 513];
             assert_eq!(
-                vm.as_mut().load_battery_chunk(0, &oversized),
+                vm.load_battery_chunk(0, &oversized),
                 Err(BatteryError::ChunkTooLarge { actual: 513 })
             );
             let one = [0x99];
             assert_eq!(
-                vm.as_mut().load_battery_chunk(8192, &one),
+                vm.load_battery_chunk(8192, &one),
                 Err(BatteryError::RangeOutOfBounds {
                     offset: 8192,
                     len: 1,
@@ -973,7 +1000,6 @@ mod tests {
                 })
             );
             assert_eq!(vm.host().prg, stored);
-            ptr::drop_in_place(slot.as_mut_ptr());
         }
     }
 
@@ -988,17 +1014,17 @@ mod tests {
         rom[6] |= 0x06;
         rom.extend((0..512).map(|i| (i as u8).wrapping_add(1)));
         rom.extend_from_slice(&original[16..]);
-        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        unsafe {
-            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+        let context = HostContext::new(TestHost::new(&rom, 0));
+        let mut slot = NesStorage::new();
+        {
+            let mut vm = slot.initialize(&context).unwrap();
             let saved = [0x44; 8192];
-            vm.as_mut().load_battery(&saved).unwrap();
+            vm.load_battery(&saved).unwrap();
             assert_eq!(vm.host().prg[0x0fff], 0x44);
             for i in 0..512 {
                 assert_eq!(vm.host().prg[0x1000 + i], (i as u8).wrapping_add(1));
             }
             assert!(vm.battery_dirty());
-            ptr::drop_in_place(slot.as_mut_ptr());
         }
     }
 
@@ -1014,9 +1040,8 @@ mod tests {
         assert_eq!(info.prg_ram_bytes, 128);
         assert_eq!(info.prg_nvram_bytes, 128);
 
-        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
         assert_eq!(
-            unsafe { Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)) }.err(),
+            init_error(TestHost::new(&rom, 0)),
             Some(InitError::UnsupportedBoard)
         );
     }
@@ -1027,9 +1052,8 @@ mod tests {
         if mapper_enabled(2) {
             rom[7] |= 8;
             rom[8] = 3 << 4;
-            let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
             assert_eq!(
-                unsafe { Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)) }.err(),
+                init_error(TestHost::new(&rom, 0)),
                 Some(InitError::UnsupportedBoard)
             );
         }
@@ -1038,9 +1062,8 @@ mod tests {
                 continue;
             }
             let rom = image(mapper, false);
-            let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
             assert_eq!(
-                unsafe { Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)) }.err(),
+                init_error(TestHost::new(&rom, 0)),
                 Some(InitError::UnsupportedMapper(mapper))
             );
         }
@@ -1052,14 +1075,15 @@ mod tests {
         }
         let mut rom = image(0, false);
         rom[9] = 1;
-        let mut slot = MaybeUninit::<Nes<TestHost<'_>>>::uninit();
-        unsafe {
-            let mut vm = Nes::init_in_place(slot.as_mut_ptr(), TestHost::new(&rom, 0)).unwrap();
+        let context = HostContext::new(TestHost::new(&rom, 0));
+        let mut slot = NesStorage::new();
+        {
+            let mut vm = slot.initialize(&context).unwrap();
             assert_eq!(vm.cartridge().region, Region::Pal);
             let initial_cycles = vm.context().nes_cpu.cycles as usize;
-            vm.as_mut().host_mut().rom_reads = 0;
+            vm.host_mut().rom_reads = 0;
             for _ in 0..10 {
-                vm.as_mut().run_frame();
+                vm.run_frame();
             }
             // JMP $8000 consumes exactly three PRG reads and three CPU cycles.
             // Hardware PAL budget: 10 * 312 * 341 / (16/5) = 332475 cycles.
@@ -1069,8 +1093,7 @@ mod tests {
             );
             assert_eq!(vm.host().lines, 2400);
             assert_eq!(vm.host().audio, 8820);
-            assert_eq!(vm.as_ref().get_ref().stepper.dot_remainder, 0);
-            ptr::drop_in_place(slot.as_mut_ptr());
+            assert_eq!(vm.stepper.dot_remainder, 0);
         }
     }
 }

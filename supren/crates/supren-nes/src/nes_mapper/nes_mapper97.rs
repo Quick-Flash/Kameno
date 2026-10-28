@@ -16,31 +16,32 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-static mut mapper97_mirror: [u32; 4] = [
+static mapper97_mirror: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_HORIZONTAL,
     NES_MIRROR_VERTICAL,
     NES_MIRROR_ONE_SCREEN1,
 ];
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    let mut last_bank: u16 = ((*nes).nes_rom.prg_rom_size as u32).wrapping_sub(1_u32) as u16;
-    nes_load_prgrom_16k(nes, 0_u8, last_bank);
-    nes_load_prgrom_16k(nes, 1_u8, last_bank);
-    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    let last_bank = (nes.nes_rom.prg_rom_size as u32).wrapping_sub(1_u32) as u16;
+    nes_load_prgrom_16k(0_u8, last_bank, nes);
+    nes_load_prgrom_16k(1_u8, last_bank, nes);
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
-    nes_load_prgrom_16k(nes, 1_u8, (data as u32 & 0xf_u32) as u16);
-    if (*nes).nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(
-            nes,
-            mapper97_mirror[((data as i32 >> 6_i32) as u32 & 0x3_u32) as usize],
-        );
+unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+    nes_load_prgrom_16k(1_u8, (data as u32 & 0xf_u32) as u16, nes);
+    let mirror_type = if nes.nes_rom.four_screen == 0 {
+        Some(mapper97_mirror[((data >> 6) & 0x3) as usize])
+    } else {
+        None
+    };
+    if let Some(mirror_type) = mirror_type {
+        nes_ppu_screen_mirrors(nes, mirror_type);
     }
 }
-pub unsafe fn nes_mapper97_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_write = Some(nes_mapper_write as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+pub unsafe fn nes_mapper97_init(nes: &mut nes) -> i32 {
+    let core = nes;
+    core.nes_mapper.mapper_init = Some(nes_mapper_init);
+    core.nes_mapper.mapper_write = Some(nes_mapper_write);
     NES_OK
 }

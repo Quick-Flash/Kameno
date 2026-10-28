@@ -6,33 +6,30 @@ use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_4k, nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    nes_load_prgrom_32k(nes, 0_u8, 0_u16);
-    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    nes_load_prgrom_32k(0_u8, 0_u16, nes);
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
-    nes_load_prgrom_32k(nes, 0_u8, u16::from(data & 0x03));
+unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+    nes_load_prgrom_32k(0_u8, u16::from(data & 0x03), nes);
 }
-unsafe fn nes_mapper_sram(mut nes: *mut nes, mut address: u16, mut data: u8) {
+unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     match address {
         32765 => {
-            nes_load_prgrom_32k(nes, 0_u8, u16::from(data & 1));
+            nes_load_prgrom_32k(0_u8, u16::from(data & 1), nes);
         }
         32766 => {
-            nes_load_chrrom_4k(nes, 0_u8, u16::from(data & 0x0f));
+            nes_load_chrrom_4k(0_u8, u16::from(data & 0x0f), nes);
         }
         32767 => {
-            nes_load_chrrom_4k(nes, 1_u8, u16::from(data & 0x0f));
+            nes_load_chrrom_4k(1_u8, u16::from(data & 0x0f), nes);
         }
         _ => {}
     };
 }
-pub unsafe fn nes_mapper34_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_write = Some(nes_mapper_write as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
-    (*nes).nes_mapper.mapper_sram = Some(nes_mapper_sram as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+pub unsafe fn nes_mapper34_init(nes: &mut nes) -> i32 {
+    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
     NES_OK
 }

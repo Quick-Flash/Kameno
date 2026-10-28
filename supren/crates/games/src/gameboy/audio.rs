@@ -264,7 +264,7 @@ mod tests {
     use super::*;
     use supren_nes::{
         cartridge::Region,
-        instance::{Host, Nes},
+        instance::{Host, HostContext, Nes},
     };
 
     const DAC_BLOCK_FRAMES: usize = 64;
@@ -348,9 +348,9 @@ mod tests {
             std::boxed::Box::leak(std::boxed::Box::new(AudioRing::EMPTY));
         start(ring);
 
-        let mut slot = core::mem::MaybeUninit::<Nes<ToneHost>>::uninit();
-        let mut vm =
-            unsafe { Nes::init_in_place(slot.as_mut_ptr(), ToneHost::new(region)).unwrap() };
+        let context = HostContext::new(ToneHost::new(region));
+        let mut slot = core::mem::MaybeUninit::<Nes<'_, ToneHost>>::uninit();
+        let vm = unsafe { Nes::init_in_place(&mut slot, &context) }.unwrap();
         assert_eq!(
             vm.context().timing.frame_rate,
             match region {
@@ -370,8 +370,8 @@ mod tests {
         let mut audible = false;
 
         for frame in 0..total_frames {
-            vm.as_mut().run_frame();
-            let (_, host) = vm.as_mut().context_and_host();
+            vm.run_frame();
+            let (_, mut host) = vm.context_and_host();
             let count = host.samples_len;
             assert_eq!(count, apu_samples_per_frame, "{region:?} frame {frame}");
             let samples = &host.samples[..count];

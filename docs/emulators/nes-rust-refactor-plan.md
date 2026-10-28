@@ -1,313 +1,253 @@
-<!-- This Source Code Form is subject to the Mozilla Public
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 
-# NES idiomatic Rust refactor
+# NES idiomatic Rust migration plan
 
-## Objective and scope
+Status: planning, revised 2026-10-28. This plan supersedes the zero-raw-pointer
+objective in [nes-pointer-cleanup.md](nes-pointer-cleanup.md) and the previous
+version of this plan. Historical progress remains evidence of individual
+changes, not acceptance of the current implementation or these new stages.
+This revision authorizes planning only; implementation starts separately.
 
-Replace the translated implementation in `supren/crates/supren-nes` with
-maintainable Rust while preserving emulation behavior, supported mappers, and
-the existing firmware integration. This is an incremental migration of the
-current core, not a replacement emulator or a new timing model. Performance is
-measured separately from readability: accept equivalent machine code for a
-useful cleanup, but investigate material execution-time or memory regressions.
+## Objective and constraints
 
-The current public `Nes<H>` and `Host` API is the migration boundary. Keep
-host and firmware on the same emulation algorithms. Preserve NTSC/PAL timing,
-undocumented CPU instructions, mapper side effects, audio, battery persistence,
-and resumable scanline execution. Keep frozen vendor sources and expected
-results unchanged; report discovered behavioral defects separately.
+Make `supren/crates/supren-nes` an ordinary, maintainable Rust emulator:
+cohesive components, meaningful types, explicit ownership, small interfaces,
+safe execution, and readable hardware logic. Reduce unsafe by expressing its
+invariants in types and borrowing. Pointer counts are inventory data, never an
+acceptance target. A documented low-level boundary may retain unsafe when
+removing it would worsen execution time, memory use, or ownership clarity.
 
-The latest integration notes record roughly 30 FPS and a 31 ms frame span on
-Punch-Out at 275 MHz, with audio underruns. The synthetic M33 baseline estimates
-21.1–22.5 ms of work per frame. These are different workloads and measurements;
-neither is a substitute for a new comparison on the same ROM and build.
+Preserve supported mappers, NTSC/PAL timing, undocumented CPU instructions,
+bus access order, IRQ/DMA behavior, MMC2 latches, audio samples, battery data,
+and resumable scanline/strip output. Preserve hardware wrapping explicitly.
+Accuracy fixes and algorithm/dispatch optimizations get separate changes and
+evidence; keep frozen reference sources and expected outputs unchanged.
 
-## Target shape
+No new firmware heap allocation, heapless collections, full framebuffer,
+duplicate ROM/cache, or large construction temporaries. Respect current RAM,
+stack, code-placement, and panic-policy constraints. No speed regression is
+accepted for readability. Do not trade asynchronous overlap or RAM execution
+away to improve an unsafe count. Firmware linkage attributes and shared arena
+boundaries remain legitimate low-level concerns.
 
-- `Nes<H>` coordinates owned `Cpu`, `Ppu`, `Apu`, cartridge/mapper state,
-  timing, and the host. Components have named fields and explicit interfaces.
-- Registers use integer-backed newtypes and named masks/accessors where they
-  improve meaning. Arithmetic explicitly uses wrapping operations where NES
-  hardware wraps. Do not model hardware registers using Rust memory layout.
-- Ordinary execution uses safe methods and references to disjoint state.
-  Split borrows by subsystem instead of handing every helper mutable access
-  to the entire machine. Establish the CPU/bus borrowing shape with a small
-  vertical slice before converting all instructions.
-- Mapper variants own their registers. Use explicit dispatch appropriate to
-  the supported variants; measure enum size and generated dispatch before
-  choosing it over the current table. Avoid a generic type per mapper that
-  duplicates the complete CPU/PPU/APU implementation.
-- Unsafe code is confined to documented in-place initialization, firmware
-  overlay/call boundaries, and any measured storage access that needs it.
-  Every retained unsafe operation has a local validity and aliasing invariant.
-- No new heap allocations, heapless collections, full framebuffer, or second
-  ROM/cache allocation. Keep existing strip output and shared session storage.
+## Starting evidence and unresolved risks
 
-## 0. Establish the comparison and migration inventory
+Current source already contains typed register wrappers, borrowed bus hosts,
+bank offsets/enums, inline mapper state, and owned host ROM data. Build on
+those changes. Confirm actual source before scheduling each stage; old plans
+still describe pointers and unions already removed.
 
-Record current commands, ROM identities, feature sets, output/state digests,
-M33 counts, final firmware code size, session size, and available stack evidence.
-Run existing CPU-vector, core, mapper, cached/direct, and strip-integration
-checks to establish which pass on the starting revision. Record existing
-failures explicitly rather than making the refactor responsible for guessing
-their origin.
+The pointer ledger records moving NES code to XIP Flash, removing the core-1
+packer in favor of synchronous packing, and reducing function-level profiling.
+It records successful debug linkage but no matched device performance for
+those architectural changes. These are unresolved baseline risks. Capture the
+current tree and compare against preserved earlier artifacts before claiming
+performance preservation. Investigate restoration of overlap, RAM placement,
+or diagnostic detail when measurements show a loss; pointer-free source does
+not justify accepting a slowdown. Historical FPS and instruction totals are
+context only, not current acceptance evidence.
 
-Inventory translated exports, extern declarations, unions/bitfields, raw
-pointer ownership, and callers of legacy loading/state APIs. Distinguish
-shipping mapper paths from additional host mappers. Existing historical design
-notes contain superseded hazards; use current source and ELF as evidence.
+## Target design
 
-Deliverable: reproducible baseline and a dependency map identifying which
-legacy APIs can be removed and which require migration.
+- `Nes<H>` orchestrates `Cpu`, `Ppu`, `Apu`, `Cartridge`, `Mapper`, and timing.
+  Each component owns canonical state; avoid shadow representations.
+- Methods receive the state they need. CPU execution borrows CPU separately
+  from its bus; mapper operations receive mapper registers and a narrow view
+  of banking, IRQ, or audio state. Avoid pervasive `&mut NesContext` arguments.
+- Hardware register wrappers expose masks and bit operations. Use small enums
+  for meaningful modes and newtypes for address/bank domains that prevent real
+  mistakes. Keep cheap primitives inside tight arithmetic where clearer.
+- Mapper modules own named registers and safe operations. Preserve current
+  dispatch initially. Compare enum, table, or trait dispatch only in a separate
+  measured experiment; avoid cloning CPU/PPU/APU code for every mapper.
+- Initialization and lifecycle use explicit valid values and owned storage.
+  Ordinary reset, stepping, rendering, and mapper logic are safe Rust.
+- No C translation residue: anonymous wrapper fields, redundant casts,
+  integer promotion chains, unused `mut`, empty matches, duplicate prefixes,
+  or broad lint suppression. Retain intentional layout only with a reason.
 
-## 1. Replace translated register and state representations
+## Stages and acceptance
 
-Start with CPU status flags and controller state. Introduce named Rust types,
-centralize negative/zero flag updates, and replace C integer promotion chains
-with explicit `u8`/`u16` operations. Preserve status push/pull semantics and
-controller serial behavior exactly. Then replace PPU register/scroll unions
-and APU register bitfields in separate changes.
+Complete each stage in coherent, reviewable batches. Record accepted work and
+remaining gates in [nes-rust-refactor-progress.md](nes-rust-refactor-progress.md).
+Existing R0-R7 records remain historical; new work uses I0-I8 identifiers.
 
-Update all affected mapper and test consumers together. Leave raw-pointer
-execution plumbing temporarily in place where required; do not manufacture
-overlapping mutable references to make signatures look safe. Avoid retaining
-two writable representations of the same register.
+### I0: Freeze current behavior, performance, and architecture
 
-Gate: CPU vectors, register/controller edge cases, and existing frame/audio/
-state traces. Measure size/alignment changes on target as well as host.
+Record starting commit plus dirty-tree patch/snapshot, toolchain, feature sets,
+ROM/input identities, runner/ELF hashes, and exact commands. Preserve baseline
+artifacts outside mutable build outputs. Inventory callers, component sizes,
+unsafe operations/contracts, lint allowances, and ownership boundaries.
 
-## 2. Convert CPU execution into safe Rust
+Run existing relevant core, vector, mapper, ROM, audio, and games integration
+checks. Record failures individually. Capture M33 instruction/state results,
+shipping and diagnostics code sections, session RAM, and stack evidence.
+Compare matched device workloads for unresolved XIP/packing changes when
+hardware is available and device actions are authorized in that session.
 
-Implement a small instruction/addressing-mode slice with split CPU and bus
-borrows, then migrate the remaining instructions in reviewable groups. Replace
-unnecessary C ABI declarations with ordinary module calls. Use named helpers
-for addressing, stack operations, flags, and bus-visible read/modify/write
-sequences. Preserve cycle accounting, interrupt priority, dummy accesses,
-page-cross behavior, DMA, and undocumented instructions.
+Deliverable: reproducible comparison, known-failure list, remaining performance
+risks, and dependency map. No historical count becomes a fresh baseline by
+copying it into this document.
 
-Retain the existing dispatch initially. Compare a Rust `match` or other dispatch
-change as a separate performance experiment after the behavior-preserving
-conversion; do not assume that replacing a table improves target execution.
+### I1: Remove translation residue and name actual concepts
 
-Gate: full existing CPU vectors and independent CPU ROMs, bus access-order
-tests, DMA/interrupt tests, and complete-machine digests. Compare target counts
-and hot-code size after each major group, not just host throughput.
+Clean representative CPU, PPU, APU, and mapper modules in separate batches.
+Replace redundant callback casts with direct assignments; omit explicit `()`
+returns; remove unused parameters/locals, empty matches, and needless `mut`.
+Use expression returns, ordinary booleans, and explicit wrapping arithmetic
+where hardware requires it. Preserve truncation, signedness, and bus effects.
 
-## 3. Make cartridge and mapper ownership explicit
+Name anonymous PPU containers and mapper registers by purpose. Rename types
+and fields incrementally (`nes_cpu` to `Cpu`, for example); update diagnostics,
+callers, and placement rules in the same batch. Narrow crate-wide lint allows
+as migrated modules become clean. Do not rewrite arithmetic solely for style.
 
-Replace nullable pointers and callback-presence combinations with explicit
-storage/banking state. Migrate mapper 0 first, then firmware mappers 1/2/3/4/7/9,
-then the remaining host mapper implementations in bounded groups. Keep every
-currently supported mapper available throughout migration using a narrow,
-temporary adapter where needed; both environments use the same converted
-implementation for a shared mapper.
+Gate: relevant existing checks, unchanged behavior, and codegen inspection for
+hot rewrites. Naming-only batches need no invented behavioral tests.
 
-Represent banks as offsets into host storage where appropriate. Keep latch,
-IRQ, write-protection, trainer, and battery behavior explicit. Remove legacy
-allocation/free ownership flags only after their last caller is migrated.
+### I2: Make ordinary functions and callbacks safe
 
-Optimize byte access separately: test whether static host dispatch or a
-resident-bank/page view reduces per-byte callback cost. Any borrowed cache
-view needs a precise eviction lifetime and invalidation rule; never retain a
-pointer into a slot across an operation that can replace it. Preserve mapper
-read side effects and required synchronous SD miss behavior.
+Audit leaves such as palette generation and PRG slice access, then propagate
+safe signatures through mapper loaders, callbacks, CPU/PPU/APU, and orchestration.
+An unsafe signature needs an actual caller-enforced memory-safety precondition;
+recursive mutation through exclusive references alone does not supply one.
 
-Gate: mapper regressions, all existing cached/direct ROM comparisons, battery
-round trips, two-instance independence, and real firmware overlay disassembly.
+Use safe callback types when implementations uphold safety for every input
+allowed by their signature. Where a callback needs a bounded bank or initialized
+state, express that requirement in its argument/owner type. Use `if let` for
+optional hooks instead of presence tests followed by `expect`. Preserve callback
+order and optional-hook semantics; callbacks remain table-dispatched initially.
 
-## 4. Convert the PPU and scanline renderer
+Gate: no hidden unsafe contract moved behind a safe wrapper. Retained operations
+have local validity/aliasing explanations. Signature-only cleanup should retain
+machine code; compare target output where hot call boundaries change.
 
-Give register, scroll, nametable, OAM, tile, and sprite state meaningful types.
-Replace pointer arithmetic with bounded arrays/slices and split state borrows.
-Convert register access first, then background tiles, sprite evaluation and
-composition, and finally scanline orchestration. Keep the current scanline
-approximation and exact CPU/APU/mapper ordering.
+### I3: Establish component ownership with one CPU/bus slice
 
-Preserve the single working scanline, native palette indices, PPUMASK effects,
-MMC2 latch ordering, and strip callback lifetime. Treat tile decoding/caching
-or larger batching as separate measured optimizations with invalidation tests.
+Separate CPU registers/execution state from bus-visible RAM, PPU/APU, cartridge,
+and mapper services. Prototype one load/store instruction, a read/modify/write
+instruction, and an interrupt/DMA interaction through disjoint borrows.
 
-Gate: existing visual/frame digests, mapper latch cases, strip/direct equality,
-and NTSC/PAL state traces. Measure target time and code growth for hot helpers.
+Choose the smallest bus interface that preserves exact ordered accesses and
+existing host cache behavior. Do not introduce per-byte `RefCell` borrowing,
+dynamic dispatch, allocations, or state extraction/reinsertion as a borrow
+workaround. Existing host interior mutability remains an audited boundary.
 
-## 5. Convert the APU
+Gate: access-order/vector coverage and equivalent target cost before migrating
+remaining instructions in groups. Keep opcode dispatch and cycle model stable.
 
-Use named channel state and register types for pulse, triangle, noise, DMC,
-and supported expansion audio. Migrate register access and channel stepping
-separately from mixing. Preserve integer widths, wrapping, frame sequencing,
-IRQ behavior, DMC bus reads, sample counts, and sample values.
+### I4: Give cartridge and mapper state coherent APIs
 
-Gate: audio digests and existing APU ROMs, DMC/IRQ regressions, NTSC/PAL sample
-counts, and the existing long-duration producer/DAC ring simulation. Continue
-to distinguish host audio correctness from device underruns at low FPS.
+Consolidate cartridge metadata, writable storage, bank mappings, mirroring,
+battery state, and mapper registers under explicit owners. Migrate mapper 0,
+then firmware mappers 1/2/3/4/7/9, then remaining host mappers in bounded groups.
+Keep all currently supported variants buildable throughout migration.
 
-## 6. Finish orchestration and remove compatibility scaffolding
+Replace C status codes with `Result<(), BankError>` where failure is real;
+use `()` where operation cannot fail, and `Option` for meaningful absence.
+Use exact-size pages and named bank slots to make bounds structural. Scope
+cache views to their eviction lifetime. Remove obsolete ownership flags and
+loader adapters only after their final caller is migrated.
 
-Move lifecycle, reset, timing, and scanline orchestration onto the owned Rust
-types. Remove duplicate aliases, unused translated exports, opaque FILE stubs,
-unnecessary `extern "C"` declarations, generated bitfields, and obsolete
-loader/state paths after migrating or removing their callers deliberately.
-Remove `c2rust-bitfields` and `extern_types` when no longer needed. Replace
-crate-wide lint allowances with clean code or narrow, justified exceptions.
+Gate: bank switching, bus conflicts, latch/IRQ/protection semantics, battery
+round trips, cached/direct parity, two-instance independence, and target cost.
+Measure mapper-state layout before adopting any tagged aggregate.
 
-Rename modules as their migrations finish rather than doing one large rename
-at the start. Update diagnostic symbol grouping and RAM-function placement
-alongside renamed functions. Keep battery persistence as the public save API.
+### I5: Make PPU and APU state readable and interfaces narrow
 
-Gate: allocation-free in-place firmware initialization, failure/drop paths,
-two instances, no_std linkage, selected-mapper and mapper-all builds, and all
-existing emulator regressions.
+PPU batches: registers/scroll, nametables/banks, background tiles, sprites,
+then scanline orchestration. Use named state and array APIs; fixed-size rows,
+chunks, zipped iteration, and split borrows replace manual index plumbing where
+codegen stays equivalent. Preserve mapper fetch order and scanline approximation.
 
-## Validation and acceptance
+APU batches: channel/register state, frame/channel stepping, DMC/bus access,
+then expansion chips and mixing. Keep canonical integer widths, sample values,
+IRQ ordering, and sample counts. Narrow helpers to channel or expansion state.
+Do not add new caches, batching, or timing algorithms in these conversions.
 
-Each change should convert one coherent piece, use the existing relevant
-tests, and add tests only for uncovered semantics or newly introduced ownership
-boundaries. Compare traces against the baseline; do not regenerate expected
-outputs to conceal differences. A discovered accuracy fix gets its own change
-and explicit revised expectation.
+Gate: existing video/audio/state traces, NTSC/PAL, mapper latch and DMC/IRQ
+cases, strip/direct equality, target instructions, and memory measurements.
 
-Use `cargo test -p supren-nes --lib`, applicable existing emulator xtasks,
-targeted games integration tests, and `cargo xtask nes-m33-bench` as appropriate.
-Build the optimized host runner with `cargo xtask nes-build-reference`.
-For a stable comparison while source edits continue, preserve its executable
-and the target ELF, then use `cargo xtask nes-m33-bench --elf <saved-elf>
---candidate <saved-runner>`. The report records both the ELF hash and whether
-the build was skipped. Default M33 invocation still builds the current source.
-Run firmware builds through xtask. At subsystem milestones run broader tests,
-lint, dependency, license, and panic-policy checks. The current core does not
-automatically become panic-policy checked because it was rewritten: audit
-`panic-policy.toml` and make any coverage expansion an explicit work item.
-Follow checked-path annotation requirements for integration changes.
+### I6: Replace zeroed construction and simplify lifecycle
 
-Preserve SRAM code overlays and the opaque shared-call boundaries that prevent
-cross-image veneers. Inspect the final shipping and diagnostics ELFs, including
-lookup data and compiler-generated helpers. The integration record reports NES
-hot code at 39,926 bytes against a 40,000-byte cap; measure current output and
-resolve any required budget change explicitly rather than silently exceeding it.
-Check full session RAM and stack effects, not only component `size_of` values.
+Introduce explicit constructors/defaults for valid component states, including
+mapper callbacks and enums. Preserve field-wise or equivalent in-place setup
+for large state. Inspect target stack/codegen before accepting constructors;
+`Default` alone does not guarantee cheap construction.
 
-Final acceptance requires the full repository checks, with any pre-existing
-failures clearly recorded, plus matched device runs for the same ROMs, inputs,
-clock, and diagnostics settings. Report FPS, frame-time distribution, deadline
-misses, cache I/O, and audio health. An idiomatic core is complete when the
-translated scaffolding is gone and behavior is preserved; smooth native-rate
-play remains a separate measured performance goal.
+Audit `NesStorage` reinitialization, partial failure, cleanup, and exactly-once
+drop. Return ordinary references where pinning protects no invariant; migrate
+callers together and retain actual address/lifetime guarantees of shared storage.
+Keep narrowly documented `MaybeUninit` initialization/destruction where needed.
 
-## First implementation slice
+Gate: meaningful failure/reinitialization/drop tests, two instances, no new
+allocation, and measured target stack/session size.
 
-Complete stage 0, then convert CPU status storage/accessors and negative/zero
-updates across the CPU and their consumers. Keep instruction dispatch, bus
-callbacks, timing, and overlay boundaries unchanged. This establishes the
-register conventions and comparison process before the ownership migration.
+### I7: Finish module/API migration and retire compatibility code
 
-## Delegated execution and model routing
+Move finished components into focused modules; separate emulator state from
+host runners, diagnostics, cartridge parsing, and output adapters. Reduce public
+internals once callers use intentional APIs. Remove translated aliases, obsolete
+loaders, redundant reborrows, unnecessary layout constraints, and stale docs.
+Finish narrowing lint allowances; each remaining allowance needs a concrete use.
+Keep shared arena/linker machinery isolated in integration modules.
 
-Executing this plan authorizes subagents and model overrides for the bounded
-tasks below. The lead owns architecture, integration, acceptance, and the
-progress ledger. Workers implement task cards; they do not redefine scope or
-accept their own results. Model names below are available-session defaults,
-not a price guarantee. Check available models at run start and record the
-actual mapping. If a tier is unavailable, use an available suitable model and
-record the fallback; do not change user configuration to enable one.
+Gate: firmware-selected features and mapper-all, host tooling and games callers,
+no_std linkage, coherent public API, and reviewed remaining unsafe inventory.
 
-| Tier | Default model | Appropriate work |
-| --- | --- | --- |
-| Small bounded worker | `gpt-6-luna`, medium reasoning | Source inventory, baseline command execution, mechanical conversions following an accepted pattern, simple mapper conversions, documentation and lint cleanup |
-| Implementation worker | `gpt-6.1-sol`, high reasoning | CPU instruction groups, component migrations with established interfaces, mapper groups, regression diagnosis |
-| Architecture/review | Lead session model; `gpt-6-astra` high reasoning for difficult bounded reviews | Borrowing and ownership design, unsafe invariants, cache lifetime changes, interrupt/timing coupling, overlay faults, unresolved semantic differences |
+### I8: Final behavior and performance acceptance
 
-Use the least expensive suitable available tier, accounting for retries and
-review cost. Do not send all implementation to the strongest model or all
-emulator semantics to the smallest one. Escalate a task after two unsuccessful
-bounded attempts, or immediately when its interface/invariant is unclear.
-Do not repeatedly rerun expensive suites while the same known failure remains.
+Run full repository checks and compare final artifacts to I0 plus any unresolved
+pre-pointer-cleanup performance baseline. Document pre-existing failures rather
+than silently waiving them. Final acceptance includes matched device evidence;
+unavailable hardware leaves that gate pending, while independent work continues.
 
-### Work queue and dependencies
+Completion means named owned components, narrow interfaces, safe ordinary
+execution, explicit construction/lifecycle, translated scaffolding removed, and
+preserved behavior, speed, RAM, stack, and supported features. No pointer-count
+or unsafe-count target substitutes for those requirements.
 
-| Card | Work and prerequisite | Routing and acceptance owner |
-| --- | --- | --- |
-| R0a | Inventory APIs, generated constructs, callers, feature coverage; no prerequisite | Small worker; lead verifies source conclusions |
-| R0b | Capture existing tests, benchmark artifacts and build/memory evidence; no prerequisite | Small worker; lead checks baseline failures and provenance |
-| R1a | Design and convert CPU status/controller representation; R0 | Lead specifies representation; implementation worker converts; lead reviews |
-| R1b | PPU register representations; R1a conventions | Implementation worker; lead reviews bit/scroll semantics |
-| R1c | APU register representations; R1a conventions | Implementation worker; lead reviews integer semantics |
-| R2a | Prove CPU/bus split-borrow design with a small instruction slice; R1a | Lead implements or assigns architecture tier; lead accepts before fan-out |
-| R2b | Convert remaining instructions in groups; R2a | Implementation worker; small worker only for demonstrated repetitive patterns |
-| R3a | Design mapper/storage ownership and convert mapper 0; R0 and stable CPU/bus interface | Lead/architecture tier establishes contract |
-| R3b | Convert firmware mappers then host mappers in separate groups; R3a | Small worker for simple bank-switch mappers; implementation worker for latch/IRQ/audio mappers; lead accepts |
-| R3c | Experiment with reducing cartridge read dispatch; R3a and matched baseline | Implementation worker; architecture review of cache lifetimes; lead accepts measured result |
-| R4 | PPU register access, tiles, sprites, orchestration as separate cards; R1b and stable bus/mapper interface | Implementation worker; architecture review of timing/latches |
-| R5 | APU channels, DMC and mixing as separate cards; R1c and stable bus interface | Implementation worker; architecture review of DMC/IRQ coupling |
-| R6 | Lifecycle conversion and legacy removal; R2–R5 complete | Lead handles ownership changes; small worker handles approved cleanup |
-| R7 | Final regressions, ELF/memory audit and matched device evidence; R6 | Small worker collects evidence; lead resolves and accepts results |
+## Measurement rules and execution record
 
-These cards refine the stages above; they do not require converting every PPU
-or APU register before CPU work starts. Reassess dependencies against the
-actual code before scheduling each card.
+Use existing commands from current xtask/harness documentation. Core entry
+points include `cargo test -p supren-nes --lib`, `cargo xtask nes-build-reference`,
+and `cargo xtask nes-m33-bench`. The M33 tool supports preserved artifacts via
+`--elf <saved-elf> --candidate <saved-runner>`; confirm current CLI before use.
+Run firmware builds through `cargo xtask`. At milestones include relevant games
+checks, release linkage, formatting, Clippy, unused dependencies, licenses, and
+panic-policy checks. Expand panic-policy coverage only as an explicit work item.
 
-### Safe concurrency and handoffs
+Compare matching toolchain, optimization/features, ROMs/inputs, frame windows,
+clock, cache setup, and diagnostics. M33 instruction counts measure synthetic
+work; they do not measure Flash contention, SD misses, or lost core overlap.
+Hot-path changes need target assembly or counts; bus, placement, scheduling, or
+cache changes need matched device evidence. Record code/RAM/stack deltas even
+when execution time is unchanged. No arbitrary slowdown allowance: investigate
+repeatable regressions; acceptance needs unchanged or better cost within stated
+measurement uncertainty. Rework or defer changes that fail this gate.
 
-Use at most three workers plus the lead, subject to session limits. Start
-with parallel read-only inventory and baseline collection. Parallelize edits
-only when file ownership and interfaces are disjoint. Shared `nes.rs`, CPU,
-mapper interfaces, manifests, linker sections, and diagnostic wiring each
-have one writer at a time. The lead serializes common-type changes before
-dispatching their consumers. A worker must not revert another worker's work.
+Device reports include core/display/frame timings and distributions, FPS,
+deadline misses, audio dry/overflow counters, SD errors, and cache activity.
+Behavioral traces include video, audio, and state; never regenerate expectations
+merely to pass. Add tests for uncovered semantics and ownership boundaries,
+using existing tests for mechanical cleanup.
 
-Run one firmware build/link or benchmark producer at a time when they share
-output paths. Integrate and validate a coherent card before assigning dependent
-work. Use isolated worktrees only when they actually reduce interference and
-the session permits their creation.
+For each batch record stage, files, baseline provenance, checks/results,
+performance and memory deltas, unresolved risks, and next action. Preserve
+historical evidence; supersede stale status explicitly. Shared component/API
+changes have one writer. This document sets no model-routing or delegation
+policy; follow active session instructions. Hardware flashing/control needs
+active-session authorization. Continue routine implementation decisions without
+stage-by-stage approval when execution is requested.
 
-Each assignment includes:
+First implementation batch: I0 inventory/baseline, then I1 callback assignment
+and empty-match cleanup plus I2 safe leaf helpers. Establish component borrowing
+in I3 before broad CPU or mapper architectural migration.
 
-- Card ID, exact objective, prerequisite revision/state, and owned files.
-- Accepted type/interface pattern, behavior invariants, and forbidden changes.
-- Required focused checks and artifact paths; baseline failures to distinguish.
-- Completion report: changed files, actual model, commands and exit statuses,
-  evidence locations, performance/size changes if measured, remaining risks.
+Bounded starter tasks: [Luna mapper-registration goals](nes-luna-starter-goal.md)
+split mechanical I1 work into four single-file edits and one combined validation
+task, without accepting broader I0/I8 gates.
 
-Give workers a concise self-contained handoff rather than the full conversation
-when possible. The lead reads each diff and checks evidence before marking
-the card accepted. Unsafe, timing, cache, and overlay changes require explicit
-lead review even if all tests pass. Additional independent review is warranted
-for those changes; routine renames do not require a second expensive agent.
-
-### Durable progress and completion
-
-At execution start create `docs/emulators/nes-rust-refactor-progress.md` with
-the starting revision, model mapping, baseline failures, and a card table.
-Track pending/in-progress/review/accepted/blocked states, dependencies, files,
-actual checks, artifact paths and next action. Update it after each accepted
-card and before a context handoff. Keep detailed logs in `target/` and summarize
-their provenance in the ledger. Record model/usage data only when exposed by
-the tools; do not invent cost or token totals.
-
-Continue through accepted cards without requesting routine approval between
-stages. Follow actual environment permission boundaries. Hardware validation
-requires an available device and authorization to flash/control it; prepare
-host artifacts and complete independent work while that evidence is unavailable.
-Do not label unavailable device checks as passed, silently waive failing gates,
-or mark the entire goal complete with required cards outstanding. If progress
-requires user input, state the exact missing dependency and the remaining work.
-
-### Ready-to-run goal
-
-> Complete the NES idiomatic Rust refactor in
-> `docs/emulators/nes-rust-refactor-plan.md`, including its delegated execution
-> policy and validation gates. You are authorized to delegate bounded tasks
-> to subagents, select the specified model tiers with available-model fallbacks,
-> and integrate their work. Prefer cheaper models for well-specified mechanical
-> work; retain architecture, unsafe/timing review, and final acceptance with the
-> lead. Establish the baseline, maintain the progress ledger, and execute all
-> stages rather than stopping after the first cleanup. Preserve supported
-> behavior, mapper coverage, audio, no_std/in-place ownership, RAM limits, strip
-> rendering, and overlay safety. Measure performance and memory as prescribed;
-> do not claim that readability alone improves FPS or weaken tests to finish.
-> Continue autonomously through routine implementation decisions and checks.
-> Do not flash hardware without authorization in the active session. Finish
-> with reviewed code, updated documentation, validation evidence, and a clear
-> account of performance and any externally blocked checks. Mark the goal
-> complete only when its required acceptance gates are satisfied.
+Larger execution batches: [NES implementation goals N1-N6](nes-idiomatic-goals.md).

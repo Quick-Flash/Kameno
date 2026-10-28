@@ -461,6 +461,19 @@ pub trait GamePlugin: Sized {
         unsafe { destination.write(Self::new_session(ctx, data)) };
     }
 
+    /// Initialize session through a safe value move when in-place construction
+    /// is not needed by the game.
+    #[inline(never)]
+    #[no_panic]
+    fn initialize_session(
+        slot: &mut InPlaceSlot<Self>,
+        ctx: SessionContext,
+        data: &GameData<Self>,
+    ) {
+        // SAFETY: this method owns the empty slot and initializer fully writes it.
+        unsafe { slot.initialize(|destination| Self::init_session(destination, ctx, data)) };
+    }
+
     /// Optional post-construction hook — called once after `new_session`
     /// for games that need a separate start step (replaces the Balmung
     /// special-case in the old `enter_game`).

@@ -11,11 +11,14 @@
 #![allow(unused_mut)]
 #![allow(unused_variables)]
 
+#[cfg(not(target_os = "none"))]
+extern crate alloc;
+
 pub mod bench;
 pub mod bus;
 pub mod cartridge;
 pub mod instance;
-pub use instance::{BatteryError, Host, InitError, Nes};
+pub use instance::{BatteryError, Host, InitError, Nes, NesStorage};
 #[cfg(test)]
 mod cpu_test_bus;
 #[cfg(test)]
@@ -23,7 +26,6 @@ mod cpu_vectors;
 pub mod nes;
 pub mod nes_apu;
 pub mod nes_cpu;
-pub mod nes_default;
 pub mod nes_mapper;
 pub mod nes_ppu;
 pub mod nes_rom;

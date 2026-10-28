@@ -442,9 +442,10 @@ impl Oam {
     #[inline(always)]
     pub fn sprite(&self, index: u8) -> Sprite {
         let start = usize::from(index & 0x3f) * 4;
-        // SAFETY: the masked sprite index is below 64, so `start` is at most
-        // 252 and the four-byte record fits in OAM. `[u8; 4]` has alignment 1.
-        let [y, tile, attributes, x] = unsafe { *self.0.as_ptr().add(start).cast::<[u8; 4]>() };
+        let y = self.0[start];
+        let tile = self.0[start + 1];
+        let attributes = self.0[start + 2];
+        let x = self.0[start + 3];
         Sprite {
             y,
             tile: SpriteTile::from_bits(tile),
@@ -724,15 +725,12 @@ mod tests {
         assert_eq!(core::mem::size_of::<nes_joypad>(), 6);
         assert_eq!(core::mem::align_of::<nes_joypad>(), 2);
         assert_eq!(core::mem::offset_of!(crate::nes::nes_cpu, status), 6);
-        // Includes the owned 16-byte instruction fetch line and its tag.
-        let expected_cpu_size = if core::mem::size_of::<usize>() == 8 {
-            2128
-        } else {
-            2108
-        };
-        assert_eq!(
-            core::mem::size_of::<crate::nes::nes_cpu>(),
-            expected_cpu_size
-        );
+        // Fixed-width bank enums replace pointers; host and ARM share this layout.
+        // Includes the 16-byte fetch line/tag, four banks, and controller state.
+        assert_eq!(core::mem::size_of::<crate::nes::PrgBank>(), 8);
+        assert_eq!(core::mem::align_of::<crate::nes::PrgBank>(), 4);
+        assert_eq!(core::mem::offset_of!(crate::nes::nes_cpu, prg_banks), 36);
+        assert_eq!(core::mem::size_of::<crate::nes::nes_cpu>(), 76);
+        assert_eq!(core::mem::align_of::<crate::nes::nes_cpu>(), 4);
     }
 }

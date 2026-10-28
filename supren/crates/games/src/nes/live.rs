@@ -4,7 +4,7 @@
 
 //! Live NES cartridge browser and scanline-paced renderer.
 
-use core::pin::Pin;
+use core::mem::MaybeUninit;
 use embassy_time::Instant;
 use embedded_graphics::{
     draw_target::DrawTarget, geometry::Point, prelude::*, primitives::Rectangle, text::Alignment,
@@ -12,7 +12,7 @@ use embedded_graphics::{
 use multi_mono_font::MultiMonoTextStyle;
 use supren_nes::{
     cartridge::Region,
-    instance::{InitError, Nes},
+    instance::{HostContext, InitError, Nes},
 };
 use supren_no_panic::{no_panic, panic_unproven};
 use supren_render::Rgb444;
@@ -20,6 +20,7 @@ use supren_render::Rgb444;
 use crate::{
     ScoresMeta,
     gameboy::{
+        audio::AudioRing,
         cart::cache::SectorCache,
         store::{self, LIST_MAX, OpenError, RomFolder, RomLayout, RomName, RomStore},
     },
@@ -49,15 +50,24 @@ enum Phase {
     Playing,
 }
 
-/// Session handle stays small; pinned machine, RAM, audio and cache use the
+/// Session handle stays small; machine, RAM, audio and cache use the
 /// existing exclusive session scratch.
 pub struct NesLive {
-    scratch: usize,
-    pool: usize,
-    pool_len: usize,
+    vm_slot: Option<&'static mut core::mem::MaybeUninit<Nes<'static, NesHost>>>,
+    host_slot: Option<&'static mut MaybeUninit<HostContext<NesHost>>>,
+    cache_tables: Option<&'static mut crate::gameboy::cart::cache::CacheTables>,
+    prg_ram: Option<&'static mut [u8; super::host::PRG_RAM_BYTES]>,
+    chr_ram: Option<&'static mut [u8; super::host::CHR_RAM_BYTES]>,
+    audio_samples: Option<&'static mut [u8; super::host::AUDIO_SAMPLES_MAX]>,
+    audio_ring: Option<&'static AudioRing>,
+    profiler: Option<&'static mut super::diag::Samples>,
+    roms: Option<&'static mut [RomName; LIST_MAX]>,
+    pool: Option<&'static mut [u8]>,
+    scratch_held: bool,
     store: Option<&'static dyn RomStore>,
     card_held: bool,
     vm_live: bool,
+    host_live: bool,
     current: RomName,
     phase: Phase,
     count: usize,
@@ -75,16 +85,30 @@ pub struct NesLive {
     frame_start_us: u32,
 }
 
+// SAFETY: every reference into session scratch is covered by the exclusive
+// `session_scratch` lease. Only this live session accesses its VM and
+// host context; no reference is published to another task or core.
+unsafe impl Send for NesLive {}
+
 impl NesLive {
     #[no_panic]
     fn empty() -> Self {
         Self {
-            scratch: 0,
-            pool: 0,
-            pool_len: 0,
+            vm_slot: None,
+            host_slot: None,
+            cache_tables: None,
+            prg_ram: None,
+            chr_ram: None,
+            audio_samples: None,
+            audio_ring: None,
+            profiler: None,
+            roms: None,
+            pool: None,
+            scratch_held: false,
             store: None,
             card_held: false,
             vm_live: false,
+            host_live: false,
             current: RomName::EMPTY,
             phase: Phase::Message("NES needs session scratch"),
             count: 0,
@@ -104,31 +128,69 @@ impl NesLive {
     }
 
     #[no_panic]
-    fn scratch_mut(&mut self) -> Option<&mut NesScratch> {
-        if self.scratch == 0 {
-            return None;
-        }
-        // SAFETY: the session owns `TAKEN` until `release_session`; all uses
-        // are synchronous on the active GamePlugin call.
-        Some(unsafe { &mut *(self.scratch as *mut NesScratch) })
+    fn install_scratch(&mut self, scratch: &'static mut NesScratch, pool: &'static mut [u8]) {
+        let NesScratch {
+            vm,
+            host,
+            cache_tables,
+            prg_ram,
+            chr_ram,
+            audio_samples,
+            audio,
+            profiler,
+            roms,
+        } = scratch;
+        self.vm_slot = Some(vm);
+        self.host_slot = Some(host);
+        self.cache_tables = Some(cache_tables);
+        self.prg_ram = Some(prg_ram);
+        self.chr_ram = Some(chr_ram);
+        self.audio_samples = Some(audio_samples);
+        self.audio_ring = Some(audio);
+        self.profiler = Some(profiler);
+        self.roms = Some(roms);
+        self.pool = Some(pool);
+        self.scratch_held = true;
     }
 
     #[no_panic]
-    fn vm_ptr(&self) -> Option<*mut Nes<NesHost>> {
-        if !self.vm_live || self.scratch == 0 {
-            return None;
+    fn clear_scratch(&mut self) {
+        self.vm_slot = None;
+        self.host_slot = None;
+        self.cache_tables = None;
+        self.prg_ram = None;
+        self.chr_ram = None;
+        self.audio_samples = None;
+        self.audio_ring = None;
+        self.profiler = None;
+        self.roms = None;
+        self.pool = None;
+        self.scratch_held = false;
+    }
+
+    #[panic_unproven(reason = "takes exclusive emulator storage from shared session buffers")]
+    fn ensure_scratch(&mut self) -> bool {
+        if self.pool.is_some() && self.vm_slot.is_some() && self.cache_tables.is_some() {
+            return true;
         }
-        // SAFETY: session owns scratch while VM is live.
-        Some(unsafe { (*(self.scratch as *mut NesScratch)).vm.as_mut_ptr() })
+        if self.scratch_held {
+            crate::session_scratch::release();
+            self.clear_scratch();
+        }
+        let Some((scratch, pool)) = crate::session_scratch::take_nes() else {
+            return false;
+        };
+        self.install_scratch(scratch, pool);
+        true
     }
 
     #[panic_unproven(reason = "calls the firmware's SD card through RomStore")]
     fn refresh_list(&mut self) {
-        let (Some(store), Some(scratch)) = (self.store, self.scratch_mut()) else {
+        let (Some(store), Some(roms)) = (self.store, self.roms.as_deref_mut()) else {
             self.phase = Phase::Message("SD card unavailable");
             return;
         };
-        let listed = store.list(RomFolder::Nes, &mut scratch.roms);
+        let listed = store.list(RomFolder::Nes, roms);
         super::diag::listed(listed);
         self.phase = match listed {
             None => Phase::Message("No /NES folder on the SD card"),
@@ -145,8 +207,7 @@ impl NesLive {
     #[no_panic]
     fn selected_name(&mut self) -> Option<RomName> {
         let selected = self.selected;
-        let scratch = self.scratch_mut()?;
-        scratch.roms.get(selected).copied()
+        self.roms.as_deref()?.get(selected).copied()
     }
 
     #[panic_unproven(reason = "ROM initialization reads the SD card through the cache")]
@@ -164,7 +225,7 @@ impl NesLive {
             self.phase = Phase::Message("SD card unavailable");
             return;
         };
-        if self.scratch == 0 || self.pool == 0 {
+        if !self.ensure_scratch() {
             self.phase = Phase::Message("NES session scratch unavailable");
             return;
         }
@@ -186,22 +247,14 @@ impl NesLive {
         }
         super::diag::opened(name.as_str(), true, layout.extent_count);
         super::diag::phase(name.as_str(), "session");
-        // SAFETY: pointers refer to exclusive, aligned subregions returned by
-        // take_nes; their lifetimes last until drop_vm and release_session.
-        let scratch_ptr = self.scratch as *mut NesScratch;
-        let pool_ptr = self.pool as *mut u8;
-        let pool_len = self.pool_len;
-        let (vm, cache_tables, prg_ram, chr_ram, audio_samples, audio) = unsafe {
-            (
-                (*scratch_ptr).vm.as_mut_ptr(),
-                &mut (*scratch_ptr).cache_tables,
-                &mut (*scratch_ptr).prg_ram,
-                &mut (*scratch_ptr).chr_ram,
-                &mut (*scratch_ptr).audio_samples,
-                &(*scratch_ptr).audio,
-            )
-        };
-        let pool = unsafe { core::slice::from_raw_parts_mut(pool_ptr, pool_len) };
+        let pool = self.pool.take().unwrap();
+        let vm = self.vm_slot.take().unwrap();
+        let host_slot = self.host_slot.take().unwrap();
+        let cache_tables = self.cache_tables.take().unwrap();
+        let prg_ram = self.prg_ram.take().unwrap();
+        let chr_ram = self.chr_ram.take().unwrap();
+        let audio_samples = self.audio_samples.take().unwrap();
+        let audio = self.audio_ring.take().unwrap();
         let mut cache = SectorCache::new(pool, cache_tables, store, super::diag::card_read);
         cache.configure_rom(layout);
         if cache.configure_ram(0, None).is_err() {
@@ -211,34 +264,52 @@ impl NesLive {
         }
         super::diag::phase(name.as_str(), "cache-ready");
         let host = NesHost::new(cache, prg_ram, chr_ram, audio_samples, audio);
-        // SAFETY: `vm` points to uninitialized pinned storage in the shared
-        // session scratch, valid until this session releases it.
+        let context_ptr = host_slot.as_mut_ptr();
+        // SAFETY: host_slot is exclusively leased static scratch and uninitialized.
+        unsafe { context_ptr.write(HostContext::new(host)) };
+        self.host_live = true;
+        // SAFETY: scratch lease keeps host context initialized and unmoved until VM drop.
+        let context: &'static HostContext<NesHost> = unsafe { &*context_ptr };
         super::diag::phase(name.as_str(), "before-core-init");
-        let mut nes = match unsafe { Nes::init_in_place(vm, host) } {
+        let nes = match unsafe { Nes::init_in_place(vm, context) } {
             Ok(nes) => {
                 super::diag::phase(name.as_str(), "core-ready");
                 nes
             }
             Err(error) => {
                 super::diag::error(name.as_str(), init_error(error));
+                // SAFETY: failed init leaves vm uninitialized and host is initialized.
+                unsafe { host_slot.assume_init_drop() };
+                *host_slot = MaybeUninit::uninit();
+                self.host_live = false;
+                self.vm_slot = Some(vm);
+                self.host_slot = Some(host_slot);
                 self.phase = Phase::Message(init_error(error));
                 return;
             }
         };
         self.vm_live = true;
-        let battery_len = nes.as_ref().battery_len();
+        let battery_len = nes.battery_len();
         super::diag::phase(name.as_str(), "battery-load");
         if battery_len != 0
-            && let Err(error) = super::battery::load(nes.as_mut(), store, &name)
+            && let Err(error) = super::battery::load(nes, store, &name)
         {
             super::diag::error(name.as_str(), error.message());
-            self.drop_vm();
+            // SAFETY: no VM reference remains; host outlived VM teardown.
+            unsafe { vm.assume_init_drop() };
+            self.vm_live = false;
+            // SAFETY: initialized host context has no remaining VM borrow.
+            unsafe { host_slot.assume_init_drop() };
+            *host_slot = MaybeUninit::uninit();
+            self.host_live = false;
+            self.vm_slot = Some(vm);
+            self.host_slot = Some(host_slot);
             self.phase = Phase::Message(error.message());
             return;
         }
-        self.region = nes.as_ref().cartridge().region;
-        let info = nes.as_ref().cartridge();
-        nes.as_mut().host_mut().set_region(self.region);
+        self.region = nes.cartridge().region;
+        let info = nes.cartridge();
+        nes.host_mut().set_region(self.region);
         super::diag::started(
             name.as_str(),
             info.mapper,
@@ -250,13 +321,16 @@ impl NesLive {
         );
         self.current = name;
         super::diag::phase(name.as_str(), "started");
+        let _ = nes;
+        self.vm_slot = Some(vm);
+        self.host_slot = Some(host_slot);
+        self.audio_ring = Some(audio);
         self.phase = Phase::Playing;
         self.frame_started = false;
         self.frame_complete = false;
         self.frame_next_line = 0;
         self.first_draws = 0;
-        let ring = unsafe { &(*scratch_ptr).audio };
-        crate::gameboy::audio::start(ring);
+        crate::gameboy::audio::start(audio);
         self.audio_live = true;
         self.wake_audio = true;
         self.dc_q16 = 0;
@@ -266,10 +340,15 @@ impl NesLive {
 
     #[panic_unproven(reason = "battery writes reach the SD card through RomStore")]
     fn save_battery(&mut self) -> bool {
-        let (Some(store), Some(vm)) = (self.store, self.vm_ptr()) else {
+        let (Some(store), Some(vm_slot)) = (self.store, self.vm_slot.as_deref_mut()) else {
             return false;
         };
-        let nes = unsafe { Pin::new_unchecked(&mut *vm) };
+        if !self.vm_live {
+            return false;
+        }
+        // SAFETY: vm_live is set only after successful initialization; the
+        // session keeps its storage fixed until drop_vm.
+        let nes = unsafe { vm_slot.assume_init_mut() };
         let current = self.current;
         if let Err(error) = super::battery::save(nes, store, &current) {
             super::diag::error(current.as_str(), error.message());
@@ -285,16 +364,22 @@ impl NesLive {
             crate::gameboy::audio::stop();
             self.audio_live = false;
         }
-        if !self.vm_live {
-            return;
+        if self.vm_live {
+            if let Some(vm_slot) = self.vm_slot.as_deref_mut() {
+                // SAFETY: vm_live means init_in_place initialized this VM;
+                // no runner or callback can use it after this synchronous call.
+                unsafe { vm_slot.assume_init_drop() };
+            }
+            self.vm_live = false;
         }
-        if self.scratch != 0 {
-            let scratch = unsafe { &mut *(self.scratch as *mut NesScratch) };
-            // SAFETY: vm_live means init_in_place initialized this pinned VM;
-            // no runner or callback can use it after this synchronous call.
-            unsafe { core::ptr::drop_in_place(scratch.vm.as_mut_ptr()) };
+        if self.host_live {
+            if let Some(host_slot) = self.host_slot.as_deref_mut() {
+                // SAFETY: VM teardown ended its borrow before HostContext drop.
+                unsafe { host_slot.assume_init_drop() };
+                *host_slot = MaybeUninit::uninit();
+            }
+            self.host_live = false;
         }
-        self.vm_live = false;
     }
 
     #[no_panic]
@@ -304,11 +389,9 @@ impl NesLive {
             store::release_card();
             self.card_held = false;
         }
-        if self.scratch != 0 {
+        if self.scratch_held {
             crate::session_scratch::release();
-            self.scratch = 0;
-            self.pool = 0;
-            self.pool_len = 0;
+            self.clear_scratch();
         }
     }
 
@@ -361,12 +444,11 @@ impl NesLive {
             Phase::List => {
                 let selected = self.selected;
                 let count = self.count;
-                if let Some(scratch) = self.scratch_mut() {
+                if let Some(roms) = self.roms.as_deref() {
                     let first = selected
                         .saturating_sub(LIST_ROWS / 2)
                         .min(count.saturating_sub(LIST_ROWS));
-                    for (row, (index, name)) in scratch
-                        .roms
+                    for (row, (index, name)) in roms
                         .iter()
                         .enumerate()
                         .take(count)
@@ -406,6 +488,7 @@ fn init_error(error: InitError) -> &'static str {
         InitError::Header(_) => "Bad NES ROM header",
         InitError::UnsupportedMapper(_) | InitError::UnsupportedBoard => "Cartridge not supported",
         InitError::InsufficientRam => "Not enough NES session memory",
+        InitError::AlreadyInitialized => "NES storage already initialized",
     }
 }
 
@@ -421,28 +504,28 @@ impl GamePlugin for NesLive {
     type Scores = ();
     type Save = ();
 
-    #[no_panic]
-    fn new_session(_ctx: SessionContext, _data: &GameData<Self>) -> Self {
-        Self::empty()
-    }
-
     #[panic_unproven(reason = "takes shared session storage and card service")]
-    unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
+    fn new_session(_ctx: SessionContext, _data: &GameData<Self>) -> Self {
         let mut this = Self::empty();
         this.store = store::rom_store();
         if this.store.is_none() {
             this.phase = Phase::Message("SD card unavailable");
         } else if let Some((scratch, pool)) = crate::session_scratch::take_nes() {
-            set_nes_code_base();
-            this.scratch = scratch as *mut NesScratch as usize;
-            this.pool = pool.as_mut_ptr() as usize;
-            this.pool_len = pool.len();
+            this.install_scratch(scratch, pool);
             this.phase = Phase::WaitCard;
         } else {
             this.phase = Phase::Message("NES session is busy");
         }
-        // SAFETY: caller supplies uninitialized, aligned session storage.
-        unsafe { destination.write(this) };
+        this
+    }
+
+    #[no_panic]
+    fn initialize_session(
+        slot: &mut crate::plugin::InPlaceSlot<Self>,
+        ctx: SessionContext,
+        data: &GameData<Self>,
+    ) {
+        slot.initialize_value(Self::new_session(ctx, data));
     }
 
     #[panic_unproven(reason = "reads ROM files and initializes the NES core")]
@@ -604,78 +687,80 @@ impl GamePlugin for NesLive {
         if screen_bottom <= top {
             return true;
         }
-        let Some(vm) = self.vm_ptr() else {
+        if !self.vm_live {
+            return true;
+        }
+        let Self {
+            vm_slot,
+            profiler,
+            buttons: session_buttons,
+            frame_started,
+            frame_start_us,
+            frame_next_line,
+            frame_complete,
+            dc_q16,
+            ..
+        } = self;
+        let (Some(vm_slot), Some(samples)) = (vm_slot.as_deref_mut(), profiler.as_deref_mut())
+        else {
             return true;
         };
-        let mut nes = unsafe { Pin::new_unchecked(&mut *vm) };
-        let buttons = super::diag::joypad().unwrap_or(self.buttons);
+        // SAFETY: vm_live is set after successful initialization. The VM slot
+        // remains in exclusive session storage until drop_vm.
+        let nes = unsafe { vm_slot.assume_init_mut() };
+        let buttons = super::diag::joypad().unwrap_or(*session_buttons);
         let target_end = ((screen_bottom - top).clamp(0, VIEW_HEIGHT) as usize)
             .saturating_add(FIRST_SOURCE_LINE)
             .min(LAST_SOURCE_LINE);
-        nes.as_mut()
-            .host_mut()
+        nes.host_mut()
             .begin_strip(buf.rows, buf.window_y0, buf.display_h);
-        if !self.frame_started {
-            nes.as_mut().set_buttons(buttons);
-            self.frame_started = true;
-            self.frame_start_us = Instant::now().as_micros() as u32;
+        if !*frame_started {
+            nes.set_buttons(buttons);
+            *frame_started = true;
+            *frame_start_us = Instant::now().as_micros() as u32;
         }
         // Sampling is enabled only around this synchronous CPU advancement;
         // it is disabled before this strip call can return or migrate.
-        let samples = unsafe { &mut (*(self.scratch as *mut NesScratch)).profiler };
         let sampled = super::diag::draw_begin(samples);
         #[cfg(feature = "nes-diagnostics")]
         let core_t0 = Instant::now();
         let mut complete = false;
-        while self.frame_next_line < target_end && !complete {
-            complete = nes.as_mut().step_scanline();
-            self.frame_next_line = if complete {
+        while *frame_next_line < target_end && !complete {
+            complete = nes.step_scanline();
+            *frame_next_line = if complete {
                 LAST_SOURCE_LINE + 8
             } else {
-                usize::from(nes.as_ref().context().scanline)
+                usize::from(nes.context().scanline)
             };
         }
         if target_end == LAST_SOURCE_LINE && !complete {
             while !complete {
-                complete = nes.as_mut().step_scanline();
+                complete = nes.step_scanline();
             }
         }
         #[cfg(feature = "nes-diagnostics")]
         super::diag::core_time(core_t0.elapsed().as_micros() as u32);
         super::diag::draw_end(sampled);
         if complete {
-            let elapsed = (Instant::now().as_micros() as u32).wrapping_sub(self.frame_start_us);
+            let elapsed = (Instant::now().as_micros() as u32).wrapping_sub(*frame_start_us);
             super::diag::frame_done(elapsed, samples);
-            let host = nes.as_mut().host_mut();
+            let mut host = nes.host_mut();
             let (ring, samples) = host.take_audio_samples();
             #[cfg(feature = "nes-diagnostics")]
             let audio_t0 = Instant::now();
-            crate::gameboy::audio::push_nes(ring, samples, &mut self.dc_q16);
+            crate::gameboy::audio::push_nes(ring, samples, dc_q16);
             #[cfg(feature = "nes-diagnostics")]
             super::diag::audio_time(audio_t0.elapsed().as_micros() as u32);
         }
         #[cfg(feature = "nes-diagnostics")]
         let pack_t0 = Instant::now();
-        nes.as_mut().host_mut().end_strip();
+        nes.host_mut().end_strip(buf.rows);
         #[cfg(feature = "nes-diagnostics")]
         super::diag::pack_end_time(pack_t0.elapsed().as_micros() as u32);
-        self.frame_complete = complete;
+        *frame_complete = complete;
         true
     }
 }
-
-#[cfg(target_os = "none")]
-#[no_panic]
-fn set_nes_code_base() {
-    unsafe extern "C" {
-        static __nes_code_start: u8;
-    }
-    super::diag::code_loaded((&raw const __nes_code_start) as usize as u32);
-}
-
-#[cfg(not(target_os = "none"))]
-#[no_panic]
-fn set_nes_code_base() {}
 
 /// Core serializes controller 1 from bit 15 (A) through bit 8 (Right).
 #[no_panic]
@@ -753,7 +838,7 @@ mod plugin_bench_tests {
     use std::{boxed::Box, vec};
     use supren_nes::{
         bench::{self, BenchCase, BenchHost},
-        instance::Host,
+        instance::{Host, HostContext},
     };
 
     use crate::{
@@ -818,8 +903,6 @@ mod plugin_bench_tests {
 
     struct Harness {
         live: NesLive,
-        _scratch: Box<MaybeUninit<NesScratch>>,
-        _pool: Box<[u8]>,
     }
 
     impl Harness {
@@ -832,27 +915,20 @@ mod plugin_bench_tests {
             let store: &'static MemoryStore = Box::leak(Box::new(MemoryStore {
                 bytes: Box::leak(bytes.into_boxed_slice()),
             }));
-            let mut scratch = Box::new(MaybeUninit::<NesScratch>::uninit());
-            let scratch_ptr = scratch.as_mut_ptr();
-            unsafe { NesScratch::reset_in_place(scratch_ptr) };
-            let mut pool = vec![0; CACHE_BYTES].into_boxed_slice();
+            let scratch = Box::leak(Box::new(NesScratch::new_for_test()));
+            let pool = Box::leak(vec![0; CACHE_BYTES].into_boxed_slice());
             let mut live = NesLive::empty();
             live.store = Some(store);
-            live.scratch = scratch_ptr as usize;
-            live.pool = pool.as_mut_ptr() as usize;
-            live.pool_len = pool.len();
+            live.install_scratch(scratch, pool);
             live.start_named(RomName::new(b"bench.nes").unwrap());
             assert!(matches!(live.phase, Phase::Playing));
-            Self {
-                live,
-                _scratch: scratch,
-                _pool: pool,
-            }
+            Self { live }
         }
 
-        fn nes(&self) -> Pin<&mut Nes<NesHost>> {
-            let ptr = self.live.vm_ptr().unwrap();
-            unsafe { Pin::new_unchecked(&mut *ptr) }
+        fn nes(&mut self) -> &mut Nes<'static, NesHost> {
+            let slot = self.live.vm_slot.as_deref_mut().unwrap();
+            // SAFETY: harness initialized this leaked slot and keeps it alive.
+            unsafe { slot.assume_init_mut() }
         }
     }
 
@@ -860,15 +936,15 @@ mod plugin_bench_tests {
         fn drop(&mut self) {
             self.live.drop_vm();
             // This harness owns independent allocations, never session_scratch::TAKEN.
-            self.live.scratch = 0;
-            self.live.pool = 0;
-            self.live.pool_len = 0;
+            self.live.clear_scratch();
         }
     }
 
-    fn live_state_digest(vm: &Nes<NesHost>) -> u32 {
-        let host = vm.host().test_trace();
-        let cpu = &vm.context().nes_cpu;
+    fn live_state_digest(vm: &Nes<'_, NesHost>) -> u32 {
+        let host_ref = vm.host();
+        let host = host_ref.test_trace();
+        let context = vm.context();
+        let cpu = &context.nes_cpu;
         let mut hash = host.digest();
         for value in [
             host.audio_hash,
@@ -885,7 +961,7 @@ mod plugin_bench_tests {
         for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, cpu.status.bits()] {
             hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
-        for &byte in &cpu.cpu_ram[..256] {
+        for &byte in &context.cpu_ram[..256] {
             hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
         hash
@@ -895,18 +971,17 @@ mod plugin_bench_tests {
     fn plugin_scanline_session_matches_direct_core_for_bench_roms() {
         let _audio_guard = audio::TEST_AUDIO_LOCK.lock().unwrap();
         for case in BenchCase::ALL {
-            let mut direct_slot = Box::new(MaybeUninit::<Nes<BenchHost>>::uninit());
-            let mut direct = unsafe {
-                Nes::init_in_place(direct_slot.as_mut_ptr(), BenchHost::new(case)).unwrap()
-            };
+            let direct_context = HostContext::new(BenchHost::new(case));
+            let mut direct_slot = Box::new(MaybeUninit::<Nes<'_, BenchHost>>::uninit());
+            let direct = unsafe { Nes::init_in_place(&mut direct_slot, &direct_context) }.unwrap();
             let mut plugin = Harness::new(case);
             let data = GameData::<NesLive>::default();
             let mut voice = GbVoice::new_nes();
             let mut mix = [0u32; 64];
 
             for frame in 0..FRAMES {
-                let prior_audio_samples = direct.as_ref().host().audio_samples;
-                direct.as_mut().run_frame();
+                let prior_audio_samples = direct.host().audio_samples;
+                direct.run_frame();
                 plugin.live.prepare_draw();
                 for y0 in (0..DISPLAY_HEIGHT).step_by(STRIP_ROWS) {
                     let mut rows: [supren_render::PixelRow; STRIP_ROWS] =
@@ -926,8 +1001,9 @@ mod plugin_bench_tests {
                 );
                 let before = {
                     let vm = plugin.nes();
-                    let vm_ref = vm.as_ref();
-                    let trace = vm_ref.host().test_trace();
+                    let vm_ref = &*vm;
+                    let host = vm_ref.host();
+                    let trace = host.test_trace();
                     (
                         trace.digest(),
                         trace.lines,
@@ -948,8 +1024,9 @@ mod plugin_bench_tests {
                 assert!(plugin.live.draw_raw(duplicate, &data));
                 let after = {
                     let vm = plugin.nes();
-                    let vm_ref = vm.as_ref();
-                    let trace = vm_ref.host().test_trace();
+                    let vm_ref = &*vm;
+                    let host = vm_ref.host();
+                    let trace = host.test_trace();
                     (
                         trace.digest(),
                         trace.lines,
@@ -960,11 +1037,12 @@ mod plugin_bench_tests {
                 };
                 assert_eq!(after, before, "duplicate completed draw advanced frame");
 
-                let direct_ref = direct.as_ref();
+                let direct_ref = &*direct;
                 let direct_host = direct_ref.host();
                 let plugin_vm = plugin.nes();
-                let plugin_ref = plugin_vm.as_ref();
-                let trace = plugin_ref.host().test_trace();
+                let plugin_ref = &*plugin_vm;
+                let plugin_host = plugin_ref.host();
+                let trace = plugin_host.test_trace();
                 assert_eq!(
                     trace.digest(),
                     direct_host.digest(),
@@ -987,12 +1065,12 @@ mod plugin_bench_tests {
                     "{case:?} frame {frame} audio sample callbacks"
                 );
                 assert_eq!(
-                    live_state_digest(plugin_vm.as_ref().get_ref()),
-                    bench::state_digest(direct.as_ref().get_ref()),
+                    live_state_digest(plugin_vm),
+                    bench::state_digest(direct),
                     "{case:?} frame {frame} machine state"
                 );
                 assert_eq!(
-                    plugin_vm.as_ref().host().test_output_state(),
+                    plugin_vm.host().test_output_state(),
                     (false, 0),
                     "strip/audio staging leaked after frame"
                 );
@@ -1014,14 +1092,14 @@ mod plugin_bench_tests {
                 );
             }
             let plugin_vm = plugin.nes();
-            let plugin_ref = plugin_vm.as_ref();
-            let trace = plugin_ref.host().test_trace();
+            let plugin_ref = &*plugin_vm;
+            let plugin_host = plugin_ref.host();
+            let trace = plugin_host.test_trace();
             assert_eq!(
                 trace.frames, FRAMES as u32,
                 "{case:?} missed or duplicated frames"
             );
-            drop(direct);
-            unsafe { core::ptr::drop_in_place(direct_slot.as_mut_ptr()) };
+            unsafe { direct_slot.assume_init_drop() };
         }
     }
 }

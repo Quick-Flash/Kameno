@@ -3,10 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::nes::nes;
-use crate::nes_default::{nes_free, nes_malloc, nes_memset};
-
-use crate::nes_mapper::nes_mapper_register_alloc;
-
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -24,70 +20,44 @@ pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub struct nes_mapper164_t {
     pub prg_bank: u8,
 }
-pub const NULL: *mut () = ::core::ptr::null_mut::<()>();
-pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper164_update_prg(mut nes: *mut nes) {
-    let mut m: *mut nes_mapper164_t = (*nes).nes_mapper.mapper_register as *mut nes_mapper164_t;
-    let mut prg_32k_banks: u16 = ((*nes).nes_rom.prg_rom_size as i32 / 2_i32) as u16;
+unsafe fn mapper164_update_prg(nes: &mut nes) {
+    let prg_bank = nes.nes_mapper.mapper164.prg_bank;
+    let mut prg_32k_banks: u16 = (nes.nes_rom.prg_rom_size as i32 / 2_i32) as u16;
     if prg_32k_banks as i32 == 0_i32 {
         prg_32k_banks = 1_u16;
     }
-    nes_load_prgrom_32k(
-        nes,
-        0_u8,
-        ((*m).prg_bank as i32 % prg_32k_banks as i32) as u16,
-    );
+    nes_load_prgrom_32k(0_u8, (prg_bank as i32 % prg_32k_banks as i32) as u16, nes);
 }
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    if (*nes).nes_mapper.mapper_register.is_null() {
-        (*nes).nes_mapper.mapper_register =
-            nes_mapper_register_alloc(nes, ::core::mem::size_of::<nes_mapper164_t>() as u16);
-        if (*nes).nes_mapper.mapper_register.is_null() {
-            return;
-        }
-    }
-    let mut m: *mut nes_mapper164_t = (*nes).nes_mapper.mapper_register as *mut nes_mapper164_t;
-    (*m).prg_bank = 0xf_u8;
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    nes.nes_mapper.mapper164 = nes_mapper164_t { prg_bank: 0xf };
     nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-    if (*nes).nes_rom.chr_rom_size as i32 == 0_i32 {
-        nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+    if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
     } else {
-        nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     mapper164_update_prg(nes);
-    if (*nes).nes_rom.sram.is_null() {
-        (*nes).nes_rom.sram = nes_malloc(SRAM_SIZE) as *mut u8;
-        if !(*nes).nes_rom.sram.is_null() {
-            nes_memset((*nes).nes_rom.sram as *mut (), 0_i32, SRAM_SIZE as usize);
-        }
-    }
 }
-unsafe fn nes_mapper_deinit(mut nes: *mut nes) {
-    nes_free((*nes).nes_mapper.mapper_register);
-    (*nes).nes_mapper.mapper_register = NULL;
-}
-unsafe fn nes_mapper_apu(mut nes: *mut nes, mut address: u16, mut data: u8) {
-    let mut m: *mut nes_mapper164_t = (*nes).nes_mapper.mapper_register as *mut nes_mapper164_t;
+unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0x7300_u32 {
         20480 => {
-            (*m).prg_bank = ((*m).prg_bank as u32 & 0xf0_u32 | data as u32 & 0xf_u32) as u8;
+            nes.nes_mapper.mapper164.prg_bank =
+                (nes.nes_mapper.mapper164.prg_bank as u32 & 0xf0_u32 | data as u32 & 0xf_u32) as u8;
             mapper164_update_prg(nes);
         }
         20736 => {
-            (*m).prg_bank =
-                ((*m).prg_bank as u32 & 0xf_u32 | (data as u32 & 0xf_u32) << 4_i32) as u8;
+            nes.nes_mapper.mapper164.prg_bank = (nes.nes_mapper.mapper164.prg_bank as u32 & 0xf_u32
+                | (data as u32 & 0xf_u32) << 4_i32)
+                as u8;
             mapper164_update_prg(nes);
         }
         _ => {}
     };
 }
-pub unsafe fn nes_mapper164_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_deinit =
-        Some(nes_mapper_deinit as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_apu = Some(nes_mapper_apu as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+pub unsafe fn nes_mapper164_init(nes: &mut nes) -> i32 {
+    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_deinit = None;
+    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
     NES_OK
 }

@@ -43,11 +43,6 @@ pub(super) fn phase(_rom: &str, _stage: &str) {}
 
 #[inline(always)]
 #[no_panic]
-#[cfg(target_os = "none")]
-pub(super) fn code_loaded(_base: u32) {}
-
-#[inline(always)]
-#[no_panic]
 pub(super) fn autostart(_rom: &str, _found: Option<usize>) {}
 
 #[inline(always)]

@@ -9,13 +9,7 @@
 //! gate: the core does not model one bus access per cycle.
 
 use std::{
-    alloc::{alloc_zeroed, Layout},
-    boxed::Box,
-    format, fs,
-    path::PathBuf,
-    println,
-    string::String,
-    time::Instant,
+    cell::RefCell, format, fs, path::PathBuf, println, rc::Rc, string::String, time::Instant,
     vec::Vec,
 };
 
@@ -276,13 +270,16 @@ fn state_text(state: &State) -> String {
 fn run_case(
     vector: &Vector,
     nes: &mut nes,
-    bus: &mut FlatBus,
+    bus: &Rc<RefCell<FlatBus>>,
     listed: &[u16],
     live_b_rule: bool,
 ) -> Result<bool, String> {
-    bus.reset_case();
-    for &(address, value) in &vector.initial.ram {
-        bus.initialize(address, value);
+    {
+        let mut bus = bus.borrow_mut();
+        bus.reset_case();
+        for &(address, value) in &vector.initial.ram {
+            bus.initialize(address, value);
+        }
     }
     let initial = &vector.initial;
     let cpu = &mut nes.nes_cpu;
@@ -301,9 +298,8 @@ fn run_case(
     // One instruction: the loop runs while 1 > cycles, then subtracts 1.
     {
         let _active = cpu_test_bus::activate(bus);
-        // SAFETY: nes is a zeroed, fully owned context; every CPU access goes
-        // to the active flat bus.
-        unsafe { nes_opcode(nes, 1) };
+        // SAFETY: every CPU access goes to the active flat bus.
+        nes_opcode(&mut *nes, 1);
     }
     let elapsed = usize::from(nes.nes_cpu.cycles.wrapping_add(1));
 
@@ -320,7 +316,7 @@ fn run_case(
         ram: expected
             .ram
             .iter()
-            .map(|&(address, _)| (address, bus.memory[address as usize]))
+            .map(|&(address, _)| (address, bus.borrow().memory[address as usize]))
             .collect(),
     };
     let mut problems = Vec::new();
@@ -351,6 +347,7 @@ fn run_case(
         problems.push("cycles");
     }
     let stray_bus: Vec<_> = bus
+        .borrow()
         .accesses
         .iter()
         .filter(|access| access.write && listed.binary_search(&access.address).is_err())
@@ -415,15 +412,8 @@ fn all_single_step_vectors() {
         "missing or extra opcode files"
     );
 
-    // SAFETY: nes is plain C data (integers, nullable pointers, Option fn
-    // pointers); all-zero is the state the C harness starts from.
-    let mut nes: Box<nes> = unsafe {
-        let layout = Layout::new::<nes>();
-        let pointer = alloc_zeroed(layout).cast::<nes>();
-        assert!(!pointer.is_null());
-        Box::from_raw(pointer)
-    };
-    let mut bus = Box::new(FlatBus::new());
+    let mut nes = crate::nes::nes_init();
+    let bus = Rc::new(RefCell::new(FlatBus::new()));
 
     let mut vector = Vector::default();
     let mut listed = Vec::new();
@@ -450,11 +440,11 @@ fn all_single_step_vectors() {
             let result = run_case(
                 &vector,
                 &mut nes,
-                &mut bus,
+                &bus,
                 &listed,
                 LIVE_B_RULE.contains(&opcode),
             );
-            score.bus_order += usize::from(same_bus_order(&bus.accesses, &vector.cycles));
+            score.bus_order += usize::from(same_bus_order(&bus.borrow().accesses, &vector.cycles));
             match result {
                 Ok(live_b) => {
                     score.passed += 1;

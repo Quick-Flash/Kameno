@@ -11,8 +11,9 @@ use core::{
     sync::atomic::{Ordering, compiler_fence},
 };
 use supren_nes::{
-    Nes,
     bench::{BenchCase, BenchHost, state_digest},
+    instance::HostContext,
+    Nes,
 };
 
 const CONFIG_MAGIC: u32 = 0x4e45_5343;
@@ -62,7 +63,8 @@ pub static mut BENCH_RESULT: BenchResult = BenchResult {
     reserved: 0,
 };
 
-static mut VM: MaybeUninit<Nes<BenchHost>> = MaybeUninit::uninit();
+static mut VM: MaybeUninit<Nes<'static, BenchHost>> = MaybeUninit::uninit();
+static mut HOST: MaybeUninit<HostContext<BenchHost>> = MaybeUninit::uninit();
 
 unsafe extern "C" {
     static mut _nes_ramfunc_load: u8;
@@ -144,21 +146,26 @@ pub extern "C" fn _start() -> ! {
         stop();
     };
 
-    let vm_slot = ptr::addr_of_mut!(VM).cast::<Nes<BenchHost>>();
+    // SAFETY: HOST has static storage and startup initializes it exactly once.
+    let host = unsafe {
+        ptr::addr_of_mut!(HOST).write(MaybeUninit::new(HostContext::new(BenchHost::new(case))));
+        &*ptr::addr_of!(HOST).cast::<HostContext<BenchHost>>()
+    };
+    let vm_slot = unsafe { &mut *ptr::addr_of_mut!(VM) };
     // SAFETY: VM is aligned static MaybeUninit storage and initialize exactly once.
-    let mut vm = match unsafe { Nes::init_in_place(vm_slot, BenchHost::new(case)) } {
+    let vm = match unsafe { Nes::init_in_place(vm_slot, host) } {
         Ok(vm) => vm,
         Err(_) => stop(),
     };
     for _ in 0..config.frames {
-        vm.as_mut().run_frame();
+        vm.run_frame();
     }
     let result = BenchResult {
         magic: RESULT_MAGIC,
         case: config.case,
         frames: vm.host().frames,
         frame_digest: vm.host().digest(),
-        state_digest: state_digest(vm.as_ref().get_ref()),
+        state_digest: state_digest(vm),
         audio_hash: vm.host().audio_hash,
         audio_samples: vm.host().audio_samples,
         reserved: 0,

@@ -484,18 +484,15 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
             #(
                 #[inline(never)]
                 fn #constructor_names(
-                    destination: *mut ActiveGame,
+                    destination: &mut ActiveGame,
                     ctx: crate::plugin::SessionContext,
                     data: &crate::plugin::GameData<#live_types>,
                 ) {
-                    // Install empty storage first. Construct session through
-                    // its final payload address, never as an enum temporary.
-                    // SAFETY: sole caller replaced previous value with None.
-                    unsafe {
-                        destination.write(ActiveGame::#variant_names(crate::plugin::InPlaceSlot::empty()));
-                        if let ActiveGame::#variant_names(slot) = &mut *destination {
-                            slot.initialize(|destination| <#live_types as crate::plugin::GamePlugin>::init_session(destination, ctx, data));
-                        }
+                    // Install empty storage first, then let game select
+                    // value-move or optimized in-place construction.
+                    *destination = ActiveGame::#variant_names(unsafe { crate::plugin::InPlaceSlot::empty() });
+                    if let ActiveGame::#variant_names(slot) = destination {
+                        <#live_types as crate::plugin::GamePlugin>::initialize_session(slot, ctx, data);
                     }
                 }
             )*
@@ -578,7 +575,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
                 match game {
                     #(
                         GameId::#variant_names => Self::#constructor_names(
-                            core::ptr::addr_of_mut!(self.active),
+                            &mut self.active,
                             ctx,
                             &data.persisted.#field_names,
                         ),

@@ -90,7 +90,7 @@ fn main() {
         .write_all(include_bytes!("memory.x"))
         .unwrap();
     println!("cargo:rustc-link-search={}", out.display());
-    // Emulator code output sections overlay `.gb_session` (see memory.x).
+    // Game Boy code overlays `.gb_session`; NES code executes from Flash.
     println!("cargo:rustc-link-arg-bins=--no-check-sections");
 
     // By default, Cargo will re-run a build script whenever

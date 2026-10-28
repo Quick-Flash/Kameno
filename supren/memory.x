@@ -91,9 +91,9 @@ SECTIONS {
     } > RAM
 } INSERT BEFORE .data;
 
-/* Shared game-session buffers (supren_games::session_scratch). Game Boy or
- * NES hot code runs from their start, copied there from flash; the drone sim
- * overwrites them otherwise. These buffers are not zeroed at boot. */
+/* Shared game-session buffers (supren_games::session_scratch). Game Boy hot
+ * code runs from their start, copied there from flash; the drone sim overwrites
+ * them otherwise. These buffers are not zeroed at boot. */
 SECTIONS {
     .gb_session (NOLOAD) : ALIGN(8)
     {
@@ -103,9 +103,9 @@ SECTIONS {
     } > RAM
 } INSERT BEFORE .bss;
 
-/* GB and NES code sections intentionally share `.gb_session` VMA. Each
- * firmware build includes both images in flash and only copies selected image
- * into SRAM when its exclusive session starts. */
+/* Game Boy hot code runs from shared SRAM and is copied there on session start.
+ * NES RAM-function sections execute from XIP Flash to avoid a raw-pointer
+ * runtime relocation path. */
 SECTIONS {
     .gb_code __gb_session_start : ALIGN(8)
     {
@@ -118,17 +118,13 @@ SECTIONS {
 } INSERT AFTER .uninit;
 
 SECTIONS {
-    /* Explicit LMA keeps both images in flash despite identical RAM VMA. */
-    .nes_code __gb_session_start : AT(ALIGN(LOADADDR(.gb_code) + SIZEOF(.gb_code), 8))
+    .nes_code : ALIGN(4)
     {
         *(.nes_ramfunc .nes_ramfunc.*);
-    } > RAM
+    } > FLASH
     __nes_code_start = ADDR(.nes_code);
     __nes_code_end = ADDR(.nes_code) + SIZEOF(.nes_code);
-    __nes_code_load = LOADADDR(.nes_code);
-    ASSERT(LOADADDR(.nes_code) >= LOADADDR(.gb_code) + SIZEOF(.gb_code), "NES and Game Boy flash images overlap")
-    ASSERT(LOADADDR(.nes_code) + SIZEOF(.nes_code) <= ORIGIN(FLASH) + LENGTH(FLASH), "NES image exceeds firmware flash")
-    ASSERT(__nes_code_end <= __gb_session_end, "NES code does not fit the shared session buffers")
+    ASSERT(__nes_code_end <= ORIGIN(FLASH) + LENGTH(FLASH), "NES code exceeds firmware flash")
 } INSERT AFTER .gb_code;
 
 /* SRAM8 - dedicated bank for core 0 */

@@ -6,25 +6,23 @@ use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    nes_load_prgrom_32k(nes, 0_u8, 0_u16);
-    if (*nes).nes_rom.chr_rom_size as i32 > 0_i32 {
-        nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    nes_load_prgrom_32k(0_u8, 0_u16, nes);
+    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-unsafe fn nes_mapper_apu(mut nes: *mut nes, mut address: u16, mut data: u8) {
+unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if address as u32 & 0xff00_u32 != 0x4100_u32 {
         return;
     }
-    nes_load_prgrom_32k(nes, 0_u8, ((data as i32 >> 3_i32) as u32 & 0x1_u32) as u16);
-    if (*nes).nes_rom.chr_rom_size as i32 > 0_i32 {
-        nes_load_chrrom_8k(nes, 0_u8, (data as u32 & 0x7_u32) as u8 as u16);
+    nes_load_prgrom_32k(0_u8, ((data as i32 >> 3_i32) as u32 & 0x1_u32) as u16, nes);
+    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+        nes_load_chrrom_8k(0_u8, (data as u32 & 0x7_u32) as u8 as u16, nes);
     }
 }
-pub unsafe fn nes_mapper146_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_apu = Some(nes_mapper_apu as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+pub unsafe fn nes_mapper146_init(nes: &mut nes) -> i32 {
+    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
     NES_OK
 }

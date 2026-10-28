@@ -61,11 +61,29 @@ class ElfImage:
         names_header = raw_sections[shstrndx]
         names = self.data[names_header[4] : names_header[4] + names_header[5]]
         self.sections = {}
+        self.raw_sections = raw_sections
         for section in raw_sections:
             name_offset = section[0]
             end = names.find(b"\0", name_offset)
             name = names[name_offset:end].decode("ascii", "replace") if name_offset else ""
             self.sections[name] = section
+        self.functions = []
+        for section in raw_sections:
+            # ELF32 SHT_SYMTAB entries link to their symbol-name table.
+            if section[1] != 2 or section[9] != 16 or section[6] >= len(raw_sections):
+                continue
+            strings_header = raw_sections[section[6]]
+            strings = self.data[strings_header[4] : strings_header[4] + strings_header[5]]
+            for offset in range(section[4], section[4] + section[5], section[9]):
+                name_offset, value, size, info, _, index = struct.unpack_from("<IIIBBH", self.data, offset)
+                if not name_offset or not size or info & 0x0F != 2 or index == 0:
+                    continue
+                end = strings.find(b"\0", name_offset)
+                if end < 0:
+                    continue
+                name = strings[name_offset:end].decode("utf-8", "replace")
+                address = value & ~1
+                self.functions.append((address, address + size, name))
 
     def ramfunc_bytes(self) -> int:
         return self.sections.get(".nes_ramfunc", (0,) * 6)[5]
@@ -116,9 +134,18 @@ def build_elf() -> Path:
     # Root config adds RP2350 link.x/defmt.x scripts; this standalone ELF has
     # its own memory map from build.rs.
     env["RUSTFLAGS"] = ""
+    config = TARGET_DIR / "cargo-config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        "[target.'cfg(all(target_arch = \"arm\", target_os = \"none\", target_abi = \"eabihf\"))']\n"
+        "rustflags = []\n",
+        encoding="utf-8",
+    )
     subprocess.run(
         [
             "cargo",
+            "--config",
+            str(config),
             "build",
             "--offline",
             "--release",
@@ -296,19 +323,13 @@ def main() -> int:
         if not RAMFUNC_START <= section[3] < RAMFUNC_LIMIT or section[3] + section[5] > RAMFUNC_LIMIT:
             raise RuntimeError(f".nes_ramfunc outside reserved executable SRAM range: {section[3]:#x}+{section[5]}")
 
-    symbols = subprocess.check_output(
-        ["llvm-nm", "--defined-only", "--demangle", "--print-size", str(elf_path)], text=True
-    )
     hot_symbols = {}
-    functions = []
-    for line in symbols.splitlines():
-        fields = line.split(maxsplit=3)
-        if len(fields) != 4 or fields[2].lower() != "t":
+    functions = elf.functions
+    for address, _, name in functions:
+        if not RAMFUNC_START <= address < RAMFUNC_LIMIT:
             continue
-        address, size, name = int(fields[0], 16) & ~1, int(fields[1], 16), fields[3]
-        functions.append((address, address + size, name))
         for expected in ("nes_opcode", "nes_apu_frame"):
-            if name == expected or name.endswith("::" + expected):
+            if name == expected or name.endswith("::" + expected) or f"{len(expected)}{expected}" in name:
                 hot_symbols[expected] = address
     if not args.preflight:
         section = elf.sections[".nes_ramfunc"]

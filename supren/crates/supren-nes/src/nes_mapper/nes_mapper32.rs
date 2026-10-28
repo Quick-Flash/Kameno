@@ -3,9 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::nes::nes;
-use crate::nes_default::{nes_free, nes_malloc, nes_memset};
-
-use crate::nes_mapper::nes_mapper_register_alloc;
 
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_chrrom_8k, nes_load_prgrom_8k};
 
@@ -28,128 +25,104 @@ pub struct mapper32_register_t {
     pub prg_mode: u8,
     pub prg_bank_count: u8,
 }
-pub const NULL: *mut () = ::core::ptr::null_mut::<()>();
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_deinit(mut nes: *mut nes) {
-    nes_free((*nes).nes_mapper.mapper_register);
-    (*nes).nes_mapper.mapper_register = NULL;
-}
-unsafe fn mapper32_update_prg(mut nes: *mut nes) {
-    let mut r: *mut mapper32_register_t =
-        (*nes).nes_mapper.mapper_register as *mut mapper32_register_t;
-    let last = (*r).prg_bank_count.wrapping_sub(1);
-    let slast = (*r).prg_bank_count.wrapping_sub(2);
-    if (*r).prg_mode == 0 {
+unsafe fn mapper32_update_prg(nes: &mut nes) {
+    let last = nes.nes_mapper.mapper32.prg_bank_count.wrapping_sub(1);
+    let slast = nes.nes_mapper.mapper32.prg_bank_count.wrapping_sub(2);
+    if nes.nes_mapper.mapper32.prg_mode == 0 {
         nes_load_prgrom_8k(
-            nes,
             0_u8,
-            u16::from((*r).prg[0]) % u16::from((*r).prg_bank_count),
+            u16::from(nes.nes_mapper.mapper32.prg[0])
+                % u16::from(nes.nes_mapper.mapper32.prg_bank_count),
+            nes,
         );
         nes_load_prgrom_8k(
-            nes,
             1_u8,
-            u16::from((*r).prg[1]) % u16::from((*r).prg_bank_count),
+            u16::from(nes.nes_mapper.mapper32.prg[1])
+                % u16::from(nes.nes_mapper.mapper32.prg_bank_count),
+            nes,
         );
-        nes_load_prgrom_8k(nes, 2_u8, u16::from(slast));
-        nes_load_prgrom_8k(nes, 3_u8, u16::from(last));
+        nes_load_prgrom_8k(2_u8, u16::from(slast), nes);
+        nes_load_prgrom_8k(3_u8, u16::from(last), nes);
     } else {
-        nes_load_prgrom_8k(nes, 0_u8, u16::from(slast));
+        nes_load_prgrom_8k(0_u8, u16::from(slast), nes);
         nes_load_prgrom_8k(
-            nes,
             1_u8,
-            u16::from((*r).prg[1]) % u16::from((*r).prg_bank_count),
+            u16::from(nes.nes_mapper.mapper32.prg[1])
+                % u16::from(nes.nes_mapper.mapper32.prg_bank_count),
+            nes,
         );
         nes_load_prgrom_8k(
-            nes,
             2_u8,
-            u16::from((*r).prg[0]) % u16::from((*r).prg_bank_count),
+            u16::from(nes.nes_mapper.mapper32.prg[0])
+                % u16::from(nes.nes_mapper.mapper32.prg_bank_count),
+            nes,
         );
-        nes_load_prgrom_8k(nes, 3_u8, u16::from(last));
+        nes_load_prgrom_8k(3_u8, u16::from(last), nes);
     };
 }
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    if (*nes).nes_mapper.mapper_register.is_null() {
-        (*nes).nes_mapper.mapper_register =
-            nes_mapper_register_alloc(nes, ::core::mem::size_of::<mapper32_register_t>() as u16);
-        if (*nes).nes_mapper.mapper_register.is_null() {
-            return;
-        }
-    }
-    let mut r: *mut mapper32_register_t =
-        (*nes).nes_mapper.mapper_register as *mut mapper32_register_t;
-    nes_memset(
-        r as *mut (),
-        0_i32,
-        ::core::mem::size_of::<mapper32_register_t>() as usize,
-    );
-    (*r).prg_bank_count = (*nes).nes_rom.prg_rom_size.wrapping_mul(2) as u8;
-    let last = (*r).prg_bank_count.wrapping_sub(1);
-    let slast = (*r).prg_bank_count.wrapping_sub(2);
-    nes_load_prgrom_8k(nes, 0_u8, 0_u16);
-    nes_load_prgrom_8k(nes, 1_u8, 0_u16);
-    nes_load_prgrom_8k(nes, 2_u8, u16::from(slast));
-    nes_load_prgrom_8k(nes, 3_u8, u16::from(last));
-    if (*nes).nes_rom.chr_rom_size == 0 {
-        nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    nes.nes_mapper.mapper32 = mapper32_register_t {
+        prg: [0; 2],
+        chr: [0; 8],
+        mirror: 0,
+        prg_mode: 0,
+        prg_bank_count: 0,
+    };
+    nes.nes_mapper.mapper32.prg_bank_count = nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
+    let last = nes.nes_mapper.mapper32.prg_bank_count.wrapping_sub(1);
+    let slast = nes.nes_mapper.mapper32.prg_bank_count.wrapping_sub(2);
+    nes_load_prgrom_8k(0_u8, 0_u16, nes);
+    nes_load_prgrom_8k(1_u8, 0_u16, nes);
+    nes_load_prgrom_8k(2_u8, u16::from(slast), nes);
+    nes_load_prgrom_8k(3_u8, u16::from(last), nes);
+    if nes.nes_rom.chr_rom_size == 0 {
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
     } else {
-        nes_load_chrrom_8k(nes, 0_u8, 0_u16);
-    }
-    if (*nes).nes_rom.sram.is_null() {
-        (*nes).nes_rom.sram = nes_malloc(SRAM_SIZE) as *mut u8;
-        if !(*nes).nes_rom.sram.is_null() {
-            nes_memset((*nes).nes_rom.sram as *mut (), 0_i32, SRAM_SIZE as usize);
-        }
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
-    let mut r: *mut mapper32_register_t =
-        (*nes).nes_mapper.mapper_register as *mut mapper32_register_t;
+unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address & 0xf000 {
         32768 => {
-            (*r).prg[0] = data & 0x1f;
+            nes.nes_mapper.mapper32.prg[0] = data & 0x1f;
             mapper32_update_prg(nes);
         }
         36864 => {
-            (*r).mirror = data & 1;
-            (*r).prg_mode = (data >> 1) & 1;
-            if (*nes).nes_rom.four_screen == 0 {
-                nes_ppu_screen_mirrors(
-                    nes,
-                    if (*r).mirror != 0 {
-                        NES_MIRROR_HORIZONTAL
-                    } else {
-                        NES_MIRROR_VERTICAL
-                    },
-                );
+            nes.nes_mapper.mapper32.mirror = data & 1;
+            nes.nes_mapper.mapper32.prg_mode = (data >> 1) & 1;
+            if nes.nes_rom.four_screen == 0 {
+                let mirroring = if nes.nes_mapper.mapper32.mirror != 0 {
+                    NES_MIRROR_HORIZONTAL
+                } else {
+                    NES_MIRROR_VERTICAL
+                };
+                nes_ppu_screen_mirrors(nes, mirroring);
             }
             mapper32_update_prg(nes);
         }
         40960 => {
-            (*r).prg[1] = data & 0x1f;
+            nes.nes_mapper.mapper32.prg[1] = data & 0x1f;
             mapper32_update_prg(nes);
         }
         45056 => {
             let slot = (address & 0x7) as u8;
-            (*r).chr[slot as usize] = data;
-            if (*nes).nes_rom.chr_rom_size != 0 {
-                let chr_banks = (*nes).nes_rom.chr_rom_size.wrapping_mul(8);
+            nes.nes_mapper.mapper32.chr[slot as usize] = data;
+            if nes.nes_rom.chr_rom_size != 0 {
+                let chr_banks = nes.nes_rom.chr_rom_size.wrapping_mul(8);
                 nes_load_chrrom_1k(
-                    nes,
                     slot,
-                    u16::from((*r).chr[usize::from(slot)]) % chr_banks,
+                    u16::from(nes.nes_mapper.mapper32.chr[usize::from(slot)]) % chr_banks,
+                    nes,
                 );
             }
         }
         _ => {}
     };
 }
-pub unsafe fn nes_mapper32_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_deinit =
-        Some(nes_mapper_deinit as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_write = Some(nes_mapper_write as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+pub unsafe fn nes_mapper32_init(nes: &mut nes) -> i32 {
+    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
     NES_OK
 }

@@ -311,12 +311,6 @@ pub(super) fn stopping() {
     PROFILE_STARTED.store(false, SeqCst);
 }
 
-#[no_panic]
-#[cfg_attr(not(target_os = "none"), allow(dead_code))]
-pub(super) fn code_loaded(base: u32) {
-    crate::gameboy::diag::code_loaded(base);
-}
-
 /// Count sector-cache backing reads and failures.
 #[no_panic]
 pub(super) fn card_read(ok: bool) {

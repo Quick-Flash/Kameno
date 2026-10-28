@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::nes::nes;
-use crate::nes::nes_mapper_t;
-use crate::nes_default::{nes_malloc, nes_memset};
+use crate::nes::{nes_mapper_t, MapperBatteryStorage};
 
 #[cfg(any(feature = "mapper-all", feature = "mapper0"))]
 use crate::nes_mapper::nes_mapper0::nes_mapper0_init;
@@ -592,31 +591,14 @@ pub const NES_STREAM_ERR_READ: i32 = -3;
 pub const NES_STREAM_ERR_SEEK: i32 = -2;
 pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
 pub const NES_STREAM_OK: i32 = 0;
-pub const NULL: *mut () = ::core::ptr::null_mut::<()>();
 pub const NES_ERROR: i32 = -(1_i32);
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_mapper_register_alloc")
-)]
-pub(crate) unsafe fn nes_mapper_register_alloc(mut nes: *mut nes, mut size: u16) -> *mut () {
-    let mut block: *mut () = ::core::ptr::null_mut::<()>();
-    if nes.is_null() || size == 0 {
-        return NULL;
-    }
-    block = nes_malloc(size as i32);
-    if !block.is_null() {
-        nes_memset(block, 0_i32, size as usize);
-        (*nes).nes_mapper.mapper_register_size = size;
-    }
-    block
-}
 #[inline]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_prgrom_8k_wrap")
 )]
-unsafe fn nes_prgrom_8k_wrap(mut nes: *mut nes, mut src: u16) -> u16 {
-    let total_8k = (*nes).nes_rom.prg_rom_size.wrapping_mul(2);
+fn nes_prgrom_8k_wrap(nes: &mut nes, mut src: u16) -> u16 {
+    let total_8k = nes.nes_rom.prg_rom_size.wrapping_mul(2);
     if total_8k == 0 {
         return 0_u16;
     }
@@ -627,53 +609,53 @@ unsafe fn nes_prgrom_8k_wrap(mut nes: *mut nes, mut src: u16) -> u16 {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_8k")
 )]
-pub(crate) unsafe fn nes_load_prgrom_8k(mut nes: *mut nes, mut des: u8, mut src: u16) -> i32 {
+pub(crate) fn nes_load_prgrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     src = nes_prgrom_8k_wrap(nes, src);
     let offset = 8192_u32 * u32::from(src);
-    let mapped = (*nes).bus.prg_base + offset;
-    if (*nes).prg_offsets[usize::from(des)] != mapped {
-        (*nes).nes_cpu.fetch_base = 0;
+    let mapped = nes.bus.prg_base + offset;
+    if nes.prg_offsets[usize::from(des)] != mapped {
+        nes.nes_cpu.fetch_base = 0;
     }
-    (*nes).prg_offsets[usize::from(des)] = mapped;
-    if (*nes).bus.table.is_some() {
-        (*nes).nes_cpu.prg_banks[usize::from(des)] = ::core::ptr::null_mut();
+    nes.prg_offsets[usize::from(des)] = mapped;
+    if nes.bus.host.is_some() {
+        nes.nes_cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Unmapped;
     } else {
-        (*nes).nes_cpu.prg_banks[usize::from(des)] = (*nes).nes_rom.prg_rom.offset(offset as isize);
+        nes.nes_cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Rom(offset);
     }
-    return NES_STREAM_OK;
+    NES_STREAM_OK
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_16k")
 )]
-pub(crate) unsafe fn nes_load_prgrom_16k(mut nes: *mut nes, mut des: u8, mut src: u16) -> i32 {
-    nes_load_prgrom_8k(nes, des.wrapping_mul(2), src.wrapping_mul(2));
+pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut nes) -> i32 {
+    nes_load_prgrom_8k(des.wrapping_mul(2), src.wrapping_mul(2), nes);
     nes_load_prgrom_8k(
-        nes,
         des.wrapping_mul(2).wrapping_add(1),
         src.wrapping_mul(2).wrapping_add(1),
+        nes,
     );
-    return NES_STREAM_OK;
+    NES_STREAM_OK
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_32k")
 )]
-pub(crate) unsafe fn nes_load_prgrom_32k(mut nes: *mut nes, mut des: u8, mut src: u16) -> i32 {
+pub(crate) fn nes_load_prgrom_32k(_des: u8, src: u16, nes: &mut nes) -> i32 {
     let mut i: u8 = 0_u8;
     while i < 4 {
-        nes_load_prgrom_8k(nes, i, src.wrapping_mul(4).wrapping_add(u16::from(i)));
+        nes_load_prgrom_8k(i, src.wrapping_mul(4).wrapping_add(u16::from(i)), nes);
         i = i.wrapping_add(1);
     }
-    return NES_STREAM_OK;
+    NES_STREAM_OK
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_1k")
 )]
-pub(crate) unsafe fn nes_load_chrrom_1k(mut nes: *mut nes, mut des: u8, mut src: u16) -> i32 {
-    if (*nes).nes_rom.chr_rom_size != 0 {
-        let total_1k = (*nes).nes_rom.chr_rom_size.wrapping_mul(8);
+pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
+    if nes.nes_rom.chr_rom_size != 0 {
+        let total_1k = nes.nes_rom.chr_rom_size.wrapping_mul(8);
         if src >= total_1k {
             src %= total_1k;
         }
@@ -681,25 +663,24 @@ pub(crate) unsafe fn nes_load_chrrom_1k(mut nes: *mut nes, mut des: u8, mut src:
         src = u16::from(des);
     }
     let offset = 1024_u32 * u32::from(src);
-    (*nes).chr_offsets[usize::from(des)] = (*nes).bus.chr_base + offset;
-    (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[usize::from(des)] =
-        if (*nes).bus.table.is_some() {
-            ::core::ptr::null_mut()
-        } else {
-            (*nes).nes_rom.chr_rom.add(offset as usize)
-        };
-    return NES_STREAM_OK;
+    nes.chr_offsets[usize::from(des)] = nes.bus.chr_base + offset;
+    nes.nes_ppu.banks.pattern[usize::from(des)] = if nes.bus.host.is_some() {
+        crate::nes::PpuPatternBank::Delegated
+    } else {
+        crate::nes::PpuPatternBank::Storage
+    };
+    NES_STREAM_OK
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_4k")
 )]
-pub(crate) unsafe fn nes_load_chrrom_4k(mut nes: *mut nes, mut des: u8, mut src: u16) -> i32 {
+pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     if des >= 2 {
         return NES_STREAM_ERR_READ;
     }
-    if (*nes).nes_rom.chr_rom_size != 0 {
-        let total_4k = (*nes).nes_rom.chr_rom_size.wrapping_mul(2);
+    if nes.nes_rom.chr_rom_size != 0 {
+        let total_4k = nes.nes_rom.chr_rom_size.wrapping_mul(2);
         if total_4k == 0 {
             return NES_STREAM_ERR_READ;
         }
@@ -713,31 +694,29 @@ pub(crate) unsafe fn nes_load_chrrom_4k(mut nes: *mut nes, mut des: u8, mut src:
     while i < 4_usize {
         let slot = usize::from(des) * 4 + i;
         let offset = (u32::from(src) * 4 + i as u32) * 1024;
-        // SAFETY: `des < 2` and `i < 4`, so `slot` stays in both eight-entry
-        // mapper arrays. The guard also makes invalid mapper calls harmless.
-        *(*nes).chr_offsets.get_unchecked_mut(slot) = (*nes).bus.chr_base + offset;
-        *(*nes)
-            .nes_ppu
-            .c2rust_unnamed_7
-            .c2rust_unnamed
-            .pattern_table
-            .get_unchecked_mut(slot) = if (*nes).bus.table.is_some() {
-            ::core::ptr::null_mut()
-        } else {
-            (*nes).nes_rom.chr_rom.add(offset as usize)
-        };
+        // SAFETY: `des < 2` and `i < 4`, so `slot` is in both eight-entry
+        // arrays. Keep guard behavior for invalid mapper requests without
+        // adding bounds checks to this hot mapping loop.
+        unsafe {
+            *nes.chr_offsets.get_unchecked_mut(slot) = nes.bus.chr_base + offset;
+            *nes.nes_ppu.banks.pattern.get_unchecked_mut(slot) = if nes.bus.host.is_some() {
+                crate::nes::PpuPatternBank::Delegated
+            } else {
+                crate::nes::PpuPatternBank::Storage
+            };
+        }
         i = i.wrapping_add(1);
     }
-    return NES_STREAM_OK;
+    NES_STREAM_OK
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_8k")
 )]
-pub(crate) unsafe fn nes_load_chrrom_8k(mut nes: *mut nes, mut des: u8, mut src: u16) -> i32 {
-    if (*nes).nes_rom.chr_rom_size != 0 {
-        if src >= (*nes).nes_rom.chr_rom_size {
-            src %= (*nes).nes_rom.chr_rom_size;
+pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
+    if nes.nes_rom.chr_rom_size != 0 {
+        if src >= nes.nes_rom.chr_rom_size {
+            src %= nes.nes_rom.chr_rom_size;
         }
     } else {
         src = u16::from(des);
@@ -746,425 +725,465 @@ pub(crate) unsafe fn nes_load_chrrom_8k(mut nes: *mut nes, mut des: u8, mut src:
     while i < 8_usize {
         let slot = usize::from(des) + i;
         let offset = (u32::from(src) * 8 + i as u32) * 1024;
-        (*nes).chr_offsets[slot] = (*nes).bus.chr_base + offset;
-        (*nes).nes_ppu.c2rust_unnamed_7.c2rust_unnamed.pattern_table[slot] =
-            if (*nes).bus.table.is_some() {
-                ::core::ptr::null_mut()
-            } else {
-                (*nes).nes_rom.chr_rom.add(offset as usize)
-            };
+        nes.chr_offsets[slot] = nes.bus.chr_base + offset;
+        nes.nes_ppu.banks.pattern[slot] = if nes.bus.host.is_some() {
+            crate::nes::PpuPatternBank::Delegated
+        } else {
+            crate::nes::PpuPatternBank::Storage
+        };
         i = i.wrapping_add(1);
     }
-    return NES_STREAM_OK;
+    NES_STREAM_OK
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_mapper_write_ignore")
 )]
-unsafe fn nes_mapper_write_ignore(mut nes: *mut nes, mut write_addr: u16, mut data: u8) {}
+unsafe fn nes_mapper_write_ignore(_nes: &mut nes, _write_addr: u16, _data: u8) {}
+
+/// Set callback and enum fields after a mapper state's byte storage is cleared.
+///
+/// # Safety
+/// `destination` must point to a valid, exclusively borrowed `nes_mapper_t`.
+pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut nes_mapper_t) {
+    // SAFETY: required by caller; mapper storage is valid and exclusive.
+    let mapper = unsafe { &mut *destination };
+    mapper.mapper_init = None;
+    mapper.mapper_deinit = None;
+    mapper.mapper_write = None;
+    #[cfg(feature = "mapper-all")]
+    {
+        mapper.mapper_read_prg = None;
+    }
+    mapper.mapper_sram = None;
+    mapper.mapper_read_sram = None;
+    mapper.mapper_apu = None;
+    mapper.mapper_read_apu = None;
+    mapper.mapper_io_write = None;
+    mapper.mapper_cpu_clock = None;
+    mapper.mapper_vsync = None;
+    mapper.mapper_hsync = None;
+    mapper.mapper_ppu = None;
+    mapper.mapper_render_screen = None;
+    mapper.mapper_state_reapply = None;
+    mapper.mapper_battery_storage = MapperBatteryStorage::None;
+}
+
+/// Clear mapper registers in place and restore explicit absent callback values.
+/// Caller must run existing mapper teardown before resetting active state.
+pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut nes_mapper_t) {
+    // SAFETY: mapper register aggregates contain only integer fields and arrays;
+    // callback options and battery enum are immediately assigned intentional
+    // valid values by the helper. No mapper register type has Drop semantics.
+    unsafe { core::ptr::write_bytes(mapper, 0, 1) };
+    // SAFETY: cleared mapper fields have valid zero representations according
+    // to the mapper-state inventory above; callback and enum fields are explicit.
+    unsafe { nes_mapper_initialize_empty_in_place(mapper) };
+}
+
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_mapper")
 )]
-pub(crate) unsafe fn nes_load_mapper(mut nes: *mut nes) -> i32 {
-    nes_memset(
-        &raw mut (*nes).nes_mapper as *mut (),
-        0_i32,
-        ::core::mem::size_of::<nes_mapper_t>() as usize,
-    );
-    (*nes).nes_mapper.mapper_write =
-        Some(nes_mapper_write_ignore as unsafe fn(*mut nes, u16, u8) -> ())
-            as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
-    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
-    match (*nes).nes_rom.mapper_number {
+pub(crate) unsafe fn nes_load_mapper(nes: &mut nes) -> i32 {
+    if let Some(deinit) = nes.nes_mapper.mapper_deinit.take() {
+        // SAFETY: active mapper callback belongs to this initialized context.
+        unsafe { deinit(nes) };
+    }
+    // SAFETY: prior mapper teardown ran above; reset is in place and preserves
+    // mapper state layout without constructing a large temporary.
+    unsafe { nes_mapper_reset_in_place(&mut nes.nes_mapper) };
+    nes.nes_mapper.mapper_write = Some(nes_mapper_write_ignore);
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    match nes.nes_rom.mapper_number {
         #[cfg(any(feature = "mapper-all", feature = "mapper0"))]
-        0 => return nes_mapper0_init(nes),
+        0 => nes_mapper0_init(nes),
         #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-        1 => return nes_mapper1_init(nes),
+        1 => nes_mapper1_init(nes),
         #[cfg(any(feature = "mapper-all", feature = "mapper2"))]
-        2 => return nes_mapper2_init(nes),
+        2 => nes_mapper2_init(nes),
         #[cfg(any(feature = "mapper-all", feature = "mapper3"))]
-        3 => return nes_mapper3_init(nes),
+        3 => nes_mapper3_init(nes),
         #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-        4 => return nes_mapper4_init(nes),
+        4 => nes_mapper4_init(nes),
         #[cfg(feature = "mapper-all")]
-        5 => return nes_mapper5_init(nes),
+        5 => nes_mapper5_init(nes),
         #[cfg(feature = "mapper-all")]
-        6 => return nes_mapper6_init(nes),
+        6 => nes_mapper6_init(nes),
         #[cfg(any(feature = "mapper-all", feature = "mapper7"))]
-        7 => return nes_mapper7_init(nes),
+        7 => nes_mapper7_init(nes),
         #[cfg(feature = "mapper-all")]
-        8 => return nes_mapper8_init(nes),
+        8 => nes_mapper8_init(nes),
         #[cfg(any(feature = "mapper-all", feature = "mapper9"))]
-        9 => return nes_mapper9_init(nes),
+        9 => nes_mapper9_init(nes),
         #[cfg(feature = "mapper-all")]
-        10 => return nes_mapper10_init(nes),
+        10 => nes_mapper10_init(nes),
         #[cfg(feature = "mapper-all")]
-        11 => return nes_mapper11_init(nes),
+        11 => nes_mapper11_init(nes),
         #[cfg(feature = "mapper-all")]
-        12 => return nes_mapper12_init(nes),
+        12 => nes_mapper12_init(nes),
         #[cfg(feature = "mapper-all")]
-        13 => return nes_mapper13_init(nes),
+        13 => nes_mapper13_init(nes),
         #[cfg(feature = "mapper-all")]
-        15 => return nes_mapper15_init(nes),
+        15 => nes_mapper15_init(nes),
         #[cfg(feature = "mapper-all")]
-        16 => return nes_mapper16_init(nes),
+        16 => nes_mapper16_init(nes),
         #[cfg(feature = "mapper-all")]
-        17 => return nes_mapper17_init(nes),
+        17 => nes_mapper17_init(nes),
         #[cfg(feature = "mapper-all")]
-        18 => return nes_mapper18_init(nes),
+        18 => nes_mapper18_init(nes),
         #[cfg(feature = "mapper-all")]
-        19 => return nes_mapper19_init(nes),
+        19 => nes_mapper19_init(nes),
         #[cfg(feature = "mapper-all")]
-        21 => return nes_mapper21_init(nes),
+        21 => nes_mapper21_init(nes),
         #[cfg(feature = "mapper-all")]
-        22 => return nes_mapper22_init(nes),
+        22 => nes_mapper22_init(nes),
         #[cfg(feature = "mapper-all")]
-        23 => return nes_mapper23_init(nes),
+        23 => nes_mapper23_init(nes),
         #[cfg(feature = "mapper-all")]
-        24 => return nes_mapper24_init(nes),
+        24 => nes_mapper24_init(nes),
         #[cfg(feature = "mapper-all")]
-        25 => return nes_mapper25_init(nes),
+        25 => nes_mapper25_init(nes),
         #[cfg(feature = "mapper-all")]
-        26 => return nes_mapper26_init(nes),
+        26 => nes_mapper26_init(nes),
         #[cfg(feature = "mapper-all")]
-        28 => return nes_mapper28_init(nes),
+        28 => nes_mapper28_init(nes),
         #[cfg(feature = "mapper-all")]
-        30 => return nes_mapper30_init(nes),
+        30 => nes_mapper30_init(nes),
         #[cfg(feature = "mapper-all")]
-        31 => return nes_mapper31_init(nes),
+        31 => nes_mapper31_init(nes),
         #[cfg(feature = "mapper-all")]
-        32 => return nes_mapper32_init(nes),
+        32 => nes_mapper32_init(nes),
         #[cfg(feature = "mapper-all")]
-        33 => return nes_mapper33_init(nes),
+        33 => nes_mapper33_init(nes),
         #[cfg(feature = "mapper-all")]
-        34 => return nes_mapper34_init(nes),
+        34 => nes_mapper34_init(nes),
         #[cfg(feature = "mapper-all")]
-        36 => return nes_mapper36_init(nes),
+        36 => nes_mapper36_init(nes),
         #[cfg(feature = "mapper-all")]
-        37 => return nes_mapper37_init(nes),
+        37 => nes_mapper37_init(nes),
         #[cfg(feature = "mapper-all")]
-        38 => return nes_mapper38_init(nes),
+        38 => nes_mapper38_init(nes),
         #[cfg(feature = "mapper-all")]
-        40 => return nes_mapper40_init(nes),
+        40 => nes_mapper40_init(nes),
         #[cfg(feature = "mapper-all")]
-        41 => return nes_mapper41_init(nes),
+        41 => nes_mapper41_init(nes),
         #[cfg(feature = "mapper-all")]
-        42 => return nes_mapper42_init(nes),
+        42 => nes_mapper42_init(nes),
         #[cfg(feature = "mapper-all")]
-        44 => return nes_mapper44_init(nes),
+        44 => nes_mapper44_init(nes),
         #[cfg(feature = "mapper-all")]
-        45 => return nes_mapper45_init(nes),
+        45 => nes_mapper45_init(nes),
         #[cfg(feature = "mapper-all")]
-        46 => return nes_mapper46_init(nes),
+        46 => nes_mapper46_init(nes),
         #[cfg(feature = "mapper-all")]
-        47 => return nes_mapper47_init(nes),
+        47 => nes_mapper47_init(nes),
         #[cfg(feature = "mapper-all")]
-        48 => return nes_mapper48_init(nes),
+        48 => nes_mapper48_init(nes),
         #[cfg(feature = "mapper-all")]
-        49 => return nes_mapper49_init(nes),
+        49 => nes_mapper49_init(nes),
         #[cfg(feature = "mapper-all")]
-        50 => return nes_mapper50_init(nes),
+        50 => nes_mapper50_init(nes),
         #[cfg(feature = "mapper-all")]
-        51 => return nes_mapper51_init(nes),
+        51 => nes_mapper51_init(nes),
         #[cfg(feature = "mapper-all")]
-        52 => return nes_mapper52_init(nes),
+        52 => nes_mapper52_init(nes),
         #[cfg(feature = "mapper-all")]
-        57 => return nes_mapper57_init(nes),
+        57 => nes_mapper57_init(nes),
         #[cfg(feature = "mapper-all")]
-        58 => return nes_mapper58_init(nes),
+        58 => nes_mapper58_init(nes),
         #[cfg(feature = "mapper-all")]
-        60 => return nes_mapper60_init(nes),
+        60 => nes_mapper60_init(nes),
         #[cfg(feature = "mapper-all")]
-        61 => return nes_mapper61_init(nes),
+        61 => nes_mapper61_init(nes),
         #[cfg(feature = "mapper-all")]
-        62 => return nes_mapper62_init(nes),
+        62 => nes_mapper62_init(nes),
         #[cfg(feature = "mapper-all")]
-        64 => return nes_mapper64_init(nes),
+        64 => nes_mapper64_init(nes),
         #[cfg(feature = "mapper-all")]
-        65 => return nes_mapper65_init(nes),
+        65 => nes_mapper65_init(nes),
         #[cfg(feature = "mapper-all")]
-        66 => return nes_mapper66_init(nes),
+        66 => nes_mapper66_init(nes),
         #[cfg(feature = "mapper-all")]
-        67 => return nes_mapper67_init(nes),
+        67 => nes_mapper67_init(nes),
         #[cfg(feature = "mapper-all")]
-        68 => return nes_mapper68_init(nes),
+        68 => nes_mapper68_init(nes),
         #[cfg(feature = "mapper-all")]
-        69 => return nes_mapper69_init(nes),
+        69 => nes_mapper69_init(nes),
         #[cfg(feature = "mapper-all")]
-        70 => return nes_mapper70_init(nes),
+        70 => nes_mapper70_init(nes),
         #[cfg(feature = "mapper-all")]
-        71 => return nes_mapper71_init(nes),
+        71 => nes_mapper71_init(nes),
         #[cfg(feature = "mapper-all")]
-        72 => return nes_mapper72_init(nes),
+        72 => nes_mapper72_init(nes),
         #[cfg(feature = "mapper-all")]
-        73 => return nes_mapper73_init(nes),
+        73 => nes_mapper73_init(nes),
         #[cfg(feature = "mapper-all")]
-        74 => return nes_mapper74_init(nes),
+        74 => nes_mapper74_init(nes),
         #[cfg(feature = "mapper-all")]
-        75 => return nes_mapper75_init(nes),
+        75 => nes_mapper75_init(nes),
         #[cfg(feature = "mapper-all")]
-        76 => return nes_mapper76_init(nes),
+        76 => nes_mapper76_init(nes),
         #[cfg(feature = "mapper-all")]
-        77 => return nes_mapper77_init(nes),
+        77 => nes_mapper77_init(nes),
         #[cfg(feature = "mapper-all")]
-        78 => return nes_mapper78_init(nes),
+        78 => nes_mapper78_init(nes),
         #[cfg(feature = "mapper-all")]
-        79 => return nes_mapper79_init(nes),
+        79 => nes_mapper79_init(nes),
         #[cfg(feature = "mapper-all")]
-        80 => return nes_mapper80_init(nes),
+        80 => nes_mapper80_init(nes),
         #[cfg(feature = "mapper-all")]
-        82 => return nes_mapper82_init(nes),
+        82 => nes_mapper82_init(nes),
         #[cfg(feature = "mapper-all")]
-        83 => return nes_mapper83_init(nes),
+        83 => nes_mapper83_init(nes),
         #[cfg(feature = "mapper-all")]
-        85 => return nes_mapper85_init(nes),
+        85 => nes_mapper85_init(nes),
         #[cfg(feature = "mapper-all")]
-        86 => return nes_mapper86_init(nes),
+        86 => nes_mapper86_init(nes),
         #[cfg(feature = "mapper-all")]
-        87 => return nes_mapper87_init(nes),
+        87 => nes_mapper87_init(nes),
         #[cfg(feature = "mapper-all")]
-        88 => return nes_mapper88_init(nes),
+        88 => nes_mapper88_init(nes),
         #[cfg(feature = "mapper-all")]
-        89 => return nes_mapper89_init(nes),
+        89 => nes_mapper89_init(nes),
         #[cfg(feature = "mapper-all")]
-        90 => return nes_mapper90_init(nes),
+        90 => nes_mapper90_init(nes),
         #[cfg(feature = "mapper-all")]
-        91 => return nes_mapper91_init(nes),
+        91 => nes_mapper91_init(nes),
         #[cfg(feature = "mapper-all")]
-        92 => return nes_mapper92_init(nes),
+        92 => nes_mapper92_init(nes),
         #[cfg(feature = "mapper-all")]
-        93 => return nes_mapper93_init(nes),
+        93 => nes_mapper93_init(nes),
         #[cfg(feature = "mapper-all")]
-        94 => return nes_mapper94_init(nes),
+        94 => nes_mapper94_init(nes),
         #[cfg(feature = "mapper-all")]
-        95 => return nes_mapper95_init(nes),
+        95 => nes_mapper95_init(nes),
         #[cfg(feature = "mapper-all")]
-        96 => return nes_mapper96_init(nes),
+        96 => nes_mapper96_init(nes),
         #[cfg(feature = "mapper-all")]
-        97 => return nes_mapper97_init(nes),
+        97 => nes_mapper97_init(nes),
         #[cfg(feature = "mapper-all")]
-        99 => return nes_mapper99_init(nes),
+        99 => nes_mapper99_init(nes),
         #[cfg(feature = "mapper-all")]
-        101 => return nes_mapper101_init(nes),
+        101 => nes_mapper101_init(nes),
         #[cfg(feature = "mapper-all")]
-        104 => return nes_mapper104_init(nes),
+        104 => nes_mapper104_init(nes),
         #[cfg(feature = "mapper-all")]
-        105 => return nes_mapper105_init(nes),
+        105 => nes_mapper105_init(nes),
         #[cfg(feature = "mapper-all")]
-        107 => return nes_mapper107_init(nes),
+        107 => nes_mapper107_init(nes),
         #[cfg(feature = "mapper-all")]
-        111 => return nes_mapper111_init(nes),
+        111 => nes_mapper111_init(nes),
         #[cfg(feature = "mapper-all")]
-        112 => return nes_mapper112_init(nes),
+        112 => nes_mapper112_init(nes),
         #[cfg(feature = "mapper-all")]
-        113 => return nes_mapper113_init(nes),
+        113 => nes_mapper113_init(nes),
         #[cfg(feature = "mapper-all")]
-        114 => return nes_mapper114_init(nes),
+        114 => nes_mapper114_init(nes),
         #[cfg(feature = "mapper-all")]
-        115 => return nes_mapper115_init(nes),
+        115 => nes_mapper115_init(nes),
         #[cfg(feature = "mapper-all")]
-        116 => return nes_mapper116_init(nes),
+        116 => nes_mapper116_init(nes),
         #[cfg(feature = "mapper-all")]
-        117 => return nes_mapper117_init(nes),
+        117 => nes_mapper117_init(nes),
         #[cfg(feature = "mapper-all")]
-        118 => return nes_mapper118_init(nes),
+        118 => nes_mapper118_init(nes),
         #[cfg(feature = "mapper-all")]
-        119 => return nes_mapper119_init(nes),
+        119 => nes_mapper119_init(nes),
         #[cfg(feature = "mapper-all")]
-        121 => return nes_mapper121_init(nes),
+        121 => nes_mapper121_init(nes),
         #[cfg(feature = "mapper-all")]
-        132 => return nes_mapper132_init(nes),
+        132 => nes_mapper132_init(nes),
         #[cfg(feature = "mapper-all")]
-        133 => return nes_mapper133_init(nes),
+        133 => nes_mapper133_init(nes),
         #[cfg(feature = "mapper-all")]
-        136 => return nes_mapper136_init(nes),
+        136 => nes_mapper136_init(nes),
         #[cfg(feature = "mapper-all")]
-        137 => return nes_mapper137_init(nes),
+        137 => nes_mapper137_init(nes),
         #[cfg(feature = "mapper-all")]
-        138 => return nes_mapper138_init(nes),
+        138 => nes_mapper138_init(nes),
         #[cfg(feature = "mapper-all")]
-        139 => return nes_mapper139_init(nes),
+        139 => nes_mapper139_init(nes),
         #[cfg(feature = "mapper-all")]
-        140 => return nes_mapper140_init(nes),
+        140 => nes_mapper140_init(nes),
         #[cfg(feature = "mapper-all")]
-        141 => return nes_mapper141_init(nes),
+        141 => nes_mapper141_init(nes),
         #[cfg(feature = "mapper-all")]
-        142 => return nes_mapper142_init(nes),
+        142 => nes_mapper142_init(nes),
         #[cfg(feature = "mapper-all")]
-        143 => return nes_mapper143_init(nes),
+        143 => nes_mapper143_init(nes),
         #[cfg(feature = "mapper-all")]
-        144 => return nes_mapper144_init(nes),
+        144 => nes_mapper144_init(nes),
         #[cfg(feature = "mapper-all")]
-        145 => return nes_mapper145_init(nes),
+        145 => nes_mapper145_init(nes),
         #[cfg(feature = "mapper-all")]
-        146 => return nes_mapper146_init(nes),
+        146 => nes_mapper146_init(nes),
         #[cfg(feature = "mapper-all")]
-        147 => return nes_mapper147_init(nes),
+        147 => nes_mapper147_init(nes),
         #[cfg(feature = "mapper-all")]
-        148 => return nes_mapper148_init(nes),
+        148 => nes_mapper148_init(nes),
         #[cfg(feature = "mapper-all")]
-        149 => return nes_mapper149_init(nes),
+        149 => nes_mapper149_init(nes),
         #[cfg(feature = "mapper-all")]
-        150 => return nes_mapper150_init(nes),
+        150 => nes_mapper150_init(nes),
         #[cfg(feature = "mapper-all")]
-        151 => return nes_mapper151_init(nes),
+        151 => nes_mapper151_init(nes),
         #[cfg(feature = "mapper-all")]
-        152 => return nes_mapper152_init(nes),
+        152 => nes_mapper152_init(nes),
         #[cfg(feature = "mapper-all")]
-        153 => return nes_mapper153_init(nes),
+        153 => nes_mapper153_init(nes),
         #[cfg(feature = "mapper-all")]
-        154 => return nes_mapper154_init(nes),
+        154 => nes_mapper154_init(nes),
         #[cfg(feature = "mapper-all")]
-        155 => return nes_mapper155_init(nes),
+        155 => nes_mapper155_init(nes),
         #[cfg(feature = "mapper-all")]
-        158 => return nes_mapper158_init(nes),
+        158 => nes_mapper158_init(nes),
         #[cfg(feature = "mapper-all")]
-        159 => return nes_mapper159_init(nes),
+        159 => nes_mapper159_init(nes),
         #[cfg(feature = "mapper-all")]
-        162 => return nes_mapper162_init(nes),
+        162 => nes_mapper162_init(nes),
         #[cfg(feature = "mapper-all")]
-        163 => return nes_mapper163_init(nes),
+        163 => nes_mapper163_init(nes),
         #[cfg(feature = "mapper-all")]
-        164 => return nes_mapper164_init(nes),
+        164 => nes_mapper164_init(nes),
         #[cfg(feature = "mapper-all")]
-        165 => return nes_mapper165_init(nes),
+        165 => nes_mapper165_init(nes),
         #[cfg(feature = "mapper-all")]
-        166 => return nes_mapper166_init(nes),
+        166 => nes_mapper166_init(nes),
         #[cfg(feature = "mapper-all")]
-        167 => return nes_mapper167_init(nes),
+        167 => nes_mapper167_init(nes),
         #[cfg(feature = "mapper-all")]
-        168 => return nes_mapper168_init(nes),
+        168 => nes_mapper168_init(nes),
         #[cfg(feature = "mapper-all")]
-        171 => return nes_mapper171_init(nes),
+        171 => nes_mapper171_init(nes),
         #[cfg(feature = "mapper-all")]
-        172 => return nes_mapper172_init(nes),
+        172 => nes_mapper172_init(nes),
         #[cfg(feature = "mapper-all")]
-        173 => return nes_mapper173_init(nes),
+        173 => nes_mapper173_init(nes),
         #[cfg(feature = "mapper-all")]
-        175 => return nes_mapper175_init(nes),
+        175 => nes_mapper175_init(nes),
         #[cfg(feature = "mapper-all")]
-        176 => return nes_mapper176_init(nes),
+        176 => nes_mapper176_init(nes),
         #[cfg(feature = "mapper-all")]
-        177 => return nes_mapper177_init(nes),
+        177 => nes_mapper177_init(nes),
         #[cfg(feature = "mapper-all")]
-        178 => return nes_mapper178_init(nes),
+        178 => nes_mapper178_init(nes),
         #[cfg(feature = "mapper-all")]
-        179 => return nes_mapper179_init(nes),
+        179 => nes_mapper179_init(nes),
         #[cfg(feature = "mapper-all")]
-        180 => return nes_mapper180_init(nes),
+        180 => nes_mapper180_init(nes),
         #[cfg(feature = "mapper-all")]
-        184 => return nes_mapper184_init(nes),
+        184 => nes_mapper184_init(nes),
         #[cfg(feature = "mapper-all")]
-        185 => return nes_mapper185_init(nes),
+        185 => nes_mapper185_init(nes),
         #[cfg(feature = "mapper-all")]
-        187 => return nes_mapper187_init(nes),
+        187 => nes_mapper187_init(nes),
         #[cfg(feature = "mapper-all")]
-        188 => return nes_mapper188_init(nes),
+        188 => nes_mapper188_init(nes),
         #[cfg(feature = "mapper-all")]
-        189 => return nes_mapper189_init(nes),
+        189 => nes_mapper189_init(nes),
         #[cfg(feature = "mapper-all")]
-        190 => return nes_mapper190_init(nes),
+        190 => nes_mapper190_init(nes),
         #[cfg(feature = "mapper-all")]
-        191 => return nes_mapper191_init(nes),
+        191 => nes_mapper191_init(nes),
         #[cfg(feature = "mapper-all")]
-        192 => return nes_mapper192_init(nes),
+        192 => nes_mapper192_init(nes),
         #[cfg(feature = "mapper-all")]
-        193 => return nes_mapper193_init(nes),
+        193 => nes_mapper193_init(nes),
         #[cfg(feature = "mapper-all")]
-        194 => return nes_mapper194_init(nes),
+        194 => nes_mapper194_init(nes),
         #[cfg(feature = "mapper-all")]
-        195 => return nes_mapper195_init(nes),
+        195 => nes_mapper195_init(nes),
         #[cfg(feature = "mapper-all")]
-        196 => return nes_mapper196_init(nes),
+        196 => nes_mapper196_init(nes),
         #[cfg(feature = "mapper-all")]
-        197 => return nes_mapper197_init(nes),
+        197 => nes_mapper197_init(nes),
         #[cfg(feature = "mapper-all")]
-        198 => return nes_mapper198_init(nes),
+        198 => nes_mapper198_init(nes),
         #[cfg(feature = "mapper-all")]
-        199 => return nes_mapper199_init(nes),
+        199 => nes_mapper199_init(nes),
         #[cfg(feature = "mapper-all")]
-        200 => return nes_mapper200_init(nes),
+        200 => nes_mapper200_init(nes),
         #[cfg(feature = "mapper-all")]
-        201 => return nes_mapper201_init(nes),
+        201 => nes_mapper201_init(nes),
         #[cfg(feature = "mapper-all")]
-        202 => return nes_mapper202_init(nes),
+        202 => nes_mapper202_init(nes),
         #[cfg(feature = "mapper-all")]
-        203 => return nes_mapper203_init(nes),
+        203 => nes_mapper203_init(nes),
         #[cfg(feature = "mapper-all")]
-        204 => return nes_mapper204_init(nes),
+        204 => nes_mapper204_init(nes),
         #[cfg(feature = "mapper-all")]
-        205 => return nes_mapper205_init(nes),
+        205 => nes_mapper205_init(nes),
         #[cfg(feature = "mapper-all")]
-        206 => return nes_mapper206_init(nes),
+        206 => nes_mapper206_init(nes),
         #[cfg(feature = "mapper-all")]
-        207 => return nes_mapper207_init(nes),
+        207 => nes_mapper207_init(nes),
         #[cfg(feature = "mapper-all")]
-        208 => return nes_mapper208_init(nes),
+        208 => nes_mapper208_init(nes),
         #[cfg(feature = "mapper-all")]
-        209 => return nes_mapper209_init(nes),
+        209 => nes_mapper209_init(nes),
         #[cfg(feature = "mapper-all")]
-        210 => return nes_mapper210_init(nes),
+        210 => nes_mapper210_init(nes),
         #[cfg(feature = "mapper-all")]
-        211 => return nes_mapper211_init(nes),
+        211 => nes_mapper211_init(nes),
         #[cfg(feature = "mapper-all")]
-        212 => return nes_mapper212_init(nes),
+        212 => nes_mapper212_init(nes),
         #[cfg(feature = "mapper-all")]
-        215 => return nes_mapper215_init(nes),
+        215 => nes_mapper215_init(nes),
         #[cfg(feature = "mapper-all")]
-        221 => return nes_mapper221_init(nes),
+        221 => nes_mapper221_init(nes),
         #[cfg(feature = "mapper-all")]
-        225 => return nes_mapper225_init(nes),
+        225 => nes_mapper225_init(nes),
         #[cfg(feature = "mapper-all")]
-        226 => return nes_mapper226_init(nes),
+        226 => nes_mapper226_init(nes),
         #[cfg(feature = "mapper-all")]
-        227 => return nes_mapper227_init(nes),
+        227 => nes_mapper227_init(nes),
         #[cfg(feature = "mapper-all")]
-        228 => return nes_mapper228_init(nes),
+        228 => nes_mapper228_init(nes),
         #[cfg(feature = "mapper-all")]
-        229 => return nes_mapper229_init(nes),
+        229 => nes_mapper229_init(nes),
         #[cfg(feature = "mapper-all")]
-        230 => return nes_mapper230_init(nes),
+        230 => nes_mapper230_init(nes),
         #[cfg(feature = "mapper-all")]
-        231 => return nes_mapper231_init(nes),
+        231 => nes_mapper231_init(nes),
         #[cfg(feature = "mapper-all")]
-        232 => return nes_mapper232_init(nes),
+        232 => nes_mapper232_init(nes),
         #[cfg(feature = "mapper-all")]
-        233 => return nes_mapper233_init(nes),
+        233 => nes_mapper233_init(nes),
         #[cfg(feature = "mapper-all")]
-        234 => return nes_mapper234_init(nes),
+        234 => nes_mapper234_init(nes),
         #[cfg(feature = "mapper-all")]
-        235 => return nes_mapper235_init(nes),
+        235 => nes_mapper235_init(nes),
         #[cfg(feature = "mapper-all")]
-        240 => return nes_mapper240_init(nes),
+        240 => nes_mapper240_init(nes),
         #[cfg(feature = "mapper-all")]
-        241 => return nes_mapper241_init(nes),
+        241 => nes_mapper241_init(nes),
         #[cfg(feature = "mapper-all")]
-        242 => return nes_mapper242_init(nes),
+        242 => nes_mapper242_init(nes),
         #[cfg(feature = "mapper-all")]
-        243 => return nes_mapper243_init(nes),
+        243 => nes_mapper243_init(nes),
         #[cfg(feature = "mapper-all")]
-        244 => return nes_mapper244_init(nes),
+        244 => nes_mapper244_init(nes),
         #[cfg(feature = "mapper-all")]
-        245 => return nes_mapper245_init(nes),
+        245 => nes_mapper245_init(nes),
         #[cfg(feature = "mapper-all")]
-        246 => return nes_mapper246_init(nes),
+        246 => nes_mapper246_init(nes),
         #[cfg(feature = "mapper-all")]
-        247 => return nes_mapper247_init(nes),
+        247 => nes_mapper247_init(nes),
         #[cfg(feature = "mapper-all")]
-        249 => return nes_mapper249_init(nes),
+        249 => nes_mapper249_init(nes),
         #[cfg(feature = "mapper-all")]
-        250 => return nes_mapper250_init(nes),
+        250 => nes_mapper250_init(nes),
         #[cfg(feature = "mapper-all")]
-        251 => return nes_mapper251_init(nes),
+        251 => nes_mapper251_init(nes),
         #[cfg(feature = "mapper-all")]
-        252 => return nes_mapper252_init(nes),
+        252 => nes_mapper252_init(nes),
         #[cfg(feature = "mapper-all")]
-        253 => return nes_mapper253_init(nes),
+        253 => nes_mapper253_init(nes),
         #[cfg(feature = "mapper-all")]
-        254 => return nes_mapper254_init(nes),
+        254 => nes_mapper254_init(nes),
         #[cfg(feature = "mapper-all")]
-        255 => return nes_mapper255_init(nes),
+        255 => nes_mapper255_init(nes),
         _ => NES_ERROR,
     }
 }

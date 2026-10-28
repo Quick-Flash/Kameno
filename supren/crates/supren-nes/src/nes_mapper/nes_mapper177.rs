@@ -16,12 +16,12 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    nes_load_prgrom_32k(nes, 0_u8, 0_u16);
-    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    nes_load_prgrom_32k(0_u8, 0_u16, nes);
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
-    nes_load_prgrom_32k(nes, 0_u8, (data as i32 & 0x1f_i32) as u16);
+unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+    nes_load_prgrom_32k(0_u8, (data as i32 & 0x1f_i32) as u16, nes);
     nes_ppu_screen_mirrors(
         nes,
         (if data as i32 & 0x20_i32 != 0 {
@@ -31,10 +31,8 @@ unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
         }) as u32,
     );
 }
-pub unsafe fn nes_mapper177_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_write = Some(nes_mapper_write as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+pub unsafe fn nes_mapper177_init(nes: &mut nes) -> i32 {
+    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
     NES_OK
 }

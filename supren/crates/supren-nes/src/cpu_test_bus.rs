@@ -4,14 +4,12 @@
 
 //! Flat 64 KiB memory for single-step CPU vectors. Test builds only.
 //!
-//! While a bus is active, `nes_cpu.rs` sends every CPU-visible read and
-//! write here: `nes_read_cpu_inner`/`nes_write_cpu` (whole map, so no RAM
-//! mirroring and no PPU/APU/joypad/mapper side effects) and the direct
-//! `cpu_ram` accesses (zero-page pointers, stack). Direct `cpu_ram` writes
-//! still land in `cpu_ram` too; nothing reads it while a bus is active.
+//! While a bus is active, `nes_cpu.rs` sends CPU-visible reads/writes here.
+//! Direct internal stack accesses use the stack hooks; all zero-page pointer
+//! accesses use the same CPU RAM bus path as ordinary internal RAM.
 
-use core::cell::Cell;
-use core::ptr;
+use core::cell::RefCell;
+use std::rc::Rc;
 use std::{boxed::Box, vec::Vec};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,36 +53,31 @@ impl FlatBus {
 }
 
 std::thread_local! {
-    static ACTIVE_BUS: Cell<*mut FlatBus> = const { Cell::new(ptr::null_mut()) };
+    static ACTIVE_BUS: RefCell<Option<Rc<RefCell<FlatBus>>>> = const { RefCell::new(None) };
 }
 
-pub(crate) struct BusGuard(*mut FlatBus);
+pub(crate) struct BusGuard(Option<Rc<RefCell<FlatBus>>>);
 
 impl Drop for BusGuard {
     fn drop(&mut self) {
-        ACTIVE_BUS.with(|active| active.set(self.0));
+        ACTIVE_BUS.with(|active| *active.borrow_mut() = self.0.take());
     }
 }
 
 /// Routes the core's CPU bus on this thread to `bus` until the guard drops.
-pub(crate) fn activate(bus: &mut FlatBus) -> BusGuard {
-    BusGuard(ACTIVE_BUS.with(|active| active.replace(bus)))
+pub(crate) fn activate(bus: &Rc<RefCell<FlatBus>>) -> BusGuard {
+    BusGuard(ACTIVE_BUS.with(|active| active.replace(Some(Rc::clone(bus)))))
 }
 
 pub(crate) fn active() -> bool {
-    ACTIVE_BUS.with(|active| !active.get().is_null())
+    ACTIVE_BUS.with(|active| active.borrow().is_some())
 }
 
 fn with_bus<T>(f: impl FnOnce(&mut FlatBus) -> T) -> Option<T> {
     ACTIVE_BUS.with(|active| {
-        let bus = active.get();
-        if bus.is_null() {
-            None
-        } else {
-            // SAFETY: the guard holds a live, exclusively used FlatBus for
-            // the duration of the CPU step; this call is the only borrow.
-            Some(f(unsafe { &mut *bus }))
-        }
+        let bus = Rc::clone(active.borrow().as_ref()?);
+        let mut bus = bus.try_borrow_mut().ok()?;
+        Some(f(&mut bus))
     })
 }
 
@@ -99,18 +92,6 @@ pub(crate) fn read(address: u16) -> Option<u8> {
         });
         data
     })
-}
-
-/// Little-endian pointer from zero page, wrapping within page 0.
-pub(crate) fn read_zp_pointer(address: u8) -> Option<u16> {
-    let low = read(u16::from(address))?;
-    let high = read(u16::from(address.wrapping_add(1)))?;
-    Some(u16::from(low) | u16::from(high) << 8)
-}
-
-/// Stack byte at `$0100 | sp`.
-pub(crate) fn read_stack(sp: u8) -> Option<u8> {
-    read(0x100 | u16::from(sp))
 }
 
 /// `true` when a bus is active and took the write.

@@ -9,15 +9,9 @@ use supren_no_panic::{no_panic, panic_unproven};
 use super::super::store::{RomLayout, RomStore, SECTOR};
 
 const NONE: u8 = u8::MAX;
-/// Bound tables by available session scratch and the one-byte page map.
-const SLOTS_MAX: usize = {
-    let fit = crate::session_scratch::SESSION_BYTES / SECTOR;
-    if fit < NONE as usize {
-        fit
-    } else {
-        NONE as usize - 1
-    }
-};
+/// Maximum page slots representable by the one-byte page map. Runtime cache
+/// construction uses the actual pool length to select the available subset.
+const SLOTS_MAX: usize = NONE as usize - 1;
 const MIN_SLOTS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

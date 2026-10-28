@@ -124,7 +124,7 @@ fn strip_draw_crops_overscan_and_writes_rgb444_to_existing_rows() {
     host.draw_line(8, &indices, 0);
     host.draw_line(231, &indices, 0);
     host.draw_line(232, &indices, 0);
-    host.end_strip();
+    host.end_strip(&mut rows);
 
     for x in 0..240 {
         let expected = supren_nes::output::rgb(indices[x + 8], 0, Region::Ntsc);
@@ -147,7 +147,7 @@ fn strip_draw_crops_overscan_and_writes_rgb444_to_existing_rows() {
     host.begin_strip(&mut final_rows, 271, 320);
     host.draw_line(231, &indices, 0);
     host.draw_line(232, &indices, 0);
-    host.end_strip();
+    host.end_strip(&mut final_rows);
     for x in 0..240 {
         let expected = supren_nes::output::rgb(indices[x + 8], 0, Region::Ntsc);
         let expected = (((expected >> 20) & 0xf) << 8)
@@ -173,7 +173,7 @@ fn packed_palette_matches_scalar_oracle_for_all_masks_and_regions() {
         for mask in 0..=u8::MAX {
             Host::draw_line(&mut host, 8, &indices, mask);
             // Rows are packed when the strip ends, before display reads them.
-            host.end_strip();
+            host.end_strip(&mut rows);
             host.begin_strip(&mut rows, 0, 224);
             for x in 0..240 {
                 assert_eq!(
@@ -183,7 +183,7 @@ fn packed_palette_matches_scalar_oracle_for_all_masks_and_regions() {
                 );
             }
         }
-        host.end_strip();
+        host.end_strip(&mut rows);
     }
 }
 
@@ -210,7 +210,7 @@ fn palette_reuses_mask_and_rebuilds_after_mask_or_region_change() {
         }
         Host::draw_line(&mut host, 8, &indices, mask);
         assert_eq!(host.cached_palette_mask(), mask);
-        host.end_strip();
+        host.end_strip(&mut rows);
         host.begin_strip(&mut rows, 0, 224);
         for x in 0..240 {
             assert_eq!(
@@ -219,5 +219,5 @@ fn palette_reuses_mask_and_rebuilds_after_mask_or_region_change() {
             );
         }
     }
-    host.end_strip();
+    host.end_strip(&mut rows);
 }

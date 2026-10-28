@@ -20,16 +20,16 @@ pub const NES_OK: i32 = 0_i32;
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper7.nes_mapper_init")
 )]
-unsafe fn nes_mapper_init(mut nes: *mut nes) {
-    nes_load_prgrom_32k(nes, 0_u8, 0_u16);
-    nes_load_chrrom_8k(nes, 0_u8, 0_u16);
+unsafe fn nes_mapper_init(nes: &mut nes) {
+    nes_load_prgrom_32k(0_u8, 0_u16, nes);
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper7.nes_mapper_write")
 )]
-unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
-    nes_load_prgrom_32k(nes, 0_u8, u16::from(data & 0x07));
+unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+    nes_load_prgrom_32k(0_u8, u16::from(data & 0x07), nes);
     nes_ppu_screen_mirrors(
         nes,
         if data & 0x10 != 0 {
@@ -43,10 +43,8 @@ unsafe fn nes_mapper_write(mut nes: *mut nes, mut address: u16, mut data: u8) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper7.nes_mapper7_init")
 )]
-pub unsafe fn nes_mapper7_init(mut nes: *mut nes) -> i32 {
-    (*nes).nes_mapper.mapper_init =
-        Some(nes_mapper_init as unsafe fn(*mut nes) -> ()) as Option<unsafe fn(*mut nes) -> ()>;
-    (*nes).nes_mapper.mapper_write = Some(nes_mapper_write as unsafe fn(*mut nes, u16, u8) -> ())
-        as Option<unsafe fn(*mut nes, u16, u8) -> ()>;
+pub unsafe fn nes_mapper7_init(nes: &mut nes) -> i32 {
+    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
     NES_OK
 }

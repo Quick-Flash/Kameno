@@ -29,7 +29,7 @@ use crate::gameboy::{
     cart::cache::{CacheTables, SectorCache},
     store::{EXTENTS_MAX, Extent, OpenError, RomFolder, RomLayout, RomName, RomStore, SECTOR},
 };
-use supren_nes::instance::{Host, Nes};
+use supren_nes::instance::{Host, HostContext, Nes};
 
 const CACHE_POOL_BYTES: usize = 64 * 1024;
 const FRAMES: usize = 3600;
@@ -349,12 +349,12 @@ fn run_inner<const PREFETCH: bool, const LINE_JOBS: bool>(
     let prg_ram = Box::leak(Box::new([0u8; PRG_RAM_BYTES]));
     let chr_ram = Box::leak(Box::new([0u8; 8192]));
     let host = ReplayHost::<PREFETCH, LINE_JOBS>::new(backing, prg_ram, chr_ram, collect_pages);
-    let mut slot = Box::new(MaybeUninit::<Nes<ReplayHost<PREFETCH, LINE_JOBS>>>::uninit());
-    let slot_ptr = slot.as_mut_ptr();
-    let mut vm = unsafe { Nes::init_in_place(slot_ptr, host) }.expect("initialize ROM");
+    let context = HostContext::new(host);
+    let mut slot = Box::new(MaybeUninit::<Nes<'_, ReplayHost<PREFETCH, LINE_JOBS>>>::uninit());
+    let vm = unsafe { Nes::init_in_place(&mut slot, &context) }.expect("initialize ROM");
     // Cartridge parsing and mapper bank setup can touch the whole image; keep
     // that transition separate from steady frame-cache measurements.
-    vm.as_mut().host_mut().reset_playback_stats();
+    vm.host_mut().reset_playback_stats();
     let started = Instant::now();
     let mut last_lba_index = store.lbas.lock().unwrap().len();
     for frame in 0..frames {
@@ -369,27 +369,26 @@ fn run_inner<const PREFETCH: bool, const LINE_JOBS: bool>(
             6 => 1 << 6,
             _ => 1 << 7,
         };
-        vm.as_mut().set_buttons(button);
-        vm.as_mut().run_frame();
-        let state = state_checksum(vm.as_ref().context());
+        vm.set_buttons(button);
+        vm.run_frame();
+        let state = state_checksum(vm.context());
         let lbas = store.lbas.lock().unwrap();
         let current_lbas = lbas.len();
         let miss_lbas = lbas[last_lba_index..current_lbas].to_vec();
         last_lba_index = current_lbas;
-        vm.as_mut().host_mut().finish_frame(miss_lbas, state);
+        vm.host_mut().finish_frame(miss_lbas, state);
     }
     let elapsed = started.elapsed();
-    let battery_len = vm.as_ref().battery_len();
+    let battery_len = vm.battery_len();
     let mut battery = vec![0; battery_len];
     let mut offset = 0;
     while offset < battery_len {
         let end = (offset + SECTOR).min(battery_len);
-        vm.as_mut()
-            .save_battery_chunk(offset, &mut battery[offset..end])
+        vm.save_battery_chunk(offset, &mut battery[offset..end])
             .expect("read battery chunk");
         offset = end;
     }
-    let vm_ref = vm.as_ref();
+    let vm_ref = &*vm;
     let host = vm_ref.host();
     let result = ReplayResult {
         output: host.output.clone(),
@@ -399,8 +398,9 @@ fn run_inner<const PREFETCH: bool, const LINE_JOBS: bool>(
         battery,
         elapsed,
     };
-    drop(vm);
-    unsafe { core::ptr::drop_in_place(slot_ptr) };
+    drop(host);
+    let _ = vm;
+    unsafe { slot.assume_init_drop() };
     result
 }
 
@@ -426,7 +426,7 @@ fn state_checksum(context: &supren_nes::nes::nes) -> u64 {
     ] {
         ReplayHost::<false, false>::hash(&mut hash, byte);
     }
-    for &byte in &cpu.cpu_ram {
+    for &byte in &context.cpu_ram {
         ReplayHost::<false, false>::hash(&mut hash, byte);
     }
     let ppu = &context.nes_ppu;

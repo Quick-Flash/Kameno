@@ -4,6 +4,18 @@
 
 # NES Rust refactor progress
 
+## Plan replacement: 2026-10-28
+
+Active plan now uses stages I0-I8 in
+[nes-rust-refactor-plan.md](nes-rust-refactor-plan.md), superseding the pointer
+cleanup objective and earlier R0-R7 execution sequence. New stages are pending;
+this update changes documentation only. Existing records below retain historical
+checks and decisions, without accepting current device speed or memory layout.
+First action: freeze current dirty tree and establish fresh behavior/performance
+baseline, including unresolved XIP and synchronous-packing changes recorded in
+[nes-pointer-cleanup.md](nes-pointer-cleanup.md). Older model routing and worker
+assignments below are historical, not instructions for future execution.
+
 Starting revision: `89379457123c719e8e1bf1a6f59474d68ce278ed`.
 Plan: [nes-rust-refactor-plan.md](nes-rust-refactor-plan.md).
 Execution started 2026-10-26. The worktree initially contained only the new
@@ -564,3 +576,383 @@ Mappers 192 and 195 now use native-width PRG/CHR modulo and bit selection, with 
 
 
 Mappers 228 and 254 no longer contain s i32 casts. Mapper 228 uses native address bitfields and bank arithmetic; mapper 254 uses u16 PRG modulo, usize CHR indexing, and boolean mirroring/IRQ checks. Formatting, host NES tests (56 passed, 1 ignored), ARM library check, and diff check pass. The mapper directory has 454 remaining s i32 occurrences, with anonymous C-translated register names also still present in core and mapper state.
+
+
+## I1-Luna-01: mapper callback registration cleanup (2026-10-28)
+
+L1-L4 source review: mapper0, mapper2, mapper3, and mapper7 only simplify two
+callback assignments per module and rename/remove `mut` on unused callback
+parameters. Empty mapper0 write callback, mapper3 zero-CHR guard/modulo, mapper2
+and mapper7 bank masks/loaders, mapper7 mirroring selection/order, callback
+signatures, and unsafe qualifiers remain unchanged. L1-L4 selected-feature
+checks passed before and after their edits. Review diffs and current copies are
+in `target/emulators/nes-idiomatic-i1-luna/L5/`. The requested per-task
+pre-edit snapshots were not saved at edit time; comparison copies were
+reconstructed by reverse-applying only the task edits to current files, based
+on the complete pre-edit file outputs recorded in the conversation. Their
+provenance and this limitation are recorded in `snapshot-provenance.txt`.
+
+Combined validation: `cargo check -p supren-nes --all-features --all-targets`
+passed; `cargo check -p supren-nes --no-default-features --features
+mapper0,mapper2,mapper3,mapper7 --lib` passed. `cargo test -p supren-nes --lib`
+failed: 64 passed, 5 failed, 1 ignored. Failures: `instance::tests::trainer_and_ram_capacity_are_checked_before_running` (assertion `size_of::<Nes>() < 30 * 1024` failed; actual size was not printed), `instance::tests::selected_mappers_initialize_run_and_drop` (observed 0, expected 1), `instance::mapper_tests::mmc3_prg_chr_modes_mirroring_and_a12_irq_tables` (3 vs 0), `registers::tests::register_storage_has_integer_size_and_alignment` (2124 vs 2128), and `nes_ppu::host_chr_tests::ppudata_buffers_chr_reads_blocks_rom_writes_and_keeps_nametable_io` (0 vs 154). Exact output and exit statuses are in `checks.log`. No matching pre-edit library-test result exists in L1-L4 records, so these failures are unclassified; they are not asserted to be pre-existing or caused by this mechanical batch. Scoped `git diff --check` passed. No performance claim made.
+
+Batch status: not accepted; library-test gate remains outstanding pending baseline diagnosis. I0-I8 overall acceptance remains pending.
+
+
+## I1-Luna-01 follow-up: library regression gate repaired (2026-10-28)
+
+Reproduced all five failures before editing; actual pre-edit copies, baseline,
+incremental review diffs, and final logs are in
+`target/emulators/nes-test-repair/`. Changes affect tests only:
+
+- Host lifetime: VM storage borrows `HostContext`; assert host stays alive after
+  VM storage drop and drops exactly once when caller drops context.
+- MMC3 IRQ/filter: read live embedded mapper registers after each edge/clock;
+  previous test copied the register block once and read its stale snapshot.
+- PPU host CHR: install delegated mappings with the real CHR bank loader;
+  previously the fixture set host/offset but left mapping tagged as storage.
+- CPU layout: assert fixed-width bank enum size/alignment and bank offset;
+  CPU is 2124 bytes at alignment 4, with no pointer-width-dependent bank array.
+- Trainer/RAM capacity: retain trainer and insufficient-RAM assertions and check
+  the caller context is borrowed. Remove obsolete host-wide 30 KiB assertion:
+  mapper-all embeds mapper memory, unlike selected firmware state. Firmware
+  scratch capacity remains enforced by existing `NesScratch < SESSION_BYTES`
+  compile-time assertion in games/session_scratch.rs; host size is not a valid
+  substitute for that target memory budget.
+
+`cargo test -p supren-nes --lib`: 69 passed, 0 failed, 1 ignored, exit 0.
+Selected mapper0/1/2/3/4/7/9 library tests: 69 passed, 0 failed, 1 ignored, exit 0.
+`cargo check -p supren-nes --all-features --all-targets` and
+`cargo check -p supren-games --all-targets`: exit 0. This clears the library-test
+failure recorded by L5. No emulator runtime implementation changed; hardware
+performance and I0-I8 acceptance remain pending. The ignored full CPU-vector
+harness was not run for these fixture/layout repairs.
+
+Larger next batches are defined in [nes-idiomatic-goals.md](nes-idiomatic-goals.md).
+
+
+## N1: translated mapper boilerplate cleanup (2026-10-28)
+
+Completed mapper-wide mechanical cleanup in `nes_mapper.rs` and 191 mapper
+modules. Replaced 603 redundant callback function/`Option` cast pairs with
+direct `Some(callback)` assignments; applied compiler-suggested unused/mut
+binding fixes, removed explicit `-> ()`, simplified two redundant dereferences,
+and converted needless tail `return` statements in four files. Did not alter
+callback signatures, mapper tables/order, loader results, mapper algorithms,
+or dispatch design. No lint allowances narrowed because crate-wide allowances
+still cover untouched NES code. Remaining unsafe function-pointer declarations
+are required by existing callback signatures; remaining casts are not redundant
+function/`Option` pairs. Full inventory and replay audit are in
+`target/emulators/nes-idiomatic/N1/`.
+
+Baseline and final `cargo test -p supren-nes --lib`: 69 passed, 0 failed,
+1 ignored. Selected mapper-feature tests: same result. NES all-features/all-targets
+check, games all-targets check, rustfmt, and `git diff --check` pass. Forced
+`unused_mut`/`unused_variables` compiler lint has no findings in mapper scope;
+findings remain in untouched NES files. Clippy baseline is blocked by three
+pre-existing `clippy::bad_bit_mask` errors; no Clippy-clean claim. Final mapper
+files match deterministic replay of the allowed mechanical edits, and retain LF
+line endings. This cleanup is source-level only; no timing or performance
+measurement was made. N1 is complete. Next: N2 named PPU mapping state.
+
+
+## N2: named PPU bank map (2026-10-28)
+
+Replaced `C2RustUnnamed_27`/`C2RustUnnamed_28` and nested PPU access with one
+`PpuBankMap` carrying purpose-named `pattern` and `nametable` arrays. Updated
+core PPU reads/writes/rendering, every mapper consumer, mapper tests, and the
+reference runner. Kept `PpuPatternBank`/`PpuNameBank` variants, payloads, reprs,
+array lengths, offsets, operation order, and dispatch unchanged. No duplicate
+state or compatibility alias remains. Search found no old PPU wrapper/type or
+`pattern_table`/`name_table` identifiers in NES Rust sources; unrelated
+`nes_rom` header field `c2rust_unnamed_7` is not PPU mapping state.
+
+Measured old and new layout: `PpuBankMap` 40 bytes, align 4; `nes_ppu` 6,372
+bytes, align 4; map offset 6,332. Added a layout regression test for these
+values. Old-state probe and all snapshots/logs are in
+`target/emulators/nes-idiomatic/N2/`.
+
+Before and after RP2350 release ELFs are both 6,321,204 bytes and have identical
+SHA-256 `CCD97F91E1706A459539C36145BF2CD99450DD33D5C6C6DAD0DC0087D59BE9B0`.
+`cargo xtask build-release` passes; flash/RAM reports remain 6.02 MiB / 440.19
+KiB. Exact target binary identity proves no generated instruction, layout, or
+runtime change. M33 workload simulation was attempted but its existing harness
+fails to compile against current `Nes::init_in_place` API (`tools/emulators/m33-bench/src/main.rs:149`); no separate timing run. This is recorded in
+`bench-before.log`.
+
+Baseline tests: 69 passed, 0 failed, 1 ignored. Final NES library and selected
+mapper tests: each 70 passed, 0 failed, 1 ignored. NES all-features/all-targets
+and games all-targets checks, focused rustfmt, and `git diff --check` pass.
+Logs and exact commands are in `validation-final.log`, `baseline.log`, and
+`build-after-xtask.log`. No algorithm or output change; existing mapper/PPU
+regressions remain covered. N2 complete. Next: N3 safe PRG/CHR bank helpers.
+
+
+## N3: safe PRG/CHR bank helpers (2026-10-28)
+
+Removed unjustified unsafe APIs from `nes_prgrom_8k_wrap`, the six PRG/CHR
+bank loaders, `nes_prg_bank_slice`, and `nes_prg_bank_byte`. The accessors use
+only checked ROM slices, array lookup, and checked Mapper 31 ranges. Migrated
+CPU reads/DMA and mapper 13/93/96/235 callers, removing their redundant unsafe
+call blocks. Mapper 77/78 already called accessors directly. Kept loader return
+codes, wrapping, zero-bank behavior, and invalid destination behavior. CHR
+4 KiB loader retains one documented internal `get_unchecked_mut` block: its
+existing `des < 2` error guard and `i < 4` loop prove both eight-slot indices;
+retaining it avoids new checks in this hot mapping loop. No unsafe declarations
+remain on the nine helper APIs. `nes_load_mapper` and its lifecycle remain out
+of scope.
+
+Added focused coverage for PRG/CHR last-bank and zero-bank mapping, 4 KiB CHR
+invalid destination preserving state, ROM/Mapper 31 PRG slice boundaries,
+unmapped/invalid banks, and byte offsets at and beyond the last byte. Existing
+mapper mapping, CPU, and DMA tests also pass.
+
+Baseline full/selected NES suites: each 70 passed, 0 failed, 1 ignored. Final
+full and selected suites: each 72 passed, 0 failed, 1 ignored. NES
+all-features/all-targets, games all-targets, focused formatting, and diff checks
+pass. `cargo xtask build-release` passes; before/after RP2350 ELFs are each
+6,321,204 bytes with identical SHA-256
+`ccd97f91e1706a459539c36145bf2cd99450dd33d5c6c6dad0dc0087d59be9b0`. Flash/RAM
+reports remain 6.02 MiB / 440.19 KiB. Exact firmware image identity confirms
+no target instruction or memory-cost change; no separate frame timing was run.
+The M33 simulation harness remains incompatible with current initialization
+API, as documented in N2 evidence. N3 artifacts, real pre-edit snapshots,
+source diff inventory, and command logs are under
+`target/emulators/nes-idiomatic/N3/`. N3 complete. Next: N4 explicit
+initialization and storage lifecycle.
+
+## NES goal split (2026-10-28)
+
+Expanded the implementation roadmap in `nes-idiomatic-goals.md`: N4 now has
+construction, storage ownership, and mapper lifecycle subgoals; N5 has one
+measured interface slice followed by ordinary instructions, interrupt/DMA, and
+API retirement; N6 has channel state, stepping/mixing, expansion chips, and
+orchestration. Each subgoal includes a copyable `/goal` prompt and inherits the
+shared baselining, behavior, memory, and target-cost rules.
+
+## N4: explicit initialization, storage lifecycle, mapper teardown (2026-10-28)
+
+Completed N4a-N4c. `nes_init_in_place` initializes one context in final storage
+and writes intentional values for bank enums, callbacks, host ROM owner, and
+mapper battery enum. `LineJob` and callback containers have explicit empty
+constructors. Host `nes_init` uses `Box::new_uninit`; no stack-sized machine
+temporary. Remaining byte initialization stays behind one documented unsafe
+core boundary; remaining core and mapper fields are integer arrays or
+integer-backed wrappers. Mapper 5 and 176 registers reset in place.
+
+`NesStorage` rejects accidental repeated initialize, exposes explicit
+reinitialize/deinitialize, and drops initialized state once. `Nes::init_in_place`
+documents its fresh-slot contract and uses a drop guard so setup errors or
+unwind tear down installed mapper and leave slot retryable. `Nes` borrows a
+caller-owned `HostContext`; tests check host remains alive through VM teardown.
+Audit found no self-reference or address-sensitive state, so `Pin` was removed
+from NES APIs and callers. Mapper reload takes and invokes old deinit before
+reset; final `Nes::drop` takes it once. Tests cover callbacks/banks, repeat init,
+reinitialize reset state, failure/retry, teardown count, host drop order,
+selected mapper run/drop, and two independent instances.
+
+Updated M33 bench harness to own `HostContext` in static storage and use current
+in-place API. Preflight smoke passes all workloads with stable repeat results.
+`target/emulators/nes-idiomatic/N4/m33-bench-preflight.json` records ELF hash
+`60bb1a9f...6b98c5`, 35,378-byte RAM function section, frame digests
+`6acbfa65`, and estimated 23.528/25.366/23.778 ms per frame. Harness labels
+this PREFLIGHT ONLY; full RAM placement acceptance remains pending.
+
+Validation: full NES library passes 75, 0 failed, 1 ignored; selected mapper
+suite passes 13, 0 failed, 63 filtered. NES all-features/all-targets check,
+games all-targets check, formatting, `git diff --check`, and
+`cargo xtask build-release` pass. Existing `unused_parens` warning at
+`nes_mapper163.rs:127` remains. Target ELF grew 32 bytes (6,321,204 to
+6,321,236); UF2 stayed 12,631,552 bytes. Flash/RAM stayed 6.02 MiB / 440.19
+KiB. Baseline and final max stack frame both 10,496 bytes, 2,304 bytes over the
+8,192-byte goal. Final ELF SHA-256 is
+`F859CC1C3AFE9B915E94F5359E6CAB88D8B3D194FAA5ADF2E21A7CD1540EEAB4`.
+Build logs, both ELFs/UF2s, source copies, and M33 report are under
+`target/emulators/nes-idiomatic/N4/`.
+
+N4 complete. Next: N5a CPU/bus interface proof; capture baseline before
+editing. Keep M33 full-placement gate and inherited stack overrun visible.
+
+## N5 progress: CPU/bus split and value helpers (2026-10-28)
+
+Started N5a-N5b. Added a `CpuBus` slice over CPU internal RAM and migrated
+zero-page ORA, ASL, LDA, and STA through split CPU-register/RAM borrows. NMI
+stack pushes use the same split state and preserve high-byte, low-byte, status
+write order and stack wrapping. Mapper IRQ notification now writes the CPU IRQ
+pending field directly. Added exact bus-order tests for zero-page ASL and NMI
+stack state. This remains a narrow internal-RAM bus; mapped PPU/APU/mapper/ROM
+access still uses whole-machine helpers. Do not treat CPU migration as complete.
+
+N5b work separates operand reads from CPU value updates for arithmetic,
+comparison, loads/stores, BIT/LAX, and several immediate undocumented
+operations. Removed obsolete whole-machine wrappers where opcode dispatch now
+performs the bus access first. Opcode dispatch and cycle additions remain in
+place. General addressing, RMW, DMA source reads, interrupts beyond NMI stack
+state, and broad CPU read/write APIs remain for later N5 work.
+
+N5c safety/interface slice: CPU read/write and read-word bus helpers, PRG
+prefetch miss, DMA page copy, address calculation, RMW, stack/control-flow,
+undocumented-store, reset, NMI, and opcode dispatch helpers are safe functions.
+No `unsafe fn` remains in `nes_cpu.rs` or `cpu_vectors.rs`. Explicit unsafe
+blocks now sit at PPU methods and installed mapper callbacks; each states its
+precondition. DMA helper's checked source/destination slices need no unsafe
+wrapper. NMI stack state and zero-page ASL retain disjoint CPU-field/RAM borrows.
+This does not yet migrate execution to a disjoint mapped bus: bus functions
+still take `&mut nes`, and mapper callback APIs still receive `&mut nes`.
+
+Addressing follow-up routes zero-page indirect pointer bytes in IZX, IZY, and
+IZY2 through `CpuRamBus`. Low/high reads remain ordered; high-byte address
+wraps within zero page. This removes raw CPU RAM indexing and duplicate vector
+bus hook logic. Full vector run passes 2,560,000 cases (2,420,000 gating cases
+all pass; 140,000 probes remain non-gating) in debug and release. The 82-ROM
+machine suite matches pre-slice Rust traces and serial output for every ROM;
+recorded statuses remain unchanged. Logs are
+`target/emulators/nes-idiomatic/N5c/vectors.log` and
+`target/emulators/nes-idiomatic/N5c/machine-regressions-current.log`.
+
+Stack follow-up routes PLA/PHA/PLP/PHP, BRK, RTI, JSR, and RTS page-1 accesses
+through the same bus. SP wrapping and each stack access remains in original
+order; test hook records through ordinary bus read/write. The specialized
+stack-read hook is removed. Full vectors and 82-ROM trace+serial comparison
+pass again after this change.
+
+After this slice, default and selected-mapper NES library tests pass (77 pass,
+0 fail, 1 ignored each); NES all-features/all-targets and games all-targets
+checks pass. Rustfmt passes. M33 count with the rebuilt ELF matches prior
+artifact exactly for 3 warmup + 3 measured frames: 4,609,862 BG, 4,974,047
+sprites, and 4,658,967 APU instructions/frame; frame/state digests match.
+Current M33 ELF SHA-256 is
+`4DDC831D6BE5608CA280AEE325217D809E9BACE5CBE5F15933F367499EE340FD`; report
+and ELF are in `target/emulators/nes-idiomatic/N5c/`. With rebuilt host
+candidate SHA-256 `844C7F00D743CE9E0BE5587F8EC0CFC4EAB279C743874072F26A1B24BC52D0B3`, it
+matches prior counts exactly: 4,609,862 BG, 4,974,047 sprites, 4,658,967 APU
+instructions/frame; state digests match. Full vectors and 82-ROM comparison
+were rerun on current source. `cargo xtask build-release` passes; firmware ELF
+SHA-256 is `B778CDBE0D32EE103933FD747D8F2FAC89B9FA4647B27FA1ECBE485E51C12826`
+and UF2 SHA-256 is
+`76912E5617929682060F1077E2A0BC14187B7D0E0F72201133E8BC2F3E6772C0`. Stack
+report remains unavailable because `llvm-objdump` is missing. Games check,
+format, diff whitespace, and LF line-ending checks pass after stack changes.
+Current CPU sources, M33 ELF/report, firmware ELF/UF2, and test logs are saved
+under `target/emulators/nes-idiomatic/N5c/`. The stack-slice pre-edit CPU source
+was not preserved; do not claim isolated stack-only codegen attribution.
+
+Follow-up inspection found that an all-address-space `CpuBus` cannot borrow
+`nes` disjointly while retaining existing mapper callbacks that take `&mut nes`.
+Do not force that abstraction over the current API. Keep migrating local
+disjoint CPU fields and device storage, then narrow callback APIs before
+replacing the broad mapped bus. Zero-page LDA now demonstrates separate
+accumulator/status and internal-RAM borrows; no opcode cycle or bus ordering
+changed. Post-change `cargo check -p supren-nes --all-features --all-targets`
+and full NES library pass (77 passed, 0 failed, 1 ignored).
+
+Validation after N5b helper changes: full NES library 77 passed, 0 failed, 1
+ignored; selected mapper feature suite 77 passed, 0 failed, 1 ignored; NES
+all-features/all-targets check, games all-targets check, rustfmt, and diff check
+pass. A host run of all 82 cached NES system ROMs matches preserved N4 Rust
+binary exactly for each frame trace and serial output. Some ROMs retain their
+recorded pre-existing probe/failure status. The normal system ROM runner refuses this checkout because frozen source input
+`supren/crates/supren-nes/src/cpu_test_bus.rs` has earlier unrelated edits. The
+2,560,000-case 65x02 vector runner is also unavailable: Windows denies access
+to `target/emulators/nes6502-source`. Logs are under
+`target/emulators/nes-idiomatic/N5a/`.
+
+The M33 harness now parses ELF32 symbols directly and supplies an isolated
+Cargo linker config, removing its `llvm-nm` and root-linker-script dependencies.
+Matched M33 runs use 3 warmup + 3 measured frames and current host binary; frame
+and state digests match. N4 baseline versus current instructions/frame:
+
+| Case | Baseline | Current | Delta |
+| --- | ---: | ---: | ---: |
+| Busy background | 4,621,355 | 4,609,862 | -11,493 (-0.249%) |
+| Busy sprites | 4,982,561 | 4,974,047 | -8,514 (-0.171%) |
+| Busy APU | 4,670,633 | 4,658,967 | -11,666 (-0.250%) |
+
+Baseline `.nes_ramfunc` is 35,378 bytes; current is 37,634 bytes (+2,256).
+M33 ELF SHA-256: baseline
+`60BB1A9FB970990E64841869FCA952DA0B466160B8A1AFCB676A2E95ED6B98C5`, current
+`7C79EAC73B5D5E347FEAAD75F4EF50BCDB0FA92A5E3C853C8E8342F230B6C02B`.
+Matched JSON is in `target/emulators/nes-idiomatic/N5a/` and
+`target/emulators/nes-idiomatic/N5b/`.
+
+`cargo xtask build-release` passes. Current firmware ELF is 6,323,596 bytes,
+UF2 is 12,636,160 bytes, memory is 6.02 MiB flash / 440.19 KiB RAM. Stack
+report was skipped because `llvm-objdump` execution is denied; inherited N4
+maximum was 10,496 bytes, above 8,192-byte target. Firmware hashes and ELF/UF2
+are under `target/emulators/nes-idiomatic/N5b/`. Current firmware ELF SHA-256 is
+`B778CDBE0D32EE103933FD747D8F2FAC89B9FA4647B27FA1ECBE485E51C12826`; UF2 SHA-256
+is `76912E5617929682060F1077E2A0BC14187B7D0E0F72201133E8BC2F3E6772C0`.
+M33 and instruction totals
+include the dirty-tree changes present at baseline; exact attribution to this
+CPU slice is unproven. The N5b pre-edit source snapshot was not preserved, so
+do not claim isolated N5b codegen parity.
+
+N5 remains in progress. Next: introduce a view over disjoint CPU registers,
+internal RAM, PPU/APU, ROM, and mapper state. Narrow mapper/PPU callback APIs
+that currently take `&mut nes`; then migrate mapped reads/writes, opcode groups,
+RMW, DMA, interrupts, and unofficial instructions. Internal-RAM bus migration
+does not complete this architecture. Rebuild firmware and rerun full vectors,
+all 82 ROMs, and M33 counts after each mapped-bus slice. Current stack and
+measured device acceptance remain gates.
+
+APU interface slice: register reads/writes and frame envelope/length/sweep helpers now borrow `nes_apu` directly; DMC period selection takes frame-rate scalar. CPU register writes copy frame rate before borrowing APU. Full vectors pass 2,560,000 (2,420,000 gating, zero failed); 82 cached ROMs run twice with stable output and unchanged expected status. Library: 77 passed, 0 failed, 1 ignored; all-feature/all-target NES check and games all-target check pass. M33 BG count is 4,609,850/frame versus 4,609,862 immediately prior (12 fewer); `.nes_ramfunc` 37,602 bytes versus 37,634 (32 fewer). Candidate host SHA-256 remains `844C7F00D743CE9E0BE5587F8EC0CFC4EAB279C743874072F26A1B24BC52D0B3`; M33 report/ELF and vector/ROM logs are in `N5c/`. `cargo xtask build-release` passes after Cargo lock clears. Current firmware ELF is 6323628 bytes; SHA-256 `F6C1E7295CDF8B98C70EB1CDBFFDBF9740015D058B6EB08E7B082B291AC5FB83`. UF2 SHA-256 `EE669CADDD37D241A0E83D0A16CE413543C2006A5C8FBDB0F4C3DDC2542D94B8`. Flash/RAM use: 6.02 MiB / 440.19 KiB; memory map and artifacts are in `N5c/`. Stack report remains unavailable because llvm-objdump is not installed.
+
+This does not finish N5. APU boundaries are now narrower, but CPU mapped bus functions still take `&mut nes`, including PPU and mapper callbacks. Next work: narrow those device/callback interfaces, then create mapped-bus view and migrate remaining instruction groups. Re-run firmware packaging and matched device acceptance after lock clears.
+CPU RAM ownership slice: moved 2 KiB internal RAM out of `nes_cpu` into adjacent `nes.cpu_ram`, keeping total context footprint and following-field placement stable. All stack, zero-page pointer, zero-page RMW, DMA-page copy, and opcode RAM-bus borrows now target separate storage; CPU registers and RAM can be borrowed independently. Layout tests record `nes_cpu` at 76 bytes and assert RAM directly follows CPU state and PPU directly follows RAM. Updated game diagnostics and output/reference harnesses to read context RAM. Full library tests pass (78/0/1 ignored), selected-mapper tests pass (78/0/1 ignored), NES all-features check and games all-targets check pass.
+
+Fresh full-vector run passes 2,560,000 cases; all 2,420,000 gating cases pass, zero fail. All 82 system ROMs match pre-slice release binary frame traces, serial output, and expected status; see `N5c/machine-regressions-cpu-ram-split.json` (baseline SHA `04B0D2C3987B05122675E3C7A7F2686CCEE3B98C55DEE81B9E56ADBE7860F78A`, candidate SHA `844C7F00D743CE9E0BE5587F8EC0CFC4EAB279C743874072F26A1B24BC52D0B3`). M33 matched run, 3 warmup + 3 measured frames, preserves frame/state digests. Counts: BG 4,609,850; sprites 4,973,609; APU 4,658,963 instructions/frame. Relative to N5b recorded baseline, deltas are -12/-438/-4. `.nes_ramfunc` is 37,520 bytes, down 114 from N5b baseline; attribution spans intervening APU interface work and RAM split. Current M33 report/ELF are `N5c/m33-cpu-ram-split.json` and `.elf` (SHA-256 `72B13C98D9CE524887A850A5B91E8708A2FBF8250116A88A226F1FC24C666586`).
+
+`cargo xtask build-release` passes after split: 6.02 MiB flash, 440.19 KiB RAM. Firmware ELF SHA-256 `22EAA8E67BED52E3780F5478909AA9F8EB8463643B391F54F8381431F306649A`; UF2 SHA-256 `A026E771E3F0BAC59EB0CDBBA7AE90AFD6D02E86642D49560CCE4F1E93CD8F41`. Logs, ELF, UF2, and map are saved under `N5c/`. Stack report remains unavailable (`llvm-objdump` missing).
+
+N5 remains incomplete: CPU-visible mapped `nes_read_cpu_inner`/`nes_write_cpu`, PPU accesses, mapper callbacks, ordinary instruction helper APIs, DMA orchestration, and interrupt execution still accept whole `&mut nes`. The RAM split removes one ownership obstacle but does not satisfy disjoint mapped-bus migration. Next: define disjoint `CpuBus` view over CPU RAM and mapped devices, narrow PPU/mapper callback contracts, migrate opcode groups and interrupt/DMA paths, and retire whole-machine CPU execution entry points. Preserve current opcode dispatch and validate each slice with vectors, exact machine trace+serial comparisons, and M33/device gates.
+Stack helper follow-up: PHA/PLA/PHP/PLP state transitions now take `&mut nes_cpu` and explicit `CpuBus`; orchestration wrappers preserve current dummy-read placement. Full vector suite passes again in debug and release (2,420,000 gating pass, zero failures); all 82 ROM traces and serial output match baseline. M33 counts and frame/state digests remain identical to preceding RAM split. `cargo xtask build-release` passes with unchanged ELF/UF2 hashes and 6.02 MiB flash / 440.19 KiB RAM. Evidence: `N5c/vectors-stack-parts.log`, `machine-regressions-stack-parts.json`, `m33-stack-parts.json`, `firmware-stack-parts.log` and artifacts. These are concrete local improvements; mapped bus dispatch and instruction orchestration still take `&mut nes`.
+Control-flow stack batch: BRK, RTI, JSR, and RTS stack/register transitions now take `&mut nes_cpu` plus `CpuBus`. Wrappers keep BRK vector fetch, RTI/JSR dummy reads, RTS dummy reads, and original stack byte order. CPU library tests pass (78 passed, 0 failed, 1 ignored); selected mapper tests pass (78/0/1); NES all-feature/all-target and games all-target checks pass. Full vectors pass in debug and release (2.42M gating, zero failures); all 82 machine traces and serial output match baseline. M33 counts remain BG 4,609,850, sprites 4,973,609, APU 4,658,963 instructions/frame with matching digests and 37,520-byte `.nes_ramfunc`. Firmware build passes at 6.02 MiB flash / 440.19 KiB RAM; ELF/UF2 hashes match previous batch. Evidence is under `N5c/*control-flow-parts*`.
+
+N5 still has broad work remaining. `nes_read_cpu_inner`, `nes_write_cpu`, mapped device/callback contracts, opcode dispatch, DMA paths, and interrupt orchestration still use whole-machine access. Continue by introducing disjoint mapped-bus component views and migrating instruction groups in batches; run full gates at coherent boundaries.
+
+Mapper 235 PRG read boundary: narrowed its sole-installed PRG override from whole `&mut nes` to `&mut mapper235_t`; `Some(byte)` represents consumed open-bus data and `None` falls through to normal banked PRG access. This removes whole-machine access from that callback without changing dispatch or adding a per-byte indirect call (hook was already called per byte). Added a focused test proving open-bus `last_data` is consumed exactly once. `cargo check -p supren-nes --all-features --all-targets` and `cargo test -p supren-nes --lib` pass (79 passed, 0 failed, 1 ignored); focused callback test passes. Existing warning remains in mapper163.
+
+An attempted broader APU-read callback cut was reverted: several hooks remap banks, call machine-wide mapper helpers, or delegate to expansion audio, so narrowing them requires an explicit mapping/audio service. Current mapper235 slice is compile/test validated; no new M33, ROM, or vector measurement was collected because instruction dispatch and machine state behavior are unchanged outside mapper235 open-bus reads. Git ownership guard prevented diff/status inspection without changing global config; source snapshots are in `target/emulators/nes-idiomatic/N5d-read-callbacks/`.
+
+N5 remains active. Next: introduce explicit narrow mapping and expansion-audio services for mapper callbacks, then use them to migrate mapped bus reads/writes and instruction groups. Do not claim N5 complete until ordinary CPU helpers and dispatch stop taking whole `&mut nes`, then run full vectors, ROM traces, M33, and firmware gates.
+
+
+Mapped PRG read slice: split bank selection from CPU cache state. PRG bank lookup now takes explicit bank map, mapper-31 storage, ROM image, and ROM metadata. Fetch cache refill takes only cache tag/bytes plus those storage inputs and host bus callbacks; it no longer borrows whole `nes`. Dispatcher borrows CPU cache fields and read-only storage separately. Mapper 235 retains its deliberate pre-cache override and fallback, preserving callback-before-cache behavior. No extra allocations or state copies. `cargo check -p supren-nes --all-features --all-targets`, default NES library tests (79 passed, 1 ignored), selected mapper library tests (78 passed, 1 ignored), games all-target check, formatting, license check, and full debug/release vector harness pass. Full harness: 2,560,000 vectors, 2,420,000 gating vectors pass, zero gating failures.
+
+All 82 cached system ROMs run twice against pre-slice binary and candidate; frame traces, serial output, and expected statuses match. M33 3 warmup + 3 measured frame run preserves host frame/state digests and reduces instruction count from N5c CPU-RAM-split baseline: BG 4,609,850 to 4,593,800 (-16,050); sprites 4,973,609 to 4,957,793 (-15,816); APU 4,658,963 to 4,643,302 (-15,661). `.nes_ramfunc` grows 104 bytes (37,520 to 37,624). Firmware release/package passes: 6.02 MiB flash, 440.19 KiB RAM; stack max remains 10,496 bytes, above 8,192-byte goal. Current firmware ELF SHA-256 `9225182D31917039834F90161A45ED3ED2241B94E6209563A8EF38253EEE9DD2`; UF2 `2BFBD0A764A55FC191DA4043ABA E73AE781C7158DC9AE9A45ABD8187C9414679` (remove the space when checking; actual digest is in artifact manifest below). M33 ELF SHA-256 `B186D441B1A8D9282ACFC75842F6B980103005C37EE89C730C9FA306A4BC23E5`; host candidate `E16D1E9FFBF191E82A28939380F89D2070BC302378FC6BC9589A4F557A7515C0`. Evidence/logs and snapshots are under `target/emulators/nes-idiomatic/N5d-read-callbacks/`. Device acceptance remains pending.
+
+N5 remains active: PRG read plumbing is narrower, while mapped CPU reads/writes still route PPU/APU/mapper/SRAM through whole-machine callbacks; ordinary addressing/opcode helpers, DMA orchestration, interrupt entry, and unofficial instructions are not fully migrated. Next batch: define an explicit CPU bus view that carries narrow device services, then migrate mapped writes and PPU/APU/mapper callbacks with callback-order tests. Retain full vectors, 82-ROM comparisons, and M33 as one boundary validation batch. Do not mark N5 complete until all ordinary CPU execution paths use disjoint CPU/bus interfaces and whole-machine CPU compatibility APIs are retired.
+
+
+PPU CPU-register slice: status/OAM reads and control/mask/OAM/scroll writes now operate on `&mut nes_ppu` and the specific CPU NMI-delay byte. CPU bus dispatch calls those state-only helpers directly. `$2007` memory access and `$2006`/`$2007` mapper-4 address notifications remain in a mapped-state helper; original ordering stays intact. The compatibility register wrapper remains for existing callers and tests. No raw pointer or extra state copy added. Default library tests (79 passed, 1 ignored), selected mapper tests (78 passed, 1 ignored), all-feature/all-target check, games all-target check, formatting, and `git diff --check` pass. Full vector harness passes 2.56M vectors / 2.42M gating cases. All 82 system ROMs match baseline trace, serial, and expected status.
+
+Matched M33 run preserves all frame/state digests. Relative to immediately prior PRG-read slice, BG count changes 4,593,800 to 4,594,065 (+265/frame, +0.006%); sprites 4,957,793 to 4,958,058 (+265/frame, +0.005%); APU remains 4,643,302. `.nes_ramfunc` decreases 8 bytes, 37,624 to 37,616. Treat small repeatable rendering-count increase as an observed cost of this register split; host frame time rounds unchanged at reported precision. Firmware build/package passes at 6.02 MiB flash / 440.19 KiB RAM; stack max remains 10,496 bytes. Evidence: `target/emulators/nes-idiomatic/N5d-ppu-register-state/` (snapshots, diffs, vector log/exit code, 82-ROM report, M33 report/ELF, firmware log/exit code, and artifact hashes). Device acceptance remains pending.
+
+N5 is still far from complete. CPU-visible `$2007`, SRAM, APU/mapper callback writes, bulk opcode/addressing helper migration, DMA bus orchestration, interrupt paths, and unofficial opcodes remain. Next: narrow PPU memory and SRAM/mapper interfaces behind the disjoint bus view, then migrate CPU read/write orchestration and remaining opcode groups. Keep the small measured PPU dispatch cost visible and re-evaluate after the full bus view lands.
+
+PPU memory bus slice: CPU `$2007` reads/writes and `$2006` address updates now use `PpuMemoryBus` over disjoint PPU, mapper, ROM metadata/image, CHR mapping, protection RAM, and host bus references. CPU interrupt state remains separately borrowed; mapper-4 A12 notifications use state-level helpers and preserve notification order after `$2006` second writes and `$2007` increments. CHR delegation, buffered reads, palette mirroring, nametable behavior, and ROM write protection remain in the bus implementation. Old whole-machine wrappers remain for renderer/test compatibility; CPU dispatch no longer uses them for `$2007`.
+
+Validation: all-feature/all-target NES check passes; default library tests 79 passed/0 failed/1 ignored; selected-mapper tests 78 passed/0 failed/1 ignored; games all-target check passes. Full debug/release vector harness passes 2,560,000 vectors (2,420,000 gating, zero failures; probes scored separately). Replayed candidate twice for all 82 cached machine ROMs against the preserved pre-slice binary: trace, serial, and status all match. Official `nes-suites.py` invocation could not rebuild its corrected-C comparator because frozen input `supren/crates/supren-nes/src/cpu_test_bus.rs` is already modified in the shared worktree; independent replay used preserved baseline report and executable. Firmware `cargo xtask build-release` passes: 6.02 MiB flash / 440.19 KiB RAM.
+
+M33 Unicorn run uses 3 warmup + 3 measured frames and preserves all frame/state digests. Against PPU-register slice baseline, BG count rises 4,594,065 to 4,597,819 (+3,754/frame, +0.082%); sprite count rises 4,958,058 to 4,961,812 (+3,754/frame, +0.076%); APU remains 4,643,302. `.nes_ramfunc` falls 37,616 to 37,524 bytes. This small repeatable instruction-count increase remains visible for reassessment after broader bus migration; device timing remains pending. Evidence, snapshots, reports, hashes, and command status are under `target/emulators/nes-idiomatic/N5d-ppu-memory-bus/`.
+
+N5 continues. Next: narrow SRAM/APU/mapper callback interfaces and mapped CPU read/write dispatch, preserving callback ordering; batch DMA/interrupt and instruction-helper migration before the next full vector, machine, and M33 gate.
+
+SRAM backing access follow-up: extracted fixed SRAM/host RAM reads and writes into always-inlined helpers taking only ROM metadata, optional host bus, address, and data. Mapper-specific hooks still run first, preserving MMC1 write protection and mapper remapping order; backing writes still mark SRAM dirty even when fixed storage is absent. This removes unrelated CPU/PPU/APU access from common SRAM backing operations without adding dispatch or copies. Default tests pass (79/0/1), selected mapper tests pass (78/0/1), all-feature/all-target NES check and games all-target check pass. Full vectors pass 2,560,000 (2.42M gating, zero failures); all 82 cached machine trace/serial/status comparisons match. M33 digests and counts match prior N5d result (BG 4,597,819; sprites 4,961,812; APU 4,643,302 instructions/frame; `.nes_ramfunc` 37,524 bytes). Firmware release/package passes at 6.02 MiB flash / 440.19 KiB RAM. Evidence refreshed in `target/emulators/nes-idiomatic/N5d-ppu-memory-bus/`.
+
+DMA direct-copy slice: split `nes_copy_dma_page` into `nes_copy_dma_page_parts`, taking CPU RAM, OAM/OAM address, PRG bank map, mapper-31 bytes, ROM image, and ROM metadata separately. `nes_dma_needs_bus_read` now takes only mapper-override presence, optional host bus, and page byte. `$4014` orchestration still selects callback/host-backed bus reads before fast copies; fallback reads, OAM wrapping, and 513/514 cycle additions retain original order. Added direct-copy OAM-wrap test; host-backed DMA regression still validates normalized offsets and cycles. NES default tests pass (80/0/1), selected-mapper tests (79/0/1), all-feature/all-target and games checks pass. Full vectors pass (2.56M total; 2.42M gating, zero failures), all 82 machine traces/serial/statuses match. M33 frame/state digests and counts unchanged from N5d preceding result; `.nes_ramfunc` falls 4 bytes to 37,520. Firmware release/package passes at 6.02 MiB flash / 440.19 KiB RAM. Logs, new direct-copy test evidence, and final hashes are in the same N5d evidence directory.
+
+N5d zero-page shifts: all zero-page and zero-page-indexed ASL/ROL/LSR/ROR memory opcodes now borrow CPU status and internal RAM separately through `CpuRamBus` and `nes_shift_zero_page`. Address truncation and RMW read/old-write/final-write order remain unchanged. Absolute/indexed-absolute shifts remain on whole-machine access. Default library tests pass (80 passed, 0 failed, 1 ignored); selected mapper tests pass (79 passed, 0 failed, 1 ignored); all-feature/all-target NES check, games check, focused format/diff checks, and `cargo xtask build-release` pass. Firmware remains 6.02 MiB flash / 440.19 KiB RAM; reported max stack frame 10,496 bytes. Full vectors could not start because Windows denied access to pinned checkout `target/emulators/nes6502-source`; M33 bench could not start because Python environment lacks `capstone`; candidate machine traces not rerun. No speed parity claim. Evidence and artifact hashes are in `target/emulators/nes-idiomatic/N5d-zero-page-shifts/`. This batch's exact pre-edit snapshot was not captured; no isolated codegen attribution. N5 remains incomplete. Next: migrate zero-page RMW undocumented combinations and increment/decrement instructions using the same disjoint bus interface, then restore vector/M33 tooling and run candidate machine traces before extending mapped bus APIs.
+
+N5d zero-page RMW batch: zero-page and zero-page-indexed shift/logic composites (six opcodes), RRA, DCP, ISC, and INC/DEC (ten opcode cases) now execute through disjoint CPU register/status and internal-RAM borrows with `CpuRamBus`. Each helper preserves the 6502 sequence: read old byte, write old byte, compute/update carry where applicable, write final byte, then update remaining flags/registers in original order. Address generation and instruction cycle increments remain in opcode dispatch. Added `zero_page_undocumented_rmw_helpers_keep_bus_order`, covering DCP, RRA, ISC, and INC access sequence and memory result.
+
+Validation: default NES lib 81 passed/0 failed/1 ignored; selected mapper lib 80 passed/0 failed/1 ignored; all-feature/all-target NES check and games all-target check pass; focused rustfmt and diff checks pass; `cargo xtask build-release` passes (6.02 MiB flash, 440.19 KiB RAM; max stack frame 10,496 bytes). Current candidate firmware ELF SHA-256 `DBA2305681DD5EB580DF711DEE6FD1884AFDE5C61FA3809B41A08547D6E8F87A`; UF2 SHA-256 `DB296FC805B9F5EA7D194AA590708444356D9E425676D5C5FDDF252912BD916E`.
+
+Full vector rerun remains blocked by Windows access denial to `target/emulators/nes6502-source`; M33 benchmark remains blocked because `capstone` is missing in active Python environment; candidate machine traces not rerun. Do not infer speed parity or full trace equivalence. Snapshot and hash evidence under `target/emulators/nes-idiomatic/N5d-zero-page-rmw/`. Continue N5: migrate absolute/indexed RMW operations through mapped disjoint bus, then remaining load/store/branch/ALU execution; restore complete vector, machine, and target-cost gates before acceptance.
+
+N5d CPU zero-page data batch: zero-page and indexed-zero-page logical/compare/arithmetic reads, LDA/LDX/LDY/LAX loads, STA/STX/STY/SAX stores now use `CpuRamBus` and disjoint internal-RAM plus CPU-state borrows. Combined with prior N5d zero-page shift/RMW work, all ordinary zero-page load/store, compare, ALU, shift, INC/DEC, and undocumented RMW paths now avoid whole-machine mapped reads/writes. Address wrapping stays u8; fetch/address/cycle sequencing remains in dispatch. Added access-order and wrap tests for undocumented RMW, indexed loads, and stores.
+
+Validation passes: default NES library 82 passed/0 failed/1 ignored; selected mapper suite 81 passed/0 failed/1 ignored; NES all-feature/all-target and games all-target checks; focused formatting/diff; release firmware build. Full debug/release vectors pass 2,560,000 total with all 2,420,000 gating vectors passing and zero failures. All 82 cached machine ROMs match preserved pre-slice Rust binary trace, serial, and status on deterministic replay. Current M33 3+3 run preserves frame/state digests. Counts are BG 4,315,706, sprites 4,818,720, APU 4,348,839 instructions/frame; estimated times 21.971/24.532/22.140 ms. Compared with earlier saved N5d PPU-bus report, counts fall by ~282k/~143k/~294k; attribution spans several intervening batches. `.nes_ramfunc` increases from 37,520 to 37,980 bytes across that span. Firmware remains 6.02 MiB flash / 440.19 KiB RAM; maximum stack frame 10,496 bytes (existing >8,192 goal). Full evidence, logs, binaries, ELF, hashes, and comparator limitations are under `target/emulators/nes-idiomatic/N5d-zp-data/`.
+
+Official corrected-C suite cannot rebuild: its frozen `cpu_test_bus.rs` input is modified in this shared worktree. A preserved compiled C executable also differs in frame traces; it is not used as regression oracle. The Rust pre-slice baseline comparison passes all 82. This continuation did not capture its exact initial CPU source snapshot, so no isolated M33 attribution claim. N5 remains incomplete: absolute/indexed mapped RMW and reads/writes, broad mapper callback boundaries, addressing helpers, interrupt orchestration, and most instruction execution still use `&mut nes`. Next establish narrow mapper services and a mapped `CpuBus` view, then migrate absolute/indexed instruction groups and rerun complete gates.

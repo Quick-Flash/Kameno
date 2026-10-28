@@ -141,9 +141,10 @@ impl Host for BenchHost {
 
 /// Work identity beyond pixels: audio, completion counts and CPU state.
 /// Computed cartridges intentionally share pixels; target checks need both.
-pub fn state_digest(vm: &crate::Nes<BenchHost>) -> u32 {
+pub fn state_digest(vm: &crate::Nes<'_, BenchHost>) -> u32 {
     let host = vm.host();
-    let cpu = &vm.context().nes_cpu;
+    let context = vm.context();
+    let cpu = &context.nes_cpu;
     let mut hash = host.digest();
     for value in [
         host.audio_hash,
@@ -160,7 +161,7 @@ pub fn state_digest(vm: &crate::Nes<BenchHost>) -> u32 {
     for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, cpu.status.bits()] {
         hash = fnv_byte(hash, byte);
     }
-    for &byte in &cpu.cpu_ram[..256] {
+    for &byte in &context.cpu_ram[..256] {
         hash = fnv_byte(hash, byte);
     }
     hash
@@ -291,30 +292,64 @@ fn chr_byte(address: usize) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{instance::Nes, nes};
-    use std::{boxed::Box, ptr};
+    use crate::instance::Nes;
+    use std::boxed::Box;
 
-    fn run(case: BenchCase, frames: u32) -> (u32, u32, u32, u32, u32, nes::nes) {
-        let mut slot = Box::<Nes<BenchHost>>::new_uninit();
-        let mut vm = unsafe { Nes::init_in_place(slot.as_mut_ptr(), BenchHost::new(case)) }
-            .expect("bench NROM initializes");
+    #[derive(Default)]
+    struct CoreSnapshot {
+        boot_progressed: bool,
+        sprite_poll_progressed: bool,
+        sprite_oam_initialized: bool,
+        apu_channels_progressed: bool,
+    }
+
+    fn run(case: BenchCase, frames: u32) -> (u32, u32, u32, u32, u32, CoreSnapshot) {
+        let context = crate::instance::HostContext::new(BenchHost::new(case));
+        let mut slot = Box::<Nes<'_, BenchHost>>::new_uninit();
+        let mut vm =
+            unsafe { Nes::init_in_place(&mut slot, &context) }.expect("bench NROM initializes");
         for _ in 0..frames {
-            vm.as_mut().run_frame();
+            vm.run_frame();
         }
         let digest = vm.host().digest();
         let lines = vm.host().lines;
         let completed_frames = vm.host().frames;
         let audio_hash = vm.host().audio_hash;
         let audio_samples = vm.host().audio_samples;
-        let core = *vm.context();
-        unsafe { ptr::drop_in_place(slot.as_mut_ptr()) };
+        let core = vm.context();
+        let snapshot = CoreSnapshot {
+            boot_progressed: core.nes_ppu.mask.bits() & 0x18 == 0x18
+                && (0x80c0..=0x80c8).contains(&core.nes_cpu.PC),
+            sprite_poll_progressed: core.cpu_ram[0] != 0,
+            sprite_oam_initialized: core.cpu_ram[0x200..0x204] == [16, 1, 0, 8]
+                && core.cpu_ram[0x220..0x224] == [40, 1, 0, 8]
+                && core.nes_ppu.oam.bytes()[..4] == [16, 1, 0, 8]
+                && core.nes_ppu.oam.bytes()[28..32] == [16, 1, 0, 218]
+                && core.nes_ppu.oam.bytes()[32..36] == [40, 1, 0, 8]
+                && core.nes_ppu.oam.bytes()[252..256] == [184, 1, 0, 218],
+            apu_channels_progressed: core.nes_apu.status.0 & 0x1f == 0x1f
+                && core.nes_apu.pulse1.length_counter > 0
+                && core.nes_apu.pulse2.length_counter > 0
+                && core.nes_apu.triangle.length_counter > 0
+                && core.nes_apu.noise.length_counter > 0
+                && core.nes_apu.triangle.linear_counter > 0
+                && core.nes_apu.pulse1.phase_acc != 0
+                && core.nes_apu.pulse2.phase_acc != 0
+                && core.nes_apu.triangle.phase_acc != 0
+                && core.nes_apu.noise.lfsr != 1
+                && core.nes_apu.dmc.control0.0 & 0x40 == 0x40
+                && core.nes_apu.dmc.cur_address > 0xc000
+                && core.nes_apu.dmc.bytes_remaining > 0,
+        };
+        let _ = vm;
+        unsafe { slot.assume_init_drop() };
         (
             digest,
             lines,
             completed_frames,
             audio_hash,
             audio_samples,
-            core,
+            snapshot,
         )
     }
 
@@ -322,10 +357,9 @@ mod tests {
     fn cases_render_240_lines_and_digest_repeatably() {
         for case in BenchCase::ALL {
             let (digest_a, lines, frames, _, _, core) = run(case, 3);
-            assert_eq!(core.nes_ppu.mask.bits() & 0x18, 0x18);
             assert!(
-                (0x80c0..=0x80c8).contains(&core.nes_cpu.PC),
-                "main loop must execute"
+                core.boot_progressed,
+                "main loop must execute with rendering on"
             );
             let (digest_b, _, _, _, _, _) = run(case, 3);
             assert_eq!(lines, 720, "{} lines", case.name());
@@ -339,36 +373,21 @@ mod tests {
     #[test]
     fn sprite_case_populates_oam_and_poll_loop_progresses() {
         let (_, lines, _, _, _, core) = run(BenchCase::BusySpr, 3);
-        assert_ne!(
-            core.nes_cpu.cpu_ram[0], 0,
+        assert!(
+            core.sprite_poll_progressed,
             "sprite-zero poll loop progressed"
         );
-        assert_eq!(&core.nes_cpu.cpu_ram[0x200..0x204], &[16, 1, 0, 8]);
-        assert_eq!(&core.nes_cpu.cpu_ram[0x220..0x224], &[40, 1, 0, 8]);
-        let oam = core.nes_ppu.oam.bytes();
-        assert_eq!(&oam[..4], &[16, 1, 0, 8]);
-        assert_eq!(&oam[28..32], &[16, 1, 0, 218]);
-        assert_eq!(&oam[32..36], &[40, 1, 0, 8]);
-        assert_eq!(&oam[252..256], &[184, 1, 0, 218]);
+        assert!(
+            core.sprite_oam_initialized,
+            "sprite data and OAM initialized"
+        );
         assert_eq!(lines, 720);
     }
 
     #[test]
     fn apu_case_runs_all_channels_and_looping_dmc() {
         let (_, _, _, audio_hash, audio_samples, core) = run(BenchCase::BusyApu, 80);
-        assert_eq!(core.nes_apu.status.0 & 0x1f, 0x1f);
-        assert!(core.nes_apu.pulse1.length_counter > 0);
-        assert!(core.nes_apu.pulse2.length_counter > 0);
-        assert!(core.nes_apu.triangle.length_counter > 0);
-        assert!(core.nes_apu.noise.length_counter > 0);
-        assert!(core.nes_apu.triangle.linear_counter > 0);
-        assert_ne!(core.nes_apu.pulse1.phase_acc, 0);
-        assert_ne!(core.nes_apu.pulse2.phase_acc, 0);
-        assert_ne!(core.nes_apu.triangle.phase_acc, 0);
-        assert_ne!(core.nes_apu.noise.lfsr, 1);
-        assert_eq!(core.nes_apu.dmc.control0.0 & 0x40, 0x40);
-        assert!(core.nes_apu.dmc.cur_address > 0xc000);
-        assert!(core.nes_apu.dmc.bytes_remaining > 0);
+        assert!(core.apu_channels_progressed, "all APU channels progressed");
         assert_ne!(audio_samples, 0);
         assert_ne!(audio_hash, FNV_OFFSET);
     }

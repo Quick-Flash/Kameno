@@ -7,7 +7,6 @@
 //! holds `TAKEN` from construction until drop, including across task
 //! migration.
 
-use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use supren_no_panic::no_panic;
 
@@ -26,24 +25,33 @@ const NES_CACHE_BYTES: usize = 64 * 1024;
 /// Size of the shared buffers.
 pub const SESSION_BYTES: usize = core::mem::size_of::<DroneScratch>() + GB_CACHE_EXTRA;
 
-/// The drone sim's scratch, or the Game Boy's hot code, `GbScratch` and its
-/// cartridge pool, depending on which session holds `TAKEN`.
+/// Typed NES view overlays shared bytes while NES owns the session lease.
+/// The page pool follows scratch and uses the remainder of the same arena.
 #[repr(C, align(8))]
-struct Buffers([u8; SESSION_BYTES]);
+struct NesStorage {
+    scratch: NesScratch,
+    pool: [u8; SESSION_BYTES - core::mem::size_of::<NesScratch>()],
+}
+
+/// One active session view. `TAKEN` guarantees only one variant is accessed.
+#[repr(C, align(8))]
+union Buffers {
+    bytes: [u8; SESSION_BYTES],
+    nes: core::mem::ManuallyDrop<NesStorage>,
+}
+
+const _: () = assert!(core::mem::size_of::<NesScratch>() < SESSION_BYTES);
 const _: () = assert!(core::mem::align_of::<DroneScratch>() <= 8);
 const _: () = assert!(core::mem::align_of::<GbScratch>() <= 8);
 const _: () = assert!(core::mem::align_of::<NesScratch>() <= 8);
-
-struct Shared(UnsafeCell<Buffers>);
-// SAFETY: `TAKEN` grants exclusive access for a whole session; release
-// follows the end of that session's reference.
-unsafe impl Sync for Shared {}
 
 /// In `.bss` on the host; on the device in `.gb_session`, which is not
 /// zeroed at boot: any bytes form a `GbScratch`, and the drone sim resets
 /// its view before first use.
 #[cfg_attr(target_os = "none", unsafe(link_section = ".bss.gb_session"))]
-static BUFFERS: Shared = Shared(UnsafeCell::new(Buffers([0; SESSION_BYTES])));
+static mut BUFFERS: Buffers = Buffers {
+    bytes: [0; SESSION_BYTES],
+};
 static TAKEN: AtomicBool = AtomicBool::new(false);
 /// Which view was last handed out.
 static LAST: AtomicU8 = AtomicU8::new(GB);
@@ -52,11 +60,21 @@ const GB: u8 = 1;
 const NES: u8 = 2;
 
 #[no_panic]
-fn take() -> Option<*mut u8> {
+#[allow(static_mut_refs)]
+fn acquire() -> bool {
     TAKEN
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_ok()
-        .then(|| BUFFERS.0.get().cast::<u8>())
+}
+
+#[no_panic]
+#[allow(static_mut_refs)]
+fn take() -> Option<&'static mut [u8; SESSION_BYTES]> {
+    if !acquire() {
+        return None;
+    }
+    // SAFETY: atomic lease grants unique access; caller selects byte view.
+    Some(unsafe { &mut BUFFERS.bytes })
 }
 
 /// The drone sim's buffers, or `None` while another session holds them.
@@ -66,7 +84,7 @@ pub fn take_drone() -> Option<&'static mut DroneScratch> {
     // SAFETY: `take` grants exclusive access. A drone scratch left by
     // another view is reset first, since its bytes may not form one.
     unsafe {
-        let drone = buffers.cast::<DroneScratch>();
+        let drone = buffers.as_mut_ptr().cast::<DroneScratch>();
         if LAST.swap(DRONE, Ordering::Relaxed) != DRONE {
             DroneScratch::reset_in_place(drone);
         }
@@ -95,48 +113,45 @@ pub fn take_gb() -> Option<(&'static mut GbScratch, &'static mut [u8])> {
     // SAFETY: `take` grants exclusive access to all of the buffers; the
     // code, `GbScratch` and the pool are disjoint parts of them, 8-aligned,
     // and any bytes form a `GbScratch` or pool.
-    unsafe {
-        let scratch = &mut *buffers.add(fixed).cast::<GbScratch>();
-        let pool = core::slice::from_raw_parts_mut(buffers.add(pool), pool_len);
-        Some((scratch, pool))
-    }
+    let Some((fixed_storage, pool_storage)) = buffers.split_at_mut_checked(pool) else {
+        release();
+        return None;
+    };
+    let Some(pool_slice) = pool_storage.get_mut(..pool_len) else {
+        release();
+        return None;
+    };
+    // SAFETY: the fixed offset is 8-aligned and disjoint from the checked pool
+    // slice; all byte patterns are valid before the caller initializes it.
+    let scratch = unsafe { &mut *fixed_storage.as_mut_ptr().add(fixed).cast::<GbScratch>() };
+    Some((scratch, pool_slice))
 }
 
-/// The pinned NES VM scratch and page pool after it, or `None` while another
-/// session owns the shared storage. `.nes_ramfunc` overlays `.gb_session`.
+/// The pinned NES VM scratch and page pool, or `None` while another session
+/// owns the shared storage.
+#[allow(static_mut_refs)]
 #[no_panic]
 pub(crate) fn take_nes() -> Option<(&'static mut NesScratch, &'static mut [u8])> {
-    let buffers = take()?;
-    LAST.store(NES, Ordering::Relaxed);
-    let Some(code) = load_nes_code(buffers) else {
-        release();
+    if !acquire() {
         return None;
-    };
-    let fixed = code.next_multiple_of(8);
-    let pool = fixed + core::mem::size_of::<NesScratch>();
-    let Some(pool_len) = core::mem::size_of::<Buffers>()
-        .checked_sub(pool)
-        .map(|remaining| remaining.min(NES_CACHE_BYTES))
-    else {
-        release();
-        return None;
-    };
-    // SAFETY: `take` grants exclusive access. The code, NES scratch and page
-    // pool are disjoint, 8-aligned ranges within the fixed reservation.
-    unsafe {
-        let scratch_ptr = buffers.add(fixed).cast::<NesScratch>();
-        NesScratch::reset_in_place(scratch_ptr);
-        let scratch = &mut *scratch_ptr;
-        let pool = core::slice::from_raw_parts_mut(buffers.add(pool), pool_len);
-        Some((scratch, pool))
     }
+    LAST.store(NES, Ordering::Relaxed);
+    // SAFETY: `TAKEN` selects one view until `release`. Every `NesStorage`
+    // field accepts arbitrary bytes before reset: NesScratch uses MaybeUninit,
+    // integer/byte arrays, UnsafeCell-backed data and integer-only records.
+    // Pool is bytes; ManuallyDrop prevents inactive-view destruction.
+    let storage = unsafe { &mut BUFFERS.nes };
+    let storage: &mut NesStorage = storage;
+    storage.scratch.reset();
+    let pool_len = storage.pool.len().min(NES_CACHE_BYTES);
+    Some((&mut storage.scratch, &mut storage.pool[..pool_len]))
 }
 
-/// Copies the hot code to `buffers` and returns its length; `None` if the
-/// buffers are not where it was linked to run.
+/// Copies the hot Game Boy code into its execution address; `None` if linker
+/// placement does not match the shared buffer base.
 #[cfg(target_os = "none")]
 #[no_panic]
-fn load_gb_code(buffers: *mut u8) -> Option<usize> {
+fn load_gb_code(buffers: &mut [u8; SESSION_BYTES]) -> Option<usize> {
     unsafe extern "C" {
         static __gb_code_start: u8;
         static __gb_code_end: u8;
@@ -146,7 +161,8 @@ fn load_gb_code(buffers: *mut u8) -> Option<usize> {
     let len = (&raw const __gb_code_end) as usize - start as usize;
     // Compared as plain numbers: LLVM assumes two statics never share an
     // address and would fold a pointer comparison to "different".
-    if core::hint::black_box(start as usize) != core::hint::black_box(buffers as usize) {
+    if core::hint::black_box(start as usize) != core::hint::black_box(buffers.as_mut_ptr() as usize)
+    {
         return None;
     }
     // SAFETY: the linker places `.gb_code` (`len` bytes) over the start of
@@ -164,34 +180,7 @@ fn load_gb_code(buffers: *mut u8) -> Option<usize> {
 /// The host runs the code where it was compiled.
 #[cfg(not(target_os = "none"))]
 #[no_panic]
-fn load_gb_code(_buffers: *mut u8) -> Option<usize> {
-    Some(0)
-}
-
-#[cfg(target_os = "none")]
-#[no_panic]
-fn load_nes_code(buffers: *mut u8) -> Option<usize> {
-    unsafe extern "C" {
-        static __nes_code_start: u8;
-        static __nes_code_end: u8;
-        static __nes_code_load: u8;
-    }
-    let start = (&raw const __nes_code_start).cast_mut();
-    let len = (&raw const __nes_code_end) as usize - start as usize;
-    if core::hint::black_box(start as usize) != core::hint::black_box(buffers as usize) {
-        return None;
-    }
-    // SAFETY: `.nes_code` overlays `.gb_session`; the image is in flash.
-    unsafe {
-        core::ptr::copy_nonoverlapping(&raw const __nes_code_load, start, len);
-        core::arch::asm!("dsb", "isb");
-    }
-    Some(len)
-}
-
-#[cfg(not(target_os = "none"))]
-#[no_panic]
-fn load_nes_code(_buffers: *mut u8) -> Option<usize> {
+fn load_gb_code(_buffers: &mut [u8; SESSION_BYTES]) -> Option<usize> {
     Some(0)
 }
 

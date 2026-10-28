@@ -35,6 +35,15 @@ impl<T> InPlaceSlot<T> {
         init(self.value.as_mut_ptr());
         self.initialized = true;
     }
+
+    /// Initialize slot by moving in fully constructed value.
+    #[inline(always)]
+    #[no_panic]
+    pub fn initialize_value(&mut self, value: T) {
+        debug_assert!(!self.initialized);
+        self.value.write(value);
+        self.initialized = true;
+    }
 }
 
 impl<T> InPlaceSlot<T> {
