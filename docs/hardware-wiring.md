@@ -1,4 +1,4 @@
-gpi<!--
+<!--
 This Source Code Form is subject to the terms of the Mozilla Public
 License, v. 2.0. If a copy of the MPL was not distributed with this
 file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -6,7 +6,14 @@ file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # Controller hardware wiring
 
-Status: physical allocation and initial SD/I2S audio support.
+Status: physical allocation as implemented in `supren/src/boards/feather_rp2350.rs`.
+
+![Supren wiring overview](hardware-wiring.svg)
+
+Wiring figures drawn on the real board art (license and attribution in
+[wiring/README.md](wiring/README.md)):
+
+![Feather RP2350 header pin assignments](wiring/feather-pinout.png)
 
 ## Confirmed Feather and HSTX breakout mapping
 
@@ -27,7 +34,9 @@ Status: physical allocation and initial SD/I2S audio support.
 
 Breakout labels `D3-` and `D3+` are not part of Feather RP2350's eight HSTX GPIOs. Do not infer their mapping. Verify against breakout schematic and continuity-test each FPC contact.
 
-Rear Feather pad marked `BOOT` is boot-selection hardware, not a normal peripheral GPIO. Leave it unconnected unless intentionally using bootloader entry wiring.
+On the Feather back, the unlabelled gold pad just above the bottom-row **GND** and **3V** pads is the BOOT pad; the front **Boot** button does the same job. For recovery from bad firmware, wire the BOOT pad to GND through a momentary button: hold it while pressing reset or plugging in USB to enter the RP2350 USB bootloader. The **CHG** jumper is cut on this build to disable the onboard LiPo charger, because an external charging circuit will be added.
+
+![Board backs: MCP address jumper, RM2 link, Feather CHG](wiring/board-backs.png)
 
 ## Pin budget
 
@@ -55,16 +64,16 @@ Allocation that fits:
 | MCP23017 #1     | INT         |                      5 |
 | MCP23017 #2     | INT         |                      6 |
 | MCP23017 #2     | INT         |                      9 |
-| ST7789 SPI0     | SCK         |                 GPIO22 |
-| ST7789 SPI0     | MOSI        |                 GPIO23 |
-| ST7789          | CS          |                GPIO 24 |
+| ST7789 PIO SPI  | SCK         |                 GPIO22 |
+| ST7789 PIO SPI  | MOSI        |                 GPIO23 |
+| ST7789          | CS          |                 GPIO20 |
 | ST7789          | DC          |                 GPIO25 |
 | ST7789          | RESET       |                  GPIO8 |
 | ST7789          | backlight   |                 GPIO24 |
-| microSD SPI1    | MISO        |      GPIO15 / HSTX CK- |
-| microSD SPI1    | CS          |      GPIO13 / HSTX D2- |
-| microSD SPI1    | SCK         |      GPIO14 / HSTX CK+ |
-| microSD SPI1    | MOSI        |      GPIO12 / HSTX D2+ |
+| microSD PIO SPI | MISO        |      GPIO15 / HSTX CK- |
+| microSD PIO SPI | CS          |      GPIO13 / HSTX D2- |
+| microSD PIO SPI | SCK         |      GPIO14 / HSTX CK+ |
+| microSD PIO SPI | MOSI        |      GPIO12 / HSTX D2+ |
 | I2S             | BCLK        |      GPIO16 / HSTX D1+ |
 | I2S             | LRCLK/WS    |      GPIO17 / HSTX D1- |
 | I2S             | DATA        |      GPIO18 / HSTX D0+ |
@@ -75,20 +84,22 @@ Allocation that fits:
 
 MCP interrupts use GPIO4, GPIO5, GPIO6, and GPIO9. ExpressLRS UART uses GPIO0 TX and GPIO1 RX. NeoPixel uses Feather GPIO21. Stick ADCs use GPIO26–GPIO29.
 
-GPIO20 stays spare. GPIO8 is available because this board has no onboard PSRAM.
+GPIO20 drives display CS. GPIO8 is available for display RESET because this board has no onboard PSRAM.
 
-The HSTX breakout carries every SD, I2S, and RM2 signal except RM2 shared data, which needs one wire back to Feather GPIO7. This uses GPIO10–19 as ordinary GPIO/SPI pins. HSTX output cannot run simultaneously.
+The HSTX breakout carries every SD, I2S, and RM2 signal except RM2 shared data, which needs one wire back to Feather GPIO7. This uses GPIO10–19 as ordinary GPIO/PIO pins. HSTX output cannot run simultaneously.
 
 ## Bus plan
 
 ### I2C
+
+![I2C bus wiring](wiring/i2c-bus.png)
 
 Use one shared 3.3 V I2C bus:
 
 - SDA: GPIO2
 - SCL: GPIO3
 - MCP23017 #1: address 0x20
-- MCP23017 #2: address 0x21
+- MCP23017 #2: address 0x21 (bridge the **+1** I2C Addr jumper on its back)
 - ADS7830: commonly 0x48; confirm module address straps
 - Connect all grounds
 - Use one pull-up pair for bus, typically 2.2 kOhm–4.7 kOhm to 3.3 V. Do not stack several strong pull-up pairs.
@@ -97,18 +108,23 @@ MCP23017 `INTA` and `INTB` may share one MCU input when configured open-drain an
 
 ### ST7789 display
 
-Keep display wiring on Feather header pins:
+![Display, ExpressLRS and stick wiring](wiring/display-elrs-sticks.png)
+
+Keep display wiring on Feather header pins. Firmware drives the display with a
+TX-only PIO0 SPI state machine at 60 MHz (`supren/src/driver/pio_spi.rs`), not
+the hardware SPI0 block; the panel fails above 60 MHz.
 
 - SCK: GPIO22
 - MOSI: GPIO23
-- CS: tie to GND because display is sole SPI0 device
+- CS: GPIO20
 - DC: GPIO25
 - RESET: GPIO8
-- Backlight: GPIO24
+- Backlight: GPIO24 (PWM dimming)
 
 ### microSD
 
-Put microSD on separate SPI1:
+Firmware runs microSD over PIO SPI (PIO0, shared with the NeoPixel and
+display state machines) at 18 MHz, separate from the display:
 
 - SCK: GPIO14 / HSTX `CK+`
 - MOSI: GPIO12 / HSTX `D2+`
@@ -116,11 +132,13 @@ Put microSD on separate SPI1:
 - CS: GPIO13 / HSTX `D2-`
 - 3.3 V and GND
 
-SD needs MISO and CS. Keep CS high while another SPI peripheral is active. Do not remove SD CS merely because it is the only device on SPI1; SD card SPI framing requires chip select.
+SD needs MISO and CS. Keep CS high while another SPI peripheral is active. Do not remove SD CS merely because it is the only device on its bus; SD card SPI framing requires chip select.
 
-RP2350 SPI alternate functions support display SPI0 SCK/MOSI on GPIO22/23 and microSD SPI1 on GPIO12/13/14/15. Display has no SDO/MISO connection. [RP2350 GPIO function table](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2_common/hardware_gpio/include/hardware/gpio.h)
+Both buses use PIO, so pins are not limited to the RP2350 hardware SPI alternate functions. Display has no SDO/MISO connection.
 
 ### ExpressLRS
+
+Firmware speaks CRSF over UART0 (default 1.87 Mbaud).
 
 - RP2350 TX: GPIO0 → receiver RX
 - RP2350 RX: GPIO1 ← receiver TX
@@ -152,9 +170,11 @@ RM2 does not use ordinary four-wire SPI. Raspberry Pi uses a PIO-driven gSPI int
 
 Native Pico W-style RM2 wiring is not pin-compatible with this Feather plan. It needs four MCU signals when data-in, data-out, and host-wake share one GPIO: `REG_ON`, shared data, `CLOCK`, and `CS`. This plan puts shared data on Feather GPIO7; the other three RM2 signals are on HSTX breakout GPIO10, GPIO11, and GPIO19. The standalone example uses matching RM2/libcyw43 PIO configuration.
 
-Firmware has a core-0 `RM2_BLUETOOTH` task. It owns RM2 power and gSPI pins, initializes Bluetooth HCI, and reports controller responses. ADS7830 remains unimplemented. Initial microSD/I2S support runs in the core-0 `AUDIO` task.
+Firmware has an `RM2_BLUETOOTH` task, pinned to its boot core because the CYW43 Bluetooth future is not `Send`. It owns RM2 power and gSPI pins (PIO2), initializes Bluetooth HCI, and reports controller responses. The ADS7830 is polled by the MCP23017 task; channel 0 is battery sense. microSD and I2S (PIO1) run in the `AUDIO` task, which the scheduler can place on either core.
 
 ### Adafruit Audio BFF
+
+![HSTX breakout to Audio BFF and RM2 wiring](wiring/hstx-audio-rm2.png)
 
 The BFF header follows the QT Py/Xiao footprint. This table uses the physical
 orientation recorded during wiring: seven pins on each side, listed from top
@@ -195,7 +215,7 @@ Feather RP2350 firmware initializes CYW43439 on core 0 over PIO gSPI, loads WiFi
 
 ## Tradeoffs
 
-- Display CS may tie low because it is the only device on SPI0. Add a spare GPIO later if display CS becomes necessary.
+- Display CS uses GPIO20, leaving no spare Feather GPIO.
 - Display RESET uses GPIO8.
 - microSD CS remains wired to GPIO13.
 - HSTX GPIOs are now ordinary GPIO/SPI pins. HSTX hardware cannot operate while this allocation is active.
@@ -239,4 +259,4 @@ cargo check -p supren --target thumbv8m.main-none-eabihf \
   --no-default-features --features board-feather-rp2350
 ```
 
-This target initializes RM2 Bluetooth and initial microSD/I2S audio support; ADS7830 and ExpressLRS drivers remain unimplemented.
+This target initializes the display, both MCP23017s, the ADS7830 battery sense, ExpressLRS CRSF, RM2 Bluetooth, and microSD/I2S audio.

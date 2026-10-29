@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="790" viewBox="0 0 1040 790"
+     font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <title>Supren controller wiring overview</title>
+  <rect width="1040" height="790" fill="#ffffff"/>
+
+  <defs>
+    <marker id="dot" markerWidth="6" markerHeight="6" refX="3" refY="3">
+      <circle cx="3" cy="3" r="2.5" fill="#444"/>
+    </marker>
+  </defs>
+
+  <!-- Feather RP2350 -->
+  <rect x="400" y="230" width="240" height="300" rx="10" fill="#1f2a44" stroke="#111" stroke-width="2"/>
+  <text x="520" y="262" fill="#fff" font-size="17" font-weight="bold" text-anchor="middle">Feather RP2350</text>
+  <text x="520" y="282" fill="#cfd8ff" text-anchor="middle">GPIO0–29, 3V3, 5V, GND</text>
+  <text x="520" y="318" fill="#fff" text-anchor="middle">PIO0: NeoPixel, display, microSD</text>
+  <text x="520" y="338" fill="#fff" text-anchor="middle">PIO1: I2S</text>
+  <text x="520" y="358" fill="#fff" text-anchor="middle">PIO2: RM2 gSPI</text>
+  <text x="520" y="378" fill="#fff" text-anchor="middle">I2C1: GPIO2 / GPIO3</text>
+  <text x="520" y="398" fill="#fff" text-anchor="middle">UART0: GPIO0 / GPIO1</text>
+  <text x="520" y="418" fill="#fff" text-anchor="middle">ADC: GPIO26–29</text>
+  <text x="520" y="460" fill="#ffd27a" text-anchor="middle">HSTX breakout carries</text>
+  <text x="520" y="478" fill="#ffd27a" text-anchor="middle">GPIO2, 3, 10–19 (no HSTX use)</text>
+  <text x="520" y="510" fill="#9fb0d8" text-anchor="middle" font-size="12">GPIO20 = display CS (no spare)</text>
+
+  <!-- ST7789 display (top left) -->
+  <rect x="30" y="30" width="300" height="170" rx="8" fill="#e8f1ff" stroke="#3a6fd8" stroke-width="2"/>
+  <text x="180" y="56" font-size="15" font-weight="bold" text-anchor="middle">ST7789 240×320 display</text>
+  <text x="180" y="74" text-anchor="middle" fill="#3a6fd8">PIO0 SPI, 60 MHz max</text>
+  <text x="50" y="100">SCK ← GPIO22</text>
+  <text x="50" y="120">MOSI ← GPIO23</text>
+  <text x="50" y="140">CS ← GPIO20</text>
+  <text x="190" y="100">DC ← GPIO25</text>
+  <text x="190" y="120">RESET ← GPIO8</text>
+  <text x="190" y="140">BL ← GPIO24 (PWM)</text>
+  <text x="50" y="176" fill="#555" font-size="12">No MISO. Header pins, not HSTX.</text>
+  <line x1="330" y1="150" x2="400" y2="270" stroke="#3a6fd8" stroke-width="3"/>
+
+  <!-- I2C devices (top right) -->
+  <rect x="710" y="30" width="300" height="190" rx="8" fill="#eaf7ea" stroke="#2e8b3e" stroke-width="2"/>
+  <text x="860" y="56" font-size="15" font-weight="bold" text-anchor="middle">I2C1 bus (3.3 V)</text>
+  <text x="860" y="74" text-anchor="middle" fill="#2e8b3e">SDA GPIO2, SCL GPIO3, one pull-up pair</text>
+  <text x="730" y="102">MCP23017 #1 @ 0x20</text>
+  <text x="900" y="102" fill="#555">INT → GPIO4, 5</text>
+  <text x="730" y="124">MCP23017 #2 @ 0x21</text>
+  <text x="900" y="124" fill="#555">INT → GPIO6, 9</text>
+  <text x="730" y="146">ADS7830 @ 0x48–0x4B</text>
+  <text x="900" y="146" fill="#555">CH0 = battery</text>
+  <text x="730" y="178" fill="#555" font-size="12">Buttons and switches on the MCPs;</text>
+  <text x="730" y="196" fill="#555" font-size="12">ADS7830 polled by the MCP23017 task.</text>
+  <line x1="710" y1="150" x2="640" y2="270" stroke="#2e8b3e" stroke-width="3"/>
+
+  <!-- Audio BFF (bottom right) -->
+  <rect x="710" y="470" width="300" height="275" rx="8" fill="#fff3e6" stroke="#d97a1a" stroke-width="2"/>
+  <text x="860" y="496" font-size="15" font-weight="bold" text-anchor="middle">Adafruit Audio BFF</text>
+  <text x="860" y="514" text-anchor="middle" fill="#d97a1a">via HSTX breakout</text>
+  <text x="730" y="542" font-weight="bold">microSD (PIO0 SPI, 18 MHz)</text>
+  <text x="730" y="562">SCK ← GPIO14 (CK+)</text>
+  <text x="730" y="580">MOSI ← GPIO12 (D2+)</text>
+  <text x="730" y="598">MISO → GPIO15 (CK-)</text>
+  <text x="730" y="616">CS ← GPIO13 (D2-)</text>
+  <text x="730" y="646" font-weight="bold">I2S amp (PIO1, MAX98357, 44.1 kHz)</text>
+  <text x="730" y="666">DATA ← GPIO18 (D0+)</text>
+  <text x="730" y="684">BCLK ← GPIO16 (D1+)</text>
+  <text x="730" y="702">LRCLK ← GPIO17 (D1-)</text>
+  <text x="730" y="730" fill="#555" font-size="12">5V amp power, 3V3 SD power, speaker not to GND</text>
+  <line x1="710" y1="560" x2="640" y2="480" stroke="#d97a1a" stroke-width="3"/>
+
+  <!-- RM2 (bottom left) -->
+  <rect x="30" y="500" width="300" height="160" rx="8" fill="#f3ecfb" stroke="#7a4ab8" stroke-width="2"/>
+  <text x="180" y="526" font-size="15" font-weight="bold" text-anchor="middle">Pimoroni RM2 (CYW43439)</text>
+  <text x="180" y="544" text-anchor="middle" fill="#7a4ab8">PIO2 gSPI, Bluetooth HCI</text>
+  <text x="50" y="572">WL_ON ← GPIO11 (HSTX IO0)</text>
+  <text x="50" y="592">CS ← GPIO10 (HSTX IO1)</text>
+  <text x="50" y="612">CLK ← GPIO19 (HSTX D0-)</text>
+  <text x="50" y="632">DAT ↔ GPIO7 (Feather header)</text>
+  <text x="50" y="650" fill="#555" font-size="12">Not on display or SD buses.</text>
+  <line x1="330" y1="580" x2="400" y2="490" stroke="#7a4ab8" stroke-width="3"/>
+
+  <!-- ExpressLRS (left middle) -->
+  <rect x="30" y="250" width="300" height="100" rx="8" fill="#fdecec" stroke="#c0392b" stroke-width="2"/>
+  <text x="180" y="276" font-size="15" font-weight="bold" text-anchor="middle">ExpressLRS receiver</text>
+  <text x="180" y="294" text-anchor="middle" fill="#c0392b">UART0, CRSF, 1.87 Mbaud</text>
+  <text x="50" y="318">GPIO0 TX → receiver RX</text>
+  <text x="50" y="338">GPIO1 RX ← receiver TX</text>
+  <line x1="330" y1="300" x2="400" y2="320" stroke="#c0392b" stroke-width="3"/>
+
+  <!-- Sticks + NeoPixel (left lower) -->
+  <rect x="30" y="370" width="300" height="110" rx="8" fill="#f4f4f4" stroke="#666" stroke-width="2"/>
+  <text x="180" y="396" font-size="15" font-weight="bold" text-anchor="middle">Sticks and status LED</text>
+  <text x="50" y="422">Stick axes → GPIO26, 27, 28, 29 (ADC)</text>
+  <text x="50" y="446">NeoPixel ← GPIO21 (PIO0)</text>
+  <text x="50" y="468" fill="#555" font-size="12">Core-1 ADC sampler reads the sticks.</text>
+  <line x1="330" y1="425" x2="400" y2="420" stroke="#666" stroke-width="3"/>
+
+  <!-- USB / debug -->
+  <rect x="430" y="600" width="180" height="70" rx="8" fill="#f4f4f4" stroke="#666" stroke-width="2"/>
+  <text x="520" y="626" font-size="14" font-weight="bold" text-anchor="middle">USB-C</text>
+  <text x="520" y="646" text-anchor="middle" font-size="12">Protocol, mass storage</text>
+  <text x="520" y="662" text-anchor="middle" font-size="12">(SWD probe uses separate pads)</text>
+  <line x1="520" y1="530" x2="520" y2="600" stroke="#666" stroke-width="3"/>
+
+  <text x="520" y="772" text-anchor="middle" fill="#555" font-size="12">Pins as configured in supren/src/boards/feather_rp2350.rs. All grounds common.</text>
+</svg>
