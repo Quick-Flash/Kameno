@@ -54,6 +54,7 @@ enum Phase {
 /// existing exclusive session scratch.
 pub struct NesLive {
     vm_slot: Option<&'static mut core::mem::MaybeUninit<Nes<'static, NesHost>>>,
+    line_ring: Option<&'static super::host::LineRing>,
     host_slot: Option<&'static mut MaybeUninit<HostContext<NesHost>>>,
     cache_tables: Option<&'static mut crate::gameboy::cart::cache::CacheTables>,
     prg_ram: Option<&'static mut [u8; super::host::PRG_RAM_BYTES]>,
@@ -87,7 +88,7 @@ pub struct NesLive {
 
 // SAFETY: every reference into session scratch is covered by the exclusive
 // `session_scratch` lease. Only this live session accesses its VM and
-// host context; no reference is published to another task or core.
+// host context. Only copied line jobs and guarded strip rows reach pixel worker.
 unsafe impl Send for NesLive {}
 
 impl NesLive {
@@ -96,6 +97,7 @@ impl NesLive {
         Self {
             vm_slot: None,
             host_slot: None,
+            line_ring: None,
             cache_tables: None,
             prg_ram: None,
             chr_ram: None,
@@ -132,6 +134,7 @@ impl NesLive {
         let NesScratch {
             vm,
             host,
+            line_ring,
             cache_tables,
             prg_ram,
             chr_ram,
@@ -142,6 +145,9 @@ impl NesLive {
         } = scratch;
         self.vm_slot = Some(vm);
         self.host_slot = Some(host);
+        // SAFETY: take_nes resets ring before splitting scratch; test EMPTY
+        // also initializes it. Shared borrow stays alive until session release.
+        self.line_ring = Some(unsafe { line_ring.assume_init_ref() });
         self.cache_tables = Some(cache_tables);
         self.prg_ram = Some(prg_ram);
         self.chr_ram = Some(chr_ram);
@@ -157,6 +163,7 @@ impl NesLive {
     fn clear_scratch(&mut self) {
         self.vm_slot = None;
         self.host_slot = None;
+        self.line_ring = None;
         self.cache_tables = None;
         self.prg_ram = None;
         self.chr_ram = None;
@@ -263,7 +270,14 @@ impl NesLive {
             return;
         }
         super::diag::phase(name.as_str(), "cache-ready");
-        let host = NesHost::new(cache, prg_ram, chr_ram, audio_samples, audio);
+        let host = NesHost::new(
+            cache,
+            prg_ram,
+            chr_ram,
+            audio_samples,
+            audio,
+            self.line_ring.unwrap(),
+        );
         let context_ptr = host_slot.as_mut_ptr();
         // SAFETY: host_slot is exclusively leased static scratch and uninitialized.
         unsafe { context_ptr.write(HostContext::new(host)) };
@@ -536,7 +550,7 @@ impl GamePlugin for NesLive {
     ) -> (bool, GameRequest) {
         match self.phase {
             Phase::Playing => {
-                if c.raw.center && c.raw.back {
+                if c.center == ButtonAction::Pressed {
                     return (true, self.leave());
                 }
                 self.buttons = controller_buttons(c.raw);
@@ -712,8 +726,11 @@ impl GamePlugin for NesLive {
         let target_end = ((screen_bottom - top).clamp(0, VIEW_HEIGHT) as usize)
             .saturating_add(FIRST_SOURCE_LINE)
             .min(LAST_SOURCE_LINE);
-        nes.host_mut()
-            .begin_strip(buf.rows, buf.window_y0, buf.display_h);
+        // SAFETY: rows remain borrowed until strip closes below.
+        unsafe {
+            nes.host_mut()
+                .begin_strip(buf.rows, buf.window_y0, buf.display_h)
+        };
         if !*frame_started {
             nes.set_buttons(buttons);
             *frame_started = true;
@@ -754,7 +771,7 @@ impl GamePlugin for NesLive {
         }
         #[cfg(feature = "nes-diagnostics")]
         let pack_t0 = Instant::now();
-        nes.host_mut().end_strip(buf.rows);
+        nes.host_mut().end_strip();
         #[cfg(feature = "nes-diagnostics")]
         super::diag::pack_end_time(pack_t0.elapsed().as_micros() as u32);
         *frame_complete = complete;
@@ -778,6 +795,24 @@ fn controller_buttons(raw: RawButtons) -> u16 {
 #[cfg(test)]
 mod control_tests {
     use super::*;
+
+    #[test]
+    fn center_press_leaves_gameplay_without_back_button() {
+        let mut live = NesLive::empty();
+        live.phase = Phase::Playing;
+        let controls = GameControls {
+            center: ButtonAction::Pressed,
+            raw: RawButtons {
+                center: true,
+                ..RawButtons::default()
+            },
+            ..GameControls::default()
+        };
+        let mut data = GameData::<NesLive>::default();
+        let (changed, request) = live.handle_input(&controls, &mut data);
+        assert!(changed);
+        assert!(matches!(request, GameRequest::Quit));
+    }
 
     #[test]
     fn radio_buttons_reach_controller_one_in_serial_order() {

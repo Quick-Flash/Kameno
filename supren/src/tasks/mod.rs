@@ -13,6 +13,7 @@ pub mod gb_card;
 pub mod gb_emu;
 pub mod mcp23017;
 pub mod neopixel;
+pub mod nes_pack;
 pub mod playback;
 pub mod rm2;
 pub mod sd_card;

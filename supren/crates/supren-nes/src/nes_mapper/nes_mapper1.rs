@@ -27,7 +27,7 @@ pub struct mapper1_register_t {
     pub chr_bank0: u8,
     pub chr_bank1: u8,
     pub control: u8,
-    pub chr_ram: [u8; 8192],
+    pub chr_ram: [u8; crate::nes::INLINE_CARTRIDGE_RAM_BYTES],
 }
 
 #[inline(always)]
@@ -63,7 +63,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
         chr_bank0: 0,
         chr_bank1: 0,
         control: 0,
-        chr_ram: [0; 8192],
+        chr_ram: [0; crate::nes::INLINE_CARTRIDGE_RAM_BYTES],
     };
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);

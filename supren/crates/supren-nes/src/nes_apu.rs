@@ -188,7 +188,7 @@ fn nes_apu_envelopes_and_linear_counter(apu: &mut nes_apu) {
     unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_play")
 )]
 unsafe fn nes_apu_play(nes: &mut nes) {
-    let seg: u16 = (nes.nes_apu.clock_count & 3_u64) as u16;
+    let seg: u16 = u16::from(nes.nes_apu.segment & 3);
     let sample_start: u16 = (seg as i32 * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
     let sample_end: u16 =
         ((seg as i32 + 1_i32) * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
@@ -375,7 +375,7 @@ unsafe fn nes_apu_play(nes: &mut nes) {
 fn nes_apu_render_expansion(nes: &mut nes) {
     let apu = &mut nes.nes_apu;
     let mapper_audio = nes.nes_mapper.mapper_audio;
-    let seg: u16 = (apu.clock_count & 3_u64) as u16;
+    let seg: u16 = u16::from(apu.segment & 3);
     let sample_start: u16 = (seg as i32 * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
     let sample_end: u16 =
         ((seg as i32 + 1_i32) * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
@@ -559,6 +559,7 @@ pub(crate) unsafe fn nes_apu_frame(nes: &mut nes) {
     nes_apu_play(nes);
     nes_apu_render_expansion(nes);
     nes.nes_apu.clock_count = nes.nes_apu.clock_count.wrapping_add(1);
+    nes.nes_apu.segment = nes.nes_apu.segment.wrapping_add(1);
 }
 #[cfg_attr(
     target_os = "none",
@@ -1781,6 +1782,43 @@ pub(crate) fn nes_apu_expansion_render(
         }
         _ => {}
     };
+}
+
+#[cfg(test)]
+mod frame_counter_audio_tests {
+    use super::*;
+    use crate::nes;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static EMITTED: AtomicUsize = AtomicUsize::new(0);
+    static LAST_LEN: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe fn count_audio(_data: &mut (), samples: &[u8]) {
+        EMITTED.fetch_add(1, Ordering::Relaxed);
+        LAST_LEN.store(samples.len(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn mid_frame_4017_writes_still_emit_one_full_frame_of_samples() {
+        unsafe {
+            let mut core = nes::nes_init();
+            nes::nes_timing_set_ntsc(&mut core);
+            nes_apu_init(&mut *core);
+            core.output.audio = Some(count_audio);
+            // An NTSC frame runs four APU steps. Rewriting $4017 between the
+            // second and third used to restart the sample quarters, so the
+            // frame never reached the step that hands samples to the host.
+            for _ in 0..10 {
+                nes_apu_frame(&mut core);
+                nes_apu_frame(&mut core);
+                nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x4017, 0x40);
+                nes_apu_frame(&mut core);
+                nes_apu_frame(&mut core);
+            }
+        }
+        assert_eq!(EMITTED.load(Ordering::Relaxed), 10);
+        assert_eq!(LAST_LEN.load(Ordering::Relaxed), 735);
+    }
 }
 
 #[cfg(test)]

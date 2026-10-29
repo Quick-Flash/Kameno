@@ -1076,12 +1076,12 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
             ))
         })
         .collect();
-    for (thunk, thunk_address, thunk_section) in symbols
-        .iter()
-        .filter(|(name, _, _)| name.starts_with("__Thumbv7ABSLongThunk_"))
-    {
+    for (thunk, thunk_address, thunk_section) in symbols.iter().filter(|(name, _, _)| {
+        name.starts_with("__Thumbv7ABSLongThunk_") || name == "__wrap___aeabi_memcpy"
+    }) {
         let target_name = thunk
             .strip_prefix("__Thumbv7ABSLongThunk_")
+            .or_else(|| thunk.strip_prefix("__wrap_"))
             .unwrap_or_default();
         let target = symbols.iter().find(|(name, _, _)| name == target_name);
         if let Some((_, address, section_index)) = target {
@@ -1224,7 +1224,9 @@ fn disassembly_sites_with_overlays(
     {
         let (mut low, mut high) = (HashMap::new(), HashMap::new());
         for (_, mnemonic, operands, symbol) in instructions.iter().flatten() {
-            if !symbols[*symbol].1.starts_with("__Thumbv7ABSLongThunk_") {
+            if !symbols[*symbol].1.starts_with("__Thumbv7ABSLongThunk_")
+                && symbols[*symbol].1 != "__wrap___aeabi_memcpy"
+            {
                 continue;
             }
             let immediate = operands
@@ -1751,6 +1753,28 @@ mod tests {
         assert_eq!(
             sites.calls.get(&0x10000008).map(String::as_str),
             Some("calls bad")
+        );
+    }
+
+    #[test]
+    fn resident_memcpy_wrapper_is_checked_against_its_actual_target() {
+        let thunk = "10000000 <__wrap___aeabi_memcpy>:
+10000000: movw r12, #0x11
+10000004: movt r12, #0x2000
+10000008: bx r12
+";
+        let sites = disassembly_sites(&format!("{thunk}20000010 <copy>:\n20000010: bx lr\n"));
+        assert!(sites.all().is_empty());
+        let sites = disassembly_sites(&format!("{thunk}20000010 <copy>:\n20000010: trap\n"));
+        assert_eq!(sites.direct, [0x20000010]);
+        assert_eq!(
+            sites.calls.get(&0x10000008).map(String::as_str),
+            Some("calls copy")
+        );
+        let sites = disassembly_sites("10000000 <__wrap___aeabi_memcpy>:\n10000000: bx r12\n");
+        assert_eq!(
+            sites.calls.get(&0x10000000).map(String::as_str),
+            Some("indirect call (unverified)")
         );
     }
 

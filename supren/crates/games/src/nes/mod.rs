@@ -11,6 +11,7 @@ mod live;
 #[cfg_attr(not(feature = "nes-diagnostics"), path = "diag_off.rs")]
 pub mod diag;
 
+pub use host::{mark_line_packer_running, pack_next_line};
 pub use live::NesLive;
 
 #[cfg(test)]
@@ -36,6 +37,7 @@ pub(crate) struct NesScratch {
     vm: MaybeUninit<Nes<'static, NesHost>>,
     // Drop VM before initialized host context; reset returns both slots to uninitialized.
     host: MaybeUninit<HostContext<NesHost>>,
+    line_ring: MaybeUninit<host::LineRing>,
     cache_tables: CacheTables,
     prg_ram: [u8; PRG_RAM_BYTES],
     chr_ram: [u8; CHR_RAM_BYTES],
@@ -50,6 +52,7 @@ impl NesScratch {
     pub(crate) const EMPTY: Self = Self {
         vm: MaybeUninit::uninit(),
         host: MaybeUninit::uninit(),
+        line_ring: MaybeUninit::new(host::LineRing::new()),
         cache_tables: CacheTables::ZERO,
         prg_ram: [0; PRG_RAM_BYTES],
         chr_ram: [0; CHR_RAM_BYTES],
@@ -68,6 +71,7 @@ impl NesScratch {
     pub(crate) fn reset(&mut self) {
         self.vm = MaybeUninit::uninit();
         self.host = MaybeUninit::uninit();
+        self.line_ring = MaybeUninit::new(host::LineRing::new());
         self.cache_tables = CacheTables::ZERO;
         self.prg_ram.fill(0);
         self.chr_ram.fill(0);

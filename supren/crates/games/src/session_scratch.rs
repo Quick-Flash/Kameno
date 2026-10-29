@@ -22,22 +22,21 @@ const GB_CACHE_EXTRA: usize = 64 * 1024;
 /// NES cache profile uses the measured 64 KiB candidate, leaving the rest of
 /// the shared Game Boy reservation unused instead of consuming a larger pool.
 const NES_CACHE_BYTES: usize = 64 * 1024;
+// Export compile-time memory requirement for linker budget; no runtime storage.
+#[cfg(target_os = "none")]
+core::arch::global_asm!(
+    ".global __nes_session_bytes_required",
+    ".equ __nes_session_bytes_required, {bytes}",
+    bytes = const core::mem::size_of::<NesScratch>() + NES_CACHE_BYTES,
+);
+
 /// Size of the shared buffers.
 pub const SESSION_BYTES: usize = core::mem::size_of::<DroneScratch>() + GB_CACHE_EXTRA;
 
-/// Typed NES view overlays shared bytes while NES owns the session lease.
-/// The page pool follows scratch and uses the remainder of the same arena.
+/// Shared bytes hold code, scratch and cartridge pool for active session.
 #[repr(C, align(8))]
-struct NesStorage {
-    scratch: NesScratch,
-    pool: [u8; SESSION_BYTES - core::mem::size_of::<NesScratch>()],
-}
-
-/// One active session view. `TAKEN` guarantees only one variant is accessed.
-#[repr(C, align(8))]
-union Buffers {
+struct Buffers {
     bytes: [u8; SESSION_BYTES],
-    nes: core::mem::ManuallyDrop<NesStorage>,
 }
 
 const _: () = assert!(core::mem::size_of::<NesScratch>() < SESSION_BYTES);
@@ -132,19 +131,27 @@ pub fn take_gb() -> Option<(&'static mut GbScratch, &'static mut [u8])> {
 #[allow(static_mut_refs)]
 #[no_panic]
 pub(crate) fn take_nes() -> Option<(&'static mut NesScratch, &'static mut [u8])> {
-    if !acquire() {
-        return None;
-    }
+    let buffers = take()?;
     LAST.store(NES, Ordering::Relaxed);
-    // SAFETY: `TAKEN` selects one view until `release`. Every `NesStorage`
-    // field accepts arbitrary bytes before reset: NesScratch uses MaybeUninit,
-    // integer/byte arrays, UnsafeCell-backed data and integer-only records.
-    // Pool is bytes; ManuallyDrop prevents inactive-view destruction.
-    let storage = unsafe { &mut BUFFERS.nes };
-    let storage: &mut NesStorage = storage;
-    storage.scratch.reset();
-    let pool_len = storage.pool.len().min(NES_CACHE_BYTES);
-    Some((&mut storage.scratch, &mut storage.pool[..pool_len]))
+    let Some(code) = load_nes_code(buffers) else {
+        release();
+        return None;
+    };
+    let fixed = code.next_multiple_of(8);
+    let pool = fixed + core::mem::size_of::<NesScratch>();
+    let Some((fixed_storage, pool_storage)) = buffers.split_at_mut_checked(pool) else {
+        release();
+        return None;
+    };
+    let Some(pool) = pool_storage.get_mut(..NES_CACHE_BYTES) else {
+        release();
+        return None;
+    };
+    // SAFETY: exclusive lease; aligned scratch follows loaded code and is
+    // disjoint from pool. All scratch fields accept arbitrary bytes before reset.
+    let scratch = unsafe { &mut *fixed_storage.as_mut_ptr().add(fixed).cast::<NesScratch>() };
+    scratch.reset();
+    Some((scratch, pool))
 }
 
 /// Copies the hot Game Boy code into its execution address; `None` if linker
@@ -181,6 +188,35 @@ fn load_gb_code(buffers: &mut [u8; SESSION_BYTES]) -> Option<usize> {
 #[cfg(not(target_os = "none"))]
 #[no_panic]
 fn load_gb_code(_buffers: &mut [u8; SESSION_BYTES]) -> Option<usize> {
+    Some(0)
+}
+
+#[cfg(target_os = "none")]
+#[no_panic]
+fn load_nes_code(buffers: &mut [u8; SESSION_BYTES]) -> Option<usize> {
+    unsafe extern "C" {
+        static __nes_code_start: u8;
+        static __nes_code_end: u8;
+        static __nes_code_load: u8;
+    }
+    let start = (&raw const __nes_code_start).cast_mut();
+    let len = (&raw const __nes_code_end) as usize - start as usize;
+    if core::hint::black_box(start as usize) != core::hint::black_box(buffers.as_mut_ptr() as usize)
+    {
+        return None;
+    }
+    // SAFETY: `.nes_code` overlays `.gb_session`; the image is in flash.
+    unsafe {
+        core::ptr::copy_nonoverlapping(&raw const __nes_code_load, start, len);
+        core::arch::asm!("dsb", "isb");
+    }
+    crate::gameboy::diag::code_loaded(start as u32);
+    Some(len)
+}
+
+#[cfg(not(target_os = "none"))]
+#[no_panic]
+fn load_nes_code(_buffers: &mut [u8; SESSION_BYTES]) -> Option<usize> {
     Some(0)
 }
 

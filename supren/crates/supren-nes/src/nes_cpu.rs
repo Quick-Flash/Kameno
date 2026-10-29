@@ -122,12 +122,27 @@ fn nes_mapper_cpu_tick(nes: &mut nes, cycles: u16) {
         }
     }
 }
-#[inline]
+#[inline(never)]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_cpu")
 )]
 fn nes_read_cpu(nes: &mut nes, address: u16) -> u8 {
+    #[cfg(test)]
+    if crate::cpu_test_bus::active() {
+        return nes_read_cpu_inner(nes, address);
+    }
+    // Cache hits must precede mapped-bus register saves and device decoding.
+    if address >= 0x8000 && nes.nes_cpu.fetch_base == address & 0xfff0 {
+        #[cfg(feature = "mapper-all")]
+        if nes.nes_mapper.mapper_read_prg.is_some() {
+            return nes_read_cpu_inner(nes, address);
+        }
+        return nes.nes_cpu.fetch_bytes[usize::from(address & 15)];
+    }
+    if address < 0x2000 {
+        return nes.cpu_ram[usize::from(address & 0x07ff)];
+    }
     nes_read_cpu_inner(nes, address)
 }
 #[inline]
@@ -257,8 +272,7 @@ fn nes_read_prg_cpu_parts(
     if cpu.fetch_base == address & 0xfff0 {
         return cpu.fetch_bytes[usize::from(address & 15)];
     }
-    let prefetch_needed =
-        host.is_some_and(|host| host.supports_prefetch()) && address.wrapping_add(1) == cpu.PC;
+    let prefetch_needed = address.wrapping_add(1) == cpu.PC && cpu.prefetch_enabled;
     if prefetch_needed {
         let crate::nes::nes_cpu {
             fetch_base,
@@ -1603,6 +1617,7 @@ fn nes_cpu_irq_state(cpu: &mut crate::nes::nes_cpu) {
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_reset")
 )]
 pub(crate) fn nes_cpu_reset(nes: &mut nes) {
+    nes.nes_cpu.prefetch_enabled = nes.bus.host.is_some_and(|host| host.supports_prefetch());
     nes.nes_cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
     nes.nes_cpu.SP = (nes.nes_cpu.SP as i32 - 3_i32) as u8;
     nes_write_cpu(nes, 0x4015_u16, 0_u8);
@@ -1614,7 +1629,7 @@ pub(crate) fn nes_cpu_reset(nes: &mut nes) {
 mod bus_callback_tests {
     use super::{
         nes_copy_dma_page_parts, nes_cpu_dma_read, nes_prg_bank_byte, nes_prg_bank_slice,
-        nes_read_cpu_inner, nes_write_cpu, CpuRamBus, CpuRegister,
+        nes_read_cpu, nes_read_cpu_inner, nes_write_cpu, CpuRamBus, CpuRegister,
     };
     use crate::{bus::BusHost, nes, nes_mapper, registers::CpuStatus};
     use core::cell::RefCell;
@@ -1712,6 +1727,7 @@ mod bus_callback_tests {
 
     fn install_bus(nes: &mut nes::nes<'_>, bus: &Rc<RefCell<MockBus>>, prefetch: bool) {
         ACTIVE_BUS.with(|slot| slot.replace(Some(Rc::clone(bus))));
+        nes.nes_cpu.prefetch_enabled = prefetch;
         nes.bus = crate::bus::BusCallbacks {
             host: Some(if prefetch {
                 &BUS_PREFETCH
@@ -2094,6 +2110,39 @@ mod bus_callback_tests {
     }
 
     #[test]
+    fn reset_refreshes_cached_host_prefetch_capability() {
+        let bus = prefetch_bus(true);
+        let mut nes = new_context();
+        install_bus(&mut nes, &bus, true);
+        nes.nes_cpu.prefetch_enabled = false;
+        super::nes_cpu_reset(&mut nes);
+        assert!(nes.nes_cpu.prefetch_enabled);
+        install_bus(&mut nes, &bus, false);
+        nes.nes_cpu.prefetch_enabled = true;
+        super::nes_cpu_reset(&mut nes);
+        assert!(!nes.nes_cpu.prefetch_enabled);
+        nes::nes_deinit(nes);
+    }
+
+    #[test]
+    fn inline_ram_reads_keep_mirrors_and_vector_bus_override() {
+        let mut nes = new_context();
+        nes.cpu_ram[7] = 0x42;
+        nes.nes_cpu.fetch_bytes[7] = 0xff;
+        for address in [7, 0x807, 0x1007, 0x1807] {
+            assert_eq!(nes_read_cpu(&mut nes, address), 0x42);
+        }
+        let flat = Rc::new(RefCell::new(crate::cpu_test_bus::FlatBus::new()));
+        flat.borrow_mut().initialize(7, 0x93);
+        {
+            let _guard = crate::cpu_test_bus::activate(&flat);
+            assert_eq!(nes_read_cpu(&mut nes, 7), 0x93);
+            assert_eq!(flat.borrow().accesses.len(), 1);
+        }
+        nes::nes_deinit(nes);
+    }
+
+    #[test]
     fn prg_prefetch_hit_skips_callback_and_rom_data_read_keeps_line() {
         let bus = prefetch_bus(true);
         let mut nes = new_context();
@@ -2102,24 +2151,24 @@ mod bus_callback_tests {
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
         nes.nes_cpu.PC = 0x8001;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8000), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
         assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert!(bus.borrow().prg_reads.is_empty());
 
         nes.nes_cpu.PC = 0x8002;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8001), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8001), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert!(bus.borrow().prg_reads.is_empty());
 
         nes.nes_cpu.PC = 0x9000;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x9000), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x9000), 0x11);
         assert_eq!(bus.borrow().prg_reads, [12288]);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
 
         nes.nes_cpu.PC = 0x8003;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8002), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8002), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert!(bus.borrow().prg_reads.len() == 1);
         nes::nes_deinit(nes);
@@ -2134,14 +2183,14 @@ mod bus_callback_tests {
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
         nes.nes_cpu.PC = 0x8001;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8000), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
         assert_eq!(nes.nes_cpu.fetch_base, 0);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert_eq!(bus.borrow().prg_reads, [8192]);
 
         bus.borrow_mut().allow_prefetch = true;
         nes.nes_cpu.PC = 0x8001;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8000), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
         assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
         assert_eq!(bus.borrow().prg_prefetches, [8192, 8192]);
         assert_eq!(bus.borrow().prg_reads, [8192]);
@@ -2149,13 +2198,13 @@ mod bus_callback_tests {
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
         assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
         nes.nes_cpu.PC = 0x8002;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8001), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8001), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192, 8192]);
 
         nes_mapper::nes_load_prgrom_8k(0, 2, &mut *nes);
         assert_eq!(nes.nes_cpu.fetch_base, 0);
         nes.nes_cpu.PC = 0x8001;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8000), 0x12);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x12);
         assert_eq!(bus.borrow().prg_prefetches, [8192, 8192, 16384]);
         nes::nes_deinit(nes);
     }
@@ -2169,18 +2218,18 @@ mod bus_callback_tests {
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
         nes.nes_cpu.PC = 0x8001;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8000), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
         assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
 
         bus.borrow_mut().allow_prefetch = false;
         bus.borrow_mut().clobber_failed_prefetch = true;
         nes.nes_cpu.PC = 0x8011;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8010), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8010), 0x11);
         assert_eq!(nes.nes_cpu.fetch_base, 0);
         assert_eq!(bus.borrow().prg_reads, [8192 + 0x10]);
 
         nes.nes_cpu.PC = 0x9000;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8000), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
         assert_eq!(bus.borrow().prg_reads, [8192 + 0x10, 8192]);
         nes::nes_deinit(nes);
     }
@@ -2194,17 +2243,17 @@ mod bus_callback_tests {
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
         nes.nes_cpu.PC = 0x81f1;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x81f0), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x81f0), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192 + 0x1f0]);
         nes.nes_cpu.PC = 0x8200;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x81ff), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x81ff), 0x11);
         assert_eq!(bus.borrow().prg_prefetches.len(), 1);
         nes.nes_cpu.PC = 0x8201;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x8200), 0x11);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x8200), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192 + 0x1f0, 8192 + 0x200]);
 
         nes_write_cpu(&mut *nes, 0x6000, 0xa6);
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x6000), 0xa6);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0xa6);
         assert_eq!(bus.borrow().ram_reads, [0]);
         assert_eq!(bus.borrow().ram_writes, [(0, 0xa6)]);
         assert_eq!(bus.borrow().prg_prefetches.len(), 2);
@@ -2230,13 +2279,13 @@ mod bus_callback_tests {
         nes.nes_mapper.mapper1.prg_bank = 0x10;
         install_bus(&mut *nes, &bus, false);
 
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x6000), 0);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0);
         nes_write_cpu(&mut *nes, 0x6000, 0x33);
         assert!(bus.borrow().ram_reads.is_empty());
         assert!(bus.borrow().ram_writes.is_empty());
 
         nes.nes_mapper.mapper1.prg_bank = 0;
-        assert_eq!(nes_read_cpu_inner(&mut *nes, 0x6000), 0x5a);
+        assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0x5a);
         nes_write_cpu(&mut *nes, 0x6001, 0x33);
         assert_eq!(bus.borrow().ram_writes, [(1, 0x33)]);
         assert_eq!(bus.borrow().ram[1], 0x33);

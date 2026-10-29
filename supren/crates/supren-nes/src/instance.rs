@@ -85,18 +85,38 @@ impl<H> HostContext<H> {
 }
 
 impl<H: Host> BusHost for HostContext<H> {
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_supports_line_jobs")
+    )]
     fn supports_line_jobs(&self) -> bool {
         H::LINE_JOBS
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_supports_prefetch")
+    )]
     fn supports_prefetch(&self) -> bool {
         H::ROM_PREFETCH
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_prg_read")
+    )]
     fn prg_read(&self, offset: u32) -> u8 {
         self.host.borrow_mut().rom_read(offset)
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_ram_read")
+    )]
     fn ram_read(&self, offset: u16) -> u8 {
         self.host.borrow_mut().prg_ram_read(offset)
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_ram_write")
+    )]
     fn ram_write(&self, offset: u16, value: u8) {
         self.host.borrow_mut().prg_ram_write(offset, value);
         if self
@@ -107,6 +127,10 @@ impl<H: Host> BusHost for HostContext<H> {
             self.battery_dirty.set(true);
         }
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_chr_read")
+    )]
     fn chr_read(&self, offset: u32) -> u8 {
         let info = self.info.get().expect("cartridge info initialized");
         if info.chr_rom_bytes == 0 {
@@ -115,28 +139,51 @@ impl<H: Host> BusHost for HostContext<H> {
             self.host.borrow_mut().rom_read(offset)
         }
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_chr_read_row")
+    )]
     fn chr_read_row(&self, offset: u32) -> u16 {
         let info = self.info.get().expect("cartridge info initialized");
         if info.chr_rom_bytes == 0 {
             let mut host = self.host.borrow_mut();
             u16::from(host.chr_ram_read(offset)) | (u16::from(host.chr_ram_read(offset + 8)) << 8)
         } else {
-            let mut host = self.host.borrow_mut();
-            u16::from(host.rom_read(offset)) | (u16::from(host.rom_read(offset + 8)) << 8)
+            self.host.borrow_mut().rom_read_row(offset)
         }
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_chr_write")
+    )]
     fn chr_write(&self, offset: u32, value: u8) {
         self.host.borrow_mut().chr_ram_write(offset, value);
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_prg_prefetch")
+    )]
     fn prg_prefetch(&self, offset: u32, out: &mut [u8; 16]) -> bool {
         self.host.borrow_mut().rom_prefetch(offset, out)
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_draw_line_job")
+    )]
     fn draw_line_job(&self, y: u16, job: &crate::output::LineJob) -> bool {
         self.host.borrow_mut().draw_line_job(y, job)
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_draw_line")
+    )]
     fn draw_line(&self, _core: &NesContext<'_>, y: u16, indices: &[u8; 256], mask: u8) {
         self.host.borrow_mut().draw_line(y, indices, mask)
     }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_audio")
+    )]
     fn audio(&self, samples: &[u8]) {
         self.host.borrow_mut().audio(samples);
     }
@@ -632,6 +679,99 @@ mod tests {
     use super::*;
     use core::cell::Cell;
 
+    // Exercise Host::LINE_JOBS independently of legacy output callbacks.
+    struct JobHost<const ACCEPT: bool>(crate::bench::BenchHost);
+
+    impl<const ACCEPT: bool> Host for JobHost<ACCEPT> {
+        const LINE_JOBS: bool = true;
+        fn rom_len(&self) -> u32 {
+            self.0.rom_len()
+        }
+        fn rom_read(&mut self, offset: u32) -> u8 {
+            self.0.rom_read(offset)
+        }
+        fn prg_ram_len(&self) -> u32 {
+            self.0.prg_ram_len()
+        }
+        fn prg_ram_read(&mut self, offset: u16) -> u8 {
+            self.0.prg_ram_read(offset)
+        }
+        fn prg_ram_write(&mut self, offset: u16, value: u8) {
+            self.0.prg_ram_write(offset, value);
+        }
+        fn chr_ram_len(&self) -> u32 {
+            self.0.chr_ram_len()
+        }
+        fn chr_ram_read(&mut self, offset: u32) -> u8 {
+            self.0.chr_ram_read(offset)
+        }
+        fn chr_ram_write(&mut self, offset: u32, value: u8) {
+            self.0.chr_ram_write(offset, value);
+        }
+        fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8) {
+            self.0.draw_line(y, indices, mask);
+        }
+        fn draw_line_job(&mut self, y: u16, job: &crate::output::LineJob) -> bool {
+            if ACCEPT {
+                let mut indices = [0; 256];
+                nes::render_line_job(job, &mut indices);
+                self.0.draw_line(y, &indices, job.mask);
+            }
+            ACCEPT
+        }
+        fn audio(&mut self, samples: &[u8]) {
+            self.0.audio(samples);
+        }
+    }
+
+    fn compare_line_jobs<const ACCEPT: bool>() {
+        use crate::bench::{BenchCase, BenchHost};
+        for case in BenchCase::ALL {
+            let indexed_host = HostContext::new(BenchHost::new(case));
+            let job_host = HostContext::new(JobHost::<ACCEPT>(BenchHost::new(case)));
+            let mut indexed_slot = NesStorage::new();
+            let mut job_slot = NesStorage::new();
+            let mut indexed = indexed_slot.initialize(&indexed_host).unwrap();
+            let mut jobs = job_slot.initialize(&job_host).unwrap();
+            jobs.core.nes_draw_data.fill(0xa5);
+            for frame in 0..6 {
+                // Bench ROM initializes uniform colors, which hide missing tiles.
+                let palette = core::array::from_fn(|index| (index as u8 * 3 + 1) & 63);
+                indexed.core.nes_ppu.palette_indexes = palette;
+                jobs.core.nes_ppu.palette_indexes = palette;
+                indexed.run_frame();
+                jobs.run_frame();
+                assert_eq!(
+                    jobs.host().0.digest(),
+                    indexed.host().digest(),
+                    "{case:?} frame {frame}"
+                );
+                if ACCEPT {
+                    assert_eq!(jobs.core.nes_draw_data, [0xa5; 256]);
+                } else {
+                    assert_eq!(jobs.core.nes_draw_data, indexed.core.nes_draw_data);
+                }
+                assert_eq!(jobs.host().0.lines, indexed.host().lines);
+                assert_eq!(jobs.host().0.audio_hash, indexed.host().audio_hash);
+                assert_eq!(jobs.context().nes_cpu.PC, indexed.context().nes_cpu.PC);
+                assert_eq!(
+                    jobs.context().nes_ppu.status.bits(),
+                    indexed.context().nes_ppu.status.bits()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn host_line_jobs_match_indexed_output() {
+        compare_line_jobs::<true>();
+    }
+
+    #[test]
+    fn rejected_host_line_jobs_match_indexed_output() {
+        compare_line_jobs::<false>();
+    }
+
     struct TestHost<'a> {
         rom: &'a [u8],
         prg: [u8; 8192],
@@ -641,6 +781,7 @@ mod tests {
         marker: u8,
         ram_limit: u32,
         rom_reads: usize,
+        rom_row_reads: usize,
         panic_on_rom_read: Option<usize>,
         dropped: Option<&'a Cell<usize>>,
     }
@@ -655,6 +796,7 @@ mod tests {
                 marker,
                 ram_limit: 8192,
                 rom_reads: 0,
+                rom_row_reads: 0,
                 panic_on_rom_read: None,
                 dropped: None,
             }
@@ -677,6 +819,10 @@ mod tests {
                 panic!("test host ROM read failure");
             }
             self.rom[offset as usize]
+        }
+        fn rom_read_row(&mut self, offset: u32) -> u16 {
+            self.rom_row_reads += 1;
+            u16::from(self.rom_read(offset)) | (u16::from(self.rom_read(offset + 8)) << 8)
         }
         fn prg_ram_len(&self) -> u32 {
             self.ram_limit
@@ -719,6 +865,20 @@ mod tests {
         }
         rom
     }
+    #[test]
+    fn chr_rom_rows_use_host_row_reader() {
+        let mut rom = image(0, false);
+        let offset = 16 + 32768;
+        rom[offset] = 0x18;
+        rom[offset + 8] = 0x42;
+        let context = HostContext::new(TestHost::new(&rom, 0));
+        let mut slot = NesStorage::new();
+        let vm = slot.initialize(&context).unwrap();
+        let before = vm.host().rom_row_reads;
+        assert_eq!(context.chr_read_row(offset as u32), 0x4218);
+        assert_eq!(vm.host().rom_row_reads, before + 1);
+    }
+
     fn init_error(host: impl Host) -> Option<InitError> {
         let context = HostContext::new(host);
         let mut storage = NesStorage::new();

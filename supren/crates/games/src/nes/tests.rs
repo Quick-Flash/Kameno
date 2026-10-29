@@ -70,6 +70,7 @@ pub(super) fn host() -> NesHost {
         std::boxed::Box::leak(std::boxed::Box::new([0; CHR_RAM_BYTES])),
         std::boxed::Box::leak(std::boxed::Box::new([0; AUDIO_SAMPLES_MAX])),
         std::boxed::Box::leak(std::boxed::Box::new(AudioRing::EMPTY)),
+        std::boxed::Box::leak(std::boxed::Box::new(super::host::LineRing::new())),
     )
 }
 
@@ -119,12 +120,13 @@ fn strip_draw_crops_overscan_and_writes_rgb444_to_existing_rows() {
     }
 
     host.set_region(Region::Ntsc);
-    host.begin_strip(&mut rows, 48, 320);
+    // SAFETY: rows remain borrowed until strip closes below.
+    unsafe { host.begin_strip(&mut rows, 48, 320) };
     host.draw_line(7, &indices, 0);
     host.draw_line(8, &indices, 0);
     host.draw_line(231, &indices, 0);
     host.draw_line(232, &indices, 0);
-    host.end_strip(&mut rows);
+    host.end_strip();
 
     for x in 0..240 {
         let expected = supren_nes::output::rgb(indices[x + 8], 0, Region::Ntsc);
@@ -144,10 +146,11 @@ fn strip_draw_crops_overscan_and_writes_rgb444_to_existing_rows() {
     }
 
     let mut final_rows: [PixelRow; 1] = [[[0; 3]; 120]; 1];
-    host.begin_strip(&mut final_rows, 271, 320);
+    // SAFETY: rows remain borrowed until strip closes below.
+    unsafe { host.begin_strip(&mut final_rows, 271, 320) };
     host.draw_line(231, &indices, 0);
     host.draw_line(232, &indices, 0);
-    host.end_strip(&mut final_rows);
+    host.end_strip();
     for x in 0..240 {
         let expected = supren_nes::output::rgb(indices[x + 8], 0, Region::Ntsc);
         let expected = (((expected >> 20) & 0xf) << 8)
@@ -169,12 +172,14 @@ fn packed_palette_matches_scalar_oracle_for_all_masks_and_regions() {
     let indices = std::array::from_fn(|index| index as u8);
     for region in [Region::Ntsc, Region::Pal] {
         host.set_region(region);
-        host.begin_strip(&mut rows, 0, 224);
+        // SAFETY: rows remain borrowed until strip closes below.
+        unsafe { host.begin_strip(&mut rows, 0, 224) };
         for mask in 0..=u8::MAX {
             Host::draw_line(&mut host, 8, &indices, mask);
             // Rows are packed when the strip ends, before display reads them.
-            host.end_strip(&mut rows);
-            host.begin_strip(&mut rows, 0, 224);
+            host.end_strip();
+            // SAFETY: rows remain borrowed until strip closes below.
+            unsafe { host.begin_strip(&mut rows, 0, 224) };
             for x in 0..240 {
                 assert_eq!(
                     raw_pixels::read_rgb444(&rows[0], x),
@@ -183,7 +188,32 @@ fn packed_palette_matches_scalar_oracle_for_all_masks_and_regions() {
                 );
             }
         }
-        host.end_strip(&mut rows);
+        host.end_strip();
+    }
+}
+
+#[test]
+fn palette_rebuilt_every_line_reuses_slots_without_changing_rows() {
+    let mut host = host();
+    let mut rows: [PixelRow; 24] = [[[0; 3]; 120]; 24];
+    let indices = std::array::from_fn(|index| index as u8);
+    // Alternating masks force a palette rebuild on every line, more than the
+    // ring has palette slots.
+    let mask_for = |line: usize| if line % 2 == 0 { 0x00 } else { 0x01 };
+    // SAFETY: rows remain borrowed until the strip closes below.
+    unsafe { host.begin_strip(&mut rows, 0, 224) };
+    for line in 0..24 {
+        Host::draw_line(&mut host, 8 + line as u16, &indices, mask_for(line));
+    }
+    host.end_strip();
+    for (line, row) in rows.iter().enumerate() {
+        for x in 0..240 {
+            assert_eq!(
+                raw_pixels::read_rgb444(row, x),
+                scalar_rgb444(indices[x + 8], mask_for(line), Region::Ntsc),
+                "line={line} x={x}"
+            );
+        }
     }
 }
 
@@ -192,7 +222,8 @@ fn palette_reuses_mask_and_rebuilds_after_mask_or_region_change() {
     let mut host = host();
     let mut rows: [PixelRow; 1] = [[[0; 3]; 120]; 1];
     let indices = std::array::from_fn(|index| (63 - (index & 63)) as u8);
-    host.begin_strip(&mut rows, 0, 224);
+    // SAFETY: rows remain borrowed until strip closes below.
+    unsafe { host.begin_strip(&mut rows, 0, 224) };
     host.set_region(Region::Ntsc);
     assert_eq!(host.cached_palette_mask(), 0xff);
     Host::draw_line(&mut host, 8, &indices, 0x01);
@@ -210,8 +241,9 @@ fn palette_reuses_mask_and_rebuilds_after_mask_or_region_change() {
         }
         Host::draw_line(&mut host, 8, &indices, mask);
         assert_eq!(host.cached_palette_mask(), mask);
-        host.end_strip(&mut rows);
-        host.begin_strip(&mut rows, 0, 224);
+        host.end_strip();
+        // SAFETY: rows remain borrowed until strip closes below.
+        unsafe { host.begin_strip(&mut rows, 0, 224) };
         for x in 0..240 {
             assert_eq!(
                 raw_pixels::read_rgb444(&rows[0], x),
@@ -219,5 +251,5 @@ fn palette_reuses_mask_and_rebuilds_after_mask_or_region_change() {
             );
         }
     }
-    host.end_strip(&mut rows);
+    host.end_strip();
 }

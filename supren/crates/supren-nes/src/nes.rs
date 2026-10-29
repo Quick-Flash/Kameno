@@ -10,11 +10,15 @@ use crate::nes_cpu::nes_opcode;
 use crate::output::{LineJob, OutputCallbacks, TileRow};
 #[cfg(not(target_os = "none"))]
 use alloc::boxed::Box;
+// Firmware always uses Host-backed cartridge RAM. Inline backing serves only
+// host-side legacy ROM loading; retaining both steals ROM-cache capacity.
+pub(crate) const INLINE_CARTRIDGE_RAM_BYTES: usize = if cfg!(target_os = "none") { 0 } else { 8192 };
+pub(crate) const INLINE_PROTECTION_RAM_BYTES: usize = if cfg!(target_os = "none") { 0 } else { 2048 };
+
 #[repr(C)]
 pub struct nes<'a> {
     pub nes_quit: u8,
     pub scanline: u16,
-    pub nes_rom: nes_rom_info,
     /// Owned image for the host-only legacy loader; firmware uses Host bus.
     #[cfg(not(target_os = "none"))]
     pub(crate) rom_image: Option<Box<[u8]>>,
@@ -34,7 +38,9 @@ pub struct nes<'a> {
     pub chr_offsets: [u32; 8],
     pub(crate) line_job: LineJob,
     pub(crate) owned_storage: bool,
-    pub(crate) protection_ram: [u8; 2048],
+    pub(crate) protection_ram: [u8; INLINE_PROTECTION_RAM_BYTES],
+    // Cold owned ROM/RAM buffers must not force wide offsets for CPU registers.
+    pub nes_rom: nes_rom_info,
 }
 #[cfg(not(target_os = "none"))]
 impl nes<'_> {
@@ -368,6 +374,11 @@ pub struct nes_apu {
     pub frame_counter: ApuFrameCounter,
     pub clock_count: u64,
     pub irq_line: u8,
+    /// Quarter of the frame's sample buffer the next APU step renders. Kept
+    /// apart from `clock_count`, which a $4017 write resets: games that write
+    /// $4017 every frame would otherwise restart mid-frame and skip handing
+    /// the frame's samples to the host.
+    pub segment: u8,
     pub exp_audio: nes_apu_exp_t,
     pub sample_buffer: [u8; 882],
     pub sample_index: u16,
@@ -825,6 +836,8 @@ pub struct nes_ppu {
     pub buffer: u8,
     pub v: crate::registers::PpuAddress,
     pub t: crate::registers::PpuAddress,
+    // Hot bank metadata also aligns following pixel/palette arrays for word copies.
+    pub banks: PpuBankMap,
     pub ppu_vram: [[u8; 1024]; 4],
     pub oam: crate::registers::Oam,
     pub palette_indexes: [u8; 32],
@@ -834,7 +847,6 @@ pub struct nes_ppu {
     background_palette_keys: [u32; 4],
     pub background_palette: [u32; 16],
     pub sprite_palette: [u32; 16],
-    pub banks: PpuBankMap,
 }
 #[repr(C)]
 pub struct PpuBankMap {
@@ -869,12 +881,13 @@ mod ppu_bank_map_tests {
         assert_eq!(offset_of!(PpuBankMap, nametable), 8);
         assert_eq!(size_of::<nes_ppu>(), 6372);
         assert_eq!(align_of::<nes_ppu>(), 4);
-        assert_eq!(offset_of!(nes_ppu, banks), 6332);
+        assert_eq!(offset_of!(nes_ppu, banks), 12);
     }
 
     #[test]
     fn cpu_ram_is_disjoint_and_adjacent_to_cpu_state() {
         assert_eq!(size_of::<nes_cpu>(), 76);
+        assert!(offset_of!(nes, nes_cpu) < 32);
         assert_eq!(
             offset_of!(nes, cpu_ram),
             offset_of!(nes, nes_cpu) + size_of::<nes_cpu>()
@@ -899,6 +912,8 @@ pub struct nes_cpu {
     pub irq_pending: u8,
     pub opcode: u8,
     pub write_burst: u8,
+    // Host capability is stable until reset; uses existing padding byte.
+    pub(crate) prefetch_enabled: bool,
     pub cycles: u16,
     // Base zero is invalid: only immutable $8000..$ffff ROM is cached.
     pub(crate) fetch_base: u16,
@@ -960,8 +975,8 @@ pub struct nes_rom_info {
     pub chr_rom_size: u16,
     pub prg_rom_offset: u32,
     pub chr_rom_offset: u32,
-    pub chr_ram: [u8; 0x2000],
-    pub sram: [u8; 0x2000],
+    pub chr_ram: [u8; INLINE_CARTRIDGE_RAM_BYTES],
+    pub sram: [u8; INLINE_CARTRIDGE_RAM_BYTES],
     pub mapper_number: u16,
     pub mirroring_type: u8,
     pub four_screen: u8,
@@ -977,7 +992,8 @@ pub struct nes_rom_info {
 }
 
 #[derive(Copy, Clone, Default)]
-#[repr(C)]
+// Sprite snapshots and enclosing line jobs cross cores as word-aligned copies.
+#[repr(C, align(4))]
 pub struct sprite_line_t {
     pub sprite_numbers: u8,
     pub sprite: [sprite_line_entry_t; 8],
@@ -2466,11 +2482,15 @@ fn nes_render_sprite_line(
     status: &mut crate::registers::PpuStatus,
     draw_data: &mut [u8; 256],
 ) {
+    // Lowest-numbered opaque sprite pixel owns each x, even when it is behind
+    // the background: then the background shows and hides any higher-numbered
+    // sprite there too. Games use this to mask items (SMB3 piranha plants,
+    // items rising out of blocks).
+    let mut claimed = [0_u64; 4];
     for entry in sprite_line
         .sprite
         .iter()
         .take(usize::from(sprite_line.sprite_numbers))
-        .rev()
         .copied()
     {
         let sprite_id = entry.sprite_id;
@@ -2485,7 +2505,10 @@ fn nes_render_sprite_line(
             for offset in 0..8_u8 {
                 let bit = if flip_horizontal { offset } else { 7 - offset };
                 let low = ((sprite_bit0 >> bit) & 1) | (((sprite_bit1 >> bit) & 1) << 1);
-                if low != 0 && (x >= 8 || show_sprites_left) {
+                let word = usize::from(x >> 6);
+                let owner = 1_u64 << (x & 63);
+                if low != 0 && (x >= 8 || show_sprites_left) && claimed[word] & owner == 0 {
+                    claimed[word] |= owner;
                     let palette_index = usize::from(palette_base | low);
                     if !sprite_info.attributes.behind_background() || bg_opaque[usize::from(x)] == 0
                     {
@@ -2799,9 +2822,8 @@ mod line_job_tests {
     unsafe(link_section = ".nes_ramfunc.nes.step_visible_line")
 )]
 unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
-    // Host-owned destination for this line when it provides one, otherwise the
-    // core's own buffer. Either way it is the buffer `output.line` receives.
-    let mut draw_target = nes.nes_draw_data;
+    // Every indexed path fills whole row. Accepted jobs need no prior pixels.
+    let mut draw_target = [0_u8; 256];
     let mut scanline_ticks: u16 = nes.timing.line_clocks;
     let mut sprite_line: sprite_line_t = sprite_line_t {
         sprite_numbers: 0_u8,
@@ -2814,6 +2836,8 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     };
     let line_mask = nes.nes_ppu.mask.bits();
     let line_job = nes.output.line_job;
+    let use_line_job =
+        line_job.is_some() || nes.bus.host.is_some_and(|host| host.supports_line_jobs());
     dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
     if dot_remainder >= nes.timing.remainder_mod {
         dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
@@ -2828,12 +2852,12 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
                 .mapper_render_screen
                 .expect("non-null function pointer")(nes, 1_u8);
         }
-        if line_job.is_some() {
+        if use_line_job {
             nes_background_line::<true>(nes, nes.scanline, &mut draw_target);
         } else {
             nes_render_background_line(nes, nes.scanline, &mut draw_target);
         }
-    } else if line_job.is_none() {
+    } else if !use_line_job {
         draw_target.fill(nes.nes_ppu.background_palette[0_usize] as u8);
         nes.nes_ppu.bg_opaque.fill(0);
     }
@@ -2843,7 +2867,7 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
                 .mapper_render_screen
                 .expect("non-null function pointer")(nes, 0_u8);
         }
-        if line_job.is_none() {
+        if !use_line_job {
             let ppu = &mut nes.nes_ppu;
             nes_render_sprite_line(
                 &sprite_line,
@@ -2857,25 +2881,24 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             );
         }
     }
-    let deferred =
-        if line_job.is_some() || nes.bus.host.is_some_and(|host| host.supports_line_jobs()) {
-            nes.line_job.mask = line_mask;
-            nes.line_job.palette_indexes = nes.nes_ppu.palette_indexes;
-            nes.line_job.sprites = sprite_line;
-            line_job_zero_hit(&nes.line_job, &mut nes.nes_ppu.status);
-            let scanline = nes.scanline;
-            let accepted = if let Some(host) = nes.bus.host {
-                host.draw_line_job(scanline, &nes.line_job)
-            } else {
-                line_job.is_some_and(|callback| callback(&mut (), scanline, &nes.line_job))
-            };
-            if !accepted {
-                render_line_job(&nes.line_job, &mut draw_target);
-            }
-            accepted
+    let deferred = if use_line_job {
+        nes.line_job.mask = line_mask;
+        nes.line_job.palette_indexes = nes.nes_ppu.palette_indexes;
+        nes.line_job.sprites = sprite_line;
+        line_job_zero_hit(&nes.line_job, &mut nes.nes_ppu.status);
+        let scanline = nes.scanline;
+        let accepted = if let Some(host) = nes.bus.host {
+            host.draw_line_job(scanline, &nes.line_job)
         } else {
-            false
+            line_job.is_some_and(|callback| callback(&mut (), scanline, &nes.line_job))
         };
+        if !accepted {
+            render_line_job(&nes.line_job, &mut draw_target);
+        }
+        accepted
+    } else {
+        false
+    };
     if !deferred {
         let scanline = nes.scanline;
         if let Some(host) = nes.bus.host {
@@ -2883,8 +2906,8 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
         } else if let Some(callback) = nes.output.line {
             callback(&mut (), scanline, &draw_target, line_mask);
         }
+        nes.nes_draw_data = draw_target;
     }
-    nes.nes_draw_data = draw_target;
     nes_opcode(nes, nes.timing.line_split as u16);
     if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
         nes.nes_ppu.oam_addr = 0_u8;
@@ -3029,6 +3052,56 @@ mod sprite_line_tests {
             bit0,
             bit1,
         }
+    }
+
+    #[test]
+    fn lower_behind_background_sprite_masks_higher_sprite() {
+        let blank = sprite_entry(2, 0, 0, 0, 0);
+        let mut line = sprite_line_t {
+            sprite_numbers: 2,
+            sprite: [blank; 8],
+        };
+        // Slot 0 is the lower-numbered sprite, behind the background. Slot 1
+        // is a front sprite on the same pixels, as SMB3 stacks a mask over an
+        // item rising out of a block.
+        line.sprite[0] = sprite_entry(1, 10, 0x20, 0x80, 0);
+        line.sprite[1] = sprite_entry(2, 10, 0x00, 0xc0, 0);
+        let palette = core::array::from_fn(|index| (0x20 + index as u32) * 0x0101_0101);
+        let mut bg_opaque = [0; 256];
+        bg_opaque[10] = 1;
+        let mut output = [u8::MAX; 256];
+        let mut status = PpuStatus::default();
+
+        nes_render_sprite_line(
+            &line,
+            &palette,
+            &bg_opaque,
+            true,
+            true,
+            true,
+            &mut status,
+            &mut output,
+        );
+
+        // Mask wins x=10 and loses to opaque background: background shows.
+        assert_eq!(output[10], u8::MAX);
+        // At x=11 only the front sprite has a pixel, so it draws.
+        assert_eq!(output[11], palette[1] as u8);
+
+        // Over transparent background the mask sprite itself draws.
+        bg_opaque[10] = 0;
+        output.fill(u8::MAX);
+        nes_render_sprite_line(
+            &line,
+            &palette,
+            &bg_opaque,
+            true,
+            true,
+            true,
+            &mut status,
+            &mut output,
+        );
+        assert_eq!(output[10], palette[1] as u8);
     }
 
     #[test]

@@ -20,10 +20,11 @@ pub(crate) struct TileRow {
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct LineJob {
+    // Keep palette snapshot aligned instead of placing it after 101 tile bytes.
+    pub(crate) palette_indexes: [u8; 32],
     pub(crate) background: [TileRow; 33],
     pub(crate) fine_x: u8,
     pub mask: u8,
-    pub(crate) palette_indexes: [u8; 32],
     pub(crate) sprites: crate::nes::sprite_line_t,
 }
 
