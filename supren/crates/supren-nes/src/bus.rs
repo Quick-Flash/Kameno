@@ -29,6 +29,8 @@ pub trait BusHost {
     }
     fn draw_line(&self, _core: &nes, _y: u16, _indices: &[u8; 256], _mask: u8) {}
     fn audio(&self, _samples: &[u8]) {}
+    /// End of each frame, with the core: a runner can read it or stop it.
+    fn frame(&self, _core: &mut nes) {}
 }
 
 /// PRG/CHR window origins and optional typed host storage.

@@ -131,7 +131,10 @@ fn nes_read_cpu(nes: &mut nes, address: u16) -> u8 {
     // Cache hits must precede mapped-bus register saves and device decoding.
     if address >= 0x8000 && nes.nes_cpu.fetch_base == address & 0xfff0 {
         #[cfg(feature = "mapper-all")]
-        if nes.nes_mapper.mapper_read_prg.is_some() {
+        if matches!(
+            nes.nes_mapper.state,
+            crate::mapper_state::MapperState::Mapper235(_)
+        ) {
             return nes_read_cpu_inner(nes, address);
         }
         return nes.nes_cpu.fetch_bytes[usize::from(address & 15)];

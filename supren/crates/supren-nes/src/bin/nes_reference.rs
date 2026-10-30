@@ -147,17 +147,15 @@ impl supren_nes::bus::BusHost for RunnerBusHost {
     fn chr_write(&self, offset: u32, value: u8) {
         runner_chr_write(&mut (), offset, value)
     }
+    fn frame(&self, core: &mut nes) {
+        runner_frame(core);
+    }
 }
 static RUNNER_CPU_BUS: RunnerBusHost = RunnerBusHost;
 
 fn runner_init_context(nes: &mut nes, state: Rc<RefCell<RunnerState>>) {
+    let _ = nes;
     ACTIVE_RUNNER.with(|active| active.replace(Some(state)));
-    nes.output = supren_nes::output::OutputCallbacks {
-        line_job: None,
-        line: Some(runner_line),
-        audio: Some(runner_audio),
-        frame: Some(runner_frame),
-    };
 }
 
 fn runner_deinit_context(nes: &mut nes) {
@@ -165,12 +163,6 @@ fn runner_deinit_context(nes: &mut nes) {
         host: None,
         prg_base: 0,
         chr_base: 0,
-    };
-    nes.output = supren_nes::output::OutputCallbacks {
-        line_job: None,
-        line: None,
-        audio: None,
-        frame: None,
     };
     ACTIVE_RUNNER.with(|active| active.replace(None));
 }
@@ -283,22 +275,12 @@ fn runner_clear_cpu_bus_for_unload(nes: &mut nes) {
     }
 }
 
-fn runner_line(_data: &mut (), y: u16, indices: &[u8; 256], mask: u8) {
-    let state = active_runner();
-    runner_line_state(&mut state.borrow_mut(), y, indices, mask);
-}
-
 fn runner_line_state(state: &mut RunnerState, y: u16, indices: &[u8; 256], mask: u8) {
     state.lines += 1;
     let offset = y as usize * NES_WIDTH as usize;
     for (x, index) in indices.iter().enumerate() {
         state.frame[offset + x] = supren_nes::output::rgb(*index, mask, state.region);
     }
-}
-
-fn runner_audio(_data: &mut (), samples: &[u8]) {
-    let state = active_runner();
-    runner_audio_state(&mut state.borrow_mut(), samples);
 }
 
 fn runner_audio_state(state: &mut RunnerState, samples: &[u8]) {
@@ -308,7 +290,7 @@ fn runner_audio_state(state: &mut RunnerState, samples: &[u8]) {
     }
 }
 
-fn runner_frame(_data: &mut (), nes: &mut nes) {
+fn runner_frame(nes: &mut nes) {
     let state = active_runner();
     let mut state = state.borrow_mut();
     emit_frame(&mut state, nes);

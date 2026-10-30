@@ -7,7 +7,7 @@ use crate::nes_apu::nes_apu_frame;
 #[cfg(not(target_os = "none"))]
 use crate::nes_cpu::nes_cpu_reset;
 use crate::nes_cpu::nes_opcode;
-use crate::output::{LineJob, OutputCallbacks, TileRow};
+use crate::output::{LineJob, TileRow};
 #[cfg(not(target_os = "none"))]
 use alloc::boxed::Box;
 // Firmware always uses Host-backed cartridge RAM. Inline backing serves only
@@ -33,7 +33,6 @@ pub struct nes<'a> {
     pub nes_mapper: nes_mapper_t,
     /// Native six-bit palette indices, borrowed directly by line output.
     pub nes_draw_data: [u8; 256],
-    pub output: OutputCallbacks,
     pub bus: BusCallbacks<'a>,
     /// Mapped byte offsets, including the bus's PRG/CHR storage bases.
     pub prg_offsets: [u32; 4],
@@ -792,7 +791,6 @@ pub(crate) unsafe fn nes_init_in_place(destination: *mut nes<'_>) {
             nametable: [PpuNameBank::Vram(0); 4],
         });
         core::ptr::addr_of_mut!((*destination).bus).write(BusCallbacks::empty());
-        core::ptr::addr_of_mut!((*destination).output).write(OutputCallbacks::empty());
         #[cfg(not(target_os = "none"))]
         core::ptr::addr_of_mut!((*destination).rom_image).write(None);
         crate::nes_mapper::nes_mapper_initialize_empty_in_place(core::ptr::addr_of_mut!(
@@ -1666,10 +1664,6 @@ mod initialization_tests {
         assert!(core.bus.host.is_none());
         assert_eq!(core.bus.prg_base, 0);
         assert_eq!(core.bus.chr_base, 0);
-        assert!(core.output.line.is_none());
-        assert!(core.output.line_job.is_none());
-        assert!(core.output.audio.is_none());
-        assert!(core.output.frame.is_none());
         assert!(core.nes_mapper.mapper_init.is_none());
         assert!(core.nes_mapper.mapper_deinit.is_none());
         assert!(core.nes_mapper.mapper_write.is_none());
@@ -2429,9 +2423,7 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             }; 8],
         };
         let line_mask = nes.nes_ppu.mask.bits();
-        let line_job = nes.output.line_job;
-        let use_line_job =
-            line_job.is_some() || nes.bus.host.is_some_and(|host| host.supports_line_jobs());
+        let use_line_job = nes.bus.host.is_some_and(|host| host.supports_line_jobs());
         dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
         if dot_remainder >= nes.timing.remainder_mod {
             dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
@@ -2471,17 +2463,13 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
                 );
             }
         }
-        let deferred = if use_line_job {
+        let deferred = if use_line_job && let Some(host) = nes.bus.host {
             nes.line_job.mask = line_mask;
             nes.line_job.palette_indexes = nes.nes_ppu.palette_indexes;
             nes.line_job.sprites = sprite_line;
             line_job_zero_hit(&nes.line_job, &mut nes.nes_ppu.status);
             let scanline = nes.scanline;
-            let accepted = if let Some(host) = nes.bus.host {
-                host.draw_line_job(scanline, &nes.line_job)
-            } else {
-                line_job.is_some_and(|callback| callback(&mut (), scanline, &nes.line_job))
-            };
+            let accepted = host.draw_line_job(scanline, &nes.line_job);
             if !accepted {
                 render_line_job(&nes.line_job, &mut draw_target);
             }
@@ -2493,8 +2481,6 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             let scanline = nes.scanline;
             if let Some(host) = nes.bus.host {
                 host.draw_line(nes, scanline, &draw_target, line_mask);
-            } else if let Some(callback) = nes.output.line {
-                callback(&mut (), scanline, &draw_target, line_mask);
             }
             nes.nes_draw_data = draw_target;
         }
@@ -2594,8 +2580,8 @@ unsafe fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
         if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
             nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(nes.nes_ppu.t.bits());
         }
-        if let Some(callback) = nes.output.frame {
-            callback(&mut (), nes);
+        if let Some(host) = nes.bus.host {
+            host.frame(nes);
         }
         dot_remainder
     }

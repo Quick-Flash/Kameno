@@ -8,7 +8,6 @@ use crate::{
     cartridge::{self, CartridgeInfo, Region},
     nes::{self, FrameStepper, nes as NesContext},
     nes_apu, nes_cpu, nes_mapper, nes_ppu, nes_rom,
-    output::OutputCallbacks,
 };
 use core::{cell::RefCell, mem::MaybeUninit};
 
@@ -379,12 +378,6 @@ impl<'a, H: Host> Nes<'a, H> {
                 } else {
                     info.chr_rom_offset as u32
                 },
-            };
-            core.output = OutputCallbacks {
-                line_job: None,
-                line: None,
-                audio: None,
-                frame: None,
             };
             core.nes_rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
             core.nes_rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;

@@ -358,13 +358,8 @@ unsafe fn nes_apu_play(nes: &mut nes) {
         nes.nes_apu.noise.lfsr_acc = noi_acc;
         nes.nes_apu.noise.lfsr = lfsr;
         if seg as i32 == 3_i32 {
-            if nes.bus.host.is_some() || nes.output.audio.is_some() {
-                let samples = &nes.nes_apu.sample_buffer[..nes.timing.samples_per_frame as usize];
-                if let Some(host) = nes.bus.host {
-                    host.audio(samples);
-                } else if let Some(callback) = nes.output.audio {
-                    callback(&mut (), samples);
-                }
+            if let Some(host) = nes.bus.host {
+                host.audio(&nes.nes_apu.sample_buffer[..nes.timing.samples_per_frame as usize]);
             }
         }
     }
@@ -1799,9 +1794,25 @@ mod frame_counter_audio_tests {
     static EMITTED: AtomicUsize = AtomicUsize::new(0);
     static LAST_LEN: AtomicUsize = AtomicUsize::new(0);
 
-    unsafe fn count_audio(_data: &mut (), samples: &[u8]) {
-        EMITTED.fetch_add(1, Ordering::Relaxed);
-        LAST_LEN.store(samples.len(), Ordering::Relaxed);
+    /// Counts audio hand-offs; the APU steps never touch the bus.
+    struct AudioCounter;
+    static AUDIO_COUNTER: AudioCounter = AudioCounter;
+    impl crate::bus::BusHost for AudioCounter {
+        fn prg_read(&self, _offset: u32) -> u8 {
+            0
+        }
+        fn ram_read(&self, _offset: u16) -> u8 {
+            0
+        }
+        fn ram_write(&self, _offset: u16, _value: u8) {}
+        fn chr_read(&self, _offset: u32) -> u8 {
+            0
+        }
+        fn chr_write(&self, _offset: u32, _value: u8) {}
+        fn audio(&self, samples: &[u8]) {
+            EMITTED.fetch_add(1, Ordering::Relaxed);
+            LAST_LEN.store(samples.len(), Ordering::Relaxed);
+        }
     }
 
     #[test]
@@ -1810,7 +1821,10 @@ mod frame_counter_audio_tests {
             let mut core = nes::nes_init();
             nes::nes_timing_set_ntsc(&mut core);
             nes_apu_init(&mut *core);
-            core.output.audio = Some(count_audio);
+            core.bus = crate::bus::BusCallbacks {
+                host: Some(&AUDIO_COUNTER),
+                ..crate::bus::BusCallbacks::empty()
+            };
             // An NTSC frame runs four APU steps. Rewriting $4017 between the
             // second and third used to restart the sample quarters, so the
             // frame never reached the step that hands samples to the host.

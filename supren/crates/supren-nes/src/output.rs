@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::cartridge::Region;
-use crate::nes::nes;
 
 /// One fetched background row. Fetches and mapper hooks remain on the caller;
 /// the worker consumes only these copied bitplanes and palette selections.
@@ -36,32 +35,6 @@ impl Default for LineJob {
             mask: 0,
             palette_indexes: [0; 32],
             sprites: crate::nes::sprite_line_t::default(),
-        }
-    }
-}
-
-/// Synchronous outputs owned by one NES context.
-///
-/// `data` must stay valid while context can call callbacks. Callbacks execute
-/// serially on emulation caller and may borrow provided slices only until return.
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct OutputCallbacks {
-    pub line: Option<unsafe fn(&mut (), u16, &[u8; 256], u8)>,
-    /// True accepts this copied pixel job; false renders it synchronously and
-    /// sends the usual indexed line. Neither path repeats cartridge fetches.
-    pub line_job: Option<unsafe fn(&mut (), u16, &LineJob) -> bool>,
-    pub audio: Option<unsafe fn(&mut (), &[u8])>,
-    pub frame: Option<unsafe fn(&mut (), &mut nes)>,
-}
-
-impl OutputCallbacks {
-    pub const fn empty() -> Self {
-        Self {
-            line: None,
-            line_job: None,
-            audio: None,
-            frame: None,
         }
     }
 }
@@ -260,7 +233,7 @@ mod tests {
             .with(|active| Rc::clone(active.borrow().as_ref().expect("output probe installed")))
     }
 
-    fn line(_data: &mut (), y: u16, indices: &[u8; 256], mask: u8) {
+    fn line(y: u16, indices: &[u8; 256], mask: u8) {
         let probe = current_probe();
         let mut probe = probe.borrow_mut();
         probe.lines += 1;
@@ -278,7 +251,7 @@ mod tests {
         probe.line_hashes.push(hash);
     }
 
-    fn audio(_data: &mut (), samples: &[u8]) {
+    fn audio(samples: &[u8]) {
         let probe = current_probe();
         let mut probe = probe.borrow_mut();
         probe.audio_events += 1;
@@ -288,7 +261,34 @@ mod tests {
         }
     }
 
-    fn frame(_data: &mut (), _nes: &mut nes::nes) {
+    /// Records output into the active probe. The test ROM never reads RAM or
+    /// unmapped PRG, so the bus reads are unreachable.
+    struct ProbeHost;
+    static PROBE_HOST: ProbeHost = ProbeHost;
+    impl crate::bus::BusHost for ProbeHost {
+        fn prg_read(&self, _offset: u32) -> u8 {
+            0
+        }
+        fn ram_read(&self, _offset: u16) -> u8 {
+            0
+        }
+        fn ram_write(&self, _offset: u16, _value: u8) {}
+        fn chr_read(&self, _offset: u32) -> u8 {
+            0
+        }
+        fn chr_write(&self, _offset: u32, _value: u8) {}
+        fn draw_line(&self, _core: &nes::nes, y: u16, indices: &[u8; 256], mask: u8) {
+            line(y, indices, mask);
+        }
+        fn audio(&self, samples: &[u8]) {
+            audio(samples);
+        }
+        fn frame(&self, _core: &mut nes::nes) {
+            frame();
+        }
+    }
+
+    fn frame() {
         let probe = current_probe();
         let mut probe = probe.borrow_mut();
         let frame_lines = probe.lineshis_frame;
@@ -309,11 +309,9 @@ mod tests {
             (*context).nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
             (*context).nes_ppu.mask =
                 crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
-            (*context).output = OutputCallbacks {
-                line_job: None,
-                line: Some(line),
-                audio: Some(audio),
-                frame: Some(frame),
+            (*context).bus = crate::bus::BusCallbacks {
+                host: Some(&PROBE_HOST),
+                ..crate::bus::BusCallbacks::empty()
             };
             context
         }
