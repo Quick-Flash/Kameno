@@ -59,6 +59,18 @@ const HEADER_BYTES: usize = 16;
 const TRAINER_BYTES: usize = 512;
 const PRG_UNIT: usize = 16 * 1024;
 const CHR_UNIT: usize = 8 * 1024;
+/// Most CHR RAM a host is asked for (mappers 6, 30 and 96).
+pub const CHR_RAM_MAX: usize = 32 * 1024;
+
+/// CHR RAM a board carries when an iNES 1 header cannot say: 8 KiB, except
+/// boards known to carry more.
+pub const fn board_chr_ram_bytes(mapper: u16) -> usize {
+    match mapper {
+        6 | 30 | 96 => CHR_RAM_MAX,
+        13 => 16 * 1024,
+        _ => CHR_UNIT,
+    }
+}
 
 /// Parse a 16-byte iNES/NES 2.0 header against total image length.
 ///
@@ -140,10 +152,18 @@ pub fn parse(header: &[u8], file_len: usize) -> Result<CartridgeInfo, HeaderErro
         let ram = RamSizes {
             prg_ram: if battery { 0 } else { prg_ram },
             prg_nvram: if battery { prg_ram } else { 0 },
-            chr_ram: if chr_rom_bytes == 0 { CHR_UNIT } else { 0 },
+            chr_ram: 0,
             chr_nvram: 0,
         };
         let mapper = ((flags6 >> 4) | (flags7 & 0xf0)) as u16;
+        let ram = RamSizes {
+            chr_ram: if chr_rom_bytes == 0 {
+                board_chr_ram_bytes(mapper)
+            } else {
+                0
+            },
+            ..ram
+        };
         let region = if header[9] & 1 != 0 {
             Region::Pal
         } else {

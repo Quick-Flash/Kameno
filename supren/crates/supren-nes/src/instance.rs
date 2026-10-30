@@ -343,14 +343,19 @@ impl<'a, H: Host> Nes<'a, H> {
             || (info.mapper == 9 && info.prg_rom_bytes < 32768)
             || (info.prg_ram_bytes != 0 && info.prg_nvram_bytes != 0)
             || info.prg_ram_bytes.saturating_add(info.prg_nvram_bytes) > 8192
-            || info.chr_ram_bytes.saturating_add(info.chr_nvram_bytes) > 8192
+            || info.chr_ram_bytes.saturating_add(info.chr_nvram_bytes)
+                > crate::cartridge::CHR_RAM_MAX
             || info.chr_nvram_bytes != 0
         {
             return Err(InitError::UnsupportedBoard);
         }
-        // Preserve core's existing 8 KiB writable windows, including legacy
-        // iNES compatibility RAM when header omits a capacity declaration.
-        if host.prg_ram_len() < 8192 || (info.chr_rom_bytes == 0 && host.chr_ram_len() < 8192) {
+        // Preserve core's existing 8 KiB PRG window, including legacy iNES
+        // compatibility RAM when header omits a capacity declaration; CHR RAM
+        // is the board's (at least 8 KiB).
+        let chr_ram = info.chr_ram_bytes.max(8192);
+        if host.prg_ram_len() < 8192
+            || (info.chr_rom_bytes == 0 && (host.chr_ram_len() as usize) < chr_ram)
+        {
             return Err(InitError::InsufficientRam);
         }
         Ok(())

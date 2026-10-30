@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::nes::nes;
-use crate::nes::{MapperBatteryStorage, nes_mapper_t};
+use crate::nes::nes_mapper_t;
 
 #[cfg(any(feature = "mapper-all", feature = "mapper0"))]
 use crate::nes_mapper::nes_mapper0::nes_mapper0_init;
@@ -160,9 +160,6 @@ use crate::nes_mapper::nes_mapper166::nes_mapper166_init;
 
 #[cfg(feature = "mapper-all")]
 use crate::nes_mapper::nes_mapper167::nes_mapper167_init;
-
-#[cfg(feature = "mapper-all")]
-use crate::nes_mapper::nes_mapper168::nes_mapper168_init;
 
 #[cfg(feature = "mapper-all")]
 use crate::nes_mapper::nes_mapper17::nes_mapper17_init;
@@ -762,7 +759,6 @@ pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut nes_
     mapper.mapper_ppu = None;
     mapper.mapper_render_screen = None;
     mapper.mapper_state_reapply = None;
-    mapper.mapper_battery_storage = MapperBatteryStorage::None;
     mapper.state = crate::mapper_state::MapperState::None;
 }
 
@@ -1052,8 +1048,6 @@ pub(crate) unsafe fn nes_load_mapper(nes: &mut nes) -> i32 {
             #[cfg(feature = "mapper-all")]
             167 => nes_mapper167_init(nes),
             #[cfg(feature = "mapper-all")]
-            168 => nes_mapper168_init(nes),
-            #[cfg(feature = "mapper-all")]
             171 => nes_mapper171_init(nes),
             #[cfg(feature = "mapper-all")]
             172 => nes_mapper172_init(nes),
@@ -1291,8 +1285,6 @@ pub mod nes_mapper165;
 pub mod nes_mapper166;
 #[cfg(feature = "mapper-all")]
 pub mod nes_mapper167;
-#[cfg(feature = "mapper-all")]
-pub mod nes_mapper168;
 #[cfg(feature = "mapper-all")]
 pub mod nes_mapper17;
 #[cfg(feature = "mapper-all")]

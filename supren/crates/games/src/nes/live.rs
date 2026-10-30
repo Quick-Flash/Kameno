@@ -304,6 +304,7 @@ impl NesLive {
         let audio_samples = self.audio_samples.take().unwrap();
         let audio = self.audio_ring.take().unwrap();
         let queue = self.queue.unwrap();
+        let (pool, chr_ram) = board_chr_ram(store, &layout, pool, chr_ram);
         let mut cache = SectorCache::new(pool, cache_tables, store, super::diag::card_read);
         cache.configure_rom(layout);
         if cache.configure_ram(0, None).is_err() {
@@ -780,6 +781,32 @@ impl GamePlugin for NesLive {
     }
 }
 
+/// The CHR RAM the cartridge's board needs: the session's 8 KiB, or, for
+/// boards with more (up to `cartridge::CHR_RAM_MAX`), a zeroed tail of the
+/// page pool, which the ROM cache then does without. Falls back to 8 KiB when
+/// the header cannot be read; core initialization reports a bad header.
+#[panic_unproven(reason = "reads the ROM header from the SD card through RomStore")]
+fn board_chr_ram(
+    store: &'static dyn RomStore,
+    layout: &RomLayout,
+    pool: &'static mut [u8],
+    chr_ram: &'static mut [u8; super::host::CHR_RAM_BYTES],
+) -> (&'static mut [u8], &'static mut [u8]) {
+    let mut sector = [0u8; store::SECTOR];
+    let needed = layout
+        .lba(0)
+        .filter(|&lba| store.read_sectors(lba, &mut sector))
+        .and_then(|_| supren_nes::cartridge::parse(&sector, layout.len as usize).ok())
+        .filter(|info| info.chr_rom_bytes == 0)
+        .map_or(0, |info| info.chr_ram_bytes);
+    if needed <= chr_ram.len() || needed > pool.len() {
+        return (pool, chr_ram);
+    }
+    let (pool, tail) = pool.split_at_mut(pool.len() - needed);
+    tail.fill(0);
+    (pool, tail)
+}
+
 /// Core serializes controller 1 from bit 15 (A) through bit 8 (Right).
 #[no_panic]
 fn controller_buttons(raw: RawButtons) -> u16 {
@@ -879,6 +906,7 @@ mod plugin_bench_tests {
 
     use crate::{
         gameboy::audio::{self, GbVoice},
+        nes::host::CHR_RAM_BYTES,
         plugin::GameData,
     };
 
@@ -935,6 +963,34 @@ mod plugin_bench_tests {
             sectors: len.div_ceil(store::SECTOR) as u32,
         };
         layout
+    }
+
+    #[test]
+    fn boards_with_more_chr_ram_take_it_from_the_pool_tail() {
+        for (mapper, expected) in [(0u8, CHR_RAM_BYTES), (13, 16 * 1024)] {
+            // iNES 1: one 16 KiB PRG bank, no CHR ROM (so CHR RAM).
+            let mut rom = vec![0u8; 16 + 16 * 1024];
+            rom[..4].copy_from_slice(b"NES");
+            rom[4] = 1;
+            rom[6] = mapper << 4;
+            let len = rom.len();
+            let store: &'static MemoryStore = Box::leak(Box::new(MemoryStore {
+                bytes: Box::leak(rom.into_boxed_slice()),
+            }));
+            let pool = Box::leak(vec![0xa5u8; CACHE_BYTES].into_boxed_slice());
+            let session = Box::leak(Box::new([0x5au8; CHR_RAM_BYTES]));
+            let (pool, chr_ram) = board_chr_ram(store, &layout_for(len), pool, session);
+            assert_eq!(chr_ram.len(), expected, "mapper {mapper}");
+            if expected > CHR_RAM_BYTES {
+                assert_eq!(pool.len(), CACHE_BYTES - expected, "pool gives up the tail");
+                assert!(
+                    chr_ram.iter().all(|&byte| byte == 0),
+                    "borrowed CHR RAM is zeroed"
+                );
+            } else {
+                assert_eq!(pool.len(), CACHE_BYTES, "8 KiB boards keep the whole pool");
+            }
+        }
     }
 
     struct Harness {

@@ -51,12 +51,6 @@ impl nes<'_> {
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub enum MapperBatteryStorage {
-    None = 0,
-    Mapper168 = 1,
-}
-#[derive(Copy, Clone)]
-#[repr(C)]
 pub struct nes_mapper_t {
     pub mapper_init: Option<crate::hooks::InitHook>,
     pub mapper_deinit: Option<crate::hooks::DeinitHook>,
@@ -76,7 +70,6 @@ pub struct nes_mapper_t {
     pub mapper_chr_hi: u8,
     /// The active mapper's registers and memory; only one mapper is live.
     pub state: crate::mapper_state::MapperState,
-    pub mapper_battery_storage: MapperBatteryStorage,
     pub mapper_state_reapply: Option<crate::hooks::StateReapplyHook>,
     pub mapper_audio: u8,
 }
@@ -1656,7 +1649,7 @@ mod background_tile_tests {
 
 #[cfg(test)]
 mod initialization_tests {
-    use super::{MapperBatteryStorage, PpuNameBank, PpuPatternBank, PrgBank, nes_init};
+    use super::{PpuNameBank, PpuPatternBank, PrgBank, nes_init};
 
     #[test]
     fn context_starts_with_explicit_empty_hooks_and_bank_maps() {
@@ -1678,10 +1671,6 @@ mod initialization_tests {
         assert!(core.nes_mapper.mapper_ppu.is_none());
         assert!(core.nes_mapper.mapper_render_screen.is_none());
         assert!(core.nes_mapper.mapper_state_reapply.is_none());
-        assert!(matches!(
-            core.nes_mapper.mapper_battery_storage,
-            MapperBatteryStorage::None
-        ));
         assert!(
             core.nes_cpu
                 .prg_banks

@@ -211,8 +211,6 @@ pub enum MapperState {
     #[cfg(feature = "mapper-all")]
     Mapper30(crate::nes_mapper::nes_mapper30::mapper30_t),
     #[cfg(feature = "mapper-all")]
-    Mapper168(crate::nes_mapper::nes_mapper168::mapper168_register),
-    #[cfg(feature = "mapper-all")]
     Mapper165(crate::nes_mapper::nes_mapper165::mapper165_t),
     #[cfg(feature = "mapper-all")]
     Mapper176(crate::nes_mapper::nes_mapper176::mapper176_t),
@@ -319,7 +317,6 @@ impl MapperState {
             Self::Mapper74(state) => Some(&state.chr_ram),
             Self::Mapper30(state) => Some(&state.chr_ram),
             Self::Mapper253(state) => Some(&state.chr_ram),
-            Self::Mapper168(state) => Some(&state.chr_ram),
             Self::Mapper165(state) => Some(&state.chr_ram),
             Self::Mapper192(state) => Some(&state.chr_ram),
             Self::Mapper195(state) => Some(&state.chr_ram),
@@ -347,7 +344,6 @@ impl MapperState {
             Self::Mapper74(state) => Some(&mut state.chr_ram),
             Self::Mapper30(state) => Some(&mut state.chr_ram),
             Self::Mapper253(state) => Some(&mut state.chr_ram),
-            Self::Mapper168(state) => Some(&mut state.chr_ram),
             Self::Mapper165(state) => Some(&mut state.chr_ram),
             Self::Mapper192(state) => Some(&mut state.chr_ram),
             Self::Mapper195(state) => Some(&mut state.chr_ram),
@@ -563,8 +559,6 @@ impl MapperState {
             166 => *self = Self::Mapper166(unsafe { Self::zeroed() }),
             #[cfg(feature = "mapper-all")]
             167 => *self = Self::Mapper167(unsafe { Self::zeroed() }),
-            #[cfg(feature = "mapper-all")]
-            168 => *self = Self::Mapper168(unsafe { Self::zeroed() }),
             #[cfg(feature = "mapper-all")]
             171 => *self = Self::Mapper171(unsafe { Self::zeroed() }),
             #[cfg(feature = "mapper-all")]
@@ -3389,36 +3383,6 @@ impl MapperState {
     pub(crate) unsafe fn mapper30_ref(&self) -> &crate::nes_mapper::nes_mapper30::mapper30_t {
         match self {
             Self::Mapper30(state) => state,
-            // SAFETY: per the caller.
-            _ => unsafe { core::hint::unreachable_unchecked() },
-        }
-    }
-    #[cfg(feature = "mapper-all")]
-    /// Mapper 168's state.
-    ///
-    /// # Safety
-    /// Mapper 168 is selected.
-    #[inline(always)]
-    pub(crate) unsafe fn mapper168(
-        &mut self,
-    ) -> &mut crate::nes_mapper::nes_mapper168::mapper168_register {
-        match self {
-            Self::Mapper168(state) => state,
-            // SAFETY: per the caller.
-            _ => unsafe { core::hint::unreachable_unchecked() },
-        }
-    }
-    #[cfg(feature = "mapper-all")]
-    /// Mapper 168's state.
-    ///
-    /// # Safety
-    /// Mapper 168 is selected.
-    #[inline(always)]
-    pub(crate) unsafe fn mapper168_ref(
-        &self,
-    ) -> &crate::nes_mapper::nes_mapper168::mapper168_register {
-        match self {
-            Self::Mapper168(state) => state,
             // SAFETY: per the caller.
             _ => unsafe { core::hint::unreachable_unchecked() },
         }

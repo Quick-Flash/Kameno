@@ -124,8 +124,6 @@ pub enum InitHook {
     #[cfg(feature = "mapper-all")]
     M167Init,
     #[cfg(feature = "mapper-all")]
-    M168Init,
-    #[cfg(feature = "mapper-all")]
     M17Init,
     #[cfg(feature = "mapper-all")]
     M171Init,
@@ -523,8 +521,6 @@ impl InitHook {
                 Self::M166Init => crate::nes_mapper::nes_mapper166::nes_mapper_init(nes),
                 #[cfg(feature = "mapper-all")]
                 Self::M167Init => crate::nes_mapper::nes_mapper167::nes_mapper_init(nes),
-                #[cfg(feature = "mapper-all")]
-                Self::M168Init => crate::nes_mapper::nes_mapper168::nes_mapper_init(nes),
                 #[cfg(feature = "mapper-all")]
                 Self::M17Init => crate::nes_mapper::nes_mapper17::nes_mapper_init(nes),
                 #[cfg(feature = "mapper-all")]
@@ -1089,8 +1085,6 @@ pub enum StateReapplyHook {
     #[cfg(feature = "mapper-all")]
     M165StateReapply,
     #[cfg(feature = "mapper-all")]
-    M168StateReapply,
-    #[cfg(feature = "mapper-all")]
     M171StateReapply,
     #[cfg(feature = "mapper-all")]
     M176StateReapply,
@@ -1221,10 +1215,6 @@ impl StateReapplyHook {
                 #[cfg(feature = "mapper-all")]
                 Self::M165StateReapply => {
                     crate::nes_mapper::nes_mapper165::nes_mapper_state_reapply(nes)
-                }
-                #[cfg(feature = "mapper-all")]
-                Self::M168StateReapply => {
-                    crate::nes_mapper::nes_mapper168::nes_mapper_state_reapply(nes)
                 }
                 #[cfg(feature = "mapper-all")]
                 Self::M171StateReapply => {
@@ -1451,8 +1441,6 @@ pub enum WriteHook {
     M166Write,
     #[cfg(feature = "mapper-all")]
     M167Write,
-    #[cfg(feature = "mapper-all")]
-    M168Write,
     #[cfg(feature = "mapper-all")]
     M17Write,
     #[cfg(feature = "mapper-all")]
@@ -1861,10 +1849,6 @@ impl WriteHook {
                 #[cfg(feature = "mapper-all")]
                 Self::M167Write => {
                     crate::nes_mapper::nes_mapper167::nes_mapper_write(nes, address, data)
-                }
-                #[cfg(feature = "mapper-all")]
-                Self::M168Write => {
-                    crate::nes_mapper::nes_mapper168::nes_mapper_write(nes, address, data)
                 }
                 #[cfg(feature = "mapper-all")]
                 Self::M17Write => {
@@ -3171,8 +3155,6 @@ pub enum CpuClockHook {
     #[cfg(feature = "mapper-all")]
     M16CpuClock,
     #[cfg(feature = "mapper-all")]
-    M168CpuClock,
-    #[cfg(feature = "mapper-all")]
     M17CpuClock,
     #[cfg(feature = "mapper-all")]
     M176CpuClock,
@@ -3247,10 +3229,6 @@ impl CpuClockHook {
                 #[cfg(feature = "mapper-all")]
                 Self::M16CpuClock => {
                     crate::nes_mapper::nes_mapper16::nes_mapper_cpu_clock(nes, address)
-                }
-                #[cfg(feature = "mapper-all")]
-                Self::M168CpuClock => {
-                    crate::nes_mapper::nes_mapper168::nes_mapper_cpu_clock(nes, address)
                 }
                 #[cfg(feature = "mapper-all")]
                 Self::M17CpuClock => {

@@ -84,7 +84,9 @@ pub(crate) fn pack_row(row: &mut PixelRow, colors: &[u16; 64], pixels: &[u8; VIS
 pub(crate) struct NesHost {
     cache: SectorCache,
     prg_ram: &'static mut [u8; PRG_RAM_BYTES],
-    chr_ram: &'static mut [u8; CHR_RAM_BYTES],
+    /// The board's CHR RAM: [`CHR_RAM_BYTES`] of session storage, or more
+    /// taken from the page pool (`live::board_chr_ram`).
+    chr_ram: &'static mut [u8],
     audio_samples: &'static mut [u8; AUDIO_SAMPLES_MAX],
     audio_len: usize,
     audio_ring: &'static AudioRing,
@@ -100,7 +102,7 @@ impl NesHost {
     pub(crate) fn new(
         cache: SectorCache,
         prg_ram: &'static mut [u8; PRG_RAM_BYTES],
-        chr_ram: &'static mut [u8; CHR_RAM_BYTES],
+        chr_ram: &'static mut [u8],
         audio_samples: &'static mut [u8; AUDIO_SAMPLES_MAX],
         audio_ring: &'static AudioRing,
         queue: &'static LineQueue,

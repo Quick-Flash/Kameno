@@ -225,12 +225,14 @@ fn runner_install_cpu_bus(nes: &mut nes) {
         .to_vec();
     state.prg_ram = nes.nes_rom.sram.to_vec();
     let chr_len = if nes.nes_rom.chr_rom_size == 0 {
-        8192
+        supren_nes::cartridge::board_chr_ram_bytes(nes.nes_rom.mapper_number)
     } else {
         usize::from(nes.nes_rom.chr_rom_size) * 8192
     };
     state.chr = if nes.nes_rom.chr_rom_size == 0 {
-        nes.nes_rom.chr_ram.to_vec()
+        let mut chr = nes.nes_rom.chr_ram.to_vec();
+        chr.resize(chr_len, 0);
+        chr
     } else {
         let chr_start = nes.nes_rom.chr_rom_offset as usize;
         nes.loaded_rom()
