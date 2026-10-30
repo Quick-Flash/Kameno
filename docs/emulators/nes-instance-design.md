@@ -118,7 +118,9 @@ Outline below records original dependency concerns; it is not current status.
 4. **Mapper feature gates.** Paths: `supren/crates/supren-nes/Cargo.toml`,
    `src/nes_mapper.rs`, and mapper module declarations in
    `src/nes_mapper/nes_mapper*.rs` as required by cfgs. Keep host default
-   `mapper-all`; compile firmware with only mapper0,1,2,3,4,7,9. Unknown mapper
+   `mapper-all`; compile firmware with only mapper0,1,2,3,4,7,9 (since
+   superseded: firmware now builds `mapper-all`, see
+   `nes-panic-policy.md`). Unknown mapper
    returns init error. Gate: exact S3 no-default-features build passes and
    mapper-all host acceptance/suite gates remain unchanged.
 

@@ -35,26 +35,30 @@ Each step builds, keeps `cargo test -p supren-nes` and the games tests
 passing, and is committed separately. Progress is measured by the trap and
 indirect-call counts above.
 
-1. **Mapper hooks as enums.** Done (`b305167`). Each slot holds
+1. **Mapper hooks as enums.** Done (`7069bf6`). Each slot holds
    `Option<SlotHook>` (`hooks.rs`), an enum with one variant per function
    installed there, gated like its mapper module; `SlotHook::call` matches
    to a direct call.
-1a. **Edition 2024.** Done (`4921c7e`): `supren-nes` was the last crate on
+1a. **Edition 2024.** Done (`a786db2`): `supren-nes` was the last crate on
    2021.
-1b. **Every mapper in firmware.** Done (`7241f29`, `6158d72`). Mapper state
+1b. **Every mapper in firmware.** Done (`22497b5`, `8d4dfcc`). Mapper state
    was 140 side-by-side fields (379 KB with all mappers); `MapperState`
    (`mapper_state.rs`) is one enum, sized by the largest mapper (64 KiB).
    Linked RAM 440.01 KB -> 452.74 KB. Mapper 235's PRG-read pointer is gone:
    it follows from the selected variant.
-2. **Output callbacks.** Replace the type-erased pointers with a direct path
-   to the one firmware output (the games crate's NES host).
-3. **Bus host.** Replace `&dyn BusHost` with static dispatch for the
-   firmware host. Options, decided when this step starts: a host type
-   parameter on the core, or a fixed host type selected at build time.
-4. **Traps.** Remove the remaining panic sites: `RefCell` borrows in
-   `instance.rs`, then bounds checks, by exact-size arrays and masks where
-   the index range is known.
-5. **Policy.** `cargo xtask no-panic` passes; record the result here.
+2. **Output callbacks.** Done (`ac4b986`): removed; frame output joined
+   `BusHost`.
+3. **Run the NES on the emulator task.** Done (`023b99a`), replacing the
+   planned static bus host: making the core generic would not have removed
+   the SD card's `dyn RomStore` calls on cache misses. `nes::runner` runs
+   the machine like the Game Boy's runner and lines reach the display
+   through `nes::queue::LineQueue`, so no `#[no_panic]` path reaches NES
+   code. The core's traps become ordinary hardening work.
+3a. **Board CHR RAM; mapper 168 dropped.** Done (`70c1386`). Linked RAM
+   440.05 KB.
+4. **Remaining failures.** `GamesHost::tick` and `handle_input` reach the
+   SD card through `dyn RomStore` from Game Boy and NES session code; see
+   `docs/cleanup-debt.md` item 12.
 
 ## Progress
 
@@ -63,6 +67,8 @@ indirect-call counts above.
 | start (7 mappers)       | 54             | 65    | 15              |
 | 1: hook enums           | 37             | 64    |                 |
 | 1b: all 195 mappers     | 37             | 720   |                 |
+| 2: no output callbacks  | 32             | 705   | 7               |
+| 3: NES runner           | not on checked paths | | 2           |
 
 With every mapper linked, most traps are in ~30 MMC3-style
 `mapperN_update_banks` functions (10-18 each), the same code repeated per

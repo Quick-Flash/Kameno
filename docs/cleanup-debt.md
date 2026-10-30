@@ -1,0 +1,243 @@
+# Where the code isn't clean yet
+
+Written after the RAM consolidation (`docs/ram-consolidation-plan.md`) and the
+NES panic-policy work (`docs/emulators/nes-panic-policy.md`), commits
+`54ebcc6`..`70c1386` on `emulation`. Those changes improved the structure:
+memory layout lives in Rust instead of `memory.x`, the emulators run on
+their own task, the NES core dispatches through enums instead of function
+pointers, and clippy passes. They also left code that is noisier, more
+`unsafe`, or less verified than it should be. This note lists each case:
+where it is, why it happened, what it costs, and what would fix it.
+
+Ordered by payoff. Effort is a rough guide: **S** an hour or two,
+**M** a day, **L** several days.
+
+## Summary
+
+| # | Problem | Where | Fix | Effort |
+| - | ------- | ----- | --- | ------ |
+| 1 | ~8,000 lines of generated code maintained by hand | `supren-nes`: `hooks.rs`, `mapper_state.rs` | Generate with a macro from one mapper list | M |
+| 2 | 3,547 long, `unsafe` state accessor calls | All 139 mapper modules | One short accessor per mapper | M |
+| 3 | `unsafe` blocks 76 → 1,241 | Most of `supren-nes` | Narrow the edition-migration wrapping | L |
+| 4 | Mapper identity in two places | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Match on `MapperState`, not `mapper_number` | S |
+| 5 | Two copies of the runner | `gameboy/runner.rs`, `nes/runner.rs` | One generic runner | M |
+| 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
+| 7 | `NesLive` juggles 11 `Option` borrows | `nes/live.rs` | One owned storage value | M |
+| 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
+| 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
+| 10 | Board quirks that don't work on device | Mappers 31, 176 | Route through the host | M |
+| 11 | Dead prover overlay support | `supren-build/src/no_panic*.rs` | Remove, or keep with a test | S |
+| 12 | `no-panic` still fails (2 functions) | Game Boy and NES sessions | Static `RomStore`, or card I/O off the display task | M–L |
+| 13 | New lint suppressions | `supren-games` (7) | Refactor where cheap | S |
+| 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
+
+## 1. Generated code maintained by hand
+
+`supren-nes/src/hooks.rs` (3,398 lines) and `mapper_state.rs` (4,570 lines)
+were produced by one-off Python scripts that are not in the repo:
+
+- `hooks.rs`: one enum per hook slot (`WriteHook`, `HsyncHook`, ...) with a
+  variant per function a mapper installs, each `#[cfg]`-gated like its
+  mapper module, plus a `call` that matches to the function.
+- `mapper_state.rs`: one `MapperState` variant per mapper with state, a
+  `select` arm for each, and two accessors each (`mapperN`, `mapperN_ref`).
+
+**Cost.** Adding or removing a mapper means editing up to six places by
+hand (module declaration, loader arm, hook variants and arms, state
+variant, `select` arm, accessors). Removing mapper 168 needed a script.
+
+**Fix.** A `define_mappers!` macro (the games crate already uses
+`define_games!`) that takes one entry per mapper:
+`168 => nes_mapper168 { state: mapper168_register, hooks: [init, write, cpu_clock] }`.
+It would generate the module gating, loader, hook enums and state enum. The
+two files shrink to the macro and its list.
+
+## 2. Mapper state accessor chains
+
+Every access to a mapper's registers went from a field to an accessor:
+
+```rust
+// before
+nes.nes_mapper.mapper4.irq_counter
+// after
+nes.nes_mapper.state.mapper4().irq_counter       // writes
+nes.nes_mapper.state.mapper4_ref().irq_counter   // reads
+```
+
+That's 3,547 calls. Whether a site got `mapperN()` or `mapperN_ref()` was
+decided by a compiler-error-driven rewrite, not by reading the code. Twelve
+statements that index with a state field needed an extra
+`{ let m = ...mapperN(); ... }` block to avoid double borrows. Each
+accessor is `unsafe`: calling it while another mapper is selected is
+undefined behavior, checked only in debug builds by `unreachable_unchecked`.
+
+**Fix.** Most mapper functions only ever touch their own state. Give each
+mapper module one helper at the top:
+
+```rust
+fn state(nes: &mut nes) -> &mut mapper4_register_t { unsafe { nes.nes_mapper.state.mapper4() } }
+```
+
+Functions then start with `let m = state(nes);` and use `m.irq_counter`.
+That also removes most `_ref` calls and the twelve blocks, and keeps the
+`unsafe` (and its invariant) in one place per mapper. Where a function
+needs `nes` and the state together, split the state out first or pass
+`&mut mapperN_t` (some mappers already do, e.g.
+`nes_mapper4_ppu_address_state`).
+
+## 3. `unsafe` everywhere in `supren-nes`
+
+Before this work `supren-nes` had 76 `unsafe` blocks; now it has 1,241:
+
+- ~420 are in `mapper_state.rs` (accessors and `select`, item 2);
+- most of the rest come from `cargo fix --edition` for 2024, which
+  satisfies `unsafe_op_in_unsafe_fn` by wrapping each `unsafe fn` body in
+  one `unsafe { ... }` (158 mapper files alone), e.g.
+  `pub(crate) unsafe fn nes_load_mapper(nes: &mut nes) -> i32 { unsafe {`.
+
+**Cost.** Behavior is unchanged, but the blocks say nothing: every line of
+a mapper function is now inside `unsafe`, so reviewers cannot see which
+operations need it. Many of those `unsafe fn`s don't need to be `unsafe`
+at all; they inherited it from the C port.
+
+**Fix.** After item 2 most mapper functions only call safe code. Per file:
+make functions safe where nothing inside needs `unsafe`, and shrink the
+remaining blocks to the operations that do. Start with the mappers the
+firmware's common games use (0, 1, 2, 3, 4, 7, 9).
+
+## 4. Mapper identity in two places
+
+The active mapper is now both `nes_rom.mapper_number` and the
+`MapperState` variant. Code that served several mappers was partly
+converted. `MapperState::chr_ram()` matches the variant, and mapper 5's
+nametable RAM and mapper 4's A12 hook match on the variant. But
+`nes_ppu.rs::inline_chr_ram_read`/`write` and `nes.rs::inline_chr_row`
+still switch on `mapper_number` for mappers 4 and 19, and `nes_cpu.rs`
+checks `mapper_number == 1` for mapper 1's WRAM gate.
+
+**Fix.** Match on the variant everywhere state is involved; keep
+`mapper_number` for header and loader logic only.
+
+## 5. Two copies of the runner
+
+`gameboy/runner.rs` and `nes/runner.rs` are near copies: an `AtomicPtr` to
+the published machine, a `BUSY` flag that `revoke` spins on, a restart
+flag, a deadline loop with catch-up, and a waker stored as a
+`*mut ()` and `transmute`d back to `fn()`. The firmware's `emu_task` calls
+both `step`s every time.
+
+**Fix.** One `Runner<M: Machine>` with `publish`, `revoke` and `step`,
+where `Machine` provides `run_frame` and the frame period. Keep a static
+per emulator, and pass the firmware's waker in as a typed `fn()` instead
+of a `transmute`d pointer.
+
+## 6. Sessions lend `'static` borrows of themselves
+
+The Game Boy's `Machine::init_in_place` (`gameboy/cart.rs`) and
+`NesLive::install_own_scratch` (`nes/live.rs`) borrow their own `storage`
+field as `&'static mut` and hand those borrows to the emulator. That is
+sound only because the session is built in place in the static screen
+session and never moves while the borrows live. The type system doesn't
+know this; comments say it. The NES test `Harness` moves a `NesLive` by
+value, which is fine only because tests lend separately leaked buffers.
+
+**Fix.** Either make the borrow lifetime the slot's (`InPlaceSlot` handing
+out `Pin<&mut T>`, with the emulator types generic over a lifetime instead
+of `'static`), or keep the storage outside the session in the static that
+owns the slot.
+
+## 7. `NesLive` juggles eleven `Option` borrows
+
+`NesLive` holds `vm_slot`, `host_slot`, `cache_tables`, `prg_ram`, `chr_ram`,
+`audio_samples`, `audio_ring`, `profiler`, `roms`, `pool` and `queue`, each
+an `Option<&'static mut ...>` lent from its storage. `start_named` `take()`s
+and `unwrap()`s them, and `ensure_scratch` re-lends when any is missing.
+This predates today and was carried through the move from the arena.
+
+**Fix.** Now that the session owns its storage, hold it as one value and
+borrow fields as needed, with a small enum for "idle / machine running".
+
+## 8. The line queue spins on the display task
+
+`nes/queue.rs` waits by spinning on `Instant::now()` with timeouts (2 ms
+for the emulator when full, 10 ms for the display when empty), giving up
+for the rest of a frame after one timeout, like `gameboy::beam`. Rules for
+which frame the display draws (oldest queued) and for missing lines (row
+keeps its old contents) are reasoned, not measured.
+
+**Cost.** Spinning burns the core it runs on. If the emulator and display
+share a core, a wait can only time out. Behavior on the device is unknown.
+
+**Fix.** Measure first (`nes-play` diagnostics already report display
+pack time). If it spins much, make the waits async (`embassy_sync`
+signals) so the task yields.
+
+## 9. Legacy host-less mode doubles the CHR paths
+
+`supren-nes` still supports a "memory mode" with no host (`nes_load_rom`,
+used by tests and the reference runner's legacy path). In that mode PPU
+CHR accesses go to each mapper's own `chr_ram` array. With a host
+(firmware, instance API) they go to the host. So twenty mappers keep CHR
+RAM arrays the firmware never uses, and boards over 8 KiB used to be
+broken on the device without anyone noticing. `cartridge::board_chr_ram_bytes`
+now sizes host CHR RAM, but the arrays remain for memory mode.
+
+**Fix.** Move the remaining memory-mode users (reference runner legacy
+path, core tests) onto a host, then delete the inline arrays and the
+host-less branches. That also shrinks `MapperState`.
+
+## 10. Board quirks that don't work on the device
+
+- **Mapper 31** keeps a 32 KiB `prg_buf` filled from the ROM image, which
+  exists only on the host (`#[cfg(not(target_os = "none"))]`), so on the
+  device its PRG banks read as unmapped. It was not compiled into the
+  firmware before today.
+- **Mapper 176** maps CHR into its 32 KiB WRAM through
+  `MapperState::chr_ram()`, which the host path never consults.
+
+**Fix.** Route both through the host like other cartridge memory, or keep
+them out of the firmware until they are.
+
+## 11. Dead prover overlay support
+
+`supren-build/src/no_panic.rs` and `no_panic/dwarf.rs` still tag
+addresses by overlay "domain" for `.gb_code`/`.nes_code`. Nothing shares
+addresses any more, and `.gb_code` exists only in their unit tests. The
+`analyze.rs` fixture still uses `.gb_session`/`.gb_code` names.
+
+**Fix.** Kept deliberately for a future shared-RAM-code scheme. If that
+isn't planned soon, remove it with its tests; otherwise rename the fixtures.
+
+## 12. `no-panic` still fails
+
+`cargo xtask no-panic` reports 2 functions: `UiRenderer::update` (through
+`GamesHost::tick`) and `UiRenderer::handle_input` (through
+`GamesHost::handle_input`). Both Game Boy and NES sessions call the SD
+card through `&'static dyn RomStore` from session code (listing, opening,
+saving, `acquire`). The NES's `start_named` and `refresh_list` are
+`#[panic_unproven]` with `unwrap()`s on the lent scratch.
+
+**Fix options.** Make the store static (generic over `S: RomStore` from the
+display task down to `SectorCache`, or a single firmware store type), or
+move card I/O into a card task that sessions message, as the runners did
+for emulation.
+
+## 13. New lint suppressions
+
+Added while fixing clippy: `too_many_arguments` (3, matching existing
+`celeste2` practice), `declare_interior_mutable_const` (2, for
+`GbScratch::ZERO` and `AudioRing::EMPTY`, which are templates),
+`needless_range_loop` (1, Celeste's `obj_collide`, where the index range is
+what lets the prover drop bounds checks), and
+`excessive_precision`/`approx_constant` on the generated race-field data.
+The `obj_collide` one is a workaround for the prover's dependence on
+optimizer range facts. The template consts could be `const fn`s.
+
+## 14. Not verified on device
+
+Host tests, firmware builds, clippy and the prover pass. Not yet run on
+the device: the NES runner and line queue, CHR RAM over 8 KiB (mappers 6,
+13, 30, 96), the Celeste save-picker fix, and the moved Game Boy hot code.
+`cargo xtask emulator-accept --console nes --corrected` (byte-exact traces)
+was not run because this machine has no `python3`; the edition migration
+and enum conversions are covered only by unit tests until it is.

@@ -108,9 +108,11 @@ functions (check they appear in its output, not just that it passes).
 
 ## Outcome
 
-Commits on `emulation`: step 1 `5a1c70a`, step 3 `769b63a` (done before step
+Commits on `emulation`: step 1 `54ebcc6`, step 3 `e1fc164` (done before step
 2: the Game Boy code overlay sat on the arena step 2 deletes), step 2
-`a3faa9d`, step 4 follows.
+`5f0728f`, step 4 `4643a3a`. Later NES work (all mappers, runner, board
+CHR RAM; `docs/emulators/nes-panic-policy.md`) left linked RAM at
+440.05 KB.
 
 | Release build                | Before      | After       |
 | ---------------------------- | ----------- | ----------- |
