@@ -4,7 +4,8 @@
 
 extern crate std;
 
-use super::host::{AUDIO_SAMPLES_MAX, CHR_RAM_BYTES, NesHost, PRG_RAM_BYTES};
+use super::host::{AUDIO_SAMPLES_MAX, CHR_RAM_BYTES, NesHost, PRG_RAM_BYTES, Palette, pack_row};
+use super::queue::{LineQueue, QUEUE_LINES};
 use crate::gameboy::{
     audio::AudioRing,
     cart::cache::{CacheTables, SectorCache},
@@ -70,8 +71,16 @@ pub(super) fn host() -> NesHost {
         std::boxed::Box::leak(std::boxed::Box::new([0; CHR_RAM_BYTES])),
         std::boxed::Box::leak(std::boxed::Box::new([0; AUDIO_SAMPLES_MAX])),
         std::boxed::Box::leak(std::boxed::Box::new(AudioRing::EMPTY)),
-        std::boxed::Box::leak(std::boxed::Box::new(super::host::LineRing::new())),
+        std::boxed::Box::leak(std::boxed::Box::new(LineQueue::EMPTY)),
     )
+}
+
+/// A host with its queue, for reading back what it queued.
+fn host_and_queue() -> (NesHost, &'static LineQueue) {
+    let queue = std::boxed::Box::leak(std::boxed::Box::new(LineQueue::EMPTY));
+    let mut host = host();
+    host.set_queue_for_test(queue);
+    (host, queue)
 }
 
 #[test]
@@ -111,52 +120,49 @@ fn audio_callback_stages_full_frames_and_truncates_oversize_input() {
 }
 
 #[test]
-fn strip_draw_crops_overscan_and_writes_rgb444_to_existing_rows() {
-    let mut host = host();
-    let mut rows: [PixelRow; 2] = [[[0; 3]; 120]; 2];
-    let mut indices = [0; 256];
-    for (i, pixel) in indices.iter_mut().enumerate() {
-        *pixel = i as u8;
+fn draw_line_queues_visible_lines_cropped_to_240_pixels() {
+    let (mut host, queue) = host_and_queue();
+    let indices: [u8; 256] = std::array::from_fn(|i| i as u8);
+    host.begin_frame(7);
+    for y in [7, 8, 231, 232] {
+        Host::draw_line(&mut host, y, &indices, 0x21);
     }
-
-    host.set_region(Region::Ntsc);
-    // SAFETY: rows remain borrowed until strip closes below.
-    unsafe { host.begin_strip(&mut rows, 48, 320) };
-    host.draw_line(7, &indices, 0);
-    host.draw_line(8, &indices, 0);
-    host.draw_line(231, &indices, 0);
-    host.draw_line(232, &indices, 0);
-    host.end_strip();
-
-    for x in 0..240 {
-        let expected = supren_nes::output::rgb(indices[x + 8], 0, Region::Ntsc);
-        let expected = (((expected >> 20) & 0xf) << 8)
-            | (((expected >> 12) & 0xf) << 4)
-            | ((expected >> 4) & 0xf);
-        assert_eq!(
-            raw_pixels::read_rgb444(&rows[0], x),
-            expected as u16,
-            "x={x}"
-        );
-        assert_eq!(
-            raw_pixels::read_rgb444(&rows[1], x),
-            0,
-            "outside drawn lines x={x}"
-        );
+    queue.draw_begin();
+    for y in [8, 231] {
+        let line = queue.peek().expect("queued line");
+        assert_eq!((line.frame, line.y, line.mask), (7, y, 0x21));
+        assert_eq!(&line.pixels[..], &indices[8..248]);
+        queue.pop();
     }
+    assert!(
+        queue.peek().is_none(),
+        "overscan lines 7 and 232 are not shown"
+    );
+}
 
-    let mut final_rows: [PixelRow; 1] = [[[0; 3]; 120]; 1];
-    // SAFETY: rows remain borrowed until strip closes below.
-    unsafe { host.begin_strip(&mut final_rows, 271, 320) };
-    host.draw_line(231, &indices, 0);
-    host.draw_line(232, &indices, 0);
-    host.end_strip();
-    for x in 0..240 {
-        let expected = supren_nes::output::rgb(indices[x + 8], 0, Region::Ntsc);
-        let expected = (((expected >> 20) & 0xf) << 8)
-            | (((expected >> 12) & 0xf) << 4)
-            | ((expected >> 4) & 0xf);
-        assert_eq!(raw_pixels::read_rgb444(&final_rows[0], x), expected as u16);
+#[test]
+fn queue_keeps_order_across_wraparound_and_drops_when_full() {
+    let queue = std::boxed::Box::leak(std::boxed::Box::new(LineQueue::EMPTY));
+    let indices = [0u8; 256];
+    queue.frame_begin();
+    queue.draw_begin();
+    for round in 0..3u32 {
+        for y in 0..QUEUE_LINES as u8 {
+            queue.push(round, y, 0, &indices);
+        }
+        // Full: waits once for the display, then drops the rest of the frame.
+        queue.push(round, 0xff, 0, &indices);
+        for y in 0..QUEUE_LINES as u8 {
+            let line = queue.peek().expect("queued line");
+            assert_eq!((line.frame, line.y), (round, y));
+            queue.pop();
+        }
+        assert!(
+            queue.peek().is_none(),
+            "the line pushed while full was dropped"
+        );
+        queue.frame_begin();
+        queue.draw_begin();
     }
 }
 
@@ -167,89 +173,43 @@ fn scalar_rgb444(index: u8, mask: u8, region: Region) -> u16 {
 
 #[test]
 fn packed_palette_matches_scalar_oracle_for_all_masks_and_regions() {
-    let mut host = host();
-    let mut rows: [PixelRow; 1] = [[[0; 3]; 120]; 1];
-    let indices = std::array::from_fn(|index| index as u8);
+    let mut palette = Palette::new();
+    let pixels: [u8; 240] = std::array::from_fn(|index| index as u8);
+    let mut row: PixelRow = [[0; 3]; 120];
     for region in [Region::Ntsc, Region::Pal] {
-        host.set_region(region);
-        // SAFETY: rows remain borrowed until strip closes below.
-        unsafe { host.begin_strip(&mut rows, 0, 224) };
+        palette.set_region(region);
         for mask in 0..=u8::MAX {
-            Host::draw_line(&mut host, 8, &indices, mask);
-            // Rows are packed when the strip ends, before display reads them.
-            host.end_strip();
-            // SAFETY: rows remain borrowed until strip closes below.
-            unsafe { host.begin_strip(&mut rows, 0, 224) };
+            pack_row(&mut row, palette.colors(mask), &pixels);
             for x in 0..240 {
                 assert_eq!(
-                    raw_pixels::read_rgb444(&rows[0], x),
-                    scalar_rgb444(indices[x + 8], mask, region),
+                    raw_pixels::read_rgb444(&row, x),
+                    scalar_rgb444(pixels[x], mask, region),
                     "region={region:?} mask={mask:#04x} x={x}"
                 );
             }
-        }
-        host.end_strip();
-    }
-}
-
-#[test]
-fn palette_rebuilt_every_line_reuses_slots_without_changing_rows() {
-    let mut host = host();
-    let mut rows: [PixelRow; 24] = [[[0; 3]; 120]; 24];
-    let indices = std::array::from_fn(|index| index as u8);
-    // Alternating masks force a palette rebuild on every line, more than the
-    // ring has palette slots.
-    let mask_for = |line: usize| if line % 2 == 0 { 0x00 } else { 0x01 };
-    // SAFETY: rows remain borrowed until the strip closes below.
-    unsafe { host.begin_strip(&mut rows, 0, 224) };
-    for line in 0..24 {
-        Host::draw_line(&mut host, 8 + line as u16, &indices, mask_for(line));
-    }
-    host.end_strip();
-    for (line, row) in rows.iter().enumerate() {
-        for x in 0..240 {
-            assert_eq!(
-                raw_pixels::read_rgb444(row, x),
-                scalar_rgb444(indices[x + 8], mask_for(line), Region::Ntsc),
-                "line={line} x={x}"
-            );
         }
     }
 }
 
 #[test]
 fn palette_reuses_mask_and_rebuilds_after_mask_or_region_change() {
-    let mut host = host();
-    let mut rows: [PixelRow; 1] = [[[0; 3]; 120]; 1];
-    let indices = std::array::from_fn(|index| (63 - (index & 63)) as u8);
-    // SAFETY: rows remain borrowed until strip closes below.
-    unsafe { host.begin_strip(&mut rows, 0, 224) };
-    host.set_region(Region::Ntsc);
-    assert_eq!(host.cached_palette_mask(), 0xff);
-    Host::draw_line(&mut host, 8, &indices, 0x01);
-    assert_eq!(host.cached_palette_mask(), 0x01);
-    Host::draw_line(&mut host, 8, &indices, 0x03);
+    let mut palette = Palette::new();
+    palette.set_region(Region::Ntsc);
+    assert_eq!(palette.cached_mask(), 0xff);
+    palette.colors(0x01);
+    assert_eq!(palette.cached_mask(), 0x01);
+    palette.colors(0x03);
     assert_eq!(
-        host.cached_palette_mask(),
+        palette.cached_mask(),
         0x01,
         "irrelevant mask bit reuses palette"
     );
-    for (region, mask) in [(Region::Ntsc, 0xe1), (Region::Pal, 0xe1)] {
-        if region == Region::Pal {
-            host.set_region(region);
-            assert_eq!(host.cached_palette_mask(), 0xff);
-        }
-        Host::draw_line(&mut host, 8, &indices, mask);
-        assert_eq!(host.cached_palette_mask(), mask);
-        host.end_strip();
-        // SAFETY: rows remain borrowed until strip closes below.
-        unsafe { host.begin_strip(&mut rows, 0, 224) };
-        for x in 0..240 {
-            assert_eq!(
-                raw_pixels::read_rgb444(&rows[0], x),
-                scalar_rgb444(indices[x + 8], mask, region)
-            );
-        }
+    palette.colors(0xe1);
+    assert_eq!(palette.cached_mask(), 0xe1);
+    palette.set_region(Region::Pal);
+    assert_eq!(palette.cached_mask(), 0xff, "region change rebuilds");
+    let pal = *palette.colors(0xe1);
+    for (index, color) in pal.iter().enumerate() {
+        assert_eq!(*color, scalar_rgb444(index as u8, 0xe1, Region::Pal));
     }
-    host.end_strip();
 }

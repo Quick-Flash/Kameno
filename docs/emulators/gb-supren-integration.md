@@ -15,7 +15,7 @@ is work-plan task 7 (S4/S5 in [gb-cleanup-goals.md](gb-cleanup-goals.md)).
 Files: `supren-games/src/gameboy/` (`store.rs` card interface, `cart.rs` host
 and page cache, `runner.rs` emulation pacing, `audio.rs` sound, `mod.rs`
 session), `supren-games/src/session_scratch.rs`, firmware
-`tasks/gb_card.rs` (card lending, `RomStore`) and `tasks/gb_emu.rs`
+`tasks/gb_card.rs` (card lending, `RomStore`) and `tasks/emu.rs`
 (emulation task).
 
 - **Memory.** Release RAM is 440.3 KB against 371.8 KB before any emulator
@@ -73,7 +73,7 @@ session), `supren-games/src/session_scratch.rs`, firmware
   missed more than FIFO in 24 of 25. The largest bursts are pages a scene
   touches for the first time, which no policy or size avoids: Oracle of
   Ages needs 44 in one frame with the extension too.
-- **Emulation task and picture.** `gb_emu_task` runs the machine at
+- **Emulation task and picture.** `emu_task` (shared with the NES) runs the machine at
   59.73 Hz on whichever core is free, overlapping the display's SPI
   transfers (~13.5 ms per 240×216 picture). PPU and display share the one
   frame line by line (`beam.rs`): the display draws the frame being

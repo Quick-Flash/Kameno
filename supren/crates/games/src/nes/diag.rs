@@ -54,7 +54,7 @@ pub(super) fn core_time(us: u32) {
     CORE_US.fetch_add(us, SeqCst);
 }
 
-/// Time spent closing strips, including the worker wait and reader handshake.
+/// Display time spent packing queued lines into strips, including waits.
 #[no_panic]
 pub(super) fn pack_end_time(us: u32) {
     PACK_END_US.fetch_add(us, SeqCst);

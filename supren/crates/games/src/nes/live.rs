@@ -2,10 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Live NES cartridge browser and scanline-paced renderer.
+//! Live NES cartridge browser, and the display side of play: the machine
+//! runs on the emulator task (`runner`), and drawing packs the lines it
+//! queued.
 
 use core::mem::MaybeUninit;
-use embassy_time::Instant;
+use core::sync::atomic::Ordering::SeqCst;
 use embedded_graphics::{
     draw_target::DrawTarget, geometry::Point, prelude::*, primitives::Rectangle, text::Alignment,
 };
@@ -35,12 +37,15 @@ use crate::{
     },
 };
 
-use super::{NesScratch, host::NesHost};
+use super::{
+    NesScratch,
+    host::{FIRST_LINE, LAST_LINE, NesHost, Palette, pack_row},
+    queue::LineQueue,
+    runner,
+};
 
 const LIST_ROWS: usize = 18;
 const VIEW_HEIGHT: i32 = 224;
-const FIRST_SOURCE_LINE: usize = 8;
-const LAST_SOURCE_LINE: usize = 232;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -64,7 +69,6 @@ struct Storage {
 /// session owns; the session is built in place and never moves.
 pub struct NesLive {
     vm_slot: Option<&'static mut core::mem::MaybeUninit<Nes<'static, NesHost>>>,
-    line_ring: Option<&'static super::host::LineRing>,
     host_slot: Option<&'static mut MaybeUninit<HostContext<NesHost>>>,
     cache_tables: Option<&'static mut crate::gameboy::cart::cache::CacheTables>,
     prg_ram: Option<&'static mut [u8; super::host::PRG_RAM_BYTES]>,
@@ -74,6 +78,8 @@ pub struct NesLive {
     profiler: Option<&'static mut super::diag::Samples>,
     roms: Option<&'static mut [RomName; LIST_MAX]>,
     pool: Option<&'static mut [u8]>,
+    /// Lines from the runner to `draw_raw`.
+    queue: Option<&'static LineQueue>,
     scratch_held: bool,
     store: Option<&'static dyn RomStore>,
     card_held: bool,
@@ -83,25 +89,22 @@ pub struct NesLive {
     phase: Phase,
     count: usize,
     selected: usize,
-    buttons: u16,
     region: Region,
-    frame_started: bool,
-    frame_complete: bool,
-    frame_next_line: usize,
+    palette: Palette,
+    /// The runner frame this display frame draws; chosen by its first strip.
+    draw_frame: Option<u32>,
     first_draws: u8,
     stamp: u32,
     wake_audio: bool,
     audio_live: bool,
-    dc_q16: i32,
-    frame_start_us: u32,
     /// Lent out by `install_own_scratch`.
     storage: MaybeUninit<Storage>,
 }
 
 // SAFETY: every reference into the scratch points into this session's own
-// `storage` (or, in tests, leaked allocations). Only this live session
-// accesses its VM and host context. Only copied line jobs and guarded strip
-// rows reach the pixel worker.
+// `storage` (or, in tests, leaked allocations). The VM and host context are
+// used by this session or, while published, by the runner alone (`revoke`
+// waits for it); the line queue is built for one task on each side.
 unsafe impl Send for NesLive {}
 
 impl NesLive {
@@ -117,7 +120,6 @@ impl NesLive {
         unsafe {
             crate::plugin::init_fields!(destination, NesLive {
                 vm_slot: None,
-                line_ring: None,
                 host_slot: None,
                 cache_tables: None,
                 prg_ram: None,
@@ -127,6 +129,7 @@ impl NesLive {
                 profiler: None,
                 roms: None,
                 pool: None,
+                queue: None,
                 scratch_held: false,
                 store: None,
                 card_held: false,
@@ -136,17 +139,13 @@ impl NesLive {
                 phase: Phase::Message("NES needs session scratch"),
                 count: 0,
                 selected: 0,
-                buttons: 0,
                 region: Region::Ntsc,
-                frame_started: false,
-                frame_complete: false,
-                frame_next_line: 0,
+                palette: Palette::new(),
+                draw_frame: None,
                 first_draws: 0,
                 stamp: 0,
                 wake_audio: false,
                 audio_live: false,
-                dc_q16: 0,
-                frame_start_us: 0,
             } in_place { storage });
         }
     }
@@ -187,7 +186,6 @@ impl NesLive {
         let NesScratch {
             vm,
             host,
-            line_ring,
             cache_tables,
             prg_ram,
             chr_ram,
@@ -195,12 +193,10 @@ impl NesLive {
             audio,
             profiler,
             roms,
+            queue,
         } = scratch;
         self.vm_slot = Some(vm);
         self.host_slot = Some(host);
-        // SAFETY: `install_own_scratch` resets the ring before splitting the
-        // scratch; test EMPTY also initializes it. Shared borrow stays alive until session release.
-        self.line_ring = Some(unsafe { line_ring.assume_init_ref() });
         self.cache_tables = Some(cache_tables);
         self.prg_ram = Some(prg_ram);
         self.chr_ram = Some(chr_ram);
@@ -209,6 +205,7 @@ impl NesLive {
         self.profiler = Some(profiler);
         self.roms = Some(roms);
         self.pool = Some(pool);
+        self.queue = Some(queue);
         self.scratch_held = true;
     }
 
@@ -216,7 +213,6 @@ impl NesLive {
     fn clear_scratch(&mut self) {
         self.vm_slot = None;
         self.host_slot = None;
-        self.line_ring = None;
         self.cache_tables = None;
         self.prg_ram = None;
         self.chr_ram = None;
@@ -225,6 +221,7 @@ impl NesLive {
         self.profiler = None;
         self.roms = None;
         self.pool = None;
+        self.queue = None;
         self.scratch_held = false;
     }
 
@@ -306,6 +303,7 @@ impl NesLive {
         let chr_ram = self.chr_ram.take().unwrap();
         let audio_samples = self.audio_samples.take().unwrap();
         let audio = self.audio_ring.take().unwrap();
+        let queue = self.queue.unwrap();
         let mut cache = SectorCache::new(pool, cache_tables, store, super::diag::card_read);
         cache.configure_rom(layout);
         if cache.configure_ram(0, None).is_err() {
@@ -314,14 +312,7 @@ impl NesLive {
             return;
         }
         super::diag::phase(name.as_str(), "cache-ready");
-        let host = NesHost::new(
-            cache,
-            prg_ram,
-            chr_ram,
-            audio_samples,
-            audio,
-            self.line_ring.unwrap(),
-        );
+        let host = NesHost::new(cache, prg_ram, chr_ram, audio_samples, audio, queue);
         let context_ptr = host_slot.as_mut_ptr();
         // SAFETY: host_slot is exclusively leased static scratch and uninitialized.
         unsafe { context_ptr.write(HostContext::new(host)) };
@@ -367,7 +358,7 @@ impl NesLive {
         }
         self.region = nes.cartridge().region;
         let info = nes.cartridge();
-        nes.host_mut().set_region(self.region);
+        self.palette.set_region(self.region);
         super::diag::started(
             name.as_str(),
             info.mapper,
@@ -384,16 +375,17 @@ impl NesLive {
         self.host_slot = Some(host_slot);
         self.audio_ring = Some(audio);
         self.phase = Phase::Playing;
-        self.frame_started = false;
-        self.frame_complete = false;
-        self.frame_next_line = 0;
+        self.draw_frame = None;
         self.first_draws = 0;
         crate::gameboy::audio::start(audio);
         self.audio_live = true;
         self.wake_audio = true;
-        self.dc_q16 = 0;
-        self.frame_start_us = 0;
         self.stamp = self.stamp.wrapping_add(1);
+        if let (Some(vm), Some(profiler)) =
+            (self.vm_slot.as_deref_mut(), self.profiler.as_deref_mut())
+        {
+            runner::publish(vm.as_mut_ptr(), profiler, self.region);
+        }
     }
 
     #[panic_unproven(reason = "battery writes reach the SD card through RomStore")]
@@ -404,8 +396,10 @@ impl NesLive {
         if !self.vm_live {
             return false;
         }
+        runner::revoke(vm_slot.as_mut_ptr());
         // SAFETY: vm_live is set only after successful initialization; the
-        // session keeps its storage fixed until drop_vm.
+        // session keeps its storage fixed until drop_vm, and the runner has
+        // let go of it.
         let nes = unsafe { vm_slot.assume_init_mut() };
         let current = self.current;
         if let Err(error) = super::battery::save(nes, store, &current) {
@@ -424,8 +418,9 @@ impl NesLive {
         }
         if self.vm_live {
             if let Some(vm_slot) = self.vm_slot.as_deref_mut() {
-                // SAFETY: vm_live means init_in_place initialized this VM;
-                // no runner or callback can use it after this synchronous call.
+                runner::revoke(vm_slot.as_mut_ptr());
+                // SAFETY: vm_live means init_in_place initialized this VM,
+                // and the runner has let go of it.
                 unsafe { vm_slot.assume_init_drop() };
             }
             self.vm_live = false;
@@ -604,7 +599,7 @@ impl GamePlugin for NesLive {
                 if c.center == ButtonAction::Pressed {
                     return (true, self.leave());
                 }
-                self.buttons = controller_buttons(c.raw);
+                runner::BUTTONS.store(controller_buttons(c.raw), SeqCst);
                 (false, GameRequest::None)
             }
             Phase::List => {
@@ -713,9 +708,7 @@ impl GamePlugin for NesLive {
     #[no_panic]
     fn prepare_draw(&mut self) {
         if self.phase == Phase::Playing {
-            self.frame_started = false;
-            self.frame_complete = false;
-            self.frame_next_line = 0;
+            self.draw_frame = None;
             self.first_draws = self.first_draws.saturating_add(1);
         }
     }
@@ -738,94 +731,51 @@ impl GamePlugin for NesLive {
         true
     }
 
-    #[panic_unproven(reason = "draws and advances NES scanlines through synchronous callbacks")]
+    /// Packs this strip's rows from the lines the runner queued, oldest
+    /// first. A row whose line is missing (dropped, or not yet run when the
+    /// wait gave up) keeps its previous contents.
+    #[no_panic]
     fn draw_raw(&mut self, mut buf: StripBuf<'_>, _data: &GameData<Self>) -> bool {
         if self.phase != Phase::Playing {
             return true;
         }
         let top = (buf.display_h - VIEW_HEIGHT) / 2;
         buf.letterbox(0, top, buf.display_w, VIEW_HEIGHT);
-        if self.frame_complete {
-            return true;
-        }
-        let screen_bottom = buf.window_y0 + buf.rows.len() as i32;
-        if screen_bottom <= top {
-            return true;
-        }
-        if !self.vm_live {
-            return true;
-        }
-        let Self {
-            vm_slot,
-            profiler,
-            buttons: session_buttons,
-            frame_started,
-            frame_start_us,
-            frame_next_line,
-            frame_complete,
-            dc_q16,
-            ..
-        } = self;
-        let (Some(vm_slot), Some(samples)) = (vm_slot.as_deref_mut(), profiler.as_deref_mut())
-        else {
+        let Some(queue) = self.queue else {
             return true;
         };
-        // SAFETY: vm_live is set after successful initialization. The VM slot
-        // remains in exclusive session storage until drop_vm.
-        let nes = unsafe { vm_slot.assume_init_mut() };
-        let buttons = super::diag::joypad().unwrap_or(*session_buttons);
-        let target_end = ((screen_bottom - top).clamp(0, VIEW_HEIGHT) as usize)
-            .saturating_add(FIRST_SOURCE_LINE)
-            .min(LAST_SOURCE_LINE);
-        // SAFETY: rows remain borrowed until strip closes below.
-        unsafe {
-            nes.host_mut()
-                .begin_strip(buf.rows, buf.window_y0, buf.display_h)
-        };
-        if !*frame_started {
-            nes.set_buttons(buttons);
-            *frame_started = true;
-            *frame_start_us = Instant::now().as_micros() as u32;
+        if self.draw_frame.is_none() {
+            queue.draw_begin();
+            self.draw_frame = queue.peek().map(|line| line.frame);
         }
-        // Sampling is enabled only around this synchronous CPU advancement;
-        // it is disabled before this strip call can return or migrate.
-        let sampled = super::diag::draw_begin(samples);
+        let Some(frame) = self.draw_frame else {
+            return true;
+        };
         #[cfg(feature = "nes-diagnostics")]
-        let core_t0 = Instant::now();
-        let mut complete = false;
-        while *frame_next_line < target_end && !complete {
-            complete = nes.step_scanline();
-            *frame_next_line = if complete {
-                LAST_SOURCE_LINE + 8
-            } else {
-                usize::from(nes.context().scanline)
-            };
-        }
-        if target_end == LAST_SOURCE_LINE && !complete {
-            while !complete {
-                complete = nes.step_scanline();
+        let pack_t0 = embassy_time::Instant::now();
+        let first = i32::from(FIRST_LINE) + buf.window_y0 - top;
+        for (y, row) in (first..).zip(buf.rows.iter_mut()) {
+            if y < i32::from(FIRST_LINE) {
+                continue;
+            }
+            if y >= i32::from(LAST_LINE) {
+                break;
+            }
+            while let Some(line) = queue.peek() {
+                let age = line.frame.wrapping_sub(frame) as i32;
+                if age < 0 || (age == 0 && i32::from(line.y) < y) {
+                    queue.pop();
+                    continue;
+                }
+                if age == 0 && i32::from(line.y) == y {
+                    pack_row(row, self.palette.colors(line.mask), &line.pixels);
+                    queue.pop();
+                }
+                break;
             }
         }
         #[cfg(feature = "nes-diagnostics")]
-        super::diag::core_time(core_t0.elapsed().as_micros() as u32);
-        super::diag::draw_end(sampled);
-        if complete {
-            let elapsed = (Instant::now().as_micros() as u32).wrapping_sub(*frame_start_us);
-            super::diag::frame_done(elapsed, samples);
-            let mut host = nes.host_mut();
-            let (ring, samples) = host.take_audio_samples();
-            #[cfg(feature = "nes-diagnostics")]
-            let audio_t0 = Instant::now();
-            crate::gameboy::audio::push_nes(ring, samples, dc_q16);
-            #[cfg(feature = "nes-diagnostics")]
-            super::diag::audio_time(audio_t0.elapsed().as_micros() as u32);
-        }
-        #[cfg(feature = "nes-diagnostics")]
-        let pack_t0 = Instant::now();
-        nes.host_mut().end_strip();
-        #[cfg(feature = "nes-diagnostics")]
         super::diag::pack_end_time(pack_t0.elapsed().as_micros() as u32);
-        *frame_complete = complete;
         true
     }
 }
@@ -1054,7 +1004,54 @@ mod plugin_bench_tests {
     }
 
     #[test]
-    fn plugin_scanline_session_matches_direct_core_for_bench_roms() {
+    fn draw_packs_queued_lines_into_their_rows_oldest_frame_first() {
+        // Starting a session resets the shared audio ring.
+        let _audio_guard = audio::TEST_AUDIO_LOCK.lock().unwrap();
+        let mut plugin = Harness::new(BenchCase::BusyBg);
+        let queue = plugin.live.queue.unwrap();
+        let data = GameData::<NesLive>::default();
+        let colors = *Palette::new().colors(0);
+        let line_of = |value: u8| [value & 63; 256];
+        let expected_row = |value: u8| {
+            let mut row: supren_render::PixelRow = [[0; 3]; 120];
+            pack_row(&mut row, &colors, &[value & 63; 240]);
+            row
+        };
+        const UNTOUCHED: supren_render::PixelRow = [[0xa5; 3]; 120];
+        let top = (DISPLAY_HEIGHT - VIEW_HEIGHT) / 2;
+        let draw = |plugin: &mut Harness| {
+            let mut rows = [UNTOUCHED; 4];
+            plugin.live.prepare_draw();
+            let strip = StripBuf {
+                rows: &mut rows,
+                window_y0: top,
+                display_w: 240,
+                display_h: DISPLAY_HEIGHT,
+                back_idx: 0,
+            };
+            assert!(plugin.live.draw_raw(strip, &data));
+            rows
+        };
+
+        queue.frame_begin();
+        queue.push(5, 8, 0, &line_of(1));
+        queue.push(5, 10, 0, &line_of(2));
+        queue.push(6, 8, 0, &line_of(3));
+        let rows = draw(&mut plugin);
+        assert_eq!(rows[0], expected_row(1), "line 8 of the oldest frame");
+        assert_eq!(rows[1], UNTOUCHED, "missing line 9 keeps its row");
+        assert_eq!(rows[2], expected_row(2), "line 10");
+        assert_eq!(
+            rows[3], UNTOUCHED,
+            "frame 6 waits for the next display frame"
+        );
+
+        let rows = draw(&mut plugin);
+        assert_eq!(rows[0], expected_row(3), "next display frame draws frame 6");
+    }
+
+    #[test]
+    fn runner_frames_match_direct_core_and_drawing_never_runs_the_machine() {
         let _audio_guard = audio::TEST_AUDIO_LOCK.lock().unwrap();
         for case in BenchCase::ALL {
             let direct_context = HostContext::new(BenchHost::new(case));
@@ -1064,10 +1061,28 @@ mod plugin_bench_tests {
             let data = GameData::<NesLive>::default();
             let mut voice = GbVoice::new_nes();
             let mut mix = [0u32; 64];
+            let mut samples = super::super::diag::Samples::EMPTY;
+            let mut dc_q16 = 0;
 
             for frame in 0..FRAMES {
                 let prior_audio_samples = direct.host().audio_samples;
                 direct.run_frame();
+                runner::run_frame(plugin.nes(), &mut samples, &mut dc_q16);
+
+                let trace_now = |plugin: &mut Harness| {
+                    let vm = plugin.nes();
+                    let vm_ref = &*vm;
+                    let host = vm_ref.host();
+                    let trace = host.test_trace();
+                    (
+                        trace.digest(),
+                        trace.lines,
+                        trace.frames,
+                        trace.audio_hash,
+                        trace.audio_samples,
+                    )
+                };
+                let before = trace_now(&mut plugin);
                 plugin.live.prepare_draw();
                 for y0 in (0..DISPLAY_HEIGHT).step_by(STRIP_ROWS) {
                     let mut rows: [supren_render::PixelRow; STRIP_ROWS] =
@@ -1081,47 +1096,7 @@ mod plugin_bench_tests {
                     };
                     assert!(plugin.live.draw_raw(strip, &data));
                 }
-                assert!(
-                    plugin.live.frame_complete,
-                    "{case:?} frame {frame} did not finish"
-                );
-                let before = {
-                    let vm = plugin.nes();
-                    let vm_ref = &*vm;
-                    let host = vm_ref.host();
-                    let trace = host.test_trace();
-                    (
-                        trace.digest(),
-                        trace.lines,
-                        trace.frames,
-                        trace.audio_hash,
-                        trace.audio_samples,
-                    )
-                };
-                let mut duplicate_rows: [supren_render::PixelRow; STRIP_ROWS] =
-                    [[[0; 3]; 120]; STRIP_ROWS];
-                let duplicate = StripBuf {
-                    rows: &mut duplicate_rows,
-                    window_y0: DISPLAY_HEIGHT - STRIP_ROWS as i32,
-                    display_w: 240,
-                    display_h: DISPLAY_HEIGHT,
-                    back_idx: frame & 1,
-                };
-                assert!(plugin.live.draw_raw(duplicate, &data));
-                let after = {
-                    let vm = plugin.nes();
-                    let vm_ref = &*vm;
-                    let host = vm_ref.host();
-                    let trace = host.test_trace();
-                    (
-                        trace.digest(),
-                        trace.lines,
-                        trace.frames,
-                        trace.audio_hash,
-                        trace.audio_samples,
-                    )
-                };
-                assert_eq!(after, before, "duplicate completed draw advanced frame");
+                assert_eq!(trace_now(&mut plugin), before, "drawing ran the machine");
 
                 let direct_ref = &*direct;
                 let direct_host = direct_ref.host();
@@ -1154,11 +1129,6 @@ mod plugin_bench_tests {
                     live_state_digest(plugin_vm),
                     bench::state_digest(direct),
                     "{case:?} frame {frame} machine state"
-                );
-                assert_eq!(
-                    plugin_vm.host().test_output_state(),
-                    (false, 0),
-                    "strip/audio staging leaked after frame"
                 );
 
                 let mut consumed = (direct_host.audio_samples - prior_audio_samples) as usize;

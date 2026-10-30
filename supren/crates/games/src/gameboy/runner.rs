@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Runs the playing machine on its own task (firmware: `gb_emu_task`), paced
+//! Runs the playing machine on its own task (firmware: `emu_task`, shared with the NES), paced
 //! at 59.73 Hz, so emulation overlaps the display's SPI transfers and runs on
 //! the other core.
 //!
