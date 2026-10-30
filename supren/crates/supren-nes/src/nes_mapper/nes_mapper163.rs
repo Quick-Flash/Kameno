@@ -44,7 +44,7 @@ unsafe fn mapper163_select_chr_page(nes: &mut nes, des: u8, bank: u8) {
         i = i.wrapping_add(1);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper163 = nes_mapper163_t {
         reg: [0; 5],
         toggle: 1,
@@ -60,7 +60,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper163_sync_prg(nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if (address as u32) < 0x5000_u32 {
         return;
     }
@@ -115,7 +115,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     match address as u32 & 0x7700_u32 {
         20736 => {
             ((nes.nes_mapper.mapper163.reg[3_usize] as i32
@@ -134,7 +134,7 @@ unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
         _ => 4_u8,
     }
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if nes.nes_mapper.mapper163.reg[0_usize] as u32 & 0x80_u32 == 0 {
         return;
     }
@@ -157,10 +157,10 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     }
 }
 pub unsafe fn nes_mapper163_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M163Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M163Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M163ReadApu);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M163Hsync);
     NES_OK
 }

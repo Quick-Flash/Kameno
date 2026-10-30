@@ -24,7 +24,7 @@ pub struct mapper75_register_t {
 }
 
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper75 = mapper75_register_t {
         prg: [0; 3],
         chr_lo: [0; 2],
@@ -48,7 +48,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf000_u32 {
         32768 => {
             nes.nes_mapper.mapper75.prg[0] = data & 0xf;
@@ -122,8 +122,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     };
 }
 pub unsafe fn nes_mapper75_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M75Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M75Write);
     NES_OK
 }

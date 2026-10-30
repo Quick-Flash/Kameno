@@ -29,7 +29,7 @@ unsafe fn mapper10_update_prg(nes: &mut nes) {
     nes_load_prgrom_16k(0_u8, u16::from(bank) % num_16k, nes);
     nes_load_prgrom_16k(1_u8, num_16k.wrapping_sub(1), nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper10 = nes_mapper10_t {
         prg_bank: 0,
         chr_bank: [[0; 2]; 2],
@@ -57,7 +57,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address & 0xf000 {
         40960 => {
             nes.nes_mapper.mapper10.prg_bank = data & 0x0f;
@@ -100,7 +100,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
+pub(crate) unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
     if (0x0fd8..=0x0fdf).contains(&address) {
         nes.nes_mapper.mapper10.latch[0] = 0;
         nes_load_chrrom_4k(0_u8, u16::from(nes.nes_mapper.mapper10.chr_bank[0][0]), nes);
@@ -116,9 +116,9 @@ unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
     }
 }
 pub unsafe fn nes_mapper10_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_ppu = Some(nes_mapper_ppu);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M10Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M10Write);
+    nes.nes_mapper.mapper_ppu = Some(crate::hooks::PpuHook::M10Ppu);
     nes.nes_mapper.mapper_ppu_tile_min = 0xfd_u8;
     nes.nes_mapper.mapper_ppu_tile_max = 0xfe_u8;
     NES_OK

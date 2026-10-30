@@ -739,7 +739,7 @@ pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_mapper_write_ignore")
 )]
-unsafe fn nes_mapper_write_ignore(_nes: &mut nes, _write_addr: u16, _data: u8) {}
+pub(crate) unsafe fn nes_mapper_write_ignore(_nes: &mut nes, _write_addr: u16, _data: u8) {}
 
 /// Set callback and enum fields after a mapper state's byte storage is cleared.
 ///
@@ -788,12 +788,12 @@ pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut nes_mapper_t) {
 pub(crate) unsafe fn nes_load_mapper(nes: &mut nes) -> i32 {
     if let Some(deinit) = nes.nes_mapper.mapper_deinit.take() {
         // SAFETY: active mapper callback belongs to this initialized context.
-        unsafe { deinit(nes) };
+        unsafe { deinit.call(nes) };
     }
     // SAFETY: prior mapper teardown ran above; reset is in place and preserves
     // mapper state layout without constructing a large temporary.
     unsafe { nes_mapper_reset_in_place(&mut nes.nes_mapper) };
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write_ignore);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::Ignore);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     match nes.nes_rom.mapper_number {
         #[cfg(any(feature = "mapper-all", feature = "mapper0"))]

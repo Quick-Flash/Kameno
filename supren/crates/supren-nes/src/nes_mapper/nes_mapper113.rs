@@ -6,11 +6,11 @@ use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
     if (0x4020..=0x5fff).contains(&address) {
         let prg: u8 = (data >> 2) & 0x3;
         let chr: u8 = ((data & 0x80) >> 1) | (data & 0x3f);
@@ -19,7 +19,7 @@ unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
     }
 }
 pub unsafe fn nes_mapper113_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu_write);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M113Init);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M113ApuWrite);
     NES_OK
 }

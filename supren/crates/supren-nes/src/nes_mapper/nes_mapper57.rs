@@ -50,11 +50,11 @@ unsafe fn mapper57_update(nes: &mut nes) {
         nes_load_prgrom_16k(1_u8, bank_0, nes);
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper57 = mapper57_register_t { reg: [0; 2] };
     mapper57_update(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0x8800_u32 {
         32768 => {
             nes.nes_mapper.mapper57.reg[0_usize] = data;
@@ -66,13 +66,13 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
     mapper57_update(nes);
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper57_update(nes);
 }
 pub unsafe fn nes_mapper57_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M57Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M57Write);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M57StateReapply);
     NES_OK
 }

@@ -135,7 +135,7 @@ unsafe fn mapper64_update_banks(nes: &mut nes) {
         );
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper64 = nes_mapper64_t {
         cmd: 0,
         regs: [0xff; 16],
@@ -158,7 +158,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
         },
     );
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf001_u32 {
         32768 => {
             nes.nes_mapper.mapper64.cmd = data;
@@ -216,7 +216,7 @@ unsafe fn mapper64_clock_irq(nes: &mut nes, delay: u8) {
         nes.nes_mapper.mapper64.irq_delay = delay;
     }
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper64.irq_delay as u32 != 0_u32 {
         nes.nes_mapper.mapper64.irq_delay = nes.nes_mapper.mapper64.irq_delay.wrapping_sub(1);
         if nes.nes_mapper.mapper64.irq_delay as u32 == 0_u32 {
@@ -234,7 +234,7 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
         }
     }
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if nes.nes_mapper.mapper64.irq_delay as u32 != 0_u32 {
         nes.nes_mapper.mapper64.irq_delay = nes.nes_mapper.mapper64.irq_delay.wrapping_sub(1);
         if nes.nes_mapper.mapper64.irq_delay as u32 == 0_u32 {
@@ -247,9 +247,9 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     mapper64_clock_irq(nes, 2_u8);
 }
 pub unsafe fn nes_mapper64_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M64Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M64Write);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M64Hsync);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M64CpuClock);
     NES_OK
 }

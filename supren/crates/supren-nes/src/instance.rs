@@ -254,7 +254,7 @@ impl<H: Host> Drop for Nes<'_, H> {
     fn drop(&mut self) {
         unsafe {
             if let Some(deinit) = self.core.nes_mapper.mapper_deinit.take() {
-                deinit(&mut self.core);
+                deinit.call(&mut self.core);
             }
         }
     }
@@ -429,7 +429,7 @@ impl<'a, H: Host> Nes<'a, H> {
             _ => {}
         }
         if let Some(init) = core.nes_mapper.mapper_init {
-            init(core);
+            init.call(core);
         }
         nes_rom::nes_rom_apply_mirror_override(core);
         Self::apply_trainer(context);
@@ -675,7 +675,7 @@ fn mapper_enabled(mapper: u16) -> bool {
 mod mapper_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use core::cell::Cell;
 
@@ -886,7 +886,7 @@ mod tests {
     }
     static DEINIT_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-    unsafe fn count_mapper_deinit(_core: &mut NesContext<'_>) {
+    pub(crate) unsafe fn count_mapper_deinit(_core: &mut NesContext<'_>) {
         DEINIT_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
     #[test]
@@ -913,7 +913,7 @@ mod tests {
                 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
                 if mapper == 4 {
                     let core = &mut vm.core;
-                    unsafe { (core.nes_mapper.mapper_apu.unwrap())(core, 0x5010, 0x8c) };
+                    unsafe { core.nes_mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c) };
                     let state = &core.nes_mapper.mapper4;
                     assert_eq!(state.prot_ram_enabled, 1);
                 }
@@ -1013,7 +1013,7 @@ mod tests {
         {
             let vm = storage.initialize(&context).unwrap();
             assert_eq!(vm.cartridge().mapper, 0);
-            vm.core.nes_mapper.mapper_deinit = Some(count_mapper_deinit);
+            vm.core.nes_mapper.mapper_deinit = Some(crate::hooks::DeinitHook::TestCount);
         }
         storage.deinitialize();
         storage.deinitialize();

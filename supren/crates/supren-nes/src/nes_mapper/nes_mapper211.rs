@@ -196,7 +196,7 @@ static mut jy_mirror211: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf000_u32 {
         32768 => {
             nes.nes_mapper.mapper211.prg[(address as u32 & 0x3_u32) as usize] =
@@ -249,7 +249,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if nes.nes_mapper.mapper211.irq_enable == 0 {
         return;
     }
@@ -265,7 +265,7 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
         nes.nes_mapper.mapper211.irq_counter = nes.nes_mapper.mapper211.irq_counter.wrapping_sub(1);
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper211 = mapper211_t {
         prg: [0; 4],
         chr: [0; 8],
@@ -305,8 +305,8 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
 }
 pub unsafe fn nes_mapper211_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M211Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M211Write);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M211Hsync);
     NES_OK
 }

@@ -43,7 +43,7 @@ unsafe fn mapper167_update_banks(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper167 = mapper167_t {
         regs: [0; 4],
         accum: 0,
@@ -55,7 +55,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper167_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let idx: u8 = ((address as i32 >> 13_u32) as u32 & 0x3_u32) as u8;
     nes.nes_mapper.mapper167.accum =
         (((nes.nes_mapper.mapper167.accum as i32) << 2_u32) as u32 | data as u32 & 0x3_u32) as u8;
@@ -64,8 +64,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     mapper167_update_banks(nes);
 }
 pub unsafe fn nes_mapper167_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M167Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M167Write);
     NES_OK
 }

@@ -155,7 +155,7 @@ unsafe fn mapper37_update_banks(nes: &mut nes) {
         );
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper37 = mapper37_t {
         bank_select: 0,
         bank_values: [0, 0, 0, 0, 0, 0, 0, 1],
@@ -172,7 +172,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper37_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address & 0xe001 {
         32768 => {
             nes.nes_mapper.mapper37.bank_select = data;
@@ -215,14 +215,14 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     if nes.nes_mapper.mapper37.wram_enable == 0 {
         return;
     }
     nes.nes_mapper.mapper37.outer = data & 0x7;
     mapper37_update_banks(nes);
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -237,10 +237,10 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     }
 }
 pub unsafe fn nes_mapper37_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M37Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M37Write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M37Sram);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M37Hsync);
     NES_OK
 }

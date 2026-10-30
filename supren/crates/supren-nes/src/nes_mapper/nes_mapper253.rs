@@ -80,7 +80,7 @@ unsafe fn mapper253_sync(nes: &mut nes) {
         nes_ppu_screen_mirrors(nes, mirror_type);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper253 = mapper253_t {
         prg: [0; 2],
         chrlo: [0; 8],
@@ -95,7 +95,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     mapper253_sync(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if address as u32 >= 0xb000_u32 && address as u32 <= 0xe00c_u32 {
         let ind: u8 = (((address as u32 & 8_u32 | (address as i32 >> 8_i32) as u32) >> 3_u32)
             .wrapping_add(2_u32)
@@ -159,7 +159,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper253.irq_enable == 0 {
         return;
     }
@@ -179,8 +179,8 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     }
 }
 pub unsafe fn nes_mapper253_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M253Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M253Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M253CpuClock);
     NES_OK
 }

@@ -34,7 +34,7 @@ unsafe fn mapper247_update_banks(nes: &mut nes) {
         nes,
     );
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper247 = mapper247_t {
         reg: 0,
         prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
@@ -45,13 +45,13 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper247_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     nes.nes_mapper.mapper247.reg = data;
     mapper247_update_banks(nes);
 }
 pub unsafe fn nes_mapper247_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M247Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M247Write);
     NES_OK
 }

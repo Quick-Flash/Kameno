@@ -55,7 +55,7 @@ unsafe fn mapper117_update_chr(nes: &mut nes) {
         slot = slot.wrapping_add(1);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     let prg_bank_count = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2) as u16;
     let chr_bank_count = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8) as u16;
     let state = &mut nes.nes_mapper.mapper117;
@@ -83,7 +83,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper117_update_prg(nes);
     mapper117_update_chr(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if address as u32 >= 0x8000_u32 && address as u32 <= 0x8003_u32 {
         nes.nes_mapper.mapper117.prg[(address as u32 & 0x3_u32) as usize] = data;
         mapper117_update_prg(nes);
@@ -125,7 +125,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         );
     }
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -141,15 +141,15 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
         nes_cpu_irq(nes);
     }
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper117_update_prg(nes);
     mapper117_update_chr(nes);
 }
 pub unsafe fn nes_mapper117_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M117Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M117Write);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M117Hsync);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M117StateReapply);
     NES_OK
 }

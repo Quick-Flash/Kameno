@@ -28,7 +28,7 @@ unsafe fn mapper104_update_banks(nes: &mut nes) {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper104 = mapper104_t {
         outer: 0,
         inner: 0,
@@ -36,19 +36,19 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     mapper104_update_banks(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if address as u32 == 0x5000_u32 {
         nes.nes_mapper.mapper104.outer = (data >> 4) & 0x7;
         mapper104_update_banks(nes);
     }
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     nes.nes_mapper.mapper104.inner = (data as u32 & 0x3_u32) as u8;
     mapper104_update_banks(nes);
 }
 pub unsafe fn nes_mapper104_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M104Init);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M104Apu);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M104Write);
     NES_OK
 }

@@ -18,7 +18,7 @@ pub struct mapper73_register_t {
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper73 = mapper73_register_t {
         irq_latch: 0,
         irq_counter: 0,
@@ -30,7 +30,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_16k(1, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
     nes_load_chrrom_8k(0, 0, nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf000_u32 {
         32768 => {
             nes.nes_mapper.mapper73.irq_latch =
@@ -75,7 +75,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper73.irq_enable == 0 {
         return;
     }
@@ -99,8 +99,8 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     };
 }
 pub unsafe fn nes_mapper73_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M73Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M73Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M73CpuClock);
     NES_OK
 }

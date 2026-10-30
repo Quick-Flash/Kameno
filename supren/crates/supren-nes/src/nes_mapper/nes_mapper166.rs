@@ -44,7 +44,7 @@ unsafe fn mapper166_update_banks(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper166 = mapper166_t {
         regs: [0; 4],
         accum: 0,
@@ -57,7 +57,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper166_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xe000_u32 {
         32768 => {
             nes.nes_mapper.mapper166.accum = (((nes.nes_mapper.mapper166.accum as i32) << 2_u32)
@@ -87,8 +87,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     };
 }
 pub unsafe fn nes_mapper166_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M166Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M166Write);
     NES_OK
 }

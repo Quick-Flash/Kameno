@@ -98,7 +98,7 @@ unsafe fn mapper165_update_banks(nes: &mut nes) {
         }) as usize],
     );
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper165 = mapper165_t {
         bank_select: 0,
         bank_values: [0; 8],
@@ -123,7 +123,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper165.bank_values[7] = 1;
     mapper165_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xe001_u32 {
         32768 => {
             nes.nes_mapper.mapper165.bank_select = data;
@@ -161,7 +161,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         40961 | _ => {}
     };
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -175,7 +175,7 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     }
     nes.nes_mapper.mapper165.irq_reload = 0;
 }
-unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
+pub(crate) unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
     match address as u32 & 0x1ff8_u32 {
         4048 | 4072 => {
             nes.nes_mapper.mapper165.chr_latch[((address >> 12) & 1) as usize] =
@@ -189,16 +189,16 @@ unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper165_update_banks(nes);
 }
 pub unsafe fn nes_mapper165_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
-    nes.nes_mapper.mapper_ppu = Some(nes_mapper_ppu);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M165Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M165Write);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M165Hsync);
+    nes.nes_mapper.mapper_ppu = Some(crate::hooks::PpuHook::M165Ppu);
     nes.nes_mapper.mapper_ppu_tile_min = 0xfd_u8;
     nes.nes_mapper.mapper_ppu_tile_max = 0xfe_u8;
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M165StateReapply);
     NES_OK
 }

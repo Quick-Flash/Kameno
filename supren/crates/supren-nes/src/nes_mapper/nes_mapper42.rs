@@ -38,7 +38,7 @@ unsafe fn mapper42_update_banks(nes: &mut nes) {
         nes_load_chrrom_8k(0_u8, (state.chr_bank % chr8) as u16, nes);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper42 = mapper42_t {
         chr_bank: 0,
         prg_bank: 0,
@@ -52,7 +52,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper42_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if address as u32 >= 0xe000_u32 {
         nes.nes_mapper.mapper42.chr_bank = (data as u32 & 0xf_u32) as u8;
         nes.nes_mapper.mapper42.prg_bank = (data >> 4) & 0xf;
@@ -67,7 +67,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         }
     }
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper42.irq_enable == 0 {
         return;
     }
@@ -79,9 +79,9 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     }
 }
 pub unsafe fn nes_mapper42_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M42Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M42Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M42CpuClock);
     NES_OK
 }

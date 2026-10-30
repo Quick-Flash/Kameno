@@ -35,7 +35,7 @@ pub struct mapper24_register_t {
 }
 pub const NES_APU_EXP_VRC6: i32 = 1_i32;
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper24 = mapper24_register_t {
         prg16: 0,
         prg8: 0,
@@ -64,7 +64,7 @@ static mut vrc6_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
     match address & 0xf000 {
         32768 => {
@@ -130,7 +130,7 @@ unsafe fn mapper24_irq_tick(nes: &mut nes) {
         nes.nes_mapper.mapper24.irq_counter = nes.nes_mapper.mapper24.irq_counter.wrapping_add(1);
     };
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
     if nes.nes_mapper.mapper24.irq_enable == 0 {
         return;
     }
@@ -156,9 +156,9 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
     }
 }
 pub unsafe fn nes_mapper24_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M24Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M24Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M24CpuClock);
     nes.nes_mapper.mapper_audio = NES_APU_EXP_VRC6 as u8;
     NES_OK
 }

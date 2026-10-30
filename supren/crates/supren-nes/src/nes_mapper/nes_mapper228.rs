@@ -16,7 +16,7 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(1_u8, 1_u16, nes);
     if nes.nes_rom.chr_rom_size != 0 {
@@ -24,7 +24,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let areg: u16 = address;
     let prg_count: u16 = nes.nes_rom.prg_rom_size;
     let mut page = (areg >> 7) & 0x3f;
@@ -54,7 +54,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
 }
 pub unsafe fn nes_mapper228_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M228Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M228Write);
     NES_OK
 }

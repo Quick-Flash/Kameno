@@ -292,7 +292,7 @@ unsafe fn mapper176_update_state(nes: &mut nes) {
     mapper176_update_prg(nes);
     mapper176_update_chr(nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     static mut init_values: [u8; 12] = [
         0_u8, 2_u8, 4_u8, 5_u8, 6_u8, 7_u8, 0_u8, 1_u8, 0xfe_u8, 0xff_u8, 0xff_u8, 0xff_u8,
     ];
@@ -317,7 +317,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper176_update_state(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if nes.nes_mapper.mapper176.wram_config_enabled != 0
         && nes.nes_mapper.mapper176.fk23_registers_enabled == 0
     {
@@ -362,7 +362,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     }
     mapper176_update_state(nes);
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     if nes.nes_mapper.mapper176.wram_config_enabled != 0 {
         let bank: u8 = ((nes.nes_mapper.mapper176.wram_bank_select as u32).wrapping_add(1_u32)
             & 0x3_u32) as u8;
@@ -378,7 +378,7 @@ fn mapper176_wram_bank(wram_config_enabled: u8, wram_bank_select: u8) -> u8 {
         0
     }
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     if nes.nes_mapper.mapper176.wram_enabled == 0 {
         return 0_u8;
     }
@@ -388,7 +388,7 @@ unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     )) << 13)
         | usize::from(address & 0x1fff)]
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     if nes.nes_mapper.mapper176.wram_enabled == 0
         || nes.nes_mapper.mapper176.wram_write_protected != 0
     {
@@ -400,7 +400,7 @@ unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     )) << 13)
         | usize::from(address & 0x1fff)] = data;
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     if nes.nes_mapper.mapper176.cnrom_chr_mode != 0
         && (address as u32 <= 0x9fff_u32 || address as u32 >= 0xc000_u32)
     {
@@ -470,7 +470,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -484,7 +484,7 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     }
     nes.nes_mapper.mapper176.irq_reload = 0_u8;
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper176.irq_delay_cycles as u32 == 0_u32 {
         return;
     }
@@ -495,18 +495,18 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     nes.nes_mapper.mapper176.irq_delay_cycles = 0_u16;
     nes_cpu_irq(nes);
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper176_update_state(nes);
 }
 pub unsafe fn nes_mapper176_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M176Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M176Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M176Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M176ReadApu);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M176Sram);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M176ReadSram);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M176Hsync);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M176CpuClock);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M176StateReapply);
     NES_OK
 }

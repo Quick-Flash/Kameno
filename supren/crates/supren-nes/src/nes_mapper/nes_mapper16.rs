@@ -63,7 +63,7 @@ unsafe fn mapper16_update_chr(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     let mut chr = [0; 8];
     for (index, bank) in chr.iter_mut().enumerate() {
         *bank = index as u8;
@@ -235,16 +235,16 @@ unsafe fn mapper16_do_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, _address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, _address: u16) -> u8 {
     0xe7 | (nes.nes_mapper.mapper16.eeprom_out << 4)
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     mapper16_do_write(nes, address, data);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     mapper16_do_write(nes, address, data);
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper16.irq_enable == 0 {
         return;
     }
@@ -257,11 +257,11 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     };
 }
 pub unsafe fn nes_mapper16_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M16Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M16Write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M16Sram);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M16ReadSram);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M16CpuClock);
     NES_OK
 }

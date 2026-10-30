@@ -65,7 +65,7 @@ unsafe fn mapper17_update_mirr(nes: &mut nes) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     let n = nes.nes_rom.prg_rom_size.wrapping_mul(2);
     nes.nes_mapper.mapper17 = nes_mapper17_t {
         prg: [0, 1, n.saturating_sub(2) as u8, n.wrapping_sub(1) as u8],
@@ -83,7 +83,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper17_update_chr(nes);
     mapper17_update_mirr(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     match address {
         17150 => {
             nes.nes_mapper.mapper17.mirr = (data >> 4) & 1;
@@ -137,7 +137,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     if address == 0x5d00 {
         return nes.nes_mapper.mapper17.shadow[0_usize];
     }
@@ -146,7 +146,7 @@ unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     }
     0_u8
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper17.irq_enable == 0 {
         return;
     }
@@ -161,13 +161,13 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
         nes_cpu_irq(nes);
     }
 }
-unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
+pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
 pub unsafe fn nes_mapper17_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M17Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M17Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M17Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M17ReadApu);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M17CpuClock);
     NES_OK
 }

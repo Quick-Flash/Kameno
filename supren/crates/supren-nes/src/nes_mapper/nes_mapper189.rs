@@ -100,7 +100,7 @@ unsafe fn mapper189_update_banks(nes: &mut nes) {
         );
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper189 = mapper189_t {
         bank_select: 0,
         bank_values: [0; 8],
@@ -118,7 +118,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper189.bank_values[7] = 1;
     mapper189_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xe001_u32 {
         32768 => {
             nes.nes_mapper.mapper189.bank_select = data;
@@ -162,18 +162,18 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if (address as u32) < 0x4120_u32 {
         return;
     }
     nes.nes_mapper.mapper189.expreg = data | (data >> 4);
     mapper189_update_banks(nes);
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     nes.nes_mapper.mapper189.expreg = data | (data >> 4);
     mapper189_update_banks(nes);
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -188,11 +188,11 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     };
 }
 pub unsafe fn nes_mapper189_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M189Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M189Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M189Apu);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M189Sram);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M189Hsync);
     NES_OK
 }

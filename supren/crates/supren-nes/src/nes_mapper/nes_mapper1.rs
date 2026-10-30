@@ -55,7 +55,7 @@ static mut nes_mapper1_mirror_table: [u32; 4] = [
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_init")
 )]
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper1 = mapper1_register_t {
         shift: 0,
         shift_count: 0,
@@ -246,7 +246,7 @@ unsafe fn nes_mapper_write_register(nes: &mut nes, address: u16) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write")
 )]
-unsafe fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) {
     let strict: u8 = nes.nes_rom.mmc1_strict;
     if !(data & 0x80 == 0 && nes.nes_cpu.write_burst > 1) {
         if data & 0x80 != 0 {
@@ -280,9 +280,9 @@ unsafe fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) {
     unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper1_init")
 )]
 pub unsafe fn nes_mapper1_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M1Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M1Write);
     NES_OK
 }
 

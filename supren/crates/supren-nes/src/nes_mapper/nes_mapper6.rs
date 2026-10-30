@@ -63,12 +63,12 @@ unsafe fn mapper6_update_chr(nes: &mut nes) {
         nes.nes_ppu.banks.pattern[i] = crate::nes::PpuPatternBank::Delegated;
     }
 }
-unsafe fn mapper6_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper6_state_reapply(nes: &mut nes) {
     mapper6_update_mirroring(nes);
     mapper6_update_prg(nes);
     mapper6_update_chr(nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper6 = mapper6_register_t {
         latch: 0,
         mirroring: 0,
@@ -88,12 +88,12 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper6_update_chr(nes);
     mapper6_update_mirroring(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     nes.nes_mapper.mapper6.latch = data;
     mapper6_update_prg(nes);
     mapper6_update_chr(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     match address {
         17150 => {
             nes.nes_mapper.mapper6.ffe_alt_mode = u8::from(data & 0x80 == 0);
@@ -122,7 +122,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper6.irq_enabled == 0 {
         return;
     }
@@ -136,10 +136,10 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     nes.nes_mapper.mapper6.irq_counter = nes.nes_mapper.mapper6.irq_counter.wrapping_add(cycles);
 }
 pub unsafe fn nes_mapper6_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper6_state_reapply);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M6Init);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M6StateReapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M6Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M6Apu);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M6CpuClock);
     0_i32
 }

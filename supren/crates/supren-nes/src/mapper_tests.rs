@@ -79,7 +79,7 @@ fn chr_bank_offsets(core: &nes::nes<'_>) -> [u32; 8] {
 
 unsafe fn mapper_write(core: &mut nes::nes<'_>, address: u16, value: u8) {
     let write = core.nes_mapper.mapper_write.expect("mapper write callback");
-    write(core, address, value);
+    write.call(core, address, value);
 }
 
 fn mirror_slots(core: &nes::nes<'_>) -> [usize; 4] {
@@ -370,16 +370,16 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
         assert_eq!(core.nes_mapper.mapper4.a12_low_cycles, 0);
         assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        (core.nes_mapper.mapper_cpu_clock.unwrap())(core, 1);
+        core.nes_mapper.mapper_cpu_clock.unwrap().call(core, 1);
         assert_eq!(core.nes_mapper.mapper4.a12_low_cycles, 1);
         assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        (core.nes_mapper.mapper_cpu_clock.unwrap())(core, 1);
+        core.nes_mapper.mapper_cpu_clock.unwrap().call(core, 1);
         assert_eq!(core.nes_mapper.mapper4.a12_low_cycles, 2);
         assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        (core.nes_mapper.mapper_cpu_clock.unwrap())(core, 1);
+        core.nes_mapper.mapper_cpu_clock.unwrap().call(core, 1);
         assert_eq!(core.nes_mapper.mapper4.a12_low_cycles, 3);
         assert!(core.nes_mapper.mapper_cpu_clock.is_none());
-        (core.nes_mapper.mapper_state_reapply.unwrap())(core);
+        core.nes_mapper.mapper_state_reapply.unwrap().call(core);
         assert!(core.nes_mapper.mapper_cpu_clock.is_none());
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x1000);
         assert_eq!(core.nes_mapper.mapper4.irq_counter, 0);
@@ -388,7 +388,7 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
         assert_eq!(core.nes_mapper.mapper4.a12_low_cycles, 0);
         assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        (core.nes_mapper.mapper_state_reapply.unwrap())(core);
+        core.nes_mapper.mapper_state_reapply.unwrap().call(core);
         assert!(core.nes_mapper.mapper_cpu_clock.is_some());
     });
 }
@@ -443,42 +443,42 @@ fn mmc2_registers_select_latch_banks_and_mirroring() {
         );
         let ppu_access = core.nes_mapper.mapper_ppu.unwrap();
         // MMC2 low-table switches occur at exact FD8/FE8 addresses.
-        ppu_access(core, 0x0fd9);
-        ppu_access(core, 0x0fdf);
+        ppu_access.call(core, 0x0fd9);
+        ppu_access.call(core, 0x0fdf);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(chr_offsets[0], 4 * 4096);
-        ppu_access(core, 0x0fd8);
+        ppu_access.call(core, 0x0fd8);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[0..4],
             [3 * 4096, 3 * 4096 + 1024, 3 * 4096 + 2048, 3 * 4096 + 3072]
         );
-        ppu_access(core, 0x0fef);
+        ppu_access.call(core, 0x0fef);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[0..4],
             [3 * 4096, 3 * 4096 + 1024, 3 * 4096 + 2048, 3 * 4096 + 3072]
         );
-        ppu_access(core, 0x0fe8);
+        ppu_access.call(core, 0x0fe8);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[0..4],
             [4 * 4096, 4 * 4096 + 1024, 4 * 4096 + 2048, 4 * 4096 + 3072]
         );
 
-        ppu_access(core, 0x1fd7);
+        ppu_access.call(core, 0x1fd7);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(chr_offsets[4], 6 * 4096);
-        ppu_access(core, 0x1fdf);
+        ppu_access.call(core, 0x1fdf);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[4..8],
             [5 * 4096, 5 * 4096 + 1024, 5 * 4096 + 2048, 5 * 4096 + 3072]
         );
-        ppu_access(core, 0x1ff0);
+        ppu_access.call(core, 0x1ff0);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(chr_offsets[4], 5 * 4096);
-        ppu_access(core, 0x1fef);
+        ppu_access.call(core, 0x1fef);
         let chr_offsets = chr_bank_offsets(core);
         assert_eq!(
             chr_offsets[4..8],

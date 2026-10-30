@@ -24,7 +24,7 @@ pub struct mapper246_register_t {
 }
 
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper246 = mapper246_register_t {
         prg: [0; 4],
         chr: [0; 4],
@@ -52,7 +52,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     if address as u32 > 0x67ff_u32 {
         return;
     }
@@ -77,11 +77,11 @@ unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
         }
     };
 }
-unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
+pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
 pub unsafe fn nes_mapper246_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M246Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M246Write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M246Sram);
     NES_OK
 }

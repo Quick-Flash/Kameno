@@ -17,6 +17,7 @@ extern crate alloc;
 pub mod bench;
 pub mod bus;
 pub mod cartridge;
+pub mod hooks;
 pub mod instance;
 pub use instance::{BatteryError, Host, InitError, Nes, NesStorage};
 #[cfg(test)]

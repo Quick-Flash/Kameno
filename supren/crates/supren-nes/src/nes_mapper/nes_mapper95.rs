@@ -82,10 +82,10 @@ unsafe fn mapper95_sync(nes: &mut nes) {
     nes_load_chrrom_1k(6_u8, nes.nes_mapper.mapper95.chr[4_usize] as u16, nes);
     nes_load_chrrom_1k(7_u8, nes.nes_mapper.mapper95.chr[5_usize] as u16, nes);
 }
-unsafe fn mapper95_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper95_state_reapply(nes: &mut nes) {
     mapper95_sync(nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper95 = mapper95_t {
         reg_select: 0,
         prg: [0; 2],
@@ -100,7 +100,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper95_sync(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf001_u32 {
         32768 => {
             nes.nes_mapper.mapper95.reg_select = data;
@@ -159,26 +159,26 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
+pub(crate) unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
     if nes.nes_mapper.mapper95.in_background == 0 || address as u32 >= 0x2000_u32 {
         return;
     }
     nes.nes_mapper.mapper95.last_ppu_slot = (address as i32 >> 10_u32) as u8;
     mapper95_apply_mirror(nes, nes.nes_mapper.mapper95.last_ppu_slot);
 }
-unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
+pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
     nes.nes_mapper.mapper95.in_background = (if mode as i32 != 0 { 1_u32 } else { 0_u32 }) as u8;
     if nes.nes_mapper.mapper95.in_background != 0 {
         mapper95_apply_mirror(nes, nes.nes_mapper.mapper95.last_ppu_slot);
     }
 }
 pub unsafe fn nes_mapper95_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper95_state_reapply);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_ppu = Some(nes_mapper_ppu);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M95Init);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M95StateReapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M95Write);
+    nes.nes_mapper.mapper_ppu = Some(crate::hooks::PpuHook::M95Ppu);
     nes.nes_mapper.mapper_ppu_tile_min = 0_u8;
     nes.nes_mapper.mapper_ppu_tile_max = 0xff_u8;
-    nes.nes_mapper.mapper_render_screen = Some(nes_mapper_render_screen);
+    nes.nes_mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::M95RenderScreen);
     NES_OK
 }

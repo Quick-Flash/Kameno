@@ -21,7 +21,7 @@ pub struct mapper230_register_t {
     pub contra_mode: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper230 = mapper230_register_t { contra_mode: 0 };
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     nes.nes_mapper.mapper230.contra_mode = 1_u8;
@@ -31,7 +31,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
         nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
     }
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     if nes.nes_mapper.mapper230.contra_mode != 0 {
         nes_load_prgrom_16k(0_u8, (data as u32 & 0x7_u32) as u16, nes);
         return;
@@ -56,11 +56,11 @@ unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
         );
     }
 }
-unsafe fn nes_mapper_state_reapply(_nes: &mut nes) {}
+pub(crate) unsafe fn nes_mapper_state_reapply(_nes: &mut nes) {}
 pub unsafe fn nes_mapper230_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M230Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M230Write);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M230StateReapply);
     NES_OK
 }

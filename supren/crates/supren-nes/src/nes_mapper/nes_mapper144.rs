@@ -31,14 +31,14 @@ unsafe fn mapper144_sync(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper144 = mapper144_t { reg: 0 };
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if (address as u32) < 0xc000_u32 {
         return;
     }
@@ -46,8 +46,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     mapper144_sync(nes);
 }
 pub unsafe fn nes_mapper144_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M144Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M144Write);
     NES_OK
 }

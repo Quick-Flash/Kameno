@@ -61,7 +61,7 @@ unsafe fn mapper30_update_banks(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper30 = mapper30_t {
         prg_bank: 0,
         chr_bank: 0,
@@ -71,18 +71,18 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     mapper30_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     nes.nes_mapper.mapper30.prg_bank = data & 0x1f;
     nes.nes_mapper.mapper30.chr_bank = (data >> 5) & 0x3;
     nes.nes_mapper.mapper30.mirror = data >> 7;
     mapper30_update_banks(nes);
 }
-unsafe fn mapper30_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper30_state_reapply(nes: &mut nes) {
     mapper30_update_banks(nes);
 }
 pub unsafe fn nes_mapper30_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper30_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M30Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M30Write);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M30StateReapply);
     NES_OK
 }

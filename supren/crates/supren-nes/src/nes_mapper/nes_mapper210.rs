@@ -48,7 +48,7 @@ unsafe fn mapper210_update_banks(nes: &mut nes) {
         }
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper210 = mapper210_t {
         prg: [0; 3],
         chr: [0; 8],
@@ -60,7 +60,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper210_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
     if (address as u32) < 0xc000_u32 {
         let slot: u8 = ((address as u32 & 0x3800_u32) >> 11_u32) as u8;
@@ -81,18 +81,18 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
     mapper210_update_banks(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     nes_apu_expansion_read(nes, address)
 }
 pub unsafe fn nes_mapper210_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M210Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M210Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M210Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M210ReadApu);
     nes.nes_mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

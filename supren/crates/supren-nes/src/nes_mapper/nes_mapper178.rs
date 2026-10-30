@@ -67,7 +67,7 @@ unsafe fn mapper178_update(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper178 = mapper178_t {
         regs: [0; 4],
         prg_bank_count: nes.nes_rom.prg_rom_size,
@@ -76,30 +76,30 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     mapper178_update(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if (address as u32) < 0x4800_u32 || address as u32 > 0x4fff_u32 {
         return;
     }
     nes.nes_mapper.mapper178.regs[(address as u32 & 0x3_u32) as usize] = data;
     mapper178_update(nes);
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     nes.nes_mapper.mapper178.wram
         [usize::from(nes.nes_mapper.mapper178.regs[3] & 0x3) * 8192 + usize::from(address & 0x1fff)]
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     nes.nes_mapper.mapper178.wram[usize::from(nes.nes_mapper.mapper178.regs[3] & 0x3) * 8192
         + usize::from(address & 0x1fff)] = data;
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper178_update(nes);
 }
 pub unsafe fn nes_mapper178_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M178Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M178Apu);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M178Sram);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M178ReadSram);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M178StateReapply);
     NES_OK
 }

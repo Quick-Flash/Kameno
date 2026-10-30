@@ -13,7 +13,7 @@ pub struct mapper206_t {
     pub prg: [u8; 2],
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper206 = mapper206_t {
         reg_select: 0,
         chr: [0; 6],
@@ -46,7 +46,7 @@ unsafe fn mapper206_load_chr_2k(nes: &mut nes, slot: u8, bank: u8) {
         nes,
     );
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if address as u32 & 1_u32 != 0 {
         let bank: u8 = (data as u32 & 0x3f_u32) as u8;
         match nes.nes_mapper.mapper206.reg_select as i32 {
@@ -89,8 +89,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     };
 }
 pub unsafe fn nes_mapper206_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M206Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M206Write);
     NES_OK
 }

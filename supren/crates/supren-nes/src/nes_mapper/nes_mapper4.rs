@@ -178,7 +178,7 @@ unsafe fn mapper4_update_banks(nes: &mut nes) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_init")
 )]
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper4 = mapper4_register_t {
         bank_select: 0,
         bank_values: [0; 8],
@@ -206,7 +206,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_apu_write")
 )]
-unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
     if address != 0x5010 {
         return;
     }
@@ -220,7 +220,7 @@ unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_write")
 )]
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address & 0xe001 {
         32768 => {
             nes.nes_mapper.mapper4.bank_select = data;
@@ -283,7 +283,7 @@ unsafe fn mapper4_clock_irq(nes: &mut nes) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_hsync")
 )]
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -293,7 +293,7 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper4_cpu_clock")
 )]
-unsafe fn nes_mapper4_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper4_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper4.a12_high == 0 {
         // Instruction-level cycle callback approximates the MMC3 eight-dot low filter.
         let low = nes.nes_mapper.mapper4.a12_low_cycles as u32 + cycles as u32;
@@ -312,7 +312,7 @@ unsafe fn nes_mapper4_cpu_clock(nes: &mut nes, cycles: u16) {
 pub(crate) fn nes_mapper4_ppu_address_state(
     state: &mut mapper4_register_t,
     irq_pending: &mut u8,
-    mapper_cpu_clock: &mut Option<unsafe fn(&mut nes, u16)>,
+    mapper_cpu_clock: &mut Option<crate::hooks::CpuClockHook>,
     address: u16,
 ) {
     let high = ((address & 0x1000) != 0) as u8;
@@ -321,7 +321,7 @@ pub(crate) fn nes_mapper4_ppu_address_state(
     }
     if high == 0 && state.a12_high != 0 {
         state.a12_low_cycles = 0;
-        *mapper_cpu_clock = Some(nes_mapper4_cpu_clock);
+        *mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M4CpuClock);
     } else if high != 0 {
         *mapper_cpu_clock = None;
     }
@@ -352,11 +352,11 @@ fn mapper4_clock_irq_state(state: &mut mapper4_register_t, irq_pending: &mut u8)
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.mapper4_state_reapply")
 )]
-unsafe fn mapper4_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper4_state_reapply(nes: &mut nes) {
     mapper4_update_banks(nes);
     let state = nes.nes_mapper.mapper4;
     nes.nes_mapper.mapper_cpu_clock = if state.a12_high == 0 && state.a12_low_cycles < 3 {
-        Some(nes_mapper4_cpu_clock)
+        Some(crate::hooks::CpuClockHook::M4CpuClock)
     } else {
         None
     };
@@ -366,11 +366,11 @@ unsafe fn mapper4_state_reapply(nes: &mut nes) {
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper4_init")
 )]
 pub unsafe fn nes_mapper4_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu_write);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper4_cpu_clock);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper4_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M4Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M4Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M4ApuWrite);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M4Hsync);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M4CpuClock);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M4StateReapply);
     NES_OK
 }

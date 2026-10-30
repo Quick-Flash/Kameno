@@ -57,26 +57,26 @@ pub enum MapperBatteryStorage {
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct nes_mapper_t {
-    pub mapper_init: Option<unsafe fn(&mut nes) -> ()>,
-    pub mapper_deinit: Option<unsafe fn(&mut nes) -> ()>,
-    pub mapper_write: Option<unsafe fn(&mut nes, u16, u8) -> ()>,
+    pub mapper_init: Option<crate::hooks::InitHook>,
+    pub mapper_deinit: Option<crate::hooks::DeinitHook>,
+    pub mapper_write: Option<crate::hooks::WriteHook>,
     // Only mapper 235 installs a PRG read override. Selected firmware mappers
     // use banked storage directly, with no nullable hook on every byte read.
     #[cfg(feature = "mapper-all")]
     pub mapper_read_prg:
         Option<fn(&mut crate::nes_mapper::nes_mapper235::mapper235_t, u16) -> Option<u8>>,
-    pub mapper_sram: Option<unsafe fn(&mut nes, u16, u8) -> ()>,
-    pub mapper_read_sram: Option<unsafe fn(&mut nes, u16) -> u8>,
-    pub mapper_apu: Option<unsafe fn(&mut nes, u16, u8) -> ()>,
-    pub mapper_read_apu: Option<unsafe fn(&mut nes, u16) -> u8>,
-    pub mapper_io_write: Option<unsafe fn(&mut nes, u16, u8) -> ()>,
-    pub mapper_cpu_clock: Option<unsafe fn(&mut nes, u16) -> ()>,
-    pub mapper_vsync: Option<unsafe fn(&mut nes) -> ()>,
-    pub mapper_hsync: Option<unsafe fn(&mut nes) -> ()>,
-    pub mapper_ppu: Option<unsafe fn(&mut nes, u16) -> ()>,
+    pub mapper_sram: Option<crate::hooks::SramHook>,
+    pub mapper_read_sram: Option<crate::hooks::ReadSramHook>,
+    pub mapper_apu: Option<crate::hooks::ApuHook>,
+    pub mapper_read_apu: Option<crate::hooks::ReadApuHook>,
+    pub mapper_io_write: Option<crate::hooks::IoWriteHook>,
+    pub mapper_cpu_clock: Option<crate::hooks::CpuClockHook>,
+    pub mapper_vsync: Option<crate::hooks::VsyncHook>,
+    pub mapper_hsync: Option<crate::hooks::HsyncHook>,
+    pub mapper_ppu: Option<crate::hooks::PpuHook>,
     pub mapper_ppu_tile_min: u8,
     pub mapper_ppu_tile_max: u8,
-    pub mapper_render_screen: Option<unsafe fn(&mut nes, u8) -> ()>,
+    pub mapper_render_screen: Option<crate::hooks::RenderScreenHook>,
     pub mapper_chr_hi: u8,
     #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
     pub mapper4: crate::nes_mapper::nes_mapper4::mapper4_register_t,
@@ -359,7 +359,7 @@ pub struct nes_mapper_t {
     #[cfg(feature = "mapper-all")]
     pub mapper208: crate::nes_mapper::nes_mapper208::mapper208_t,
     pub mapper_battery_storage: MapperBatteryStorage,
-    pub mapper_state_reapply: Option<unsafe fn(&mut nes) -> ()>,
+    pub mapper_state_reapply: Option<crate::hooks::StateReapplyHook>,
     pub mapper_audio: u8,
 }
 #[derive(Copy, Clone)]
@@ -1142,16 +1142,11 @@ pub(crate) unsafe fn nes_palette_generate(nes: &mut nes) {
     unsafe(link_section = ".nes_ramfunc.nes.nes_mapper_ppu_tile_fetch")
 )]
 fn nes_mapper_ppu_tile_fetch(nes: &mut nes, tile: u8, address: u16) {
-    if nes.nes_mapper.mapper_ppu.is_some()
-        && tile >= nes.nes_mapper.mapper_ppu_tile_min
-        && tile <= nes.nes_mapper.mapper_ppu_tile_max
-    {
+    let in_range =
+        tile >= nes.nes_mapper.mapper_ppu_tile_min && tile <= nes.nes_mapper.mapper_ppu_tile_max;
+    if let (Some(hook), true) = (nes.nes_mapper.mapper_ppu, in_range) {
         // Mapper callbacks are unsafe because they mutate core state recursively.
-        unsafe {
-            nes.nes_mapper
-                .mapper_ppu
-                .expect("non-null function pointer")(&mut *nes, address);
-        }
+        unsafe { hook.call(nes, address) };
     }
 }
 #[inline]
@@ -2847,10 +2842,8 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
         nes_prepare_sprite_line(nes, nes.scanline, &mut sprite_line);
     }
     if nes.nes_ppu.mask.show_background() {
-        if nes.nes_mapper.mapper_render_screen.is_some() {
-            nes.nes_mapper
-                .mapper_render_screen
-                .expect("non-null function pointer")(nes, 1_u8);
+        if let Some(hook) = nes.nes_mapper.mapper_render_screen {
+            hook.call(nes, 1_u8);
         }
         if use_line_job {
             nes_background_line::<true>(nes, nes.scanline, &mut draw_target);
@@ -2862,10 +2855,8 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
         nes.nes_ppu.bg_opaque.fill(0);
     }
     if nes.nes_ppu.mask.show_sprites() {
-        if nes.nes_mapper.mapper_render_screen.is_some() {
-            nes.nes_mapper
-                .mapper_render_screen
-                .expect("non-null function pointer")(nes, 0_u8);
+        if let Some(hook) = nes.nes_mapper.mapper_render_screen {
+            hook.call(nes, 0_u8);
         }
         if !use_line_job {
             let ppu = &mut nes.nes_ppu;
@@ -2931,10 +2922,8 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             (nes.nes_ppu.v.bits() & 0xfbe0) | (nes.nes_ppu.t.bits() & 0x41f),
         );
     }
-    if nes.nes_mapper.mapper_hsync.is_some() {
-        nes.nes_mapper
-            .mapper_hsync
-            .expect("non-null function pointer")(nes);
+    if let Some(hook) = nes.nes_mapper.mapper_hsync {
+        hook.call(nes);
     }
     nes_opcode(
         nes,
@@ -2964,10 +2953,8 @@ unsafe fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     nes.nes_ppu
         .status
         .set(crate::registers::PpuStatus::VBLANK, true);
-    if nes.nes_mapper.mapper_vsync.is_some() {
-        nes.nes_mapper
-            .mapper_vsync
-            .expect("non-null function pointer")(nes);
+    if let Some(hook) = nes.nes_mapper.mapper_vsync {
+        hook.call(nes);
     }
     if nes.nes_ppu.control.nmi_enabled() {
         nes.nes_cpu.irq_nmi = 1_u8;
@@ -2993,10 +2980,8 @@ unsafe fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     if nes.nes_rom.mapper_number == 4 {
         // MMC3 approximation includes pre-render A12 rise at scanline split.
         nes_opcode(nes, nes.timing.line_split as u16);
-        if nes.nes_mapper.mapper_hsync.is_some() {
-            nes.nes_mapper
-                .mapper_hsync
-                .expect("non-null function pointer")(nes);
+        if let Some(hook) = nes.nes_mapper.mapper_hsync {
+            hook.call(nes);
         }
         nes_opcode(
             nes,

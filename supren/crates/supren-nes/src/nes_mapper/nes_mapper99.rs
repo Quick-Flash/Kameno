@@ -33,7 +33,7 @@ unsafe fn mapper99_update(nes: &mut nes) {
         nes_load_chrrom_8k(0_u8, bank, nes);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper99 = mapper99_t {
         latch: 0,
         prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
@@ -44,7 +44,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper99_update(nes);
 }
-unsafe fn nes_mapper_io_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_io_write(nes: &mut nes, address: u16, data: u8) {
     if address as u32 != 0x4016_u32 {
         return;
     }
@@ -54,13 +54,13 @@ unsafe fn nes_mapper_io_write(nes: &mut nes, address: u16, data: u8) {
         mapper99_update(nes);
     }
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper99_update(nes);
 }
 pub unsafe fn nes_mapper99_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M99Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_io_write = Some(nes_mapper_io_write);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_io_write = Some(crate::hooks::IoWriteHook::M99IoWrite);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M99StateReapply);
     NES_OK
 }

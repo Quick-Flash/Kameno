@@ -57,7 +57,7 @@ unsafe fn mapper159_update_banks(nes: &mut nes) {
         }
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper159 = mapper159_t {
         chr: [0; 8],
         prg: 0,
@@ -141,7 +141,7 @@ unsafe fn mapper159_eeprom_write(m: &mut mapper159_t, data: u8) {
     m.eeprom_scl = scl;
     m.eeprom_sda = sda;
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let reg = (address & 0xf) as u8;
     match reg {
         0..=7 => {
@@ -186,10 +186,10 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, _address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, _address: u16) -> u8 {
     0xe7 | (nes.nes_mapper.mapper159.eeprom_out << 4)
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper159.irq_enable == 0 {
         return;
     }
@@ -201,15 +201,15 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
         nes.nes_mapper.mapper159.irq_counter -= cycles;
     };
 }
-unsafe fn nes_mapper_write_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write_sram(nes: &mut nes, address: u16, data: u8) {
     nes_mapper_write(nes, address, data);
 }
 pub unsafe fn nes_mapper159_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M159Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_write_sram);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M159Write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M159WriteSram);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M159ReadSram);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M159CpuClock);
     NES_OK
 }

@@ -43,14 +43,14 @@ unsafe fn mapper31_sync_banks(nes: &mut nes) {
         *source = PrgBank::Mapper31(bank as u8);
     }
 }
-unsafe fn mapper31_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper31_state_reapply(nes: &mut nes) {
     let regs = nes.nes_mapper.mapper31.regs;
     for i in 0..8_u8 {
         mapper31_load_4k(nes, i, regs[usize::from(i)]);
     }
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper31.regs = [0; 8];
     nes.nes_mapper.mapper31.prg_buf.fill(0);
     let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
@@ -61,18 +61,18 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper31_sync_banks(nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
     if (0x5000..=0x5fff).contains(&address) {
         let slot = (address & 0x7) as u8;
         mapper31_load_4k(nes, slot, data);
         mapper31_sync_banks(nes);
     }
 }
-unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
+pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
 pub unsafe fn nes_mapper31_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper31_state_reapply);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu_write);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M31Init);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M31StateReapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M31Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M31ApuWrite);
     0_i32
 }

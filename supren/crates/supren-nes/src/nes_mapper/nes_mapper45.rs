@@ -157,7 +157,7 @@ unsafe fn mapper45_update_banks(nes: &mut nes) {
         );
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper45 = mapper45_t {
         bank_select: 0,
         bank_values: [0; 8],
@@ -190,7 +190,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper45_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xe001_u32 {
         32768 => {
             nes.nes_mapper.mapper45.bank_select = data;
@@ -228,7 +228,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         40961 | _ => {}
     };
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     if nes.nes_mapper.mapper45.regs[3_usize] as u32 & 0x40_u32 == 0_u32 {
         nes.nes_mapper.mapper45.regs[(nes.nes_mapper.mapper45.latch_pos as u32 & 3_u32) as usize] =
             data;
@@ -237,7 +237,7 @@ unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
         mapper45_update_banks(nes);
     }
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     if address as u32 & 0xf000_u32 == 0x5000_u32 {
         let bit: u16 = ((1_u32)
             << (nes.nes_mapper.mapper45.protect_index as u32 & 7_u32).wrapping_add(4_u32))
@@ -250,7 +250,7 @@ unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     }
     0_u8
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -265,10 +265,10 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     nes.nes_mapper.mapper45.irq_reload = 0_u8;
 }
 pub unsafe fn nes_mapper45_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M45Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M45Write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M45Sram);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M45ReadApu);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M45Hsync);
     NES_OK
 }

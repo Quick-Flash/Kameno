@@ -68,7 +68,7 @@ unsafe fn mapper21_update_prg(nes: &mut nes) {
     );
     nes_load_prgrom_8k(3_u8, prg_banks.wrapping_sub(1), nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper21 = mapper21_register_t {
         prg: [0; 2],
         chr: [0; 8],
@@ -115,7 +115,7 @@ static mut vrc4_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let reg: u16 = mapper21_decode_addr(address);
     match reg & 0xf003 {
         32768..=32771 => {
@@ -174,7 +174,7 @@ unsafe fn mapper21_irq_tick(nes: &mut nes) {
         nes.nes_mapper.mapper21.irq_counter = nes.nes_mapper.mapper21.irq_counter.wrapping_add(1);
     };
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
     if nes.nes_mapper.mapper21.irq_enable == 0 {
         return;
     }
@@ -200,8 +200,8 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
     }
 }
 pub unsafe fn nes_mapper21_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M21Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M21Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M21CpuClock);
     NES_OK
 }

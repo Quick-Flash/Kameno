@@ -37,7 +37,7 @@ unsafe fn mapper41_update_banks(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, prg as u16, nes);
     nes_load_chrrom_8k(0_u8, chr as u16, nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper41 = mapper41_t {
         outer: 0,
         inner_chr: 0,
@@ -46,22 +46,22 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     mapper41_update_banks(nes);
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     if address as u32 <= 0x67ff_u32 {
         nes.nes_mapper.mapper41.outer = (data as u32 & 0x7f_u32) as u8;
         mapper41_update_banks(nes);
     }
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     if nes.nes_mapper.mapper41.outer as u32 & 0x40_u32 != 0 {
         nes.nes_mapper.mapper41.inner_chr = (data as u32 & 0x3_u32) as u8;
         mapper41_update_banks(nes);
     }
 }
 pub unsafe fn nes_mapper41_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M41Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M41Sram);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M41Write);
     NES_OK
 }

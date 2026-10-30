@@ -49,7 +49,7 @@ unsafe fn mapper18_update_chr(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper18 = nes_mapper18_t {
         prg: [0, 1, 2],
         chr: [0, 1, 2, 3, 4, 5, 6, 7],
@@ -73,7 +73,7 @@ unsafe fn mapper18_reload_irq(nes: &mut nes) {
     nes.nes_cpu.irq_pending = 0_u8;
     nes.nes_mapper.mapper18.irq_counter = nes.nes_mapper.mapper18.irq_latch;
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let nibble_sel = address & 1;
     match address & 0xf000 {
         32768 => {
@@ -153,7 +153,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper18.irq_enable == 0 || cycles == 0 {
         return;
     }
@@ -170,9 +170,9 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     };
 }
 pub unsafe fn nes_mapper18_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M18Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M18Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M18CpuClock);
     NES_OK
 }

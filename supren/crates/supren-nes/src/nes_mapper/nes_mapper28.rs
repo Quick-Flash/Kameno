@@ -71,7 +71,7 @@ unsafe fn mapper28_update_banks(nes: &mut nes) {
         }
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper28 = mapper28_t {
         regs: [0, 0, 0, 0xc],
         reg_sel: 0,
@@ -83,20 +83,20 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper28_update_banks(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if address == 0x5100 {
         nes.nes_mapper.mapper28.reg_sel = data & 0x3;
     }
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     let reg_sel = usize::from(nes.nes_mapper.mapper28.reg_sel);
     nes.nes_mapper.mapper28.regs[reg_sel] = data;
     mapper28_update_banks(nes);
 }
 pub unsafe fn nes_mapper28_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M28Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M28Apu);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M28Write);
     NES_OK
 }

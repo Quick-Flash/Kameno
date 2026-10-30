@@ -22,13 +22,13 @@ static mapper97_mirror: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_ONE_SCREEN1,
 ];
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     let last_bank = (nes.nes_rom.prg_rom_size as u32).wrapping_sub(1_u32) as u16;
     nes_load_prgrom_16k(0_u8, last_bank, nes);
     nes_load_prgrom_16k(1_u8, last_bank, nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     nes_load_prgrom_16k(1_u8, (data as u32 & 0xf_u32) as u16, nes);
     let mirror_type = if nes.nes_rom.four_screen == 0 {
         Some(mapper97_mirror[((data >> 6) & 0x3) as usize])
@@ -41,7 +41,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
 }
 pub unsafe fn nes_mapper97_init(nes: &mut nes) -> i32 {
     let core = nes;
-    core.nes_mapper.mapper_init = Some(nes_mapper_init);
-    core.nes_mapper.mapper_write = Some(nes_mapper_write);
+    core.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M97Init);
+    core.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M97Write);
     NES_OK
 }

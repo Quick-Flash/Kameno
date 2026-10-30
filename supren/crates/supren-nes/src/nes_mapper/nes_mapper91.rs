@@ -30,7 +30,7 @@ unsafe fn mapper91_load_chr2(nes: &mut nes, slot: u8, bank: u8) {
         nes,
     );
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper91 = mapper91_register_t {
         chr: [0; 4],
         prg: [0; 2],
@@ -46,7 +46,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
         mapper91_load_chr2(nes, slot, 0);
     }
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0x7003_u32 {
         24576 => {
             nes.nes_mapper.mapper91.chr[0_usize] = data;
@@ -84,7 +84,7 @@ unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if nes.nes_mapper.mapper91.irq_enable == 0 {
         return;
     }
@@ -96,8 +96,8 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     }
 }
 pub unsafe fn nes_mapper91_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M91Init);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M91Sram);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M91Hsync);
     NES_OK
 }

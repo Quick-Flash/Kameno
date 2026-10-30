@@ -32,7 +32,7 @@ unsafe fn mapper142_apply(nes: &mut nes) {
     nes_load_prgrom_8k(2_u8, nes.nes_mapper.mapper142.prg[2_usize] as u16, nes);
     nes_load_prgrom_8k(3_u8, last_8k, nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     let state = &mut nes.nes_mapper.mapper142;
     state.irq_reload = 0;
     state.irq_counter = 0;
@@ -43,7 +43,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     mapper142_apply(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf000_u32 {
         32768 => {
             nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
@@ -100,7 +100,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     if nes.nes_mapper.mapper142.use_rom == 0 {
         return nes.nes_mapper.mapper142.sram[usize::from(address & 0x1fff)];
     }
@@ -115,7 +115,7 @@ unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     )
     .unwrap_or(0)
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     let mut next: u32 = 0;
     if nes.nes_mapper.mapper142.irq_control as u32 & 0x2_u32 == 0_u32 || cycles as u32 == 0_u32 {
         return;
@@ -130,14 +130,14 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
         nes.nes_mapper.mapper142.irq_counter = next as u16;
     };
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper142_apply(nes);
 }
 pub unsafe fn nes_mapper142_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M142Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M142Write);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M142ReadSram);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M142CpuClock);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M142StateReapply);
     NES_OK
 }

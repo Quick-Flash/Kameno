@@ -63,7 +63,7 @@ unsafe fn mapper151_update_banks(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper151 = mapper151_t {
         prg: [0; 3],
         chr: [0; 2],
@@ -76,7 +76,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper151_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf000_u32 {
         32768 => {
             nes.nes_mapper.mapper151.prg[0_usize] = (data as u32 & 0xf_u32) as u8;
@@ -103,7 +103,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     };
 }
 pub unsafe fn nes_mapper151_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M151Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M151Write);
     NES_OK
 }

@@ -197,7 +197,7 @@ static mut jy_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf007_u32 {
         32768..=32775 => {
             nes.nes_mapper.mapper90.prg[(address as u32 & 0x3_u32) as usize] =
@@ -283,7 +283,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         mapper90_clock_irq(nes);
     }
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     match address as u32 & 0xf803_u32 {
         20480 => 0_u8,
         22528 => nes
@@ -300,7 +300,7 @@ unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
         _ => 0_u8,
     }
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xf803_u32 {
         22528 => {
             nes.nes_mapper.mapper90.multiply_value1 = data;
@@ -350,7 +350,7 @@ unsafe fn mapper90_clock_irq(nes: &mut nes) {
         }
     }
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
     if nes.nes_mapper.mapper90.irq_source != MAPPER90_IRQ_CPU_CLOCK as u8 {
         return;
     }
@@ -363,7 +363,7 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
         mapper90_clock_irq(nes);
     }
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -386,7 +386,7 @@ unsafe fn mapper90_init_mirroring(nes: &mut nes) {
         nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper90 = mapper90_register_t {
         prg: [0; 4],
         chr_low: [0; 8],
@@ -414,11 +414,11 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper90_init_mirroring(nes);
 }
 pub unsafe fn nes_mapper90_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M90Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M90Write);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M90ReadApu);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M90Apu);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M90CpuClock);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M90Hsync);
     NES_OK
 }

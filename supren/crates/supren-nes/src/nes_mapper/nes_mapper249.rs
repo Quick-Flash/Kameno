@@ -112,7 +112,7 @@ unsafe fn mapper249_update_banks(nes: &mut nes) {
         i_0 = i_0.wrapping_add(1);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper249 = mapper249_t {
         bank_select: 0,
         bank_values: [0, 0, 0, 0, 0, 0, 0, 1],
@@ -131,7 +131,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper249_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if address as u32 == 0x5000_u32 {
         nes.nes_mapper.mapper249.ex_reg = data;
         mapper249_update_banks(nes);
@@ -176,7 +176,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         40961 | _ => {}
     };
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -190,14 +190,14 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     }
     nes.nes_mapper.mapper249.irq_reload = 0_u8;
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper249_update_banks(nes);
 }
 pub unsafe fn nes_mapper249_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M249Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M249Write);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M249Hsync);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M249StateReapply);
     NES_OK
 }

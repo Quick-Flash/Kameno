@@ -805,7 +805,7 @@ pub unsafe fn nes_load_rom(nes: &mut nes, rom: &[u8]) -> i32 {
         return NES_ERROR;
     }
     if let Some(init) = nes.nes_mapper.mapper_init {
-        init(nes);
+        init.call(nes);
     }
     nes_rom_apply_mirror_override(nes);
     if trainer_len != 0 {
@@ -816,10 +816,8 @@ pub unsafe fn nes_load_rom(nes: &mut nes, rom: &[u8]) -> i32 {
 }
 #[cfg(not(target_os = "none"))]
 pub unsafe fn nes_unload_rom(nes: &mut nes) -> i32 {
-    if nes.nes_mapper.mapper_deinit.is_some() {
-        nes.nes_mapper
-            .mapper_deinit
-            .expect("non-null function pointer")(nes);
+    if let Some(deinit) = nes.nes_mapper.mapper_deinit {
+        deinit.call(nes);
     }
     nes.rom_image = None;
     NES_OK

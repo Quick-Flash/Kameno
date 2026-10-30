@@ -55,11 +55,11 @@ unsafe fn mapper77_sync(nes: &mut nes) {
     }
     mapper77_map_chr_ram(nes);
 }
-unsafe fn mapper77_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper77_state_reapply(nes: &mut nes) {
     mapper77_sync(nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper77 = nes_mapper77_t {
         latch: 0,
         chr_ram: [0; 6144],
@@ -67,7 +67,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper77_sync(nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     if let Some(byte) = nes_prg_bank_byte(
         nes,
         ((address >> 13) - 4) as usize,
@@ -79,8 +79,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     mapper77_sync(nes);
 }
 pub unsafe fn nes_mapper77_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper77_state_reapply);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M77Init);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M77StateReapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M77Write);
     NES_OK
 }

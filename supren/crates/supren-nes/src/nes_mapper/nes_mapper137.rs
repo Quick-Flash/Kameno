@@ -66,7 +66,7 @@ unsafe fn mapper137_update_banks(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper137 = mapper137_t {
         regs: [0; 8],
         reg_sel: 0,
@@ -75,7 +75,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     mapper137_update_banks(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if address as u32 & 0xff_u32 == 0_u32 {
         nes.nes_mapper.mapper137.reg_sel = (data as u32 & 0x7_u32) as u8;
     } else if address as u32 & 0xff_u32 == 0x1_u32 {
@@ -85,7 +85,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     }
 }
 pub unsafe fn nes_mapper137_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M137Init);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M137Apu);
     NES_OK
 }

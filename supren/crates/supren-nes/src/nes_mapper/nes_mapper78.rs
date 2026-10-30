@@ -22,7 +22,7 @@ fn mapper78_is_holy_diver(nes: &nes) -> bool {
         || nes.nes_rom.rom_crc == 0x564f7161_u32
         || nes.nes_rom.rom_crc == 0xe2ab58ba_u32
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(
         1_u8,
@@ -39,7 +39,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     data &= nes_prg_bank_byte(
         nes,
         ((address >> 13) - 4) as usize,
@@ -71,7 +71,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     };
 }
 pub unsafe fn nes_mapper78_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M78Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M78Write);
     NES_OK
 }

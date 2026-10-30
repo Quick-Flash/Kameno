@@ -53,7 +53,7 @@ unsafe fn mapper51_apply(nes: &mut nes) {
         }) as u32,
     );
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper51 = mapper51_t {
         bank: 0,
         mode: 1,
@@ -76,13 +76,13 @@ unsafe fn mapper51_write_register(nes: &mut nes, address: u16, data: u8) {
     }
     mapper51_apply(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     mapper51_write_register(nes, address, data);
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     mapper51_write_register(nes, address, data);
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     let offset: u16 = (address as u32 & 0x1fff_u32) as u16;
     let total_8k: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
     let mut page: u16 = nes.nes_mapper.mapper51.window_page;
@@ -95,14 +95,14 @@ unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     )
     .unwrap_or(0)
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper51_apply(nes);
 }
 pub unsafe fn nes_mapper51_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M51Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M51Write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M51Sram);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M51ReadSram);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M51StateReapply);
     NES_OK
 }

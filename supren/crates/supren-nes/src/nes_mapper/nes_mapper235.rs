@@ -82,7 +82,7 @@ fn nes_mapper_read_prg(mapper: &mut mapper235_t, _address: u16) -> Option<u8> {
     }
     None
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper235 = mapper235_t {
         cmd: 0,
         unrom_data: 0,
@@ -94,19 +94,19 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper235_sync(nes);
     nes.nes_mapper.mapper_read_prg = Some(nes_mapper_read_prg);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     nes.nes_mapper.mapper235.cmd = address;
     nes.nes_mapper.mapper235.unrom_data = data;
     nes.nes_mapper.mapper235.last_data = data;
     mapper235_sync(nes);
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper235_sync(nes);
 }
 pub unsafe fn nes_mapper235_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M235Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M235Write);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M235StateReapply);
     NES_OK
 }
 

@@ -34,7 +34,7 @@ unsafe fn mapper143_update_banks(nes: &mut nes) {
         nes,
     );
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper143 = mapper143_t {
         reg: 0,
         prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
@@ -42,16 +42,16 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     mapper143_update_banks(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
     nes.nes_mapper.mapper143.reg = data;
     mapper143_update_banks(nes);
 }
-unsafe fn nes_mapper_read_apu(_nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(_nes: &mut nes, address: u16) -> u8 {
     ((address as u32 ^ 0x41_u32) & 0xff_u32) as u8
 }
 pub unsafe fn nes_mapper143_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M143Init);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M143Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M143ReadApu);
     NES_OK
 }

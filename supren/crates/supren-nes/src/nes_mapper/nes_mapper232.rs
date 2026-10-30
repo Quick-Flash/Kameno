@@ -19,12 +19,12 @@ unsafe fn mapper232_update(nes: &mut nes) {
     nes_load_prgrom_16k(0_u8, inner as u16, nes);
     nes_load_prgrom_16k(1_u8, last as u16, nes);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper232 = mapper232_reg_t { outer: 3, inner: 0 };
     mapper232_update(nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if (address as u32) < 0xc000_u32 {
         nes.nes_mapper.mapper232.outer = ((data as i32 >> 3_i32) as u32 & 0x3_u32) as u8;
     } else {
@@ -33,8 +33,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     mapper232_update(nes);
 }
 pub unsafe fn nes_mapper232_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M232Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M232Write);
     NES_OK
 }

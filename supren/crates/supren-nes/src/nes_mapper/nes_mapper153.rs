@@ -65,7 +65,7 @@ unsafe fn mapper153_rebuild_prg_bank_select(m: &mut mapper153_t) {
     }
     m.prg_bank_select = (sel as u32 & 0x10_u32) as u8;
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper153 = mapper153_t {
         chr: [0; 8],
         prg_page: 0,
@@ -86,7 +86,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
     mapper153_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if (address as u32) < 0x8000_u32 {
         return;
     }
@@ -140,7 +140,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper153.irq_enabled == 0 {
         return;
     }
@@ -153,14 +153,14 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
             (nes.nes_mapper.mapper153.irq_counter as i32 - cycles as i32) as u16;
     };
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
     mapper153_update_banks(nes);
 }
 pub unsafe fn nes_mapper153_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M153Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M153Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M153CpuClock);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M153StateReapply);
     NES_OK
 }

@@ -231,7 +231,7 @@ unsafe fn mapper5_apply_chr_bg(nes: &mut nes) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper5.reset();
     nes.nes_mapper.mapper5.prg_bank_count = nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
     let chr_count = nes.nes_rom.chr_rom_size.wrapping_mul(8);
@@ -258,7 +258,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
 
     nes.nes_mapper.mapper_chr_hi = nes.nes_mapper.mapper5.chr_hi;
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     if address <= 0x5015 {
         nes_apu_expansion_write(nes, address, data);
     }
@@ -341,7 +341,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     let mapper_reg = &mut nes.nes_mapper.mapper5;
     if address as u32 == 0x5010_u32 || address as u32 == 0x5015_u32 {
         return nes_apu_expansion_read(nes, address);
@@ -374,8 +374,8 @@ unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     }
     0_u8
 }
-unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         nes.nes_mapper.mapper5.in_frame = 0;
         nes.nes_mapper.mapper5.scanline_counter = 0;
@@ -391,11 +391,11 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     nes.nes_mapper.mapper5.scanline_counter =
         nes.nes_mapper.mapper5.scanline_counter.wrapping_add(1);
 }
-unsafe fn nes_mapper_vsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_vsync(nes: &mut nes) {
     nes.nes_mapper.mapper5.in_frame = 0;
     nes.nes_mapper.mapper5.scanline_counter = 0;
 }
-unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
+pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
     if nes.nes_mapper.mapper5.chr_bank_count == 0 {
         return;
     }
@@ -409,19 +409,19 @@ unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
         mapper5_apply_chr_sprite(nes);
     };
 }
-unsafe fn mapper5_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper5_state_reapply(nes: &mut nes) {
     mapper5_update_nametables(nes);
     mapper5_update_prg(nes);
 }
 pub unsafe fn nes_mapper5_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
-    nes.nes_mapper.mapper_vsync = Some(nes_mapper_vsync);
-    nes.nes_mapper.mapper_render_screen = Some(nes_mapper_render_screen);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper5_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M5Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M5Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M5Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M5ReadApu);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M5Hsync);
+    nes.nes_mapper.mapper_vsync = Some(crate::hooks::VsyncHook::M5Vsync);
+    nes.nes_mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::M5RenderScreen);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M5StateReapply);
     nes.nes_mapper.mapper_audio = NES_APU_EXP_MMC5 as u8;
     NES_OK
 }

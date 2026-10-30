@@ -201,7 +201,7 @@ unsafe fn mapper205_update_banks(nes: &mut nes) {
         );
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper205 = mapper205_t {
         bank_select: 0,
         bank_values: [0; 8],
@@ -222,7 +222,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     }
     mapper205_update_banks(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xe001_u32 {
         32768 => {
             nes.nes_mapper.mapper205.bank_select = data;
@@ -262,7 +262,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         40961 | _ => {}
     };
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     if nes.nes_mapper.mapper205.locked != 0 {
         return;
     }
@@ -272,7 +272,7 @@ unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     nes.nes_mapper.mapper205.outer = (data as u32 & 0xf_u32) as u8;
     mapper205_update_banks(nes);
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
         return;
     }
@@ -287,10 +287,10 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     nes.nes_mapper.mapper205.irq_reload = 0_u8;
 }
 pub unsafe fn nes_mapper205_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M205Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M205Write);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M205Sram);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M205Hsync);
     NES_OK
 }

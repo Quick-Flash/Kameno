@@ -69,7 +69,7 @@ unsafe fn mapper69_update_chr(nes: &mut nes) {
         i += 1;
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper69 = nes_mapper69_t {
         reg_select: 0,
         prg: [0, 1, 2],
@@ -86,7 +86,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper69_update_prg(nes);
     mapper69_update_chr(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
     if address < 0xa000 {
         nes.nes_mapper.mapper69.reg_select = data & 0xf;
@@ -147,7 +147,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     if nes.nes_mapper.mapper69.prg6_ram_en != 0 {
         return crate::nes_rom::nes_sram_read(&nes.nes_rom, usize::from(address & 0x1fff))
             .unwrap_or(0xff);
@@ -160,7 +160,7 @@ unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     }
     0xff_u8
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper69.irq_timer_en == 0 {
         return;
     }
@@ -171,10 +171,10 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     }
 }
 pub unsafe fn nes_mapper69_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M69Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M69Write);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M69ReadSram);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M69CpuClock);
     nes.nes_mapper.mapper_audio = NES_APU_EXP_S5B as u8;
     NES_OK
 }

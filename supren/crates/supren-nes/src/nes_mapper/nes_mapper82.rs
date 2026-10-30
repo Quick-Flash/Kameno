@@ -64,7 +64,7 @@ unsafe fn mapper82_update_chr(nes: &mut nes) {
         );
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper82 = mapper82_register {
         chr: [0; 6],
         ram_permission: [0; 3],
@@ -81,7 +81,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     );
     mapper82_update_chr(nes);
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     match address as i32 {
         32496..=32501 => {
             nes.nes_mapper.mapper82.chr[(address as u32 & 0x7_u32) as usize] = data;
@@ -118,8 +118,8 @@ unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     };
 }
 pub unsafe fn nes_mapper82_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M82Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M82Sram);
     NES_OK
 }

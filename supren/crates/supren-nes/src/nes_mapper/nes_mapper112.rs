@@ -23,7 +23,7 @@ pub struct mapper112_register_t {
     pub chr: [u8; 6],
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper112 = mapper112_register_t {
         reg_select: 0,
         prg: [0; 2],
@@ -48,7 +48,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
         }
     };
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xe000_u32 {
         32768 => {
             nes.nes_mapper.mapper112.reg_select = (data as u32 & 0x7_u32) as u8;
@@ -124,8 +124,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     };
 }
 pub unsafe fn nes_mapper112_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M112Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M112Write);
     NES_OK
 }

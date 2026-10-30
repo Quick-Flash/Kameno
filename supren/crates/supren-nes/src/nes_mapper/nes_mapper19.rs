@@ -78,7 +78,7 @@ unsafe fn mapper19_update_nt(nes: &mut nes) {
         i = i.wrapping_add(1);
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper19 = nes_mapper19_t {
         prg: [0; 3],
         chr: [0; 8],
@@ -112,7 +112,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     mapper19_update_chr(nes);
     mapper19_update_nt(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let reg = address & 0xf800;
     nes_apu_expansion_write(nes, address, data);
     if (0x8000..=0xb800).contains(&reg) {
@@ -147,7 +147,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
     match address as u32 & 0xf800_u32 {
         18432 => {
@@ -174,7 +174,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     match address as u32 & 0xf800_u32 {
         18432 => {
             let data: u8 = nes.nes_mapper.mapper19.iram
@@ -194,7 +194,7 @@ unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
         _ => 0_u8,
     }
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper19.irq_enable == 0 {
         return;
     }
@@ -207,18 +207,18 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
             nes.nes_mapper.mapper19.irq_counter.wrapping_add(cycles) & 0x7fff;
     };
 }
-unsafe fn mapper19_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper19_state_reapply(nes: &mut nes) {
     mapper19_update_prg(nes);
     mapper19_update_chr(nes);
     mapper19_update_nt(nes);
 }
 pub unsafe fn nes_mapper19_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper19_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M19Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M19Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M19Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M19ReadApu);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M19CpuClock);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M19StateReapply);
     nes.nes_mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

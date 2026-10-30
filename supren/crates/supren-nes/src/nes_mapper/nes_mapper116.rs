@@ -183,7 +183,7 @@ unsafe fn mapper116_update_mmc3(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper116 = mapper116_t {
         mode: 0,
         bank_select: 0,
@@ -206,7 +206,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper116.mode = 1_u8;
     mapper116_update_mmc3(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if data as u32 & 0x80_u32 != 0 {
         nes.nes_mapper.mapper116.mode = (data >> 5) & 0x3;
     }
@@ -246,7 +246,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         nes_load_prgrom_32k(0_u8, 0_u16, nes);
     };
 }
-unsafe fn nes_mapper_hsync(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if nes.nes_mapper.mapper116.mode as u32 != 1_u32 {
         return;
     }
@@ -261,9 +261,9 @@ unsafe fn nes_mapper_hsync(nes: &mut nes) {
     }
 }
 pub unsafe fn nes_mapper116_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M116Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_hsync = Some(nes_mapper_hsync);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M116Write);
+    nes.nes_mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M116Hsync);
     NES_OK
 }

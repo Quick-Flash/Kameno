@@ -44,7 +44,7 @@ unsafe fn mapper85_set_chr_bank(nes: &mut nes, slot: u8, bank: u8) {
         nes.nes_ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;
     };
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper85 = mapper85_register_t {
         prg: [0; 3],
         chr: [0; 8],
@@ -75,7 +75,7 @@ static mut vrc7_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-unsafe fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
     if address as u32 & 0x10_u32 != 0 && address as u32 & 0xf010_u32 != 0x9010_u32 {
         address = ((address as u32 | 0x8_u32) & !(0x10_u32)) as u16;
     }
@@ -142,7 +142,7 @@ unsafe fn mapper85_irq_tick(nes: &mut nes) {
         nes_cpu_irq(nes);
     }
 }
-unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
+pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
     if nes.nes_mapper.mapper85.irq_enable == 0 {
         return;
     }
@@ -168,8 +168,8 @@ unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
 }
 pub unsafe fn nes_mapper85_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_audio = NES_APU_EXP_VRC7 as u8;
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_cpu_clock = Some(nes_mapper_cpu_clock);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M85Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M85Write);
+    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M85CpuClock);
     NES_OK
 }

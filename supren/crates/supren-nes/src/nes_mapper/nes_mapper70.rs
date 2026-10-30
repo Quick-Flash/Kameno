@@ -24,7 +24,7 @@ pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper70_uses_mirroring_control(nes: &nes) -> u8 {
     u8::from(nes.nes_rom.prg_rom_size <= 8)
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper70 = nes_mapper70_t {
         mirroring_control: 0,
     };
@@ -38,7 +38,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
     if mirror_control != 0 {
         if data as u32 & 0x80_u32 != 0 {
@@ -63,8 +63,8 @@ unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     nes_load_chrrom_8k(0_u8, u16::from(data & 0x0f), nes);
 }
 pub unsafe fn nes_mapper70_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M70Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M70Write);
     NES_OK
 }

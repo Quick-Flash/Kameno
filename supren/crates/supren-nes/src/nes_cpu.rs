@@ -113,13 +113,9 @@ fn nes_write_joypad(nes: &mut nes, data: u8) {
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_mapper_cpu_tick")
 )]
 fn nes_mapper_cpu_tick(nes: &mut nes, cycles: u16) {
-    if cycles != 0 && nes.nes_mapper.mapper_cpu_clock.is_some() {
+    if let (true, Some(hook)) = (cycles != 0, nes.nes_mapper.mapper_cpu_clock) {
         // SAFETY: mapper callback is installed by mapper initialization.
-        unsafe {
-            nes.nes_mapper
-                .mapper_cpu_clock
-                .expect("non-null function pointer")(nes, cycles);
-        }
+        unsafe { hook.call(nes, cycles) };
     }
 }
 #[inline(never)]
@@ -218,12 +214,8 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
                 return nes_read_joypad(nes, address);
             } else if address < 0x4016 {
                 return nes_read_apu_register(&mut nes.nes_apu, address);
-            } else if address >= 0x4020 && nes.nes_mapper.mapper_read_apu.is_some() {
-                return unsafe {
-                    nes.nes_mapper
-                        .mapper_read_apu
-                        .expect("non-null function pointer")(nes, address)
-                };
+            } else if let (true, Some(hook)) = (address >= 0x4020, nes.nes_mapper.mapper_read_apu) {
+                return unsafe { hook.call(nes, address) };
             }
             0
         }
@@ -233,7 +225,7 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
                 return 0;
             }
             if let Some(read_sram) = nes.nes_mapper.mapper_read_sram {
-                return unsafe { read_sram(nes, address) };
+                return unsafe { read_sram.call(nes, address) };
             }
             nes_read_sram_bus(&nes.nes_rom, nes.bus.host, address)
         }
@@ -475,13 +467,12 @@ fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
             return;
         }
         16384 => {
-            if (address as u32) < 0x4018_u32 && nes.nes_mapper.mapper_io_write.is_some() {
+            if let (true, Some(hook)) = (
+                (address as u32) < 0x4018_u32,
+                nes.nes_mapper.mapper_io_write,
+            ) {
                 // SAFETY: mapper setup installs this callback before emulation.
-                unsafe {
-                    nes.nes_mapper
-                        .mapper_io_write
-                        .expect("non-null function pointer")(nes, address, data)
-                };
+                unsafe { hook.call(nes, address, data) };
             }
             if address as i32 == 0x4016_i32 {
                 nes_write_joypad(nes, data);
@@ -528,13 +519,11 @@ fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
             } else if (address as i32) < 0x4016_i32 || address as i32 == 0x4017_i32 {
                 let frame_rate = nes.timing.frame_rate;
                 nes_write_apu_register(&mut nes.nes_apu, frame_rate, address, data);
-            } else if address as i32 >= 0x4020_i32 && nes.nes_mapper.mapper_apu.is_some() {
+            } else if let (true, Some(hook)) =
+                (address as i32 >= 0x4020_i32, nes.nes_mapper.mapper_apu)
+            {
                 // SAFETY: mapper setup installs this callback before emulation.
-                unsafe {
-                    nes.nes_mapper
-                        .mapper_apu
-                        .expect("non-null function pointer")(nes, address, data)
-                };
+                unsafe { hook.call(nes, address, data) };
             }
             return;
         }
@@ -547,18 +536,16 @@ fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
             let mapper_sram = (nes).nes_mapper.mapper_sram;
             if let Some(write_sram) = mapper_sram {
                 // SAFETY: mapper setup installs callbacks with valid NES state.
-                unsafe { write_sram(nes, address, data) };
+                unsafe { write_sram.call(nes, address, data) };
             }
             nes_write_sram_bus(&mut nes.nes_rom, nes.bus.host, address, data);
             return;
         }
         32768 | 40960 | 49152 | 57344 => {
-            // SAFETY: mapper setup installs this callback before emulation.
-            unsafe {
-                nes.nes_mapper
-                    .mapper_write
-                    .expect("non-null function pointer")(nes, address, data)
-            };
+            if let Some(hook) = nes.nes_mapper.mapper_write {
+                // SAFETY: mapper setup installs this callback before emulation.
+                unsafe { hook.call(nes, address, data) };
+            }
         }
         _ => return,
     }

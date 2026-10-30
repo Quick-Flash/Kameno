@@ -38,22 +38,22 @@ unsafe fn mapper231_update(nes: &mut nes) {
         );
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper231 = mapper231_register_t { last_addr: 0 };
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     mapper231_update(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     nes.nes_mapper.mapper231.last_addr = address;
     mapper231_update(nes);
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper231_update(nes);
 }
 pub unsafe fn nes_mapper231_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M231Init);
     nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M231Write);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M231StateReapply);
     NES_OK
 }

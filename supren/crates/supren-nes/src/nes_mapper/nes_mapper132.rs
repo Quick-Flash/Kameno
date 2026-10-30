@@ -51,7 +51,7 @@ unsafe fn mapper132_txc_write(m: &mut mapper132_t, address: u16, value: u8) {
         m.output = (m.accumulator as u32 & 0xf_u32 | (m.inverter as u32 & 0x8_u32) << 1_i32) as u8;
     };
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     mapper132_txc_write(
         &mut nes.nes_mapper.mapper132,
         address,
@@ -59,7 +59,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     );
     mapper132_update_state(nes);
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     mapper132_txc_write(
         &mut nes.nes_mapper.mapper132,
         address,
@@ -67,7 +67,7 @@ unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     );
     mapper132_update_state(nes);
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     let m = &nes.nes_mapper.mapper132;
     let mut value: u8 = 0_u8;
     if address as u32 & 0x103_u32 == 0x100_u32 {
@@ -79,7 +79,7 @@ unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     mapper132_update_state(nes);
     value
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper132 = mapper132_t {
         accumulator: 0,
         inverter: 0,
@@ -90,14 +90,14 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     mapper132_update_state(nes);
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper132_update_state(nes);
 }
 pub unsafe fn nes_mapper132_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M132Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M132Write);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M132Apu);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M132ReadApu);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M132StateReapply);
     NES_OK
 }

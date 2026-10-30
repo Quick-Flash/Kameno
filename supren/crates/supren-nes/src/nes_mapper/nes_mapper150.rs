@@ -45,7 +45,7 @@ unsafe fn mapper150_update(nes: &mut nes) {
         }
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper150 = mapper150_t {
         regs: [0; 8],
         current: 0,
@@ -68,10 +68,10 @@ unsafe fn mapper150_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     mapper150_write(nes, address, data);
 }
-unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     mapper150_write(nes, address, data);
 }
 unsafe fn ns_mapper150_read(nes: &mut nes, address: u16) -> u8 {
@@ -81,21 +81,21 @@ unsafe fn ns_mapper150_read(nes: &mut nes, address: u16) -> u8 {
     }
     0_u8
 }
-unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     ns_mapper150_read(nes, address)
 }
-unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     ns_mapper150_read(nes, address)
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper150_update(nes);
 }
 pub unsafe fn nes_mapper150_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_apu = Some(nes_mapper_apu);
-    nes.nes_mapper.mapper_sram = Some(nes_mapper_sram);
-    nes.nes_mapper.mapper_read_apu = Some(nes_mapper_read_apu);
-    nes.nes_mapper.mapper_read_sram = Some(nes_mapper_read_sram);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M150Init);
+    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M150Apu);
+    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M150Sram);
+    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M150ReadApu);
+    nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M150ReadSram);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M150StateReapply);
     NES_OK
 }

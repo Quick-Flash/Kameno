@@ -102,7 +102,7 @@ unsafe fn mapper68_update_nt(nes: &mut nes) {
         _ => {}
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper68 = nes_mapper68_t {
         chr: [0; 4],
         nt_bank: [0; 2],
@@ -129,7 +129,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     };
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address & 0xf000 {
         32768 => {
             nes.nes_mapper.mapper68.chr[0_usize] = data;
@@ -175,12 +175,12 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-unsafe fn mapper68_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper68_state_reapply(nes: &mut nes) {
     mapper68_update_nt(nes);
 }
 pub unsafe fn nes_mapper68_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_state_reapply = Some(mapper68_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M68Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M68Write);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M68StateReapply);
     NES_OK
 }

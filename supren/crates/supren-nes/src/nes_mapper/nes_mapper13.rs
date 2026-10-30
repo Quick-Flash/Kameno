@@ -35,24 +35,24 @@ fn mapper13_select_chr(nes: &mut nes, mut bank: u8) {
         mapper13_map_chr_ram(nes, bank);
     }
 }
-unsafe fn mapper13_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn mapper13_state_reapply(nes: &mut nes) {
     mapper13_select_chr(nes, nes.nes_mapper.mapper13.chr_bank);
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0, 0, nes);
     mapper13_select_chr(nes, 0_u8);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     mapper13_select_chr(nes, data);
     nes.nes_mapper.mapper13.chr_bank = data;
 }
 pub unsafe fn nes_mapper13_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M13Init);
     nes.nes_mapper.mapper13 = mapper13_state_t {
         chr_bank: 0,
         chr_ram: [0; MAPPER13_CHR_RAM_SIZE],
     };
-    nes.nes_mapper.mapper_state_reapply = Some(mapper13_state_reapply);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M13StateReapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M13Write);
     NES_OK
 }

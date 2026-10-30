@@ -32,7 +32,7 @@ unsafe fn mapper96_update_chr(nes: &mut nes) {
         nes.chr_offsets[index + 4] = (page1 * 4096 + page_offset) as u32;
     }
 }
-unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes.nes_mapper.mapper96 = mapper96_register {
         prg_bank: 0,
         outer_chr: 0,
@@ -43,7 +43,7 @@ unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     mapper96_update_chr(nes);
 }
-unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     data = (data as i32
         & nes_prg_bank_byte(
             nes,
@@ -56,7 +56,7 @@ unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     nes.nes_mapper.mapper96.outer_chr = (data as u32 & 0x4_u32) as u8;
     mapper96_update_chr(nes);
 }
-unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
+pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
     let mut addr: u16 = 0;
     if mode as u32 != 1_u32 {
         return;
@@ -82,14 +82,14 @@ unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
         mapper96_update_chr(nes);
     }
 }
-unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper96_update_chr(nes);
 }
 
 pub unsafe fn nes_mapper96_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(nes_mapper_init);
-    nes.nes_mapper.mapper_write = Some(nes_mapper_write);
-    nes.nes_mapper.mapper_render_screen = Some(nes_mapper_render_screen);
-    nes.nes_mapper.mapper_state_reapply = Some(nes_mapper_state_reapply);
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M96Init);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M96Write);
+    nes.nes_mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::M96RenderScreen);
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M96StateReapply);
     NES_OK
 }
