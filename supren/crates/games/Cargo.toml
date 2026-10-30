@@ -27,7 +27,7 @@ supren-games-macros = { path = "../supren-games-macros" }
 # Game Boy emulator core, used by the Game Boy entry.
 supren-gb = { path = "../supren-gb" }
 # NES emulator core, used by the NES entry.
-supren-nes = { path = "../supren-nes", default-features = false, features = ["mapper0", "mapper1", "mapper2", "mapper3", "mapper4", "mapper7", "mapper9"] }
+supren-nes = { path = "../supren-nes", default-features = false, features = ["mapper-all"] }
 
 [target.'cfg(target_os = "none")'.dependencies]
 # Game Boy diagnostics log to the debug console (firmware only).
