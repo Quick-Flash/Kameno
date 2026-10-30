@@ -50,8 +50,18 @@ enum Phase {
     Playing,
 }
 
-/// Session handle stays small; machine, RAM, audio and cache use the
-/// existing exclusive session scratch.
+/// NES page cache: the measured 64 KiB candidate.
+const POOL_BYTES: usize = 64 * 1024;
+
+/// The session's buffers. Any byte pattern is valid.
+#[repr(C)]
+struct Storage {
+    scratch: NesScratch,
+    pool: [u8; POOL_BYTES],
+}
+
+/// The machine, RAM, audio and cache borrow from `storage`, which the
+/// session owns; the session is built in place and never moves.
 pub struct NesLive {
     vm_slot: Option<&'static mut core::mem::MaybeUninit<Nes<'static, NesHost>>>,
     line_ring: Option<&'static super::host::LineRing>,
@@ -84,49 +94,92 @@ pub struct NesLive {
     audio_live: bool,
     dc_q16: i32,
     frame_start_us: u32,
+    /// Lent out by `install_own_scratch`.
+    storage: MaybeUninit<Storage>,
 }
 
-// SAFETY: every reference into session scratch is covered by the exclusive
-// `session_scratch` lease. Only this live session accesses its VM and
-// host context. Only copied line jobs and guarded strip rows reach pixel worker.
+// SAFETY: every reference into the scratch points into this session's own
+// `storage` (or, in tests, leaked allocations). Only this live session
+// accesses its VM and host context. Only copied line jobs and guarded strip
+// rows reach the pixel worker.
 unsafe impl Send for NesLive {}
 
 impl NesLive {
+    /// Writes an idle session at `destination`, holding no scratch;
+    /// `storage` stays uninitialized.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and aligned.
+    #[no_panic]
+    unsafe fn init_empty(destination: *mut Self) {
+        // SAFETY: per the caller; `init_fields!` writes every field but
+        // `storage`, which may stay uninitialized.
+        unsafe {
+            crate::plugin::init_fields!(destination, NesLive {
+                vm_slot: None,
+                line_ring: None,
+                host_slot: None,
+                cache_tables: None,
+                prg_ram: None,
+                chr_ram: None,
+                audio_samples: None,
+                audio_ring: None,
+                profiler: None,
+                roms: None,
+                pool: None,
+                scratch_held: false,
+                store: None,
+                card_held: false,
+                vm_live: false,
+                host_live: false,
+                current: RomName::EMPTY,
+                phase: Phase::Message("NES needs session scratch"),
+                count: 0,
+                selected: 0,
+                buttons: 0,
+                region: Region::Ntsc,
+                frame_started: false,
+                frame_complete: false,
+                frame_next_line: 0,
+                first_draws: 0,
+                stamp: 0,
+                wake_audio: false,
+                audio_live: false,
+                dc_q16: 0,
+                frame_start_us: 0,
+            } in_place { storage });
+        }
+    }
+
+    /// Whole-session value, for the test harness.
+    #[cfg(test)]
     #[no_panic]
     fn empty() -> Self {
-        Self {
-            vm_slot: None,
-            host_slot: None,
-            line_ring: None,
-            cache_tables: None,
-            prg_ram: None,
-            chr_ram: None,
-            audio_samples: None,
-            audio_ring: None,
-            profiler: None,
-            roms: None,
-            pool: None,
-            scratch_held: false,
-            store: None,
-            card_held: false,
-            vm_live: false,
-            host_live: false,
-            current: RomName::EMPTY,
-            phase: Phase::Message("NES needs session scratch"),
-            count: 0,
-            selected: 0,
-            buttons: 0,
-            region: Region::Ntsc,
-            frame_started: false,
-            frame_complete: false,
-            frame_next_line: 0,
-            first_draws: 0,
-            stamp: 0,
-            wake_audio: false,
-            audio_live: false,
-            dc_q16: 0,
-            frame_start_us: 0,
+        let mut session = MaybeUninit::uninit();
+        // SAFETY: `init_empty` initializes every field but `storage`, which
+        // is `MaybeUninit`.
+        unsafe {
+            Self::init_empty(session.as_mut_ptr());
+            session.assume_init()
         }
+    }
+
+    /// Lends the session's own buffers, reset, to the machine.
+    #[no_panic]
+    fn install_own_scratch(&mut self) {
+        let storage = self.storage.as_mut_ptr();
+        // SAFETY: zero bytes are valid buffers. The session is built in place
+        // and never moves, and every borrow is dropped (`clear_scratch`)
+        // before the buffers are lent again or the session ends.
+        let (scratch, pool) = unsafe {
+            storage.write_bytes(0, 1);
+            (
+                &mut *core::ptr::addr_of_mut!((*storage).scratch),
+                &mut *core::ptr::addr_of_mut!((*storage).pool),
+            )
+        };
+        scratch.reset();
+        self.install_scratch(scratch, pool);
     }
 
     #[no_panic]
@@ -145,8 +198,8 @@ impl NesLive {
         } = scratch;
         self.vm_slot = Some(vm);
         self.host_slot = Some(host);
-        // SAFETY: take_nes resets ring before splitting scratch; test EMPTY
-        // also initializes it. Shared borrow stays alive until session release.
+        // SAFETY: `install_own_scratch` resets the ring before splitting the
+        // scratch; test EMPTY also initializes it. Shared borrow stays alive until session release.
         self.line_ring = Some(unsafe { line_ring.assume_init_ref() });
         self.cache_tables = Some(cache_tables);
         self.prg_ram = Some(prg_ram);
@@ -175,20 +228,14 @@ impl NesLive {
         self.scratch_held = false;
     }
 
-    #[panic_unproven(reason = "takes exclusive emulator storage from shared session buffers")]
-    fn ensure_scratch(&mut self) -> bool {
+    /// Lends the buffers again if a previous ROM consumed the borrows.
+    #[no_panic]
+    fn ensure_scratch(&mut self) {
         if self.pool.is_some() && self.vm_slot.is_some() && self.cache_tables.is_some() {
-            return true;
+            return;
         }
-        if self.scratch_held {
-            crate::session_scratch::release();
-            self.clear_scratch();
-        }
-        let Some((scratch, pool)) = crate::session_scratch::take_nes() else {
-            return false;
-        };
-        self.install_scratch(scratch, pool);
-        true
+        self.clear_scratch();
+        self.install_own_scratch();
     }
 
     #[panic_unproven(reason = "calls the firmware's SD card through RomStore")]
@@ -232,10 +279,7 @@ impl NesLive {
             self.phase = Phase::Message("SD card unavailable");
             return;
         };
-        if !self.ensure_scratch() {
-            self.phase = Phase::Message("NES session scratch unavailable");
-            return;
-        }
+        self.ensure_scratch();
         let mut layout = RomLayout {
             len: 0,
             extents: [store::Extent::default(); store::EXTENTS_MAX],
@@ -403,10 +447,7 @@ impl NesLive {
             store::release_card();
             self.card_held = false;
         }
-        if self.scratch_held {
-            crate::session_scratch::release();
-            self.clear_scratch();
-        }
+        self.clear_scratch();
     }
 
     #[panic_unproven(reason = "writes battery RAM to SD before leaving the game")]
@@ -507,6 +548,9 @@ fn init_error(error: InitError) -> &'static str {
 }
 
 impl GamePlugin for NesLive {
+    // In-place construction: the session's buffers are written straight into
+    // the session slot and never become a constructor temporary.
+    const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "NES";
     const SCORES_META: ScoresMeta = ScoresMeta {
         header: b"",
@@ -518,28 +562,35 @@ impl GamePlugin for NesLive {
     type Scores = ();
     type Save = ();
 
-    #[panic_unproven(reason = "takes shared session storage and card service")]
-    fn new_session(_ctx: SessionContext, _data: &GameData<Self>) -> Self {
-        let mut this = Self::empty();
+    /// Whole-session value: for host-side construction only.
+    #[panic_unproven(reason = "calls the firmware's card service through rom_store")]
+    fn new_session(ctx: SessionContext, data: &GameData<Self>) -> Self {
+        let mut session = MaybeUninit::uninit();
+        // SAFETY: `init_session` initializes every field but `storage`,
+        // which is `MaybeUninit`.
+        unsafe {
+            Self::init_session(session.as_mut_ptr(), ctx, data);
+            session.assume_init()
+        }
+    }
+
+    #[inline(never)]
+    #[panic_unproven(reason = "calls the firmware's card service through rom_store")]
+    unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
+        // SAFETY: the caller provides aligned, writable storage for Self that
+        // stays put for the session's life; `init_empty` initializes every
+        // field but `storage`, which is `MaybeUninit`.
+        let this = unsafe {
+            Self::init_empty(destination);
+            &mut *destination
+        };
         this.store = store::rom_store();
         if this.store.is_none() {
             this.phase = Phase::Message("SD card unavailable");
-        } else if let Some((scratch, pool)) = crate::session_scratch::take_nes() {
-            this.install_scratch(scratch, pool);
-            this.phase = Phase::WaitCard;
         } else {
-            this.phase = Phase::Message("NES session is busy");
+            this.install_own_scratch();
+            this.phase = Phase::WaitCard;
         }
-        this
-    }
-
-    #[no_panic]
-    fn initialize_session(
-        slot: &mut crate::plugin::InPlaceSlot<Self>,
-        ctx: SessionContext,
-        data: &GameData<Self>,
-    ) {
-        slot.initialize_value(Self::new_session(ctx, data));
     }
 
     #[panic_unproven(reason = "reads ROM files and initializes the NES core")]
@@ -970,7 +1021,7 @@ mod plugin_bench_tests {
     impl Drop for Harness {
         fn drop(&mut self) {
             self.live.drop_vm();
-            // This harness owns independent allocations, never session_scratch::TAKEN.
+            // This harness lends leaked allocations, not the session's storage.
             self.live.clear_scratch();
         }
     }

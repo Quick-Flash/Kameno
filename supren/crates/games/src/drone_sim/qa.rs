@@ -108,7 +108,6 @@ fn preview_navigation_timing_and_strip_rendering() {
     use crate::plugin::{GameData, GamePlugin, SessionContext, StripBuf};
     let mut data = GameData::<DroneSim>::default();
     let mut session = DroneSim::new_session(SessionContext { now_ms: 0, seed: 0 }, &data);
-    assert!(session.scratch.is_some());
     let original_position = session.drone.position;
     let original_key = session.visual_key(0);
     session.tick(34, &mut data);

@@ -91,15 +91,6 @@ SECTIONS {
     } > RAM
 } INSERT BEFORE .data;
 
-/* Shared game-session buffers (supren_games::session_scratch). These buffers
- * are not zeroed at boot. */
-SECTIONS {
-    .gb_session (NOLOAD) : ALIGN(8)
-    {
-        KEEP(*(.bss.gb_session));
-    } > RAM
-} INSERT BEFORE .bss;
-
 /* NES hot code executes from XIP flash; the section groups it for the
  * profiler and the panic prover. */
 SECTIONS {

@@ -31,7 +31,14 @@ pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 144;
 /// A frame row: 160 palette indices of 6 bits, four in three bytes.
 pub const ROW_BYTES: usize = WIDTH * 6 / 8;
-/// Session buffers kept outside `ActiveGame`. Any byte pattern is valid.
+/// The cartridge pool: cached ROM pages and cartridge RAM. Pokémon Puzzle
+/// Challenge reads ~75 KB of ROM a second in play; growing the pool by 64 KB
+/// to about this size cut its cache misses from ~29 a frame to under one
+/// (host, `miss_bursts` with input). The other titles gain little past 32 KB.
+pub const POOL_BYTES: usize = 112 * 1024;
+
+/// The machine's frame, sound and cache bookkeeping. Any byte pattern is
+/// valid.
 #[repr(C)]
 pub struct GbScratch {
     pub frame: Frame,
@@ -39,7 +46,7 @@ pub struct GbScratch {
     tables: CartTables,
 }
 
-/// The cartridge's bookkeeping, kept out of `ActiveGame`.
+/// The cartridge's bookkeeping.
 #[repr(C)]
 struct CartTables {
     /// The ROM file.
@@ -173,41 +180,65 @@ pub enum FitError {
     NoSave,
 }
 
-/// A machine built in place in a session, present only when the shared
-/// scratch was free. Dropping it gives the scratch back.
+/// The machine's buffers. Any byte pattern is valid.
+#[repr(C)]
+struct Storage {
+    scratch: GbScratch,
+    pool: [u8; POOL_BYTES],
+}
+
+/// A machine built in place in a session with the buffers it borrows,
+/// present only when there is a card to load from.
 pub struct Machine {
     gb: MaybeUninit<Gb<CartHost>>,
+    /// Lent to `gb` for as long as the machine lives.
+    storage: MaybeUninit<Storage>,
     present: bool,
 }
 
 impl Machine {
-    /// Builds the machine at `this` with a fresh host for `store`, if the
-    /// shared scratch is free.
+    /// Builds the machine at `this` with a fresh host for `store`.
     ///
     /// # Safety
     /// `this` must be valid for writes and aligned, and hold no live value.
+    /// The machine must not move while it lives: its host borrows `storage`.
     #[no_panic]
     pub unsafe fn init_in_place(this: *mut Self, store: &'static dyn RomStore) {
-        let parts = crate::session_scratch::take_gb();
-        // SAFETY: per the caller; `Gb::init_in_place` fully initializes the
-        // machine before `present` says so.
+        // SAFETY: per the caller. Zero bytes are valid buffers, and they are
+        // borrowed only by `gb`, which lives exactly as long as the machine
+        // at this address. `Gb::init_in_place` fully initializes the machine
+        // before `present` says so.
         unsafe {
-            let present = parts.is_some();
-            if let Some((scratch, pool)) = parts {
-                let gb = core::ptr::addr_of_mut!((*this).gb).cast::<Gb<CartHost>>();
-                Gb::init_in_place(gb, CartHost::new(scratch, pool, store));
-            }
-            core::ptr::addr_of_mut!((*this).present).write(present);
+            let storage = core::ptr::addr_of_mut!((*this).storage).cast::<Storage>();
+            storage.write_bytes(0, 1);
+            let scratch = &mut *core::ptr::addr_of_mut!((*storage).scratch);
+            let pool = &mut *core::ptr::addr_of_mut!((*storage).pool);
+            let gb = core::ptr::addr_of_mut!((*this).gb).cast::<Gb<CartHost>>();
+            Gb::init_in_place(gb, CartHost::new(scratch, pool, store));
+            core::ptr::addr_of_mut!((*this).present).write(true);
         }
     }
 
-    /// A machine that is not there (`get` returns `None`).
+    /// A machine that is not there (`get` returns `None`). Whole-machine
+    /// value: for host-side construction only.
     #[no_panic]
     pub const fn absent() -> Self {
         Machine {
             gb: MaybeUninit::uninit(),
+            storage: MaybeUninit::uninit(),
             present: false,
         }
+    }
+
+    /// Makes `this` a machine that is not there (`get` returns `None`)
+    /// without a whole-machine temporary.
+    ///
+    /// # Safety
+    /// `this` must be valid for writes and aligned, and hold no live value.
+    #[no_panic]
+    pub unsafe fn init_absent(this: *mut Self) {
+        // SAFETY: per the caller; `gb` and `storage` may stay uninitialized.
+        unsafe { core::ptr::addr_of_mut!((*this).present).write(false) };
     }
 
     #[no_panic]
@@ -226,15 +257,6 @@ impl Machine {
     #[no_panic]
     pub fn as_mut_ptr(&mut self) -> Option<*mut Gb<CartHost>> {
         self.present.then(|| self.gb.as_mut_ptr())
-    }
-}
-
-impl Drop for Machine {
-    #[no_panic]
-    fn drop(&mut self) {
-        if core::mem::take(&mut self.present) {
-            crate::session_scratch::release();
-        }
     }
 }
 
@@ -445,10 +467,8 @@ mod tests {
     use std::vec::Vec;
     use supren_gb::core::GbInitError;
 
-    /// The device's pool size: what the shared buffers leave after
-    /// `GbScratch` and ~39 KB of hot code.
-    const TEST_POOL: usize =
-        crate::session_scratch::SESSION_BYTES - core::mem::size_of::<GbScratch>() - 39 * 1024;
+    /// The device's pool size.
+    const TEST_POOL: usize = POOL_BYTES;
 
     /// A card holding one ROM split into two runs of sectors, second half
     /// first.

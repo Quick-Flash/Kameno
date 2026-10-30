@@ -38,7 +38,6 @@ pub mod picozelda;
 pub mod plugin;
 pub mod rng;
 pub mod scores;
-pub mod session_scratch;
 pub mod snake;
 pub mod storage_size;
 pub mod tetris;

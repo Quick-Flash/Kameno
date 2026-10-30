@@ -31,7 +31,7 @@ use crate::gameboy::{
 
 use host::{AUDIO_SAMPLES_MAX, CHR_RAM_BYTES, NesHost, PRG_RAM_BYTES};
 
-/// Fixed NES session data; page cache occupies remaining shared session bytes.
+/// Fixed NES session data, owned by the session (`live::Storage`).
 #[repr(C)]
 pub(crate) struct NesScratch {
     vm: MaybeUninit<Nes<'static, NesHost>>,

@@ -150,7 +150,8 @@ fn pick_name(world: &World) -> &'static str {
 }
 
 pub struct DroneSim {
-    scratch: Option<&'static mut Scratch>,
+    /// Renderer buffers (~100 KB): the session is built in place.
+    scratch: Scratch,
     start_ms: u64,
     /// Frames elapsed since session start.
     frame: u64,
@@ -187,21 +188,13 @@ pub struct DroneSim {
     fps_frames: u32,
     fps_window_us: u64,
 }
-impl Drop for DroneSim {
-    #[no_panic]
-    fn drop(&mut self) {
-        if self.scratch.take().is_some() {
-            crate::session_scratch::release();
-        }
-    }
-}
 impl DroneSim {
     /// Benchmark frame counters; `None` outside the orbit benchmark so
     /// free flight and menus never pollute a run.
     #[no_panic]
     pub fn stats(&self) -> Option<FrameStats> {
         match self.page {
-            Page::Bench(_) => self.scratch.as_ref().map(|scratch| scratch.stats),
+            Page::Bench(_) => Some(self.scratch.stats),
             _ => None,
         }
     }
@@ -515,6 +508,9 @@ impl DroneSim {
     }
 }
 impl GamePlugin for DroneSim {
+    // In-place construction: the renderer buffers are written straight into
+    // the session slot and never become a constructor temporary.
+    const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "Drone City";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
         header: b"DRONE CITY",
@@ -526,37 +522,54 @@ impl GamePlugin for DroneSim {
     type Scores = records::Records;
     type Save = ();
 
+    /// Whole-session value: for host-side construction only.
     #[no_panic]
     fn new_session(ctx: SessionContext, data: &GameData<Self>) -> Self {
-        let scratch = crate::session_scratch::take_drone();
-        Self {
-            scratch,
-            start_ms: ctx.now_ms,
-            frame: 0,
-            flight_frame: 0,
-            field_maneuver: false,
-            preview_start: 0,
-            stamp: 0,
-            page: Page::Menu,
-            menu_nav: MenuNav::new(),
-            pick_nav: MenuNav::new(),
-            track_nav: MenuNav::new(),
-            pause_nav: MenuNav::new(),
-            settings_return: Page::Menu,
-            world: worlds::ALL[0],
-            home: worlds::ALL[0],
-            track: 0,
-            race: Race::default(),
-            settings_sel: 0,
-            settings_editing: false,
-            drone: Drone::spawn(worlds::ALL[0], data.options.val.tuning().collision_radius),
-            respawn: Drone::spawn(worlds::ALL[0], data.options.val.tuning().collision_radius),
-            respawn_world: worlds::ALL[0],
-            sticks: Sticks::default(),
-            options: data.options.val,
-            fps: 0,
-            fps_frames: 0,
-            fps_window_us: 0,
+        let mut session = core::mem::MaybeUninit::uninit();
+        // SAFETY: `init_session` initializes every field of the local.
+        unsafe {
+            Self::init_session(session.as_mut_ptr(), ctx, data);
+            session.assume_init()
+        }
+    }
+
+    #[inline(never)]
+    #[no_panic]
+    unsafe fn init_session(destination: *mut Self, ctx: SessionContext, data: &GameData<Self>) {
+        let radius = data.options.val.tuning().collision_radius;
+        // SAFETY: the caller provides aligned, writable storage for Self;
+        // `init_fields!` writes every field but `scratch`, which
+        // `reset_in_place` fills.
+        unsafe {
+            Scratch::reset_in_place(core::ptr::addr_of_mut!((*destination).scratch));
+            crate::plugin::init_fields!(destination, DroneSim {
+                start_ms: ctx.now_ms,
+                frame: 0,
+                flight_frame: 0,
+                field_maneuver: false,
+                preview_start: 0,
+                stamp: 0,
+                page: Page::Menu,
+                menu_nav: MenuNav::new(),
+                pick_nav: MenuNav::new(),
+                track_nav: MenuNav::new(),
+                pause_nav: MenuNav::new(),
+                settings_return: Page::Menu,
+                world: worlds::ALL[0],
+                home: worlds::ALL[0],
+                track: 0,
+                race: Race::default(),
+                settings_sel: 0,
+                settings_editing: false,
+                drone: Drone::spawn(worlds::ALL[0], radius),
+                respawn: Drone::spawn(worlds::ALL[0], radius),
+                respawn_world: worlds::ALL[0],
+                sticks: Sticks::default(),
+                options: data.options.val,
+                fps: 0,
+                fps_frames: 0,
+                fps_window_us: 0,
+            } in_place { scratch });
         }
     }
     #[no_panic]
@@ -837,7 +850,8 @@ impl GamePlugin for DroneSim {
                     self.race.next
                 },
             });
-        if let Some(scratch) = self.scratch.as_mut() {
+        {
+            let scratch = &mut self.scratch;
             let start = embassy_time::Instant::now().as_micros();
             scratch.preview = preview_scene.is_some();
             scratch.prepare(camera, world, clock, course);
@@ -857,7 +871,8 @@ impl GamePlugin for DroneSim {
     }
     #[no_panic]
     fn draw_raw(&mut self, buf: StripBuf<'_>, data: &GameData<Self>) -> bool {
-        if let Some(scratch) = self.scratch.as_mut() {
+        {
+            let scratch = &mut self.scratch;
             let start = embassy_time::Instant::now().as_micros();
             // Host sessions run concurrently with the explicit dual-core test.
             // Like prepare(), leave shared job slot to that test alone.
@@ -1007,15 +1022,6 @@ impl GamePlugin for DroneSim {
                 if let Some(lap) = banner {
                     menu::render_lap_banner(&mut target, self.race.laps, &lap);
                 }
-            }
-        } else {
-            for row in buf.rows.iter_mut() {
-                supren_render::raw_pixels::fill_row(
-                    row,
-                    0,
-                    supren_render::STRIP_WIDTH,
-                    0x0f00u16.to_be_bytes(),
-                );
             }
         }
         true

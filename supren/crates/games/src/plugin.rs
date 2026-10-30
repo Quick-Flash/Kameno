@@ -25,6 +25,22 @@ use supren_render::{PixelRow, fill_rect_rows};
 
 pub(crate) use supren_render::InPlaceSlot;
 
+/// Writes a struct field by field at `$dest` (`*mut $ty`), so large sessions
+/// are built in place without a whole-struct temporary. Fields after
+/// `in_place` are left for the caller to initialize. Adding a field to `$ty`
+/// without listing it fails to compile.
+///
+/// Must be used inside `unsafe`: `$dest` must be valid for writes and
+/// aligned.
+macro_rules! init_fields {
+    ($dest:expr, $ty:ident { $($field:ident: $value:expr),* $(,)? } in_place { $($rest:ident),* $(,)? }) => {{
+        let dest: *mut $ty = $dest;
+        $( core::ptr::addr_of_mut!((*dest).$field).write($value); )*
+        let _every_field_listed = |$ty { $($field: _,)* $($rest: _,)* }: $ty| {};
+    }};
+}
+pub(crate) use init_fields;
+
 // ── Types fed into / returned from the trait ────────────────────────
 
 /// What a game needs from the framework to create a session.

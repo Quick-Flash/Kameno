@@ -107,8 +107,8 @@ enum Phase {
 }
 
 pub struct GameBoyLive {
-    /// The machine; absent only if the scratch or the card was unavailable
-    /// when the session started.
+    /// The machine; absent only if the card was unavailable when the
+    /// session started.
     gb: Machine,
     store: Option<&'static dyn RomStore>,
     /// The machine's frame, shared with the runner (`beam`).
@@ -546,8 +546,8 @@ fn expand_line(pixels: &[u8; ROW_BYTES], colors: &[u16; 64], row: &mut PixelRow)
 }
 
 impl GamePlugin for GameBoyLive {
-    // In-place construction: the ~51 KB machine is written straight into the
-    // session slot and never becomes a constructor temporary.
+    // In-place construction: the ~190 KB machine and its buffers are written
+    // straight into the session slot and never become a constructor temporary.
     const SESSION_ENTRY_STACK_BYTES: usize = 8 * 1024;
     const DISPLAY_NAME: &'static str = "Game Boy";
     const SCORES_META: crate::ScoresMeta = crate::ScoresMeta {
@@ -590,7 +590,7 @@ impl GamePlugin for GameBoyLive {
             let gb = core::ptr::addr_of_mut!((*destination).gb);
             match store {
                 Some(store) => Machine::init_in_place(gb, store),
-                None => gb.write(Machine::absent()),
+                None => Machine::init_absent(gb),
             }
             let frame = (*gb).get().map(|gb| gb.host.frame());
             let has_gb = frame.is_some();

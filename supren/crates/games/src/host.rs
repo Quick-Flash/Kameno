@@ -201,10 +201,10 @@ mod tests {
     #[test]
     fn active_game_size_is_known_and_bounded() {
         let size = super::ACTIVE_GAME_STORAGE_BYTES;
-        // Mario pool bounds still need tightening; preserve current packing.
-        // Oracle tests retain extra trace queues, so this also bounds firmware.
-        // Linker checks complete RP2350 RAM too.
-        let limit = 57 * 1024;
+        // The Game Boy is the largest: its machine plus the frame, sound and
+        // cartridge pool it owns (`gameboy::cart::POOL_BYTES`). Linker checks
+        // complete RP2350 RAM too.
+        let limit = 188 * 1024;
         assert!(
             size <= limit,
             "ActiveGame grew to {size} bytes (limit {limit} bytes) — check the largest Live session types"

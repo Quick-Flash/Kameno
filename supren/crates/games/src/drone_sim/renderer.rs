@@ -1237,7 +1237,7 @@ impl Part {
     }
 }
 
-/// Owned by one live session. Large buffers stay outside ActiveGame.
+/// Owned by one live session, which is built in place.
 pub struct Scratch {
     /// Even and odd chunks; the second may be prepared on the other core.
     parts: [Part; 2],

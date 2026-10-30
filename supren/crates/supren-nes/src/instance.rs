@@ -1046,7 +1046,7 @@ mod tests {
         let mut host = TestHost::new(&rom, 0);
         host.ram_limit = 0;
         assert_eq!(init_error(host), Some(InitError::InsufficientRam));
-        // Firmware capacity is checked against SESSION_BYTES in games/session_scratch.rs.
+        // Firmware capacity is the NES session's storage in games/src/nes/live.rs.
         // Host mapper-all state embeds RAM for every mapper, unlike firmware's feature set.
     }
 
