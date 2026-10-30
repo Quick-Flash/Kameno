@@ -25,16 +25,20 @@ unsafe fn mapper36_update_banks(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, u16::from((state.reg >> 4) & 1) % u16::from(chr8), nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper36 = mapper36_t {
-        reg: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
-    };
-    mapper36_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper36 = mapper36_t {
+            reg: 0,
+            prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
+            chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
+        };
+        mapper36_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper36.reg = data;
-    mapper36_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper36.reg = data;
+        mapper36_update_banks(nes);
+    }
 }
 pub unsafe fn nes_mapper36_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M36Init);

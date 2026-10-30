@@ -135,85 +135,92 @@ unsafe fn mapper121_update_banks(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper121 = mapper121_t {
-        bank_select: 0,
-        bank_values: [0; 8],
-        mirroring: 0,
-        irq_latch: 0,
-        irq_counter: 0,
-        irq_reload: 0,
-        irq_enabled: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2),
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
-        exp: [0; 8],
-    };
-    nes.nes_mapper.mapper121.bank_values[6] = 0;
-    nes.nes_mapper.mapper121.bank_values[7] = 1;
-    mapper121_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper121 = mapper121_t {
+            bank_select: 0,
+            bank_values: [0; 8],
+            mirroring: 0,
+            irq_latch: 0,
+            irq_counter: 0,
+            irq_reload: 0,
+            irq_enabled: 0,
+            prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2),
+            chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
+            exp: [0; 8],
+        };
+        nes.nes_mapper.mapper121.bank_values[6] = 0;
+        nes.nes_mapper.mapper121.bank_values[7] = 1;
+        mapper121_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0xe000_u32 == 0x8000_u32 {
-        match address as u32 & 0xe003_u32 {
-            32768 => {
-                nes.nes_mapper.mapper121.bank_select = data;
-                mapper121_update_banks(nes);
-                return;
-            }
-            32771 => {
-                nes.nes_mapper.mapper121.exp[5_usize] = data;
-                mapper121_sync(&mut nes.nes_mapper.mapper121);
-                nes.nes_mapper.mapper121.bank_select = data;
-                mapper121_update_banks(nes);
-                return;
-            }
-            32769 => {
-                nes.nes_mapper.mapper121.exp[6_usize] = mapper121_reverse5(data);
-                if nes.nes_mapper.mapper121.exp[7_usize] as u32 == 0_u32 {
-                    mapper121_sync(&mut nes.nes_mapper.mapper121);
+    unsafe {
+        if address as u32 & 0xe000_u32 == 0x8000_u32 {
+            match address as u32 & 0xe003_u32 {
+                32768 => {
+                    nes.nes_mapper.mapper121.bank_select = data;
+                    mapper121_update_banks(nes);
+                    return;
                 }
-                nes.nes_mapper.mapper121.bank_values
-                    [(nes.nes_mapper.mapper121.bank_select as u32 & 0x7_u32) as usize] = data;
-                mapper121_update_banks(nes);
-                return;
+                32771 => {
+                    nes.nes_mapper.mapper121.exp[5_usize] = data;
+                    mapper121_sync(&mut nes.nes_mapper.mapper121);
+                    nes.nes_mapper.mapper121.bank_select = data;
+                    mapper121_update_banks(nes);
+                    return;
+                }
+                32769 => {
+                    nes.nes_mapper.mapper121.exp[6_usize] = mapper121_reverse5(data);
+                    if nes.nes_mapper.mapper121.exp[7_usize] as u32 == 0_u32 {
+                        mapper121_sync(&mut nes.nes_mapper.mapper121);
+                    }
+                    nes.nes_mapper.mapper121.bank_values
+                        [(nes.nes_mapper.mapper121.bank_select as u32 & 0x7_u32) as usize] = data;
+                    mapper121_update_banks(nes);
+                    return;
+                }
+                _ => return,
             }
-            _ => return,
         }
+        match address as u32 & 0xe001_u32 {
+            40960 => {
+                nes.nes_mapper.mapper121.mirroring = (data as u32 & 1_u32) as u8;
+                if nes.nes_rom.four_screen == 0 {
+                    nes_ppu_screen_mirrors(
+                        nes,
+                        if nes.nes_mapper.mapper121.mirroring != 0 {
+                            NES_MIRROR_HORIZONTAL
+                        } else {
+                            NES_MIRROR_VERTICAL
+                        },
+                    );
+                }
+            }
+            49152 => {
+                nes.nes_mapper.mapper121.irq_latch = data;
+            }
+            49153 => {
+                nes.nes_mapper.mapper121.irq_reload = 1_u8;
+            }
+            57344 => {
+                nes.nes_mapper.mapper121.irq_enabled = 0_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            57345 => {
+                nes.nes_mapper.mapper121.irq_enabled = 1_u8;
+            }
+            _ => {}
+        };
     }
-    match address as u32 & 0xe001_u32 {
-        40960 => {
-            nes.nes_mapper.mapper121.mirroring = (data as u32 & 1_u32) as u8;
-            if nes.nes_rom.four_screen == 0 {
-                nes_ppu_screen_mirrors(
-                    nes,
-                    if nes.nes_mapper.mapper121.mirroring != 0 {
-                        NES_MIRROR_HORIZONTAL
-                    } else {
-                        NES_MIRROR_VERTICAL
-                    },
-                );
-            }
-        }
-        49152 => {
-            nes.nes_mapper.mapper121.irq_latch = data;
-        }
-        49153 => {
-            nes.nes_mapper.mapper121.irq_reload = 1_u8;
-        }
-        57344 => {
-            nes.nes_mapper.mapper121.irq_enabled = 0_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        57345 => {
-            nes.nes_mapper.mapper121.irq_enabled = 1_u8;
-        }
-        _ => {}
-    };
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0x5000_u32 || address as u32 > 0x5fff_u32 {
-        return;
+    unsafe {
+        if (address as u32) < 0x5000_u32 || address as u32 > 0x5fff_u32 {
+            return;
+        }
+        nes.nes_mapper.mapper121.exp[4_usize] =
+            mapper121_prot_array[(data as u32 & 0x3_u32) as usize];
     }
-    nes.nes_mapper.mapper121.exp[4_usize] = mapper121_prot_array[(data as u32 & 0x3_u32) as usize];
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     if (address as u32) < 0x5000_u32 || address as u32 > 0x5fff_u32 {

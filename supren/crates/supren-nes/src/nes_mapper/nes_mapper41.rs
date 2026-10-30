@@ -38,24 +38,30 @@ unsafe fn mapper41_update_banks(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, chr as u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper41 = mapper41_t {
-        outer: 0,
-        inner_chr: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-    };
-    mapper41_update_banks(nes);
-}
-pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 <= 0x67ff_u32 {
-        nes.nes_mapper.mapper41.outer = (data as u32 & 0x7f_u32) as u8;
+    unsafe {
+        nes.nes_mapper.mapper41 = mapper41_t {
+            outer: 0,
+            inner_chr: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        };
         mapper41_update_banks(nes);
     }
 }
+pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+    unsafe {
+        if address as u32 <= 0x67ff_u32 {
+            nes.nes_mapper.mapper41.outer = (data as u32 & 0x7f_u32) as u8;
+            mapper41_update_banks(nes);
+        }
+    }
+}
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    if nes.nes_mapper.mapper41.outer as u32 & 0x40_u32 != 0 {
-        nes.nes_mapper.mapper41.inner_chr = (data as u32 & 0x3_u32) as u8;
-        mapper41_update_banks(nes);
+    unsafe {
+        if nes.nes_mapper.mapper41.outer as u32 & 0x40_u32 != 0 {
+            nes.nes_mapper.mapper41.inner_chr = (data as u32 & 0x3_u32) as u8;
+            mapper41_update_banks(nes);
+        }
     }
 }
 pub unsafe fn nes_mapper41_init(nes: &mut nes) -> i32 {

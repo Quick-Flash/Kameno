@@ -25,32 +25,34 @@ pub struct mapper246_register_t {
 
 pub const NES_OK: i32 = 0_i32;
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper246 = mapper246_register_t {
-        prg: [0; 4],
-        chr: [0; 4],
-    };
-    let last_prg: u16 = (nes.nes_rom.prg_rom_size as u32)
-        .wrapping_mul(2_u32)
-        .wrapping_sub(1_u32) as u16;
-    nes_load_prgrom_8k(0_u8, last_prg, nes);
-    nes_load_prgrom_8k(1_u8, last_prg, nes);
-    nes_load_prgrom_8k(2_u8, last_prg, nes);
-    nes_load_prgrom_8k(3_u8, last_prg, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
-        let mut i: u8 = 0_u8;
-        while (i as u32) < 4_u32 {
-            nes_load_chrrom_1k((i as u32).wrapping_mul(2_u32) as u8, 0_u16, nes);
-            nes_load_chrrom_1k(
-                (i as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
-                1_u16,
-                nes,
-            );
-            i = i.wrapping_add(1);
+    unsafe {
+        nes.nes_mapper.mapper246 = mapper246_register_t {
+            prg: [0; 4],
+            chr: [0; 4],
+        };
+        let last_prg: u16 = (nes.nes_rom.prg_rom_size as u32)
+            .wrapping_mul(2_u32)
+            .wrapping_sub(1_u32) as u16;
+        nes_load_prgrom_8k(0_u8, last_prg, nes);
+        nes_load_prgrom_8k(1_u8, last_prg, nes);
+        nes_load_prgrom_8k(2_u8, last_prg, nes);
+        nes_load_prgrom_8k(3_u8, last_prg, nes);
+        if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            let mut i: u8 = 0_u8;
+            while (i as u32) < 4_u32 {
+                nes_load_chrrom_1k((i as u32).wrapping_mul(2_u32) as u8, 0_u16, nes);
+                nes_load_chrrom_1k(
+                    (i as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
+                    1_u16,
+                    nes,
+                );
+                i = i.wrapping_add(1);
+            }
+        } else {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
-    } else {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
     }
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     if address as u32 > 0x67ff_u32 {

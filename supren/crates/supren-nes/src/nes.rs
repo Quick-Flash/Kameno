@@ -12,8 +12,10 @@ use crate::output::{LineJob, OutputCallbacks, TileRow};
 use alloc::boxed::Box;
 // Firmware always uses Host-backed cartridge RAM. Inline backing serves only
 // host-side legacy ROM loading; retaining both steals ROM-cache capacity.
-pub(crate) const INLINE_CARTRIDGE_RAM_BYTES: usize = if cfg!(target_os = "none") { 0 } else { 8192 };
-pub(crate) const INLINE_PROTECTION_RAM_BYTES: usize = if cfg!(target_os = "none") { 0 } else { 2048 };
+pub(crate) const INLINE_CARTRIDGE_RAM_BYTES: usize =
+    if cfg!(target_os = "none") { 0 } else { 8192 };
+pub(crate) const INLINE_PROTECTION_RAM_BYTES: usize =
+    if cfg!(target_os = "none") { 0 } else { 2048 };
 
 #[repr(C)]
 pub struct nes<'a> {
@@ -870,7 +872,7 @@ pub enum PpuNameBank {
 
 #[cfg(test)]
 mod ppu_bank_map_tests {
-    use super::{nes, nes_cpu, nes_ppu, PpuBankMap};
+    use super::{PpuBankMap, nes, nes_cpu, nes_ppu};
     use core::mem::{align_of, offset_of, size_of};
 
     #[test]
@@ -1142,9 +1144,10 @@ pub(crate) unsafe fn nes_palette_generate(nes: &mut nes) {
     unsafe(link_section = ".nes_ramfunc.nes.nes_mapper_ppu_tile_fetch")
 )]
 fn nes_mapper_ppu_tile_fetch(nes: &mut nes, tile: u8, address: u16) {
-    let in_range =
-        tile >= nes.nes_mapper.mapper_ppu_tile_min && tile <= nes.nes_mapper.mapper_ppu_tile_max;
-    if let (Some(hook), true) = (nes.nes_mapper.mapper_ppu, in_range) {
+    if let Some(hook) = nes.nes_mapper.mapper_ppu
+        && tile >= nes.nes_mapper.mapper_ppu_tile_min
+        && tile <= nes.nes_mapper.mapper_ppu_tile_max
+    {
         // Mapper callbacks are unsafe because they mutate core state recursively.
         unsafe { hook.call(nes, address) };
     }
@@ -1336,34 +1339,36 @@ unsafe fn nes_capture_host_chr_row(
     pattern: u8,
     row: u8,
 ) -> Option<(u8, u8)> {
-    let (host, offset, mapper_row) = {
-        let core = &*nes;
-        let slot = usize::from(slot);
-        // SAFETY: callers derive slots from a 0/4 pattern-table base plus a
-        // tile index in 0..4, so this fits both fixed eight-entry arrays.
-        let pattern_bank = *core.nes_ppu.banks.pattern.get_unchecked(slot);
-        if pattern_bank != PpuPatternBank::Delegated {
-            return None;
+    unsafe {
+        let (host, offset, mapper_row) = {
+            let core = &*nes;
+            let slot = usize::from(slot);
+            // SAFETY: callers derive slots from a 0/4 pattern-table base plus a
+            // tile index in 0..4, so this fits both fixed eight-entry arrays.
+            let pattern_bank = *core.nes_ppu.banks.pattern.get_unchecked(slot);
+            if pattern_bank != PpuPatternBank::Delegated {
+                return None;
+            }
+            if let Some(host) = core.bus.host {
+                (
+                    Some(host),
+                    core.chr_offsets[slot] + u32::from(pattern & 0x3f) * 16,
+                    None,
+                )
+            } else if let Some(row_offsets) = inline_chr_row(core, slot, pattern, row) {
+                (None, 0, Some(row_offsets))
+            } else {
+                return None;
+            }
+        };
+        match (host, mapper_row) {
+            (Some(host), None) => {
+                let bytes = host.chr_read_row(offset + u32::from(row));
+                Some((bytes as u8, (bytes >> 8) as u8))
+            }
+            (None, Some(row)) => Some(row),
+            _ => None,
         }
-        if let Some(host) = core.bus.host {
-            (
-                Some(host),
-                core.chr_offsets[slot] + u32::from(pattern & 0x3f) * 16,
-                None,
-            )
-        } else if let Some(row_offsets) = inline_chr_row(core, slot, pattern, row) {
-            (None, 0, Some(row_offsets))
-        } else {
-            return None;
-        }
-    };
-    match (host, mapper_row) {
-        (Some(host), None) => {
-            let bytes = host.chr_read_row(offset + u32::from(row));
-            Some((bytes as u8, (bytes >> 8) as u8))
-        }
-        (None, Some(row)) => Some(row),
-        _ => None,
     }
 }
 
@@ -1603,42 +1608,44 @@ unsafe fn nes_draw_background_tile_cached(
     palette: u8,
     palette_key: u32,
 ) {
-    let pattern = u32::from(lo) | (u32::from(hi) << 8);
-    // Mix all pattern bits before choosing a slot; high-plane high bits must
-    // not collide systematically with blank rows. Palette group spreads rows
-    // shared by different palettes without changing their full content key.
-    let hash_key = pattern | (u32::from(palette) << 14);
-    let slot = (hash_key.wrapping_mul(0x9e37_79b1) >> 26) as usize;
-    let entry = &mut cache[slot];
-    if entry.pattern == pattern && entry.palette == palette_key {
-        // SAFETY: the caller guarantees x <= 248, so complete windows fit.
-        out[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.pixels);
-        bg_opaque[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.opaque);
-    } else {
-        // Render the unmasked tile into its destination before remembering it.
-        // Clipping below uses the current backdrop even when the entry hits.
-        nes_draw_background_tile(background_palette, true, bg_opaque, out, x, lo, hi, palette);
-        entry.pattern = pattern;
-        entry.palette = palette_key;
-        entry
-            .pixels
-            .copy_from_slice(&out[usize::from(x)..usize::from(x) + 8]);
-        entry
-            .opaque
-            .copy_from_slice(&bg_opaque[usize::from(x)..usize::from(x) + 8]);
-    }
-    if x < 8 && !show_background_left {
-        let pixels = &mut out[usize::from(x)..usize::from(x) + 8];
-        let opaque = &mut bg_opaque[usize::from(x)..usize::from(x) + 8];
-        opaque[..usize::from(8 - x)].fill(0);
-        pixels[..usize::from(8 - x)].fill(background_palette[0] as u8);
+    unsafe {
+        let pattern = u32::from(lo) | (u32::from(hi) << 8);
+        // Mix all pattern bits before choosing a slot; high-plane high bits must
+        // not collide systematically with blank rows. Palette group spreads rows
+        // shared by different palettes without changing their full content key.
+        let hash_key = pattern | (u32::from(palette) << 14);
+        let slot = (hash_key.wrapping_mul(0x9e37_79b1) >> 26) as usize;
+        let entry = &mut cache[slot];
+        if entry.pattern == pattern && entry.palette == palette_key {
+            // SAFETY: the caller guarantees x <= 248, so complete windows fit.
+            out[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.pixels);
+            bg_opaque[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.opaque);
+        } else {
+            // Render the unmasked tile into its destination before remembering it.
+            // Clipping below uses the current backdrop even when the entry hits.
+            nes_draw_background_tile(background_palette, true, bg_opaque, out, x, lo, hi, palette);
+            entry.pattern = pattern;
+            entry.palette = palette_key;
+            entry
+                .pixels
+                .copy_from_slice(&out[usize::from(x)..usize::from(x) + 8]);
+            entry
+                .opaque
+                .copy_from_slice(&bg_opaque[usize::from(x)..usize::from(x) + 8]);
+        }
+        if x < 8 && !show_background_left {
+            let pixels = &mut out[usize::from(x)..usize::from(x) + 8];
+            let opaque = &mut bg_opaque[usize::from(x)..usize::from(x) + 8];
+            opaque[..usize::from(8 - x)].fill(0);
+            pixels[..usize::from(8 - x)].fill(background_palette[0] as u8);
+        }
     }
 }
 
 #[cfg(test)]
 mod background_tile_tests {
     use super::{
-        nes_draw_background_tile, nes_draw_background_tile_cached, BackgroundTileCacheEntry,
+        BackgroundTileCacheEntry, nes_draw_background_tile, nes_draw_background_tile_cached,
     };
 
     fn slot(lo: u8, hi: u8, palette: u8) -> usize {
@@ -2082,7 +2089,7 @@ mod background_tile_tests {
 
 #[cfg(test)]
 mod initialization_tests {
-    use super::{nes_init, MapperBatteryStorage, PpuNameBank, PpuPatternBank, PrgBank};
+    use super::{MapperBatteryStorage, PpuNameBank, PpuPatternBank, PrgBank, nes_init};
 
     #[test]
     fn context_starts_with_explicit_empty_hooks_and_bank_maps() {
@@ -2112,23 +2119,26 @@ mod initialization_tests {
             core.nes_mapper.mapper_battery_storage,
             MapperBatteryStorage::None
         ));
-        assert!(core
-            .nes_cpu
-            .prg_banks
-            .iter()
-            .all(|bank| matches!(bank, PrgBank::Unmapped)));
-        assert!(core
-            .nes_ppu
-            .banks
-            .pattern
-            .iter()
-            .all(|bank| matches!(bank, PpuPatternBank::Storage)));
-        assert!(core
-            .nes_ppu
-            .banks
-            .nametable
-            .iter()
-            .all(|bank| matches!(bank, PpuNameBank::Vram(0))));
+        assert!(
+            core.nes_cpu
+                .prg_banks
+                .iter()
+                .all(|bank| matches!(bank, PrgBank::Unmapped))
+        );
+        assert!(
+            core.nes_ppu
+                .banks
+                .pattern
+                .iter()
+                .all(|bank| matches!(bank, PpuPatternBank::Storage))
+        );
+        assert!(
+            core.nes_ppu
+                .banks
+                .nametable
+                .iter()
+                .all(|bank| matches!(bank, PpuNameBank::Vram(0)))
+        );
         assert_eq!(core.timing.frame_rate, 60);
         #[cfg(not(target_os = "none"))]
         assert!(core.rom_image.is_none());
@@ -2141,7 +2151,9 @@ mod initialization_tests {
 )]
 #[inline(always)]
 unsafe fn nes_render_background_line(nes: &mut nes, scanline: u16, draw_data: &mut [u8; 256]) {
-    nes_background_line::<false>(nes, scanline, draw_data);
+    unsafe {
+        nes_background_line::<false>(nes, scanline, draw_data);
+    }
 }
 
 #[cfg_attr(
@@ -2153,224 +2165,226 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
     mut scanline: u16,
     draw_data: &mut [u8; 256],
 ) {
-    let mut captured = 0_usize;
-    if CAPTURE {
-        nes.line_job.fine_x = nes.nes_ppu.scroll_latch.fine_x();
-    }
-    let mut p: u8 = 0_u8;
-    let mut m = 7 - nes.nes_ppu.scroll_latch.fine_x();
-    let dx = nes.nes_ppu.v.coarse_x();
-    let dy = nes.nes_ppu.v.fine_y();
-    let tile_y = nes.nes_ppu.v.coarse_y();
-    let mut nametable_id = nes.nes_ppu.v.nametable();
-    let bg_base = if nes.nes_ppu.control.background_pattern_high() {
-        4_u8
-    } else {
-        0_u8
-    };
-    let tile_y_offset = usize::from(tile_y) * 32;
-    let attr_y_offset = 960 + usize::from(tile_y >> 2) * 8;
-    let attr_y_shift = (tile_y & 2) << 1;
-    #[cfg(feature = "mapper-all")]
-    let exram_enabled = nes.nes_mapper.mapper5.exram_mode == 1;
-    #[cfg(not(feature = "mapper-all"))]
-    let exram_enabled = false;
-    let ex_4k_banks = if exram_enabled && nes.nes_rom.chr_rom_size != 0 {
-        nes.nes_rom.chr_rom_size.wrapping_mul(2)
-    } else {
-        0_u16
-    };
-    let mut tile_x: u8 = dx;
-    while tile_x < 32 {
-        let name_offset = usize::from(tile_x) + tile_y_offset;
-        let pattern_id =
-            crate::nes_ppu::name_bank_read(nes, usize::from(nametable_id), name_offset);
-        let mut pattern_row = None;
-        let mut high_bit: u8 = 0;
-        if ex_4k_banks != 0 {
-            let ex_offset = usize::from(tile_y) * 32 + usize::from(tile_x);
-            #[cfg(feature = "mapper-all")]
-            let ex_byte = nes.nes_mapper.mapper5.exram[ex_offset];
-            #[cfg(not(feature = "mapper-all"))]
-            let ex_byte = 0;
-            let ex_bank = (u16::from(ex_byte & 0x3f)
-                | (u16::from(nes.nes_mapper.mapper_chr_hi) << 6))
-                % ex_4k_banks;
-            pattern_row = nes_extended_bg_row(nes, ex_bank, pattern_id, dy);
-            high_bit = ((ex_byte >> 6) & 0x3) << 2;
-        } else {
-            let pattern_address = u16::from(bg_base)
-                .wrapping_mul(0x400)
-                .wrapping_add(u16::from(pattern_id).wrapping_mul(16))
-                .wrapping_add(u16::from(dy));
-            let slot = bg_base.wrapping_add(pattern_id >> 6);
-            let bank = nes_pattern_bank(nes, usize::from(slot));
-            if bank == PpuPatternBank::Delegated {
-                pattern_row = nes_capture_host_chr_row(nes, slot, pattern_id, dy);
-            } else {
-                pattern_row = nes_storage_chr_row(nes, usize::from(slot), pattern_id, dy);
-            }
-            let attribute = crate::nes_ppu::name_bank_read(
-                nes,
-                usize::from(nametable_id),
-                attr_y_offset + usize::from(tile_x >> 2),
-            );
-            nes_mapper_ppu_tile_fetch(nes, pattern_id, pattern_address.wrapping_add(8));
-            if nes.nes_mapper.mapper_ppu.is_some() {}
-            high_bit = ((attribute >> (attr_y_shift | (tile_x & 2))) & 3) << 2;
-        }
-        let (bit0, bit1) = pattern_row.unwrap_or((0, 0));
+    unsafe {
+        let mut captured = 0_usize;
         if CAPTURE {
-            // Coarse X is 0..31: both nametable loops fetch exactly 33 rows.
-            nes.line_job.background[captured] = TileRow {
-                lo: bit0,
-                hi: bit1,
-                palette: high_bit,
-            };
-            captured += 1;
-        } else if m == 7 {
-            let ppu = &mut nes.nes_ppu;
-            let background_palette = &ppu.background_palette;
-            let show_background_left = ppu.mask.show_background_left();
-            // SAFETY: full tiles end before the final partial tile (p <= 248).
-            // Attribute decoding limits high_bit to 0, 4, 8 or 12.
-            nes_draw_background_tile_cached(
-                &mut ppu.background_tiles,
-                background_palette,
-                show_background_left,
-                &mut ppu.bg_opaque,
-                draw_data,
-                p,
-                bit0,
-                bit1,
-                high_bit,
-                ppu.background_palette_keys[usize::from(high_bit >> 2) & 3],
-            );
-            p = p.wrapping_add(8);
+            nes.line_job.fine_x = nes.nes_ppu.scroll_latch.fine_x();
+        }
+        let mut p: u8 = 0_u8;
+        let mut m = 7 - nes.nes_ppu.scroll_latch.fine_x();
+        let dx = nes.nes_ppu.v.coarse_x();
+        let dy = nes.nes_ppu.v.fine_y();
+        let tile_y = nes.nes_ppu.v.coarse_y();
+        let mut nametable_id = nes.nes_ppu.v.nametable();
+        let bg_base = if nes.nes_ppu.control.background_pattern_high() {
+            4_u8
         } else {
-            loop {
-                let low_bit = ((bit0 >> m) & 1) | (((bit1 >> m) & 1) << 1);
+            0_u8
+        };
+        let tile_y_offset = usize::from(tile_y) * 32;
+        let attr_y_offset = 960 + usize::from(tile_y >> 2) * 8;
+        let attr_y_shift = (tile_y & 2) << 1;
+        #[cfg(feature = "mapper-all")]
+        let exram_enabled = nes.nes_mapper.mapper5.exram_mode == 1;
+        #[cfg(not(feature = "mapper-all"))]
+        let exram_enabled = false;
+        let ex_4k_banks = if exram_enabled && nes.nes_rom.chr_rom_size != 0 {
+            nes.nes_rom.chr_rom_size.wrapping_mul(2)
+        } else {
+            0_u16
+        };
+        let mut tile_x: u8 = dx;
+        while tile_x < 32 {
+            let name_offset = usize::from(tile_x) + tile_y_offset;
+            let pattern_id =
+                crate::nes_ppu::name_bank_read(nes, usize::from(nametable_id), name_offset);
+            let mut pattern_row = None;
+            let mut high_bit: u8 = 0;
+            if ex_4k_banks != 0 {
+                let ex_offset = usize::from(tile_y) * 32 + usize::from(tile_x);
+                #[cfg(feature = "mapper-all")]
+                let ex_byte = nes.nes_mapper.mapper5.exram[ex_offset];
+                #[cfg(not(feature = "mapper-all"))]
+                let ex_byte = 0;
+                let ex_bank = (u16::from(ex_byte & 0x3f)
+                    | (u16::from(nes.nes_mapper.mapper_chr_hi) << 6))
+                    % ex_4k_banks;
+                pattern_row = nes_extended_bg_row(nes, ex_bank, pattern_id, dy);
+                high_bit = ((ex_byte >> 6) & 0x3) << 2;
+            } else {
+                let pattern_address = u16::from(bg_base)
+                    .wrapping_mul(0x400)
+                    .wrapping_add(u16::from(pattern_id).wrapping_mul(16))
+                    .wrapping_add(u16::from(dy));
+                let slot = bg_base.wrapping_add(pattern_id >> 6);
+                let bank = nes_pattern_bank(nes, usize::from(slot));
+                if bank == PpuPatternBank::Delegated {
+                    pattern_row = nes_capture_host_chr_row(nes, slot, pattern_id, dy);
+                } else {
+                    pattern_row = nes_storage_chr_row(nes, usize::from(slot), pattern_id, dy);
+                }
+                let attribute = crate::nes_ppu::name_bank_read(
+                    nes,
+                    usize::from(nametable_id),
+                    attr_y_offset + usize::from(tile_x >> 2),
+                );
+                nes_mapper_ppu_tile_fetch(nes, pattern_id, pattern_address.wrapping_add(8));
+                if nes.nes_mapper.mapper_ppu.is_some() {}
+                high_bit = ((attribute >> (attr_y_shift | (tile_x & 2))) & 3) << 2;
+            }
+            let (bit0, bit1) = pattern_row.unwrap_or((0, 0));
+            if CAPTURE {
+                // Coarse X is 0..31: both nametable loops fetch exactly 33 rows.
+                nes.line_job.background[captured] = TileRow {
+                    lo: bit0,
+                    hi: bit1,
+                    palette: high_bit,
+                };
+                captured += 1;
+            } else if m == 7 {
                 let ppu = &mut nes.nes_ppu;
                 let background_palette = &ppu.background_palette;
                 let show_background_left = ppu.mask.show_background_left();
-                nes_draw_background_pixel(
+                // SAFETY: full tiles end before the final partial tile (p <= 248).
+                // Attribute decoding limits high_bit to 0, 4, 8 or 12.
+                nes_draw_background_tile_cached(
+                    &mut ppu.background_tiles,
                     background_palette,
                     show_background_left,
                     &mut ppu.bg_opaque,
                     draw_data,
                     p,
-                    high_bit | low_bit,
+                    bit0,
+                    bit1,
+                    high_bit,
+                    ppu.background_palette_keys[usize::from(high_bit >> 2) & 3],
                 );
-                p = p.wrapping_add(1);
-                if m == 0 {
+                p = p.wrapping_add(8);
+            } else {
+                loop {
+                    let low_bit = ((bit0 >> m) & 1) | (((bit1 >> m) & 1) << 1);
+                    let ppu = &mut nes.nes_ppu;
+                    let background_palette = &ppu.background_palette;
+                    let show_background_left = ppu.mask.show_background_left();
+                    nes_draw_background_pixel(
+                        background_palette,
+                        show_background_left,
+                        &mut ppu.bg_opaque,
+                        draw_data,
+                        p,
+                        high_bit | low_bit,
+                    );
+                    p = p.wrapping_add(1);
+                    if m == 0 {
+                        break;
+                    }
+                    m -= 1;
+                }
+            }
+            m = 7;
+            tile_x = tile_x.wrapping_add(1);
+        }
+        nametable_id ^= 1;
+        let mut tile_x_0: u8 = 0_u8;
+        while tile_x_0 <= dx {
+            let name_offset_0 = usize::from(tile_x_0) + tile_y_offset;
+            let pattern_id_0 =
+                crate::nes_ppu::name_bank_read(nes, usize::from(nametable_id), name_offset_0);
+            let mut pattern_row_0 = None;
+            let mut high_bit_0: u8 = 0;
+            if ex_4k_banks != 0 {
+                let ex_offset_0 = usize::from(tile_y) * 32 + usize::from(tile_x_0);
+                #[cfg(feature = "mapper-all")]
+                let ex_byte_0 = nes.nes_mapper.mapper5.exram[ex_offset_0];
+                #[cfg(not(feature = "mapper-all"))]
+                let ex_byte_0 = 0;
+                let ex_bank_0 = (u16::from(ex_byte_0 & 0x3f)
+                    | (u16::from(nes.nes_mapper.mapper_chr_hi) << 6))
+                    % ex_4k_banks;
+                pattern_row_0 = nes_extended_bg_row(nes, ex_bank_0, pattern_id_0, dy);
+                high_bit_0 = ((ex_byte_0 >> 6) & 0x3) << 2;
+            } else {
+                let pattern_address_0 = u16::from(bg_base)
+                    .wrapping_mul(0x400)
+                    .wrapping_add(u16::from(pattern_id_0).wrapping_mul(16))
+                    .wrapping_add(u16::from(dy));
+                let slot_0 = bg_base.wrapping_add(pattern_id_0 >> 6);
+                let bank_0 = nes_pattern_bank(nes, usize::from(slot_0));
+                if bank_0 == PpuPatternBank::Delegated {
+                    pattern_row_0 = nes_capture_host_chr_row(nes, slot_0, pattern_id_0, dy);
+                } else {
+                    pattern_row_0 = nes_storage_chr_row(nes, usize::from(slot_0), pattern_id_0, dy);
+                }
+                let attribute_0 = crate::nes_ppu::name_bank_read(
+                    nes,
+                    usize::from(nametable_id),
+                    attr_y_offset + usize::from(tile_x_0 >> 2),
+                );
+                nes_mapper_ppu_tile_fetch(nes, pattern_id_0, pattern_address_0.wrapping_add(8));
+                if nes.nes_mapper.mapper_ppu.is_some() {}
+                high_bit_0 = ((attribute_0 >> (attr_y_shift | (tile_x_0 & 2))) & 3) << 2;
+            }
+            let (bit0_0, bit1_0) = pattern_row_0.unwrap_or((0, 0));
+            if CAPTURE {
+                nes.line_job.background[captured] = TileRow {
+                    lo: bit0_0,
+                    hi: bit1_0,
+                    palette: high_bit_0,
+                };
+                captured += 1;
+            }
+            let mut skew: u8 = 0_u8;
+            if tile_x_0 == dx {
+                if nes.nes_ppu.scroll_latch.fine_x() == 0 {
                     break;
                 }
-                m -= 1;
+                skew = 8 - nes.nes_ppu.scroll_latch.fine_x();
             }
-        }
-        m = 7;
-        tile_x = tile_x.wrapping_add(1);
-    }
-    nametable_id ^= 1;
-    let mut tile_x_0: u8 = 0_u8;
-    while tile_x_0 <= dx {
-        let name_offset_0 = usize::from(tile_x_0) + tile_y_offset;
-        let pattern_id_0 =
-            crate::nes_ppu::name_bank_read(nes, usize::from(nametable_id), name_offset_0);
-        let mut pattern_row_0 = None;
-        let mut high_bit_0: u8 = 0;
-        if ex_4k_banks != 0 {
-            let ex_offset_0 = usize::from(tile_y) * 32 + usize::from(tile_x_0);
-            #[cfg(feature = "mapper-all")]
-            let ex_byte_0 = nes.nes_mapper.mapper5.exram[ex_offset_0];
-            #[cfg(not(feature = "mapper-all"))]
-            let ex_byte_0 = 0;
-            let ex_bank_0 = (u16::from(ex_byte_0 & 0x3f)
-                | (u16::from(nes.nes_mapper.mapper_chr_hi) << 6))
-                % ex_4k_banks;
-            pattern_row_0 = nes_extended_bg_row(nes, ex_bank_0, pattern_id_0, dy);
-            high_bit_0 = ((ex_byte_0 >> 6) & 0x3) << 2;
-        } else {
-            let pattern_address_0 = u16::from(bg_base)
-                .wrapping_mul(0x400)
-                .wrapping_add(u16::from(pattern_id_0).wrapping_mul(16))
-                .wrapping_add(u16::from(dy));
-            let slot_0 = bg_base.wrapping_add(pattern_id_0 >> 6);
-            let bank_0 = nes_pattern_bank(nes, usize::from(slot_0));
-            if bank_0 == PpuPatternBank::Delegated {
-                pattern_row_0 = nes_capture_host_chr_row(nes, slot_0, pattern_id_0, dy);
-            } else {
-                pattern_row_0 = nes_storage_chr_row(nes, usize::from(slot_0), pattern_id_0, dy);
-            }
-            let attribute_0 = crate::nes_ppu::name_bank_read(
-                nes,
-                usize::from(nametable_id),
-                attr_y_offset + usize::from(tile_x_0 >> 2),
-            );
-            nes_mapper_ppu_tile_fetch(nes, pattern_id_0, pattern_address_0.wrapping_add(8));
-            if nes.nes_mapper.mapper_ppu.is_some() {}
-            high_bit_0 = ((attribute_0 >> (attr_y_shift | (tile_x_0 & 2))) & 3) << 2;
-        }
-        let (bit0_0, bit1_0) = pattern_row_0.unwrap_or((0, 0));
-        if CAPTURE {
-            nes.line_job.background[captured] = TileRow {
-                lo: bit0_0,
-                hi: bit1_0,
-                palette: high_bit_0,
-            };
-            captured += 1;
-        }
-        let mut skew: u8 = 0_u8;
-        if tile_x_0 == dx {
-            if nes.nes_ppu.scroll_latch.fine_x() == 0 {
-                break;
-            }
-            skew = 8 - nes.nes_ppu.scroll_latch.fine_x();
-        }
-        if CAPTURE {
-            // Pixel generation is deferred; keep the fetch and latch sequence.
-        } else if m == 7 && skew == 0 {
-            let ppu = &mut nes.nes_ppu;
-            let background_palette = &ppu.background_palette;
-            let show_background_left = ppu.mask.show_background_left();
-            // SAFETY: skew == 0 selects a complete tile before the final
-            // partial tile; p <= 248 and high_bit_0 is a two-bit palette << 2.
-            nes_draw_background_tile_cached(
-                &mut ppu.background_tiles,
-                background_palette,
-                show_background_left,
-                &mut ppu.bg_opaque,
-                draw_data,
-                p,
-                bit0_0,
-                bit1_0,
-                high_bit_0,
-                ppu.background_palette_keys[usize::from(high_bit_0 >> 2) & 3],
-            );
-            p = p.wrapping_add(8);
-        } else {
-            loop {
-                let low_bit_0 = ((bit0_0 >> m) & 1) | (((bit1_0 >> m) & 1) << 1);
+            if CAPTURE {
+                // Pixel generation is deferred; keep the fetch and latch sequence.
+            } else if m == 7 && skew == 0 {
                 let ppu = &mut nes.nes_ppu;
                 let background_palette = &ppu.background_palette;
                 let show_background_left = ppu.mask.show_background_left();
-                nes_draw_background_pixel(
+                // SAFETY: skew == 0 selects a complete tile before the final
+                // partial tile; p <= 248 and high_bit_0 is a two-bit palette << 2.
+                nes_draw_background_tile_cached(
+                    &mut ppu.background_tiles,
                     background_palette,
                     show_background_left,
                     &mut ppu.bg_opaque,
                     draw_data,
                     p,
-                    high_bit_0 | low_bit_0,
+                    bit0_0,
+                    bit1_0,
+                    high_bit_0,
+                    ppu.background_palette_keys[usize::from(high_bit_0 >> 2) & 3],
                 );
-                p = p.wrapping_add(1);
-                if m == skew {
-                    break;
+                p = p.wrapping_add(8);
+            } else {
+                loop {
+                    let low_bit_0 = ((bit0_0 >> m) & 1) | (((bit1_0 >> m) & 1) << 1);
+                    let ppu = &mut nes.nes_ppu;
+                    let background_palette = &ppu.background_palette;
+                    let show_background_left = ppu.mask.show_background_left();
+                    nes_draw_background_pixel(
+                        background_palette,
+                        show_background_left,
+                        &mut ppu.bg_opaque,
+                        draw_data,
+                        p,
+                        high_bit_0 | low_bit_0,
+                    );
+                    p = p.wrapping_add(1);
+                    if m == skew {
+                        break;
+                    }
+                    m -= 1;
                 }
-                m -= 1;
             }
+            m = 7;
+            tile_x_0 = tile_x_0.wrapping_add(1);
         }
-        m = 7;
-        tile_x_0 = tile_x_0.wrapping_add(1);
     }
 }
 #[cfg_attr(
@@ -2382,85 +2396,92 @@ unsafe fn nes_prepare_sprite_line(
     mut scanline: u16,
     sprite_line: &mut sprite_line_t,
 ) {
-    let sprite_size = if nes.nes_ppu.control.large_sprites() {
-        16_u8
-    } else {
-        8_u8
-    };
-    sprite_line.sprite_numbers = 0;
-    let mut i: u8 = 0_u8;
-    while i < 64 {
-        let sprite_info = nes.nes_ppu.oam.sprite(i);
-        if sprite_info.y < 0xef {
-            let sprite_y = sprite_info.y + 1;
-            let sprite_top = u16::from(sprite_y);
-            let sprite_bottom = sprite_top + u16::from(sprite_size);
-            if scanline >= sprite_top && scanline < sprite_bottom {
-                if sprite_line.sprite_numbers == 8 {
-                    nes.nes_ppu
-                        .status
-                        .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, true);
-                    break;
-                } else {
-                    let large_sprites = nes.nes_ppu.control.large_sprites();
-                    let spr_base = if large_sprites {
-                        if sprite_info.tile.pattern_8x16() {
+    unsafe {
+        let sprite_size = if nes.nes_ppu.control.large_sprites() {
+            16_u8
+        } else {
+            8_u8
+        };
+        sprite_line.sprite_numbers = 0;
+        let mut i: u8 = 0_u8;
+        while i < 64 {
+            let sprite_info = nes.nes_ppu.oam.sprite(i);
+            if sprite_info.y < 0xef {
+                let sprite_y = sprite_info.y + 1;
+                let sprite_top = u16::from(sprite_y);
+                let sprite_bottom = sprite_top + u16::from(sprite_size);
+                if scanline >= sprite_top && scanline < sprite_bottom {
+                    if sprite_line.sprite_numbers == 8 {
+                        nes.nes_ppu
+                            .status
+                            .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, true);
+                        break;
+                    } else {
+                        let large_sprites = nes.nes_ppu.control.large_sprites();
+                        let spr_base = if large_sprites {
+                            if sprite_info.tile.pattern_8x16() {
+                                4_u8
+                            } else {
+                                0_u8
+                            }
+                        } else if nes.nes_ppu.control.sprite_pattern_high() {
                             4_u8
                         } else {
                             0_u8
-                        }
-                    } else if nes.nes_ppu.control.sprite_pattern_high() {
-                        4_u8
-                    } else {
-                        0_u8
-                    };
-                    let spr_tile = if large_sprites {
-                        sprite_info.tile.tile_index_8x16() << 1
-                    } else {
-                        sprite_info.tile.bits()
-                    };
-                    let mut spr_pattern = spr_tile;
-                    let mut dy = (scanline - sprite_top) as u8;
-                    if large_sprites {
-                        if sprite_info.attributes.flip_vertical() {
-                            if dy < 8 {
+                        };
+                        let spr_tile = if large_sprites {
+                            sprite_info.tile.tile_index_8x16() << 1
+                        } else {
+                            sprite_info.tile.bits()
+                        };
+                        let mut spr_pattern = spr_tile;
+                        let mut dy = (scanline - sprite_top) as u8;
+                        if large_sprites {
+                            if sprite_info.attributes.flip_vertical() {
+                                if dy < 8 {
+                                    spr_pattern = spr_pattern.wrapping_add(1);
+                                    dy = sprite_size - dy - 1 - 8;
+                                } else {
+                                    dy = sprite_size - dy - 1;
+                                }
+                            } else if dy > 7 {
                                 spr_pattern = spr_pattern.wrapping_add(1);
-                                dy = sprite_size - dy - 1 - 8;
-                            } else {
-                                dy = sprite_size - dy - 1;
+                                dy -= 8;
                             }
-                        } else if dy > 7 {
-                            spr_pattern = spr_pattern.wrapping_add(1);
-                            dy -= 8;
+                        } else if sprite_info.attributes.flip_vertical() {
+                            dy = sprite_size - dy - 1;
                         }
-                    } else if sprite_info.attributes.flip_vertical() {
-                        dy = sprite_size - dy - 1;
+                        let pattern_address = u16::from(spr_base)
+                            .wrapping_mul(0x400)
+                            .wrapping_add(u16::from(spr_pattern).wrapping_mul(16))
+                            .wrapping_add(u16::from(dy));
+                        let sprite_slot = spr_base.wrapping_add(spr_pattern >> 6);
+                        let sprite_bank = nes_pattern_bank(nes, usize::from(sprite_slot));
+                        let (sprite_bit0, sprite_bit1) = if sprite_bank == PpuPatternBank::Delegated
+                        {
+                            nes_capture_host_chr_row(nes, sprite_slot, spr_pattern, dy)
+                                .unwrap_or((0, 0))
+                        } else {
+                            nes_storage_chr_row(nes, usize::from(sprite_slot), spr_pattern, dy)
+                                .unwrap_or((0, 0))
+                        };
+                        let index = usize::from(sprite_line.sprite_numbers);
+                        let entry = &mut sprite_line.sprite[index];
+                        entry.sprite_id = i;
+                        entry.sprite_info = sprite_info;
+                        entry.bit0 = sprite_bit0;
+                        entry.bit1 = sprite_bit1;
+                        sprite_line.sprite_numbers = sprite_line.sprite_numbers.wrapping_add(1);
+                        nes_mapper_ppu_tile_fetch(
+                            nes,
+                            spr_pattern,
+                            pattern_address.wrapping_add(8),
+                        );
                     }
-                    let pattern_address = u16::from(spr_base)
-                        .wrapping_mul(0x400)
-                        .wrapping_add(u16::from(spr_pattern).wrapping_mul(16))
-                        .wrapping_add(u16::from(dy));
-                    let sprite_slot = spr_base.wrapping_add(spr_pattern >> 6);
-                    let sprite_bank = nes_pattern_bank(nes, usize::from(sprite_slot));
-                    let (sprite_bit0, sprite_bit1) = if sprite_bank == PpuPatternBank::Delegated {
-                        nes_capture_host_chr_row(nes, sprite_slot, spr_pattern, dy)
-                            .unwrap_or((0, 0))
-                    } else {
-                        nes_storage_chr_row(nes, usize::from(sprite_slot), spr_pattern, dy)
-                            .unwrap_or((0, 0))
-                    };
-                    let index = usize::from(sprite_line.sprite_numbers);
-                    let entry = &mut sprite_line.sprite[index];
-                    entry.sprite_id = i;
-                    entry.sprite_info = sprite_info;
-                    entry.bit0 = sprite_bit0;
-                    entry.bit1 = sprite_bit1;
-                    sprite_line.sprite_numbers = sprite_line.sprite_numbers.wrapping_add(1);
-                    nes_mapper_ppu_tile_fetch(nes, spr_pattern, pattern_address.wrapping_add(8));
                 }
             }
+            i = i.wrapping_add(1);
         }
-        i = i.wrapping_add(1);
     }
 }
 #[cfg_attr(
@@ -2546,15 +2567,17 @@ fn nes_render_sprite_line(
     unsafe(link_section = ".nes_ramfunc.nes.begin_frame")
 )]
 unsafe fn begin_frame(nes: &mut nes) {
-    nes_palette_generate(nes);
-    nes_apu_frame(nes);
-    nes.nes_ppu
-        .status
-        .set(crate::registers::PpuStatus::SPRITE_ZERO_HIT, false);
-    nes.nes_ppu
-        .status
-        .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, false);
-    nes.scanline = 0_u16;
+    unsafe {
+        nes_palette_generate(nes);
+        nes_apu_frame(nes);
+        nes.nes_ppu
+            .status
+            .set(crate::registers::PpuStatus::SPRITE_ZERO_HIT, false);
+        nes.nes_ppu
+            .status
+            .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, false);
+        nes.scanline = 0_u16;
+    }
 }
 
 /// Generate pixels from copied input only. Safe to run on a second core;
@@ -2683,8 +2706,8 @@ fn line_job_zero_hit(job: &LineJob, status: &mut crate::registers::PpuStatus) {
 #[cfg(test)]
 mod line_job_tests {
     use super::{
-        line_job_zero_hit, nes_draw_background_pixel, nes_render_sprite_line, render_line_job,
-        sprite_line_entry_t, sprite_line_t, LineJob, TileRow,
+        LineJob, TileRow, line_job_zero_hit, nes_draw_background_pixel, nes_render_sprite_line,
+        render_line_job, sprite_line_entry_t, sprite_line_t,
     };
     use crate::registers::{PpuMask, PpuStatus, Sprite, SpriteAttributes, SpriteTile};
 
@@ -2817,125 +2840,127 @@ mod line_job_tests {
     unsafe(link_section = ".nes_ramfunc.nes.step_visible_line")
 )]
 unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
-    // Every indexed path fills whole row. Accepted jobs need no prior pixels.
-    let mut draw_target = [0_u8; 256];
-    let mut scanline_ticks: u16 = nes.timing.line_clocks;
-    let mut sprite_line: sprite_line_t = sprite_line_t {
-        sprite_numbers: 0_u8,
-        sprite: [sprite_line_entry_t {
-            sprite_id: 0,
-            sprite_info: crate::registers::Sprite::default(),
-            bit0: 0,
-            bit1: 0,
-        }; 8],
-    };
-    let line_mask = nes.nes_ppu.mask.bits();
-    let line_job = nes.output.line_job;
-    let use_line_job =
-        line_job.is_some() || nes.bus.host.is_some_and(|host| host.supports_line_jobs());
-    dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
-    if dot_remainder >= nes.timing.remainder_mod {
-        dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
-        scanline_ticks = scanline_ticks.wrapping_add(1);
-    }
-    if nes.nes_ppu.mask.show_sprites() {
-        nes_prepare_sprite_line(nes, nes.scanline, &mut sprite_line);
-    }
-    if nes.nes_ppu.mask.show_background() {
-        if let Some(hook) = nes.nes_mapper.mapper_render_screen {
-            hook.call(nes, 1_u8);
+    unsafe {
+        // Every indexed path fills whole row. Accepted jobs need no prior pixels.
+        let mut draw_target = [0_u8; 256];
+        let mut scanline_ticks: u16 = nes.timing.line_clocks;
+        let mut sprite_line: sprite_line_t = sprite_line_t {
+            sprite_numbers: 0_u8,
+            sprite: [sprite_line_entry_t {
+                sprite_id: 0,
+                sprite_info: crate::registers::Sprite::default(),
+                bit0: 0,
+                bit1: 0,
+            }; 8],
+        };
+        let line_mask = nes.nes_ppu.mask.bits();
+        let line_job = nes.output.line_job;
+        let use_line_job =
+            line_job.is_some() || nes.bus.host.is_some_and(|host| host.supports_line_jobs());
+        dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
+        if dot_remainder >= nes.timing.remainder_mod {
+            dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
+            scanline_ticks = scanline_ticks.wrapping_add(1);
         }
-        if use_line_job {
-            nes_background_line::<true>(nes, nes.scanline, &mut draw_target);
+        if nes.nes_ppu.mask.show_sprites() {
+            nes_prepare_sprite_line(nes, nes.scanline, &mut sprite_line);
+        }
+        if nes.nes_ppu.mask.show_background() {
+            if let Some(hook) = nes.nes_mapper.mapper_render_screen {
+                hook.call(nes, 1_u8);
+            }
+            if use_line_job {
+                nes_background_line::<true>(nes, nes.scanline, &mut draw_target);
+            } else {
+                nes_render_background_line(nes, nes.scanline, &mut draw_target);
+            }
+        } else if !use_line_job {
+            draw_target.fill(nes.nes_ppu.background_palette[0_usize] as u8);
+            nes.nes_ppu.bg_opaque.fill(0);
+        }
+        if nes.nes_ppu.mask.show_sprites() {
+            if let Some(hook) = nes.nes_mapper.mapper_render_screen {
+                hook.call(nes, 0_u8);
+            }
+            if !use_line_job {
+                let ppu = &mut nes.nes_ppu;
+                nes_render_sprite_line(
+                    &sprite_line,
+                    &ppu.sprite_palette,
+                    &ppu.bg_opaque,
+                    ppu.mask.show_sprites_left(),
+                    ppu.mask.show_background_left(),
+                    ppu.mask.show_background(),
+                    &mut ppu.status,
+                    &mut draw_target,
+                );
+            }
+        }
+        let deferred = if use_line_job {
+            nes.line_job.mask = line_mask;
+            nes.line_job.palette_indexes = nes.nes_ppu.palette_indexes;
+            nes.line_job.sprites = sprite_line;
+            line_job_zero_hit(&nes.line_job, &mut nes.nes_ppu.status);
+            let scanline = nes.scanline;
+            let accepted = if let Some(host) = nes.bus.host {
+                host.draw_line_job(scanline, &nes.line_job)
+            } else {
+                line_job.is_some_and(|callback| callback(&mut (), scanline, &nes.line_job))
+            };
+            if !accepted {
+                render_line_job(&nes.line_job, &mut draw_target);
+            }
+            accepted
         } else {
-            nes_render_background_line(nes, nes.scanline, &mut draw_target);
+            false
+        };
+        if !deferred {
+            let scanline = nes.scanline;
+            if let Some(host) = nes.bus.host {
+                host.draw_line(nes, scanline, &draw_target, line_mask);
+            } else if let Some(callback) = nes.output.line {
+                callback(&mut (), scanline, &draw_target, line_mask);
+            }
+            nes.nes_draw_data = draw_target;
         }
-    } else if !use_line_job {
-        draw_target.fill(nes.nes_ppu.background_palette[0_usize] as u8);
-        nes.nes_ppu.bg_opaque.fill(0);
-    }
-    if nes.nes_ppu.mask.show_sprites() {
-        if let Some(hook) = nes.nes_mapper.mapper_render_screen {
-            hook.call(nes, 0_u8);
-        }
-        if !use_line_job {
-            let ppu = &mut nes.nes_ppu;
-            nes_render_sprite_line(
-                &sprite_line,
-                &ppu.sprite_palette,
-                &ppu.bg_opaque,
-                ppu.mask.show_sprites_left(),
-                ppu.mask.show_background_left(),
-                ppu.mask.show_background(),
-                &mut ppu.status,
-                &mut draw_target,
+        nes_opcode(nes, nes.timing.line_split as u16);
+        if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
+            nes.nes_ppu.oam_addr = 0_u8;
+            if nes.nes_ppu.v.fine_y() < 7 {
+                nes.nes_ppu.v.set_fine_y(nes.nes_ppu.v.fine_y() + 1);
+            } else {
+                nes.nes_ppu.v.set_fine_y(0);
+                let mut y = nes.nes_ppu.v.coarse_y();
+                if y == 29 {
+                    y = 0_u8;
+                    nes.nes_ppu.v =
+                        crate::registers::PpuAddress::from_bits(nes.nes_ppu.v.bits() ^ 0x800);
+                } else if y == 31 {
+                    y = 0_u8;
+                } else {
+                    y = y.wrapping_add(1);
+                }
+                nes.nes_ppu.v.set_coarse_y(y);
+            }
+            nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(
+                (nes.nes_ppu.v.bits() & 0xfbe0) | (nes.nes_ppu.t.bits() & 0x41f),
             );
         }
-    }
-    let deferred = if use_line_job {
-        nes.line_job.mask = line_mask;
-        nes.line_job.palette_indexes = nes.nes_ppu.palette_indexes;
-        nes.line_job.sprites = sprite_line;
-        line_job_zero_hit(&nes.line_job, &mut nes.nes_ppu.status);
-        let scanline = nes.scanline;
-        let accepted = if let Some(host) = nes.bus.host {
-            host.draw_line_job(scanline, &nes.line_job)
-        } else {
-            line_job.is_some_and(|callback| callback(&mut (), scanline, &nes.line_job))
-        };
-        if !accepted {
-            render_line_job(&nes.line_job, &mut draw_target);
+        if let Some(hook) = nes.nes_mapper.mapper_hsync {
+            hook.call(nes);
         }
-        accepted
-    } else {
-        false
-    };
-    if !deferred {
-        let scanline = nes.scanline;
-        if let Some(host) = nes.bus.host {
-            host.draw_line(nes, scanline, &draw_target, line_mask);
-        } else if let Some(callback) = nes.output.line {
-            callback(&mut (), scanline, &draw_target, line_mask);
-        }
-        nes.nes_draw_data = draw_target;
-    }
-    nes_opcode(nes, nes.timing.line_split as u16);
-    if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
-        nes.nes_ppu.oam_addr = 0_u8;
-        if nes.nes_ppu.v.fine_y() < 7 {
-            nes.nes_ppu.v.set_fine_y(nes.nes_ppu.v.fine_y() + 1);
-        } else {
-            nes.nes_ppu.v.set_fine_y(0);
-            let mut y = nes.nes_ppu.v.coarse_y();
-            if y == 29 {
-                y = 0_u8;
-                nes.nes_ppu.v =
-                    crate::registers::PpuAddress::from_bits(nes.nes_ppu.v.bits() ^ 0x800);
-            } else if y == 31 {
-                y = 0_u8;
-            } else {
-                y = y.wrapping_add(1);
-            }
-            nes.nes_ppu.v.set_coarse_y(y);
-        }
-        nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(
-            (nes.nes_ppu.v.bits() & 0xfbe0) | (nes.nes_ppu.t.bits() & 0x41f),
+        nes_opcode(
+            nes,
+            scanline_ticks.wrapping_sub(u16::from(nes.timing.line_split)),
         );
+        if nes.scanline % u16::from(nes.timing.apu_frame_divisor)
+            == u16::from(nes.timing.apu_frame_divisor.wrapping_sub(1))
+        {
+            nes_apu_frame(nes);
+        }
+        nes.scanline = nes.scanline.wrapping_add(1);
+        dot_remainder
     }
-    if let Some(hook) = nes.nes_mapper.mapper_hsync {
-        hook.call(nes);
-    }
-    nes_opcode(
-        nes,
-        scanline_ticks.wrapping_sub(u16::from(nes.timing.line_split)),
-    );
-    if nes.scanline % u16::from(nes.timing.apu_frame_divisor)
-        == u16::from(nes.timing.apu_frame_divisor.wrapping_sub(1))
-    {
-        nes_apu_frame(nes);
-    }
-    nes.scanline = nes.scanline.wrapping_add(1);
-    dot_remainder
 }
 
 #[cfg_attr(
@@ -2943,60 +2968,62 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     unsafe(link_section = ".nes_ramfunc.nes.finish_frame")
 )]
 unsafe fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
-    let mut scanline_ticks_0: u16 = nes.timing.line_clocks;
-    dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
-    if dot_remainder >= nes.timing.remainder_mod {
-        dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
-        scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
-    }
-    nes_opcode(nes, scanline_ticks_0);
-    nes.nes_ppu
-        .status
-        .set(crate::registers::PpuStatus::VBLANK, true);
-    if let Some(hook) = nes.nes_mapper.mapper_vsync {
-        hook.call(nes);
-    }
-    if nes.nes_ppu.control.nmi_enabled() {
-        nes.nes_cpu.irq_nmi = 1_u8;
-    }
-    let mut i: u8 = 0_u8;
-    while i < nes.timing.vblank_lines {
-        let mut scanline_ticks_1: u16 = nes.timing.line_clocks;
+    unsafe {
+        let mut scanline_ticks_0: u16 = nes.timing.line_clocks;
         dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
         if dot_remainder >= nes.timing.remainder_mod {
             dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
-            scanline_ticks_1 = scanline_ticks_1.wrapping_add(1);
+            scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
         }
-        nes_opcode(nes, scanline_ticks_1);
-        i = i.wrapping_add(1);
-    }
-    nes.nes_ppu.status = crate::registers::PpuStatus::from_bits(0_u8);
-    let mut scanline_ticks_2: u16 = nes.timing.line_clocks;
-    dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
-    if dot_remainder >= nes.timing.remainder_mod {
-        dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
-        scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
-    }
-    if nes.nes_rom.mapper_number == 4 {
-        // MMC3 approximation includes pre-render A12 rise at scanline split.
-        nes_opcode(nes, nes.timing.line_split as u16);
-        if let Some(hook) = nes.nes_mapper.mapper_hsync {
+        nes_opcode(nes, scanline_ticks_0);
+        nes.nes_ppu
+            .status
+            .set(crate::registers::PpuStatus::VBLANK, true);
+        if let Some(hook) = nes.nes_mapper.mapper_vsync {
             hook.call(nes);
         }
-        nes_opcode(
-            nes,
-            scanline_ticks_2.wrapping_sub(u16::from(nes.timing.line_split)),
-        );
-    } else {
-        nes_opcode(nes, scanline_ticks_2);
+        if nes.nes_ppu.control.nmi_enabled() {
+            nes.nes_cpu.irq_nmi = 1_u8;
+        }
+        let mut i: u8 = 0_u8;
+        while i < nes.timing.vblank_lines {
+            let mut scanline_ticks_1: u16 = nes.timing.line_clocks;
+            dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
+            if dot_remainder >= nes.timing.remainder_mod {
+                dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
+                scanline_ticks_1 = scanline_ticks_1.wrapping_add(1);
+            }
+            nes_opcode(nes, scanline_ticks_1);
+            i = i.wrapping_add(1);
+        }
+        nes.nes_ppu.status = crate::registers::PpuStatus::from_bits(0_u8);
+        let mut scanline_ticks_2: u16 = nes.timing.line_clocks;
+        dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
+        if dot_remainder >= nes.timing.remainder_mod {
+            dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
+            scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
+        }
+        if nes.nes_rom.mapper_number == 4 {
+            // MMC3 approximation includes pre-render A12 rise at scanline split.
+            nes_opcode(nes, nes.timing.line_split as u16);
+            if let Some(hook) = nes.nes_mapper.mapper_hsync {
+                hook.call(nes);
+            }
+            nes_opcode(
+                nes,
+                scanline_ticks_2.wrapping_sub(u16::from(nes.timing.line_split)),
+            );
+        } else {
+            nes_opcode(nes, scanline_ticks_2);
+        }
+        if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
+            nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(nes.nes_ppu.t.bits());
+        }
+        if let Some(callback) = nes.output.frame {
+            callback(&mut (), nes);
+        }
+        dot_remainder
     }
-    if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
-        nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(nes.nes_ppu.t.bits());
-    }
-    if let Some(callback) = nes.output.frame {
-        callback(&mut (), nes);
-    }
-    dot_remainder
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -3182,17 +3209,19 @@ mod sprite_line_tests {
     unsafe(link_section = ".nes_ramfunc.nes.step_scanline")
 )]
 pub(crate) unsafe fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) -> bool {
-    if !stepper.in_frame {
-        begin_frame(nes);
-        stepper.in_frame = true;
-    }
-    stepper.dot_remainder = step_visible_line(nes, stepper.dot_remainder);
-    if nes.scanline as i32 == NES_HEIGHT {
-        stepper.dot_remainder = finish_frame(nes, stepper.dot_remainder);
-        stepper.in_frame = false;
-        true
-    } else {
-        false
+    unsafe {
+        if !stepper.in_frame {
+            begin_frame(nes);
+            stepper.in_frame = true;
+        }
+        stepper.dot_remainder = step_visible_line(nes, stepper.dot_remainder);
+        if nes.scanline as i32 == NES_HEIGHT {
+            stepper.dot_remainder = finish_frame(nes, stepper.dot_remainder);
+            stepper.in_frame = false;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -3201,17 +3230,21 @@ pub(crate) unsafe fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) ->
     unsafe(link_section = ".nes_ramfunc.nes.run_frame")
 )]
 pub(crate) unsafe fn run_frame(nes: &mut nes, dot_remainder: u8) -> u8 {
-    let mut stepper = FrameStepper::new(dot_remainder);
-    while !step_scanline(nes, &mut stepper) {}
-    stepper.dot_remainder
+    unsafe {
+        let mut stepper = FrameStepper::new(dot_remainder);
+        while !step_scanline(nes, &mut stepper) {}
+        stepper.dot_remainder
+    }
 }
 
 #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.nes.nes_run"))]
 #[cfg(not(target_os = "none"))]
 pub unsafe fn nes_run(nes: &mut nes) {
-    nes_cpu_reset(nes);
-    let mut dot_remainder: u8 = 0_u8;
-    while nes.nes_quit == 0 {
-        dot_remainder = run_frame(nes, dot_remainder);
+    unsafe {
+        nes_cpu_reset(nes);
+        let mut dot_remainder: u8 = 0_u8;
+        while nes.nes_quit == 0 {
+            dot_remainder = run_frame(nes, dot_remainder);
+        }
     }
 }

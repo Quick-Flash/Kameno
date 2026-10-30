@@ -50,108 +50,113 @@ unsafe fn mapper18_update_chr(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper18 = nes_mapper18_t {
-        prg: [0, 1, 2],
-        chr: [0, 1, 2, 3, 4, 5, 6, 7],
-        irq_enable: 0,
-        irq_counter: 0,
-        irq_latch: 0,
-        irq_mask: 0xffff,
-    };
-    mapper18_update_prg(nes);
-    mapper18_update_chr(nes);
-    nes_ppu_screen_mirrors(
-        nes,
-        if nes.nes_rom.mirroring_type != 0 {
-            NES_MIRROR_VERTICAL
-        } else {
-            NES_MIRROR_HORIZONTAL
-        },
-    );
+    unsafe {
+        nes.nes_mapper.mapper18 = nes_mapper18_t {
+            prg: [0, 1, 2],
+            chr: [0, 1, 2, 3, 4, 5, 6, 7],
+            irq_enable: 0,
+            irq_counter: 0,
+            irq_latch: 0,
+            irq_mask: 0xffff,
+        };
+        mapper18_update_prg(nes);
+        mapper18_update_chr(nes);
+        nes_ppu_screen_mirrors(
+            nes,
+            if nes.nes_rom.mirroring_type != 0 {
+                NES_MIRROR_VERTICAL
+            } else {
+                NES_MIRROR_HORIZONTAL
+            },
+        );
+    }
 }
 unsafe fn mapper18_reload_irq(nes: &mut nes) {
     nes.nes_cpu.irq_pending = 0_u8;
     nes.nes_mapper.mapper18.irq_counter = nes.nes_mapper.mapper18.irq_latch;
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    let nibble_sel = address & 1;
-    match address & 0xf000 {
-        32768 => {
-            let idx = usize::from((address >> 1) & 1);
-            if nibble_sel == 0 {
-                nes.nes_mapper.mapper18.prg[idx] =
-                    (nes.nes_mapper.mapper18.prg[idx] & 0xf0) | (data & 0x0f);
-            } else {
-                nes.nes_mapper.mapper18.prg[idx] =
-                    (nes.nes_mapper.mapper18.prg[idx] & 0x0f) | ((data & 0x0f) << 4);
-            }
-            mapper18_update_prg(nes);
-        }
-        36864 => {
-            if address & 0x3 <= 1 {
+    unsafe {
+        let nibble_sel = address & 1;
+        match address & 0xf000 {
+            32768 => {
+                let idx = usize::from((address >> 1) & 1);
                 if nibble_sel == 0 {
-                    nes.nes_mapper.mapper18.prg[2] =
-                        (nes.nes_mapper.mapper18.prg[2] & 0xf0) | (data & 0x0f);
+                    nes.nes_mapper.mapper18.prg[idx] =
+                        (nes.nes_mapper.mapper18.prg[idx] & 0xf0) | (data & 0x0f);
                 } else {
-                    nes.nes_mapper.mapper18.prg[2] =
-                        (nes.nes_mapper.mapper18.prg[2] & 0x0f) | ((data & 0x0f) << 4);
+                    nes.nes_mapper.mapper18.prg[idx] =
+                        (nes.nes_mapper.mapper18.prg[idx] & 0x0f) | ((data & 0x0f) << 4);
                 }
                 mapper18_update_prg(nes);
             }
-        }
-        40960 | 45056 | 49152 | 53248 => {
-            let chr_idx = usize::from(((address.wrapping_sub(0xa000) >> 11) | (address >> 1)) & 7);
-            if nibble_sel == 0 {
-                nes.nes_mapper.mapper18.chr[chr_idx] =
-                    (nes.nes_mapper.mapper18.chr[chr_idx] & 0xf0) | (data & 0x0f);
-            } else {
-                nes.nes_mapper.mapper18.chr[chr_idx] =
-                    (nes.nes_mapper.mapper18.chr[chr_idx] & 0x0f) | ((data & 0x0f) << 4);
-            }
-            mapper18_update_chr(nes);
-        }
-        57344 => {
-            let shift = (address & 0x3) * 4;
-            let mask = !(0x000f_u16 << shift);
-            nes.nes_mapper.mapper18.irq_latch =
-                (nes.nes_mapper.mapper18.irq_latch & mask) | (u16::from(data & 0x0f) << shift);
-        }
-        61440 => match address & 0x3 {
-            0 => {
-                mapper18_reload_irq(nes);
-            }
-            1 => {
-                nes.nes_cpu.irq_pending = 0_u8;
-                if data & 0x8 != 0 {
-                    nes.nes_mapper.mapper18.irq_mask = 0xf_u16;
-                } else if data & 0x4 != 0 {
-                    nes.nes_mapper.mapper18.irq_mask = 0xff_u16;
-                } else if data & 0x2 != 0 {
-                    nes.nes_mapper.mapper18.irq_mask = 0xfff_u16;
-                } else {
-                    nes.nes_mapper.mapper18.irq_mask = 0xffff_u16;
+            36864 => {
+                if address & 0x3 <= 1 {
+                    if nibble_sel == 0 {
+                        nes.nes_mapper.mapper18.prg[2] =
+                            (nes.nes_mapper.mapper18.prg[2] & 0xf0) | (data & 0x0f);
+                    } else {
+                        nes.nes_mapper.mapper18.prg[2] =
+                            (nes.nes_mapper.mapper18.prg[2] & 0x0f) | ((data & 0x0f) << 4);
+                    }
+                    mapper18_update_prg(nes);
                 }
-                nes.nes_mapper.mapper18.irq_enable = data & 1;
             }
-            2 => match data & 0x3 {
+            40960 | 45056 | 49152 | 53248 => {
+                let chr_idx =
+                    usize::from(((address.wrapping_sub(0xa000) >> 11) | (address >> 1)) & 7);
+                if nibble_sel == 0 {
+                    nes.nes_mapper.mapper18.chr[chr_idx] =
+                        (nes.nes_mapper.mapper18.chr[chr_idx] & 0xf0) | (data & 0x0f);
+                } else {
+                    nes.nes_mapper.mapper18.chr[chr_idx] =
+                        (nes.nes_mapper.mapper18.chr[chr_idx] & 0x0f) | ((data & 0x0f) << 4);
+                }
+                mapper18_update_chr(nes);
+            }
+            57344 => {
+                let shift = (address & 0x3) * 4;
+                let mask = !(0x000f_u16 << shift);
+                nes.nes_mapper.mapper18.irq_latch =
+                    (nes.nes_mapper.mapper18.irq_latch & mask) | (u16::from(data & 0x0f) << shift);
+            }
+            61440 => match address & 0x3 {
                 0 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+                    mapper18_reload_irq(nes);
                 }
                 1 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+                    nes.nes_cpu.irq_pending = 0_u8;
+                    if data & 0x8 != 0 {
+                        nes.nes_mapper.mapper18.irq_mask = 0xf_u16;
+                    } else if data & 0x4 != 0 {
+                        nes.nes_mapper.mapper18.irq_mask = 0xff_u16;
+                    } else if data & 0x2 != 0 {
+                        nes.nes_mapper.mapper18.irq_mask = 0xfff_u16;
+                    } else {
+                        nes.nes_mapper.mapper18.irq_mask = 0xffff_u16;
+                    }
+                    nes.nes_mapper.mapper18.irq_enable = data & 1;
                 }
-                2 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
-                }
-                3 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
-                }
-                _ => {}
+                2 => match data & 0x3 {
+                    0 => {
+                        nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+                    }
+                    1 => {
+                        nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+                    }
+                    2 => {
+                        nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+                    }
+                    3 => {
+                        nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+                    }
+                    _ => {}
+                },
+                3 | _ => {}
             },
-            3 | _ => {}
-        },
-        _ => {}
-    };
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper18.irq_enable == 0 || cycles == 0 {

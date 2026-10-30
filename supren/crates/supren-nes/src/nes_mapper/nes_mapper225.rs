@@ -23,26 +23,28 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    let prg: u16 = ((address as i32 >> 6_i32) as u32 & 0x7f_u32) as u16;
-    let chr: u8 = (address as u32 & 0x3f_u32) as u8;
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if address as u32 & 0x4000_u32 != 0 {
-                NES_MIRROR_HORIZONTAL as i32
-            } else {
-                NES_MIRROR_VERTICAL as i32
-            }) as u32,
-        );
-    }
-    if address as u32 & 0x2000_u32 != 0 {
-        nes_load_prgrom_16k(0_u8, prg, nes);
-        nes_load_prgrom_16k(1_u8, prg, nes);
-    } else {
-        nes_load_prgrom_32k(0_u8, (prg as i32 >> 1_i32) as u16, nes);
-    }
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
-        nes_load_chrrom_8k(0_u8, chr as u16, nes);
+    unsafe {
+        let prg: u16 = ((address as i32 >> 6_i32) as u32 & 0x7f_u32) as u16;
+        let chr: u8 = (address as u32 & 0x3f_u32) as u8;
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            nes_ppu_screen_mirrors(
+                nes,
+                (if address as u32 & 0x4000_u32 != 0 {
+                    NES_MIRROR_HORIZONTAL as i32
+                } else {
+                    NES_MIRROR_VERTICAL as i32
+                }) as u32,
+            );
+        }
+        if address as u32 & 0x2000_u32 != 0 {
+            nes_load_prgrom_16k(0_u8, prg, nes);
+            nes_load_prgrom_16k(1_u8, prg, nes);
+        } else {
+            nes_load_prgrom_32k(0_u8, (prg as i32 >> 1_i32) as u16, nes);
+        }
+        if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            nes_load_chrrom_8k(0_u8, chr as u16, nes);
+        }
     }
 }
 pub unsafe fn nes_mapper225_init(nes: &mut nes) -> i32 {

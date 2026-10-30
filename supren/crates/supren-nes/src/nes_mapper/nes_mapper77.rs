@@ -38,45 +38,53 @@ unsafe fn mapper77_map_chr_ram(nes: &mut nes) {
     }
 }
 unsafe fn mapper77_sync(nes: &mut nes) {
-    nes_load_prgrom_32k(
-        0_u8,
-        (nes.nes_mapper.mapper77.latch as u32 & 0xf_u32) as u16,
-        nes,
-    );
-    if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
-        let chr_bank: u16 = u16::from(nes.nes_mapper.mapper77.latch >> 4).wrapping_mul(2);
-        nes_load_chrrom_1k(0_u8, chr_bank, nes);
-        nes_load_chrrom_1k(1_u8, (chr_bank as u32).wrapping_add(1_u32) as u16, nes);
-    } else {
-        nes.chr_offsets[0] = 0;
-        nes.nes_ppu.banks.pattern[0] = crate::nes::PpuPatternBank::Delegated;
-        nes.chr_offsets[1] = 0x400;
-        nes.nes_ppu.banks.pattern[1] = crate::nes::PpuPatternBank::Delegated;
+    unsafe {
+        nes_load_prgrom_32k(
+            0_u8,
+            (nes.nes_mapper.mapper77.latch as u32 & 0xf_u32) as u16,
+            nes,
+        );
+        if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+            let chr_bank: u16 = u16::from(nes.nes_mapper.mapper77.latch >> 4).wrapping_mul(2);
+            nes_load_chrrom_1k(0_u8, chr_bank, nes);
+            nes_load_chrrom_1k(1_u8, (chr_bank as u32).wrapping_add(1_u32) as u16, nes);
+        } else {
+            nes.chr_offsets[0] = 0;
+            nes.nes_ppu.banks.pattern[0] = crate::nes::PpuPatternBank::Delegated;
+            nes.chr_offsets[1] = 0x400;
+            nes.nes_ppu.banks.pattern[1] = crate::nes::PpuPatternBank::Delegated;
+        }
+        mapper77_map_chr_ram(nes);
     }
-    mapper77_map_chr_ram(nes);
 }
 pub(crate) unsafe fn mapper77_state_reapply(nes: &mut nes) {
-    mapper77_sync(nes);
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
+    unsafe {
+        mapper77_sync(nes);
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper77 = nes_mapper77_t {
-        latch: 0,
-        chr_ram: [0; 6144],
-    };
-    mapper77_sync(nes);
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
+    unsafe {
+        nes.nes_mapper.mapper77 = nes_mapper77_t {
+            latch: 0,
+            chr_ram: [0; 6144],
+        };
+        mapper77_sync(nes);
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
-    if let Some(byte) = nes_prg_bank_byte(
-        nes,
-        ((address >> 13) - 4) as usize,
-        (address & 0x1fff) as usize,
-    ) {
-        data &= byte;
+    unsafe {
+        if let Some(byte) = nes_prg_bank_byte(
+            nes,
+            ((address >> 13) - 4) as usize,
+            (address & 0x1fff) as usize,
+        ) {
+            data &= byte;
+        }
+        nes.nes_mapper.mapper77.latch = data;
+        mapper77_sync(nes);
     }
-    nes.nes_mapper.mapper77.latch = data;
-    mapper77_sync(nes);
 }
 pub unsafe fn nes_mapper77_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M77Init);

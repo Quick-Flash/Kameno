@@ -45,75 +45,79 @@ unsafe fn mapper163_select_chr_page(nes: &mut nes, des: u8, bank: u8) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper163 = nes_mapper163_t {
-        reg: [0; 5],
-        toggle: 1,
-        chr_ram: [0; 8192],
-    };
-    if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
-        nes_load_chrrom_4k(0_u8, 0_u16, nes);
-        nes_load_chrrom_4k(1_u8, 0_u16, nes);
-    } else {
-        mapper163_select_chr_page(nes, 0_u8, 0_u8);
-        mapper163_select_chr_page(nes, 1_u8, 0_u8);
+    unsafe {
+        nes.nes_mapper.mapper163 = nes_mapper163_t {
+            reg: [0; 5],
+            toggle: 1,
+            chr_ram: [0; 8192],
+        };
+        if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+            nes_load_chrrom_4k(0_u8, 0_u16, nes);
+            nes_load_chrrom_4k(1_u8, 0_u16, nes);
+        } else {
+            mapper163_select_chr_page(nes, 0_u8, 0_u8);
+            mapper163_select_chr_page(nes, 1_u8, 0_u8);
+        }
+        mapper163_sync_prg(nes);
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
     }
-    mapper163_sync_prg(nes);
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0x5000_u32 {
-        return;
-    }
-    if address as u32 == 0x5101_u32 {
-        if nes.nes_mapper.mapper163.reg[4_usize] as u32 != 0_u32 && data as u32 == 0_u32 {
-            nes.nes_mapper.mapper163.toggle =
-                (nes.nes_mapper.mapper163.toggle as u32 ^ 1_u32) as u8;
+    unsafe {
+        if (address as u32) < 0x5000_u32 {
+            return;
         }
-        nes.nes_mapper.mapper163.reg[4_usize] = data;
-        return;
-    }
-    if address as u32 == 0x5100_u32 && data as u32 == 6_u32 {
-        let mut prg_count: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
-        if prg_count as u32 == 0_u32 {
-            prg_count = 1_u16;
+        if address as u32 == 0x5101_u32 {
+            if nes.nes_mapper.mapper163.reg[4_usize] as u32 != 0_u32 && data as u32 == 0_u32 {
+                nes.nes_mapper.mapper163.toggle =
+                    (nes.nes_mapper.mapper163.toggle as u32 ^ 1_u32) as u8;
+            }
+            nes.nes_mapper.mapper163.reg[4_usize] = data;
+            return;
         }
-        nes_load_prgrom_32k(0_u8, (3_u32).wrapping_rem(prg_count as u32) as u16, nes);
-        return;
-    }
-    match address as u32 & 0x7300_u32 {
-        20480 => {
-            nes.nes_mapper.mapper163.reg[0_usize] = data;
-            if data as u32 & 0x80_u32 == 0 && (nes.scanline as u32) < 128_u32 {
-                if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
-                    nes_load_chrrom_4k(0_u8, 0_u16, nes);
-                    nes_load_chrrom_4k(1_u8, 1_u16, nes);
-                } else {
-                    mapper163_select_chr_page(nes, 0_u8, 0_u8);
-                    mapper163_select_chr_page(nes, 1_u8, 1_u8);
+        if address as u32 == 0x5100_u32 && data as u32 == 6_u32 {
+            let mut prg_count: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
+            if prg_count as u32 == 0_u32 {
+                prg_count = 1_u16;
+            }
+            nes_load_prgrom_32k(0_u8, (3_u32).wrapping_rem(prg_count as u32) as u16, nes);
+            return;
+        }
+        match address as u32 & 0x7300_u32 {
+            20480 => {
+                nes.nes_mapper.mapper163.reg[0_usize] = data;
+                if data as u32 & 0x80_u32 == 0 && (nes.scanline as u32) < 128_u32 {
+                    if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+                        nes_load_chrrom_4k(0_u8, 0_u16, nes);
+                        nes_load_chrrom_4k(1_u8, 1_u16, nes);
+                    } else {
+                        mapper163_select_chr_page(nes, 0_u8, 0_u8);
+                        mapper163_select_chr_page(nes, 1_u8, 1_u8);
+                    }
+                }
+                mapper163_sync_prg(nes);
+            }
+            20736 => {
+                nes.nes_mapper.mapper163.reg[1_usize] = data;
+                if data as u32 == 6_u32 {
+                    let mut prg_count_0: u16 =
+                        (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
+                    if prg_count_0 as u32 == 0_u32 {
+                        prg_count_0 = 1_u16;
+                    }
+                    nes_load_prgrom_32k(0_u8, (3_u32).wrapping_rem(prg_count_0 as u32) as u16, nes);
                 }
             }
-            mapper163_sync_prg(nes);
-        }
-        20736 => {
-            nes.nes_mapper.mapper163.reg[1_usize] = data;
-            if data as u32 == 6_u32 {
-                let mut prg_count_0: u16 =
-                    (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
-                if prg_count_0 as u32 == 0_u32 {
-                    prg_count_0 = 1_u16;
-                }
-                nes_load_prgrom_32k(0_u8, (3_u32).wrapping_rem(prg_count_0 as u32) as u16, nes);
+            20992 => {
+                nes.nes_mapper.mapper163.reg[2_usize] = data;
+                mapper163_sync_prg(nes);
             }
-        }
-        20992 => {
-            nes.nes_mapper.mapper163.reg[2_usize] = data;
-            mapper163_sync_prg(nes);
-        }
-        21248 => {
-            nes.nes_mapper.mapper163.reg[3_usize] = data;
-        }
-        _ => {}
-    };
+            21248 => {
+                nes.nes_mapper.mapper163.reg[3_usize] = data;
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     match address as u32 & 0x7700_u32 {
@@ -124,35 +128,37 @@ pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
                 | nes.nes_mapper.mapper163.reg[2_usize] as u32 ^ 0xff_u32) as u8
         }
         21760 => {
-            ((if nes.nes_mapper.mapper163.toggle as i32 != 0 {
+            (if nes.nes_mapper.mapper163.toggle as i32 != 0 {
                 (nes.nes_mapper.mapper163.reg[3_usize] as i32
                     | nes.nes_mapper.mapper163.reg[0_usize] as i32) as u8 as u32
             } else {
                 0_u32
-            }) as u8)
+            }) as u8
         }
         _ => 4_u8,
     }
 }
 pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
-    if nes.nes_mapper.mapper163.reg[0_usize] as u32 & 0x80_u32 == 0 {
-        return;
-    }
-    if nes.scanline as u32 == 127_u32 {
-        if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
-            nes_load_chrrom_4k(0_u8, 1_u16, nes);
-            nes_load_chrrom_4k(1_u8, 1_u16, nes);
-        } else {
-            mapper163_select_chr_page(nes, 0_u8, 1_u8);
-            mapper163_select_chr_page(nes, 1_u8, 1_u8);
+    unsafe {
+        if nes.nes_mapper.mapper163.reg[0_usize] as u32 & 0x80_u32 == 0 {
+            return;
         }
-    } else if nes.scanline as u32 == 239_u32 {
-        if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
-            nes_load_chrrom_4k(0_u8, 0_u16, nes);
-            nes_load_chrrom_4k(1_u8, 0_u16, nes);
-        } else {
-            mapper163_select_chr_page(nes, 0_u8, 0_u8);
-            mapper163_select_chr_page(nes, 1_u8, 0_u8);
+        if nes.scanline as u32 == 127_u32 {
+            if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+                nes_load_chrrom_4k(0_u8, 1_u16, nes);
+                nes_load_chrrom_4k(1_u8, 1_u16, nes);
+            } else {
+                mapper163_select_chr_page(nes, 0_u8, 1_u8);
+                mapper163_select_chr_page(nes, 1_u8, 1_u8);
+            }
+        } else if nes.scanline as u32 == 239_u32 {
+            if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+                nes_load_chrrom_4k(0_u8, 0_u16, nes);
+                nes_load_chrrom_4k(1_u8, 0_u16, nes);
+            } else {
+                mapper163_select_chr_page(nes, 0_u8, 0_u8);
+                mapper163_select_chr_page(nes, 1_u8, 0_u8);
+            }
         }
     }
 }

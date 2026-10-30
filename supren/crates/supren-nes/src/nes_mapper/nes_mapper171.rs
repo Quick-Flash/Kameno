@@ -17,24 +17,30 @@ unsafe fn mapper171_apply(nes: &mut nes) {
     nes_load_chrrom_4k(1_u8, chr[1_usize] as u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper171 = mapper171_t { chr: [0; 2] };
-    nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper171_apply(nes);
+    unsafe {
+        nes.nes_mapper.mapper171 = mapper171_t { chr: [0; 2] };
+        nes_load_prgrom_32k(0_u8, 0_u16, nes);
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        mapper171_apply(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0xf000_u32 {
-        return;
+    unsafe {
+        if (address as u32) < 0xf000_u32 {
+            return;
+        }
+        if address as u32 & 0xf080_u32 == 0xf000_u32 {
+            nes.nes_mapper.mapper171.chr[0_usize] = data;
+        } else {
+            nes.nes_mapper.mapper171.chr[1_usize] = data;
+        }
+        mapper171_apply(nes);
     }
-    if address as u32 & 0xf080_u32 == 0xf000_u32 {
-        nes.nes_mapper.mapper171.chr[0_usize] = data;
-    } else {
-        nes.nes_mapper.mapper171.chr[1_usize] = data;
-    }
-    mapper171_apply(nes);
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper171_apply(nes);
+    unsafe {
+        mapper171_apply(nes);
+    }
 }
 pub unsafe fn nes_mapper171_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M171Init);

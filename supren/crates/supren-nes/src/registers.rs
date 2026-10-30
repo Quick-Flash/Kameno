@@ -99,11 +99,7 @@ impl PpuControl {
 
     #[inline(always)]
     pub const fn address_increment(self) -> u16 {
-        if self.0 & 4 != 0 {
-            32
-        } else {
-            1
-        }
+        if self.0 & 4 != 0 { 32 } else { 1 }
     }
 
     #[inline(always)]

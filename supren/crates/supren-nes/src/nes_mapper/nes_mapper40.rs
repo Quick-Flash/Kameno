@@ -32,34 +32,38 @@ unsafe fn mapper40_update_banks(nes: &mut nes) {
     nes_load_prgrom_8k(3_u8, last as u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper40 = mapper40_t {
-        prg_bank: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        irq_enable: 0,
-        irq_counter: 0,
-    };
-    mapper40_update_banks(nes);
-    if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        nes.nes_mapper.mapper40 = mapper40_t {
+            prg_bank: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            irq_enable: 0,
+            irq_counter: 0,
+        };
+        mapper40_update_banks(nes);
+        if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xe000_u32 {
-        32768 => {
-            nes.nes_mapper.mapper40.irq_enable = 0_u8;
-            nes.nes_mapper.mapper40.irq_counter = 0_u16;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        40960 => {
-            nes.nes_mapper.mapper40.irq_enable = 1_u8;
-            nes.nes_mapper.mapper40.irq_counter = 0_u16;
-        }
-        49152 => {
-            nes.nes_mapper.mapper40.prg_bank = (data as u32 & 0x7_u32) as u8;
-            mapper40_update_banks(nes);
-        }
-        _ => {}
-    };
+    unsafe {
+        match address as u32 & 0xe000_u32 {
+            32768 => {
+                nes.nes_mapper.mapper40.irq_enable = 0_u8;
+                nes.nes_mapper.mapper40.irq_counter = 0_u16;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            40960 => {
+                nes.nes_mapper.mapper40.irq_enable = 1_u8;
+                nes.nes_mapper.mapper40.irq_counter = 0_u16;
+            }
+            49152 => {
+                nes.nes_mapper.mapper40.prg_bank = (data as u32 & 0x7_u32) as u8;
+                mapper40_update_banks(nes);
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper40.irq_enable == 0 {

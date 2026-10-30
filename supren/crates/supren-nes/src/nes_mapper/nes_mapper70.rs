@@ -25,42 +25,46 @@ unsafe fn mapper70_uses_mirroring_control(nes: &nes) -> u8 {
     u8::from(nes.nes_rom.prg_rom_size <= 8)
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper70 = nes_mapper70_t {
-        mirroring_control: 0,
-    };
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    let mirror_type = if mapper70_uses_mirroring_control(nes) != 0 {
-        NES_MIRROR_VERTICAL
-    } else {
-        NES_MIRROR_AUTO
-    };
-    nes_ppu_screen_mirrors(nes, mirror_type);
+    unsafe {
+        nes.nes_mapper.mapper70 = nes_mapper70_t {
+            mirroring_control: 0,
+        };
+        nes_load_prgrom_16k(0_u8, 0_u16, nes);
+        nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        let mirror_type = if mapper70_uses_mirroring_control(nes) != 0 {
+            NES_MIRROR_VERTICAL
+        } else {
+            NES_MIRROR_AUTO
+        };
+        nes_ppu_screen_mirrors(nes, mirror_type);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
-    if mirror_control != 0 {
-        if data as u32 & 0x80_u32 != 0 {
-            nes.nes_mapper.mapper70.mirroring_control = 1_u8;
+    unsafe {
+        let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
+        if mirror_control != 0 {
+            if data as u32 & 0x80_u32 != 0 {
+                nes.nes_mapper.mapper70.mirroring_control = 1_u8;
+            }
+            if nes.nes_mapper.mapper70.mirroring_control != 0 {
+                nes_ppu_screen_mirrors(
+                    nes,
+                    if data & 0x80 != 0 {
+                        NES_MIRROR_ONE_SCREEN1
+                    } else {
+                        NES_MIRROR_ONE_SCREEN0
+                    },
+                );
+            }
         }
-        if nes.nes_mapper.mapper70.mirroring_control != 0 {
-            nes_ppu_screen_mirrors(
-                nes,
-                if data & 0x80 != 0 {
-                    NES_MIRROR_ONE_SCREEN1
-                } else {
-                    NES_MIRROR_ONE_SCREEN0
-                },
-            );
-        }
+        nes_load_prgrom_16k(
+            0_u8,
+            u16::from(data >> 4) & if mirror_control != 0 { 0x7 } else { 0xf },
+            nes,
+        );
+        nes_load_chrrom_8k(0_u8, u16::from(data & 0x0f), nes);
     }
-    nes_load_prgrom_16k(
-        0_u8,
-        u16::from(data >> 4) & if mirror_control != 0 { 0x7 } else { 0xf },
-        nes,
-    );
-    nes_load_chrrom_8k(0_u8, u16::from(data & 0x0f), nes);
 }
 pub unsafe fn nes_mapper70_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M70Init);

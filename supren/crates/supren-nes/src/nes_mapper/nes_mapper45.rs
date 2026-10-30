@@ -61,180 +61,190 @@ unsafe fn mapper45_chr_bank(m: &mapper45_t, bank: u16) -> u16 {
     }
 }
 unsafe fn mapper45_load_chrrom_1k(nes: &mut nes, m: &mapper45_t, slot: u8, bank: u16) {
-    nes_load_chrrom_1k(slot, mapper45_chr_bank(m, bank), nes);
+    unsafe {
+        nes_load_chrrom_1k(slot, mapper45_chr_bank(m, bank), nes);
+    }
 }
 unsafe fn mapper45_update_banks(nes: &mut nes) {
-    let m = nes.nes_mapper.mapper45;
-    let prg_mode: u8 = (m.bank_select >> 6) & 1;
-    let chr_mode: u8 = (m.bank_select >> 7) & 1;
-    if prg_mode as u32 == 0_u32 {
-        nes_load_prgrom_8k(
-            0_u8,
-            mapper45_prg_bank(&m, m.bank_values[6_usize] as u16),
-            nes,
-        );
-        nes_load_prgrom_8k(
-            1_u8,
-            mapper45_prg_bank(&m, m.bank_values[7_usize] as u16),
-            nes,
-        );
-        nes_load_prgrom_8k(2_u8, mapper45_prg_bank(&m, 0x3e_u16), nes);
-        nes_load_prgrom_8k(3_u8, mapper45_prg_bank(&m, 0x3f_u16), nes);
-    } else {
-        nes_load_prgrom_8k(0_u8, mapper45_prg_bank(&m, 0x3e_u16), nes);
-        nes_load_prgrom_8k(
-            1_u8,
-            mapper45_prg_bank(&m, m.bank_values[7_usize] as u16),
-            nes,
-        );
-        nes_load_prgrom_8k(
-            2_u8,
-            mapper45_prg_bank(&m, m.bank_values[6_usize] as u16),
-            nes,
-        );
-        nes_load_prgrom_8k(3_u8, mapper45_prg_bank(&m, 0x3f_u16), nes);
+    unsafe {
+        let m = nes.nes_mapper.mapper45;
+        let prg_mode: u8 = (m.bank_select >> 6) & 1;
+        let chr_mode: u8 = (m.bank_select >> 7) & 1;
+        if prg_mode as u32 == 0_u32 {
+            nes_load_prgrom_8k(
+                0_u8,
+                mapper45_prg_bank(&m, m.bank_values[6_usize] as u16),
+                nes,
+            );
+            nes_load_prgrom_8k(
+                1_u8,
+                mapper45_prg_bank(&m, m.bank_values[7_usize] as u16),
+                nes,
+            );
+            nes_load_prgrom_8k(2_u8, mapper45_prg_bank(&m, 0x3e_u16), nes);
+            nes_load_prgrom_8k(3_u8, mapper45_prg_bank(&m, 0x3f_u16), nes);
+        } else {
+            nes_load_prgrom_8k(0_u8, mapper45_prg_bank(&m, 0x3e_u16), nes);
+            nes_load_prgrom_8k(
+                1_u8,
+                mapper45_prg_bank(&m, m.bank_values[7_usize] as u16),
+                nes,
+            );
+            nes_load_prgrom_8k(
+                2_u8,
+                mapper45_prg_bank(&m, m.bank_values[6_usize] as u16),
+                nes,
+            );
+            nes_load_prgrom_8k(3_u8, mapper45_prg_bank(&m, 0x3f_u16), nes);
+        }
+        if m.chr_bank_count as u32 == 0_u32 {
+            return;
+        }
+        if chr_mode as u32 == 0_u32 {
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                0_u8,
+                (m.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                1_u8,
+                (m.bank_values[0_usize] as u32 | 0x1_u32) as u16,
+            );
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                2_u8,
+                (m.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                3_u8,
+                (m.bank_values[1_usize] as u32 | 0x1_u32) as u16,
+            );
+            mapper45_load_chrrom_1k(nes, &m, 4_u8, m.bank_values[2_usize] as u16);
+            mapper45_load_chrrom_1k(nes, &m, 5_u8, m.bank_values[3_usize] as u16);
+            mapper45_load_chrrom_1k(nes, &m, 6_u8, m.bank_values[4_usize] as u16);
+            mapper45_load_chrrom_1k(nes, &m, 7_u8, m.bank_values[5_usize] as u16);
+        } else {
+            mapper45_load_chrrom_1k(nes, &m, 0_u8, m.bank_values[2_usize] as u16);
+            mapper45_load_chrrom_1k(nes, &m, 1_u8, m.bank_values[3_usize] as u16);
+            mapper45_load_chrrom_1k(nes, &m, 2_u8, m.bank_values[4_usize] as u16);
+            mapper45_load_chrrom_1k(nes, &m, 3_u8, m.bank_values[5_usize] as u16);
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                4_u8,
+                (m.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                5_u8,
+                (m.bank_values[0_usize] as u32 | 0x1_u32) as u16,
+            );
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                6_u8,
+                (m.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper45_load_chrrom_1k(
+                nes,
+                &m,
+                7_u8,
+                (m.bank_values[1_usize] as u32 | 0x1_u32) as u16,
+            );
+        };
     }
-    if m.chr_bank_count as u32 == 0_u32 {
-        return;
-    }
-    if chr_mode as u32 == 0_u32 {
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            0_u8,
-            (m.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            1_u8,
-            (m.bank_values[0_usize] as u32 | 0x1_u32) as u16,
-        );
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            2_u8,
-            (m.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            3_u8,
-            (m.bank_values[1_usize] as u32 | 0x1_u32) as u16,
-        );
-        mapper45_load_chrrom_1k(nes, &m, 4_u8, m.bank_values[2_usize] as u16);
-        mapper45_load_chrrom_1k(nes, &m, 5_u8, m.bank_values[3_usize] as u16);
-        mapper45_load_chrrom_1k(nes, &m, 6_u8, m.bank_values[4_usize] as u16);
-        mapper45_load_chrrom_1k(nes, &m, 7_u8, m.bank_values[5_usize] as u16);
-    } else {
-        mapper45_load_chrrom_1k(nes, &m, 0_u8, m.bank_values[2_usize] as u16);
-        mapper45_load_chrrom_1k(nes, &m, 1_u8, m.bank_values[3_usize] as u16);
-        mapper45_load_chrrom_1k(nes, &m, 2_u8, m.bank_values[4_usize] as u16);
-        mapper45_load_chrrom_1k(nes, &m, 3_u8, m.bank_values[5_usize] as u16);
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            4_u8,
-            (m.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            5_u8,
-            (m.bank_values[0_usize] as u32 | 0x1_u32) as u16,
-        );
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            6_u8,
-            (m.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper45_load_chrrom_1k(
-            nes,
-            &m,
-            7_u8,
-            (m.bank_values[1_usize] as u32 | 0x1_u32) as u16,
-        );
-    };
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper45 = mapper45_t {
-        bank_select: 0,
-        bank_values: [0; 8],
-        mirroring: 0,
-        irq_latch: 0,
-        irq_counter: 0,
-        irq_reload: 0,
-        irq_enabled: 0,
-        prg_bank_count: 0,
-        chr_bank_count: 0,
-        regs: [0; 4],
-        latch_pos: 0,
-        protect_index: 0,
-    };
-    nes.nes_mapper.mapper45.prg_bank_count =
-        (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
-    nes.nes_mapper.mapper45.chr_bank_count =
-        (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16;
-    nes.nes_mapper.mapper45.bank_values[0_usize] = 0_u8;
-    nes.nes_mapper.mapper45.bank_values[1_usize] = 2_u8;
-    nes.nes_mapper.mapper45.bank_values[2_usize] = 4_u8;
-    nes.nes_mapper.mapper45.bank_values[3_usize] = 5_u8;
-    nes.nes_mapper.mapper45.bank_values[4_usize] = 6_u8;
-    nes.nes_mapper.mapper45.bank_values[5_usize] = 7_u8;
-    nes.nes_mapper.mapper45.bank_values[6_usize] = 0_u8;
-    nes.nes_mapper.mapper45.bank_values[7_usize] = 1_u8;
-    nes.nes_mapper.mapper45.regs[2_usize] = 0xf_u8;
-    if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        nes.nes_mapper.mapper45 = mapper45_t {
+            bank_select: 0,
+            bank_values: [0; 8],
+            mirroring: 0,
+            irq_latch: 0,
+            irq_counter: 0,
+            irq_reload: 0,
+            irq_enabled: 0,
+            prg_bank_count: 0,
+            chr_bank_count: 0,
+            regs: [0; 4],
+            latch_pos: 0,
+            protect_index: 0,
+        };
+        nes.nes_mapper.mapper45.prg_bank_count =
+            (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
+        nes.nes_mapper.mapper45.chr_bank_count =
+            (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16;
+        nes.nes_mapper.mapper45.bank_values[0_usize] = 0_u8;
+        nes.nes_mapper.mapper45.bank_values[1_usize] = 2_u8;
+        nes.nes_mapper.mapper45.bank_values[2_usize] = 4_u8;
+        nes.nes_mapper.mapper45.bank_values[3_usize] = 5_u8;
+        nes.nes_mapper.mapper45.bank_values[4_usize] = 6_u8;
+        nes.nes_mapper.mapper45.bank_values[5_usize] = 7_u8;
+        nes.nes_mapper.mapper45.bank_values[6_usize] = 0_u8;
+        nes.nes_mapper.mapper45.bank_values[7_usize] = 1_u8;
+        nes.nes_mapper.mapper45.regs[2_usize] = 0xf_u8;
+        if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
+        mapper45_update_banks(nes);
     }
-    mapper45_update_banks(nes);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xe001_u32 {
-        32768 => {
-            nes.nes_mapper.mapper45.bank_select = data;
-            mapper45_update_banks(nes);
-        }
-        32769 => {
-            let reg: u8 = (nes.nes_mapper.mapper45.bank_select as u32 & 0x7_u32) as u8;
-            nes.nes_mapper.mapper45.bank_values[reg as usize] = data;
-            mapper45_update_banks(nes);
-        }
-        40960 => {
-            nes.nes_mapper.mapper45.mirroring = (data as u32 & 1_u32) as u8;
-            if nes.nes_rom.four_screen == 0 {
-                let mirroring = if nes.nes_mapper.mapper45.mirroring != 0 {
-                    NES_MIRROR_HORIZONTAL
-                } else {
-                    NES_MIRROR_VERTICAL
-                };
-                nes_ppu_screen_mirrors(nes, mirroring);
+    unsafe {
+        match address as u32 & 0xe001_u32 {
+            32768 => {
+                nes.nes_mapper.mapper45.bank_select = data;
+                mapper45_update_banks(nes);
             }
-        }
-        49152 => {
-            nes.nes_mapper.mapper45.irq_latch = data;
-        }
-        49153 => {
-            nes.nes_mapper.mapper45.irq_reload = 1_u8;
-        }
-        57344 => {
-            nes.nes_mapper.mapper45.irq_enabled = 0_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        57345 => {
-            nes.nes_mapper.mapper45.irq_enabled = 1_u8;
-        }
-        40961 | _ => {}
-    };
+            32769 => {
+                let reg: u8 = (nes.nes_mapper.mapper45.bank_select as u32 & 0x7_u32) as u8;
+                nes.nes_mapper.mapper45.bank_values[reg as usize] = data;
+                mapper45_update_banks(nes);
+            }
+            40960 => {
+                nes.nes_mapper.mapper45.mirroring = (data as u32 & 1_u32) as u8;
+                if nes.nes_rom.four_screen == 0 {
+                    let mirroring = if nes.nes_mapper.mapper45.mirroring != 0 {
+                        NES_MIRROR_HORIZONTAL
+                    } else {
+                        NES_MIRROR_VERTICAL
+                    };
+                    nes_ppu_screen_mirrors(nes, mirroring);
+                }
+            }
+            49152 => {
+                nes.nes_mapper.mapper45.irq_latch = data;
+            }
+            49153 => {
+                nes.nes_mapper.mapper45.irq_reload = 1_u8;
+            }
+            57344 => {
+                nes.nes_mapper.mapper45.irq_enabled = 0_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            57345 => {
+                nes.nes_mapper.mapper45.irq_enabled = 1_u8;
+            }
+            40961 | _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
-    if nes.nes_mapper.mapper45.regs[3_usize] as u32 & 0x40_u32 == 0_u32 {
-        nes.nes_mapper.mapper45.regs[(nes.nes_mapper.mapper45.latch_pos as u32 & 3_u32) as usize] =
-            data;
-        nes.nes_mapper.mapper45.latch_pos =
-            ((nes.nes_mapper.mapper45.latch_pos as u32).wrapping_add(1_u32) & 3_u32) as u8;
-        mapper45_update_banks(nes);
+    unsafe {
+        if nes.nes_mapper.mapper45.regs[3_usize] as u32 & 0x40_u32 == 0_u32 {
+            nes.nes_mapper.mapper45.regs
+                [(nes.nes_mapper.mapper45.latch_pos as u32 & 3_u32) as usize] = data;
+            nes.nes_mapper.mapper45.latch_pos =
+                ((nes.nes_mapper.mapper45.latch_pos as u32).wrapping_add(1_u32) & 3_u32) as u8;
+            mapper45_update_banks(nes);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {

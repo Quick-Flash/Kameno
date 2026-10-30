@@ -302,19 +302,21 @@ mod tests {
         rom: &[u8],
         probe: &Rc<RefCell<Probe>>,
     ) -> alloc::boxed::Box<nes::nes<'static>> {
-        let mut context = nes::nes_init();
-        assert_eq!(nes_rom::nes_load_rom(&mut *context, rom), nes::NES_OK);
-        nes_cpu::nes_cpu_reset(&mut *context);
-        (*context).nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
-        (*context).nes_ppu.mask =
-            crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
-        (*context).output = OutputCallbacks {
-            line_job: None,
-            line: Some(line),
-            audio: Some(audio),
-            frame: Some(frame),
-        };
-        context
+        unsafe {
+            let mut context = nes::nes_init();
+            assert_eq!(nes_rom::nes_load_rom(&mut *context, rom), nes::NES_OK);
+            nes_cpu::nes_cpu_reset(&mut *context);
+            (*context).nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
+            (*context).nes_ppu.mask =
+                crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
+            (*context).output = OutputCallbacks {
+                line_job: None,
+                line: Some(line),
+                audio: Some(audio),
+                frame: Some(frame),
+            };
+            context
+        }
     }
 
     fn synthetic_nrom() -> Vec<u8> {

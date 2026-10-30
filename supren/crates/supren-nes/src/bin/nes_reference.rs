@@ -87,7 +87,7 @@ fn parse_legacy_decimal_prefix(input: &str) -> u32 {
 
 #[cfg(test)]
 mod argument_tests {
-    use super::{parse_legacy_decimal_prefix, LEGACY_ULONG_MAX};
+    use super::{LEGACY_ULONG_MAX, parse_legacy_decimal_prefix};
 
     #[test]
     fn decimal_prefix_matches_legacy_sign_whitespace_and_suffix_rules() {
@@ -625,63 +625,65 @@ fn run_owned(rom: &[u8]) -> Result<i32, supren_nes::InitError> {
 }
 
 unsafe fn run_rom(args: &[String]) -> i32 {
-    if args.len() == 2 && args[1] == "--sizes" {
-        println!(
-            "nes={} framebuffer={}",
-            core::mem::size_of::<nes>(),
-            core::mem::size_of::<[u8; 256]>(),
-        );
-        return 0;
-    }
-    if args.len() != 3 {
-        return 2;
-    }
-    let rom = match std::fs::read(&args[1]) {
-        Ok(rom) if rom.len() >= 16 => rom,
-        _ => return 2,
-    };
-    let bytes = rom.as_slice();
-    let info = match supren_nes::cartridge::parse(bytes, bytes.len()) {
-        Ok(info) => info,
-        Err(error) => {
-            eprintln!("invalid cartridge: {error:?}");
+    unsafe {
+        if args.len() == 2 && args[1] == "--sizes" {
+            println!(
+                "nes={} framebuffer={}",
+                core::mem::size_of::<nes>(),
+                core::mem::size_of::<[u8; 256]>(),
+            );
+            return 0;
+        }
+        if args.len() != 3 {
             return 2;
         }
-    };
-    if matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
-        match run_owned(bytes) {
-            Ok(status) => {
-                return status;
-            }
-            Err(supren_nes::InitError::UnsupportedMapper(mapper))
-                if !matches!(mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) => {}
+        let rom = match std::fs::read(&args[1]) {
+            Ok(rom) if rom.len() >= 16 => rom,
+            _ => return 2,
+        };
+        let bytes = rom.as_slice();
+        let info = match supren_nes::cartridge::parse(bytes, bytes.len()) {
+            Ok(info) => info,
             Err(error) => {
-                eprintln!("cannot initialize cartridge: {error:?}");
+                eprintln!("invalid cartridge: {error:?}");
                 return 2;
             }
+        };
+        if matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
+            match run_owned(bytes) {
+                Ok(status) => {
+                    return status;
+                }
+                Err(supren_nes::InitError::UnsupportedMapper(mapper))
+                    if !matches!(mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) => {}
+                Err(error) => {
+                    eprintln!("cannot initialize cartridge: {error:?}");
+                    return 2;
+                }
+            }
         }
-    }
-    let mut nes = nes_init();
-    let state = Rc::new(RefCell::new(RunnerState::new()));
-    runner_init_context(&mut nes, Rc::clone(&state));
-    if nes_load_rom(&mut nes, &rom) != NES_OK {
+        let mut nes = nes_init();
+        let state = Rc::new(RefCell::new(RunnerState::new()));
+        runner_init_context(&mut nes, Rc::clone(&state));
+        if nes_load_rom(&mut nes, &rom) != NES_OK {
+            runner_deinit_context(&mut nes);
+            nes_deinit(nes);
+            return 2_i32;
+        }
+        runner_install_cpu_bus(&mut nes);
+        nes_run(&mut nes);
+        let raw_write_failed = state.borrow().raw_write_failed;
+        report_stats(&state.borrow(), &nes, None);
+        runner_clear_cpu_bus_for_unload(&mut nes);
+        nes_unload_rom(&mut nes);
         runner_deinit_context(&mut nes);
         nes_deinit(nes);
-        return 2_i32;
+        if raw_write_failed {
+            eprintln!("failed to write raw frame capture");
+            return 2_i32;
+        }
+        return 0_i32;
     }
-    runner_install_cpu_bus(&mut nes);
-    nes_run(&mut nes);
-    let raw_write_failed = state.borrow().raw_write_failed;
-    report_stats(&state.borrow(), &nes, None);
-    runner_clear_cpu_bus_for_unload(&mut nes);
-    nes_unload_rom(&mut nes);
-    runner_deinit_context(&mut nes);
-    nes_deinit(nes);
-    if raw_write_failed {
-        eprintln!("failed to write raw frame capture");
-        return 2_i32;
-    }
-    return 0_i32;
 }
 pub fn main() {
     let original_args: Vec<String> = ::std::env::args().collect();

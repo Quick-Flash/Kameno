@@ -31,29 +31,35 @@ unsafe fn mapper242_apply(nes: &mut nes) {
     );
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper242 = mapper242_t { page: 0 };
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper242_apply(nes);
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+    unsafe {
+        nes.nes_mapper.mapper242 = mapper242_t { page: 0 };
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        mapper242_apply(nes);
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    nes.nes_mapper.mapper242.page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
-    mapper242_apply(nes);
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if address as u32 & 0x2_u32 != 0 {
-                NES_MIRROR_HORIZONTAL as i32
-            } else {
-                NES_MIRROR_VERTICAL as i32
-            }) as u32,
-        );
+    unsafe {
+        nes.nes_mapper.mapper242.page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
+        mapper242_apply(nes);
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            nes_ppu_screen_mirrors(
+                nes,
+                (if address as u32 & 0x2_u32 != 0 {
+                    NES_MIRROR_HORIZONTAL as i32
+                } else {
+                    NES_MIRROR_VERTICAL as i32
+                }) as u32,
+            );
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper242_apply(nes);
+    unsafe {
+        mapper242_apply(nes);
+    }
 }
 pub unsafe fn nes_mapper242_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M242Init);

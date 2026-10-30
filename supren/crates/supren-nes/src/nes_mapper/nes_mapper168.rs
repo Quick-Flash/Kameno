@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::{nes, MapperBatteryStorage};
+use crate::nes::{MapperBatteryStorage, nes};
 use crate::nes_cpu::nes_cpu_irq;
 
 use crate::nes_mapper::nes_load_prgrom_16k;
@@ -27,31 +27,35 @@ unsafe fn mapper168_update_chr(nes: &mut nes, page: u8) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper168 = mapper168_register {
-        irq_counter: MAPPER168_IRQ_RELOAD as u16,
-        chr_ram: [0; MAPPER168_CHR_RAM_SIZE as usize],
-    };
-    nes.nes_mapper.mapper_battery_storage = MapperBatteryStorage::Mapper168;
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(
-        1_u8,
-        (nes.nes_rom.prg_rom_size as u32).wrapping_sub(1_u32) as u16,
-        nes,
-    );
-    mapper168_update_chr(nes, 0);
+    unsafe {
+        nes.nes_mapper.mapper168 = mapper168_register {
+            irq_counter: MAPPER168_IRQ_RELOAD as u16,
+            chr_ram: [0; MAPPER168_CHR_RAM_SIZE as usize],
+        };
+        nes.nes_mapper.mapper_battery_storage = MapperBatteryStorage::Mapper168;
+        nes_load_prgrom_16k(0_u8, 0_u16, nes);
+        nes_load_prgrom_16k(
+            1_u8,
+            (nes.nes_rom.prg_rom_size as u32).wrapping_sub(1_u32) as u16,
+            nes,
+        );
+        mapper168_update_chr(nes, 0);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xc000_u32 {
-        32768 => {
-            nes_load_prgrom_16k(0_u8, ((data as i32 >> 6_i32) as u32 & 0x3_u32) as u16, nes);
-            mapper168_update_chr(nes, data & 0xf);
-        }
-        49152 => {
-            nes.nes_mapper.mapper168.irq_counter = MAPPER168_IRQ_RELOAD as u16;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        _ => {}
-    };
+    unsafe {
+        match address as u32 & 0xc000_u32 {
+            32768 => {
+                nes_load_prgrom_16k(0_u8, ((data as i32 >> 6_i32) as u32 & 0x3_u32) as u16, nes);
+                mapper168_update_chr(nes, data & 0xf);
+            }
+            49152 => {
+                nes.nes_mapper.mapper168.irq_counter = MAPPER168_IRQ_RELOAD as u16;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper168.irq_counter as i32 <= cycles as i32 {
@@ -65,7 +69,9 @@ pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     };
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper168_update_chr(nes, 0_u8);
+    unsafe {
+        mapper168_update_chr(nes, 0_u8);
+    }
 }
 
 pub unsafe fn nes_mapper168_init(nes: &mut nes) -> i32 {

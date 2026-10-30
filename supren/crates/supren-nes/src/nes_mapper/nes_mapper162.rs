@@ -51,23 +51,27 @@ unsafe fn mapper162_update_banks(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper162 = mapper162_t {
-        regs: [0; 4],
-        prg_page_count: 0,
-        chr_page_count: 0,
-    };
-    nes.nes_mapper.mapper162.prg_page_count =
-        (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
-    nes.nes_mapper.mapper162.chr_page_count = nes.nes_rom.chr_rom_size;
-    nes.nes_mapper.mapper162.regs[0_usize] = 3_u8;
-    nes.nes_mapper.mapper162.regs[1_usize] = 0_u8;
-    nes.nes_mapper.mapper162.regs[2_usize] = 0_u8;
-    nes.nes_mapper.mapper162.regs[3_usize] = 7_u8;
-    mapper162_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper162 = mapper162_t {
+            regs: [0; 4],
+            prg_page_count: 0,
+            chr_page_count: 0,
+        };
+        nes.nes_mapper.mapper162.prg_page_count =
+            (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
+        nes.nes_mapper.mapper162.chr_page_count = nes.nes_rom.chr_rom_size;
+        nes.nes_mapper.mapper162.regs[0_usize] = 3_u8;
+        nes.nes_mapper.mapper162.regs[1_usize] = 0_u8;
+        nes.nes_mapper.mapper162.regs[2_usize] = 0_u8;
+        nes.nes_mapper.mapper162.regs[3_usize] = 7_u8;
+        mapper162_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    nes.nes_mapper.mapper162.regs[((address as i32 >> 8_i32) as u32 & 0x3_u32) as usize] = data;
-    mapper162_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper162.regs[((address as i32 >> 8_i32) as u32 & 0x3_u32) as usize] = data;
+        mapper162_update_banks(nes);
+    }
 }
 pub unsafe fn nes_mapper162_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M162Init);

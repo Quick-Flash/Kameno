@@ -50,133 +50,141 @@ unsafe fn mapper68_load_chr2k(nes: &mut nes, slot: u8, bank: u8) {
     );
 }
 unsafe fn mapper68_update_nt(nes: &mut nes) {
-    if nes.nes_mapper.mapper68.nt_from_rom == 0 {
+    unsafe {
+        if nes.nes_mapper.mapper68.nt_from_rom == 0 {
+            match nes.nes_mapper.mapper68.mirror_mode {
+                0 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+                }
+                1 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+                }
+                2 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+                }
+                3 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+                }
+                _ => {}
+            }
+            return;
+        }
+        let num_1k: u16 = u16::from(nes.nes_rom.chr_rom_size).wrapping_mul(8);
+        if num_1k as u32 == 0_u32 {
+            return;
+        }
+        let p0 = u32::from(u16::from(nes.nes_mapper.mapper68.nt_bank[0] & 0x7f) % num_1k) * 0x400;
+        let p1 = u32::from(u16::from(nes.nes_mapper.mapper68.nt_bank[1] & 0x7f) % num_1k) * 0x400;
         match nes.nes_mapper.mapper68.mirror_mode {
             0 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+                nes.nes_ppu.banks.nametable[1] = crate::nes::PpuNameBank::ChrRom(p0);
+                nes.nes_ppu.banks.nametable[0] = crate::nes::PpuNameBank::ChrRom(p0);
+                nes.nes_ppu.banks.nametable[3] = crate::nes::PpuNameBank::ChrRom(p1);
+                nes.nes_ppu.banks.nametable[2] = crate::nes::PpuNameBank::ChrRom(p1);
             }
             1 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+                nes.nes_ppu.banks.nametable[2] = crate::nes::PpuNameBank::ChrRom(p0);
+                nes.nes_ppu.banks.nametable[0] = crate::nes::PpuNameBank::ChrRom(p0);
+                nes.nes_ppu.banks.nametable[3] = crate::nes::PpuNameBank::ChrRom(p1);
+                nes.nes_ppu.banks.nametable[1] = crate::nes::PpuNameBank::ChrRom(p1);
             }
             2 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+                nes.nes_ppu
+                    .banks
+                    .nametable
+                    .fill(crate::nes::PpuNameBank::ChrRom(p0));
             }
             3 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+                nes.nes_ppu
+                    .banks
+                    .nametable
+                    .fill(crate::nes::PpuNameBank::ChrRom(p1));
             }
             _ => {}
         }
-        return;
-    }
-    let num_1k: u16 = u16::from(nes.nes_rom.chr_rom_size).wrapping_mul(8);
-    if num_1k as u32 == 0_u32 {
-        return;
-    }
-    let p0 = u32::from(u16::from(nes.nes_mapper.mapper68.nt_bank[0] & 0x7f) % num_1k) * 0x400;
-    let p1 = u32::from(u16::from(nes.nes_mapper.mapper68.nt_bank[1] & 0x7f) % num_1k) * 0x400;
-    match nes.nes_mapper.mapper68.mirror_mode {
-        0 => {
-            nes.nes_ppu.banks.nametable[1] = crate::nes::PpuNameBank::ChrRom(p0);
-            nes.nes_ppu.banks.nametable[0] = crate::nes::PpuNameBank::ChrRom(p0);
-            nes.nes_ppu.banks.nametable[3] = crate::nes::PpuNameBank::ChrRom(p1);
-            nes.nes_ppu.banks.nametable[2] = crate::nes::PpuNameBank::ChrRom(p1);
-        }
-        1 => {
-            nes.nes_ppu.banks.nametable[2] = crate::nes::PpuNameBank::ChrRom(p0);
-            nes.nes_ppu.banks.nametable[0] = crate::nes::PpuNameBank::ChrRom(p0);
-            nes.nes_ppu.banks.nametable[3] = crate::nes::PpuNameBank::ChrRom(p1);
-            nes.nes_ppu.banks.nametable[1] = crate::nes::PpuNameBank::ChrRom(p1);
-        }
-        2 => {
-            nes.nes_ppu
-                .banks
-                .nametable
-                .fill(crate::nes::PpuNameBank::ChrRom(p0));
-        }
-        3 => {
-            nes.nes_ppu
-                .banks
-                .nametable
-                .fill(crate::nes::PpuNameBank::ChrRom(p1));
-        }
-        _ => {}
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper68 = nes_mapper68_t {
-        chr: [0; 4],
-        nt_bank: [0; 2],
-        prg: 0,
-        nt_from_rom: 0,
-        mirror_mode: 0,
-    };
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(
-        1_u8,
-        u16::from(nes.nes_rom.prg_rom_size).wrapping_sub(1),
-        nes,
-    );
-    let mut i: u8 = 0_u8;
-    while i < 4 {
-        nes.nes_mapper.mapper68.chr[i as usize] = i;
-        mapper68_load_chr2k(nes, i, i);
-        i = i.wrapping_add(1);
+    unsafe {
+        nes.nes_mapper.mapper68 = nes_mapper68_t {
+            chr: [0; 4],
+            nt_bank: [0; 2],
+            prg: 0,
+            nt_from_rom: 0,
+            mirror_mode: 0,
+        };
+        nes_load_prgrom_16k(0_u8, 0_u16, nes);
+        nes_load_prgrom_16k(
+            1_u8,
+            u16::from(nes.nes_rom.prg_rom_size).wrapping_sub(1),
+            nes,
+        );
+        let mut i: u8 = 0_u8;
+        while i < 4 {
+            nes.nes_mapper.mapper68.chr[i as usize] = i;
+            mapper68_load_chr2k(nes, i, i);
+            i = i.wrapping_add(1);
+        }
+        let mirror_type = if nes.nes_rom.mirroring_type != 0 {
+            NES_MIRROR_VERTICAL
+        } else {
+            NES_MIRROR_HORIZONTAL
+        };
+        nes_ppu_screen_mirrors(nes, mirror_type);
     }
-    let mirror_type = if nes.nes_rom.mirroring_type != 0 {
-        NES_MIRROR_VERTICAL
-    } else {
-        NES_MIRROR_HORIZONTAL
-    };
-    nes_ppu_screen_mirrors(nes, mirror_type);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address & 0xf000 {
-        32768 => {
-            nes.nes_mapper.mapper68.chr[0_usize] = data;
-            mapper68_load_chr2k(nes, 0_u8, data);
-        }
-        36864 => {
-            nes.nes_mapper.mapper68.chr[1_usize] = data;
-            mapper68_load_chr2k(nes, 1_u8, data);
-        }
-        40960 => {
-            nes.nes_mapper.mapper68.chr[2_usize] = data;
-            mapper68_load_chr2k(nes, 2_u8, data);
-        }
-        45056 => {
-            nes.nes_mapper.mapper68.chr[3_usize] = data;
-            mapper68_load_chr2k(nes, 3_u8, data);
-        }
-        49152 => {
-            nes.nes_mapper.mapper68.nt_bank[0] = data | 0x80;
-            if nes.nes_mapper.mapper68.nt_from_rom != 0 {
+    unsafe {
+        match address & 0xf000 {
+            32768 => {
+                nes.nes_mapper.mapper68.chr[0_usize] = data;
+                mapper68_load_chr2k(nes, 0_u8, data);
+            }
+            36864 => {
+                nes.nes_mapper.mapper68.chr[1_usize] = data;
+                mapper68_load_chr2k(nes, 1_u8, data);
+            }
+            40960 => {
+                nes.nes_mapper.mapper68.chr[2_usize] = data;
+                mapper68_load_chr2k(nes, 2_u8, data);
+            }
+            45056 => {
+                nes.nes_mapper.mapper68.chr[3_usize] = data;
+                mapper68_load_chr2k(nes, 3_u8, data);
+            }
+            49152 => {
+                nes.nes_mapper.mapper68.nt_bank[0] = data | 0x80;
+                if nes.nes_mapper.mapper68.nt_from_rom != 0 {
+                    mapper68_update_nt(nes);
+                }
+            }
+            53248 => {
+                nes.nes_mapper.mapper68.nt_bank[1] = data | 0x80;
+                if nes.nes_mapper.mapper68.nt_from_rom != 0 {
+                    mapper68_update_nt(nes);
+                }
+            }
+            57344 => {
+                nes.nes_mapper.mapper68.mirror_mode = data & 0x3;
+                nes.nes_mapper.mapper68.nt_from_rom = (data >> 4) & 1;
                 mapper68_update_nt(nes);
             }
-        }
-        53248 => {
-            nes.nes_mapper.mapper68.nt_bank[1] = data | 0x80;
-            if nes.nes_mapper.mapper68.nt_from_rom != 0 {
-                mapper68_update_nt(nes);
+            61440 => {
+                nes.nes_mapper.mapper68.prg = data & 0xf;
+                nes_load_prgrom_16k(
+                    0_u8,
+                    (u16::from(nes.nes_mapper.mapper68.prg) % nes.nes_rom.prg_rom_size) as u16,
+                    nes,
+                );
             }
-        }
-        57344 => {
-            nes.nes_mapper.mapper68.mirror_mode = data & 0x3;
-            nes.nes_mapper.mapper68.nt_from_rom = (data >> 4) & 1;
-            mapper68_update_nt(nes);
-        }
-        61440 => {
-            nes.nes_mapper.mapper68.prg = data & 0xf;
-            nes_load_prgrom_16k(
-                0_u8,
-                (u16::from(nes.nes_mapper.mapper68.prg) % nes.nes_rom.prg_rom_size) as u16,
-                nes,
-            );
-        }
-        _ => {}
-    };
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn mapper68_state_reapply(nes: &mut nes) {
-    mapper68_update_nt(nes);
+    unsafe {
+        mapper68_update_nt(nes);
+    }
 }
 pub unsafe fn nes_mapper68_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M68Init);

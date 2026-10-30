@@ -33,72 +33,78 @@ unsafe fn mapper142_apply(nes: &mut nes) {
     nes_load_prgrom_8k(3_u8, last_8k, nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    let state = &mut nes.nes_mapper.mapper142;
-    state.irq_reload = 0;
-    state.irq_counter = 0;
-    state.irq_control = 0;
-    state.selected = 0xff;
-    state.prg = [0; 4];
-    state.use_rom = 0;
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper142_apply(nes);
+    unsafe {
+        let state = &mut nes.nes_mapper.mapper142;
+        state.irq_reload = 0;
+        state.irq_counter = 0;
+        state.irq_control = 0;
+        state.selected = 0xff;
+        state.prg = [0; 4];
+        state.use_rom = 0;
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        mapper142_apply(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xf000_u32 {
-        32768 => {
-            nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
-                & 0xfff0_u32
-                | data as u32 & 0xf_u32) as u16;
-        }
-        36864 => {
-            nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
-                & 0xff0f_u32
-                | (((data as u32 & 0xf_u32) as u16 as i32) << 4_i32) as u32)
-                as u16;
-        }
-        40960 => {
-            nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
-                & 0xf0ff_u32
-                | (((data as u32 & 0xf_u32) as u16 as i32) << 8_i32) as u32)
-                as u16;
-        }
-        45056 => {
-            nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
-                & 0xfff_u32
-                | (((data as u32 & 0xf_u32) as u16 as i32) << 12_i32) as u32)
-                as u16;
-        }
-        49152 => {
-            nes.nes_mapper.mapper142.irq_control = data;
-            if nes.nes_mapper.mapper142.irq_control as u32 & 0x2_u32 != 0 {
-                nes.nes_mapper.mapper142.irq_counter = nes.nes_mapper.mapper142.irq_reload;
+    unsafe {
+        match address as u32 & 0xf000_u32 {
+            32768 => {
+                nes.nes_mapper.mapper142.irq_reload =
+                    (nes.nes_mapper.mapper142.irq_reload as u32 & 0xfff0_u32
+                        | data as u32 & 0xf_u32) as u16;
             }
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        53248 => {
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        57344 => {
-            nes.nes_mapper.mapper142.selected = (data as u32 & 0x7_u32).wrapping_sub(1_u32) as u8;
-        }
-        61440 => {
-            match nes.nes_mapper.mapper142.selected as i32 {
-                0..=3 => {
-                    nes.nes_mapper.mapper142.prg[nes.nes_mapper.mapper142.selected as usize] =
-                        (nes.nes_mapper.mapper142.prg[nes.nes_mapper.mapper142.selected as usize]
-                            as u32
-                            & 0x10_u32
-                            | data as u32 & 0xf_u32) as u8;
-                }
-                4 => {
-                    nes.nes_mapper.mapper142.use_rom = (data as u32 & 0x4_u32) as u8;
-                }
-                _ => {}
+            36864 => {
+                nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
+                    & 0xff0f_u32
+                    | (((data as u32 & 0xf_u32) as u16 as i32) << 4_i32) as u32)
+                    as u16;
             }
-            mapper142_apply(nes);
-        }
-        _ => {}
-    };
+            40960 => {
+                nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
+                    & 0xf0ff_u32
+                    | (((data as u32 & 0xf_u32) as u16 as i32) << 8_i32) as u32)
+                    as u16;
+            }
+            45056 => {
+                nes.nes_mapper.mapper142.irq_reload = (nes.nes_mapper.mapper142.irq_reload as u32
+                    & 0xfff_u32
+                    | (((data as u32 & 0xf_u32) as u16 as i32) << 12_i32) as u32)
+                    as u16;
+            }
+            49152 => {
+                nes.nes_mapper.mapper142.irq_control = data;
+                if nes.nes_mapper.mapper142.irq_control as u32 & 0x2_u32 != 0 {
+                    nes.nes_mapper.mapper142.irq_counter = nes.nes_mapper.mapper142.irq_reload;
+                }
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            53248 => {
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            57344 => {
+                nes.nes_mapper.mapper142.selected =
+                    (data as u32 & 0x7_u32).wrapping_sub(1_u32) as u8;
+            }
+            61440 => {
+                match nes.nes_mapper.mapper142.selected as i32 {
+                    0..=3 => {
+                        nes.nes_mapper.mapper142.prg[nes.nes_mapper.mapper142.selected as usize] =
+                            (nes.nes_mapper.mapper142.prg
+                                [nes.nes_mapper.mapper142.selected as usize]
+                                as u32
+                                & 0x10_u32
+                                | data as u32 & 0xf_u32) as u8;
+                    }
+                    4 => {
+                        nes.nes_mapper.mapper142.use_rom = (data as u32 & 0x4_u32) as u8;
+                    }
+                    _ => {}
+                }
+                mapper142_apply(nes);
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     if nes.nes_mapper.mapper142.use_rom == 0 {
@@ -131,7 +137,9 @@ pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     };
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper142_apply(nes);
+    unsafe {
+        mapper142_apply(nes);
+    }
 }
 pub unsafe fn nes_mapper142_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M142Init);

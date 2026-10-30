@@ -24,23 +24,25 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    if nes.nes_rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(
-            nes,
-            if address & 0x10 != 0 {
-                NES_MIRROR_HORIZONTAL
-            } else {
-                NES_MIRROR_VERTICAL
-            },
-        );
+    unsafe {
+        if nes.nes_rom.four_screen == 0 {
+            nes_ppu_screen_mirrors(
+                nes,
+                if address & 0x10 != 0 {
+                    NES_MIRROR_HORIZONTAL
+                } else {
+                    NES_MIRROR_VERTICAL
+                },
+            );
+        }
+        if address as u32 & 0x8_u32 != 0 {
+            nes_load_prgrom_32k(0_u8, (address >> 1) & 0x7, nes);
+        } else {
+            let b: u16 = (address as u32 & 0xf_u32) as u16;
+            nes_load_prgrom_16k(0_u8, b, nes);
+            nes_load_prgrom_16k(1_u8, b, nes);
+        };
     }
-    if address as u32 & 0x8_u32 != 0 {
-        nes_load_prgrom_32k(0_u8, (address >> 1) & 0x7, nes);
-    } else {
-        let b: u16 = (address as u32 & 0xf_u32) as u16;
-        nes_load_prgrom_16k(0_u8, b, nes);
-        nes_load_prgrom_16k(1_u8, b, nes);
-    };
 }
 pub unsafe fn nes_mapper61_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M61Init);

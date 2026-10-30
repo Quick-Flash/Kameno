@@ -29,14 +29,16 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes_load_prgrom_16k(1_u8, (data as u32 & 0xf_u32) as u16, nes);
-    let mirror_type = if nes.nes_rom.four_screen == 0 {
-        Some(mapper97_mirror[((data >> 6) & 0x3) as usize])
-    } else {
-        None
-    };
-    if let Some(mirror_type) = mirror_type {
-        nes_ppu_screen_mirrors(nes, mirror_type);
+    unsafe {
+        nes_load_prgrom_16k(1_u8, (data as u32 & 0xf_u32) as u16, nes);
+        let mirror_type = if nes.nes_rom.four_screen == 0 {
+            Some(mapper97_mirror[((data >> 6) & 0x3) as usize])
+        } else {
+            None
+        };
+        if let Some(mirror_type) = mirror_type {
+            nes_ppu_screen_mirrors(nes, mirror_type);
+        }
     }
 }
 pub unsafe fn nes_mapper97_init(nes: &mut nes) -> i32 {

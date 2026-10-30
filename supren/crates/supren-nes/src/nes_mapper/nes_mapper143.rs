@@ -35,16 +35,20 @@ unsafe fn mapper143_update_banks(nes: &mut nes) {
     );
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper143 = mapper143_t {
-        reg: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-    };
-    mapper143_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper143 = mapper143_t {
+            reg: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        };
+        mapper143_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper143.reg = data;
-    mapper143_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper143.reg = data;
+        mapper143_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(_nes: &mut nes, address: u16) -> u8 {
     ((address as u32 ^ 0x41_u32) & 0xff_u32) as u8

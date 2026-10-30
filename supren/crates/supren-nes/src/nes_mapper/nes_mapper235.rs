@@ -26,52 +26,54 @@ pub struct mapper235_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper235_sync(nes: &mut nes) {
-    let m = nes.nes_mapper.mapper235;
-    let prg_16k_pages: u16 = nes.nes_rom.prg_rom_size;
-    if m.unrom != 0 {
-        nes_load_prgrom_16k(
-            0_u8,
-            ((prg_16k_pages as u32).wrapping_sub(1_u32) & 0xf8_u32 | m.unrom_data as u32 & 0x7_u32)
-                as u16,
-            nes,
-        );
-        nes_load_prgrom_16k(
-            1_u8,
-            ((prg_16k_pages as u32).wrapping_sub(1_u32) & 0xf8_u32 | 0x7_u32) as u16,
-            nes,
-        );
-        if nes.nes_rom.four_screen as i32 == 0_i32 {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+    unsafe {
+        let m = nes.nes_mapper.mapper235;
+        let prg_16k_pages: u16 = nes.nes_rom.prg_rom_size;
+        if m.unrom != 0 {
+            nes_load_prgrom_16k(
+                0_u8,
+                ((prg_16k_pages as u32).wrapping_sub(1_u32) & 0xf8_u32
+                    | m.unrom_data as u32 & 0x7_u32) as u16,
+                nes,
+            );
+            nes_load_prgrom_16k(
+                1_u8,
+                ((prg_16k_pages as u32).wrapping_sub(1_u32) & 0xf8_u32 | 0x7_u32) as u16,
+                nes,
+            );
+            if nes.nes_rom.four_screen as i32 == 0_i32 {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+            }
+            nes.nes_mapper.mapper235.open_bus = 0_u8;
+            return;
+        }
+        let bank: u16 = ((m.cmd as u32 & 0x300_u32) >> 3_i32 | m.cmd as u32 & 0x1f_u32) as u16;
+        if bank as i32 >= (nes.nes_rom.prg_rom_size as i32 >> 1_i32) as u16 as i32 {
+            nes.nes_mapper.mapper235.open_bus = 1_u8;
+            return;
         }
         nes.nes_mapper.mapper235.open_bus = 0_u8;
-        return;
-    }
-    let bank: u16 = ((m.cmd as u32 & 0x300_u32) >> 3_i32 | m.cmd as u32 & 0x1f_u32) as u16;
-    if bank as i32 >= (nes.nes_rom.prg_rom_size as i32 >> 1_i32) as u16 as i32 {
-        nes.nes_mapper.mapper235.open_bus = 1_u8;
-        return;
-    }
-    nes.nes_mapper.mapper235.open_bus = 0_u8;
-    if m.cmd as u32 & 0x800_u32 != 0 {
-        let page: u16 =
-            (((bank as i32) << 1_i32) as u32 | (m.cmd as i32 >> 12_i32) as u32 & 0x1_u32) as u16;
-        nes_load_prgrom_16k(0_u8, page, nes);
-        nes_load_prgrom_16k(1_u8, page, nes);
-    } else {
-        nes_load_prgrom_32k(0_u8, bank, nes);
-    }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        if m.cmd as u32 & 0x400_u32 != 0 {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+        if m.cmd as u32 & 0x800_u32 != 0 {
+            let page: u16 = (((bank as i32) << 1_i32) as u32
+                | (m.cmd as i32 >> 12_i32) as u32 & 0x1_u32) as u16;
+            nes_load_prgrom_16k(0_u8, page, nes);
+            nes_load_prgrom_16k(1_u8, page, nes);
         } else {
-            nes_ppu_screen_mirrors(
-                nes,
-                (if (m.cmd as i32 >> 13_i32) as u32 & 0x1_u32 != 0 {
-                    NES_MIRROR_HORIZONTAL as i32
-                } else {
-                    NES_MIRROR_VERTICAL as i32
-                }) as u32,
-            );
+            nes_load_prgrom_32k(0_u8, bank, nes);
+        }
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            if m.cmd as u32 & 0x400_u32 != 0 {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+            } else {
+                nes_ppu_screen_mirrors(
+                    nes,
+                    (if (m.cmd as i32 >> 13_i32) as u32 & 0x1_u32 != 0 {
+                        NES_MIRROR_HORIZONTAL as i32
+                    } else {
+                        NES_MIRROR_VERTICAL as i32
+                    }) as u32,
+                );
+            }
         }
     }
 }
@@ -83,25 +85,31 @@ fn nes_mapper_read_prg(mapper: &mut mapper235_t, _address: u16) -> Option<u8> {
     None
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper235 = mapper235_t {
-        cmd: 0,
-        unrom_data: 0,
-        unrom: 0,
-        open_bus: 0,
-        last_data: 0,
-    };
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper235_sync(nes);
-    nes.nes_mapper.mapper_read_prg = Some(nes_mapper_read_prg);
+    unsafe {
+        nes.nes_mapper.mapper235 = mapper235_t {
+            cmd: 0,
+            unrom_data: 0,
+            unrom: 0,
+            open_bus: 0,
+            last_data: 0,
+        };
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        mapper235_sync(nes);
+        nes.nes_mapper.mapper_read_prg = Some(nes_mapper_read_prg);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    nes.nes_mapper.mapper235.cmd = address;
-    nes.nes_mapper.mapper235.unrom_data = data;
-    nes.nes_mapper.mapper235.last_data = data;
-    mapper235_sync(nes);
+    unsafe {
+        nes.nes_mapper.mapper235.cmd = address;
+        nes.nes_mapper.mapper235.unrom_data = data;
+        nes.nes_mapper.mapper235.last_data = data;
+        mapper235_sync(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper235_sync(nes);
+    unsafe {
+        mapper235_sync(nes);
+    }
 }
 pub unsafe fn nes_mapper235_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M235Init);

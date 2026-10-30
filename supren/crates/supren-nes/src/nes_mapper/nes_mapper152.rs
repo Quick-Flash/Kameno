@@ -24,19 +24,21 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes_load_prgrom_16k(0_u8, ((data as i32 >> 4_i32) as u32 & 0x7_u32) as u16, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
-        nes_load_chrrom_8k(0_u8, (data as u32 & 0xf_u32) as u8 as u16, nes);
-    }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if data as u32 & 0x80_u32 != 0 {
-                NES_MIRROR_ONE_SCREEN1 as i32
-            } else {
-                NES_MIRROR_ONE_SCREEN0 as i32
-            }) as u32,
-        );
+    unsafe {
+        nes_load_prgrom_16k(0_u8, ((data as i32 >> 4_i32) as u32 & 0x7_u32) as u16, nes);
+        if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            nes_load_chrrom_8k(0_u8, (data as u32 & 0xf_u32) as u8 as u16, nes);
+        }
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            nes_ppu_screen_mirrors(
+                nes,
+                (if data as u32 & 0x80_u32 != 0 {
+                    NES_MIRROR_ONE_SCREEN1 as i32
+                } else {
+                    NES_MIRROR_ONE_SCREEN0 as i32
+                }) as u32,
+            );
+        }
     }
 }
 pub unsafe fn nes_mapper152_init(nes: &mut nes) -> i32 {

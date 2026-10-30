@@ -21,18 +21,20 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    let prg_banks: u16 = nes.nes_rom.prg_rom_size;
-    if (0x9000..=0x9fff).contains(&address) {
-        nes_ppu_screen_mirrors(
-            nes,
-            if data & 0x10 != 0 {
-                NES_MIRROR_ONE_SCREEN1
-            } else {
-                NES_MIRROR_ONE_SCREEN0
-            },
-        );
-    } else if address >= 0xc000 && prg_banks != 0 {
-        nes_load_prgrom_16k(0_u8, u16::from(data & 0x0f) % prg_banks, nes);
+    unsafe {
+        let prg_banks: u16 = nes.nes_rom.prg_rom_size;
+        if (0x9000..=0x9fff).contains(&address) {
+            nes_ppu_screen_mirrors(
+                nes,
+                if data & 0x10 != 0 {
+                    NES_MIRROR_ONE_SCREEN1
+                } else {
+                    NES_MIRROR_ONE_SCREEN0
+                },
+            );
+        } else if address >= 0xc000 && prg_banks != 0 {
+            nes_load_prgrom_16k(0_u8, u16::from(data & 0x0f) % prg_banks, nes);
+        }
     }
 }
 pub unsafe fn nes_mapper71_init(nes: &mut nes) -> i32 {

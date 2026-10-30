@@ -49,93 +49,99 @@ unsafe fn mapper17_update_chr(nes: &mut nes) {
     }
 }
 unsafe fn mapper17_update_mirr(nes: &mut nes) {
-    match nes.nes_mapper.mapper17.mirr {
-        0 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
-        }
-        1 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
-        }
-        2 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
-        }
-        3 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-        }
-        _ => {}
-    };
+    unsafe {
+        match nes.nes_mapper.mapper17.mirr {
+            0 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+            }
+            1 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+            }
+            2 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+            }
+            3 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    let n = nes.nes_rom.prg_rom_size.wrapping_mul(2);
-    nes.nes_mapper.mapper17 = nes_mapper17_t {
-        prg: [0, 1, n.saturating_sub(2) as u8, n.wrapping_sub(1) as u8],
-        chr: [0; 8],
-        mirr: if nes.nes_rom.mirroring_type != 0 {
-            2
-        } else {
-            3
-        },
-        irq_count: 0,
-        irq_enable: 0,
-        shadow: [0; 2],
-    };
-    mapper17_update_prg(nes);
-    mapper17_update_chr(nes);
-    mapper17_update_mirr(nes);
+    unsafe {
+        let n = nes.nes_rom.prg_rom_size.wrapping_mul(2);
+        nes.nes_mapper.mapper17 = nes_mapper17_t {
+            prg: [0, 1, n.saturating_sub(2) as u8, n.wrapping_sub(1) as u8],
+            chr: [0; 8],
+            mirr: if nes.nes_rom.mirroring_type != 0 {
+                2
+            } else {
+                3
+            },
+            irq_count: 0,
+            irq_enable: 0,
+            shadow: [0; 2],
+        };
+        mapper17_update_prg(nes);
+        mapper17_update_chr(nes);
+        mapper17_update_mirr(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    match address {
-        17150 => {
-            nes.nes_mapper.mapper17.mirr = (data >> 4) & 1;
-            mapper17_update_mirr(nes);
-        }
-        17151 => {
-            nes.nes_mapper.mapper17.mirr = 2 | ((data >> 4) & 1);
-            mapper17_update_mirr(nes);
-        }
-        17665 => {
-            nes.nes_mapper.mapper17.irq_enable = 0_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        17666 => {
-            nes.nes_mapper.mapper17.irq_count =
-                nes.nes_mapper.mapper17.irq_count & 0xff00 | u32::from(data);
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        17667 => {
-            nes.nes_mapper.mapper17.irq_count =
-                nes.nes_mapper.mapper17.irq_count & 0xff | (u32::from(data) << 8);
-            nes.nes_mapper.mapper17.irq_enable = 1_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        17668 => {
-            nes.nes_mapper.mapper17.prg[0_usize] = data;
-            mapper17_update_prg(nes);
-        }
-        17669 => {
-            nes.nes_mapper.mapper17.prg[1_usize] = data;
-            mapper17_update_prg(nes);
-        }
-        17670 => {
-            nes.nes_mapper.mapper17.prg[2_usize] = data;
-            mapper17_update_prg(nes);
-        }
-        17671 => {
-            nes.nes_mapper.mapper17.prg[3_usize] = data;
-            mapper17_update_prg(nes);
-        }
-        17680..=17687 => {
-            nes.nes_mapper.mapper17.chr[usize::from(address & 0x7)] = data;
-            mapper17_update_chr(nes);
-        }
-        23808 => {
-            nes.nes_mapper.mapper17.shadow[0_usize] = data;
-        }
-        23809 => {
-            nes.nes_mapper.mapper17.shadow[1_usize] = data;
-        }
-        _ => {}
-    };
+    unsafe {
+        match address {
+            17150 => {
+                nes.nes_mapper.mapper17.mirr = (data >> 4) & 1;
+                mapper17_update_mirr(nes);
+            }
+            17151 => {
+                nes.nes_mapper.mapper17.mirr = 2 | ((data >> 4) & 1);
+                mapper17_update_mirr(nes);
+            }
+            17665 => {
+                nes.nes_mapper.mapper17.irq_enable = 0_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            17666 => {
+                nes.nes_mapper.mapper17.irq_count =
+                    nes.nes_mapper.mapper17.irq_count & 0xff00 | u32::from(data);
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            17667 => {
+                nes.nes_mapper.mapper17.irq_count =
+                    nes.nes_mapper.mapper17.irq_count & 0xff | (u32::from(data) << 8);
+                nes.nes_mapper.mapper17.irq_enable = 1_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            17668 => {
+                nes.nes_mapper.mapper17.prg[0_usize] = data;
+                mapper17_update_prg(nes);
+            }
+            17669 => {
+                nes.nes_mapper.mapper17.prg[1_usize] = data;
+                mapper17_update_prg(nes);
+            }
+            17670 => {
+                nes.nes_mapper.mapper17.prg[2_usize] = data;
+                mapper17_update_prg(nes);
+            }
+            17671 => {
+                nes.nes_mapper.mapper17.prg[3_usize] = data;
+                mapper17_update_prg(nes);
+            }
+            17680..=17687 => {
+                nes.nes_mapper.mapper17.chr[usize::from(address & 0x7)] = data;
+                mapper17_update_chr(nes);
+            }
+            23808 => {
+                nes.nes_mapper.mapper17.shadow[0_usize] = data;
+            }
+            23809 => {
+                nes.nes_mapper.mapper17.shadow[1_usize] = data;
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     if address == 0x5d00 {

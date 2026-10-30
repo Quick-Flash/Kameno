@@ -82,41 +82,43 @@ unsafe fn mapper22_write_chr(nes: &mut nes, addr: u16, data: u8) {
     );
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address & 0xf000 {
-        32768 => {
-            nes.nes_mapper.mapper22.prg[0] = data & 0x1f;
-            nes_load_prgrom_8k(
-                0_u8,
-                mapper22_prg_bank(nes, nes.nes_mapper.mapper22.prg[0_usize]),
-                nes,
-            );
-        }
-        36864 => {
-            nes.nes_mapper.mapper22.mirror = data & 1;
-            if nes.nes_rom.four_screen == 0 {
-                nes_ppu_screen_mirrors(
+    unsafe {
+        match address & 0xf000 {
+            32768 => {
+                nes.nes_mapper.mapper22.prg[0] = data & 0x1f;
+                nes_load_prgrom_8k(
+                    0_u8,
+                    mapper22_prg_bank(nes, nes.nes_mapper.mapper22.prg[0_usize]),
                     nes,
-                    if nes.nes_mapper.mapper22.mirror != 0 {
-                        NES_MIRROR_HORIZONTAL
-                    } else {
-                        NES_MIRROR_VERTICAL
-                    },
                 );
             }
-        }
-        40960 => {
-            nes.nes_mapper.mapper22.prg[1] = data & 0x1f;
-            nes_load_prgrom_8k(
-                1_u8,
-                mapper22_prg_bank(nes, nes.nes_mapper.mapper22.prg[1_usize]),
-                nes,
-            );
-        }
-        45056 | 49152 | 53248 | 57344 => {
-            mapper22_write_chr(nes, address, data);
-        }
-        _ => {}
-    };
+            36864 => {
+                nes.nes_mapper.mapper22.mirror = data & 1;
+                if nes.nes_rom.four_screen == 0 {
+                    nes_ppu_screen_mirrors(
+                        nes,
+                        if nes.nes_mapper.mapper22.mirror != 0 {
+                            NES_MIRROR_HORIZONTAL
+                        } else {
+                            NES_MIRROR_VERTICAL
+                        },
+                    );
+                }
+            }
+            40960 => {
+                nes.nes_mapper.mapper22.prg[1] = data & 0x1f;
+                nes_load_prgrom_8k(
+                    1_u8,
+                    mapper22_prg_bank(nes, nes.nes_mapper.mapper22.prg[1_usize]),
+                    nes,
+                );
+            }
+            45056 | 49152 | 53248 | 57344 => {
+                mapper22_write_chr(nes, address, data);
+            }
+            _ => {}
+        };
+    }
 }
 pub unsafe fn nes_mapper22_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M22Init);

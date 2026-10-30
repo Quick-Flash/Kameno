@@ -19,25 +19,33 @@ unsafe fn mapper133_update_banks(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, (reg as u32 & 0x3_u32) as u8 as u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper133 = mapper133_t {
-        reg: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-    };
-    mapper133_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper133 = mapper133_t {
+            reg: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        };
+        mapper133_update_banks(nes);
+    }
 }
 unsafe fn mapper133_apply(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0x6100_u32 != 0x4100_u32 {
-        return;
+    unsafe {
+        if address as u32 & 0x6100_u32 != 0x4100_u32 {
+            return;
+        }
+        nes.nes_mapper.mapper133.reg = data;
+        mapper133_update_banks(nes);
     }
-    nes.nes_mapper.mapper133.reg = data;
-    mapper133_update_banks(nes);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    mapper133_apply(nes, address, data);
+    unsafe {
+        mapper133_apply(nes, address, data);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    mapper133_apply(nes, address, data);
+    unsafe {
+        mapper133_apply(nes, address, data);
+    }
 }
 pub unsafe fn nes_mapper133_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M133Init);

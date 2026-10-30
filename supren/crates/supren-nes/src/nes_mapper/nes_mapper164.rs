@@ -30,30 +30,35 @@ unsafe fn mapper164_update_prg(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, (prg_bank as i32 % prg_32k_banks as i32) as u16, nes);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper164 = nes_mapper164_t { prg_bank: 0xf };
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-    if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    } else {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        nes.nes_mapper.mapper164 = nes_mapper164_t { prg_bank: 0xf };
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+        if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        } else {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
+        mapper164_update_prg(nes);
     }
-    mapper164_update_prg(nes);
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0x7300_u32 {
-        20480 => {
-            nes.nes_mapper.mapper164.prg_bank =
-                (nes.nes_mapper.mapper164.prg_bank as u32 & 0xf0_u32 | data as u32 & 0xf_u32) as u8;
-            mapper164_update_prg(nes);
-        }
-        20736 => {
-            nes.nes_mapper.mapper164.prg_bank = (nes.nes_mapper.mapper164.prg_bank as u32 & 0xf_u32
-                | (data as u32 & 0xf_u32) << 4_i32)
-                as u8;
-            mapper164_update_prg(nes);
-        }
-        _ => {}
-    };
+    unsafe {
+        match address as u32 & 0x7300_u32 {
+            20480 => {
+                nes.nes_mapper.mapper164.prg_bank =
+                    (nes.nes_mapper.mapper164.prg_bank as u32 & 0xf0_u32 | data as u32 & 0xf_u32)
+                        as u8;
+                mapper164_update_prg(nes);
+            }
+            20736 => {
+                nes.nes_mapper.mapper164.prg_bank =
+                    (nes.nes_mapper.mapper164.prg_bank as u32 & 0xf_u32
+                        | (data as u32 & 0xf_u32) << 4_i32) as u8;
+                mapper164_update_prg(nes);
+            }
+            _ => {}
+        };
+    }
 }
 pub unsafe fn nes_mapper164_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M164Init);

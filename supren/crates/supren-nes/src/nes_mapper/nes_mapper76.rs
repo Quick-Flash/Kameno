@@ -47,38 +47,40 @@ unsafe fn mapper76_load_chr_2k(nes: &mut nes, slot: u8, bank: u8) {
     );
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 1_u32 != 0 {
-        let bank: u8 = (data as u32 & 0x3f_u32) as u8;
-        match nes.nes_mapper.mapper76.reg_select {
-            2 => {
-                nes.nes_mapper.mapper76.chr[2_usize] = bank;
-                mapper76_load_chr_2k(nes, 0_u8, bank);
+    unsafe {
+        if address as u32 & 1_u32 != 0 {
+            let bank: u8 = (data as u32 & 0x3f_u32) as u8;
+            match nes.nes_mapper.mapper76.reg_select {
+                2 => {
+                    nes.nes_mapper.mapper76.chr[2_usize] = bank;
+                    mapper76_load_chr_2k(nes, 0_u8, bank);
+                }
+                3 => {
+                    nes.nes_mapper.mapper76.chr[3_usize] = bank;
+                    mapper76_load_chr_2k(nes, 1_u8, bank);
+                }
+                4 => {
+                    nes.nes_mapper.mapper76.chr[4_usize] = bank;
+                    mapper76_load_chr_2k(nes, 2_u8, bank);
+                }
+                5 => {
+                    nes.nes_mapper.mapper76.chr[5_usize] = bank;
+                    mapper76_load_chr_2k(nes, 3_u8, bank);
+                }
+                6 => {
+                    nes.nes_mapper.mapper76.prg[0_usize] = bank;
+                    nes_load_prgrom_8k(0_u8, bank as u16, nes);
+                }
+                7 => {
+                    nes.nes_mapper.mapper76.prg[1_usize] = bank;
+                    nes_load_prgrom_8k(1_u8, bank as u16, nes);
+                }
+                _ => {}
             }
-            3 => {
-                nes.nes_mapper.mapper76.chr[3_usize] = bank;
-                mapper76_load_chr_2k(nes, 1_u8, bank);
-            }
-            4 => {
-                nes.nes_mapper.mapper76.chr[4_usize] = bank;
-                mapper76_load_chr_2k(nes, 2_u8, bank);
-            }
-            5 => {
-                nes.nes_mapper.mapper76.chr[5_usize] = bank;
-                mapper76_load_chr_2k(nes, 3_u8, bank);
-            }
-            6 => {
-                nes.nes_mapper.mapper76.prg[0_usize] = bank;
-                nes_load_prgrom_8k(0_u8, bank as u16, nes);
-            }
-            7 => {
-                nes.nes_mapper.mapper76.prg[1_usize] = bank;
-                nes_load_prgrom_8k(1_u8, bank as u16, nes);
-            }
-            _ => {}
-        }
-    } else {
-        nes.nes_mapper.mapper76.reg_select = (data as u32 & 0x7_u32) as u8;
-    };
+        } else {
+            nes.nes_mapper.mapper76.reg_select = (data as u32 & 0x7_u32) as u8;
+        };
+    }
 }
 pub unsafe fn nes_mapper76_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M76Init);

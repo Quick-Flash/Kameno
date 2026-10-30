@@ -78,8 +78,10 @@ fn chr_bank_offsets(core: &nes::nes<'_>) -> [u32; 8] {
 }
 
 unsafe fn mapper_write(core: &mut nes::nes<'_>, address: u16, value: u8) {
-    let write = core.nes_mapper.mapper_write.expect("mapper write callback");
-    write.call(core, address, value);
+    unsafe {
+        let write = core.nes_mapper.mapper_write.expect("mapper write callback");
+        write.call(core, address, value);
+    }
 }
 
 fn mirror_slots(core: &nes::nes<'_>) -> [usize; 4] {
@@ -196,8 +198,10 @@ fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
 }
 
 unsafe fn write_mmc1(core: &mut nes::nes<'_>, address: u16, value: u8) {
-    for bit in 0..5 {
-        mapper_write(core, address, (value >> bit) & 1);
+    unsafe {
+        for bit in 0..5 {
+            mapper_write(core, address, (value >> bit) & 1);
+        }
     }
 }
 

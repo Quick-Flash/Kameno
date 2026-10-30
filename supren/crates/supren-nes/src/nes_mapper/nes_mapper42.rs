@@ -39,31 +39,35 @@ unsafe fn mapper42_update_banks(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper42 = mapper42_t {
-        chr_bank: 0,
-        prg_bank: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-        irq_enable: 0,
-        irq_counter: 0,
-    };
-    if nes.nes_mapper.mapper42.chr_bank_count as u32 == 0_u32 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        nes.nes_mapper.mapper42 = mapper42_t {
+            chr_bank: 0,
+            prg_bank: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+            irq_enable: 0,
+            irq_counter: 0,
+        };
+        if nes.nes_mapper.mapper42.chr_bank_count as u32 == 0_u32 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
+        mapper42_update_banks(nes);
     }
-    mapper42_update_banks(nes);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 >= 0xe000_u32 {
-        nes.nes_mapper.mapper42.chr_bank = (data as u32 & 0xf_u32) as u8;
-        nes.nes_mapper.mapper42.prg_bank = (data >> 4) & 0xf;
-        mapper42_update_banks(nes);
-    } else if address as u32 >= 0x8000_u32 && address as u32 & 0x2000_u32 != 0 {
-        if data as u32 & 1_u32 != 0 {
-            nes.nes_mapper.mapper42.irq_enable = 1_u8;
-            nes.nes_mapper.mapper42.irq_counter = 0_u16;
-        } else {
-            nes.nes_mapper.mapper42.irq_enable = 0_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
+    unsafe {
+        if address as u32 >= 0xe000_u32 {
+            nes.nes_mapper.mapper42.chr_bank = (data as u32 & 0xf_u32) as u8;
+            nes.nes_mapper.mapper42.prg_bank = (data >> 4) & 0xf;
+            mapper42_update_banks(nes);
+        } else if address as u32 >= 0x8000_u32 && address as u32 & 0x2000_u32 != 0 {
+            if data as u32 & 1_u32 != 0 {
+                nes.nes_mapper.mapper42.irq_enable = 1_u8;
+                nes.nes_mapper.mapper42.irq_counter = 0_u16;
+            } else {
+                nes.nes_mapper.mapper42.irq_enable = 0_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
         }
     }
 }

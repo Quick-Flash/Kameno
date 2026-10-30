@@ -57,51 +57,63 @@ unsafe fn mapper147_txc_write(m: &mut mapper147_t, address: u16, value: u8) {
     };
 }
 unsafe fn mapper147_register_write(nes: &mut nes, address: u16, data: u8) {
-    mapper147_txc_write(
-        &mut nes.nes_mapper.mapper147,
-        address,
-        ((data as u32 & 0xfc_u32) >> 2_i32 | (data as u32 & 0x3_u32) << 6_i32) as u8,
-    );
-    if address as u32 >= 0x8000_u32 {
-        mapper147_update_state(nes);
+    unsafe {
+        mapper147_txc_write(
+            &mut nes.nes_mapper.mapper147,
+            address,
+            ((data as u32 & 0xfc_u32) >> 2_i32 | (data as u32 & 0x3_u32) << 6_i32) as u8,
+        );
+        if address as u32 >= 0x8000_u32 {
+            mapper147_update_state(nes);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    mapper147_register_write(nes, address, data);
+    unsafe {
+        mapper147_register_write(nes, address, data);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    mapper147_register_write(nes, address, data);
+    unsafe {
+        mapper147_register_write(nes, address, data);
+    }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
-    let m = nes.nes_mapper.mapper147;
-    let mut value: u8 = 0_u8;
-    if address as u32 & 0x103_u32 == 0x100_u32 {
-        let v: u8 = (m.accumulator as u32 & 0xf_u32
-            | (m.inverter as u32
-                ^ (if m.invert as i32 != 0 {
-                    0xff_u32
-                } else {
-                    0_u32
-                }))
-                & 0xf0_u32) as u8;
-        value = ((v as u32 & 0x3f_u32) << 2_i32 | (v as u32 & 0xc0_u32) >> 6_i32) as u8;
+    unsafe {
+        let m = nes.nes_mapper.mapper147;
+        let mut value: u8 = 0_u8;
+        if address as u32 & 0x103_u32 == 0x100_u32 {
+            let v: u8 = (m.accumulator as u32 & 0xf_u32
+                | (m.inverter as u32
+                    ^ (if m.invert as i32 != 0 {
+                        0xff_u32
+                    } else {
+                        0_u32
+                    }))
+                    & 0xf0_u32) as u8;
+            value = ((v as u32 & 0x3f_u32) << 2_i32 | (v as u32 & 0xc0_u32) >> 6_i32) as u8;
+        }
+        mapper147_update_state(nes);
+        value
     }
-    mapper147_update_state(nes);
-    value
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper147 = mapper147_t {
-        accumulator: 0,
-        inverter: 0,
-        staging: 0,
-        output: 0,
-        increase: 0,
-        invert: 1,
-    };
-    mapper147_update_state(nes);
+    unsafe {
+        nes.nes_mapper.mapper147 = mapper147_t {
+            accumulator: 0,
+            inverter: 0,
+            staging: 0,
+            output: 0,
+            increase: 0,
+            invert: 1,
+        };
+        mapper147_update_state(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper147_update_state(nes);
+    unsafe {
+        mapper147_update_state(nes);
+    }
 }
 pub unsafe fn nes_mapper147_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M147Init);

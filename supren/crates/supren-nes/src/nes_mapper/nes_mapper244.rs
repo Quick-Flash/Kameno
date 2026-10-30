@@ -36,21 +36,29 @@ unsafe fn nes_mapper_apply(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper244 = mapper244_state_t { prg: 0, chr: 0 };
-    nes_mapper_apply(nes);
+    unsafe {
+        nes.nes_mapper.mapper244 = mapper244_state_t { prg: 0, chr: 0 };
+        nes_mapper_apply(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    if data as u32 & 0x8_u32 != 0 {
-        nes.nes_mapper.mapper244.chr = MAPPER244_CHR_PERM
-            [((data as i32 >> 4_i32) as u32 & 0x7_u32) as usize][(data as u32 & 0x7_u32) as usize];
-    } else {
-        nes.nes_mapper.mapper244.prg = MAPPER244_PRG_PERM
-            [((data as i32 >> 4_i32) as u32 & 0x3_u32) as usize][(data as u32 & 0x3_u32) as usize];
+    unsafe {
+        if data as u32 & 0x8_u32 != 0 {
+            nes.nes_mapper.mapper244.chr = MAPPER244_CHR_PERM
+                [((data as i32 >> 4_i32) as u32 & 0x7_u32) as usize]
+                [(data as u32 & 0x7_u32) as usize];
+        } else {
+            nes.nes_mapper.mapper244.prg = MAPPER244_PRG_PERM
+                [((data as i32 >> 4_i32) as u32 & 0x3_u32) as usize]
+                [(data as u32 & 0x3_u32) as usize];
+        }
+        nes_mapper_apply(nes);
     }
-    nes_mapper_apply(nes);
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    nes_mapper_apply(nes);
+    unsafe {
+        nes_mapper_apply(nes);
+    }
 }
 pub unsafe fn nes_mapper244_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M244Init);

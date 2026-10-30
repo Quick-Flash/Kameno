@@ -33,57 +33,65 @@ unsafe fn mapper96_update_chr(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper96 = mapper96_register {
-        prg_bank: 0,
-        outer_chr: 0,
-        inner_chr: 0,
-        last_addr: 0,
-        chr_ram: [0; MAPPER96_CHR_RAM_SIZE as usize],
-    };
-    nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    mapper96_update_chr(nes);
-}
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
-    data = (data as i32
-        & nes_prg_bank_byte(
-            nes,
-            ((address as i32 >> 13_i32) as u32 & 0x3_u32) as usize,
-            (address as u32 & 0x1fff_u32) as usize,
-        )
-        .unwrap_or(0xff) as i32) as u8;
-    nes_load_prgrom_32k(0_u8, (data as u32 & 0x3_u32) as u16, nes);
-    nes.nes_mapper.mapper96.prg_bank = (data as u32 & 0x3_u32) as u8;
-    nes.nes_mapper.mapper96.outer_chr = (data as u32 & 0x4_u32) as u8;
-    mapper96_update_chr(nes);
-}
-pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
-    let mut addr: u16 = 0;
-    if mode as u32 != 1_u32 {
-        return;
-    }
-    addr = nes.nes_ppu.v.bits();
-    let changed = {
-        let register = &mut nes.nes_mapper.mapper96;
-        let changed = if addr as u32 & 0x3000_u32 == 0x2000_u32 {
-            let inner = ((addr as u32 >> 8) & 0x3) as u8;
-            if inner != register.inner_chr {
-                register.inner_chr = inner;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
+    unsafe {
+        nes.nes_mapper.mapper96 = mapper96_register {
+            prg_bank: 0,
+            outer_chr: 0,
+            inner_chr: 0,
+            last_addr: 0,
+            chr_ram: [0; MAPPER96_CHR_RAM_SIZE as usize],
         };
-        register.last_addr = addr;
-        changed
-    };
-    if changed {
+        nes_load_prgrom_32k(0_u8, 0_u16, nes);
         mapper96_update_chr(nes);
     }
 }
+pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+    unsafe {
+        data = (data as i32
+            & nes_prg_bank_byte(
+                nes,
+                ((address as i32 >> 13_i32) as u32 & 0x3_u32) as usize,
+                (address as u32 & 0x1fff_u32) as usize,
+            )
+            .unwrap_or(0xff) as i32) as u8;
+        nes_load_prgrom_32k(0_u8, (data as u32 & 0x3_u32) as u16, nes);
+        nes.nes_mapper.mapper96.prg_bank = (data as u32 & 0x3_u32) as u8;
+        nes.nes_mapper.mapper96.outer_chr = (data as u32 & 0x4_u32) as u8;
+        mapper96_update_chr(nes);
+    }
+}
+pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
+    unsafe {
+        let mut addr: u16 = 0;
+        if mode as u32 != 1_u32 {
+            return;
+        }
+        addr = nes.nes_ppu.v.bits();
+        let changed = {
+            let register = &mut nes.nes_mapper.mapper96;
+            let changed = if addr as u32 & 0x3000_u32 == 0x2000_u32 {
+                let inner = ((addr as u32 >> 8) & 0x3) as u8;
+                if inner != register.inner_chr {
+                    register.inner_chr = inner;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            register.last_addr = addr;
+            changed
+        };
+        if changed {
+            mapper96_update_chr(nes);
+        }
+    }
+}
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper96_update_chr(nes);
+    unsafe {
+        mapper96_update_chr(nes);
+    }
 }
 
 pub unsafe fn nes_mapper96_init(nes: &mut nes) -> i32 {

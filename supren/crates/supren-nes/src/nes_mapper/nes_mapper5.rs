@@ -232,114 +232,118 @@ unsafe fn mapper5_apply_chr_bg(nes: &mut nes) {
     };
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper5.reset();
-    nes.nes_mapper.mapper5.prg_bank_count = nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
-    let chr_count = nes.nes_rom.chr_rom_size.wrapping_mul(8);
-    nes.nes_mapper.mapper5.chr_bank_count = chr_count.min(u16::from(u8::MAX)) as u8;
-    nes.nes_mapper.mapper5.prg_mode = 3_u8;
-    nes.nes_mapper.mapper5.prg_bank[4_usize] = 0xff_u8;
-    nes.nes_mapper.mapper5.prg_bank[3_usize] = 0xff_u8;
-    nes.nes_mapper.mapper5.prg_bank[2_usize] = 0xff_u8;
-    nes.nes_mapper.mapper5.prg_bank[1_usize] = 0x80_u8;
-    nes.nes_mapper.mapper5.chr_mode = 0_u8;
-    nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
-    if nes.nes_rom.mirroring_type != 0 {
-        nes.nes_mapper.mapper5.nametable_mapping = 0x44_u8;
-    } else {
-        nes.nes_mapper.mapper5.nametable_mapping = 0x50_u8;
-    }
-    mapper5_update_fill_nt(&mut nes.nes_mapper.mapper5);
-    if nes.nes_rom.chr_rom_size == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    }
-    mapper5_update_prg(nes);
-    mapper5_apply_chr_sprite(nes);
-    mapper5_update_nametables(nes);
+    unsafe {
+        nes.nes_mapper.mapper5.reset();
+        nes.nes_mapper.mapper5.prg_bank_count = nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
+        let chr_count = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+        nes.nes_mapper.mapper5.chr_bank_count = chr_count.min(u16::from(u8::MAX)) as u8;
+        nes.nes_mapper.mapper5.prg_mode = 3_u8;
+        nes.nes_mapper.mapper5.prg_bank[4_usize] = 0xff_u8;
+        nes.nes_mapper.mapper5.prg_bank[3_usize] = 0xff_u8;
+        nes.nes_mapper.mapper5.prg_bank[2_usize] = 0xff_u8;
+        nes.nes_mapper.mapper5.prg_bank[1_usize] = 0x80_u8;
+        nes.nes_mapper.mapper5.chr_mode = 0_u8;
+        nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
+        if nes.nes_rom.mirroring_type != 0 {
+            nes.nes_mapper.mapper5.nametable_mapping = 0x44_u8;
+        } else {
+            nes.nes_mapper.mapper5.nametable_mapping = 0x50_u8;
+        }
+        mapper5_update_fill_nt(&mut nes.nes_mapper.mapper5);
+        if nes.nes_rom.chr_rom_size == 0 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
+        mapper5_update_prg(nes);
+        mapper5_apply_chr_sprite(nes);
+        mapper5_update_nametables(nes);
 
-    nes.nes_mapper.mapper_chr_hi = nes.nes_mapper.mapper5.chr_hi;
+        nes.nes_mapper.mapper_chr_hi = nes.nes_mapper.mapper5.chr_hi;
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address <= 0x5015 {
-        nes_apu_expansion_write(nes, address, data);
-    }
-    if (0x5c00..=0x5fff).contains(&address) {
-        if nes.nes_mapper.mapper5.exram_mode <= 2 {
-            nes.nes_mapper.mapper5.exram[usize::from(address & 0x03ff)] = data;
+    unsafe {
+        if address <= 0x5015 {
+            nes_apu_expansion_write(nes, address, data);
         }
-        return;
-    }
-    match address {
-        20736 => {
-            nes.nes_mapper.mapper5.prg_mode = data & 3;
-            mapper5_update_prg(nes);
+        if (0x5c00..=0x5fff).contains(&address) {
+            if nes.nes_mapper.mapper5.exram_mode <= 2 {
+                nes.nes_mapper.mapper5.exram[usize::from(address & 0x03ff)] = data;
+            }
+            return;
         }
-        20737 => {
-            nes.nes_mapper.mapper5.chr_mode = data & 3;
-            nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
-            if nes.nes_mapper.mapper5.last_chr_write == 0 {
+        match address {
+            20736 => {
+                nes.nes_mapper.mapper5.prg_mode = data & 3;
+                mapper5_update_prg(nes);
+            }
+            20737 => {
+                nes.nes_mapper.mapper5.chr_mode = data & 3;
+                nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
+                if nes.nes_mapper.mapper5.last_chr_write == 0 {
+                    mapper5_apply_chr_sprite(nes);
+                } else {
+                    mapper5_apply_chr_bg(nes);
+                }
+            }
+            20738 => {
+                nes.nes_mapper.mapper5.prg_ram_protect1 = data & 3;
+            }
+            20739 => {
+                nes.nes_mapper.mapper5.prg_ram_protect2 = data & 3;
+            }
+            20740 => {
+                nes.nes_mapper.mapper5.exram_mode = data & 3;
+            }
+            20741 => {
+                nes.nes_mapper.mapper5.nametable_mapping = data;
+                mapper5_update_nametables(nes);
+            }
+            20742 => {
+                nes.nes_mapper.mapper5.fill_tile = data;
+                mapper5_update_fill_nt(&mut nes.nes_mapper.mapper5);
+            }
+            20743 => {
+                nes.nes_mapper.mapper5.fill_attr = data & 3;
+                mapper5_update_fill_nt(&mut nes.nes_mapper.mapper5);
+            }
+            20755 => {
+                nes.nes_mapper.mapper5.prg_bank[0_usize] = data;
+            }
+            20756..=20759 => {
+                nes.nes_mapper.mapper5.prg_bank[usize::from(address - 0x5113)] = data;
+                mapper5_update_prg(nes);
+            }
+            20768..=20775 => {
+                nes.nes_mapper.mapper5.chr_bank_spr[usize::from(address - 0x5120)] = data;
+                nes.nes_mapper.mapper5.last_chr_write = 0_u8;
+                nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
                 mapper5_apply_chr_sprite(nes);
-            } else {
+            }
+            20776..=20779 => {
+                nes.nes_mapper.mapper5.chr_bank_bg[usize::from(address - 0x5128)] = data;
+                nes.nes_mapper.mapper5.last_chr_write = 1_u8;
+                nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
                 mapper5_apply_chr_bg(nes);
             }
-        }
-        20738 => {
-            nes.nes_mapper.mapper5.prg_ram_protect1 = data & 3;
-        }
-        20739 => {
-            nes.nes_mapper.mapper5.prg_ram_protect2 = data & 3;
-        }
-        20740 => {
-            nes.nes_mapper.mapper5.exram_mode = data & 3;
-        }
-        20741 => {
-            nes.nes_mapper.mapper5.nametable_mapping = data;
-            mapper5_update_nametables(nes);
-        }
-        20742 => {
-            nes.nes_mapper.mapper5.fill_tile = data;
-            mapper5_update_fill_nt(&mut nes.nes_mapper.mapper5);
-        }
-        20743 => {
-            nes.nes_mapper.mapper5.fill_attr = data & 3;
-            mapper5_update_fill_nt(&mut nes.nes_mapper.mapper5);
-        }
-        20755 => {
-            nes.nes_mapper.mapper5.prg_bank[0_usize] = data;
-        }
-        20756..=20759 => {
-            nes.nes_mapper.mapper5.prg_bank[usize::from(address - 0x5113)] = data;
-            mapper5_update_prg(nes);
-        }
-        20768..=20775 => {
-            nes.nes_mapper.mapper5.chr_bank_spr[usize::from(address - 0x5120)] = data;
-            nes.nes_mapper.mapper5.last_chr_write = 0_u8;
-            nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
-            mapper5_apply_chr_sprite(nes);
-        }
-        20776..=20779 => {
-            nes.nes_mapper.mapper5.chr_bank_bg[usize::from(address - 0x5128)] = data;
-            nes.nes_mapper.mapper5.last_chr_write = 1_u8;
-            nes.nes_mapper.mapper5.last_chr_render = 0xff_u8;
-            mapper5_apply_chr_bg(nes);
-        }
-        20784 => {
-            nes.nes_mapper.mapper5.chr_hi = data & 3;
-            nes.nes_mapper.mapper_chr_hi = data & 3;
-        }
-        20995 => {
-            nes.nes_mapper.mapper5.irq_target = data;
-        }
-        20996 => {
-            nes.nes_mapper.mapper5.irq_enabled = data & 0x80;
-        }
-        20997 => {
-            nes.nes_mapper.mapper5.mul_a = data;
-        }
-        20998 => {
-            nes.nes_mapper.mapper5.mul_b = data;
-        }
-        _ => {}
-    };
+            20784 => {
+                nes.nes_mapper.mapper5.chr_hi = data & 3;
+                nes.nes_mapper.mapper_chr_hi = data & 3;
+            }
+            20995 => {
+                nes.nes_mapper.mapper5.irq_target = data;
+            }
+            20996 => {
+                nes.nes_mapper.mapper5.irq_enabled = data & 0x80;
+            }
+            20997 => {
+                nes.nes_mapper.mapper5.mul_a = data;
+            }
+            20998 => {
+                nes.nes_mapper.mapper5.mul_b = data;
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     let mapper_reg = &mut nes.nes_mapper.mapper5;
@@ -396,22 +400,26 @@ pub(crate) unsafe fn nes_mapper_vsync(nes: &mut nes) {
     nes.nes_mapper.mapper5.scanline_counter = 0;
 }
 pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
-    if nes.nes_mapper.mapper5.chr_bank_count == 0 {
-        return;
+    unsafe {
+        if nes.nes_mapper.mapper5.chr_bank_count == 0 {
+            return;
+        }
+        if nes.nes_mapper.mapper5.last_chr_render == mode {
+            return;
+        }
+        nes.nes_mapper.mapper5.last_chr_render = mode;
+        if mode != 0 {
+            mapper5_apply_chr_bg(nes);
+        } else {
+            mapper5_apply_chr_sprite(nes);
+        };
     }
-    if nes.nes_mapper.mapper5.last_chr_render == mode {
-        return;
-    }
-    nes.nes_mapper.mapper5.last_chr_render = mode;
-    if mode != 0 {
-        mapper5_apply_chr_bg(nes);
-    } else {
-        mapper5_apply_chr_sprite(nes);
-    };
 }
 pub(crate) unsafe fn mapper5_state_reapply(nes: &mut nes) {
-    mapper5_update_nametables(nes);
-    mapper5_update_prg(nes);
+    unsafe {
+        mapper5_update_nametables(nes);
+        mapper5_update_prg(nes);
+    }
 }
 pub unsafe fn nes_mapper5_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M5Init);

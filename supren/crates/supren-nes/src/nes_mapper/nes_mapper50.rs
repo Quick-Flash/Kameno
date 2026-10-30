@@ -36,20 +36,24 @@ unsafe fn mapper50_update_banks(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    let mut prg_bank_count = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
-    if prg_bank_count as u32 == 0_u32 {
-        prg_bank_count = 1_u8;
+    unsafe {
+        let mut prg_bank_count = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
+        if prg_bank_count as u32 == 0_u32 {
+            prg_bank_count = 1_u8;
+        }
+        nes.nes_mapper.mapper50 = mapper50_t {
+            prg_bank: 0,
+            prg_bank_count,
+        };
+        mapper50_update_banks(nes);
     }
-    nes.nes_mapper.mapper50 = mapper50_t {
-        prg_bank: 0,
-        prg_bank_count,
-    };
-    mapper50_update_banks(nes);
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper50.prg_bank =
-        ((data as u32 & 0x8_u32) >> 3_u32 | (data as u32 & 0x20_u32) >> 4_u32) as u8;
-    mapper50_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper50.prg_bank =
+            ((data as u32 & 0x8_u32) >> 3_u32 | (data as u32 & 0x20_u32) >> 4_u32) as u8;
+        mapper50_update_banks(nes);
+    }
 }
 pub unsafe fn nes_mapper50_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M50Init);

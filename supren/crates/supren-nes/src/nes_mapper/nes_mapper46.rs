@@ -24,23 +24,29 @@ unsafe fn mapper46_update(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper46 = mapper46_reg_t {
-        outer_prg: 0,
-        outer_chr: 0,
-        inner_prg: 0,
-        inner_chr: 0,
-    };
-    mapper46_update(nes);
+    unsafe {
+        nes.nes_mapper.mapper46 = mapper46_reg_t {
+            outer_prg: 0,
+            outer_chr: 0,
+            inner_prg: 0,
+            inner_chr: 0,
+        };
+        mapper46_update(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper46.outer_prg = (data as u32 & 0xf_u32) as u8;
-    nes.nes_mapper.mapper46.outer_chr = (data >> 4) & 0xf;
-    mapper46_update(nes);
+    unsafe {
+        nes.nes_mapper.mapper46.outer_prg = (data as u32 & 0xf_u32) as u8;
+        nes.nes_mapper.mapper46.outer_chr = (data >> 4) & 0xf;
+        mapper46_update(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper46.inner_prg = (data as u32 & 0x1_u32) as u8;
-    nes.nes_mapper.mapper46.inner_chr = (data >> 4) & 1;
-    mapper46_update(nes);
+    unsafe {
+        nes.nes_mapper.mapper46.inner_prg = (data as u32 & 0x1_u32) as u8;
+        nes.nes_mapper.mapper46.inner_chr = (data >> 4) & 1;
+        mapper46_update(nes);
+    }
 }
 pub unsafe fn nes_mapper46_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M46Init);

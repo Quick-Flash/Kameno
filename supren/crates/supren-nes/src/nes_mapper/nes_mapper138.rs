@@ -25,59 +25,65 @@ pub struct mapper138_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper138_update_banks(nes: &mut nes) {
-    let m = nes.nes_mapper.mapper138;
-    if m.prg_bank_count as u32 > 0_u32 {
-        let prg: u8 = (m.regs[5_usize] as i32 % m.prg_bank_count as i32) as u8;
-        let last: u8 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
-        nes_load_prgrom_8k(0_u8, prg as u16, nes);
-        nes_load_prgrom_8k(1_u8, prg as u16, nes);
-        nes_load_prgrom_8k(2_u8, last as u16, nes);
-        nes_load_prgrom_8k(3_u8, last as u16, nes);
-    }
-    if m.chr_bank_count as u32 > 0_u32 {
-        let mut i: u8 = 0_u8;
-        while (i as u32) < 4_u32 {
-            let b: u8 = (m.regs[i as usize] as u32)
-                .wrapping_mul(2_u32)
-                .wrapping_rem(m.chr_bank_count as u32) as u8;
-            nes_load_chrrom_1k((i as u32).wrapping_mul(2_u32) as u8, b as u16, nes);
-            nes_load_chrrom_1k(
-                (i as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
-                (b as u32)
-                    .wrapping_add(1_u32)
-                    .wrapping_rem(m.chr_bank_count as u32) as u8 as u16,
-                nes,
-            );
-            i = i.wrapping_add(1);
+    unsafe {
+        let m = nes.nes_mapper.mapper138;
+        if m.prg_bank_count as u32 > 0_u32 {
+            let prg: u8 = (m.regs[5_usize] as i32 % m.prg_bank_count as i32) as u8;
+            let last: u8 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
+            nes_load_prgrom_8k(0_u8, prg as u16, nes);
+            nes_load_prgrom_8k(1_u8, prg as u16, nes);
+            nes_load_prgrom_8k(2_u8, last as u16, nes);
+            nes_load_prgrom_8k(3_u8, last as u16, nes);
         }
-    }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if m.regs[4_usize] as u32 & 1_u32 != 0 {
-                NES_MIRROR_HORIZONTAL as i32
-            } else {
-                NES_MIRROR_VERTICAL as i32
-            }) as u32,
-        );
+        if m.chr_bank_count as u32 > 0_u32 {
+            let mut i: u8 = 0_u8;
+            while (i as u32) < 4_u32 {
+                let b: u8 = (m.regs[i as usize] as u32)
+                    .wrapping_mul(2_u32)
+                    .wrapping_rem(m.chr_bank_count as u32) as u8;
+                nes_load_chrrom_1k((i as u32).wrapping_mul(2_u32) as u8, b as u16, nes);
+                nes_load_chrrom_1k(
+                    (i as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
+                    (b as u32)
+                        .wrapping_add(1_u32)
+                        .wrapping_rem(m.chr_bank_count as u32) as u8 as u16,
+                    nes,
+                );
+                i = i.wrapping_add(1);
+            }
+        }
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            nes_ppu_screen_mirrors(
+                nes,
+                (if m.regs[4_usize] as u32 & 1_u32 != 0 {
+                    NES_MIRROR_HORIZONTAL as i32
+                } else {
+                    NES_MIRROR_VERTICAL as i32
+                }) as u32,
+            );
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper138 = mapper138_t {
-        regs: [0; 8],
-        reg_sel: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-    };
-    mapper138_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper138 = mapper138_t {
+            regs: [0; 8],
+            reg_sel: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        };
+        mapper138_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0xff_u32 == 0_u32 {
-        nes.nes_mapper.mapper138.reg_sel = (data as u32 & 0x7_u32) as u8;
-    } else if address as u32 & 0xff_u32 == 0x1_u32 {
-        let m = &mut nes.nes_mapper.mapper138;
-        m.regs[m.reg_sel as usize] = data;
-        mapper138_update_banks(nes);
+    unsafe {
+        if address as u32 & 0xff_u32 == 0_u32 {
+            nes.nes_mapper.mapper138.reg_sel = (data as u32 & 0x7_u32) as u8;
+        } else if address as u32 & 0xff_u32 == 0x1_u32 {
+            let m = &mut nes.nes_mapper.mapper138;
+            m.regs[m.reg_sel as usize] = data;
+            mapper138_update_banks(nes);
+        }
     }
 }
 pub unsafe fn nes_mapper138_init(nes: &mut nes) -> i32 {

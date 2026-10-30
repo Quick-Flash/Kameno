@@ -36,21 +36,25 @@ unsafe fn mapper136_update_banks(nes: &mut nes) {
     );
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper136 = mapper136_t {
-        regs: [0; 8],
-        reg_sel: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-    };
-    mapper136_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper136 = mapper136_t {
+            regs: [0; 8],
+            reg_sel: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        };
+        mapper136_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, _data: u8) {
     nes.nes_mapper.mapper136.reg_sel = (address as u32 & 0x7_u32) as u8;
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
-    let m = &mut nes.nes_mapper.mapper136;
-    m.regs[m.reg_sel as usize] = data;
-    mapper136_update_banks(nes);
+    unsafe {
+        let m = &mut nes.nes_mapper.mapper136;
+        m.regs[m.reg_sel as usize] = data;
+        mapper136_update_banks(nes);
+    }
 }
 pub unsafe fn nes_mapper136_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M136Init);

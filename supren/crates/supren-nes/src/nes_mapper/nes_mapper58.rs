@@ -24,32 +24,38 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 unsafe fn nes_mapper_apply(nes: &mut nes, address: u16) {
-    let prg_bank: u8 = (address as u32 & 0x7_u32) as u8;
-    if address as u32 & 0x40_u32 != 0 {
-        nes_load_prgrom_16k(0_u8, prg_bank as u16, nes);
-        nes_load_prgrom_16k(1_u8, prg_bank as u16, nes);
-    } else {
-        nes_load_prgrom_32k(0_u8, u16::from((prg_bank & 0x6) >> 1), nes);
-    }
-    if nes.nes_rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, (address >> 3) & 0x7, nes);
-    }
-    if nes.nes_rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(
-            nes,
-            if address & 0x80 != 0 {
-                NES_MIRROR_HORIZONTAL
-            } else {
-                NES_MIRROR_VERTICAL
-            },
-        );
+    unsafe {
+        let prg_bank: u8 = (address as u32 & 0x7_u32) as u8;
+        if address as u32 & 0x40_u32 != 0 {
+            nes_load_prgrom_16k(0_u8, prg_bank as u16, nes);
+            nes_load_prgrom_16k(1_u8, prg_bank as u16, nes);
+        } else {
+            nes_load_prgrom_32k(0_u8, u16::from((prg_bank & 0x6) >> 1), nes);
+        }
+        if nes.nes_rom.chr_rom_size > 0 {
+            nes_load_chrrom_8k(0_u8, (address >> 3) & 0x7, nes);
+        }
+        if nes.nes_rom.four_screen == 0 {
+            nes_ppu_screen_mirrors(
+                nes,
+                if address & 0x80 != 0 {
+                    NES_MIRROR_HORIZONTAL
+                } else {
+                    NES_MIRROR_VERTICAL
+                },
+            );
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, _data: u8) {
-    nes_mapper_apply(nes, address);
+    unsafe {
+        nes_mapper_apply(nes, address);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    nes_mapper_apply(nes, address);
+    unsafe {
+        nes_mapper_apply(nes, address);
+    }
 }
 pub unsafe fn nes_mapper58_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M58Init);

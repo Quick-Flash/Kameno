@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::{nes, PpuNameBank, PpuPatternBank};
+use crate::nes::{PpuNameBank, PpuPatternBank, nes};
 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
 use crate::nes_mapper::nes_mapper4::nes_mapper4_ppu_address;
 pub const NES_MIRROR_AUTO: u32 = 7;
@@ -441,22 +441,24 @@ fn nes_write_ppu_memory(nes: &mut nes, data: u8) {
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_read_ppu_register")
 )]
 pub(crate) unsafe fn nes_read_ppu_register(nes: &mut nes, address: u16) -> u8 {
-    if address & 0x7 != 7 {
-        return nes_read_ppu_register_state(&mut nes.nes_ppu, address);
+    unsafe {
+        if address & 0x7 != 7 {
+            return nes_read_ppu_register_state(&mut nes.nes_ppu, address);
+        }
+        let data = nes_read_ppu_memory(nes);
+        let mapper_address = {
+            let ppu = &mut nes.nes_ppu;
+            ppu.v = crate::registers::PpuAddress::from_bits(
+                ppu.v.bits().wrapping_add(ppu.control.address_increment()),
+            );
+            ppu.v.bits()
+        };
+        #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
+        if nes.nes_rom.mapper_number == 4 {
+            nes_mapper4_ppu_address(nes, mapper_address);
+        }
+        data
     }
-    let data = nes_read_ppu_memory(nes);
-    let mapper_address = {
-        let ppu = &mut nes.nes_ppu;
-        ppu.v = crate::registers::PpuAddress::from_bits(
-            ppu.v.bits().wrapping_add(ppu.control.address_increment()),
-        );
-        ppu.v.bits()
-    };
-    #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-    if nes.nes_rom.mapper_number == 4 {
-        nes_mapper4_ppu_address(nes, mapper_address);
-    }
-    data
 }
 
 #[inline(always)]
@@ -553,15 +555,17 @@ pub(crate) fn nes_write_ppu_register_state(
 }
 
 pub(crate) unsafe fn nes_write_ppu_register(nes: &mut nes, address: u16, data: u8) {
-    if nes_write_ppu_register_state(
-        &mut nes.nes_ppu,
-        &mut nes.nes_cpu.irq_nmi_delay,
-        address,
-        data,
-    ) {
-        return;
+    unsafe {
+        if nes_write_ppu_register_state(
+            &mut nes.nes_ppu,
+            &mut nes.nes_cpu.irq_nmi_delay,
+            address,
+            data,
+        ) {
+            return;
+        }
+        nes_write_ppu_register_mapped(nes, address, data);
     }
-    nes_write_ppu_register_mapped(nes, address, data);
 }
 
 #[cfg_attr(
@@ -569,45 +573,47 @@ pub(crate) unsafe fn nes_write_ppu_register(nes: &mut nes, address: u16, data: u
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_write_ppu_register")
 )]
 pub(crate) unsafe fn nes_write_ppu_register_mapped(nes: &mut nes, address: u16, data: u8) {
-    match address & 0x7 {
-        6 => {
-            let (mapper_update, mapper_address) = {
-                let ppu = &mut nes.nes_ppu;
-                if ppu.scroll_latch.second_write() {
-                    ppu.t = crate::registers::PpuAddress::from_bits(
-                        (ppu.t.bits() & 0xff00) | u16::from(data),
-                    );
-                    ppu.v = crate::registers::PpuAddress::from_bits(ppu.t.bits());
-                    (true, ppu.v.bits())
-                } else {
-                    ppu.t = crate::registers::PpuAddress::from_bits(
-                        (ppu.t.bits() & 0xff) | (u16::from(data & 0x3f) << 8),
-                    );
-                    ppu.scroll_latch.set_second_write(true);
-                    (false, 0)
+    unsafe {
+        match address & 0x7 {
+            6 => {
+                let (mapper_update, mapper_address) = {
+                    let ppu = &mut nes.nes_ppu;
+                    if ppu.scroll_latch.second_write() {
+                        ppu.t = crate::registers::PpuAddress::from_bits(
+                            (ppu.t.bits() & 0xff00) | u16::from(data),
+                        );
+                        ppu.v = crate::registers::PpuAddress::from_bits(ppu.t.bits());
+                        (true, ppu.v.bits())
+                    } else {
+                        ppu.t = crate::registers::PpuAddress::from_bits(
+                            (ppu.t.bits() & 0xff) | (u16::from(data & 0x3f) << 8),
+                        );
+                        ppu.scroll_latch.set_second_write(true);
+                        (false, 0)
+                    }
+                };
+                #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
+                if mapper_update && nes.nes_rom.mapper_number == 4 {
+                    nes_mapper4_ppu_address(nes, mapper_address);
                 }
-            };
-            #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-            if mapper_update && nes.nes_rom.mapper_number == 4 {
-                nes_mapper4_ppu_address(nes, mapper_address);
+                if mapper_update {
+                    nes.nes_ppu.scroll_latch.set_second_write(false);
+                }
             }
-            if mapper_update {
-                nes.nes_ppu.scroll_latch.set_second_write(false);
+            7 => {
+                nes_write_ppu_memory(nes, data);
+                let ppu = &mut nes.nes_ppu;
+                ppu.v = crate::registers::PpuAddress::from_bits(
+                    ppu.v.bits().wrapping_add(ppu.control.address_increment()),
+                );
+                let mapper_address = ppu.v.bits();
+                #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
+                if nes.nes_rom.mapper_number == 4 {
+                    nes_mapper4_ppu_address(nes, mapper_address);
+                }
             }
+            _ => {}
         }
-        7 => {
-            nes_write_ppu_memory(nes, data);
-            let ppu = &mut nes.nes_ppu;
-            ppu.v = crate::registers::PpuAddress::from_bits(
-                ppu.v.bits().wrapping_add(ppu.control.address_increment()),
-            );
-            let mapper_address = ppu.v.bits();
-            #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-            if nes.nes_rom.mapper_number == 4 {
-                nes_mapper4_ppu_address(nes, mapper_address);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -646,7 +652,9 @@ pub(crate) unsafe fn nes_ppu_screen_mirrors(nes: &mut nes, mut mirror_type: u32)
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_ppu_init")
 )]
 pub(crate) unsafe fn nes_ppu_init(nes: &mut nes) {
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
+    unsafe {
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
+    }
 }
 
 #[cfg(test)]

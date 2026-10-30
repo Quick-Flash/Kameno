@@ -24,29 +24,31 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    let outer: u16 = ((address as i32 >> 7_i32) as u32 & 0x3_u32) as u16;
-    let inner: u16 = ((address as i32 >> 1_i32) as u32 & 0x1f_u32) as u16;
-    let prg: u16 = ((outer as i32) << 5_u32 | inner as i32) as u16;
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if address as u32 & 0x1_u32 != 0 {
-                NES_MIRROR_HORIZONTAL as i32
-            } else {
-                NES_MIRROR_VERTICAL as i32
-            }) as u32,
-        );
+    unsafe {
+        let outer: u16 = ((address as i32 >> 7_i32) as u32 & 0x3_u32) as u16;
+        let inner: u16 = ((address as i32 >> 1_i32) as u32 & 0x1f_u32) as u16;
+        let prg: u16 = ((outer as i32) << 5_u32 | inner as i32) as u16;
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            nes_ppu_screen_mirrors(
+                nes,
+                (if address as u32 & 0x1_u32 != 0 {
+                    NES_MIRROR_HORIZONTAL as i32
+                } else {
+                    NES_MIRROR_VERTICAL as i32
+                }) as u32,
+            );
+        }
+        if address as u32 & 0x40_u32 != 0 {
+            nes_load_prgrom_32k(0_u8, (prg as i32 >> 1_i32) as u16, nes);
+        } else {
+            nes_load_prgrom_16k(0_u8, prg, nes);
+            nes_load_prgrom_16k(
+                1_u8,
+                (((outer as i32) << 5_u32) as u32 | 0x1f_u32) as u16,
+                nes,
+            );
+        };
     }
-    if address as u32 & 0x40_u32 != 0 {
-        nes_load_prgrom_32k(0_u8, (prg as i32 >> 1_i32) as u16, nes);
-    } else {
-        nes_load_prgrom_16k(0_u8, prg, nes);
-        nes_load_prgrom_16k(
-            1_u8,
-            (((outer as i32) << 5_u32) as u32 | 0x1f_u32) as u16,
-            nes,
-        );
-    };
 }
 pub unsafe fn nes_mapper221_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M221Init);

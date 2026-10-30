@@ -39,11 +39,13 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0xc000_u32 {
-        return;
+    unsafe {
+        if (address as u32) < 0xc000_u32 {
+            return;
+        }
+        nes.nes_mapper.mapper144.reg = data;
+        mapper144_sync(nes);
     }
-    nes.nes_mapper.mapper144.reg = data;
-    mapper144_sync(nes);
 }
 pub unsafe fn nes_mapper144_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M144Init);

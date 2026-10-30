@@ -36,22 +36,26 @@ unsafe fn mapper173_update_banks(nes: &mut nes) {
     );
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper173 = mapper173_t {
-        regs: [0; 4],
-        reg_sel: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-    };
-    mapper173_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper173 = mapper173_t {
+            regs: [0; 4],
+            reg_sel: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        };
+        mapper173_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0xff_u32 == 0_u32 {
-        nes.nes_mapper.mapper173.reg_sel = (data as u32 & 0x3_u32) as u8;
-    } else if address as u32 & 0xff_u32 == 0x1_u32 {
-        let d: u8 = (data as i32 >> 1_u32 | (data as i32) << 7_u32) as u8;
-        let reg_sel = nes.nes_mapper.mapper173.reg_sel;
-        nes.nes_mapper.mapper173.regs[reg_sel as usize] = d;
-        mapper173_update_banks(nes);
+    unsafe {
+        if address as u32 & 0xff_u32 == 0_u32 {
+            nes.nes_mapper.mapper173.reg_sel = (data as u32 & 0x3_u32) as u8;
+        } else if address as u32 & 0xff_u32 == 0x1_u32 {
+            let d: u8 = (data as i32 >> 1_u32 | (data as i32) << 7_u32) as u8;
+            let reg_sel = nes.nes_mapper.mapper173.reg_sel;
+            nes.nes_mapper.mapper173.regs[reg_sel as usize] = d;
+            mapper173_update_banks(nes);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, _address: u16) -> u8 {

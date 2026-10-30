@@ -43,91 +43,95 @@ unsafe fn mapper9_update_prg(nes: &mut nes) {
     unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_init")
 )]
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper9 = mapper9_reg_t {
-        prg: 0,
-        creg: [0; 4],
-        latch0: 1,
-        latch1: 1,
-    };
-    if nes.nes_rom.prg_rom_size.wrapping_mul(2) < 4 {
-        return;
+    unsafe {
+        nes.nes_mapper.mapper9 = mapper9_reg_t {
+            prg: 0,
+            creg: [0; 4],
+            latch0: 1,
+            latch1: 1,
+        };
+        if nes.nes_rom.prg_rom_size.wrapping_mul(2) < 4 {
+            return;
+        }
+        mapper9_update_prg(nes);
+        nes_load_chrrom_4k(
+            0_u8,
+            u16::from(nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0 & 1)]),
+            nes,
+        );
+        nes_load_chrrom_4k(
+            1_u8,
+            nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)] as u16,
+            nes,
+        );
+        let mirror_type = if nes.nes_rom.mirroring_type != 0 {
+            NES_MIRROR_VERTICAL
+        } else {
+            NES_MIRROR_HORIZONTAL
+        };
+        nes_ppu_screen_mirrors(nes, mirror_type);
     }
-    mapper9_update_prg(nes);
-    nes_load_chrrom_4k(
-        0_u8,
-        u16::from(nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0 & 1)]),
-        nes,
-    );
-    nes_load_chrrom_4k(
-        1_u8,
-        nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)] as u16,
-        nes,
-    );
-    let mirror_type = if nes.nes_rom.mirroring_type != 0 {
-        NES_MIRROR_VERTICAL
-    } else {
-        NES_MIRROR_HORIZONTAL
-    };
-    nes_ppu_screen_mirrors(nes, mirror_type);
 }
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_write")
 )]
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address & 0xf000 {
-        40960 => {
-            nes.nes_mapper.mapper9.prg = data & 0x0f;
-            mapper9_update_prg(nes);
-        }
-        45056 => {
-            nes.nes_mapper.mapper9.creg[0] = data & 0x1f;
-            nes_load_chrrom_4k(
-                0_u8,
-                u16::from(
-                    nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0 & 1)],
-                ),
-                nes,
-            );
-        }
-        49152 => {
-            nes.nes_mapper.mapper9.creg[1] = data & 0x1f;
-            nes_load_chrrom_4k(
-                0_u8,
-                nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0)] as u16,
-                nes,
-            );
-        }
-        53248 => {
-            nes.nes_mapper.mapper9.creg[2] = data & 0x1f;
-            nes_load_chrrom_4k(
-                1_u8,
-                nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)]
-                    as u16,
-                nes,
-            );
-        }
-        57344 => {
-            nes.nes_mapper.mapper9.creg[3] = data & 0x1f;
-            nes_load_chrrom_4k(
-                1_u8,
-                nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)]
-                    as u16,
-                nes,
-            );
-        }
-        61440 => {
-            nes_ppu_screen_mirrors(
-                nes,
-                if data & 1 != 0 {
-                    NES_MIRROR_HORIZONTAL
-                } else {
-                    NES_MIRROR_VERTICAL
-                },
-            );
-        }
-        _ => {}
-    };
+    unsafe {
+        match address & 0xf000 {
+            40960 => {
+                nes.nes_mapper.mapper9.prg = data & 0x0f;
+                mapper9_update_prg(nes);
+            }
+            45056 => {
+                nes.nes_mapper.mapper9.creg[0] = data & 0x1f;
+                nes_load_chrrom_4k(
+                    0_u8,
+                    u16::from(
+                        nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0 & 1)],
+                    ),
+                    nes,
+                );
+            }
+            49152 => {
+                nes.nes_mapper.mapper9.creg[1] = data & 0x1f;
+                nes_load_chrrom_4k(
+                    0_u8,
+                    nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0)] as u16,
+                    nes,
+                );
+            }
+            53248 => {
+                nes.nes_mapper.mapper9.creg[2] = data & 0x1f;
+                nes_load_chrrom_4k(
+                    1_u8,
+                    nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)]
+                        as u16,
+                    nes,
+                );
+            }
+            57344 => {
+                nes.nes_mapper.mapper9.creg[3] = data & 0x1f;
+                nes_load_chrrom_4k(
+                    1_u8,
+                    nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)]
+                        as u16,
+                    nes,
+                );
+            }
+            61440 => {
+                nes_ppu_screen_mirrors(
+                    nes,
+                    if data & 1 != 0 {
+                        NES_MIRROR_HORIZONTAL
+                    } else {
+                        NES_MIRROR_VERTICAL
+                    },
+                );
+            }
+            _ => {}
+        };
+    }
 }
 #[cfg_attr(
     target_os = "none",

@@ -74,82 +74,90 @@ unsafe fn mapper83_write_chr(nes: &mut nes, slot: u8, data: u8) {
     nes_load_chrrom_1k(slot, bank, nes);
 }
 unsafe fn mapper83_set_mirroring(nes: &mut nes, ctrl_lo2: u8) {
-    match ctrl_lo2 as u32 & 3_u32 {
-        0 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
-        }
-        1 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-        }
-        2 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
-        }
-        _ => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
-        }
-    };
+    unsafe {
+        match ctrl_lo2 as u32 & 3_u32 {
+            0 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+            }
+            1 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+            }
+            2 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+            }
+            _ => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+            }
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper83 = mapper83_t {
-        ctrl: 0,
-        prg: [0; 5],
-        pr8: 0,
-        irq_counter: 0,
-        irq_enabled: 0,
-    };
-    mapper83_update_prg(nes);
-    for slot in 0..8 {
-        mapper83_write_chr(nes, slot, 0);
+    unsafe {
+        nes.nes_mapper.mapper83 = mapper83_t {
+            ctrl: 0,
+            prg: [0; 5],
+            pr8: 0,
+            irq_counter: 0,
+            irq_enabled: 0,
+        };
+        mapper83_update_prg(nes);
+        for slot in 0..8 {
+            mapper83_write_chr(nes, slot, 0);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 == 0xb000_u32 || address as u32 == 0xb0ff_u32 || address as u32 == 0xb100_u32
-    {
-        nes.nes_mapper.mapper83.prg[4_usize] = data;
-        mapper83_update_prg(nes);
-        return;
-    }
-    if (address as u32) < 0x9000_u32 {
-        let offset: u16 = (address as u32 & 0x3ff_u32) as u16;
-        if (offset as u32) < 0x100_u32 {
+    unsafe {
+        if address as u32 == 0xb000_u32
+            || address as u32 == 0xb0ff_u32
+            || address as u32 == 0xb100_u32
+        {
             nes.nes_mapper.mapper83.prg[4_usize] = data;
             mapper83_update_prg(nes);
-        } else if (offset as u32) < 0x200_u32 {
-            let diff = nes.nes_mapper.mapper83.ctrl ^ data;
-            nes.nes_mapper.mapper83.ctrl = data;
-            if diff as u32 & 0x10_u32 != 0 {
+            return;
+        }
+        if (address as u32) < 0x9000_u32 {
+            let offset: u16 = (address as u32 & 0x3ff_u32) as u16;
+            if (offset as u32) < 0x100_u32 {
+                nes.nes_mapper.mapper83.prg[4_usize] = data;
                 mapper83_update_prg(nes);
-            }
-            if diff as u32 & 0x3_u32 != 0 {
-                mapper83_set_mirroring(nes, data);
-            }
-        } else if (offset as u32) < 0x300_u32 {
-            if address as u32 & 1_u32 == 0 {
-                nes.nes_mapper.mapper83.irq_counter =
-                    (nes.nes_mapper.mapper83.irq_counter as u32 & 0xff00_u32 | data as u16 as u32)
-                        as u16;
-                nes.nes_cpu.irq_pending = 0_u8;
-            } else {
-                nes.nes_mapper.mapper83.irq_counter =
-                    (nes.nes_mapper.mapper83.irq_counter & 0xff) | (u16::from(data) << 8);
-                nes.nes_mapper.mapper83.irq_enabled =
-                    (if nes.nes_mapper.mapper83.ctrl as u32 & 0x80_u32 != 0 {
-                        1_u32
-                    } else {
-                        0_u32
-                    }) as u8;
-                nes.nes_cpu.irq_pending = 0_u8;
-            }
-        } else {
-            let sub: u16 = (offset as u32).wrapping_sub(0x300_u32) as u16;
-            if sub as u32 & 0x10_u32 == 0 {
-                let slot: u8 = (address as u32 & 0x3_u32) as u8;
-                nes.nes_mapper.mapper83.prg[slot as usize] = (data as u32 & 0x1f_u32) as u8;
-                if nes.nes_mapper.mapper83.ctrl as u32 & 0x10_u32 != 0 {
+            } else if (offset as u32) < 0x200_u32 {
+                let diff = nes.nes_mapper.mapper83.ctrl ^ data;
+                nes.nes_mapper.mapper83.ctrl = data;
+                if diff as u32 & 0x10_u32 != 0 {
                     mapper83_update_prg(nes);
                 }
-            } else if sub as u32 & 0x8_u32 == 0 {
-                mapper83_write_chr(nes, (address as u32 & 0x7_u32) as u8, data);
+                if diff as u32 & 0x3_u32 != 0 {
+                    mapper83_set_mirroring(nes, data);
+                }
+            } else if (offset as u32) < 0x300_u32 {
+                if address as u32 & 1_u32 == 0 {
+                    nes.nes_mapper.mapper83.irq_counter =
+                        (nes.nes_mapper.mapper83.irq_counter as u32 & 0xff00_u32
+                            | data as u16 as u32) as u16;
+                    nes.nes_cpu.irq_pending = 0_u8;
+                } else {
+                    nes.nes_mapper.mapper83.irq_counter =
+                        (nes.nes_mapper.mapper83.irq_counter & 0xff) | (u16::from(data) << 8);
+                    nes.nes_mapper.mapper83.irq_enabled =
+                        (if nes.nes_mapper.mapper83.ctrl as u32 & 0x80_u32 != 0 {
+                            1_u32
+                        } else {
+                            0_u32
+                        }) as u8;
+                    nes.nes_cpu.irq_pending = 0_u8;
+                }
+            } else {
+                let sub: u16 = (offset as u32).wrapping_sub(0x300_u32) as u16;
+                if sub as u32 & 0x10_u32 == 0 {
+                    let slot: u8 = (address as u32 & 0x3_u32) as u8;
+                    nes.nes_mapper.mapper83.prg[slot as usize] = (data as u32 & 0x1f_u32) as u8;
+                    if nes.nes_mapper.mapper83.ctrl as u32 & 0x10_u32 != 0 {
+                        mapper83_update_prg(nes);
+                    }
+                } else if sub as u32 & 0x8_u32 == 0 {
+                    mapper83_write_chr(nes, (address as u32 & 0x7_u32) as u8, data);
+                }
             }
         }
     }

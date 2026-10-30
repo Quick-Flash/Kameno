@@ -22,33 +22,41 @@ pub struct mapper231_register_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper231_update(nes: &mut nes) {
-    let address = nes.nes_mapper.mapper231.last_addr;
-    let prg_bank: u8 =
-        ((address as i32 >> 5_i32) as u32 & 0x1_u32 | address as u32 & 0x1e_u32) as u8;
-    nes_load_prgrom_16k(0_u8, (prg_bank as u32 & 0x1e_u32) as u16, nes);
-    nes_load_prgrom_16k(1_u8, prg_bank as u16, nes);
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if address as u32 & 0x80_u32 != 0 {
-                NES_MIRROR_HORIZONTAL as i32
-            } else {
-                NES_MIRROR_VERTICAL as i32
-            }) as u32,
-        );
+    unsafe {
+        let address = nes.nes_mapper.mapper231.last_addr;
+        let prg_bank: u8 =
+            ((address as i32 >> 5_i32) as u32 & 0x1_u32 | address as u32 & 0x1e_u32) as u8;
+        nes_load_prgrom_16k(0_u8, (prg_bank as u32 & 0x1e_u32) as u16, nes);
+        nes_load_prgrom_16k(1_u8, prg_bank as u16, nes);
+        if nes.nes_rom.four_screen as i32 == 0_i32 {
+            nes_ppu_screen_mirrors(
+                nes,
+                (if address as u32 & 0x80_u32 != 0 {
+                    NES_MIRROR_HORIZONTAL as i32
+                } else {
+                    NES_MIRROR_VERTICAL as i32
+                }) as u32,
+            );
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper231 = mapper231_register_t { last_addr: 0 };
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper231_update(nes);
+    unsafe {
+        nes.nes_mapper.mapper231 = mapper231_register_t { last_addr: 0 };
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        mapper231_update(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    nes.nes_mapper.mapper231.last_addr = address;
-    mapper231_update(nes);
+    unsafe {
+        nes.nes_mapper.mapper231.last_addr = address;
+        mapper231_update(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper231_update(nes);
+    unsafe {
+        mapper231_update(nes);
+    }
 }
 pub unsafe fn nes_mapper231_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M231Init);

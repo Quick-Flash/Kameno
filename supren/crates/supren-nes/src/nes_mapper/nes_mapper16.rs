@@ -64,36 +64,38 @@ unsafe fn mapper16_update_chr(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    let mut chr = [0; 8];
-    for (index, bank) in chr.iter_mut().enumerate() {
-        *bank = index as u8;
+    unsafe {
+        let mut chr = [0; 8];
+        for (index, bank) in chr.iter_mut().enumerate() {
+            *bank = index as u8;
+        }
+        nes.nes_mapper.mapper16 = nes_mapper16_t {
+            chr,
+            prg: 0,
+            irq_enable: 0,
+            irq_counter: 0,
+            irq_latch: 0,
+            eeprom: [0xff; 256],
+            eeprom_state: 0,
+            eeprom_word: 0,
+            eeprom_shift: 0,
+            eeprom_bit_count: 0,
+            eeprom_scl: 0,
+            eeprom_sda: 0,
+            eeprom_out: 0,
+            eeprom_type: 0,
+        };
+        mapper16_update_prg(nes);
+        mapper16_update_chr(nes);
+        nes_ppu_screen_mirrors(
+            nes,
+            if nes.nes_rom.mirroring_type != 0 {
+                NES_MIRROR_VERTICAL
+            } else {
+                NES_MIRROR_HORIZONTAL
+            },
+        );
     }
-    nes.nes_mapper.mapper16 = nes_mapper16_t {
-        chr,
-        prg: 0,
-        irq_enable: 0,
-        irq_counter: 0,
-        irq_latch: 0,
-        eeprom: [0xff; 256],
-        eeprom_state: 0,
-        eeprom_word: 0,
-        eeprom_shift: 0,
-        eeprom_bit_count: 0,
-        eeprom_scl: 0,
-        eeprom_sda: 0,
-        eeprom_out: 0,
-        eeprom_type: 0,
-    };
-    mapper16_update_prg(nes);
-    mapper16_update_chr(nes);
-    nes_ppu_screen_mirrors(
-        nes,
-        if nes.nes_rom.mirroring_type != 0 {
-            NES_MIRROR_VERTICAL
-        } else {
-            NES_MIRROR_HORIZONTAL
-        },
-    );
 }
 unsafe fn mapper16_eeprom_start(m: &mut nes_mapper16_t) {
     m.eeprom_state = MAPPER16_EEPROM_DEVICE as u8;
@@ -101,148 +103,156 @@ unsafe fn mapper16_eeprom_start(m: &mut nes_mapper16_t) {
     m.eeprom_bit_count = 0_u8;
 }
 unsafe fn mapper16_eeprom_write(m: &mut nes_mapper16_t, data: u8) {
-    let scl = (data >> 5) & 1;
-    let sda = (data >> 6) & 1;
-    if m.eeprom_scl != 0 && scl != 0 {
-        if m.eeprom_sda != 0 && sda == 0 {
-            mapper16_eeprom_start(m);
-        } else if m.eeprom_sda == 0 && sda != 0 {
-            m.eeprom_state = MAPPER16_EEPROM_STANDBY as u8;
-        }
-    } else if m.eeprom_scl == 0 && scl != 0 {
-        match m.eeprom_state {
-            1 => {
-                m.eeprom_shift = (m.eeprom_shift << 1) | sda;
-                m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
-                if m.eeprom_bit_count == 8 {
-                    if m.eeprom_type == MAPPER16_EEPROM_AUTO as u8 {
-                        m.eeprom_type = if m.eeprom_shift & 0xf0 == 0xa0 {
-                            MAPPER16_EEPROM_24C02 as u8
-                        } else {
-                            MAPPER16_EEPROM_24C01 as u8
-                        };
-                    }
-                    if m.eeprom_type == MAPPER16_EEPROM_24C02 as u8 {
-                        if m.eeprom_shift & 0xf0 != 0xa0 {
-                            m.eeprom_out = 1_u8;
-                            m.eeprom_state = MAPPER16_EEPROM_STANDBY as u8;
-                        } else if m.eeprom_shift & 1 != 0 {
-                            m.eeprom_state = MAPPER16_EEPROM_READ as u8;
-                        } else {
-                            m.eeprom_state = MAPPER16_EEPROM_WORD as u8;
-                            m.eeprom_shift = 0_u8;
+    unsafe {
+        let scl = (data >> 5) & 1;
+        let sda = (data >> 6) & 1;
+        if m.eeprom_scl != 0 && scl != 0 {
+            if m.eeprom_sda != 0 && sda == 0 {
+                mapper16_eeprom_start(m);
+            } else if m.eeprom_sda == 0 && sda != 0 {
+                m.eeprom_state = MAPPER16_EEPROM_STANDBY as u8;
+            }
+        } else if m.eeprom_scl == 0 && scl != 0 {
+            match m.eeprom_state {
+                1 => {
+                    m.eeprom_shift = (m.eeprom_shift << 1) | sda;
+                    m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
+                    if m.eeprom_bit_count == 8 {
+                        if m.eeprom_type == MAPPER16_EEPROM_AUTO as u8 {
+                            m.eeprom_type = if m.eeprom_shift & 0xf0 == 0xa0 {
+                                MAPPER16_EEPROM_24C02 as u8
+                            } else {
+                                MAPPER16_EEPROM_24C01 as u8
+                            };
                         }
+                        if m.eeprom_type == MAPPER16_EEPROM_24C02 as u8 {
+                            if m.eeprom_shift & 0xf0 != 0xa0 {
+                                m.eeprom_out = 1_u8;
+                                m.eeprom_state = MAPPER16_EEPROM_STANDBY as u8;
+                            } else if m.eeprom_shift & 1 != 0 {
+                                m.eeprom_state = MAPPER16_EEPROM_READ as u8;
+                            } else {
+                                m.eeprom_state = MAPPER16_EEPROM_WORD as u8;
+                                m.eeprom_shift = 0_u8;
+                            }
+                        } else {
+                            m.eeprom_word = m.eeprom_shift >> 1;
+                            if m.eeprom_shift & 1 != 0 {
+                                m.eeprom_state = MAPPER16_EEPROM_READ as u8;
+                            } else {
+                                m.eeprom_state = MAPPER16_EEPROM_WRITE as u8;
+                                m.eeprom_shift = 0_u8;
+                            }
+                        }
+                    }
+                }
+                2 => {
+                    if m.eeprom_bit_count == 8 {
+                        m.eeprom_out = 0_u8;
+                        m.eeprom_shift = 0_u8;
+                        m.eeprom_bit_count = 0_u8;
                     } else {
-                        m.eeprom_word = m.eeprom_shift >> 1;
-                        if m.eeprom_shift & 1 != 0 {
-                            m.eeprom_state = MAPPER16_EEPROM_READ as u8;
-                        } else {
+                        m.eeprom_shift = (m.eeprom_shift << 1) | sda;
+                        m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
+                        if m.eeprom_bit_count == 8 {
+                            m.eeprom_word = m.eeprom_shift;
                             m.eeprom_state = MAPPER16_EEPROM_WRITE as u8;
-                            m.eeprom_shift = 0_u8;
                         }
                     }
                 }
-            }
-            2 => {
-                if m.eeprom_bit_count == 8 {
-                    m.eeprom_out = 0_u8;
-                    m.eeprom_shift = 0_u8;
-                    m.eeprom_bit_count = 0_u8;
-                } else {
-                    m.eeprom_shift = (m.eeprom_shift << 1) | sda;
-                    m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
+                3 => {
                     if m.eeprom_bit_count == 8 {
-                        m.eeprom_word = m.eeprom_shift;
-                        m.eeprom_state = MAPPER16_EEPROM_WRITE as u8;
+                        m.eeprom_out = 0_u8;
+                        m.eeprom_shift = 0_u8;
+                        m.eeprom_bit_count = 0_u8;
+                    } else {
+                        m.eeprom_shift = (m.eeprom_shift << 1) | sda;
+                        m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
+                        if m.eeprom_bit_count == 8 {
+                            let fresh0 = m.eeprom_word;
+                            m.eeprom_word = m.eeprom_word.wrapping_add(1);
+                            m.eeprom[fresh0 as usize] = m.eeprom_shift;
+                        }
                     }
                 }
-            }
-            3 => {
-                if m.eeprom_bit_count == 8 {
-                    m.eeprom_out = 0_u8;
-                    m.eeprom_shift = 0_u8;
-                    m.eeprom_bit_count = 0_u8;
-                } else {
-                    m.eeprom_shift = (m.eeprom_shift << 1) | sda;
-                    m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
+                4 => {
                     if m.eeprom_bit_count == 8 {
-                        let fresh0 = m.eeprom_word;
+                        m.eeprom_out = 0_u8;
+                        let fresh1 = m.eeprom_word;
                         m.eeprom_word = m.eeprom_word.wrapping_add(1);
-                        m.eeprom[fresh0 as usize] = m.eeprom_shift;
+                        m.eeprom_shift = m.eeprom[fresh1 as usize];
+                        m.eeprom_bit_count = 0_u8;
+                    } else {
+                        m.eeprom_out = m.eeprom_shift >> 7;
+                        m.eeprom_shift <<= 1;
+                        m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
                     }
                 }
+                _ => {}
             }
-            4 => {
-                if m.eeprom_bit_count == 8 {
-                    m.eeprom_out = 0_u8;
-                    let fresh1 = m.eeprom_word;
-                    m.eeprom_word = m.eeprom_word.wrapping_add(1);
-                    m.eeprom_shift = m.eeprom[fresh1 as usize];
-                    m.eeprom_bit_count = 0_u8;
-                } else {
-                    m.eeprom_out = m.eeprom_shift >> 7;
-                    m.eeprom_shift <<= 1;
-                    m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
-                }
-            }
-            _ => {}
         }
+        m.eeprom_scl = scl;
+        m.eeprom_sda = sda;
     }
-    m.eeprom_scl = scl;
-    m.eeprom_sda = sda;
 }
 unsafe fn mapper16_do_write(nes: &mut nes, address: u16, data: u8) {
-    match address & 0x000f {
-        0..=7 => {
-            nes.nes_mapper.mapper16.chr[usize::from(address & 0x7)] = data;
-            mapper16_update_chr(nes);
-        }
-        8 => {
-            nes.nes_mapper.mapper16.prg = data & 0x0f;
-            mapper16_update_prg(nes);
-        }
-        9 => match data & 0x03 {
-            0 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+    unsafe {
+        match address & 0x000f {
+            0..=7 => {
+                nes.nes_mapper.mapper16.chr[usize::from(address & 0x7)] = data;
+                mapper16_update_chr(nes);
             }
-            1 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+            8 => {
+                nes.nes_mapper.mapper16.prg = data & 0x0f;
+                mapper16_update_prg(nes);
             }
-            2 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+            9 => match data & 0x03 {
+                0 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+                }
+                1 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+                }
+                2 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+                }
+                3 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+                }
+                _ => {}
+            },
+            10 => {
+                nes.nes_mapper.mapper16.irq_enable = data & 1;
+                nes.nes_cpu.irq_pending = 0_u8;
+                nes.nes_mapper.mapper16.irq_counter = nes.nes_mapper.mapper16.irq_latch;
             }
-            3 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+            11 => {
+                nes.nes_mapper.mapper16.irq_latch =
+                    nes.nes_mapper.mapper16.irq_latch & 0xff00 | u16::from(data);
+            }
+            12 => {
+                nes.nes_mapper.mapper16.irq_latch =
+                    nes.nes_mapper.mapper16.irq_latch & 0x00ff | (u16::from(data) << 8);
+            }
+            13 => {
+                mapper16_eeprom_write(&mut nes.nes_mapper.mapper16, data);
             }
             _ => {}
-        },
-        10 => {
-            nes.nes_mapper.mapper16.irq_enable = data & 1;
-            nes.nes_cpu.irq_pending = 0_u8;
-            nes.nes_mapper.mapper16.irq_counter = nes.nes_mapper.mapper16.irq_latch;
-        }
-        11 => {
-            nes.nes_mapper.mapper16.irq_latch =
-                nes.nes_mapper.mapper16.irq_latch & 0xff00 | u16::from(data);
-        }
-        12 => {
-            nes.nes_mapper.mapper16.irq_latch =
-                nes.nes_mapper.mapper16.irq_latch & 0x00ff | (u16::from(data) << 8);
-        }
-        13 => {
-            mapper16_eeprom_write(&mut nes.nes_mapper.mapper16, data);
-        }
-        _ => {}
-    };
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, _address: u16) -> u8 {
     0xe7 | (nes.nes_mapper.mapper16.eeprom_out << 4)
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    mapper16_do_write(nes, address, data);
+    unsafe {
+        mapper16_do_write(nes, address, data);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    mapper16_do_write(nes, address, data);
+    unsafe {
+        mapper16_do_write(nes, address, data);
+    }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper16.irq_enable == 0 {

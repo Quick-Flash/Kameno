@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::nes::nes;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k, nes_load_prgrom_8k};
+use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_8k, nes_load_prgrom_32k};
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -34,28 +34,34 @@ unsafe fn mapper99_update(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper99 = mapper99_t {
-        latch: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: nes.nes_rom.chr_rom_size as u8,
-    };
-    if nes.nes_mapper.mapper99.chr_bank_count == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    }
-    mapper99_update(nes);
-}
-pub(crate) unsafe fn nes_mapper_io_write(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 != 0x4016_u32 {
-        return;
-    }
-    let changed = nes.nes_mapper.mapper99.latch != data;
-    nes.nes_mapper.mapper99.latch = data;
-    if changed {
+    unsafe {
+        nes.nes_mapper.mapper99 = mapper99_t {
+            latch: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: nes.nes_rom.chr_rom_size as u8,
+        };
+        if nes.nes_mapper.mapper99.chr_bank_count == 0 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
         mapper99_update(nes);
     }
 }
+pub(crate) unsafe fn nes_mapper_io_write(nes: &mut nes, address: u16, data: u8) {
+    unsafe {
+        if address as u32 != 0x4016_u32 {
+            return;
+        }
+        let changed = nes.nes_mapper.mapper99.latch != data;
+        nes.nes_mapper.mapper99.latch = data;
+        if changed {
+            mapper99_update(nes);
+        }
+    }
+}
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper99_update(nes);
+    unsafe {
+        mapper99_update(nes);
+    }
 }
 pub unsafe fn nes_mapper99_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M99Init);

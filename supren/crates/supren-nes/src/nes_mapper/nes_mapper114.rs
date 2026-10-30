@@ -5,7 +5,7 @@
 use crate::nes::nes;
 use crate::nes_cpu::nes_cpu_irq;
 
-use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_16k, nes_load_prgrom_8k};
+use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
@@ -39,225 +39,235 @@ unsafe fn mapper114_load_chr1k(nes: &mut nes, chr_bank_count: u16, slot: u8, ban
     }
 }
 unsafe fn mapper114_update_banks(nes: &mut nes) {
-    let prg_mode: u8 = (nes.nes_mapper.mapper114.bank_select >> 6) & 1;
-    let chr_mode: u8 = (nes.nes_mapper.mapper114.bank_select >> 7) & 1;
-    let count: u16 = (if nes.nes_mapper.mapper114.prg_bank_count as u32 != 0_u32 {
-        nes.nes_mapper.mapper114.prg_bank_count as u32
-    } else {
-        1_u32
-    }) as u16;
-    let last: u16 = (count as u32).wrapping_sub(1_u32) as u16;
-    let slast: u16 = (if count as u32 >= 2_u32 {
-        (count as u32).wrapping_sub(2_u32)
-    } else {
-        0_u32
-    }) as u16;
-    if nes.nes_mapper.mapper114.ex_regs[0_usize] as u32 & 0x80_u32 != 0 {
-        let half: u16 = (nes.nes_mapper.mapper114.ex_regs[0_usize] as u32 & 0xf_u32) as u16;
-        nes_load_prgrom_16k(0_u8, half, nes);
-        nes_load_prgrom_16k(1_u8, half, nes);
-    } else if prg_mode as u32 == 0_u32 {
-        nes_load_prgrom_8k(
-            0_u8,
-            u16::from(nes.nes_mapper.mapper114.bank_values[6]) % count,
-            nes,
-        );
-        nes_load_prgrom_8k(
-            1_u8,
-            u16::from(nes.nes_mapper.mapper114.bank_values[7]) % count,
-            nes,
-        );
-        nes_load_prgrom_8k(2_u8, slast, nes);
-        nes_load_prgrom_8k(3_u8, last, nes);
-    } else {
-        nes_load_prgrom_8k(0_u8, slast, nes);
-        nes_load_prgrom_8k(
-            1_u8,
-            u16::from(nes.nes_mapper.mapper114.bank_values[7]) % count,
-            nes,
-        );
-        nes_load_prgrom_8k(
-            2_u8,
-            u16::from(nes.nes_mapper.mapper114.bank_values[6]) % count,
-            nes,
-        );
-        nes_load_prgrom_8k(3_u8, last, nes);
+    unsafe {
+        let prg_mode: u8 = (nes.nes_mapper.mapper114.bank_select >> 6) & 1;
+        let chr_mode: u8 = (nes.nes_mapper.mapper114.bank_select >> 7) & 1;
+        let count: u16 = (if nes.nes_mapper.mapper114.prg_bank_count as u32 != 0_u32 {
+            nes.nes_mapper.mapper114.prg_bank_count as u32
+        } else {
+            1_u32
+        }) as u16;
+        let last: u16 = (count as u32).wrapping_sub(1_u32) as u16;
+        let slast: u16 = (if count as u32 >= 2_u32 {
+            (count as u32).wrapping_sub(2_u32)
+        } else {
+            0_u32
+        }) as u16;
+        if nes.nes_mapper.mapper114.ex_regs[0_usize] as u32 & 0x80_u32 != 0 {
+            let half: u16 = (nes.nes_mapper.mapper114.ex_regs[0_usize] as u32 & 0xf_u32) as u16;
+            nes_load_prgrom_16k(0_u8, half, nes);
+            nes_load_prgrom_16k(1_u8, half, nes);
+        } else if prg_mode as u32 == 0_u32 {
+            nes_load_prgrom_8k(
+                0_u8,
+                u16::from(nes.nes_mapper.mapper114.bank_values[6]) % count,
+                nes,
+            );
+            nes_load_prgrom_8k(
+                1_u8,
+                u16::from(nes.nes_mapper.mapper114.bank_values[7]) % count,
+                nes,
+            );
+            nes_load_prgrom_8k(2_u8, slast, nes);
+            nes_load_prgrom_8k(3_u8, last, nes);
+        } else {
+            nes_load_prgrom_8k(0_u8, slast, nes);
+            nes_load_prgrom_8k(
+                1_u8,
+                u16::from(nes.nes_mapper.mapper114.bank_values[7]) % count,
+                nes,
+            );
+            nes_load_prgrom_8k(
+                2_u8,
+                u16::from(nes.nes_mapper.mapper114.bank_values[6]) % count,
+                nes,
+            );
+            nes_load_prgrom_8k(3_u8, last, nes);
+        }
+        if chr_mode as u32 == 0_u32 {
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                0_u8,
+                (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                1_u8,
+                (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 | 0x1_u32) as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                2_u8,
+                (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                3_u8,
+                (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 | 0x1_u32) as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                4_u8,
+                nes.nes_mapper.mapper114.bank_values[2_usize] as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                5_u8,
+                nes.nes_mapper.mapper114.bank_values[3_usize] as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                6_u8,
+                nes.nes_mapper.mapper114.bank_values[4_usize] as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                7_u8,
+                nes.nes_mapper.mapper114.bank_values[5_usize] as u16,
+            );
+        } else {
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                0_u8,
+                nes.nes_mapper.mapper114.bank_values[2_usize] as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                1_u8,
+                nes.nes_mapper.mapper114.bank_values[3_usize] as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                2_u8,
+                nes.nes_mapper.mapper114.bank_values[4_usize] as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                3_u8,
+                nes.nes_mapper.mapper114.bank_values[5_usize] as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                4_u8,
+                (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                5_u8,
+                (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 | 0x1_u32) as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                6_u8,
+                (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
+            );
+            mapper114_load_chr1k(
+                nes,
+                nes.nes_mapper.mapper114.chr_bank_count,
+                7_u8,
+                (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 | 0x1_u32) as u16,
+            );
+        };
     }
-    if chr_mode as u32 == 0_u32 {
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            0_u8,
-            (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            1_u8,
-            (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 | 0x1_u32) as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            2_u8,
-            (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            3_u8,
-            (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 | 0x1_u32) as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            4_u8,
-            nes.nes_mapper.mapper114.bank_values[2_usize] as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            5_u8,
-            nes.nes_mapper.mapper114.bank_values[3_usize] as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            6_u8,
-            nes.nes_mapper.mapper114.bank_values[4_usize] as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            7_u8,
-            nes.nes_mapper.mapper114.bank_values[5_usize] as u16,
-        );
-    } else {
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            0_u8,
-            nes.nes_mapper.mapper114.bank_values[2_usize] as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            1_u8,
-            nes.nes_mapper.mapper114.bank_values[3_usize] as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            2_u8,
-            nes.nes_mapper.mapper114.bank_values[4_usize] as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            3_u8,
-            nes.nes_mapper.mapper114.bank_values[5_usize] as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            4_u8,
-            (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            5_u8,
-            (nes.nes_mapper.mapper114.bank_values[0_usize] as u32 | 0x1_u32) as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            6_u8,
-            (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 & 0xfe_u32) as u16,
-        );
-        mapper114_load_chr1k(
-            nes,
-            nes.nes_mapper.mapper114.chr_bank_count,
-            7_u8,
-            (nes.nes_mapper.mapper114.bank_values[1_usize] as u32 | 0x1_u32) as u16,
-        );
-    };
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper114 = mapper114_t {
-        bank_select: 0,
-        bank_values: [0; 8],
-        mirroring: 0,
-        irq_latch: 0,
-        irq_counter: 0,
-        irq_reload: 0,
-        irq_enabled: 0,
-        ex_regs: [0; 2],
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2),
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
-    };
-    nes.nes_mapper.mapper114.bank_values[6] = 0;
-    nes.nes_mapper.mapper114.bank_values[7] = 1;
-    mapper114_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper114 = mapper114_t {
+            bank_select: 0,
+            bank_values: [0; 8],
+            mirroring: 0,
+            irq_latch: 0,
+            irq_counter: 0,
+            irq_reload: 0,
+            irq_enabled: 0,
+            ex_regs: [0; 2],
+            prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2),
+            chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
+        };
+        nes.nes_mapper.mapper114.bank_values[6] = 0;
+        nes.nes_mapper.mapper114.bank_values[7] = 1;
+        mapper114_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0x8000_u32 {
-        nes.nes_mapper.mapper114.ex_regs[0_usize] = data;
-        mapper114_update_banks(nes);
-        return;
-    }
-    match address as u32 & 0xe001_u32 {
-        32769 => {
-            nes.nes_mapper.mapper114.mirroring = (data as u32 & 0x1_u32) as u8;
-            if nes.nes_rom.four_screen == 0 {
-                nes_ppu_screen_mirrors(
-                    nes,
-                    if nes.nes_mapper.mapper114.mirroring != 0 {
-                        NES_MIRROR_HORIZONTAL
-                    } else {
-                        NES_MIRROR_VERTICAL
-                    },
-                );
-            }
-        }
-        40960 => {
-            nes.nes_mapper.mapper114.bank_select = (data as u32 & 0xc0_u32
-                | mapper114_security[(data as u32 & 0x7_u32) as usize] as u32)
-                as u8;
-            nes.nes_mapper.mapper114.ex_regs[1_usize] = 1_u8;
+    unsafe {
+        if (address as u32) < 0x8000_u32 {
+            nes.nes_mapper.mapper114.ex_regs[0_usize] = data;
             mapper114_update_banks(nes);
+            return;
         }
-        40961 => {
-            nes.nes_mapper.mapper114.irq_latch = data;
-        }
-        49152 => {
-            if nes.nes_mapper.mapper114.ex_regs[1_usize] as u32 != 0_u32 {
-                nes.nes_mapper.mapper114.ex_regs[1_usize] = 0_u8;
-                nes.nes_mapper.mapper114.bank_values
-                    [(nes.nes_mapper.mapper114.bank_select as u32 & 0x7_u32) as usize] = data;
+        match address as u32 & 0xe001_u32 {
+            32769 => {
+                nes.nes_mapper.mapper114.mirroring = (data as u32 & 0x1_u32) as u8;
+                if nes.nes_rom.four_screen == 0 {
+                    nes_ppu_screen_mirrors(
+                        nes,
+                        if nes.nes_mapper.mapper114.mirroring != 0 {
+                            NES_MIRROR_HORIZONTAL
+                        } else {
+                            NES_MIRROR_VERTICAL
+                        },
+                    );
+                }
+            }
+            40960 => {
+                nes.nes_mapper.mapper114.bank_select = (data as u32 & 0xc0_u32
+                    | mapper114_security[(data as u32 & 0x7_u32) as usize] as u32)
+                    as u8;
+                nes.nes_mapper.mapper114.ex_regs[1_usize] = 1_u8;
                 mapper114_update_banks(nes);
             }
-        }
-        49153 => {
-            nes.nes_mapper.mapper114.irq_reload = 1_u8;
-        }
-        57344 => {
-            nes.nes_mapper.mapper114.irq_enabled = 0_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        57345 => {
-            nes.nes_mapper.mapper114.irq_enabled = 1_u8;
-        }
-        _ => {}
-    };
+            40961 => {
+                nes.nes_mapper.mapper114.irq_latch = data;
+            }
+            49152 => {
+                if nes.nes_mapper.mapper114.ex_regs[1_usize] as u32 != 0_u32 {
+                    nes.nes_mapper.mapper114.ex_regs[1_usize] = 0_u8;
+                    nes.nes_mapper.mapper114.bank_values
+                        [(nes.nes_mapper.mapper114.bank_select as u32 & 0x7_u32) as usize] = data;
+                    mapper114_update_banks(nes);
+                }
+            }
+            49153 => {
+                nes.nes_mapper.mapper114.irq_reload = 1_u8;
+            }
+            57344 => {
+                nes.nes_mapper.mapper114.irq_enabled = 0_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            57345 => {
+                nes.nes_mapper.mapper114.irq_enabled = 1_u8;
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper114.ex_regs[0_usize] = data;
-    mapper114_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper114.ex_regs[0_usize] = data;
+        mapper114_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper114.ex_regs[0_usize] = data;
-    mapper114_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper114.ex_regs[0_usize] = data;
+        mapper114_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
@@ -274,7 +284,9 @@ pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     nes.nes_mapper.mapper114.irq_reload = 0_u8;
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper114_update_banks(nes);
+    unsafe {
+        mapper114_update_banks(nes);
+    }
 }
 pub unsafe fn nes_mapper114_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M114Init);

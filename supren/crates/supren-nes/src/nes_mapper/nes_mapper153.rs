@@ -66,79 +66,83 @@ unsafe fn mapper153_rebuild_prg_bank_select(m: &mut mapper153_t) {
     m.prg_bank_select = (sel as u32 & 0x10_u32) as u8;
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper153 = mapper153_t {
-        chr: [0; 8],
-        prg_page: 0,
-        prg_bank_select: 0,
-        irq_enabled: 0,
-        irq_reload_low: 0,
-        irq_reload_high: 0,
-        irq_reload_pending: 0,
-        irq_counter: 0,
-        irq_reload: 0,
-        prg_page_count: nes.nes_rom.prg_rom_size,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16,
-    };
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
-    if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        nes.nes_mapper.mapper153 = mapper153_t {
+            chr: [0; 8],
+            prg_page: 0,
+            prg_bank_select: 0,
+            irq_enabled: 0,
+            irq_reload_low: 0,
+            irq_reload_high: 0,
+            irq_reload_pending: 0,
+            irq_counter: 0,
+            irq_reload: 0,
+            prg_page_count: nes.nes_rom.prg_rom_size,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16,
+        };
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+        if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
+        mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
+        mapper153_update_banks(nes);
     }
-    mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
-    mapper153_update_banks(nes);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0x8000_u32 {
-        return;
+    unsafe {
+        if (address as u32) < 0x8000_u32 {
+            return;
+        }
+        match address as u32 & 0xf_u32 {
+            0..=7 => {
+                nes.nes_mapper.mapper153.chr[(address as u32 & 0x7_u32) as usize] = data;
+                mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
+                mapper153_update_banks(nes);
+            }
+            8 => {
+                nes.nes_mapper.mapper153.prg_page = (data as u32 & 0xf_u32) as u8;
+                mapper153_update_banks(nes);
+            }
+            9 => match data as u32 & 0x3_u32 {
+                0 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+                }
+                1 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+                }
+                2 => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+                }
+                _ => {
+                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+                }
+            },
+            10 => {
+                nes.nes_mapper.mapper153.irq_enabled = (data as u32 & 0x1_u32) as u8;
+                nes.nes_mapper.mapper153.irq_counter = nes.nes_mapper.mapper153.irq_reload;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            11 => {
+                nes.nes_mapper.mapper153.irq_reload_low = data;
+                nes.nes_mapper.mapper153.irq_reload =
+                    (nes.nes_mapper.mapper153.irq_reload as u32 & 0xff00_u32 | data as u32) as u16;
+            }
+            12 => {
+                nes.nes_mapper.mapper153.irq_reload_high = data;
+                nes.nes_mapper.mapper153.irq_reload =
+                    (nes.nes_mapper.mapper153.irq_reload as u32 & 0xff_u32
+                        | ((data as u16 as i32) << 8_i32) as u32) as u16;
+            }
+            13 => {
+                nes.nes_mapper.mapper153.irq_reload_pending = (if data as u32 & 0x20_u32 != 0 {
+                    1_u32
+                } else {
+                    0_u32
+                }) as u8;
+            }
+            _ => {}
+        };
     }
-    match address as u32 & 0xf_u32 {
-        0..=7 => {
-            nes.nes_mapper.mapper153.chr[(address as u32 & 0x7_u32) as usize] = data;
-            mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
-            mapper153_update_banks(nes);
-        }
-        8 => {
-            nes.nes_mapper.mapper153.prg_page = (data as u32 & 0xf_u32) as u8;
-            mapper153_update_banks(nes);
-        }
-        9 => match data as u32 & 0x3_u32 {
-            0 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
-            }
-            1 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-            }
-            2 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
-            }
-            _ => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
-            }
-        },
-        10 => {
-            nes.nes_mapper.mapper153.irq_enabled = (data as u32 & 0x1_u32) as u8;
-            nes.nes_mapper.mapper153.irq_counter = nes.nes_mapper.mapper153.irq_reload;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        11 => {
-            nes.nes_mapper.mapper153.irq_reload_low = data;
-            nes.nes_mapper.mapper153.irq_reload =
-                (nes.nes_mapper.mapper153.irq_reload as u32 & 0xff00_u32 | data as u32) as u16;
-        }
-        12 => {
-            nes.nes_mapper.mapper153.irq_reload_high = data;
-            nes.nes_mapper.mapper153.irq_reload =
-                (nes.nes_mapper.mapper153.irq_reload as u32 & 0xff_u32
-                    | ((data as u16 as i32) << 8_i32) as u32) as u16;
-        }
-        13 => {
-            nes.nes_mapper.mapper153.irq_reload_pending = (if data as u32 & 0x20_u32 != 0 {
-                1_u32
-            } else {
-                0_u32
-            }) as u8;
-        }
-        _ => {}
-    };
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper153.irq_enabled == 0 {
@@ -154,8 +158,10 @@ pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     };
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
-    mapper153_update_banks(nes);
+    unsafe {
+        mapper153_rebuild_prg_bank_select(&mut nes.nes_mapper.mapper153);
+        mapper153_update_banks(nes);
+    }
 }
 pub unsafe fn nes_mapper153_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M153Init);

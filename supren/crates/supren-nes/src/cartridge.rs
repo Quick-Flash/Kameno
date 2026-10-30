@@ -221,7 +221,7 @@ fn ram_size(shift: u8) -> Result<usize, HeaderError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, CartridgeInfo, HeaderError, Mirroring, Region};
+    use super::{CartridgeInfo, HeaderError, Mirroring, Region, parse};
 
     fn ines() -> [u8; 16] {
         let mut h = [0; 16];

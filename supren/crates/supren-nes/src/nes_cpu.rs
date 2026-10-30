@@ -2,16 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::{nes, PrgBank};
+use crate::nes::{PrgBank, nes};
 use crate::nes_apu::{nes_apu_irq_pending, nes_read_apu_register, nes_write_apu_register};
 
 #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
 use crate::nes_mapper::nes_mapper1::nes_mapper1_wram_enabled;
 
 use crate::nes_ppu::{
-    nes_read_ppu_oam_state, nes_read_ppu_status_state, nes_write_ppu_control_state,
+    PpuMemoryBus, nes_read_ppu_oam_state, nes_read_ppu_status_state, nes_write_ppu_control_state,
     nes_write_ppu_mask_state, nes_write_ppu_oam_address_state, nes_write_ppu_oam_data_state,
-    nes_write_ppu_scroll_state, PpuMemoryBus,
+    nes_write_ppu_scroll_state,
 };
 
 use crate::registers::CpuStatus;
@@ -1615,8 +1615,8 @@ pub(crate) fn nes_cpu_reset(nes: &mut nes) {
 #[cfg(test)]
 mod bus_callback_tests {
     use super::{
-        nes_copy_dma_page_parts, nes_cpu_dma_read, nes_prg_bank_byte, nes_prg_bank_slice,
-        nes_read_cpu, nes_read_cpu_inner, nes_write_cpu, CpuRamBus, CpuRegister,
+        CpuRamBus, CpuRegister, nes_copy_dma_page_parts, nes_cpu_dma_read, nes_prg_bank_byte,
+        nes_prg_bank_slice, nes_read_cpu, nes_read_cpu_inner, nes_write_cpu,
     };
     use crate::{bus::BusHost, nes, nes_mapper, registers::CpuStatus};
     use core::cell::RefCell;

@@ -30,20 +30,22 @@ pub struct mapper6_register_t {
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper6_update_mirroring(nes: &mut nes) {
-    match nes.nes_mapper.mapper6.mirroring {
-        0 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
-        }
-        1 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
-        }
-        2 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
-        }
-        _ => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-        }
-    };
+    unsafe {
+        match nes.nes_mapper.mapper6.mirroring {
+            0 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+            }
+            1 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+            }
+            2 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+            }
+            _ => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+            }
+        };
+    }
 }
 unsafe fn mapper6_update_prg(nes: &mut nes) {
     let prg_bank_count = nes.nes_rom.prg_rom_size.max(1);
@@ -64,63 +66,71 @@ unsafe fn mapper6_update_chr(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn mapper6_state_reapply(nes: &mut nes) {
-    mapper6_update_mirroring(nes);
-    mapper6_update_prg(nes);
-    mapper6_update_chr(nes);
+    unsafe {
+        mapper6_update_mirroring(nes);
+        mapper6_update_prg(nes);
+        mapper6_update_chr(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper6 = mapper6_register_t {
-        latch: 0,
-        mirroring: 0,
-        irq_enabled: 0,
-        ffe_alt_mode: 0,
-        irq_counter: 0,
-        chr_ram: [0; 32768],
-    };
-    nes.nes_mapper.mapper6.ffe_alt_mode = 1_u8;
-    nes.nes_mapper.mapper6.mirroring = if nes.nes_rom.mirroring_type != 0 {
-        2
-    } else {
-        3
-    };
-    nes.nes_mapper.mapper6.latch = 0_u8;
-    mapper6_update_prg(nes);
-    mapper6_update_chr(nes);
-    mapper6_update_mirroring(nes);
+    unsafe {
+        nes.nes_mapper.mapper6 = mapper6_register_t {
+            latch: 0,
+            mirroring: 0,
+            irq_enabled: 0,
+            ffe_alt_mode: 0,
+            irq_counter: 0,
+            chr_ram: [0; 32768],
+        };
+        nes.nes_mapper.mapper6.ffe_alt_mode = 1_u8;
+        nes.nes_mapper.mapper6.mirroring = if nes.nes_rom.mirroring_type != 0 {
+            2
+        } else {
+            3
+        };
+        nes.nes_mapper.mapper6.latch = 0_u8;
+        mapper6_update_prg(nes);
+        mapper6_update_chr(nes);
+        mapper6_update_mirroring(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper6.latch = data;
-    mapper6_update_prg(nes);
-    mapper6_update_chr(nes);
+    unsafe {
+        nes.nes_mapper.mapper6.latch = data;
+        mapper6_update_prg(nes);
+        mapper6_update_chr(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    match address {
-        17150 => {
-            nes.nes_mapper.mapper6.ffe_alt_mode = u8::from(data & 0x80 == 0);
-            nes.nes_mapper.mapper6.mirroring = if data & 0x10 != 0 { 1 } else { 0 };
-            mapper6_update_mirroring(nes);
-        }
-        17151 => {
-            nes.nes_mapper.mapper6.mirroring = if data & 0x10 != 0 { 3 } else { 2 };
-            mapper6_update_mirroring(nes);
-        }
-        17665 => {
-            nes.nes_mapper.mapper6.irq_enabled = 0_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        17666 => {
-            nes.nes_mapper.mapper6.irq_counter =
-                nes.nes_mapper.mapper6.irq_counter & 0xff00 | u16::from(data);
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        17667 => {
-            nes.nes_mapper.mapper6.irq_counter =
-                nes.nes_mapper.mapper6.irq_counter & 0x00ff | (u16::from(data) << 8);
-            nes.nes_mapper.mapper6.irq_enabled = 1_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        _ => {}
-    };
+    unsafe {
+        match address {
+            17150 => {
+                nes.nes_mapper.mapper6.ffe_alt_mode = u8::from(data & 0x80 == 0);
+                nes.nes_mapper.mapper6.mirroring = if data & 0x10 != 0 { 1 } else { 0 };
+                mapper6_update_mirroring(nes);
+            }
+            17151 => {
+                nes.nes_mapper.mapper6.mirroring = if data & 0x10 != 0 { 3 } else { 2 };
+                mapper6_update_mirroring(nes);
+            }
+            17665 => {
+                nes.nes_mapper.mapper6.irq_enabled = 0_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            17666 => {
+                nes.nes_mapper.mapper6.irq_counter =
+                    nes.nes_mapper.mapper6.irq_counter & 0xff00 | u16::from(data);
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            17667 => {
+                nes.nes_mapper.mapper6.irq_counter =
+                    nes.nes_mapper.mapper6.irq_counter & 0x00ff | (u16::from(data) << 8);
+                nes.nes_mapper.mapper6.irq_enabled = 1_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     if nes.nes_mapper.mapper6.irq_enabled == 0 {

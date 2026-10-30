@@ -38,47 +38,55 @@ unsafe fn mapper30_map_chr_ram(nes: &mut nes, bank: u8) {
     }
 }
 unsafe fn mapper30_update_banks(nes: &mut nes) {
-    let prg16 = (nes.nes_mapper.mapper30.prg_bank_count / 2).max(1);
-    nes_load_prgrom_16k(
-        0_u8,
-        u16::from(nes.nes_mapper.mapper30.prg_bank) % u16::from(prg16),
-        nes,
-    );
-    nes_load_prgrom_16k(1_u8, u16::from(prg16.wrapping_sub(1)), nes);
-    if nes.nes_rom.chr_rom_size == 0 {
-        mapper30_map_chr_ram(nes, nes.nes_mapper.mapper30.chr_bank);
-    } else {
-        nes_load_chrrom_8k(0_u8, nes.nes_mapper.mapper30.chr_bank as u16, nes);
-    }
-    if nes.nes_rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(
+    unsafe {
+        let prg16 = (nes.nes_mapper.mapper30.prg_bank_count / 2).max(1);
+        nes_load_prgrom_16k(
+            0_u8,
+            u16::from(nes.nes_mapper.mapper30.prg_bank) % u16::from(prg16),
             nes,
-            if nes.nes_mapper.mapper30.mirror != 0 {
-                NES_MIRROR_ONE_SCREEN1
-            } else {
-                NES_MIRROR_ONE_SCREEN0
-            },
         );
+        nes_load_prgrom_16k(1_u8, u16::from(prg16.wrapping_sub(1)), nes);
+        if nes.nes_rom.chr_rom_size == 0 {
+            mapper30_map_chr_ram(nes, nes.nes_mapper.mapper30.chr_bank);
+        } else {
+            nes_load_chrrom_8k(0_u8, nes.nes_mapper.mapper30.chr_bank as u16, nes);
+        }
+        if nes.nes_rom.four_screen == 0 {
+            nes_ppu_screen_mirrors(
+                nes,
+                if nes.nes_mapper.mapper30.mirror != 0 {
+                    NES_MIRROR_ONE_SCREEN1
+                } else {
+                    NES_MIRROR_ONE_SCREEN0
+                },
+            );
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper30 = mapper30_t {
-        prg_bank: 0,
-        chr_bank: 0,
-        mirror: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_ram: [0; MAPPER30_CHR_RAM_SIZE],
-    };
-    mapper30_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper30 = mapper30_t {
+            prg_bank: 0,
+            chr_bank: 0,
+            mirror: 0,
+            prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
+            chr_ram: [0; MAPPER30_CHR_RAM_SIZE],
+        };
+        mapper30_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes.nes_mapper.mapper30.prg_bank = data & 0x1f;
-    nes.nes_mapper.mapper30.chr_bank = (data >> 5) & 0x3;
-    nes.nes_mapper.mapper30.mirror = data >> 7;
-    mapper30_update_banks(nes);
+    unsafe {
+        nes.nes_mapper.mapper30.prg_bank = data & 0x1f;
+        nes.nes_mapper.mapper30.chr_bank = (data >> 5) & 0x3;
+        nes.nes_mapper.mapper30.mirror = data >> 7;
+        mapper30_update_banks(nes);
+    }
 }
 pub(crate) unsafe fn mapper30_state_reapply(nes: &mut nes) {
-    mapper30_update_banks(nes);
+    unsafe {
+        mapper30_update_banks(nes);
+    }
 }
 pub unsafe fn nes_mapper30_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M30Init);

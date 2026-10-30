@@ -29,15 +29,17 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe(link_section = ".nes_ramfunc.nes_mapper7.nes_mapper_write")
 )]
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes_load_prgrom_32k(0_u8, u16::from(data & 0x07), nes);
-    nes_ppu_screen_mirrors(
-        nes,
-        if data & 0x10 != 0 {
-            NES_MIRROR_ONE_SCREEN1
-        } else {
-            NES_MIRROR_ONE_SCREEN0
-        },
-    );
+    unsafe {
+        nes_load_prgrom_32k(0_u8, u16::from(data & 0x07), nes);
+        nes_ppu_screen_mirrors(
+            nes,
+            if data & 0x10 != 0 {
+                NES_MIRROR_ONE_SCREEN1
+            } else {
+                NES_MIRROR_ONE_SCREEN0
+            },
+        );
+    }
 }
 #[cfg_attr(
     target_os = "none",

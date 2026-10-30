@@ -215,71 +215,77 @@ unsafe fn mapper251_update_banks(nes: &mut nes) {
     };
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper251 = mapper251_t {
-        bank_select: 0,
-        bank_values: [0, 0, 0, 0, 0, 0, 0, 1],
-        mirroring: 0,
-        irq_latch: 0,
-        irq_counter: 0,
-        irq_reload: 0,
-        irq_enabled: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-        outer_prg: 0,
-        outer_chr: 0,
-    };
-    if nes.nes_rom.chr_rom_size == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        nes.nes_mapper.mapper251 = mapper251_t {
+            bank_select: 0,
+            bank_values: [0, 0, 0, 0, 0, 0, 0, 1],
+            mirroring: 0,
+            irq_latch: 0,
+            irq_counter: 0,
+            irq_reload: 0,
+            irq_enabled: 0,
+            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+            outer_prg: 0,
+            outer_chr: 0,
+        };
+        if nes.nes_rom.chr_rom_size == 0 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
+        mapper251_update_banks(nes);
     }
-    mapper251_update_banks(nes);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xe001_u32 {
-        32768 => {
-            nes.nes_mapper.mapper251.bank_select = data;
-            mapper251_update_banks(nes);
-        }
-        32769 => {
-            let reg: u8 = (nes.nes_mapper.mapper251.bank_select as u32 & 0x7_u32) as u8;
-            nes.nes_mapper.mapper251.bank_values[reg as usize] = data;
-            mapper251_update_banks(nes);
-        }
-        40960 => {
-            nes.nes_mapper.mapper251.mirroring = (data as u32 & 1_u32) as u8;
-            if nes.nes_rom.four_screen == 0 {
-                nes_ppu_screen_mirrors(
-                    nes,
-                    if nes.nes_mapper.mapper251.mirroring != 0 {
-                        NES_MIRROR_HORIZONTAL
-                    } else {
-                        NES_MIRROR_VERTICAL
-                    },
-                );
+    unsafe {
+        match address as u32 & 0xe001_u32 {
+            32768 => {
+                nes.nes_mapper.mapper251.bank_select = data;
+                mapper251_update_banks(nes);
             }
-        }
-        49152 => {
-            nes.nes_mapper.mapper251.irq_latch = data;
-        }
-        49153 => {
-            nes.nes_mapper.mapper251.irq_reload = 1_u8;
-        }
-        57344 => {
-            nes.nes_mapper.mapper251.irq_enabled = 0_u8;
-            nes.nes_cpu.irq_pending = 0_u8;
-        }
-        57345 => {
-            nes.nes_mapper.mapper251.irq_enabled = 1_u8;
-        }
-        40961 | _ => {}
-    };
+            32769 => {
+                let reg: u8 = (nes.nes_mapper.mapper251.bank_select as u32 & 0x7_u32) as u8;
+                nes.nes_mapper.mapper251.bank_values[reg as usize] = data;
+                mapper251_update_banks(nes);
+            }
+            40960 => {
+                nes.nes_mapper.mapper251.mirroring = (data as u32 & 1_u32) as u8;
+                if nes.nes_rom.four_screen == 0 {
+                    nes_ppu_screen_mirrors(
+                        nes,
+                        if nes.nes_mapper.mapper251.mirroring != 0 {
+                            NES_MIRROR_HORIZONTAL
+                        } else {
+                            NES_MIRROR_VERTICAL
+                        },
+                    );
+                }
+            }
+            49152 => {
+                nes.nes_mapper.mapper251.irq_latch = data;
+            }
+            49153 => {
+                nes.nes_mapper.mapper251.irq_reload = 1_u8;
+            }
+            57344 => {
+                nes.nes_mapper.mapper251.irq_enabled = 0_u8;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            57345 => {
+                nes.nes_mapper.mapper251.irq_enabled = 1_u8;
+            }
+            40961 | _ => {}
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 == 0x6000_u32 {
-        nes.nes_mapper.mapper251.outer_prg = (data as u32 & 0x1f_u32) as u8;
-        mapper251_update_banks(nes);
-    } else if address as u32 == 0x6001_u32 {
-        nes.nes_mapper.mapper251.outer_chr = data;
-        mapper251_update_banks(nes);
+    unsafe {
+        if address as u32 == 0x6000_u32 {
+            nes.nes_mapper.mapper251.outer_prg = (data as u32 & 0x1f_u32) as u8;
+            mapper251_update_banks(nes);
+        } else if address as u32 == 0x6001_u32 {
+            nes.nes_mapper.mapper251.outer_chr = data;
+            mapper251_update_banks(nes);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
