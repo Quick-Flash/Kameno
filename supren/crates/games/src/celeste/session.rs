@@ -462,3 +462,28 @@ impl crate::plugin::GamePlugin for CelesteLive {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+
+    /// Sessions are built in reused screen storage, zeroed at boot; zero
+    /// bytes read as an open "SAVE GAME" picker unless `reset` clears it.
+    #[test]
+    fn in_place_session_opens_on_title_not_save_picker() {
+        for fill in [0x00, 0xff] {
+            let mut slot = std::boxed::Box::new(core::mem::MaybeUninit::<CelesteLive>::uninit());
+            // SAFETY: the box is valid for writes; `init_session` writes the
+            // session in place over the filled bytes.
+            let live = unsafe {
+                slot.as_mut_ptr().write_bytes(fill, 1);
+                CelesteLive::init_session(slot.as_mut_ptr(), 0);
+                slot.assume_init_mut()
+            };
+            assert!(live.game.save_ui.is_none(), "fill {fill:#x}");
+            assert_eq!(live.game.save_sel, 0, "fill {fill:#x}");
+            assert!(live.game.is_title(), "fill {fill:#x}");
+        }
+    }
+}

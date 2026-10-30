@@ -663,8 +663,11 @@ impl CelesteGame {
         self.start_game_flash = 0;
         self.title_sel = 0;
         self.pause_sel = 0;
+        self.save_ui = None;
+        self.save_sel = 0;
         self.buttons = 0;
         self.pico8 = renderer::Pico8State::new();
+        self.player = PlayerExtra::const_default();
         for c in &mut self.clouds {
             *c = Cloud::const_default();
         }
