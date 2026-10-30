@@ -123,19 +123,3 @@ pub(crate) unsafe fn paint_core1_stack() {
             .write_bytes(cortex_m_rt::STACK_PAINT_VALUE as u8, CORE1_STACK_SIZE);
     }
 }
-
-// LLD can reuse a Game Boy long-call thunk from NES code at the same VMA.
-// NES then overwrites that thunk. Keep shared memcpy entry resident in .data;
-// indirect branch reaches Flash without another overlay-local linker thunk.
-core::arch::global_asm!(
-    ".section .data.overlay_memcpy, \"ax\"",
-    ".thumb_func",
-    ".global __wrap___aeabi_memcpy",
-    ".type __wrap___aeabi_memcpy, %function",
-    "__wrap___aeabi_memcpy:",
-    "movw r12, :lower16:__real___aeabi_memcpy",
-    "movt r12, :upper16:__real___aeabi_memcpy",
-    "bx r12",
-    ".size __wrap___aeabi_memcpy, . - __wrap___aeabi_memcpy",
-    ".previous",
-);
