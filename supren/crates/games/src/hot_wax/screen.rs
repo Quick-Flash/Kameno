@@ -393,8 +393,8 @@ impl HotWaxState {
     /// Bare `pal()` — resets both remap and transparency to identity.
     #[no_panic]
     pub fn pal_reset(&mut self) {
-        for i in 0..16 {
-            self.draw_palette[i] = i as u8;
+        for (i, color) in self.draw_palette.iter_mut().enumerate() {
+            *color = i as u8;
         }
         self.palt_reset();
     }
@@ -578,10 +578,10 @@ impl<'a> HotWaxScreen<'a> {
         }
         let x = x - self.state.cam_x;
         let y = y - self.state.cam_y;
-        let px_start = (-x).max(0).min(8);
-        let px_end = (W - x).min(8).max(0);
-        let py_start = (-y).max(0).min(8);
-        let py_end = (H - y).min(8).max(0);
+        let px_start = (-x).clamp(0, 8);
+        let px_end = (W - x).clamp(0, 8);
+        let py_start = (-y).clamp(0, 8);
+        let py_end = (H - y).clamp(0, 8);
         if px_start >= px_end || py_start >= py_end {
             return;
         }
@@ -903,12 +903,12 @@ pub fn blit_to_rows(
     };
     let display_colors = supren_render::Palette16::new(core::array::from_fn(|idx| {
         let disp_idx = state.disp_palette_lookup(idx as u8);
-        let rgb = if disp_idx < 16 {
+
+        if disp_idx < 16 {
             PALETTE_RGB444.get(disp_idx as usize & 0xf)
         } else {
             PALETTE_RGB444_DARK.get(disp_idx as usize & 0xf)
-        };
-        rgb
+        }
     }));
     let dst_x = geo.origin_x.max(0) as usize;
     // Rows repeated by the upscale copy the row above instead of decoding

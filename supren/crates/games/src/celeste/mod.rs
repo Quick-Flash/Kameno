@@ -773,8 +773,8 @@ impl CelesteGame {
         self.max_djump = cp.max_djump.max(1);
         self.minutes = cp.minutes;
         self.seconds = cp.seconds;
-        for i in 0..FRUIT_COUNT {
-            self.got_fruit[i] = (cp.got_fruit & (1 << i)) != 0;
+        for (i, got) in self.got_fruit.iter_mut().enumerate() {
+            *got = (cp.got_fruit & (1 << i)) != 0;
         }
         p8.music(0, 0, 7);
         self.load_room(cp.room_x, cp.room_y, p8);
@@ -928,9 +928,7 @@ impl CelesteGame {
 
     #[no_panic]
     fn title_screen(&mut self, p8: &mut dyn Pico8) {
-        for f in &mut self.got_fruit {
-            *f = false;
-        }
+        self.got_fruit.fill(false);
         self.frames = 0;
         self.deaths = 0;
         self.max_djump = 1;

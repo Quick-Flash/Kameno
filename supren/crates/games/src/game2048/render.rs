@@ -96,11 +96,10 @@ where
         },
     );
     let geo = BoardGeometry::fit(BOARD, SIZE as i32, SIZE as i32, 4);
-    for r in 0..SIZE {
-        for c in 0..SIZE {
+    for (r, row) in g.board.iter().enumerate() {
+        for (c, &value) in row.iter().enumerate() {
             let p = geo.cell_point(c as i32, r as i32);
             let size = (geo.cell - 2).max(1) as u32;
-            let value = g.board[r][c];
             // A 1px gutter between tiles reads as the classic 2048 grid.
             render_via_commands::<_, TILE_MAX_COMMANDS>(
                 target,

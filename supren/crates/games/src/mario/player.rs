@@ -383,7 +383,7 @@ impl Player {
             blocks.pit = true;
             self.kill(blocks)?;
         }
-        if self.hit_timer % 2 != 0 && !self.crouch {
+        if !self.hit_timer.is_multiple_of(2) && !self.crouch {
             self.sprite = 0;
             self.top_sprite = None;
         }
@@ -486,7 +486,10 @@ impl Player {
                 self.top_sprite = None;
             }
             let remaining = blocks.transition_timer;
-            if remaining < 270 + blocks.fireworks_time && remaining >= 270 && remaining % 40 == 0 {
+            if remaining < 270 + blocks.fireworks_time
+                && remaining >= 270
+                && remaining.is_multiple_of(40)
+            {
                 let positions = [(64, 18), (48, 42), (96, 34), (96, 58), (72, 26), (48, 42)];
                 let index = usize::from((270 + blocks.fireworks_time - remaining) / 40);
                 let (x, y) = positions.get(index).copied().unwrap_or(positions[0]);
@@ -496,7 +499,7 @@ impl Player {
             }
         } else if blocks.hit_axe {
             let remaining = blocks.transition_timer;
-            if (800..=848).contains(&remaining) && remaining % 4 == 0 {
+            if (800..=848).contains(&remaining) && remaining.is_multiple_of(4) {
                 level.set_tile(
                     (camera + (112 - i32::from(848 - remaining) * 2) * ONE).div_euclid(8 * ONE),
                     9,

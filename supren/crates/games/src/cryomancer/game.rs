@@ -244,6 +244,9 @@ impl CryomancerGame {
         self.enemies.get_mut(..self.enemy_count).unwrap_or_default()
     }
 
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[inline(never)]
     #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self, save: &super::CryomancerSaveData) {
@@ -1769,7 +1772,7 @@ impl CryomancerGame {
         let advance_animation = self.animated_frame != self.frame;
         self.animated_frame = self.frame;
         self.animate_this_draw = advance_animation;
-        let shake = if self.frame % 24 == 0 {
+        let shake = if self.frame.is_multiple_of(24) {
             self.quake as i32
         } else {
             -(self.quake as i32)
@@ -1985,13 +1988,9 @@ impl CryomancerGame {
                 1,
             );
         }
-        for index in 0..5 {
+        for (index, &achieved) in self.achievement_flags.iter().enumerate() {
             p.spr(
-                if self.achievement_flags[index] {
-                    149
-                } else {
-                    148
-                },
+                if achieved { 149 } else { 148 },
                 5,
                 11 + index as i32 * 15,
                 1,

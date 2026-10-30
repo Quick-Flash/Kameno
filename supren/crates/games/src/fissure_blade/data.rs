@@ -49,7 +49,6 @@ pub static TILEMAP_DATA: &[u8; 8192] = include_bytes!("data/tilemap.bin");
 /// Raw PICO-8 SFX bank. Stays in flash; decoder reads one note at a time.
 pub static SFX_DATA: &[u8; 4352] = include_bytes!("data/sfx.bin");
 pub static MUSIC_DATA: &[u8; 256] = include_bytes!("data/music.bin");
-/// Raw PICO-8 SFX bank. Stays in flash; decoder reads one note at a time.
 
 // ── Dimensions ─────────────────────────────────────────────────────────
 

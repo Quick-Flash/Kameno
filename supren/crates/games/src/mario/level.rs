@@ -140,10 +140,9 @@ impl Level {
                 .tiles
                 .get_mut(row as usize)
                 .and_then(|tiles| tiles.get_mut(column as usize))
+            && let Ok(code) = tile.encode()
         {
-            if let Ok(code) = tile.encode() {
-                *destination = code;
-            }
+            *destination = code;
         }
     }
 

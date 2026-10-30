@@ -63,14 +63,14 @@ pub fn render_save_slots_c2(
     };
     screen.print(title, 64 - (title.len() as i32) * 2, 6, 7);
 
-    for i in 0..c2_slots {
+    for (i, slot) in saves.slots.iter().take(c2_slots).enumerate() {
         let y = 26 + i as i32 * 26;
         if i == selected {
             screen.rectfill(4, y - 2, 123, y + 17, 1);
         }
         let text_color = if i == selected { 7 } else { 6 };
         let mut line: String<28> = String::new();
-        match saves.slots[i] {
+        match *slot {
             Some(cp) => {
                 line.put("LV ")
                     .field(cp.level_number())

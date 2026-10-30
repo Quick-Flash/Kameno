@@ -541,6 +541,10 @@ impl Celeste2Game {
     /// Initialize directly in host-owned storage. Array fields are written
     /// element-by-element so constructor startup does not reserve a full
     /// game-sized stack temporary.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[inline(never)]
     #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self, seed: u32) {

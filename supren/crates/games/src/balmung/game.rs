@@ -320,6 +320,9 @@ pub struct GameSession {
 }
 
 impl GameSession {
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self, save: BalmungSaveData, seed: u64) {
         let mut player = player_new(0.0, 0.0);
@@ -1236,9 +1239,9 @@ impl GameSession {
             let boss_active = self.boss.is_some();
             let ev = checkpoint_update(&mut self.mobs[idx], tic, &mut self.player, boss_active);
             if ev.should_reset {
-                for i in 0..MAX_MOBS {
-                    if i != idx && !self.mobs[i].delete {
-                        self.mobs[i].despawn(tic);
+                for (i, mob) in self.mobs.iter_mut().enumerate() {
+                    if i != idx && !mob.delete {
+                        mob.despawn(tic);
                     }
                 }
                 self.projectiles = core::array::from_fn(|_| None);

@@ -225,6 +225,10 @@ const ENDING_LINES: [cutscenes::CutsceneLine; 8] = [
 impl FissureBladeGame {
     /// Initialize directly in host-owned session storage. Keep large arrays
     /// out of the constructor stack; only this storage boundary is unsafe.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[inline(never)]
     #[no_panic]
     pub unsafe fn init(destination: *mut Self, _save: FissureBladeSaveData) {
@@ -1658,6 +1662,10 @@ pub struct FissureBladeLive {
 
 impl FissureBladeLive {
     /// Initialize in host-owned storage, avoiding a full game temporary.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, save: &FissureBladeSaveData) {
         unsafe {

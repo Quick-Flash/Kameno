@@ -913,10 +913,7 @@ impl PicoZeldaGame {
             }
             _ => {}
         }
-        if dead {
-            return false;
-        }
-        true
+        !dead
     }
 
     // ── Keese ────────────────────────────────────────────────────────────

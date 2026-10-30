@@ -469,7 +469,7 @@ fn draw_ui_impl(
     flames: &mut GfxFlames,
     ui_score: f32,
     high_score_display: f32,
-    mut map_cache: Option<&mut MapBoardCache>,
+    map_cache: Option<&mut MapBoardCache>,
 ) {
     // SHADOW
     screen.fillp(Some(0xaaaa), false);
@@ -596,7 +596,7 @@ fn draw_ui_impl(
     screen.pal(7, 7);
     screen.pal(1, 1);
 
-    if let Some(cache) = map_cache.as_deref_mut() {
+    if let Some(cache) = map_cache {
         cache.draw(game, screen);
     } else {
         draw_map_board(game, screen);

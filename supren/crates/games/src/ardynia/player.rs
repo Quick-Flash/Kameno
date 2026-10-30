@@ -318,19 +318,19 @@ impl Player {
                 // toast(gotHeartContainer) — deferred.
             }
 
-            if received_item == entity_types::KEY {
-                if let Some(keys) = save.num_keys.get_mut(save.current_dungeon as usize) {
-                    *keys += 1;
-                }
-                // toast(gotKey) — deferred.
+            if received_item == entity_types::KEY
+                && let Some(keys) = save.num_keys.get_mut(save.current_dungeon as usize)
+            {
+                *keys += 1;
             }
+            // toast(gotKey) — deferred.
 
-            if received_item == entity_types::BOSS_KEY {
-                if let Some(keys) = save.boss_keys.get_mut(save.current_dungeon as usize) {
-                    *keys += 1;
-                }
-                // toast(gotBossKey) — deferred.
+            if received_item == entity_types::BOSS_KEY
+                && let Some(keys) = save.boss_keys.get_mut(save.current_dungeon as usize)
+            {
+                *keys += 1;
             }
+            // toast(gotBossKey) — deferred.
 
             game.player.audio.play(super::audio::Effect::SuccessJingle);
             game.set_current_room_triggered(save);

@@ -555,7 +555,7 @@ impl<'a> Pico8Screen<'a> {
             ((((fg as u32 >> shift) & mask) * amount + (((bg as u32 >> shift) & mask) * inv)) / 256)
                 as u16
         };
-        let rgb = (blend(8, 0xf) as u16) << 8 | (blend(4, 0xf) << 4) | blend(0, 0xf);
+        let rgb = blend(8, 0xf) << 8 | (blend(4, 0xf) << 4) | blend(0, 0xf);
         fill_rect_rows(
             t.buf,
             dst_x,
@@ -1140,8 +1140,8 @@ impl Pico8 for Pico8Screen<'_> {
 
     #[no_panic]
     fn pal_reset(&mut self) {
-        for i in 0..16 {
-            self.state.palette[i] = i as u8;
+        for (i, color) in self.state.palette.iter_mut().enumerate() {
+            *color = i as u8;
         }
         // Real PICO-8's bare `pal()` resets transparency to system defaults
         // too (only color 0 transparent), not just color remapping.

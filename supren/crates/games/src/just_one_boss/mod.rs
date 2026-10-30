@@ -134,6 +134,10 @@ impl JustOneBossGame {
     /// Initialize base state directly in caller-owned session storage.
     /// Runtime construction must not materialize this large fixed-pool game
     /// as a stack temporary.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[inline(never)]
     #[no_panic]
     pub unsafe fn init_base(destination: *mut Self, seed: u32) {

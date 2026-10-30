@@ -415,8 +415,8 @@ impl CelesteGame {
     #[no_panic]
     fn create_hair(&mut self, idx: usize) {
         let (ox, oy) = (self.objects[idx].x, self.objects[idx].y);
-        for i in 0..5 {
-            self.player.hair[i] = Hair {
+        for (i, hair) in self.player.hair.iter_mut().enumerate() {
+            *hair = Hair {
                 x: ox,
                 y: oy,
                 size: p8_max(1.0, p8_min(2.0, 3.0 - i as f32)),
@@ -442,8 +442,7 @@ impl CelesteGame {
         // Hair positions are advanced once per frame in prepare_draw();
         // this method only renders them (safe to call per strip).
         let _o = &self.objects[idx];
-        for i in 0..5 {
-            let h = &self.player.hair[i];
+        for h in &self.player.hair {
             p8.circfill(h.x as i32, h.y as i32, h.size as i32, 8);
             if h.is_last {
                 break;

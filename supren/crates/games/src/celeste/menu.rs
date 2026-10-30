@@ -12,7 +12,7 @@ use supren_render::text::PutText as _;
 
 use heapless::String;
 
-use super::{CelesteSaveSlots, SAVE_SLOTS, TITLE_ITEM_COUNT};
+use super::{CelesteSaveSlots, TITLE_ITEM_COUNT};
 use crate::pico8::Pico8;
 use crate::pico8::renderer::Pico8Screen;
 use crate::plugin::SaveUiMode;
@@ -66,14 +66,14 @@ pub fn render_save_slots(
     // print() advances 4px/char; center within the 128px-wide native canvas.
     screen.print(title, 64 - (title.len() as i32) * 2, 6, 7);
 
-    for i in 0..SAVE_SLOTS {
+    for (i, slot) in saves.slots.iter().enumerate() {
         let y = 26 + i as i32 * 26;
         if i == selected {
             screen.rectfill(4, y - 2, 123, y + 17, 1); // dark-blue highlight bar
         }
         let text_color = if i == selected { 7 } else { 6 };
         let mut line: String<28> = String::new();
-        match saves.slots[i] {
+        match *slot {
             Some(cp) => {
                 // Full words with a fixed separator (not squashed together
                 // like "RM11 2FR") — easier to actually read on a tiny font.

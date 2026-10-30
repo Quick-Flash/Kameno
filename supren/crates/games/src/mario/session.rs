@@ -567,16 +567,16 @@ impl GamePlugin for MarioLive {
                         }
                     }
                     SaveUiMode::Load => {
-                        if let Some(&Some(checkpoint)) = data.save.slots.get(self.pause_selection) {
-                            if self.game.load_checkpoint(checkpoint, controls.now_ms) {
-                                self.audio.clear();
-                                for &command in &self.game.blocks.audio_commands {
-                                    let _ = self.audio.push(command.pack());
-                                }
-                                self.save_ui = None;
-                                self.paused = false;
-                                self.save_notice = false;
+                        if let Some(&Some(checkpoint)) = data.save.slots.get(self.pause_selection)
+                            && self.game.load_checkpoint(checkpoint, controls.now_ms)
+                        {
+                            self.audio.clear();
+                            for &command in &self.game.blocks.audio_commands {
+                                let _ = self.audio.push(command.pack());
                             }
+                            self.save_ui = None;
+                            self.paused = false;
+                            self.save_notice = false;
                         }
                     }
                 },
@@ -754,7 +754,7 @@ impl GamePlugin for MarioLive {
                         label
                             .field(index + 1)
                             .put(": ")
-                            .field((checkpoint.level + 3) / 4)
+                            .field(checkpoint.level.div_ceil(4))
                             .put("-")
                             .field((checkpoint.level - 1) % 4 + 1)
                             .put(" L")

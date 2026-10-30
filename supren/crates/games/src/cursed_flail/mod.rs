@@ -32,6 +32,9 @@ pub struct CursedFlailLive {
 }
 
 impl CursedFlailLive {
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, seed: u64) {
         unsafe {

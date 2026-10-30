@@ -57,6 +57,10 @@ pub struct JustOneBossLive {
 
 impl JustOneBossLive {
     /// Initialize large fixed pools in final host-owned storage.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init_session(
         destination: *mut Self,

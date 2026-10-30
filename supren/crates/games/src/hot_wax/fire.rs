@@ -461,6 +461,7 @@ const FLAME_ROWS: [[(i32, i32, i32); 4]; 4] = [
 
 /// `draw_flame(x,y,v,lay)` — cheap procedural flame renderer.
 /// `full_detail` remains in signature for call-site compatibility.
+#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub fn draw_flame(
     screen: &mut HotWaxScreen,

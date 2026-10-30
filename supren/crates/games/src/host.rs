@@ -150,6 +150,7 @@ impl GamesHost {
     /// from the raw byte slice and delegates to the macro-generated
     /// `draw<D>()`. Returns `true` if the game handled the draw,
     /// `false` if the raw-bytes path should be used instead.
+    #[allow(clippy::too_many_arguments)]
     #[no_panic]
     pub fn draw_strip(
         &mut self,

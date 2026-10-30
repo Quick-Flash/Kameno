@@ -96,6 +96,9 @@ pub(crate) fn rgb444_from_bytes(r: u8, g: u8, b: u8) -> u16 {
 }
 
 impl Tic80State {
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init_in_place(destination: *mut Self) {
         unsafe {

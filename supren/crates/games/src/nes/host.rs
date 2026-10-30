@@ -55,7 +55,7 @@ fn pack_row(row: &mut PixelRow, palette: &[u16; 64], indices: &[u8; 256]) {
     let Some(visible) = indices.get(8..248) else {
         return;
     };
-    for (pair, src) in row.iter_mut().zip(visible.chunks_exact(2)) {
+    for (pair, src) in row.iter_mut().zip(visible.as_chunks::<2>().0) {
         let left = palette[usize::from(src[0] & 63)];
         let right = palette[usize::from(src[1] & 63)];
         pair[0] = (left >> 4) as u8;

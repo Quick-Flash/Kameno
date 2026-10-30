@@ -493,9 +493,9 @@ impl Celeste2Game {
         }
 
         // remove destroyed objects
-        for idx in 0..MAX_OBJECTS {
-            if self.objects[idx].active && self.objects[idx].destroyed {
-                self.objects[idx].active = false;
+        for object in &mut self.objects {
+            if object.active && object.destroyed {
+                object.active = false;
             }
         }
     }
@@ -510,14 +510,13 @@ impl Celeste2Game {
     pub fn prepare_draw(&mut self) {
         // snow
         let t = self.time();
-        for i in 0..MAX_SNOW {
-            let s = &mut self.snow[i];
+        for (i, s) in self.snow.iter_mut().enumerate() {
             s.x += (4 - (i as i32 % 4)) as f32;
             s.y += p8_sin(t * 0.25 + i as f32 * 0.1);
         }
         // clouds (background + foreground fog share the same array)
-        for i in 0..MAX_CLOUDS {
-            self.clouds[i].x += (4 - (i as i32 % 4)) as f32 * 0.25;
+        for (i, cloud) in self.clouds.iter_mut().enumerate() {
+            cloud.x += (4 - (i as i32 % 4)) as f32 * 0.25;
         }
         // Cache camera-shake offsets so all strips see the same shake.
         // The RNG calls must happen exactly once per frame.
@@ -939,8 +938,7 @@ impl Celeste2Game {
     fn draw_snow(&mut self, p8: &mut dyn Pico8) {
         let cx = self.camera_x;
         let cy = self.camera_y;
-        for i in 0..MAX_SNOW {
-            let s = &self.snow[i];
+        for (i, s) in self.snow.iter().enumerate() {
             // PICO-8's `%` on floats is floor-modulo (same sign as the
             // divisor, wrapping [0,132) as intended). Rust's `%` is a
             // truncated remainder — once `s.x - cx*0.5` (or the y
@@ -971,8 +969,7 @@ impl Celeste2Game {
         let cam_x = self.camera_x;
         let cam_y = self.camera_y;
         let (visible_y0, visible_y1) = p8.visible_y_range();
-        for i in 0..count.min(MAX_CLOUDS) {
-            let c = &self.clouds[i];
+        for (i, c) in self.clouds.iter().take(count).enumerate() {
             let s = c.s * scale;
             // Clouds keep the source's signed wrapping, unlike tile coordinates.
             let offset_x = c.x - cam_x * 0.9;

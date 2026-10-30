@@ -129,6 +129,8 @@ pub struct FrameBytes {
 }
 
 impl GbScratch {
+    // A template for initializing fresh scratch; never shared itself.
+    #[allow(clippy::declare_interior_mutable_const)]
     pub const ZERO: Self = GbScratch {
         frame: Frame(UnsafeCell::new(FrameBytes {
             pixels: [[0; ROW_BYTES]; HEIGHT],
@@ -256,7 +258,7 @@ impl Machine {
     /// For handing to the runner; valid while `self` is.
     #[no_panic]
     pub fn as_mut_ptr(&mut self) -> Option<*mut Gb<CartHost>> {
-        self.present.then(|| self.gb.as_mut_ptr())
+        self.present.then_some(self.gb.as_mut_ptr())
     }
 }
 

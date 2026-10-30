@@ -74,6 +74,9 @@ impl Default for Celeste2Live {
 }
 
 impl Celeste2Live {
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init_session(destination: *mut Self, seed: u32) {
         unsafe {

@@ -221,7 +221,7 @@ fn insert<const N: usize>(table: &mut [u16; N], seconds: f32) -> Option<usize> {
 /// free slot.
 #[no_panic]
 pub fn key(world: &str, track: &str) -> u16 {
-    let bytes = world.bytes().chain([b'/']).chain(track.bytes());
+    let bytes = world.bytes().chain(*b"/").chain(track.bytes());
     let hash = bytes.fold(0x811c_9dc5u32, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     });

@@ -1025,7 +1025,7 @@ impl MarioGame {
             let mut label = heapless::String::<16>::new();
             label
                 .put("world ")
-                .put_u32(u32::from((self.visible_level + 3) / 4))
+                .put_u32(u32::from(self.visible_level.div_ceil(4)))
                 .put("-")
                 .put_u32(u32::from((self.visible_level - 1) % 4 + 1));
             text(&mut screen, &label, 46, 44, 7);
@@ -1266,7 +1266,7 @@ impl MarioGame {
             world.put(" -1");
         } else {
             world
-                .put_u32(u32::from((self.visible_level + 3) / 4))
+                .put_u32(u32::from(self.visible_level.div_ceil(4)))
                 .put("-")
                 .put_u32(u32::from((self.visible_level - 1) % 4 + 1));
         }
@@ -1457,19 +1457,19 @@ impl MarioGame {
                 false,
             );
         }
-        if actor.bounce() != NO_BOUNCE {
-            if let Some(wings) = actor.wings() {
-                self.palette(screen, identity_palette());
-                screen.spr(
-                    i32::from(wings),
-                    (actor.x - camera).div_euclid(ONE) - 4,
-                    actor.y.div_euclid(ONE) + 4,
-                    1,
-                    1,
-                    actor.flip_x(),
-                    false,
-                );
-            }
+        if actor.bounce() != NO_BOUNCE
+            && let Some(wings) = actor.wings()
+        {
+            self.palette(screen, identity_palette());
+            screen.spr(
+                i32::from(wings),
+                (actor.x - camera).div_euclid(ONE) - 4,
+                actor.y.div_euclid(ONE) + 4,
+                1,
+                1,
+                actor.flip_x(),
+                false,
+            );
         }
     }
 
@@ -1500,7 +1500,8 @@ impl MarioGame {
             .copied()
             .unwrap_or("")
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
         {
             palette[usize::from(pair[0] & 15)] = pair[1] & 15;
         }

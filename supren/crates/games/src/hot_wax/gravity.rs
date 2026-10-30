@@ -63,6 +63,13 @@ impl GravityScratch {
     }
 }
 
+impl Default for GravityScratch {
+    #[no_panic]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[inline]
 #[no_panic]
 fn grav_idx(x: i32, y: i32) -> Option<usize> {

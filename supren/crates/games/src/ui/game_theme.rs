@@ -125,7 +125,7 @@ pub fn fmt_time(ms: u32, out: &mut heapless::String<16>) {
     let tenths = total_ds % 10;
     out.field(minutes)
         .put(":")
-        .put_u32_zero_padded((seconds) as u32, 2)
+        .put_u32_zero_padded(seconds, 2)
         .put(".")
         .field(tenths);
 }

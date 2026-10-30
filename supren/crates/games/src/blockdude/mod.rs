@@ -346,10 +346,13 @@ impl BlockDude {
 
     #[no_panic]
     fn set(&mut self, x: i16, y: i16, t: u8) {
-        if x >= 0 && x < self.w && y >= 0 && y < self.h {
-            if let Some(cell) = self.grid.get_mut((y * self.w + x) as usize) {
-                *cell = t;
-            }
+        if x >= 0
+            && x < self.w
+            && y >= 0
+            && y < self.h
+            && let Some(cell) = self.grid.get_mut((y * self.w + x) as usize)
+        {
+            *cell = t;
         }
     }
 

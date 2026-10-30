@@ -4,6 +4,9 @@
 
 //! One field, with immutable geometry/collisions selected alongside the course.
 //! Real dimensions come from published diagrams, not the adapted StickTime data.
+// Generated geometry: its float literals are measured data, written at
+// full precision, some of which happen to sit near pi or pi/2.
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
 mod data;
 use super::race;
 use super::world::{Gate, World};

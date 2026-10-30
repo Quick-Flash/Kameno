@@ -375,6 +375,7 @@ fn mid_f(a: f32, b: f32, c: f32) -> f32 {
 }
 
 /// `score_txt`'s `drw` — `hot_wax.p8:1638-1665`.
+#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 #[no_panic]
 fn draw_score_txt(

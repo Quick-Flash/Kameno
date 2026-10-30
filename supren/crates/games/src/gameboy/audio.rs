@@ -37,6 +37,8 @@ pub struct AudioRing(UnsafeCell<[u32; CAPACITY]>);
 unsafe impl Sync for AudioRing {}
 
 impl AudioRing {
+    // A template for initializing fresh rings; never shared itself.
+    #[allow(clippy::declare_interior_mutable_const)]
     pub const EMPTY: Self = AudioRing(UnsafeCell::new([0; CAPACITY]));
 }
 
@@ -255,6 +257,13 @@ impl GbVoice {
             }
         }
         READ.store(read.wrapping_add(taken), Ordering::Release);
+    }
+}
+
+impl Default for GbVoice {
+    #[no_panic]
+    fn default() -> Self {
+        Self::new()
     }
 }
 

@@ -87,7 +87,8 @@ impl HotWaxLive {
         let mut fb = IndexedFb::new();
         let circles = CircleTables::build(&colors.lit, &mut fb);
         let pieces = tables::init_pieces(&map_ram, &mut flags_ram, data::GFX_DATA, &colors);
-        let live = Self {
+
+        Self {
             fb,
             state: HotWaxState::new(),
             flames: GfxFlames::new(),
@@ -99,8 +100,7 @@ impl HotWaxLive {
             latest_controls: crate::input::GameControls::default(),
             next_tick_ms: None,
             stamp: 0,
-        };
-        live
+        }
     }
 
     /// `run()` (`hot_wax.p8:1487`) — restarts the cart. PICO-8 never
@@ -192,7 +192,7 @@ impl HotWaxLive {
             self.game.player.qscore as f32 * 0.5 + self.game.player.score as f32 / 20000.0,
             1.0,
         );
-        if ti >= 0.0 && ti < 0.8 {
+        if (0.0..0.8).contains(&ti) {
             let p = v * 3.0 - ti;
             self.game.camera.add_shake(p, &mut self.game.rng);
         }

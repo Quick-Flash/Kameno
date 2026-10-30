@@ -286,6 +286,9 @@ impl Default for PromisePool {
 }
 
 impl PromisePool {
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {
@@ -309,9 +312,7 @@ impl PromisePool {
     /// Reset slots in place; replacing pool by value copies roughly 9 KiB.
     #[no_panic]
     pub fn clear(&mut self) {
-        for slot in &mut self.slots {
-            *slot = None;
-        }
+        self.slots.fill(None);
         self.waiting.fill(None);
         self.waiting_count = 0;
     }
@@ -601,11 +602,10 @@ impl PromisePool {
             if let Some(p) = slot
                 && p.ctx == Some(entity_idx)
                 && !p.canceled
+                && let Some(slot) = to_cancel.get_mut(count)
             {
-                if let Some(slot) = to_cancel.get_mut(count) {
-                    *slot = i as u8;
-                    count += 1;
-                }
+                *slot = i as u8;
+                count += 1;
             }
         }
         for &idx in to_cancel.iter().take(count) {

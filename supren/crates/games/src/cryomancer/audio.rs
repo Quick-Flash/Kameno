@@ -202,6 +202,13 @@ impl SfxVoice {
     }
 }
 
+impl Default for SfxVoice {
+    #[no_panic]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Four PICO-8 music channels. Pattern and SFX bytes stay in flash; runtime
 /// state is four tiny voices and one pattern timer.
 pub struct MusicPlayer {
@@ -336,6 +343,13 @@ impl MusicPlayer {
             self.pattern = (self.pattern + 1) % MUSIC_PATTERNS;
         }
         self.load_pattern(0);
+    }
+}
+
+impl Default for MusicPlayer {
+    #[no_panic]
+    fn default() -> Self {
+        Self::new()
     }
 }
 

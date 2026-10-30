@@ -61,9 +61,7 @@ impl Celeste2Game {
         self.player.springboard = -1;
 
         // init scarf
-        for i in 0..SCARF_LEN {
-            self.player.scarf[i] = Vec2 { x: ox, y: oy };
-        }
+        self.player.scarf.fill(Vec2 { x: ox, y: oy });
 
         // snap camera
         let px = ox;
@@ -1091,9 +1089,9 @@ impl Celeste2Game {
         let mut last_y = o.y - 3.0;
         let time = self.time();
 
-        for i in 0..SCARF_LEN {
-            let mut sx = self.player.scarf[i].x;
-            let mut sy = self.player.scarf[i].y;
+        for (i, scarf) in self.player.scarf.iter_mut().enumerate() {
+            let mut sx = scarf.x;
+            let mut sy = scarf.y;
 
             // approach last pos with offset
             sx += (last_x - sx - facing) / 1.5;
@@ -1111,8 +1109,8 @@ impl Celeste2Game {
                 sy = last_y + ny * 1.5;
             }
 
-            self.player.scarf[i].x = sx;
-            self.player.scarf[i].y = sy;
+            scarf.x = sx;
+            scarf.y = sy;
             last_x = sx;
             last_y = sy;
         }
@@ -1125,9 +1123,8 @@ impl Celeste2Game {
         let mut last_x = o.x - facing;
         let mut last_y = o.y - 3.0;
 
-        for i in 0..SCARF_LEN {
-            let sx = self.player.scarf[i].x;
-            let sy = self.player.scarf[i].y;
+        for scarf in &self.player.scarf {
+            let (sx, sy) = (scarf.x, scarf.y);
             // fill dot + midpoint dot
             p8.pset(sx as i32, sy as i32, 10);
             let mx = ((sx + last_x) / 2.0) as i32;

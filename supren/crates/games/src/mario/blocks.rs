@@ -1568,12 +1568,12 @@ impl Blocks {
             }
             match actor.id {
                 2 => {
-                    actor.set_flip_x(frame / 8 % 2 != 0 && actor.dx != 0);
+                    actor.set_flip_x(!(frame / 8).is_multiple_of(2) && actor.dx != 0);
                 }
                 3..=8 => {
                     let buzzy = actor.id == 8;
                     if actor.bounce() != NO_BOUNCE || actor.dx != 0 && actor.dx.abs() < 2 * ONE {
-                        let alternate = frame / 8 % 2 != 0;
+                        let alternate = !(frame / 8).is_multiple_of(2);
                         actor.sprite = if buzzy {
                             if alternate { 94 } else { 78 }
                         } else if alternate {
@@ -1610,8 +1610,12 @@ impl Blocks {
                         if actor.dx == 0 {
                             if actor.age >= 360 {
                                 actor.sprite = if buzzy {
-                                    if frame / 4 % 2 == 0 { 79 } else { 95 }
-                                } else if frame / 4 % 2 == 0 {
+                                    if (frame / 4).is_multiple_of(2) {
+                                        79
+                                    } else {
+                                        95
+                                    }
+                                } else if (frame / 4).is_multiple_of(2) {
                                     77
                                 } else {
                                     93
@@ -1627,8 +1631,12 @@ impl Blocks {
                 9 => {
                     if actor.countdown() < 0 {
                         actor.sprite = if actor.dx == 0 {
-                            if frame / 8 % 2 == 0 { 109 } else { 110 }
-                        } else if frame / 8 % 2 == 0 {
+                            if (frame / 8).is_multiple_of(2) {
+                                109
+                            } else {
+                                110
+                            }
+                        } else if (frame / 8).is_multiple_of(2) {
                             125
                         } else {
                             126
@@ -1685,14 +1693,22 @@ impl Blocks {
                     if actor.countdown() < 0 {
                         let turns = (i32::from(actor.age) * ONE / 240) as f32 / ONE as f32;
                         actor.dx = (crate::pico8::math::p8_sin(turns) * ONE as f32) as i32 / 6;
-                        actor.sprite = if frame / 8 % 2 == 0 { 145 } else { 146 };
+                        actor.sprite = if (frame / 8).is_multiple_of(2) {
+                            145
+                        } else {
+                            146
+                        };
                         actor.set_second_sprite(Some(130));
                         actor.set_flip_x(player.x >= actor.x);
                         if actor.timer2() > 45 && self.rng.random(ONE as u32) < ONE as u32 / 90 {
                             actor.set_timer2(0);
                         }
                         if actor.timer2() < 30 {
-                            actor.sprite = if frame / 8 % 2 == 0 { 129 } else { 147 };
+                            actor.sprite = if (frame / 8).is_multiple_of(2) {
+                                129
+                            } else {
+                                147
+                            };
                             actor.set_second_sprite(Some(131));
                         } else if actor.timer2() == 30 {
                             self.spawn(31, actor.x, actor.y - 10 * ONE)?;
@@ -1784,7 +1800,11 @@ impl Blocks {
                     actor.set_palette_index(1);
                     let bottom = actor.origin_y() + 16 * ONE;
                     actor.sprite = 144;
-                    actor.set_second_sprite(Some(if frame / 12 % 2 == 0 { 128 } else { 206 }));
+                    actor.set_second_sprite(Some(if (frame / 12).is_multiple_of(2) {
+                        128
+                    } else {
+                        206
+                    }));
                     actor.y = actor.y.max(actor.origin_y()).min(bottom);
                     actor.age = actor.age.saturating_sub(
                         (actor.y.checked_div_euclid(bottom).unwrap_or(0) * 2) as u16,
@@ -1861,7 +1881,11 @@ impl Blocks {
                     actor.y = actor.y.clamp(16 * ONE, 108 * ONE);
                 }
                 52..=54 if actor.countdown() < 0 => {
-                    actor.sprite = if frame / 8 % 2 == 0 { 111 } else { 127 };
+                    actor.sprite = if (frame / 8).is_multiple_of(2) {
+                        111
+                    } else {
+                        127
+                    };
                     if actor.id != 54 {
                         let turns = (i32::from(actor.age) * ONE / 240) as f32 / ONE as f32;
                         actor.dy = (crate::pico8::math::p8_cos(turns) * ONE as f32) as i32 / 6
@@ -1886,7 +1910,11 @@ impl Blocks {
                 40 => {
                     if actor.hp() > 0 && !self.hit_axe {
                         actor.sprite = 176;
-                        actor.set_second_sprite(Some(if frame / 8 % 2 == 0 { 177 } else { 178 }));
+                        actor.set_second_sprite(Some(if (frame / 8).is_multiple_of(2) {
+                            177
+                        } else {
+                            178
+                        }));
                         actor.set_upper_sprites(Some([160, 161]));
                         actor.set_flags(if actor.y > 54 * ONE {
                             214 * 8 + 2

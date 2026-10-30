@@ -126,6 +126,10 @@ pub struct World {
 impl World {
     /// Initialize world directly in caller-owned storage. This avoids a
     /// temporary whole `World` while starting a game session.
+    ///
+    /// # Safety
+    /// `destination` must be valid for writes and aligned, and hold no live
+    /// value. Every field is written before this returns.
     #[no_panic]
     pub unsafe fn init(destination: *mut Self) {
         unsafe {

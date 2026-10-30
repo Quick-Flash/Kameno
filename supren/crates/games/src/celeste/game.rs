@@ -151,8 +151,7 @@ impl CelesteGame {
         oy: f32,
     ) -> Option<usize> {
         let me = &self.objects[idx];
-        for i in 0..MAX_OBJECTS {
-            let other = &self.objects[i];
+        for (i, other) in self.objects.iter().enumerate() {
             if other.active
                 && other.obj_type == obj_type
                 && i != idx
@@ -482,8 +481,7 @@ impl CelesteGame {
             }
         }
         // dead particles
-        for i in 0..=7 {
-            let p = &mut self.dead_particles[i];
+        for p in &mut self.dead_particles {
             if p.active {
                 p.x += p.spd2.x;
                 p.y += p.spd2.y;
@@ -506,8 +504,7 @@ impl CelesteGame {
             let btn_down = self.buttons & (1 << 3) != 0;
             let mut last_x = o.x + 4.0 - facing as f32 * 2.0;
             let mut last_y = o.y + if btn_down { 4.0 } else { 3.0 };
-            for i in 0..5 {
-                let h = &mut self.player.hair[i];
+            for h in &mut self.player.hair {
                 h.x += (last_x - h.x) / 1.5;
                 h.y += (last_y + 0.5 - h.y) / 1.5;
                 last_x = h.x;
@@ -536,16 +533,15 @@ impl CelesteGame {
 
         // start_game flash palette effect
         if self.start_game {
-            let c;
-            if self.start_game_flash > 10 {
-                c = if self.frames % 10 < 5 { 7 } else { 10 };
+            let c = if self.start_game_flash > 10 {
+                if self.frames % 10 < 5 { 7 } else { 10 }
             } else if self.start_game_flash > 5 {
-                c = 2;
+                2
             } else if self.start_game_flash > 0 {
-                c = 1;
+                1
             } else {
-                c = 0;
-            }
+                0
+            };
             if c < 10 {
                 p8.pal(6, c);
                 p8.pal(12, c);
@@ -613,8 +609,7 @@ impl CelesteGame {
         p8.map(self.room.x * 16, self.room.y * 16, 0, 0, 16, 16, 8);
 
         // particles (positions advanced by prepare_draw)
-        for i in 0..=24 {
-            let p = &self.particles[i];
+        for p in &self.particles {
             let particle_y0 = p.y as i32;
             let particle_y1 = (p.y + p.s - 1.0) as i32;
             if particle_y1 < visible_y0 - SHAKE_MARGIN || particle_y0 >= visible_y1 + SHAKE_MARGIN {
@@ -630,8 +625,7 @@ impl CelesteGame {
         }
 
         // dead particles (timers advanced by prepare_draw)
-        for i in 0..=7 {
-            let p = &self.dead_particles[i];
+        for p in &self.dead_particles {
             if p.active {
                 let r = p.t / 5.0;
                 let particle_y0 = (p.y - r) as i32;

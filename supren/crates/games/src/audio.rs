@@ -27,6 +27,7 @@ use crate::pico2048::data::{MUSIC_DATA as PICO2048_MUSIC_DATA, SFX_DATA as PICO2
 use crate::picozelda::data::SFX_DATA as PICOZELDA_SFX_DATA;
 use supren_no_panic::no_panic;
 
+#[derive(Default)]
 pub struct GameAudioPlayer {
     mario: crate::mario::playback::AudioPlayer,
     game_voice: SfxVoice,
@@ -35,21 +36,6 @@ pub struct GameAudioPlayer {
     arduventure_voice: crate::arduventure::audio::MusicVoice,
     ardynia_voice: crate::ardynia::audio::ScoreVoice,
     gameboy: crate::gameboy::audio::GbVoice,
-}
-
-impl Default for GameAudioPlayer {
-    #[no_panic]
-    fn default() -> Self {
-        Self {
-            mario: crate::mario::playback::AudioPlayer::default(),
-            game_voice: SfxVoice::new(),
-            game_voices: [SfxVoice::new(); 2],
-            game_music: MusicPlayer::new(),
-            arduventure_voice: crate::arduventure::audio::MusicVoice::default(),
-            ardynia_voice: crate::ardynia::audio::ScoreVoice::default(),
-            gameboy: crate::gameboy::audio::GbVoice::new(),
-        }
-    }
 }
 
 impl GameAudioPlayer {
