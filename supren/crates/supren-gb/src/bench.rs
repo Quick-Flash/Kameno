@@ -221,7 +221,7 @@ impl Host for BenchRom {
         true
     }
 
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     #[inline(always)]
     fn profile_enter(&mut self, zone: ProfileZone) {
         if let Some(p) = &mut self.profiler {

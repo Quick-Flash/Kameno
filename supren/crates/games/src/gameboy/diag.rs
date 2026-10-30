@@ -236,18 +236,31 @@ pub(super) fn tick(rom: &str, frame: u32) {
 
 // ── PC sampling (`#profile`) ──────────────────────────────────────────
 
-/// Start of the RAM code the histogram covers: the emulator's hot code,
-/// wherever `session_scratch` loaded it.
-static RAM_CODE_BASE: AtomicU32 = AtomicU32::new(0x2000_0000);
-/// The histogram's buckets: 32 bytes each, 64 KiB from `RAM_CODE_BASE`.
-const BUCKET_SHIFT: u32 = 5;
+/// Start of the RAM code the histogram covers: `.data`, where cortex-m-rt
+/// copies the RAM functions (`.data.ramfunc`, the emulator's hot code among
+/// them) at boot.
+#[no_panic]
+fn ram_code_base() -> u32 {
+    #[cfg(target_os = "none")]
+    {
+        unsafe extern "C" {
+            static __sdata: u8;
+        }
+        (&raw const __sdata) as u32
+    }
+    #[cfg(not(target_os = "none"))]
+    0x2000_0000
+}
+/// The histogram's buckets: 64 bytes each, 128 KiB from `ram_code_base`,
+/// enough for all of `.data`.
+const BUCKET_SHIFT: u32 = 6;
 const BUCKETS: usize = 2048;
 /// Hottest buckets logged.
 const TOP: usize = 14;
 
 /// PC histogram filled by the SysTick handler.
 pub struct Samples {
-    /// Counts per 32-byte bucket of RAM code from `RAM_CODE_BASE`.
+    /// Counts per 64-byte bucket of RAM code from `ram_code_base`.
     ram_code: [u16; BUCKETS],
     /// PCs in XIP flash (code not in RAM, including interrupt handlers).
     flash: u32,
@@ -312,19 +325,9 @@ impl Samples {
             if let Some(slot) = shown.get_mut(row) {
                 *slot = index;
             }
-            Some((
-                RAM_CODE_BASE.load(SeqCst) + ((index as u32) << BUCKET_SHIFT),
-                count,
-            ))
+            Some((ram_code_base() + ((index as u32) << BUCKET_SHIFT), count))
         })
     }
-}
-
-/// Points the histogram at the hot code, loaded at `base` (device only).
-#[cfg_attr(not(target_os = "none"), allow(dead_code))]
-#[no_panic]
-pub(crate) fn code_loaded(base: u32) {
-    RAM_CODE_BASE.store(base, SeqCst);
 }
 
 /// Frames left to run under the sampler; when it reaches 0 the session
@@ -463,7 +466,7 @@ extern "C" fn record_pc(pc: u32) {
     // `stop_sampling`; this handler cannot preempt itself.
     let samples = unsafe { &mut *samples };
     samples.total += 1;
-    let offset = pc.wrapping_sub(RAM_CODE_BASE.load(SeqCst));
+    let offset = pc.wrapping_sub(ram_code_base());
     if let Some(bucket) = samples.ram_code.get_mut((offset >> BUCKET_SHIFT) as usize) {
         *bucket = bucket.saturating_add(1);
     } else if (0x1000_0000..0x1100_0000).contains(&pc) {

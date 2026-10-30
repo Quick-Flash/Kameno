@@ -90,10 +90,6 @@ fn main() {
         .write_all(include_bytes!("memory.x"))
         .unwrap();
     println!("cargo:rustc-link-search={}", out.display());
-    // Emulator code output sections overlay `.gb_session` (see memory.x).
-    println!("cargo:rustc-link-arg-bins=--no-check-sections");
-    // Overlay callers must share resident memcpy entry, never overlay-local thunk.
-    println!("cargo:rustc-link-arg-bins=--wrap=__aeabi_memcpy");
 
     // By default, Cargo will re-run a build script whenever
     // any file in the project changes. By specifying `memory.x`

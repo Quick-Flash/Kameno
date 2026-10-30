@@ -14,7 +14,7 @@ use crate::core::*;
 
 impl<H: Host> Gb<H> {
     /// ROM wiring shared by byte, word and DMA reads.
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn rom_address(&self, addr: u16) -> u32 {
         let bank = if addr < 0x4000 {
             if self.mbc == Mbc::Mbc1 && self.cart_mode_select != 0 {
@@ -28,7 +28,7 @@ impl<H: Host> Gb<H> {
         (u32::from(bank) << 14) | u32::from(addr & 0x3fff)
     }
 
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn read_high_io_byte(&mut self, addr: i32) -> u8 {
         if addr == 0xffff {
             self.read(0)
@@ -36,7 +36,7 @@ impl<H: Host> Gb<H> {
             self.hram_io[hram_io_index(addr + 1)].0
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn read32_bus(&mut self, addr: u16) -> u32 {
         let mut bytes = [0u8; 4];
         for (k, byte) in bytes.iter_mut().enumerate() {
@@ -44,7 +44,7 @@ impl<H: Host> Gb<H> {
         }
         u32::from_le_bytes(bytes)
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn read_wram32(&mut self, addr: u16, off: usize) -> u32 {
         if (i32::from(addr) + 3) < 0xe000 {
             let w = &self.wram;
@@ -53,13 +53,13 @@ impl<H: Host> Gb<H> {
             self.read32_bus(addr)
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn write32_bus(&mut self, addr: u32, val: u32) {
         for (k, byte) in val.to_le_bytes().into_iter().enumerate() {
             self.write(addr + k as u32, byte);
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn read16(&mut self, addr: u16) -> u16 {
         #[cfg(test)]
         if let Some(value) = crate::sm83_test_bus::read16(addr) {
@@ -183,7 +183,7 @@ impl<H: Host> Gb<H> {
         self.host.error(GbError::InvalidRead, addr);
         unreachable!();
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn read32(&mut self, addr: u16) -> u32 {
         #[cfg(test)]
         if let Some(value) = crate::sm83_test_bus::read32(addr) {
@@ -335,7 +335,7 @@ impl<H: Host> Gb<H> {
             _ => None,
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn read(&mut self, addr: u16) -> u8 {
         #[cfg(test)]
         if let Some(value) = crate::sm83_test_bus::read8(addr) {
@@ -376,7 +376,7 @@ impl<H: Host> Gb<H> {
             _ => self.read_mapped(addr),
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn read_mapped(&mut self, mut addr: u16) -> u8 {
         self.flush_quiet();
         self.tick_cpu_bus(4);
@@ -532,7 +532,7 @@ impl<H: Host> Gb<H> {
         unreachable!();
     }
     /// VRAM, WRAM and HRAM writes skip the full decode.
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn write(&mut self, addr: u32, val: u8) {
         #[cfg(test)]
         if crate::sm83_test_bus::write8(addr as u16, val) {
@@ -563,7 +563,7 @@ impl<H: Host> Gb<H> {
             _ => self.write_mapped(addr, val),
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn write_mapped(&mut self, mut addr: u32, mut val: u8) {
         // Scroll, window, palette and bank registers neither read the
         // deferred counters nor move an event, so the budget stands (raster
@@ -1055,7 +1055,7 @@ impl<H: Host> Gb<H> {
             return;
         };
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn write16(&mut self, addr: u32, val: u16) {
         #[cfg(test)]
         if crate::sm83_test_bus::write16(addr as u16, val) {
@@ -1145,7 +1145,7 @@ impl<H: Host> Gb<H> {
             }
         };
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub fn write32(&mut self, addr: u16, val: u32) {
         #[cfg(test)]
         if crate::sm83_test_bus::write32(addr, val) {

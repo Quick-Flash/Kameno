@@ -33,11 +33,11 @@ pub enum Step {
 /// ROM/RAM/audio callbacks and state. A stopped result consumes no clock time.
 
 impl<H: Host> Gb<H> {
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn pending_interrupt(&mut self) -> bool {
         self.hram_io[core::IO_IF].0 & self.hram_io[core::IO_IE].0 & 0x1f != 0
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn selected_inputs(&mut self) -> u8 {
         let select = self.hram_io[core::IO_JOYP].0 & 0x30;
         let physical = self.direct.joypad;
@@ -121,7 +121,7 @@ impl<H: Host> Gb<H> {
     }
     /// Device side of a STOP the CPU just requested.
     #[inline(never)]
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn finish_stop(&mut self) -> Step {
         self.counter.stop_requested = false;
         let pending = self.pending_interrupt();

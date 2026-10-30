@@ -64,10 +64,6 @@ pub(super) fn autostart(_rom: &str, _found: Option<usize>) {}
 #[inline(always)]
 #[no_panic]
 pub(super) fn tick(_rom: &str, _frame: u32) {}
-#[cfg_attr(not(target_os = "none"), allow(dead_code))]
-#[inline(always)]
-#[no_panic]
-pub(crate) fn code_loaded(_base: u32) {}
 #[inline(always)]
 #[no_panic]
 pub(super) fn frame_begin() -> bool {

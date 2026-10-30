@@ -420,7 +420,7 @@ macro_rules! dispatch_opcodes {
 }
 
 impl<H: Host> Gb<H> {
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn execute_cb(&mut self) -> u8 {
         let cbop = self.fetch_pc();
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
@@ -438,7 +438,7 @@ impl<H: Host> Gb<H> {
         }
         CYCLES[256 + usize::from(cbop)][0]
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn rot_shift(&mut self, op: u8, val: u8) -> u8 {
         let carry_in = self.cpu_reg.flag(FLAG_C);
         let (result, carry) = match op {
@@ -456,13 +456,13 @@ impl<H: Host> Gb<H> {
         self.cpu_reg.set_flag(FLAG_Z, (result == 0) as u8);
         result
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn cb_bit(&mut self, b: u8, val: u8) {
         self.cpu_reg.set_flag(FLAG_Z, ((val >> b) & 1 == 0) as u8);
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg.set_flag(FLAG_H, 1);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn service_interrupt(&mut self) -> u32 {
         self.flags.gb_halt = false;
         if !self.flags.gb_ime
@@ -525,7 +525,7 @@ impl<H: Host> Gb<H> {
             _ => self.cpu_reg.flag(FLAG_C) != 0,
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn read_imm16(&mut self) -> (u8, u8) {
         let lo = self.fetch_pc();
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
@@ -533,19 +533,19 @@ impl<H: Host> Gb<H> {
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
         (lo, hi)
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn set_pc(&mut self, lo: u8, hi: u8) {
         self.cpu_reg.set_pc_c(lo);
         self.cpu_reg.set_pc_p(hi);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn push16(&mut self, hi: u8, lo: u8) {
         self.cpu_reg.sp = self.cpu_reg.sp.wrapping_sub(1);
         self.write(u32::from(self.cpu_reg.sp), hi);
         self.cpu_reg.sp = self.cpu_reg.sp.wrapping_sub(1);
         self.write(u32::from(self.cpu_reg.sp), lo);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn pop16(&mut self) -> (u8, u8) {
         let lo = self.read(self.cpu_reg.sp);
         self.cpu_reg.sp = self.cpu_reg.sp.wrapping_add(1);
@@ -592,7 +592,7 @@ impl<H: Host> Gb<H> {
             }
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn jr(&mut self) {
         let offset = self.fetch_pc() as i8;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
@@ -619,7 +619,7 @@ impl<H: Host> Gb<H> {
             false
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn call_nn(&mut self) {
         let (lo, hi) = self.read_imm16();
         self.push16(self.cpu_reg.pc_p(), self.cpu_reg.pc_c());
@@ -636,7 +636,7 @@ impl<H: Host> Gb<H> {
             false
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ret(&mut self) {
         let (lo, hi) = self.pop16();
         self.set_pc(lo, hi);
@@ -650,7 +650,7 @@ impl<H: Host> Gb<H> {
             false
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn rst(&mut self, target: u8) {
         self.push16(self.cpu_reg.pc_p(), self.cpu_reg.pc_c());
         self.cpu_reg.pc = u16::from(target);
@@ -692,7 +692,7 @@ impl<H: Host> Gb<H> {
             _ => self.cpu_reg.sp = self.cpu_reg.sp.wrapping_sub(1),
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn add_hl(&mut self, value: u16) {
         let hl = self.cpu_reg.hl;
         let temp = u32::from(hl) + u32::from(value);
@@ -705,7 +705,7 @@ impl<H: Host> Gb<H> {
             .set_flag(FLAG_C, (temp & 0xffff0000 != 0) as u8);
         self.cpu_reg.hl = (temp & 0xffff) as u16;
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn add_hl_hl(&mut self) {
         self.cpu_reg
             .set_flag(FLAG_C, (i32::from(self.cpu_reg.hl) & 0x8000 > 0) as u8);
@@ -746,19 +746,19 @@ impl<H: Host> Gb<H> {
             _ => {}
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn rlca(&mut self) {
         self.cpu_reg.a = (i32::from(self.cpu_reg.a) << 1 | i32::from(self.cpu_reg.a) >> 7) as u8;
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, self.cpu_reg.a & 0x1);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn rrca(&mut self) {
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, self.cpu_reg.a & 0x1);
         self.cpu_reg.a = (i32::from(self.cpu_reg.a) >> 1 | i32::from(self.cpu_reg.a) << 7) as u8;
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn rla(&mut self) {
         let old = self.cpu_reg.a;
         self.cpu_reg.a = (i32::from(self.cpu_reg.a) << 1 | self.cpu_reg.flag(FLAG_C) as i32) as u8;
@@ -766,7 +766,7 @@ impl<H: Host> Gb<H> {
         self.cpu_reg
             .set_flag(FLAG_C, (i32::from(old) >> 7 & 0x1) as u8);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn rra(&mut self) {
         let old = self.cpu_reg.a;
         self.cpu_reg.a =
@@ -774,7 +774,7 @@ impl<H: Host> Gb<H> {
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, old & 0x1);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn daa(&mut self) {
         let mut a: i16 = i16::from(self.cpu_reg.a);
         if self.cpu_reg.flag(FLAG_N) != 0 {
@@ -799,26 +799,26 @@ impl<H: Host> Gb<H> {
         self.cpu_reg.set_flag(FLAG_Z, (self.cpu_reg.a == 0) as u8);
         self.cpu_reg.set_flag(FLAG_H, 0);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn cpl(&mut self) {
         self.cpu_reg.a = !i32::from(self.cpu_reg.a) as u8;
         self.cpu_reg.set_flag(FLAG_N, 1);
         self.cpu_reg.set_flag(FLAG_H, 1);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn scf(&mut self) {
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg.set_flag(FLAG_H, 0);
         self.cpu_reg.set_flag(FLAG_C, 1);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ccf(&mut self) {
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg.set_flag(FLAG_H, 0);
         self.cpu_reg
             .set_flag(FLAG_C, !(self.cpu_reg.flag(FLAG_C) as i32) as u8);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ld_nn_sp(&mut self) {
         let (lo, hi) = self.read_imm16();
         let address = i32::from(lo) | i32::from(hi) << 8;
@@ -826,40 +826,40 @@ impl<H: Host> Gb<H> {
         self.write(u32::from(address), self.cpu_reg.p());
         self.write(address.wrapping_add(1) as u32, self.cpu_reg.s());
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ldh_n_a(&mut self) {
         let addr = 0xff00 | self.fetch_pc() as u16;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
         self.write(u32::from(addr), self.cpu_reg.a);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ldh_a_n(&mut self) {
         let v = self.fetch_pc();
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
         self.cpu_reg.a = self.read((0xff00 | i32::from(v)) as u16);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ld_c_a(&mut self) {
         self.write(
             (0xff00 | i32::from(self.cpu_reg.c())) as u32,
             self.cpu_reg.a,
         );
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ld_a_c(&mut self) {
         self.cpu_reg.a = self.read((0xff00 | i32::from(self.cpu_reg.c())) as u16);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ld_nn_a(&mut self) {
         let (lo, hi) = self.read_imm16();
         self.write((i32::from(lo) | i32::from(hi) << 8) as u32, self.cpu_reg.a);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ld_a_nn(&mut self) {
         let (lo, hi) = self.read_imm16();
         self.cpu_reg.a = self.read((i32::from(lo) | i32::from(hi) << 8) as u16);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn add_sp_e(&mut self) {
         let offset = self.fetch_pc() as i8;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
@@ -874,7 +874,7 @@ impl<H: Host> Gb<H> {
         );
         self.cpu_reg.sp = (i32::from(self.cpu_reg.sp) + i32::from(offset)) as u16;
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn ld_hl_sp_e(&mut self) {
         let offset = self.fetch_pc() as i8;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
@@ -910,7 +910,7 @@ impl<H: Host> Gb<H> {
         let value = self.r8_read(src);
         self.r8_write(dst, value);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn set_arith_flags(&mut self, a: u8, value: u8, temp: u16, subtract: u8) {
         self.cpu_reg
             .set_flag(FLAG_C, (i32::from(temp) & 0xff00 != 0) as u8);
@@ -922,14 +922,14 @@ impl<H: Host> Gb<H> {
         self.cpu_reg
             .set_flag(FLAG_Z, (i32::from(temp) & 0xff == 0) as u8);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn alu_add(&mut self, value: u8, carry: u8) {
         let a = self.cpu_reg.a;
         let temp = (i32::from(a) + i32::from(value) + i32::from(carry)) as u16;
         self.set_arith_flags(a, value, temp, 0);
         self.cpu_reg.a = (temp & 0xff) as u8;
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn alu_sub(&mut self, value: u8, carry: u8, store: bool) {
         let a = self.cpu_reg.a;
         let temp = (i32::from(a) - (i32::from(value) + i32::from(carry))) as u16;
@@ -938,7 +938,7 @@ impl<H: Host> Gb<H> {
             self.cpu_reg.a = (temp & 0xff) as u8;
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn alu_logic(&mut self, result: u8, half: u8) {
         self.cpu_reg.a = result;
         self.cpu_reg.f = 0;
@@ -1172,7 +1172,7 @@ impl<H: Host> Gb<H> {
     /// cycles. k keeps each of its instructions inside the budget, as the
     /// batched path requires, so the result equals stepping them.
     #[inline(never)]
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn skip_idle_loop(&mut self) {
         let pc = self.cpu_reg.pc;
         if self.counter.ime_enable_delay != 0

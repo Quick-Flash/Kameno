@@ -7,7 +7,7 @@
 use crate::core::*;
 
 impl<H: Host> Gb<H> {
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn timer_signal(&mut self, tac: u8) -> bool {
         if tac & IO_TAC_ENABLE_MASK == 0 {
             return false;
@@ -21,14 +21,14 @@ impl<H: Host> Gb<H> {
         };
         divider & (1 << bit) != 0
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn timer_cycles_until_edge(&mut self) -> u32 {
         let tac = self.tac();
         let period = [1024, 16, 64, 256][usize::from(tac & IO_TAC_RATE_MASK)];
         let divider = u32::from(self.div()) * 256 + self.counter.div_count;
         period - divider % period
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn halt_cycles_until_event(&mut self) -> u32 {
         self.flush_quiet();
         let mut cycles = INT_FAST16_MAX;
@@ -51,7 +51,7 @@ impl<H: Host> Gb<H> {
         }
         if cycles == 0 { 4 } else { cycles }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn increment_tima(&mut self) {
         if self.counter.tima_reload_delay != 0 {
             return;
@@ -61,7 +61,7 @@ impl<H: Host> Gb<H> {
             self.counter.tima_reload_delay = 4;
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn tick_timer(&mut self, cycles: u32) {
         self.host.profile_enter(ProfileZone::Timer);
         let tac = self.tac();
@@ -133,7 +133,7 @@ impl<H: Host> Gb<H> {
         self.set_div((total >> 8) as u8);
         self.counter.tima_reload_cycle = 0;
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn advance_apu(&mut self, cycles: u32, divider: u32) {
         if self.apu.audio_mem[0x16] & 0x80 == 0 {
             return;
@@ -154,7 +154,7 @@ impl<H: Host> Gb<H> {
         }
         crate::apu::advance_wave(&mut self.apu, (remaining + phase) >> speed);
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn oam_dma_byte(&mut self) {
         self.counter.oam_dma_cycle += 1;
         if self.counter.oam_dma_cycle == 4 {
@@ -180,7 +180,7 @@ impl<H: Host> Gb<H> {
             self.tick_busy_oam_dma(cycles);
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn tick_busy_oam_dma(&mut self, cycles: u32) {
         self.host.profile_enter(ProfileZone::OamDma);
         for _ in 0..cycles {
@@ -222,7 +222,7 @@ impl<H: Host> Gb<H> {
             self.counter.cpu_bus_cycles += cycles;
         }
     }
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     pub(crate) fn catch_up_cpu_timer(&mut self, cycles: u32) {
         self.flush_quiet();
         if self.counter.cpu_bus_timing == 0 {
