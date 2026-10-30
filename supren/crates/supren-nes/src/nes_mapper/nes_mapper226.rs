@@ -28,43 +28,47 @@ fn mapper226_prg_page(state: mapper226_reg_t) -> u16 {
         | (u16::from(state.reg1 & 1) << 6)
 }
 unsafe fn mapper226_update_prg(nes: &mut nes) {
-    let state = nes.nes_mapper.mapper226;
-    let total: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
-    let page: u16 = mapper226_prg_page(state);
-    if state.reg0 as u32 & 0x20_u32 != 0 {
-        let bank: u16 = (page as i32 % total as i32) as u16;
-        nes_load_prgrom_16k(0_u8, bank, nes);
-        nes_load_prgrom_16k(1_u8, bank, nes);
-    } else {
-        let bank_0: u16 = (page as u32 & 0xfe_u32).wrapping_rem(total as u32) as u16;
-        nes_load_prgrom_16k(0_u8, bank_0, nes);
-        nes_load_prgrom_16k(
-            1_u8,
-            (bank_0 as u32)
-                .wrapping_add(1_u32)
-                .wrapping_rem(total as u32) as u16,
-            nes,
-        );
-    };
+    unsafe {
+        let state = *nes.nes_mapper.state.mapper226_ref();
+        let total: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
+        let page: u16 = mapper226_prg_page(state);
+        if state.reg0 as u32 & 0x20_u32 != 0 {
+            let bank: u16 = (page as i32 % total as i32) as u16;
+            nes_load_prgrom_16k(0_u8, bank, nes);
+            nes_load_prgrom_16k(1_u8, bank, nes);
+        } else {
+            let bank_0: u16 = (page as u32 & 0xfe_u32).wrapping_rem(total as u32) as u16;
+            nes_load_prgrom_16k(0_u8, bank_0, nes);
+            nes_load_prgrom_16k(
+                1_u8,
+                (bank_0 as u32)
+                    .wrapping_add(1_u32)
+                    .wrapping_rem(total as u32) as u16,
+                nes,
+            );
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper226 = mapper226_reg_t { reg0: 0, reg1: 0 };
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, 1_u16, nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        *nes.nes_mapper.state.mapper226() = mapper226_reg_t { reg0: 0, reg1: 0 };
+        nes_load_prgrom_16k(0_u8, 0_u16, nes);
+        nes_load_prgrom_16k(1_u8, 1_u16, nes);
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         if address as u32 & 0x1_u32 != 0 {
-            nes.nes_mapper.mapper226.reg1 = data;
+            nes.nes_mapper.state.mapper226().reg1 = data;
         } else {
-            nes.nes_mapper.mapper226.reg0 = data;
+            nes.nes_mapper.state.mapper226().reg0 = data;
         }
         mapper226_update_prg(nes);
         if nes.nes_rom.four_screen as i32 == 0_i32 {
             nes_ppu_screen_mirrors(
                 nes,
-                (if nes.nes_mapper.mapper226.reg0 as u32 & 0x40_u32 != 0 {
+                (if nes.nes_mapper.state.mapper226_ref().reg0 as u32 & 0x40_u32 != 0 {
                     NES_MIRROR_VERTICAL as i32
                 } else {
                     NES_MIRROR_HORIZONTAL as i32

@@ -18,45 +18,47 @@ pub struct mapper210_t {
 pub const NES_APU_EXP_N163: i32 = 3_i32;
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper210_update_banks(nes: &mut nes) {
-    let m = nes.nes_mapper.mapper210;
-    let last: u16 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u16;
-    nes_load_prgrom_8k(
-        0_u8,
-        (m.prg[0_usize] as i32 % m.prg_bank_count as i32) as u16,
-        nes,
-    );
-    nes_load_prgrom_8k(
-        1_u8,
-        (m.prg[1_usize] as i32 % m.prg_bank_count as i32) as u16,
-        nes,
-    );
-    nes_load_prgrom_8k(
-        2_u8,
-        (m.prg[2_usize] as i32 % m.prg_bank_count as i32) as u16,
-        nes,
-    );
-    nes_load_prgrom_8k(3_u8, last, nes);
-    if m.chr_bank_count as u32 > 0_u32 {
-        let mut i: u8 = 0_u8;
-        while (i as u32) < 8_u32 {
-            nes_load_chrrom_1k(
-                i,
-                (m.chr[i as usize] as i32 % m.chr_bank_count as i32) as u16,
-                nes,
-            );
-            i = i.wrapping_add(1);
+    unsafe {
+        let m = *nes.nes_mapper.state.mapper210_ref();
+        let last: u16 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u16;
+        nes_load_prgrom_8k(
+            0_u8,
+            (m.prg[0_usize] as i32 % m.prg_bank_count as i32) as u16,
+            nes,
+        );
+        nes_load_prgrom_8k(
+            1_u8,
+            (m.prg[1_usize] as i32 % m.prg_bank_count as i32) as u16,
+            nes,
+        );
+        nes_load_prgrom_8k(
+            2_u8,
+            (m.prg[2_usize] as i32 % m.prg_bank_count as i32) as u16,
+            nes,
+        );
+        nes_load_prgrom_8k(3_u8, last, nes);
+        if m.chr_bank_count as u32 > 0_u32 {
+            let mut i: u8 = 0_u8;
+            while (i as u32) < 8_u32 {
+                nes_load_chrrom_1k(
+                    i,
+                    (m.chr[i as usize] as i32 % m.chr_bank_count as i32) as u16,
+                    nes,
+                );
+                i = i.wrapping_add(1);
+            }
         }
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper210 = mapper210_t {
+        *nes.nes_mapper.state.mapper210() = mapper210_t {
             prg: [0; 3],
             chr: [0; 8],
             prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16,
             chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16,
         };
-        if nes.nes_mapper.mapper210.chr_bank_count as u32 == 0_u32 {
+        if nes.nes_mapper.state.mapper210_ref().chr_bank_count as u32 == 0_u32 {
             nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
         mapper210_update_banks(nes);
@@ -67,17 +69,17 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         nes_apu_expansion_write(nes, address, data);
         if (address as u32) < 0xc000_u32 {
             let slot: u8 = ((address as u32 & 0x3800_u32) >> 11_u32) as u8;
-            nes.nes_mapper.mapper210.chr[slot as usize] = data;
+            nes.nes_mapper.state.mapper210().chr[slot as usize] = data;
         } else {
             match address as u32 & 0xf800_u32 {
                 57344 => {
-                    nes.nes_mapper.mapper210.prg[0_usize] = (data as u32 & 0x3f_u32) as u8;
+                    nes.nes_mapper.state.mapper210().prg[0_usize] = (data as u32 & 0x3f_u32) as u8;
                 }
                 59392 => {
-                    nes.nes_mapper.mapper210.prg[1_usize] = (data as u32 & 0x3f_u32) as u8;
+                    nes.nes_mapper.state.mapper210().prg[1_usize] = (data as u32 & 0x3f_u32) as u8;
                 }
                 61440 => {
-                    nes.nes_mapper.mapper210.prg[2_usize] = (data as u32 & 0x3f_u32) as u8;
+                    nes.nes_mapper.state.mapper210().prg[2_usize] = (data as u32 & 0x3f_u32) as u8;
                 }
                 _ => return,
             }

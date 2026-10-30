@@ -67,7 +67,7 @@ unsafe fn mapper45_load_chrrom_1k(nes: &mut nes, m: &mapper45_t, slot: u8, bank:
 }
 unsafe fn mapper45_update_banks(nes: &mut nes) {
     unsafe {
-        let m = nes.nes_mapper.mapper45;
+        let m = *nes.nes_mapper.state.mapper45_ref();
         let prg_mode: u8 = (m.bank_select >> 6) & 1;
         let chr_mode: u8 = (m.bank_select >> 7) & 1;
         if prg_mode as u32 == 0_u32 {
@@ -163,7 +163,7 @@ unsafe fn mapper45_update_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper45 = mapper45_t {
+        *nes.nes_mapper.state.mapper45() = mapper45_t {
             bank_select: 0,
             bank_values: [0; 8],
             mirroring: 0,
@@ -177,19 +177,19 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
             latch_pos: 0,
             protect_index: 0,
         };
-        nes.nes_mapper.mapper45.prg_bank_count =
+        nes.nes_mapper.state.mapper45().prg_bank_count =
             (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
-        nes.nes_mapper.mapper45.chr_bank_count =
+        nes.nes_mapper.state.mapper45().chr_bank_count =
             (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16;
-        nes.nes_mapper.mapper45.bank_values[0_usize] = 0_u8;
-        nes.nes_mapper.mapper45.bank_values[1_usize] = 2_u8;
-        nes.nes_mapper.mapper45.bank_values[2_usize] = 4_u8;
-        nes.nes_mapper.mapper45.bank_values[3_usize] = 5_u8;
-        nes.nes_mapper.mapper45.bank_values[4_usize] = 6_u8;
-        nes.nes_mapper.mapper45.bank_values[5_usize] = 7_u8;
-        nes.nes_mapper.mapper45.bank_values[6_usize] = 0_u8;
-        nes.nes_mapper.mapper45.bank_values[7_usize] = 1_u8;
-        nes.nes_mapper.mapper45.regs[2_usize] = 0xf_u8;
+        nes.nes_mapper.state.mapper45().bank_values[0_usize] = 0_u8;
+        nes.nes_mapper.state.mapper45().bank_values[1_usize] = 2_u8;
+        nes.nes_mapper.state.mapper45().bank_values[2_usize] = 4_u8;
+        nes.nes_mapper.state.mapper45().bank_values[3_usize] = 5_u8;
+        nes.nes_mapper.state.mapper45().bank_values[4_usize] = 6_u8;
+        nes.nes_mapper.state.mapper45().bank_values[5_usize] = 7_u8;
+        nes.nes_mapper.state.mapper45().bank_values[6_usize] = 0_u8;
+        nes.nes_mapper.state.mapper45().bank_values[7_usize] = 1_u8;
+        nes.nes_mapper.state.mapper45().regs[2_usize] = 0xf_u8;
         if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
             nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
@@ -200,18 +200,19 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address as u32 & 0xe001_u32 {
             32768 => {
-                nes.nes_mapper.mapper45.bank_select = data;
+                nes.nes_mapper.state.mapper45().bank_select = data;
                 mapper45_update_banks(nes);
             }
             32769 => {
-                let reg: u8 = (nes.nes_mapper.mapper45.bank_select as u32 & 0x7_u32) as u8;
-                nes.nes_mapper.mapper45.bank_values[reg as usize] = data;
+                let reg: u8 =
+                    (nes.nes_mapper.state.mapper45_ref().bank_select as u32 & 0x7_u32) as u8;
+                nes.nes_mapper.state.mapper45().bank_values[reg as usize] = data;
                 mapper45_update_banks(nes);
             }
             40960 => {
-                nes.nes_mapper.mapper45.mirroring = (data as u32 & 1_u32) as u8;
+                nes.nes_mapper.state.mapper45().mirroring = (data as u32 & 1_u32) as u8;
                 if nes.nes_rom.four_screen == 0 {
-                    let mirroring = if nes.nes_mapper.mapper45.mirroring != 0 {
+                    let mirroring = if nes.nes_mapper.state.mapper45_ref().mirroring != 0 {
                         NES_MIRROR_HORIZONTAL
                     } else {
                         NES_MIRROR_VERTICAL
@@ -220,17 +221,17 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 }
             }
             49152 => {
-                nes.nes_mapper.mapper45.irq_latch = data;
+                nes.nes_mapper.state.mapper45().irq_latch = data;
             }
             49153 => {
-                nes.nes_mapper.mapper45.irq_reload = 1_u8;
+                nes.nes_mapper.state.mapper45().irq_reload = 1_u8;
             }
             57344 => {
-                nes.nes_mapper.mapper45.irq_enabled = 0_u8;
+                nes.nes_mapper.state.mapper45().irq_enabled = 0_u8;
                 nes.nes_cpu.irq_pending = 0_u8;
             }
             57345 => {
-                nes.nes_mapper.mapper45.irq_enabled = 1_u8;
+                nes.nes_mapper.state.mapper45().irq_enabled = 1_u8;
             }
             40961 | _ => {}
         };
@@ -238,41 +239,53 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        if nes.nes_mapper.mapper45.regs[3_usize] as u32 & 0x40_u32 == 0_u32 {
-            nes.nes_mapper.mapper45.regs
-                [(nes.nes_mapper.mapper45.latch_pos as u32 & 3_u32) as usize] = data;
-            nes.nes_mapper.mapper45.latch_pos =
-                ((nes.nes_mapper.mapper45.latch_pos as u32).wrapping_add(1_u32) & 3_u32) as u8;
+        if nes.nes_mapper.state.mapper45_ref().regs[3_usize] as u32 & 0x40_u32 == 0_u32 {
+            {
+                let m = nes.nes_mapper.state.mapper45();
+                m.regs[(m.latch_pos as u32 & 3_u32) as usize] = data;
+            }
+            nes.nes_mapper.state.mapper45().latch_pos =
+                ((nes.nes_mapper.state.mapper45().latch_pos as u32).wrapping_add(1_u32) & 3_u32)
+                    as u8;
             mapper45_update_banks(nes);
         }
     }
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
-    if address as u32 & 0xf000_u32 == 0x5000_u32 {
-        let bit: u16 = ((1_u32)
-            << (nes.nes_mapper.mapper45.protect_index as u32 & 7_u32).wrapping_add(4_u32))
-            as u16;
-        return if address & (bit | bit.wrapping_sub(1)) != 0 {
-            1
-        } else {
-            0
-        };
+    unsafe {
+        if address as u32 & 0xf000_u32 == 0x5000_u32 {
+            let bit: u16 = ((1_u32)
+                << (nes.nes_mapper.state.mapper45_ref().protect_index as u32 & 7_u32)
+                    .wrapping_add(4_u32)) as u16;
+            return if address & (bit | bit.wrapping_sub(1)) != 0 {
+                1
+            } else {
+                0
+            };
+        }
+        0_u8
     }
-    0_u8
 }
 pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
-    if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
-        return;
+    unsafe {
+        if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
+            return;
+        }
+        if nes.nes_mapper.state.mapper45_ref().irq_counter == 0
+            || nes.nes_mapper.state.mapper45_ref().irq_reload != 0
+        {
+            nes.nes_mapper.state.mapper45().irq_counter = nes.nes_mapper.state.mapper45().irq_latch;
+        } else {
+            nes.nes_mapper.state.mapper45().irq_counter =
+                nes.nes_mapper.state.mapper45().irq_counter.wrapping_sub(1);
+        }
+        if nes.nes_mapper.state.mapper45_ref().irq_counter == 0
+            && nes.nes_mapper.state.mapper45_ref().irq_enabled != 0
+        {
+            nes_cpu_irq(nes);
+        }
+        nes.nes_mapper.state.mapper45().irq_reload = 0_u8;
     }
-    if nes.nes_mapper.mapper45.irq_counter == 0 || nes.nes_mapper.mapper45.irq_reload != 0 {
-        nes.nes_mapper.mapper45.irq_counter = nes.nes_mapper.mapper45.irq_latch;
-    } else {
-        nes.nes_mapper.mapper45.irq_counter = nes.nes_mapper.mapper45.irq_counter.wrapping_sub(1);
-    }
-    if nes.nes_mapper.mapper45.irq_counter == 0 && nes.nes_mapper.mapper45.irq_enabled != 0 {
-        nes_cpu_irq(nes);
-    }
-    nes.nes_mapper.mapper45.irq_reload = 0_u8;
 }
 pub unsafe fn nes_mapper45_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M45Init);

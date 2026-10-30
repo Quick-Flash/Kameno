@@ -62,11 +62,6 @@ pub struct nes_mapper_t {
     pub mapper_init: Option<crate::hooks::InitHook>,
     pub mapper_deinit: Option<crate::hooks::DeinitHook>,
     pub mapper_write: Option<crate::hooks::WriteHook>,
-    // Only mapper 235 installs a PRG read override. Selected firmware mappers
-    // use banked storage directly, with no nullable hook on every byte read.
-    #[cfg(feature = "mapper-all")]
-    pub mapper_read_prg:
-        Option<fn(&mut crate::nes_mapper::nes_mapper235::mapper235_t, u16) -> Option<u8>>,
     pub mapper_sram: Option<crate::hooks::SramHook>,
     pub mapper_read_sram: Option<crate::hooks::ReadSramHook>,
     pub mapper_apu: Option<crate::hooks::ApuHook>,
@@ -80,286 +75,8 @@ pub struct nes_mapper_t {
     pub mapper_ppu_tile_max: u8,
     pub mapper_render_screen: Option<crate::hooks::RenderScreenHook>,
     pub mapper_chr_hi: u8,
-    #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-    pub mapper4: crate::nes_mapper::nes_mapper4::mapper4_register_t,
-    #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-    pub mapper1: crate::nes_mapper::nes_mapper1::mapper1_register_t,
-    #[cfg(any(feature = "mapper-all", feature = "mapper9"))]
-    pub mapper9: crate::nes_mapper::nes_mapper9::mapper9_reg_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper10: crate::nes_mapper::nes_mapper10::nes_mapper10_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper235: crate::nes_mapper::nes_mapper235::mapper235_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper246: crate::nes_mapper::nes_mapper246::mapper246_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper52: crate::nes_mapper::nes_mapper52::mapper52_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper49: crate::nes_mapper::nes_mapper49::mapper49_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper205: crate::nes_mapper::nes_mapper205::mapper205_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper51: crate::nes_mapper::nes_mapper51::mapper51_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper75: crate::nes_mapper::nes_mapper75::mapper75_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper215: crate::nes_mapper::nes_mapper215::mapper215_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper105: crate::nes_mapper::nes_mapper105::mapper105_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper114: crate::nes_mapper::nes_mapper114::mapper114_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper115: crate::nes_mapper::nes_mapper115::nes_mapper115_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper144: crate::nes_mapper::nes_mapper144::mapper144_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper121: crate::nes_mapper::nes_mapper121::mapper121_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper159: crate::nes_mapper::nes_mapper159::mapper159_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper163: crate::nes_mapper::nes_mapper163::nes_mapper163_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper17: crate::nes_mapper::nes_mapper17::nes_mapper17_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper16: crate::nes_mapper::nes_mapper16::nes_mapper16_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper189: crate::nes_mapper::nes_mapper189::mapper189_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper178: crate::nes_mapper::nes_mapper178::mapper178_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper18: crate::nes_mapper::nes_mapper18::nes_mapper18_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper187: crate::nes_mapper::nes_mapper187::mapper187_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper191: crate::nes_mapper::nes_mapper191::mapper191_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper207: crate::nes_mapper::nes_mapper207::mapper207_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper119: crate::nes_mapper::nes_mapper119::mapper119_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper104: crate::nes_mapper::nes_mapper104::mapper104_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper111: crate::nes_mapper::nes_mapper111::mapper111_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper133: crate::nes_mapper::nes_mapper133::mapper133_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper132: crate::nes_mapper::nes_mapper132::mapper132_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper149: crate::nes_mapper::nes_mapper149::mapper149_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper136: crate::nes_mapper::nes_mapper136::mapper136_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper143: crate::nes_mapper::nes_mapper143::mapper143_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper147: crate::nes_mapper::nes_mapper147::mapper147_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper138: crate::nes_mapper::nes_mapper138::mapper138_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper154: crate::nes_mapper::nes_mapper154::mapper154_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper151: crate::nes_mapper::nes_mapper151::mapper151_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper153: crate::nes_mapper::nes_mapper153::mapper153_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper150: crate::nes_mapper::nes_mapper150::mapper150_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper155: crate::nes_mapper::nes_mapper155::mapper155_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper31: crate::nes_mapper::nes_mapper31::mapper31_state_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper139: crate::nes_mapper::nes_mapper139::mapper139_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper158: crate::nes_mapper::nes_mapper158::mapper158_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper137: crate::nes_mapper::nes_mapper137::mapper137_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper141: crate::nes_mapper::nes_mapper141::mapper141_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper142: crate::nes_mapper::nes_mapper142::mapper142_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper12: crate::nes_mapper::nes_mapper12::mapper12_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper117: crate::nes_mapper::nes_mapper117::mapper117_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper112: crate::nes_mapper::nes_mapper112::mapper112_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper80: crate::nes_mapper::nes_mapper80::mapper80_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper116: crate::nes_mapper::nes_mapper116::mapper116_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper162: crate::nes_mapper::nes_mapper162::mapper162_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper72: crate::nes_mapper::nes_mapper72::mapper72_reg_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper171: crate::nes_mapper::nes_mapper171::mapper171_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper232: crate::nes_mapper::nes_mapper232::mapper232_reg_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper244: crate::nes_mapper::nes_mapper244::mapper244_state_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper36: crate::nes_mapper::nes_mapper36::mapper36_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper46: crate::nes_mapper::nes_mapper46::mapper46_reg_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper50: crate::nes_mapper::nes_mapper50::mapper50_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper243: crate::nes_mapper::nes_mapper243::mapper243_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper247: crate::nes_mapper::nes_mapper247::mapper247_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper172: crate::nes_mapper::nes_mapper172::mapper172_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper70: crate::nes_mapper::nes_mapper70::nes_mapper70_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper173: crate::nes_mapper::nes_mapper173::mapper173_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper41: crate::nes_mapper::nes_mapper41::mapper41_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper231: crate::nes_mapper::nes_mapper231::mapper231_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper242: crate::nes_mapper::nes_mapper242::mapper242_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper164: crate::nes_mapper::nes_mapper164::nes_mapper164_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper230: crate::nes_mapper::nes_mapper230::mapper230_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper229: crate::nes_mapper::nes_mapper229::mapper229_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper62: crate::nes_mapper::nes_mapper62::mapper62_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper166: crate::nes_mapper::nes_mapper166::mapper166_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper40: crate::nes_mapper::nes_mapper40::mapper40_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper57: crate::nes_mapper::nes_mapper57::mapper57_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper76: crate::nes_mapper::nes_mapper76::mapper76_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper42: crate::nes_mapper::nes_mapper42::mapper42_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper167: crate::nes_mapper::nes_mapper167::mapper167_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper226: crate::nes_mapper::nes_mapper226::mapper226_reg_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper13: crate::nes_mapper::nes_mapper13::mapper13_state_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper96: crate::nes_mapper::nes_mapper96::mapper96_register,
-    #[cfg(feature = "mapper-all")]
-    pub mapper91: crate::nes_mapper::nes_mapper91::mapper91_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper73: crate::nes_mapper::nes_mapper73::mapper73_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper83: crate::nes_mapper::nes_mapper83::mapper83_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper95: crate::nes_mapper::nes_mapper95::mapper95_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper85: crate::nes_mapper::nes_mapper85::mapper85_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper90: crate::nes_mapper::nes_mapper90::mapper90_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper192: crate::nes_mapper::nes_mapper192::nes_mapper192_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper74: crate::nes_mapper::nes_mapper74::nes_mapper74_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper77: crate::nes_mapper::nes_mapper77::nes_mapper77_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper64: crate::nes_mapper::nes_mapper64::nes_mapper64_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper47: crate::nes_mapper::nes_mapper47::mapper47_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper254: crate::nes_mapper::nes_mapper254::mapper254_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper195: crate::nes_mapper::nes_mapper195::nes_mapper195_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper69: crate::nes_mapper::nes_mapper69::nes_mapper69_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper30: crate::nes_mapper::nes_mapper30::mapper30_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper168: crate::nes_mapper::nes_mapper168::mapper168_register,
-    #[cfg(feature = "mapper-all")]
-    pub mapper165: crate::nes_mapper::nes_mapper165::mapper165_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper176: crate::nes_mapper::nes_mapper176::mapper176_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper19: crate::nes_mapper::nes_mapper19::nes_mapper19_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper198: crate::nes_mapper::nes_mapper198::mapper198_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper209: crate::nes_mapper::nes_mapper209::mapper209_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper211: crate::nes_mapper::nes_mapper211::mapper211_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper245: crate::nes_mapper::nes_mapper245::mapper245_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper25: crate::nes_mapper::nes_mapper25::mapper25_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper21: crate::nes_mapper::nes_mapper21::mapper21_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper24: crate::nes_mapper::nes_mapper24::mapper24_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper23: crate::nes_mapper::nes_mapper23::mapper23_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper26: crate::nes_mapper::nes_mapper26::mapper26_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper32: crate::nes_mapper::nes_mapper32::mapper32_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper253: crate::nes_mapper::nes_mapper253::mapper253_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper45: crate::nes_mapper::nes_mapper45::mapper45_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper6: crate::nes_mapper::nes_mapper6::mapper6_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper68: crate::nes_mapper::nes_mapper68::nes_mapper68_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper5: crate::nes_mapper::nes_mapper5::mapper5_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper199: crate::nes_mapper::nes_mapper199::mapper199_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper22: crate::nes_mapper::nes_mapper22::mapper22_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper99: crate::nes_mapper::nes_mapper99::mapper99_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper33: crate::nes_mapper::nes_mapper33::mapper33_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper65: crate::nes_mapper::nes_mapper65::nes_mapper65_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper206: crate::nes_mapper::nes_mapper206::mapper206_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper67: crate::nes_mapper::nes_mapper67::nes_mapper67_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper88: crate::nes_mapper::nes_mapper88::mapper88_register_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper210: crate::nes_mapper::nes_mapper210::mapper210_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper28: crate::nes_mapper::nes_mapper28::mapper28_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper82: crate::nes_mapper::nes_mapper82::mapper82_register,
-    #[cfg(feature = "mapper-all")]
-    pub mapper118: crate::nes_mapper::nes_mapper118::mapper118_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper252: crate::nes_mapper::nes_mapper252::mapper252_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper196: crate::nes_mapper::nes_mapper196::mapper196_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper197: crate::nes_mapper::nes_mapper197::mapper197_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper249: crate::nes_mapper::nes_mapper249::mapper249_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper48: crate::nes_mapper::nes_mapper48::mapper48_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper251: crate::nes_mapper::nes_mapper251::mapper251_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper194: crate::nes_mapper::nes_mapper194::mapper194_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper250: crate::nes_mapper::nes_mapper250::mapper250_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper44: crate::nes_mapper::nes_mapper44::mapper44_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper37: crate::nes_mapper::nes_mapper37::mapper37_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper255: crate::nes_mapper::nes_mapper255::mapper255_t,
-    #[cfg(feature = "mapper-all")]
-    pub mapper208: crate::nes_mapper::nes_mapper208::mapper208_t,
+    /// The active mapper's registers and memory; only one mapper is live.
+    pub state: crate::mapper_state::MapperState,
     pub mapper_battery_storage: MapperBatteryStorage,
     pub mapper_state_reapply: Option<crate::hooks::StateReapplyHook>,
     pub mapper_audio: u8,
@@ -1163,169 +880,21 @@ unsafe fn nes_storage_chr_row(nes: &nes, slot: usize, pattern: u8, row: u8) -> O
         + usize::from(row);
     crate::nes_rom::nes_chr_rom_row(nes, offset)
 }
+#[cfg(feature = "mapper-all")]
 #[inline]
 fn inline_chr_row(nes: &nes, slot: usize, pattern: u8, row: u8) -> Option<(u8, u8)> {
-    #[cfg(feature = "mapper-all")]
-    match nes.nes_rom.mapper_number {
-        6 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let ram = &nes.nes_mapper.mapper6.chr_ram;
-            return Some((ram[offset], ram[offset + 8]));
-        }
-        1 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let ram = &nes.nes_mapper.mapper1.chr_ram;
-            return Some((ram[offset], ram[offset + 8]));
-        }
-        19 => {
-            let mapped = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let page = mapped / 1024;
-            let offset = mapped % 1024;
-            let vram = &nes.nes_ppu.ppu_vram[page];
-            return Some((vram[offset], vram[offset + 8]));
-        }
-        4 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let ram = &nes.protection_ram;
-            return Some((ram[offset], ram[offset + 8]));
-        }
-        245 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper245.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        13 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper13.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        74 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper74.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        30 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper30.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        253 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper253.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        168 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper168.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        165 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper165.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        192 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper192.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        195 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper195.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        199 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper199.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        96 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper96.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        119 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper119.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        176 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let wram = &nes.nes_mapper.mapper176.wram;
-            return Some((wram[offset], wram[offset + 8]));
-        }
-        191 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper191.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        77 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper77.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        85 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper85.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        163 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper163.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        254 => {
-            let offset = nes.chr_offsets[slot] as usize
-                + usize::from(pattern & 0x3f) * 16
-                + usize::from(row);
-            let chr_ram = &nes.nes_mapper.mapper254.chr_ram;
-            return Some((chr_ram[offset], chr_ram[offset + 8]));
-        }
-        _ => {}
-    }
-    let _ = (nes, slot, pattern, row);
+    let offset =
+        nes.chr_offsets[slot] as usize + usize::from(pattern & 0x3f) * 16 + usize::from(row);
+    let ram: &[u8] = match nes.nes_rom.mapper_number {
+        19 => &nes.nes_ppu.ppu_vram[offset / 1024][offset % 1024..],
+        4 => &nes.protection_ram[offset..],
+        _ => &nes.nes_mapper.state.chr_ram()?[offset..],
+    };
+    Some((ram[0], ram[8]))
+}
+#[cfg(not(feature = "mapper-all"))]
+#[inline]
+fn inline_chr_row(_nes: &nes, _slot: usize, _pattern: u8, _row: u8) -> Option<(u8, u8)> {
     None
 }
 #[inline]
@@ -1453,7 +1022,7 @@ mod host_mmc2_render_tests {
             assert_eq!(crate::nes_mapper::nes_load_mapper(&mut context), 0);
             nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
             nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
-            context.nes_mapper.mapper9 = crate::nes_mapper::nes_mapper9::mapper9_reg_t {
+            *context.nes_mapper.state.mapper9() = crate::nes_mapper::nes_mapper9::mapper9_reg_t {
                 prg: 0,
                 creg: [0, 1, 2, 3],
                 latch0: 1,
@@ -2185,7 +1754,7 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
         let attr_y_offset = 960 + usize::from(tile_y >> 2) * 8;
         let attr_y_shift = (tile_y & 2) << 1;
         #[cfg(feature = "mapper-all")]
-        let exram_enabled = nes.nes_mapper.mapper5.exram_mode == 1;
+        let exram_enabled = matches!(&nes.nes_mapper.state, crate::mapper_state::MapperState::Mapper5(state) if state.exram_mode == 1);
         #[cfg(not(feature = "mapper-all"))]
         let exram_enabled = false;
         let ex_4k_banks = if exram_enabled && nes.nes_rom.chr_rom_size != 0 {
@@ -2203,7 +1772,10 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
             if ex_4k_banks != 0 {
                 let ex_offset = usize::from(tile_y) * 32 + usize::from(tile_x);
                 #[cfg(feature = "mapper-all")]
-                let ex_byte = nes.nes_mapper.mapper5.exram[ex_offset];
+                let ex_byte = match &nes.nes_mapper.state {
+                    crate::mapper_state::MapperState::Mapper5(state) => state.exram[ex_offset],
+                    _ => 0,
+                };
                 #[cfg(not(feature = "mapper-all"))]
                 let ex_byte = 0;
                 let ex_bank = (u16::from(ex_byte & 0x3f)
@@ -2295,7 +1867,10 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
             if ex_4k_banks != 0 {
                 let ex_offset_0 = usize::from(tile_y) * 32 + usize::from(tile_x_0);
                 #[cfg(feature = "mapper-all")]
-                let ex_byte_0 = nes.nes_mapper.mapper5.exram[ex_offset_0];
+                let ex_byte_0 = match &nes.nes_mapper.state {
+                    crate::mapper_state::MapperState::Mapper5(state) => state.exram[ex_offset_0],
+                    _ => 0,
+                };
                 #[cfg(not(feature = "mapper-all"))]
                 let ex_byte_0 = 0;
                 let ex_bank_0 = (u16::from(ex_byte_0 & 0x3f)

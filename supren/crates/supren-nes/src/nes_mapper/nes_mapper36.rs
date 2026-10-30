@@ -14,19 +14,21 @@ pub struct mapper36_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper36_update_banks(nes: &mut nes) {
-    let state = nes.nes_mapper.mapper36;
-    let prg32 = (state.prg_bank_count / 4).max(1);
-    let chr8 = (state.chr_bank_count / 8).max(1);
-    nes_load_prgrom_32k(
-        0_u8,
-        u16::from((state.reg >> 6) & 1) % u16::from(prg32),
-        nes,
-    );
-    nes_load_chrrom_8k(0_u8, u16::from((state.reg >> 4) & 1) % u16::from(chr8), nes);
+    unsafe {
+        let state = *nes.nes_mapper.state.mapper36_ref();
+        let prg32 = (state.prg_bank_count / 4).max(1);
+        let chr8 = (state.chr_bank_count / 8).max(1);
+        nes_load_prgrom_32k(
+            0_u8,
+            u16::from((state.reg >> 6) & 1) % u16::from(prg32),
+            nes,
+        );
+        nes_load_chrrom_8k(0_u8, u16::from((state.reg >> 4) & 1) % u16::from(chr8), nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper36 = mapper36_t {
+        *nes.nes_mapper.state.mapper36() = mapper36_t {
             reg: 0,
             prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
             chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
@@ -36,7 +38,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        nes.nes_mapper.mapper36.reg = data;
+        nes.nes_mapper.state.mapper36().reg = data;
         mapper36_update_banks(nes);
     }
 }

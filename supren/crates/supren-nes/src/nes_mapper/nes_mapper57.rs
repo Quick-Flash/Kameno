@@ -23,7 +23,7 @@ pub struct mapper57_register_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper57_update(nes: &mut nes) {
     unsafe {
-        let [reg0, reg1] = nes.nes_mapper.mapper57.reg;
+        let [reg0, reg1] = nes.nes_mapper.state.mapper57_ref().reg;
         if nes.nes_rom.four_screen == 0 {
             nes_ppu_screen_mirrors(
                 nes,
@@ -54,7 +54,7 @@ unsafe fn mapper57_update(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper57 = mapper57_register_t { reg: [0; 2] };
+        *nes.nes_mapper.state.mapper57() = mapper57_register_t { reg: [0; 2] };
         mapper57_update(nes);
     }
 }
@@ -62,10 +62,10 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address as u32 & 0x8800_u32 {
             32768 => {
-                nes.nes_mapper.mapper57.reg[0_usize] = data;
+                nes.nes_mapper.state.mapper57().reg[0_usize] = data;
             }
             34816 => {
-                nes.nes_mapper.mapper57.reg[1_usize] = data;
+                nes.nes_mapper.state.mapper57().reg[1_usize] = data;
             }
             _ => return,
         }

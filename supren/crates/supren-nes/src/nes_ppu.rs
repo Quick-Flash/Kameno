@@ -72,133 +72,40 @@ impl<'a> PpuMemoryBus<'a> {
         )
     }
 
+    #[cfg(feature = "mapper-all")]
     #[inline]
     fn inline_chr_ram_read(&self, slot: usize, offset: usize) -> Option<u8> {
         let index = self.chr_offsets[slot] as usize + offset;
-        #[cfg(feature = "mapper-all")]
-        match self.rom_info.mapper_number {
-            4 => return Some(self.protection_ram[index]),
-            6 => return Some(self.mapper.mapper6.chr_ram[index]),
-            1 => return Some(self.mapper.mapper1.chr_ram[index]),
-            19 => return Some(self.ppu.ppu_vram[index / PPU_BANK_SIZE][index % PPU_BANK_SIZE]),
-            245 => return Some(self.mapper.mapper245.chr_ram[index]),
-            13 => return Some(self.mapper.mapper13.chr_ram[index]),
-            74 => return Some(self.mapper.mapper74.chr_ram[index]),
-            30 => return Some(self.mapper.mapper30.chr_ram[index]),
-            253 => return Some(self.mapper.mapper253.chr_ram[index]),
-            168 => return Some(self.mapper.mapper168.chr_ram[index]),
-            165 => return Some(self.mapper.mapper165.chr_ram[index]),
-            192 => return Some(self.mapper.mapper192.chr_ram[index]),
-            195 => return Some(self.mapper.mapper195.chr_ram[index]),
-            199 => return Some(self.mapper.mapper199.chr_ram[index]),
-            96 => return Some(self.mapper.mapper96.chr_ram[index]),
-            119 => return Some(self.mapper.mapper119.chr_ram[index]),
-            176 => return Some(self.mapper.mapper176.wram[index]),
-            191 => return Some(self.mapper.mapper191.chr_ram[index]),
-            77 => return Some(self.mapper.mapper77.chr_ram[index]),
-            85 => return Some(self.mapper.mapper85.chr_ram[index]),
-            163 => return Some(self.mapper.mapper163.chr_ram[index]),
-            254 => return Some(self.mapper.mapper254.chr_ram[index]),
-            _ => {}
-        }
+        Some(match self.rom_info.mapper_number {
+            4 => self.protection_ram[index],
+            19 => self.ppu.ppu_vram[index / PPU_BANK_SIZE][index % PPU_BANK_SIZE],
+            _ => self.mapper.state.chr_ram()?[index],
+        })
+    }
+    #[cfg(not(feature = "mapper-all"))]
+    #[inline]
+    fn inline_chr_ram_read(&self, _slot: usize, _offset: usize) -> Option<u8> {
         None
     }
 
+    #[cfg(feature = "mapper-all")]
     #[inline]
     fn inline_chr_ram_write(&mut self, slot: usize, offset: usize, value: u8) -> bool {
         let index = self.chr_offsets[slot] as usize + offset;
-        #[cfg(feature = "mapper-all")]
-        match self.rom_info.mapper_number {
-            4 => {
-                self.protection_ram[index] = value;
-                return true;
-            }
-            6 => {
-                self.mapper.mapper6.chr_ram[index] = value;
-                return true;
-            }
-            1 => {
-                self.mapper.mapper1.chr_ram[index] = value;
-                return true;
-            }
-            19 => {
-                self.ppu.ppu_vram[index / PPU_BANK_SIZE][index % PPU_BANK_SIZE] = value;
-                return true;
-            }
-            245 => {
-                self.mapper.mapper245.chr_ram[index] = value;
-                return true;
-            }
-            13 => {
-                self.mapper.mapper13.chr_ram[index] = value;
-                return true;
-            }
-            74 => {
-                self.mapper.mapper74.chr_ram[index] = value;
-                return true;
-            }
-            30 => {
-                self.mapper.mapper30.chr_ram[index] = value;
-                return true;
-            }
-            253 => {
-                self.mapper.mapper253.chr_ram[index] = value;
-                return true;
-            }
-            168 => {
-                self.mapper.mapper168.chr_ram[index] = value;
-                return true;
-            }
-            165 => {
-                self.mapper.mapper165.chr_ram[index] = value;
-                return true;
-            }
-            192 => {
-                self.mapper.mapper192.chr_ram[index] = value;
-                return true;
-            }
-            195 => {
-                self.mapper.mapper195.chr_ram[index] = value;
-                return true;
-            }
-            199 => {
-                self.mapper.mapper199.chr_ram[index] = value;
-                return true;
-            }
-            96 => {
-                self.mapper.mapper96.chr_ram[index] = value;
-                return true;
-            }
-            119 => {
-                self.mapper.mapper119.chr_ram[index] = value;
-                return true;
-            }
-            176 => {
-                self.mapper.mapper176.wram[index] = value;
-                return true;
-            }
-            191 => {
-                self.mapper.mapper191.chr_ram[index] = value;
-                return true;
-            }
-            77 => {
-                self.mapper.mapper77.chr_ram[index] = value;
-                return true;
-            }
-            85 => {
-                self.mapper.mapper85.chr_ram[index] = value;
-                return true;
-            }
-            163 => {
-                self.mapper.mapper163.chr_ram[index] = value;
-                return true;
-            }
-            254 => {
-                self.mapper.mapper254.chr_ram[index] = value;
-                return true;
-            }
-            _ => {}
-        }
+        let cell = match self.rom_info.mapper_number {
+            4 => &mut self.protection_ram[index],
+            19 => &mut self.ppu.ppu_vram[index / PPU_BANK_SIZE][index % PPU_BANK_SIZE],
+            _ => match self.mapper.state.chr_ram_mut() {
+                Some(ram) => &mut ram[index],
+                None => return false,
+            },
+        };
+        *cell = value;
+        true
+    }
+    #[cfg(not(feature = "mapper-all"))]
+    #[inline]
+    fn inline_chr_ram_write(&mut self, _slot: usize, _offset: usize, _value: u8) -> bool {
         false
     }
 
@@ -215,7 +122,10 @@ impl<'a> PpuMemoryBus<'a> {
             PpuNameBank::Mapper5Exram => {
                 #[cfg(feature = "mapper-all")]
                 {
-                    self.mapper.mapper5.exram[offset]
+                    match &self.mapper.state {
+                        crate::mapper_state::MapperState::Mapper5(state) => state.exram[offset],
+                        _ => 0,
+                    }
                 }
                 #[cfg(not(feature = "mapper-all"))]
                 {
@@ -225,7 +135,10 @@ impl<'a> PpuMemoryBus<'a> {
             PpuNameBank::Mapper5Fill => {
                 #[cfg(feature = "mapper-all")]
                 {
-                    self.mapper.mapper5.fill_nt[offset]
+                    match &self.mapper.state {
+                        crate::mapper_state::MapperState::Mapper5(state) => state.fill_nt[offset],
+                        _ => 0,
+                    }
                 }
                 #[cfg(not(feature = "mapper-all"))]
                 {
@@ -242,14 +155,14 @@ impl<'a> PpuMemoryBus<'a> {
             PpuNameBank::ChrRom(_) => {}
             PpuNameBank::Mapper5Exram => {
                 #[cfg(feature = "mapper-all")]
-                {
-                    self.mapper.mapper5.exram[offset] = value;
+                if let crate::mapper_state::MapperState::Mapper5(state) = &mut self.mapper.state {
+                    state.exram[offset] = value;
                 }
             }
             PpuNameBank::Mapper5Fill => {
                 #[cfg(feature = "mapper-all")]
-                {
-                    self.mapper.mapper5.fill_nt[offset] = value;
+                if let crate::mapper_state::MapperState::Mapper5(state) = &mut self.mapper.state {
+                    state.fill_nt[offset] = value;
                 }
             }
         }
@@ -358,9 +271,9 @@ impl<'a> PpuMemoryBus<'a> {
     #[inline(always)]
     fn notify_mapper4_address(&mut self, irq_pending: &mut u8, address: u16) {
         #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-        if self.rom_info.mapper_number == 4 {
+        if let crate::mapper_state::MapperState::Mapper4(state) = &mut self.mapper.state {
             crate::nes_mapper::nes_mapper4::nes_mapper4_ppu_address_state(
-                &mut self.mapper.mapper4,
+                state,
                 irq_pending,
                 &mut self.mapper.mapper_cpu_clock,
                 address,

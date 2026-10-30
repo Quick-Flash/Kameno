@@ -33,18 +33,22 @@ pub struct mapper12_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper12_chr(nes: &mut nes, slot: u8, mut page: u16) {
-    let state = nes.nes_mapper.mapper12;
-    if slot < 4 && state.chr_selection & 0x01 != 0 || slot >= 4 && state.chr_selection & 0x10 != 0 {
-        page = page.wrapping_add(0x100);
+    unsafe {
+        let state = *nes.nes_mapper.state.mapper12_ref();
+        if slot < 4 && state.chr_selection & 0x01 != 0
+            || slot >= 4 && state.chr_selection & 0x10 != 0
+        {
+            page = page.wrapping_add(0x100);
+        }
+        if state.chr_bank_count != 0 {
+            page %= state.chr_bank_count;
+        }
+        nes_load_chrrom_1k(slot, page, nes);
     }
-    if state.chr_bank_count != 0 {
-        page %= state.chr_bank_count;
-    }
-    nes_load_chrrom_1k(slot, page, nes);
 }
 unsafe fn mapper12_update_banks(nes: &mut nes) {
     unsafe {
-        let state = nes.nes_mapper.mapper12;
+        let state = *nes.nes_mapper.state.mapper12_ref();
         let prg_mode = state.bank_select & 0x40 == 0;
         let chr_mode = state.bank_select & 0x80 == 0;
         let last = state.prg_bank_count.wrapping_sub(1);
@@ -102,7 +106,7 @@ unsafe fn mapper12_update_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        let state = &mut nes.nes_mapper.mapper12;
+        let state = nes.nes_mapper.state.mapper12();
         *state = mapper12_t {
             bank_select: 0,
             bank_values: [0, 0, 0, 0, 0, 0, 0, 1],
@@ -129,20 +133,20 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address & 0xe001 {
             32768 => {
-                nes.nes_mapper.mapper12.bank_select = data;
+                nes.nes_mapper.state.mapper12().bank_select = data;
                 mapper12_update_banks(nes);
             }
             32769 => {
-                let reg = nes.nes_mapper.mapper12.bank_select & 0x07;
-                nes.nes_mapper.mapper12.bank_values[usize::from(reg)] = data;
+                let reg = nes.nes_mapper.state.mapper12_ref().bank_select & 0x07;
+                nes.nes_mapper.state.mapper12().bank_values[usize::from(reg)] = data;
                 mapper12_update_banks(nes);
             }
             40960 => {
-                nes.nes_mapper.mapper12.mirroring = data & 1;
+                nes.nes_mapper.state.mapper12().mirroring = data & 1;
                 if nes.nes_rom.four_screen == 0 {
                     nes_ppu_screen_mirrors(
                         nes,
-                        if nes.nes_mapper.mapper12.mirroring != 0 {
+                        if nes.nes_mapper.state.mapper12_ref().mirroring != 0 {
                             NES_MIRROR_HORIZONTAL
                         } else {
                             NES_MIRROR_VERTICAL
@@ -151,17 +155,17 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 }
             }
             49152 => {
-                nes.nes_mapper.mapper12.irq_latch = data;
+                nes.nes_mapper.state.mapper12().irq_latch = data;
             }
             49153 => {
-                nes.nes_mapper.mapper12.irq_reload = 1_u8;
+                nes.nes_mapper.state.mapper12().irq_reload = 1_u8;
             }
             57344 => {
-                nes.nes_mapper.mapper12.irq_enabled = 0_u8;
+                nes.nes_mapper.state.mapper12().irq_enabled = 0_u8;
                 nes.nes_cpu.irq_pending = 0_u8;
             }
             57345 => {
-                nes.nes_mapper.mapper12.irq_enabled = 1_u8;
+                nes.nes_mapper.state.mapper12().irq_enabled = 1_u8;
             }
             40961 | _ => {}
         };
@@ -169,23 +173,30 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        nes.nes_mapper.mapper12.chr_selection = data;
+        nes.nes_mapper.state.mapper12().chr_selection = data;
         mapper12_update_banks(nes);
     }
 }
 pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
-    if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
-        return;
+    unsafe {
+        if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
+            return;
+        }
+        if nes.nes_mapper.state.mapper12_ref().irq_counter == 0
+            || nes.nes_mapper.state.mapper12_ref().irq_reload != 0
+        {
+            nes.nes_mapper.state.mapper12().irq_counter = nes.nes_mapper.state.mapper12().irq_latch;
+        } else {
+            nes.nes_mapper.state.mapper12().irq_counter =
+                nes.nes_mapper.state.mapper12().irq_counter.wrapping_sub(1);
+        }
+        if nes.nes_mapper.state.mapper12_ref().irq_counter == 0
+            && nes.nes_mapper.state.mapper12_ref().irq_enabled != 0
+        {
+            nes_cpu_irq(nes);
+        }
+        nes.nes_mapper.state.mapper12().irq_reload = 0_u8;
     }
-    if nes.nes_mapper.mapper12.irq_counter == 0 || nes.nes_mapper.mapper12.irq_reload != 0 {
-        nes.nes_mapper.mapper12.irq_counter = nes.nes_mapper.mapper12.irq_latch;
-    } else {
-        nes.nes_mapper.mapper12.irq_counter = nes.nes_mapper.mapper12.irq_counter.wrapping_sub(1);
-    }
-    if nes.nes_mapper.mapper12.irq_counter == 0 && nes.nes_mapper.mapper12.irq_enabled != 0 {
-        nes_cpu_irq(nes);
-    }
-    nes.nes_mapper.mapper12.irq_reload = 0_u8;
 }
 pub unsafe fn nes_mapper12_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M12Init);

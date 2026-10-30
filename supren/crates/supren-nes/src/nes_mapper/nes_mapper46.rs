@@ -15,17 +15,19 @@ pub struct mapper46_reg_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper46_update(nes: &mut nes) {
-    let state = nes.nes_mapper.mapper46;
-    let prg: u16 = (u16::from(state.outer_prg) << 1) | (u16::from(state.inner_prg) & 1);
-    let chr: u8 = (state.outer_chr << 1) | (state.inner_chr & 1);
-    nes_load_prgrom_32k(0_u8, prg, nes);
-    if nes.nes_rom.chr_rom_size != 0 {
-        nes_load_chrrom_8k(0_u8, chr as u16, nes);
+    unsafe {
+        let state = *nes.nes_mapper.state.mapper46_ref();
+        let prg: u16 = (u16::from(state.outer_prg) << 1) | (u16::from(state.inner_prg) & 1);
+        let chr: u8 = (state.outer_chr << 1) | (state.inner_chr & 1);
+        nes_load_prgrom_32k(0_u8, prg, nes);
+        if nes.nes_rom.chr_rom_size != 0 {
+            nes_load_chrrom_8k(0_u8, chr as u16, nes);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper46 = mapper46_reg_t {
+        *nes.nes_mapper.state.mapper46() = mapper46_reg_t {
             outer_prg: 0,
             outer_chr: 0,
             inner_prg: 0,
@@ -36,15 +38,15 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        nes.nes_mapper.mapper46.outer_prg = (data as u32 & 0xf_u32) as u8;
-        nes.nes_mapper.mapper46.outer_chr = (data >> 4) & 0xf;
+        nes.nes_mapper.state.mapper46().outer_prg = (data as u32 & 0xf_u32) as u8;
+        nes.nes_mapper.state.mapper46().outer_chr = (data >> 4) & 0xf;
         mapper46_update(nes);
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        nes.nes_mapper.mapper46.inner_prg = (data as u32 & 0x1_u32) as u8;
-        nes.nes_mapper.mapper46.inner_chr = (data >> 4) & 1;
+        nes.nes_mapper.state.mapper46().inner_prg = (data as u32 & 0x1_u32) as u8;
+        nes.nes_mapper.state.mapper46().inner_chr = (data >> 4) & 1;
         mapper46_update(nes);
     }
 }

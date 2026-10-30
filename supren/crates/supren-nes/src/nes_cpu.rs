@@ -53,7 +53,7 @@ pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a nes, bank: usize) -> Option<&'a [u
     #[cfg(target_os = "none")]
     let image: &[u8] = &[];
     #[cfg(feature = "mapper-all")]
-    let mapper31 = nes.nes_mapper.mapper31.prg_buf.as_slice();
+    let mapper31 = nes.nes_mapper.state.mapper31_prg_buf();
     #[cfg(not(feature = "mapper-all"))]
     let mapper31: &[u8] = &[];
     nes_prg_bank_slice_parts(&nes.nes_cpu.prg_banks, mapper31, image, &nes.nes_rom, bank)
@@ -153,11 +153,11 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
     }
     if address >= 0x8000 {
         #[cfg(feature = "mapper-all")]
-        let mapper_read_prg = nes.nes_mapper.mapper_read_prg;
-        #[cfg(feature = "mapper-all")]
-        let mapper235 = &mut nes.nes_mapper.mapper235;
-        #[cfg(feature = "mapper-all")]
-        let mapper31 = nes.nes_mapper.mapper31.prg_buf.as_slice();
+        let (mapper31, mapper235): (&[u8], _) = match &mut nes.nes_mapper.state {
+            crate::mapper_state::MapperState::Mapper31(state) => (&state.prg_buf, None),
+            crate::mapper_state::MapperState::Mapper235(state) => (&[], Some(state)),
+            _ => (&[], None),
+        };
         #[cfg(not(feature = "mapper-all"))]
         let mapper31: &[u8] = &[];
         #[cfg(not(target_os = "none"))]
@@ -171,8 +171,6 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
             &nes.nes_rom,
             nes.bus.host,
             &nes.prg_offsets,
-            #[cfg(feature = "mapper-all")]
-            mapper_read_prg,
             #[cfg(feature = "mapper-all")]
             mapper235,
             address,
@@ -242,15 +240,16 @@ fn nes_read_prg_cpu_parts(
     rom_info: &crate::nes::nes_rom_info,
     host: Option<&dyn crate::bus::BusHost>,
     prg_offsets: &[u32; 4],
-    #[cfg(feature = "mapper-all")] mapper_read_prg: Option<
-        fn(&mut crate::nes_mapper::nes_mapper235::mapper235_t, u16) -> Option<u8>,
+    #[cfg(feature = "mapper-all")] mapper235: Option<
+        &mut crate::nes_mapper::nes_mapper235::mapper235_t,
     >,
-    #[cfg(feature = "mapper-all")] mapper235: &mut crate::nes_mapper::nes_mapper235::mapper235_t,
     address: u16,
 ) -> u8 {
     #[cfg(feature = "mapper-all")]
-    if let Some(read) = mapper_read_prg {
-        if let Some(value) = read(mapper235, address) {
+    if let Some(mapper235) = mapper235 {
+        if let Some(value) =
+            crate::nes_mapper::nes_mapper235::nes_mapper_read_prg(mapper235, address)
+        {
             return value;
         }
         let bank = usize::from((address >> 13) & 3);
@@ -479,14 +478,17 @@ fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
             } else if address as i32 == 0x4014_i32 {
                 let dma_odd_cycle: u8 = (nes.nes_cpu.cycles as u32 & 1_u32) as u8;
                 #[cfg(feature = "mapper-all")]
-                let mapper_prg_read = nes.nes_mapper.mapper_read_prg.is_some();
+                let mapper_prg_read = matches!(
+                    nes.nes_mapper.state,
+                    crate::mapper_state::MapperState::Mapper235(_)
+                );
                 #[cfg(not(feature = "mapper-all"))]
                 let mapper_prg_read = false;
                 let copied_page = if nes_dma_needs_bus_read(mapper_prg_read, nes.bus.host, data) {
                     false
                 } else {
                     #[cfg(feature = "mapper-all")]
-                    let mapper31 = nes.nes_mapper.mapper31.prg_buf.as_slice();
+                    let mapper31 = nes.nes_mapper.state.mapper31_prg_buf();
                     #[cfg(not(feature = "mapper-all"))]
                     let mapper31: &[u8] = &[];
                     #[cfg(not(target_os = "none"))]
@@ -1985,7 +1987,9 @@ mod bus_callback_tests {
 
         #[cfg(feature = "mapper-all")]
         {
-            let last_bank = &mut nes.nes_mapper.mapper31.prg_buf[3 * 0x2000..];
+            nes.nes_mapper.state.select(31);
+            // SAFETY: mapper 31 was just selected.
+            let last_bank = unsafe { &mut nes.nes_mapper.state.mapper31().prg_buf[3 * 0x2000..] };
             last_bank.fill(0x5a);
             nes.nes_cpu.prg_banks[3] = crate::nes::PrgBank::Mapper31(3);
             let bank = nes_prg_bank_slice(&nes, 3).expect("last Mapper 31 bank");
@@ -2263,7 +2267,9 @@ mod bus_callback_tests {
         }));
         let mut nes = new_context();
         nes.nes_rom.mapper_number = 1;
-        nes.nes_mapper.mapper1.prg_bank = 0x10;
+        nes.nes_mapper.state.select(1);
+        // SAFETY: mapper 1 was just selected.
+        unsafe { nes.nes_mapper.state.mapper1().prg_bank = 0x10 };
         install_bus(&mut *nes, &bus, false);
 
         assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0);
@@ -2271,7 +2277,8 @@ mod bus_callback_tests {
         assert!(bus.borrow().ram_reads.is_empty());
         assert!(bus.borrow().ram_writes.is_empty());
 
-        nes.nes_mapper.mapper1.prg_bank = 0;
+        // SAFETY: mapper 1 is selected.
+        unsafe { nes.nes_mapper.state.mapper1().prg_bank = 0 };
         assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0x5a);
         nes_write_cpu(&mut *nes, 0x6001, 0x33);
         assert_eq!(bus.borrow().ram_writes, [(1, 0x33)]);

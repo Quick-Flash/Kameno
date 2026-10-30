@@ -12,13 +12,15 @@ pub struct mapper171_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper171_apply(nes: &mut nes) {
-    let chr = nes.nes_mapper.mapper171.chr;
-    nes_load_chrrom_4k(0_u8, chr[0_usize] as u16, nes);
-    nes_load_chrrom_4k(1_u8, chr[1_usize] as u16, nes);
+    unsafe {
+        let chr = nes.nes_mapper.state.mapper171_ref().chr;
+        nes_load_chrrom_4k(0_u8, chr[0_usize] as u16, nes);
+        nes_load_chrrom_4k(1_u8, chr[1_usize] as u16, nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper171 = mapper171_t { chr: [0; 2] };
+        *nes.nes_mapper.state.mapper171() = mapper171_t { chr: [0; 2] };
         nes_load_prgrom_32k(0_u8, 0_u16, nes);
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         mapper171_apply(nes);
@@ -30,9 +32,9 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             return;
         }
         if address as u32 & 0xf080_u32 == 0xf000_u32 {
-            nes.nes_mapper.mapper171.chr[0_usize] = data;
+            nes.nes_mapper.state.mapper171().chr[0_usize] = data;
         } else {
-            nes.nes_mapper.mapper171.chr[1_usize] = data;
+            nes.nes_mapper.state.mapper171().chr[1_usize] = data;
         }
         mapper171_apply(nes);
     }

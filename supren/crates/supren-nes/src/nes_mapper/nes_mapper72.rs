@@ -13,26 +13,30 @@ pub struct mapper72_reg_t {
 }
 pub const NES_OK: i32 = 0_i32;
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper72 = mapper72_reg_t { prg: 0, chr: 0 };
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(
-        1_u8,
-        u16::from(nes.nes_rom.prg_rom_size).wrapping_sub(1),
-        nes,
-    );
-    if nes.nes_rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        *nes.nes_mapper.state.mapper72() = mapper72_reg_t { prg: 0, chr: 0 };
+        nes_load_prgrom_16k(0_u8, 0_u16, nes);
+        nes_load_prgrom_16k(
+            1_u8,
+            u16::from(nes.nes_rom.prg_rom_size).wrapping_sub(1),
+            nes,
+        );
+        if nes.nes_rom.chr_rom_size > 0 {
+            nes_load_chrrom_8k(0_u8, 0_u16, nes);
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    if data & 0x80 != 0 {
-        nes.nes_mapper.mapper72.prg = data & 0xf;
-        nes_load_prgrom_16k(0_u8, nes.nes_mapper.mapper72.prg as u16, nes);
-    }
-    if data & 0x40 != 0 {
-        nes.nes_mapper.mapper72.chr = data & 0xf;
-        if nes.nes_rom.chr_rom_size > 0 {
-            nes_load_chrrom_8k(0_u8, nes.nes_mapper.mapper72.chr as u16, nes);
+    unsafe {
+        if data & 0x80 != 0 {
+            nes.nes_mapper.state.mapper72().prg = data & 0xf;
+            nes_load_prgrom_16k(0_u8, nes.nes_mapper.state.mapper72_ref().prg as u16, nes);
+        }
+        if data & 0x40 != 0 {
+            nes.nes_mapper.state.mapper72().chr = data & 0xf;
+            if nes.nes_rom.chr_rom_size > 0 {
+                nes_load_chrrom_8k(0_u8, nes.nes_mapper.state.mapper72_ref().chr as u16, nes);
+            }
         }
     }
 }

@@ -29,14 +29,20 @@ pub const NES_OK: i32 = 0_i32;
     unsafe(link_section = ".nes_ramfunc.nes_mapper9.mapper9_update_prg")
 )]
 unsafe fn mapper9_update_prg(nes: &mut nes) {
-    let num_8k = nes.nes_rom.prg_rom_size.wrapping_mul(2);
-    if num_8k < 4 {
-        return;
+    unsafe {
+        let num_8k = nes.nes_rom.prg_rom_size.wrapping_mul(2);
+        if num_8k < 4 {
+            return;
+        }
+        nes_load_prgrom_8k(
+            0_u8,
+            u16::from(nes.nes_mapper.state.mapper9_ref().prg) % num_8k,
+            nes,
+        );
+        nes_load_prgrom_8k(1_u8, num_8k.wrapping_sub(3) % num_8k, nes);
+        nes_load_prgrom_8k(2_u8, num_8k.wrapping_sub(2) % num_8k, nes);
+        nes_load_prgrom_8k(3_u8, num_8k.wrapping_sub(1), nes);
     }
-    nes_load_prgrom_8k(0_u8, u16::from(nes.nes_mapper.mapper9.prg) % num_8k, nes);
-    nes_load_prgrom_8k(1_u8, num_8k.wrapping_sub(3) % num_8k, nes);
-    nes_load_prgrom_8k(2_u8, num_8k.wrapping_sub(2) % num_8k, nes);
-    nes_load_prgrom_8k(3_u8, num_8k.wrapping_sub(1), nes);
 }
 #[cfg_attr(
     target_os = "none",
@@ -44,7 +50,7 @@ unsafe fn mapper9_update_prg(nes: &mut nes) {
 )]
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper9 = mapper9_reg_t {
+        *nes.nes_mapper.state.mapper9() = mapper9_reg_t {
             prg: 0,
             creg: [0; 4],
             latch0: 1,
@@ -56,12 +62,16 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
         mapper9_update_prg(nes);
         nes_load_chrrom_4k(
             0_u8,
-            u16::from(nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0 & 1)]),
+            u16::from(
+                nes.nes_mapper.state.mapper9_ref().creg
+                    [usize::from(nes.nes_mapper.state.mapper9_ref().latch0 & 1)],
+            ),
             nes,
         );
         nes_load_chrrom_4k(
             1_u8,
-            nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)] as u16,
+            nes.nes_mapper.state.mapper9_ref().creg
+                [2 + usize::from(nes.nes_mapper.state.mapper9_ref().latch1 & 1)] as u16,
             nes,
         );
         let mirror_type = if nes.nes_rom.mirroring_type != 0 {
@@ -80,41 +90,46 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address & 0xf000 {
             40960 => {
-                nes.nes_mapper.mapper9.prg = data & 0x0f;
+                nes.nes_mapper.state.mapper9().prg = data & 0x0f;
                 mapper9_update_prg(nes);
             }
             45056 => {
-                nes.nes_mapper.mapper9.creg[0] = data & 0x1f;
+                nes.nes_mapper.state.mapper9().creg[0] = data & 0x1f;
                 nes_load_chrrom_4k(
                     0_u8,
                     u16::from(
-                        nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0 & 1)],
+                        nes.nes_mapper.state.mapper9_ref().creg
+                            [usize::from(nes.nes_mapper.state.mapper9_ref().latch0 & 1)],
                     ),
                     nes,
                 );
             }
             49152 => {
-                nes.nes_mapper.mapper9.creg[1] = data & 0x1f;
+                nes.nes_mapper.state.mapper9().creg[1] = data & 0x1f;
                 nes_load_chrrom_4k(
                     0_u8,
-                    nes.nes_mapper.mapper9.creg[usize::from(nes.nes_mapper.mapper9.latch0)] as u16,
+                    nes.nes_mapper.state.mapper9_ref().creg
+                        [usize::from(nes.nes_mapper.state.mapper9_ref().latch0)]
+                        as u16,
                     nes,
                 );
             }
             53248 => {
-                nes.nes_mapper.mapper9.creg[2] = data & 0x1f;
+                nes.nes_mapper.state.mapper9().creg[2] = data & 0x1f;
                 nes_load_chrrom_4k(
                     1_u8,
-                    nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)]
+                    nes.nes_mapper.state.mapper9_ref().creg
+                        [2 + usize::from(nes.nes_mapper.state.mapper9_ref().latch1 & 1)]
                         as u16,
                     nes,
                 );
             }
             57344 => {
-                nes.nes_mapper.mapper9.creg[3] = data & 0x1f;
+                nes.nes_mapper.state.mapper9().creg[3] = data & 0x1f;
                 nes_load_chrrom_4k(
                     1_u8,
-                    nes.nes_mapper.mapper9.creg[2 + usize::from(nes.nes_mapper.mapper9.latch1 & 1)]
+                    nes.nes_mapper.state.mapper9_ref().creg
+                        [2 + usize::from(nes.nes_mapper.state.mapper9_ref().latch1 & 1)]
                         as u16,
                     nes,
                 );
@@ -138,18 +153,36 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_ppu")
 )]
 pub(crate) unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
-    if address == 0x0fd8 {
-        nes.nes_mapper.mapper9.latch0 = 0_u8;
-        nes_load_chrrom_4k(0_u8, nes.nes_mapper.mapper9.creg[0_usize] as u16, nes);
-    } else if address == 0x0fe8 {
-        nes.nes_mapper.mapper9.latch0 = 1_u8;
-        nes_load_chrrom_4k(0_u8, nes.nes_mapper.mapper9.creg[1_usize] as u16, nes);
-    } else if (0x1fd8..=0x1fdf).contains(&address) {
-        nes.nes_mapper.mapper9.latch1 = 0_u8;
-        nes_load_chrrom_4k(1_u8, nes.nes_mapper.mapper9.creg[2_usize] as u16, nes);
-    } else if (0x1fe8..=0x1fef).contains(&address) {
-        nes.nes_mapper.mapper9.latch1 = 1_u8;
-        nes_load_chrrom_4k(1_u8, nes.nes_mapper.mapper9.creg[3_usize] as u16, nes);
+    unsafe {
+        if address == 0x0fd8 {
+            nes.nes_mapper.state.mapper9().latch0 = 0_u8;
+            nes_load_chrrom_4k(
+                0_u8,
+                nes.nes_mapper.state.mapper9_ref().creg[0_usize] as u16,
+                nes,
+            );
+        } else if address == 0x0fe8 {
+            nes.nes_mapper.state.mapper9().latch0 = 1_u8;
+            nes_load_chrrom_4k(
+                0_u8,
+                nes.nes_mapper.state.mapper9_ref().creg[1_usize] as u16,
+                nes,
+            );
+        } else if (0x1fd8..=0x1fdf).contains(&address) {
+            nes.nes_mapper.state.mapper9().latch1 = 0_u8;
+            nes_load_chrrom_4k(
+                1_u8,
+                nes.nes_mapper.state.mapper9_ref().creg[2_usize] as u16,
+                nes,
+            );
+        } else if (0x1fe8..=0x1fef).contains(&address) {
+            nes.nes_mapper.state.mapper9().latch1 = 1_u8;
+            nes_load_chrrom_4k(
+                1_u8,
+                nes.nes_mapper.state.mapper9_ref().creg[3_usize] as u16,
+                nes,
+            );
+        }
     }
 }
 #[cfg_attr(

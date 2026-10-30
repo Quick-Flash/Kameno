@@ -22,17 +22,19 @@ pub struct mapper242_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper242_apply(nes: &mut nes) {
-    let page = nes.nes_mapper.mapper242.page;
-    nes_load_prgrom_16k(0_u8, ((page as i32) << 1_i32) as u16, nes);
-    nes_load_prgrom_16k(
-        1_u8,
-        (((page as i32) << 1_i32) as u32).wrapping_add(1_u32) as u16,
-        nes,
-    );
+    unsafe {
+        let page = nes.nes_mapper.state.mapper242_ref().page;
+        nes_load_prgrom_16k(0_u8, ((page as i32) << 1_i32) as u16, nes);
+        nes_load_prgrom_16k(
+            1_u8,
+            (((page as i32) << 1_i32) as u32).wrapping_add(1_u32) as u16,
+            nes,
+        );
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper242 = mapper242_t { page: 0 };
+        *nes.nes_mapper.state.mapper242() = mapper242_t { page: 0 };
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         mapper242_apply(nes);
         if nes.nes_rom.four_screen as i32 == 0_i32 {
@@ -42,7 +44,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     unsafe {
-        nes.nes_mapper.mapper242.page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
+        nes.nes_mapper.state.mapper242().page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
         mapper242_apply(nes);
         if nes.nes_rom.four_screen as i32 == 0_i32 {
             nes_ppu_screen_mirrors(

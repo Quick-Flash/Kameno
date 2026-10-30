@@ -26,7 +26,7 @@ pub struct mapper137_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper137_update_banks(nes: &mut nes) {
     unsafe {
-        let m = nes.nes_mapper.mapper137;
+        let m = *nes.nes_mapper.state.mapper137_ref();
         if m.prg_bank_count != 0 {
             let prg = m.regs[5] % m.prg_bank_count;
             let last: u8 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
@@ -70,7 +70,7 @@ unsafe fn mapper137_update_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper137 = mapper137_t {
+        *nes.nes_mapper.state.mapper137() = mapper137_t {
             regs: [0; 8],
             reg_sel: 0,
             prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
@@ -82,9 +82,9 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         if address as u32 & 0xff_u32 == 0_u32 {
-            nes.nes_mapper.mapper137.reg_sel = (data as u32 & 0x7_u32) as u8;
+            nes.nes_mapper.state.mapper137().reg_sel = (data as u32 & 0x7_u32) as u8;
         } else if address as u32 & 0xff_u32 == 0x1_u32 {
-            let m = &mut nes.nes_mapper.mapper137;
+            let m = nes.nes_mapper.state.mapper137();
             m.regs[m.reg_sel as usize] = data;
             mapper137_update_banks(nes);
         }

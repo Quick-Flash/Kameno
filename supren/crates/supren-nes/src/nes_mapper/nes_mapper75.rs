@@ -26,7 +26,7 @@ pub struct mapper75_register_t {
 pub const NES_OK: i32 = 0_i32;
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper75 = mapper75_register_t {
+        *nes.nes_mapper.state.mapper75() = mapper75_register_t {
             prg: [0; 3],
             chr_lo: [0; 2],
             chr_hi: [0; 2],
@@ -54,8 +54,12 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address as u32 & 0xf000_u32 {
             32768 => {
-                nes.nes_mapper.mapper75.prg[0] = data & 0xf;
-                nes_load_prgrom_8k(0_u8, u16::from(nes.nes_mapper.mapper75.prg[0]), nes);
+                nes.nes_mapper.state.mapper75().prg[0] = data & 0xf;
+                nes_load_prgrom_8k(
+                    0_u8,
+                    u16::from(nes.nes_mapper.state.mapper75_ref().prg[0]),
+                    nes,
+                );
             }
             36864 => {
                 nes_ppu_screen_mirrors(
@@ -66,56 +70,64 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                         NES_MIRROR_VERTICAL
                     },
                 );
-                nes.nes_mapper.mapper75.chr_hi[0] = (data >> 1) & 1;
-                nes.nes_mapper.mapper75.chr_hi[1] = (data >> 2) & 1;
+                nes.nes_mapper.state.mapper75().chr_hi[0] = (data >> 1) & 1;
+                nes.nes_mapper.state.mapper75().chr_hi[1] = (data >> 2) & 1;
                 if nes.nes_rom.chr_rom_size > 0 {
                     nes_load_chrrom_4k(
                         0_u8,
                         u16::from(
-                            (nes.nes_mapper.mapper75.chr_hi[0] << 4)
-                                | nes.nes_mapper.mapper75.chr_lo[0],
+                            (nes.nes_mapper.state.mapper75_ref().chr_hi[0] << 4)
+                                | nes.nes_mapper.state.mapper75_ref().chr_lo[0],
                         ),
                         nes,
                     );
                     nes_load_chrrom_4k(
                         1_u8,
                         u16::from(
-                            (nes.nes_mapper.mapper75.chr_hi[1] << 4)
-                                | nes.nes_mapper.mapper75.chr_lo[1],
+                            (nes.nes_mapper.state.mapper75_ref().chr_hi[1] << 4)
+                                | nes.nes_mapper.state.mapper75_ref().chr_lo[1],
                         ),
                         nes,
                     );
                 }
             }
             40960 => {
-                nes.nes_mapper.mapper75.prg[1] = data & 0xf;
-                nes_load_prgrom_8k(1_u8, u16::from(nes.nes_mapper.mapper75.prg[1]), nes);
+                nes.nes_mapper.state.mapper75().prg[1] = data & 0xf;
+                nes_load_prgrom_8k(
+                    1_u8,
+                    u16::from(nes.nes_mapper.state.mapper75_ref().prg[1]),
+                    nes,
+                );
             }
             49152 => {
-                nes.nes_mapper.mapper75.prg[2] = data & 0xf;
-                nes_load_prgrom_8k(2_u8, u16::from(nes.nes_mapper.mapper75.prg[2]), nes);
+                nes.nes_mapper.state.mapper75().prg[2] = data & 0xf;
+                nes_load_prgrom_8k(
+                    2_u8,
+                    u16::from(nes.nes_mapper.state.mapper75_ref().prg[2]),
+                    nes,
+                );
             }
             57344 => {
-                nes.nes_mapper.mapper75.chr_lo[0] = data & 0xf;
+                nes.nes_mapper.state.mapper75().chr_lo[0] = data & 0xf;
                 if nes.nes_rom.chr_rom_size > 0 {
                     nes_load_chrrom_4k(
                         0_u8,
                         u16::from(
-                            (nes.nes_mapper.mapper75.chr_hi[0] << 4)
-                                | nes.nes_mapper.mapper75.chr_lo[0],
+                            (nes.nes_mapper.state.mapper75_ref().chr_hi[0] << 4)
+                                | nes.nes_mapper.state.mapper75_ref().chr_lo[0],
                         ),
                         nes,
                     );
                 }
             }
             61440 => {
-                nes.nes_mapper.mapper75.chr_lo[1] = data & 0xf;
+                nes.nes_mapper.state.mapper75().chr_lo[1] = data & 0xf;
                 if nes.nes_rom.chr_rom_size > 0 {
                     nes_load_chrrom_4k(
                         1_u8,
                         u16::from(
-                            (nes.nes_mapper.mapper75.chr_hi[1] << 4)
-                                | nes.nes_mapper.mapper75.chr_lo[1],
+                            (nes.nes_mapper.state.mapper75_ref().chr_hi[1] << 4)
+                                | nes.nes_mapper.state.mapper75_ref().chr_lo[1],
                         ),
                         nes,
                     );

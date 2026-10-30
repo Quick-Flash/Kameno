@@ -26,7 +26,7 @@ pub struct mapper246_register_t {
 pub const NES_OK: i32 = 0_i32;
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper246 = mapper246_register_t {
+        *nes.nes_mapper.state.mapper246() = mapper246_register_t {
             prg: [0; 4],
             chr: [0; 4],
         };
@@ -55,29 +55,31 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 > 0x67ff_u32 {
-        return;
-    }
-    let reg: u8 = (address as u32 & 7_u32) as u8;
-    if reg as u32 <= 3_u32 {
-        nes.nes_mapper.mapper246.prg[reg as usize] = data;
-        nes_load_prgrom_8k(reg, data as u16, nes);
-    } else {
-        let slot: u8 = (reg as u32).wrapping_sub(4_u32) as u8;
-        nes.nes_mapper.mapper246.chr[slot as usize] = data;
-        if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
-            nes_load_chrrom_1k(
-                (slot as u32).wrapping_mul(2_u32) as u8,
-                (data as u16 as u32).wrapping_mul(2_u32) as u16,
-                nes,
-            );
-            nes_load_chrrom_1k(
-                (slot as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
-                (data as u16 as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u16,
-                nes,
-            );
+    unsafe {
+        if address as u32 > 0x67ff_u32 {
+            return;
         }
-    };
+        let reg: u8 = (address as u32 & 7_u32) as u8;
+        if reg as u32 <= 3_u32 {
+            nes.nes_mapper.state.mapper246().prg[reg as usize] = data;
+            nes_load_prgrom_8k(reg, data as u16, nes);
+        } else {
+            let slot: u8 = (reg as u32).wrapping_sub(4_u32) as u8;
+            nes.nes_mapper.state.mapper246().chr[slot as usize] = data;
+            if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+                nes_load_chrrom_1k(
+                    (slot as u32).wrapping_mul(2_u32) as u8,
+                    (data as u16 as u32).wrapping_mul(2_u32) as u16,
+                    nes,
+                );
+                nes_load_chrrom_1k(
+                    (slot as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
+                    (data as u16 as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u16,
+                    nes,
+                );
+            }
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
 pub unsafe fn nes_mapper246_init(nes: &mut nes) -> i32 {

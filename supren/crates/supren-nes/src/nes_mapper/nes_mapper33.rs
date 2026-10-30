@@ -22,20 +22,22 @@ pub struct mapper33_t {
 }
 pub const NES_OK: i32 = 0_i32;
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    nes.nes_mapper.mapper33 = mapper33_t { tc0690: 0 };
-    let prg_banks = nes.nes_rom.prg_rom_size.wrapping_mul(2);
-    nes_load_prgrom_8k(0_u8, 0_u16, nes);
-    nes_load_prgrom_8k(1_u8, 1_u16, nes);
-    nes_load_prgrom_8k(2_u8, prg_banks.wrapping_sub(2), nes);
-    nes_load_prgrom_8k(3_u8, prg_banks.wrapping_sub(1), nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    unsafe {
+        *nes.nes_mapper.state.mapper33() = mapper33_t { tc0690: 0 };
+        let prg_banks = nes.nes_rom.prg_rom_size.wrapping_mul(2);
+        nes_load_prgrom_8k(0_u8, 0_u16, nes);
+        nes_load_prgrom_8k(1_u8, 1_u16, nes);
+        nes_load_prgrom_8k(2_u8, prg_banks.wrapping_sub(2), nes);
+        nes_load_prgrom_8k(3_u8, prg_banks.wrapping_sub(1), nes);
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address & 0xe003 {
             32768 => {
                 nes_load_prgrom_8k(0_u8, u16::from(data & 0x3f), nes);
-                if nes.nes_mapper.mapper33.tc0690 == 0 && nes.nes_rom.four_screen == 0 {
+                if nes.nes_mapper.state.mapper33_ref().tc0690 == 0 && nes.nes_rom.four_screen == 0 {
                     let mt = if data & 0x40 != 0 {
                         NES_MIRROR_HORIZONTAL
                     } else {
@@ -68,7 +70,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 nes_load_chrrom_1k(7_u8, u16::from(data), nes);
             }
             57344 => {
-                nes.nes_mapper.mapper33.tc0690 = 1_u8;
+                nes.nes_mapper.state.mapper33().tc0690 = 1_u8;
                 if nes.nes_rom.four_screen == 0 {
                     let mt_0 = if data & 0x40 != 0 {
                         NES_MIRROR_HORIZONTAL

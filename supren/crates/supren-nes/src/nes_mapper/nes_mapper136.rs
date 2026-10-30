@@ -15,29 +15,31 @@ pub struct mapper136_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper136_update_banks(nes: &mut nes) {
-    let m = nes.nes_mapper.mapper136;
-    let mut prg32: u8 = (m.prg_bank_count as u32).wrapping_div(4_u32) as u8;
-    let mut chr8: u8 = (m.chr_bank_count as u32).wrapping_div(8_u32) as u8;
-    if prg32 as u32 == 0_u32 {
-        prg32 = 1_u8;
+    unsafe {
+        let m = *nes.nes_mapper.state.mapper136_ref();
+        let mut prg32: u8 = (m.prg_bank_count as u32).wrapping_div(4_u32) as u8;
+        let mut chr8: u8 = (m.chr_bank_count as u32).wrapping_div(8_u32) as u8;
+        if prg32 as u32 == 0_u32 {
+            prg32 = 1_u8;
+        }
+        if chr8 as u32 == 0_u32 {
+            chr8 = 1_u8;
+        }
+        nes_load_prgrom_32k(
+            0_u8,
+            (m.regs[4_usize] as u32 & 0x3_u32).wrapping_rem(prg32 as u32) as u16,
+            nes,
+        );
+        nes_load_chrrom_8k(
+            0_u8,
+            (m.regs[0_usize] as u32 & 0x7_u32).wrapping_rem(chr8 as u32) as u8 as u16,
+            nes,
+        );
     }
-    if chr8 as u32 == 0_u32 {
-        chr8 = 1_u8;
-    }
-    nes_load_prgrom_32k(
-        0_u8,
-        (m.regs[4_usize] as u32 & 0x3_u32).wrapping_rem(prg32 as u32) as u16,
-        nes,
-    );
-    nes_load_chrrom_8k(
-        0_u8,
-        (m.regs[0_usize] as u32 & 0x7_u32).wrapping_rem(chr8 as u32) as u8 as u16,
-        nes,
-    );
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper136 = mapper136_t {
+        *nes.nes_mapper.state.mapper136() = mapper136_t {
             regs: [0; 8],
             reg_sel: 0,
             prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
@@ -47,11 +49,13 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, _data: u8) {
-    nes.nes_mapper.mapper136.reg_sel = (address as u32 & 0x7_u32) as u8;
+    unsafe {
+        nes.nes_mapper.state.mapper136().reg_sel = (address as u32 & 0x7_u32) as u8;
+    }
 }
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        let m = &mut nes.nes_mapper.mapper136;
+        let m = nes.nes_mapper.state.mapper136();
         m.regs[m.reg_sel as usize] = data;
         mapper136_update_banks(nes);
     }

@@ -23,9 +23,9 @@ pub struct mapper230_register_t {
 pub const NES_OK: i32 = 0_i32;
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper230 = mapper230_register_t { contra_mode: 0 };
+        *nes.nes_mapper.state.mapper230() = mapper230_register_t { contra_mode: 0 };
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        nes.nes_mapper.mapper230.contra_mode = 1_u8;
+        nes.nes_mapper.state.mapper230().contra_mode = 1_u8;
         nes_load_prgrom_16k(0_u8, 0_u16, nes);
         nes_load_prgrom_16k(1_u8, 7_u16, nes);
         if nes.nes_rom.four_screen as i32 == 0_i32 {
@@ -35,7 +35,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        if nes.nes_mapper.mapper230.contra_mode != 0 {
+        if nes.nes_mapper.state.mapper230_ref().contra_mode != 0 {
             nes_load_prgrom_16k(0_u8, (data as u32 & 0x7_u32) as u16, nes);
             return;
         }

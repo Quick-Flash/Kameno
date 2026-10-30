@@ -26,7 +26,7 @@ unsafe fn mapper70_uses_mirroring_control(nes: &nes) -> u8 {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper70 = nes_mapper70_t {
+        *nes.nes_mapper.state.mapper70() = nes_mapper70_t {
             mirroring_control: 0,
         };
         nes_load_prgrom_16k(0_u8, 0_u16, nes);
@@ -45,9 +45,9 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
         let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
         if mirror_control != 0 {
             if data as u32 & 0x80_u32 != 0 {
-                nes.nes_mapper.mapper70.mirroring_control = 1_u8;
+                nes.nes_mapper.state.mapper70().mirroring_control = 1_u8;
             }
-            if nes.nes_mapper.mapper70.mirroring_control != 0 {
+            if nes.nes_mapper.state.mapper70_ref().mirroring_control != 0 {
                 nes_ppu_screen_mirrors(
                     nes,
                     if data & 0x80 != 0 {

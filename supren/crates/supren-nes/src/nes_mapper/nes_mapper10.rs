@@ -24,14 +24,16 @@ pub struct nes_mapper10_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper10_update_prg(nes: &mut nes) {
-    let num_16k = nes.nes_rom.prg_rom_size;
-    let bank = nes.nes_mapper.mapper10.prg_bank;
-    nes_load_prgrom_16k(0_u8, u16::from(bank) % num_16k, nes);
-    nes_load_prgrom_16k(1_u8, num_16k.wrapping_sub(1), nes);
+    unsafe {
+        let num_16k = nes.nes_rom.prg_rom_size;
+        let bank = nes.nes_mapper.state.mapper10_ref().prg_bank;
+        nes_load_prgrom_16k(0_u8, u16::from(bank) % num_16k, nes);
+        nes_load_prgrom_16k(1_u8, num_16k.wrapping_sub(1), nes);
+    }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper10 = nes_mapper10_t {
+        *nes.nes_mapper.state.mapper10() = nes_mapper10_t {
             prg_bank: 0,
             chr_bank: [[0; 2]; 2],
             latch: [1; 2],
@@ -40,14 +42,16 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
         nes_load_chrrom_4k(
             0_u8,
             u16::from(
-                nes.nes_mapper.mapper10.chr_bank[0][usize::from(nes.nes_mapper.mapper10.latch[0])],
+                nes.nes_mapper.state.mapper10_ref().chr_bank[0]
+                    [usize::from(nes.nes_mapper.state.mapper10_ref().latch[0])],
             ),
             nes,
         );
         nes_load_chrrom_4k(
             1_u8,
             u16::from(
-                nes.nes_mapper.mapper10.chr_bank[1][usize::from(nes.nes_mapper.mapper10.latch[1])],
+                nes.nes_mapper.state.mapper10_ref().chr_bank[1]
+                    [usize::from(nes.nes_mapper.state.mapper10_ref().latch[1])],
             ),
             nes,
         );
@@ -63,45 +67,45 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address & 0xf000 {
             40960 => {
-                nes.nes_mapper.mapper10.prg_bank = data & 0x0f;
+                nes.nes_mapper.state.mapper10().prg_bank = data & 0x0f;
                 mapper10_update_prg(nes);
             }
             45056 => {
-                nes.nes_mapper.mapper10.chr_bank[0][0] = data & 0x1f;
-                if nes.nes_mapper.mapper10.latch[0] == 0 {
+                nes.nes_mapper.state.mapper10().chr_bank[0][0] = data & 0x1f;
+                if nes.nes_mapper.state.mapper10_ref().latch[0] == 0 {
                     nes_load_chrrom_4k(
                         0_u8,
-                        u16::from(nes.nes_mapper.mapper10.chr_bank[0][0]),
+                        u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[0][0]),
                         nes,
                     );
                 }
             }
             49152 => {
-                nes.nes_mapper.mapper10.chr_bank[0][1] = data & 0x1f;
-                if nes.nes_mapper.mapper10.latch[0] == 1 {
+                nes.nes_mapper.state.mapper10().chr_bank[0][1] = data & 0x1f;
+                if nes.nes_mapper.state.mapper10_ref().latch[0] == 1 {
                     nes_load_chrrom_4k(
                         0_u8,
-                        u16::from(nes.nes_mapper.mapper10.chr_bank[0][1]),
+                        u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[0][1]),
                         nes,
                     );
                 }
             }
             53248 => {
-                nes.nes_mapper.mapper10.chr_bank[1][0] = data & 0x1f;
-                if nes.nes_mapper.mapper10.latch[1] == 0 {
+                nes.nes_mapper.state.mapper10().chr_bank[1][0] = data & 0x1f;
+                if nes.nes_mapper.state.mapper10_ref().latch[1] == 0 {
                     nes_load_chrrom_4k(
                         1_u8,
-                        u16::from(nes.nes_mapper.mapper10.chr_bank[1][0]),
+                        u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[1][0]),
                         nes,
                     );
                 }
             }
             57344 => {
-                nes.nes_mapper.mapper10.chr_bank[1][1] = data & 0x1f;
-                if nes.nes_mapper.mapper10.latch[1] == 1 {
+                nes.nes_mapper.state.mapper10().chr_bank[1][1] = data & 0x1f;
+                if nes.nes_mapper.state.mapper10_ref().latch[1] == 1 {
                     nes_load_chrrom_4k(
                         1_u8,
-                        u16::from(nes.nes_mapper.mapper10.chr_bank[1][1]),
+                        u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[1][1]),
                         nes,
                     );
                 }
@@ -121,18 +125,36 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
 }
 pub(crate) unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
-    if (0x0fd8..=0x0fdf).contains(&address) {
-        nes.nes_mapper.mapper10.latch[0] = 0;
-        nes_load_chrrom_4k(0_u8, u16::from(nes.nes_mapper.mapper10.chr_bank[0][0]), nes);
-    } else if (0x0fe8..=0x0fef).contains(&address) {
-        nes.nes_mapper.mapper10.latch[0] = 1;
-        nes_load_chrrom_4k(0_u8, u16::from(nes.nes_mapper.mapper10.chr_bank[0][1]), nes);
-    } else if (0x1fd8..=0x1fdf).contains(&address) {
-        nes.nes_mapper.mapper10.latch[1] = 0;
-        nes_load_chrrom_4k(1_u8, u16::from(nes.nes_mapper.mapper10.chr_bank[1][0]), nes);
-    } else if (0x1fe8..=0x1fef).contains(&address) {
-        nes.nes_mapper.mapper10.latch[1] = 1;
-        nes_load_chrrom_4k(1_u8, u16::from(nes.nes_mapper.mapper10.chr_bank[1][1]), nes);
+    unsafe {
+        if (0x0fd8..=0x0fdf).contains(&address) {
+            nes.nes_mapper.state.mapper10().latch[0] = 0;
+            nes_load_chrrom_4k(
+                0_u8,
+                u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[0][0]),
+                nes,
+            );
+        } else if (0x0fe8..=0x0fef).contains(&address) {
+            nes.nes_mapper.state.mapper10().latch[0] = 1;
+            nes_load_chrrom_4k(
+                0_u8,
+                u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[0][1]),
+                nes,
+            );
+        } else if (0x1fd8..=0x1fdf).contains(&address) {
+            nes.nes_mapper.state.mapper10().latch[1] = 0;
+            nes_load_chrrom_4k(
+                1_u8,
+                u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[1][0]),
+                nes,
+            );
+        } else if (0x1fe8..=0x1fef).contains(&address) {
+            nes.nes_mapper.state.mapper10().latch[1] = 1;
+            nes_load_chrrom_4k(
+                1_u8,
+                u16::from(nes.nes_mapper.state.mapper10_ref().chr_bank[1][1]),
+                nes,
+            );
+        }
     }
 }
 pub unsafe fn nes_mapper10_init(nes: &mut nes) -> i32 {

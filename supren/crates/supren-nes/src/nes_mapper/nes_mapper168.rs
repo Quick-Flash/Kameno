@@ -28,7 +28,7 @@ unsafe fn mapper168_update_chr(nes: &mut nes, page: u8) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper168 = mapper168_register {
+        *nes.nes_mapper.state.mapper168() = mapper168_register {
             irq_counter: MAPPER168_IRQ_RELOAD as u16,
             chr_ram: [0; MAPPER168_CHR_RAM_SIZE as usize],
         };
@@ -50,7 +50,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 mapper168_update_chr(nes, data & 0xf);
             }
             49152 => {
-                nes.nes_mapper.mapper168.irq_counter = MAPPER168_IRQ_RELOAD as u16;
+                nes.nes_mapper.state.mapper168().irq_counter = MAPPER168_IRQ_RELOAD as u16;
                 nes.nes_cpu.irq_pending = 0_u8;
             }
             _ => {}
@@ -58,15 +58,17 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
-    if nes.nes_mapper.mapper168.irq_counter as i32 <= cycles as i32 {
-        nes.nes_mapper.mapper168.irq_counter = MAPPER168_IRQ_RELOAD
-            .wrapping_sub((cycles as i32 - nes.nes_mapper.mapper168.irq_counter as i32) as u32)
-            as u16;
-        nes_cpu_irq(nes);
-    } else {
-        nes.nes_mapper.mapper168.irq_counter =
-            (nes.nes_mapper.mapper168.irq_counter as i32 - cycles as i32) as u16;
-    };
+    unsafe {
+        if nes.nes_mapper.state.mapper168_ref().irq_counter as i32 <= cycles as i32 {
+            nes.nes_mapper.state.mapper168().irq_counter = MAPPER168_IRQ_RELOAD.wrapping_sub(
+                (cycles as i32 - nes.nes_mapper.state.mapper168().irq_counter as i32) as u32,
+            ) as u16;
+            nes_cpu_irq(nes);
+        } else {
+            nes.nes_mapper.state.mapper168().irq_counter =
+                (nes.nes_mapper.state.mapper168().irq_counter as i32 - cycles as i32) as u16;
+        };
+    }
 }
 pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
     unsafe {

@@ -33,111 +33,113 @@ pub struct nes_mapper64_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper64_update_banks(nes: &mut nes) {
-    let prg_count: u8 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
-    if nes.nes_mapper.mapper64.cmd as u32 & 0x40_u32 != 0 {
-        nes_load_prgrom_8k(
-            0_u8,
-            (nes.nes_mapper.mapper64.regs[15] % prg_count) as u16,
+    unsafe {
+        let prg_count: u8 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
+        if nes.nes_mapper.state.mapper64_ref().cmd as u32 & 0x40_u32 != 0 {
+            nes_load_prgrom_8k(
+                0_u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[15] % prg_count) as u16,
+                nes,
+            );
+            nes_load_prgrom_8k(
+                1_u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[6] % prg_count) as u16,
+                nes,
+            );
+            nes_load_prgrom_8k(
+                2_u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[7] % prg_count) as u16,
+                nes,
+            );
+        } else {
+            nes_load_prgrom_8k(
+                0_u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[6] % prg_count) as u16,
+                nes,
+            );
+            nes_load_prgrom_8k(
+                1_u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[7] % prg_count) as u16,
+                nes,
+            );
+            nes_load_prgrom_8k(
+                2_u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[15] % prg_count) as u16,
+                nes,
+            );
+        }
+        nes_load_prgrom_8k(3_u8, u16::from(prg_count).wrapping_sub(1), nes);
+        if nes.nes_rom.chr_rom_size == 0 {
+            return;
+        }
+        let chr_count: u8 = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8;
+        let inv: u8 = (if nes.nes_mapper.state.mapper64_ref().cmd as u32 & 0x80_u32 != 0 {
+            4_u32
+        } else {
+            0_u32
+        }) as u8;
+        nes_load_chrrom_1k(
+            (inv as u32) as u8,
+            (nes.nes_mapper.state.mapper64_ref().regs[0] % chr_count) as u16,
             nes,
         );
-        nes_load_prgrom_8k(
-            1_u8,
-            (nes.nes_mapper.mapper64.regs[6] % prg_count) as u16,
+        nes_load_chrrom_1k(
+            (2_u32 ^ inv as u32) as u8,
+            (nes.nes_mapper.state.mapper64_ref().regs[1] % chr_count) as u16,
             nes,
         );
-        nes_load_prgrom_8k(
-            2_u8,
-            (nes.nes_mapper.mapper64.regs[7] % prg_count) as u16,
+        nes_load_chrrom_1k(
+            (4_u32 ^ inv as u32) as u8,
+            (nes.nes_mapper.state.mapper64_ref().regs[2] % chr_count) as u16,
             nes,
         );
-    } else {
-        nes_load_prgrom_8k(
-            0_u8,
-            (nes.nes_mapper.mapper64.regs[6] % prg_count) as u16,
+        nes_load_chrrom_1k(
+            (5_u32 ^ inv as u32) as u8,
+            (nes.nes_mapper.state.mapper64_ref().regs[3] % chr_count) as u16,
             nes,
         );
-        nes_load_prgrom_8k(
-            1_u8,
-            (nes.nes_mapper.mapper64.regs[7] % prg_count) as u16,
+        nes_load_chrrom_1k(
+            (6_u32 ^ inv as u32) as u8,
+            (nes.nes_mapper.state.mapper64_ref().regs[4] % chr_count) as u16,
             nes,
         );
-        nes_load_prgrom_8k(
-            2_u8,
-            (nes.nes_mapper.mapper64.regs[15] % prg_count) as u16,
+        nes_load_chrrom_1k(
+            (7_u32 ^ inv as u32) as u8,
+            (nes.nes_mapper.state.mapper64_ref().regs[5] % chr_count) as u16,
             nes,
         );
+        if nes.nes_mapper.state.mapper64_ref().cmd as u32 & 0x20_u32 != 0 {
+            nes_load_chrrom_1k(
+                (1_u32 ^ inv as u32) as u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[8] % chr_count) as u16,
+                nes,
+            );
+            nes_load_chrrom_1k(
+                (3_u32 ^ inv as u32) as u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[9] % chr_count) as u16,
+                nes,
+            );
+        } else {
+            nes_load_chrrom_1k(
+                (1_u32 ^ inv as u32) as u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[0_usize] as u32)
+                    .wrapping_add(1_u32)
+                    .wrapping_rem(chr_count as u32) as u8 as u16,
+                nes,
+            );
+            nes_load_chrrom_1k(
+                (3_u32 ^ inv as u32) as u8,
+                (nes.nes_mapper.state.mapper64_ref().regs[1_usize] as u32)
+                    .wrapping_add(1_u32)
+                    .wrapping_rem(chr_count as u32) as u8 as u16,
+                nes,
+            );
+        };
     }
-    nes_load_prgrom_8k(3_u8, u16::from(prg_count).wrapping_sub(1), nes);
-    if nes.nes_rom.chr_rom_size == 0 {
-        return;
-    }
-    let chr_count: u8 = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8;
-    let inv: u8 = (if nes.nes_mapper.mapper64.cmd as u32 & 0x80_u32 != 0 {
-        4_u32
-    } else {
-        0_u32
-    }) as u8;
-    nes_load_chrrom_1k(
-        (inv as u32) as u8,
-        (nes.nes_mapper.mapper64.regs[0] % chr_count) as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        (2_u32 ^ inv as u32) as u8,
-        (nes.nes_mapper.mapper64.regs[1] % chr_count) as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        (4_u32 ^ inv as u32) as u8,
-        (nes.nes_mapper.mapper64.regs[2] % chr_count) as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        (5_u32 ^ inv as u32) as u8,
-        (nes.nes_mapper.mapper64.regs[3] % chr_count) as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        (6_u32 ^ inv as u32) as u8,
-        (nes.nes_mapper.mapper64.regs[4] % chr_count) as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        (7_u32 ^ inv as u32) as u8,
-        (nes.nes_mapper.mapper64.regs[5] % chr_count) as u16,
-        nes,
-    );
-    if nes.nes_mapper.mapper64.cmd as u32 & 0x20_u32 != 0 {
-        nes_load_chrrom_1k(
-            (1_u32 ^ inv as u32) as u8,
-            (nes.nes_mapper.mapper64.regs[8] % chr_count) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            (3_u32 ^ inv as u32) as u8,
-            (nes.nes_mapper.mapper64.regs[9] % chr_count) as u16,
-            nes,
-        );
-    } else {
-        nes_load_chrrom_1k(
-            (1_u32 ^ inv as u32) as u8,
-            (nes.nes_mapper.mapper64.regs[0_usize] as u32)
-                .wrapping_add(1_u32)
-                .wrapping_rem(chr_count as u32) as u8 as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            (3_u32 ^ inv as u32) as u8,
-            (nes.nes_mapper.mapper64.regs[1_usize] as u32)
-                .wrapping_add(1_u32)
-                .wrapping_rem(chr_count as u32) as u8 as u16,
-            nes,
-        );
-    };
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper64 = nes_mapper64_t {
+        *nes.nes_mapper.state.mapper64() = nes_mapper64_t {
             cmd: 0,
             regs: [0xff; 16],
             irq_mode: 0,
@@ -164,11 +166,11 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address as u32 & 0xf001_u32 {
             32768 => {
-                nes.nes_mapper.mapper64.cmd = data;
+                nes.nes_mapper.state.mapper64().cmd = data;
             }
             32769 => {
-                let reg: u8 = (nes.nes_mapper.mapper64.cmd as u32 & 0xf_u32) as u8;
-                nes.nes_mapper.mapper64.regs[reg as usize] = data;
+                let reg: u8 = (nes.nes_mapper.state.mapper64_ref().cmd as u32 & 0xf_u32) as u8;
+                nes.nes_mapper.state.mapper64().regs[reg as usize] = data;
                 mapper64_update_banks(nes);
             }
             40960 => {
@@ -182,73 +184,87 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 );
             }
             49152 => {
-                nes.nes_mapper.mapper64.irq_latch = data;
+                nes.nes_mapper.state.mapper64().irq_latch = data;
             }
             49153 => {
-                if nes.nes_mapper.mapper64.irq_mode != 0 && data & 1 == 0 {
-                    nes.nes_mapper.mapper64.force_clock = 1_u8;
+                if nes.nes_mapper.state.mapper64_ref().irq_mode != 0 && data & 1 == 0 {
+                    nes.nes_mapper.state.mapper64().force_clock = 1_u8;
                 }
-                nes.nes_mapper.mapper64.irq_mode = (data as u32 & 0x1_u32) as u8;
-                nes.nes_mapper.mapper64.need_reload = 1_u8;
+                nes.nes_mapper.state.mapper64().irq_mode = (data as u32 & 0x1_u32) as u8;
+                nes.nes_mapper.state.mapper64().need_reload = 1_u8;
             }
             57344 => {
-                nes.nes_mapper.mapper64.irq_enable = 0_u8;
+                nes.nes_mapper.state.mapper64().irq_enable = 0_u8;
                 nes.nes_cpu.irq_pending = 0_u8;
             }
             57345 => {
-                nes.nes_mapper.mapper64.irq_enable = 1_u8;
+                nes.nes_mapper.state.mapper64().irq_enable = 1_u8;
             }
             _ => {}
         };
     }
 }
 unsafe fn mapper64_clock_irq(nes: &mut nes, delay: u8) {
-    if nes.nes_mapper.mapper64.need_reload != 0 {
-        nes.nes_mapper.mapper64.irq_counter = (if nes.nes_mapper.mapper64.irq_latch as u32 <= 1_u32
+    unsafe {
+        if nes.nes_mapper.state.mapper64_ref().need_reload != 0 {
+            nes.nes_mapper.state.mapper64().irq_counter =
+                (if nes.nes_mapper.state.mapper64().irq_latch as u32 <= 1_u32 {
+                    (nes.nes_mapper.state.mapper64().irq_latch as u32).wrapping_add(1_u32)
+                } else {
+                    (nes.nes_mapper.state.mapper64().irq_latch as u32).wrapping_add(2_u32)
+                }) as u8;
+            nes.nes_mapper.state.mapper64().need_reload = 0_u8;
+        } else if nes.nes_mapper.state.mapper64_ref().irq_counter as u32 == 0_u32 {
+            nes.nes_mapper.state.mapper64().irq_counter =
+                (nes.nes_mapper.state.mapper64().irq_latch as u32).wrapping_add(1_u32) as u8;
+        }
+        nes.nes_mapper.state.mapper64().irq_counter =
+            nes.nes_mapper.state.mapper64().irq_counter.wrapping_sub(1);
+        if nes.nes_mapper.state.mapper64_ref().irq_counter == 0
+            && nes.nes_mapper.state.mapper64_ref().irq_enable != 0
         {
-            (nes.nes_mapper.mapper64.irq_latch as u32).wrapping_add(1_u32)
-        } else {
-            (nes.nes_mapper.mapper64.irq_latch as u32).wrapping_add(2_u32)
-        }) as u8;
-        nes.nes_mapper.mapper64.need_reload = 0_u8;
-    } else if nes.nes_mapper.mapper64.irq_counter as u32 == 0_u32 {
-        nes.nes_mapper.mapper64.irq_counter =
-            (nes.nes_mapper.mapper64.irq_latch as u32).wrapping_add(1_u32) as u8;
-    }
-    nes.nes_mapper.mapper64.irq_counter = nes.nes_mapper.mapper64.irq_counter.wrapping_sub(1);
-    if nes.nes_mapper.mapper64.irq_counter == 0 && nes.nes_mapper.mapper64.irq_enable != 0 {
-        nes.nes_mapper.mapper64.irq_delay = delay;
+            nes.nes_mapper.state.mapper64().irq_delay = delay;
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     unsafe {
-        if nes.nes_mapper.mapper64.irq_delay as u32 != 0_u32 {
-            nes.nes_mapper.mapper64.irq_delay = nes.nes_mapper.mapper64.irq_delay.wrapping_sub(1);
-            if nes.nes_mapper.mapper64.irq_delay as u32 == 0_u32 {
+        if nes.nes_mapper.state.mapper64_ref().irq_delay as u32 != 0_u32 {
+            nes.nes_mapper.state.mapper64().irq_delay =
+                nes.nes_mapper.state.mapper64().irq_delay.wrapping_sub(1);
+            if nes.nes_mapper.state.mapper64_ref().irq_delay as u32 == 0_u32 {
                 nes_cpu_irq(nes);
             }
         }
-        if nes.nes_mapper.mapper64.irq_mode != 0 || nes.nes_mapper.mapper64.force_clock != 0 {
-            nes.nes_mapper.mapper64.irq_cycle_accum =
-                nes.nes_mapper.mapper64.irq_cycle_accum.wrapping_add(cycles);
-            while nes.nes_mapper.mapper64.irq_cycle_accum as u32 >= 4_u32 {
-                nes.nes_mapper.mapper64.irq_cycle_accum =
-                    (nes.nes_mapper.mapper64.irq_cycle_accum as u32).wrapping_sub(4_u32) as u16;
+        if nes.nes_mapper.state.mapper64_ref().irq_mode != 0
+            || nes.nes_mapper.state.mapper64_ref().force_clock != 0
+        {
+            nes.nes_mapper.state.mapper64().irq_cycle_accum = nes
+                .nes_mapper
+                .state
+                .mapper64()
+                .irq_cycle_accum
+                .wrapping_add(cycles);
+            while nes.nes_mapper.state.mapper64_ref().irq_cycle_accum as u32 >= 4_u32 {
+                nes.nes_mapper.state.mapper64().irq_cycle_accum =
+                    (nes.nes_mapper.state.mapper64().irq_cycle_accum as u32).wrapping_sub(4_u32)
+                        as u16;
                 mapper64_clock_irq(nes, 1_u8);
-                nes.nes_mapper.mapper64.force_clock = 0_u8;
+                nes.nes_mapper.state.mapper64().force_clock = 0_u8;
             }
         }
     }
 }
 pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     unsafe {
-        if nes.nes_mapper.mapper64.irq_delay as u32 != 0_u32 {
-            nes.nes_mapper.mapper64.irq_delay = nes.nes_mapper.mapper64.irq_delay.wrapping_sub(1);
-            if nes.nes_mapper.mapper64.irq_delay as u32 == 0_u32 {
+        if nes.nes_mapper.state.mapper64_ref().irq_delay as u32 != 0_u32 {
+            nes.nes_mapper.state.mapper64().irq_delay =
+                nes.nes_mapper.state.mapper64().irq_delay.wrapping_sub(1);
+            if nes.nes_mapper.state.mapper64_ref().irq_delay as u32 == 0_u32 {
                 nes_cpu_irq(nes);
             }
         }
-        if nes.nes_mapper.mapper64.irq_mode != 0 {
+        if nes.nes_mapper.state.mapper64_ref().irq_mode != 0 {
             return;
         }
         mapper64_clock_irq(nes, 2_u8);

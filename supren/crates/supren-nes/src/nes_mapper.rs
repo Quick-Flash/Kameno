@@ -751,10 +751,6 @@ pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut nes_
     mapper.mapper_init = None;
     mapper.mapper_deinit = None;
     mapper.mapper_write = None;
-    #[cfg(feature = "mapper-all")]
-    {
-        mapper.mapper_read_prg = None;
-    }
     mapper.mapper_sram = None;
     mapper.mapper_read_sram = None;
     mapper.mapper_apu = None;
@@ -767,6 +763,7 @@ pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut nes_
     mapper.mapper_render_screen = None;
     mapper.mapper_state_reapply = None;
     mapper.mapper_battery_storage = MapperBatteryStorage::None;
+    mapper.state = crate::mapper_state::MapperState::None;
 }
 
 /// Clear mapper registers in place and restore explicit absent callback values.
@@ -795,6 +792,7 @@ pub(crate) unsafe fn nes_load_mapper(nes: &mut nes) -> i32 {
         // mapper state layout without constructing a large temporary.
         nes_mapper_reset_in_place(&mut nes.nes_mapper);
         nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::Ignore);
+        nes.nes_mapper.state.select(nes.nes_rom.mapper_number);
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         match nes.nes_rom.mapper_number {
             #[cfg(any(feature = "mapper-all", feature = "mapper0"))]

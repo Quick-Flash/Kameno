@@ -49,7 +49,7 @@ unsafe fn mapper67_load_chr2k(nes: &mut nes, slot: u8, bank: u8) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper67 = nes_mapper67_t {
+        *nes.nes_mapper.state.mapper67() = nes_mapper67_t {
             irq_enable: 0,
             irq_latch: 0,
             irq_counter: 0,
@@ -84,18 +84,20 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 mapper67_load_chr2k(nes, 3_u8, data);
             }
             51200 => {
-                if nes.nes_mapper.mapper67.irq_latch == 0 {
-                    nes.nes_mapper.mapper67.irq_counter =
-                        (nes.nes_mapper.mapper67.irq_counter & 0x00ff) | (u16::from(data) << 8);
+                if nes.nes_mapper.state.mapper67_ref().irq_latch == 0 {
+                    nes.nes_mapper.state.mapper67().irq_counter =
+                        (nes.nes_mapper.state.mapper67().irq_counter & 0x00ff)
+                            | (u16::from(data) << 8);
                 } else {
-                    nes.nes_mapper.mapper67.irq_counter =
-                        (nes.nes_mapper.mapper67.irq_counter & 0xff00) | u16::from(data);
+                    nes.nes_mapper.state.mapper67().irq_counter =
+                        (nes.nes_mapper.state.mapper67().irq_counter & 0xff00) | u16::from(data);
                 }
-                nes.nes_mapper.mapper67.irq_latch = (nes.nes_mapper.mapper67.irq_latch == 0) as u8;
+                nes.nes_mapper.state.mapper67().irq_latch =
+                    (nes.nes_mapper.state.mapper67().irq_latch == 0) as u8;
             }
             55296 => {
-                nes.nes_mapper.mapper67.irq_enable = (data >> 4) & 1;
-                nes.nes_mapper.mapper67.irq_latch = 0_u8;
+                nes.nes_mapper.state.mapper67().irq_enable = (data >> 4) & 1;
+                nes.nes_mapper.state.mapper67().irq_latch = 0_u8;
                 nes.nes_cpu.irq_pending = 0_u8;
             }
             59392 => match data as u32 & 3_u32 {
@@ -125,14 +127,21 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
-    if nes.nes_mapper.mapper67.irq_enable == 0 {
-        return;
-    }
-    let old = nes.nes_mapper.mapper67.irq_counter;
-    nes.nes_mapper.mapper67.irq_counter = nes.nes_mapper.mapper67.irq_counter.wrapping_sub(cycles);
-    if nes.nes_mapper.mapper67.irq_counter > old {
-        nes.nes_mapper.mapper67.irq_enable = 0_u8;
-        nes_cpu_irq(nes);
+    unsafe {
+        if nes.nes_mapper.state.mapper67_ref().irq_enable == 0 {
+            return;
+        }
+        let old = nes.nes_mapper.state.mapper67_ref().irq_counter;
+        nes.nes_mapper.state.mapper67().irq_counter = nes
+            .nes_mapper
+            .state
+            .mapper67()
+            .irq_counter
+            .wrapping_sub(cycles);
+        if nes.nes_mapper.state.mapper67_ref().irq_counter > old {
+            nes.nes_mapper.state.mapper67().irq_enable = 0_u8;
+            nes_cpu_irq(nes);
+        }
     }
 }
 pub unsafe fn nes_mapper67_init(nes: &mut nes) -> i32 {

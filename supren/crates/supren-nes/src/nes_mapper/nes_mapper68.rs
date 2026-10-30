@@ -51,8 +51,8 @@ unsafe fn mapper68_load_chr2k(nes: &mut nes, slot: u8, bank: u8) {
 }
 unsafe fn mapper68_update_nt(nes: &mut nes) {
     unsafe {
-        if nes.nes_mapper.mapper68.nt_from_rom == 0 {
-            match nes.nes_mapper.mapper68.mirror_mode {
+        if nes.nes_mapper.state.mapper68_ref().nt_from_rom == 0 {
+            match nes.nes_mapper.state.mapper68_ref().mirror_mode {
                 0 => {
                     nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
                 }
@@ -73,9 +73,13 @@ unsafe fn mapper68_update_nt(nes: &mut nes) {
         if num_1k as u32 == 0_u32 {
             return;
         }
-        let p0 = u32::from(u16::from(nes.nes_mapper.mapper68.nt_bank[0] & 0x7f) % num_1k) * 0x400;
-        let p1 = u32::from(u16::from(nes.nes_mapper.mapper68.nt_bank[1] & 0x7f) % num_1k) * 0x400;
-        match nes.nes_mapper.mapper68.mirror_mode {
+        let p0 =
+            u32::from(u16::from(nes.nes_mapper.state.mapper68_ref().nt_bank[0] & 0x7f) % num_1k)
+                * 0x400;
+        let p1 =
+            u32::from(u16::from(nes.nes_mapper.state.mapper68_ref().nt_bank[1] & 0x7f) % num_1k)
+                * 0x400;
+        match nes.nes_mapper.state.mapper68_ref().mirror_mode {
             0 => {
                 nes.nes_ppu.banks.nametable[1] = crate::nes::PpuNameBank::ChrRom(p0);
                 nes.nes_ppu.banks.nametable[0] = crate::nes::PpuNameBank::ChrRom(p0);
@@ -106,7 +110,7 @@ unsafe fn mapper68_update_nt(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper68 = nes_mapper68_t {
+        *nes.nes_mapper.state.mapper68() = nes_mapper68_t {
             chr: [0; 4],
             nt_bank: [0; 2],
             prg: 0,
@@ -121,7 +125,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
         );
         let mut i: u8 = 0_u8;
         while i < 4 {
-            nes.nes_mapper.mapper68.chr[i as usize] = i;
+            nes.nes_mapper.state.mapper68().chr[i as usize] = i;
             mapper68_load_chr2k(nes, i, i);
             i = i.wrapping_add(1);
         }
@@ -137,43 +141,44 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address & 0xf000 {
             32768 => {
-                nes.nes_mapper.mapper68.chr[0_usize] = data;
+                nes.nes_mapper.state.mapper68().chr[0_usize] = data;
                 mapper68_load_chr2k(nes, 0_u8, data);
             }
             36864 => {
-                nes.nes_mapper.mapper68.chr[1_usize] = data;
+                nes.nes_mapper.state.mapper68().chr[1_usize] = data;
                 mapper68_load_chr2k(nes, 1_u8, data);
             }
             40960 => {
-                nes.nes_mapper.mapper68.chr[2_usize] = data;
+                nes.nes_mapper.state.mapper68().chr[2_usize] = data;
                 mapper68_load_chr2k(nes, 2_u8, data);
             }
             45056 => {
-                nes.nes_mapper.mapper68.chr[3_usize] = data;
+                nes.nes_mapper.state.mapper68().chr[3_usize] = data;
                 mapper68_load_chr2k(nes, 3_u8, data);
             }
             49152 => {
-                nes.nes_mapper.mapper68.nt_bank[0] = data | 0x80;
-                if nes.nes_mapper.mapper68.nt_from_rom != 0 {
+                nes.nes_mapper.state.mapper68().nt_bank[0] = data | 0x80;
+                if nes.nes_mapper.state.mapper68_ref().nt_from_rom != 0 {
                     mapper68_update_nt(nes);
                 }
             }
             53248 => {
-                nes.nes_mapper.mapper68.nt_bank[1] = data | 0x80;
-                if nes.nes_mapper.mapper68.nt_from_rom != 0 {
+                nes.nes_mapper.state.mapper68().nt_bank[1] = data | 0x80;
+                if nes.nes_mapper.state.mapper68_ref().nt_from_rom != 0 {
                     mapper68_update_nt(nes);
                 }
             }
             57344 => {
-                nes.nes_mapper.mapper68.mirror_mode = data & 0x3;
-                nes.nes_mapper.mapper68.nt_from_rom = (data >> 4) & 1;
+                nes.nes_mapper.state.mapper68().mirror_mode = data & 0x3;
+                nes.nes_mapper.state.mapper68().nt_from_rom = (data >> 4) & 1;
                 mapper68_update_nt(nes);
             }
             61440 => {
-                nes.nes_mapper.mapper68.prg = data & 0xf;
+                nes.nes_mapper.state.mapper68().prg = data & 0xf;
                 nes_load_prgrom_16k(
                     0_u8,
-                    (u16::from(nes.nes_mapper.mapper68.prg) % nes.nes_rom.prg_rom_size) as u16,
+                    (u16::from(nes.nes_mapper.state.mapper68_ref().prg) % nes.nes_rom.prg_rom_size)
+                        as u16,
                     nes,
                 );
             }

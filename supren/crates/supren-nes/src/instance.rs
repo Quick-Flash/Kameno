@@ -916,7 +916,8 @@ pub(crate) mod tests {
                 if mapper == 4 {
                     let core = &mut vm.core;
                     unsafe { core.nes_mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c) };
-                    let state = &core.nes_mapper.mapper4;
+                    // SAFETY: mapper 4 is loaded.
+                    let state = unsafe { core.nes_mapper.state.mapper4_ref() };
                     assert_eq!(state.prot_ram_enabled, 1);
                 }
             }

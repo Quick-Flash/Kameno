@@ -23,7 +23,7 @@ pub struct mapper231_register_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper231_update(nes: &mut nes) {
     unsafe {
-        let address = nes.nes_mapper.mapper231.last_addr;
+        let address = nes.nes_mapper.state.mapper231_ref().last_addr;
         let prg_bank: u8 =
             ((address as i32 >> 5_i32) as u32 & 0x1_u32 | address as u32 & 0x1e_u32) as u8;
         nes_load_prgrom_16k(0_u8, (prg_bank as u32 & 0x1e_u32) as u16, nes);
@@ -42,14 +42,14 @@ unsafe fn mapper231_update(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper231 = mapper231_register_t { last_addr: 0 };
+        *nes.nes_mapper.state.mapper231() = mapper231_register_t { last_addr: 0 };
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         mapper231_update(nes);
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     unsafe {
-        nes.nes_mapper.mapper231.last_addr = address;
+        nes.nes_mapper.state.mapper231().last_addr = address;
         mapper231_update(nes);
     }
 }

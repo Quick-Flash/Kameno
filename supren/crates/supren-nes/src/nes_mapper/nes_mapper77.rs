@@ -41,11 +41,12 @@ unsafe fn mapper77_sync(nes: &mut nes) {
     unsafe {
         nes_load_prgrom_32k(
             0_u8,
-            (nes.nes_mapper.mapper77.latch as u32 & 0xf_u32) as u16,
+            (nes.nes_mapper.state.mapper77_ref().latch as u32 & 0xf_u32) as u16,
             nes,
         );
         if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
-            let chr_bank: u16 = u16::from(nes.nes_mapper.mapper77.latch >> 4).wrapping_mul(2);
+            let chr_bank: u16 =
+                u16::from(nes.nes_mapper.state.mapper77_ref().latch >> 4).wrapping_mul(2);
             nes_load_chrrom_1k(0_u8, chr_bank, nes);
             nes_load_chrrom_1k(1_u8, (chr_bank as u32).wrapping_add(1_u32) as u16, nes);
         } else {
@@ -65,7 +66,7 @@ pub(crate) unsafe fn mapper77_state_reapply(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper77 = nes_mapper77_t {
+        *nes.nes_mapper.state.mapper77() = nes_mapper77_t {
             latch: 0,
             chr_ram: [0; 6144],
         };
@@ -82,7 +83,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8)
         ) {
             data &= byte;
         }
-        nes.nes_mapper.mapper77.latch = data;
+        nes.nes_mapper.state.mapper77().latch = data;
         mapper77_sync(nes);
     }
 }

@@ -23,7 +23,7 @@ pub struct mapper229_register_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper229_update(nes: &mut nes) {
     unsafe {
-        let address = nes.nes_mapper.mapper229.last_addr;
+        let address = nes.nes_mapper.state.mapper229_ref().last_addr;
         if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
             nes_load_chrrom_8k(0_u8, (address as u32 & 0xff_u32) as u16, nes);
         }
@@ -48,7 +48,7 @@ unsafe fn mapper229_update(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper229 = mapper229_register_t { last_addr: 0x8000 };
+        *nes.nes_mapper.state.mapper229() = mapper229_register_t { last_addr: 0x8000 };
         if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
             nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
@@ -57,7 +57,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     unsafe {
-        nes.nes_mapper.mapper229.last_addr = address;
+        nes.nes_mapper.state.mapper229().last_addr = address;
         mapper229_update(nes);
     }
 }

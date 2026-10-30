@@ -27,7 +27,7 @@ pub struct mapper151_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper151_update_banks(nes: &mut nes) {
     unsafe {
-        let m = nes.nes_mapper.mapper151;
+        let m = *nes.nes_mapper.state.mapper151_ref();
         let last: u8 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
         nes_load_prgrom_8k(
             0_u8,
@@ -67,14 +67,14 @@ unsafe fn mapper151_update_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper151 = mapper151_t {
+        *nes.nes_mapper.state.mapper151() = mapper151_t {
             prg: [0; 3],
             chr: [0; 2],
             mirror: 0,
             prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
             chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
         };
-        if nes.nes_mapper.mapper151.chr_bank_count as u32 == 0_u32 {
+        if nes.nes_mapper.state.mapper151_ref().chr_bank_count as u32 == 0_u32 {
             nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
         mapper151_update_banks(nes);
@@ -84,24 +84,24 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address as u32 & 0xf000_u32 {
             32768 => {
-                nes.nes_mapper.mapper151.prg[0_usize] = (data as u32 & 0xf_u32) as u8;
-                nes.nes_mapper.mapper151.mirror = (data as u32 & 0x1_u32) as u8;
+                nes.nes_mapper.state.mapper151().prg[0_usize] = (data as u32 & 0xf_u32) as u8;
+                nes.nes_mapper.state.mapper151().mirror = (data as u32 & 0x1_u32) as u8;
                 mapper151_update_banks(nes);
             }
             40960 => {
-                nes.nes_mapper.mapper151.prg[1_usize] = (data as u32 & 0xf_u32) as u8;
+                nes.nes_mapper.state.mapper151().prg[1_usize] = (data as u32 & 0xf_u32) as u8;
                 mapper151_update_banks(nes);
             }
             49152 => {
-                nes.nes_mapper.mapper151.prg[2_usize] = (data as u32 & 0xf_u32) as u8;
+                nes.nes_mapper.state.mapper151().prg[2_usize] = (data as u32 & 0xf_u32) as u8;
                 mapper151_update_banks(nes);
             }
             57344 => {
-                nes.nes_mapper.mapper151.chr[0_usize] = (data as u32 & 0xf_u32) as u8;
+                nes.nes_mapper.state.mapper151().chr[0_usize] = (data as u32 & 0xf_u32) as u8;
                 mapper151_update_banks(nes);
             }
             61440 => {
-                nes.nes_mapper.mapper151.chr[1_usize] = (data as u32 & 0xf_u32) as u8;
+                nes.nes_mapper.state.mapper151().chr[1_usize] = (data as u32 & 0xf_u32) as u8;
                 mapper151_update_banks(nes);
             }
             _ => {}

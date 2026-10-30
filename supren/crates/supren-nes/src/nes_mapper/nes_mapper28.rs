@@ -26,7 +26,7 @@ pub struct mapper28_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper28_update_banks(nes: &mut nes) {
     unsafe {
-        let m = nes.nes_mapper.mapper28;
+        let m = *nes.nes_mapper.state.mapper28_ref();
         let prg_mode = (m.regs[3] >> 2) & 0x3;
         let outer = m.regs[1].wrapping_mul(2);
         let inner = m.regs[3] & 0x0f;
@@ -75,27 +75,29 @@ unsafe fn mapper28_update_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper28 = mapper28_t {
+        *nes.nes_mapper.state.mapper28() = mapper28_t {
             regs: [0, 0, 0, 0xc],
             reg_sel: 0,
             prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
             chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
         };
-        if nes.nes_mapper.mapper28.chr_bank_count == 0 {
+        if nes.nes_mapper.state.mapper28_ref().chr_bank_count == 0 {
             nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
         mapper28_update_banks(nes);
     }
 }
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address == 0x5100 {
-        nes.nes_mapper.mapper28.reg_sel = data & 0x3;
+    unsafe {
+        if address == 0x5100 {
+            nes.nes_mapper.state.mapper28().reg_sel = data & 0x3;
+        }
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        let reg_sel = usize::from(nes.nes_mapper.mapper28.reg_sel);
-        nes.nes_mapper.mapper28.regs[reg_sel] = data;
+        let reg_sel = usize::from(nes.nes_mapper.state.mapper28_ref().reg_sel);
+        nes.nes_mapper.state.mapper28().regs[reg_sel] = data;
         mapper28_update_banks(nes);
     }
 }

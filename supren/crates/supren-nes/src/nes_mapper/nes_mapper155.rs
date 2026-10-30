@@ -32,7 +32,7 @@ pub struct mapper155_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper155_apply(nes: &mut nes) {
     unsafe {
-        let m = nes.nes_mapper.mapper155;
+        let m = *nes.nes_mapper.state.mapper155_ref();
         let mirror: u8 = (m.control as u32 & 0x3_u32) as u8;
         match mirror as i32 {
             0 => {
@@ -104,7 +104,7 @@ unsafe fn mapper155_apply(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.mapper155 = mapper155_t {
+        *nes.nes_mapper.state.mapper155() = mapper155_t {
             shift_reg: 0,
             shift_count: 0,
             control: 0xc,
@@ -114,7 +114,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
             prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
             chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
         };
-        if nes.nes_mapper.mapper155.chr_bank_count as u32 == 0_u32 {
+        if nes.nes_mapper.state.mapper155_ref().chr_bank_count as u32 == 0_u32 {
             nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
         mapper155_apply(nes);
@@ -122,7 +122,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
-        let m = &mut nes.nes_mapper.mapper155;
+        let m = nes.nes_mapper.state.mapper155();
         if data as u32 & 0x80_u32 != 0 {
             m.shift_reg = 0_u8;
             m.shift_count = 0_u8;
