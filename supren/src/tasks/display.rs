@@ -17,6 +17,7 @@ use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::tasks::usb_serial::hid_buttons;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::sync::atomic::Ordering;
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -24,7 +25,7 @@ use embassy_sync::signal::Signal;
 use supren_core::elrs_menu::ElrsMenu;
 use supren_core::settings::{NUM_PROFILES, PROFILE_NAME_SETTING_ID, PROFILES_ENTITY_GROUP};
 use supren_core::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH};
-use supren_core::ui::renderer::{FrameCadence, GlyphCache, UiRenderer};
+use supren_core::ui::renderer::{FrameCadence, GlyphCache, ScreenSession, UiRenderer};
 use supren_protocol::entity::EntityValue;
 use supren_protocol::messages::CalibrationTarget;
 use supren_render::STRIP_HEIGHT;
@@ -49,6 +50,11 @@ static mut STRIP_BUF_A: AboutStrip = AboutStrip::new();
 static mut STRIP_BUF_B: AboutStrip = AboutStrip::new();
 static mut GLYPH_CACHE: GlyphCache = GlyphCache::new();
 static mut ELRS_MENU: ElrsMenu = ElrsMenu::new();
+/// The live game or Ink screen state: the largest single piece of UI state,
+/// kept here so it is never built by value or held in the task's future.
+/// Uninitialized so it lands in `.bss`: `Empty` is not all-zero bytes, and a
+/// `.data` image would be copied from flash at every boot.
+static mut SCREEN_SESSION: MaybeUninit<ScreenSession> = MaybeUninit::uninit();
 
 pub static CALIBRATION_REQUEST: Signal<CriticalSectionRawMutex, CalibrationTarget> = Signal::new();
 /// Game to open, from the USB `StartGame` request.
@@ -237,6 +243,8 @@ async fn display_task_impl(
     let mut renderer = UiRenderer::<TOTAL_TASKS, TOTAL_CORES>::new(
         unsafe { &mut *core::ptr::addr_of_mut!(GLYPH_CACHE) },
         unsafe { &mut *core::ptr::addr_of_mut!(ELRS_MENU) },
+        // Writing `Empty` stores only its tag; no payload passes the stack.
+        unsafe { (*core::ptr::addr_of_mut!(SCREEN_SESSION)).write(ScreenSession::Empty) },
     );
 
     let mut last_cpu_stats: supren_core::cpu_stats::CpuStats<TOTAL_TASKS, TOTAL_CORES> =

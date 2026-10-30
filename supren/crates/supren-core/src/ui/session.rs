@@ -14,7 +14,7 @@ use supren_render::InPlaceSlot;
 /// `enter_ink` install the empty slot and initialize it before returning, so
 /// the accessors skip the slot's initialized check.
 #[allow(clippy::large_enum_variant)]
-pub(crate) enum ScreenSession {
+pub enum ScreenSession {
     Empty,
     Game(InPlaceSlot<GamesHost>),
     Ink(InPlaceSlot<Ink>),

@@ -7,7 +7,7 @@ use supren_no_panic::{no_panic, panic_unproven};
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
-use super::session::ScreenSession;
+pub use super::session::ScreenSession;
 use crate::EncoderAction;
 use crate::cpu_stats::CpuStats;
 use crate::crsf::{LinkState, TxFrame};
@@ -358,8 +358,10 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     pending_calib_result: Option<CalibrationResult>,
     /// Persisted options, scores, saves and queued writes survive screen switches.
     game_data: GameDataStore,
-    /// Mutually exclusive live game session or Ink background.
-    screen_session: ScreenSession,
+    /// Mutually exclusive live game session or Ink background. Lives in a
+    /// static owned by the display task, so the largest screen state is never
+    /// built by value or held inside the task's future.
+    screen_session: &'static mut ScreenSession,
     /// One audio control event emitted after a game requests exit. This must
     /// survive `GamesHost::leave_game()`, which drops its game-local queue.
     pending_game_audio: Option<supren_games::GameAudioEvent>,
@@ -440,7 +442,11 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
 
 impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     #[no_panic]
-    pub fn new(glyph_cache: &'static mut GlyphCache, elrs: &'static mut ElrsMenu) -> Self {
+    pub fn new(
+        glyph_cache: &'static mut GlyphCache,
+        elrs: &'static mut ElrsMenu,
+        screen_session: &'static mut ScreenSession,
+    ) -> Self {
         common::warm_glyph_cache(glyph_cache);
         Self {
             menu_system: MenuSystem::new(),
@@ -461,7 +467,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             buffer_page_kind: None,
             pending_calib_result: None,
             game_data: GameDataStore::new(),
-            screen_session: ScreenSession::Empty,
+            screen_session,
             pending_game_audio: None,
             last_game_strip_key: u64::MAX,
             startup_instant: Instant::now(),
@@ -2296,6 +2302,7 @@ mod music_tests {
         let mut r = UiRenderer::<1, 1>::new(
             std::boxed::Box::leak(std::boxed::Box::default()),
             std::boxed::Box::leak(std::boxed::Box::default()),
+            std::boxed::Box::leak(std::boxed::Box::new(ScreenSession::Empty)),
         );
         for (i, name) in names.iter().enumerate() {
             r.music_track_names[i] = track_name(name);
