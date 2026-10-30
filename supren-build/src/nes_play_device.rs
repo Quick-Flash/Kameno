@@ -286,8 +286,8 @@ fn nes_symbols(elf: &Path) -> Result<Vec<FunctionSymbol>, DynError> {
         .collect())
 }
 
-/// Function and offset for sample bucket center. Address is shared by .gb_code
-/// and .nes_code, so lookup uses only symbols explicitly owned by .nes_code.
+/// Function and offset for sample bucket center, among symbols owned by
+/// .nes_code.
 fn sample_function(symbols: &[FunctionSymbol], site: u64) -> Option<String> {
     symbols
         .iter()
@@ -298,7 +298,7 @@ fn sample_function(symbols: &[FunctionSymbol], site: u64) -> Option<String> {
         .map(|symbol| format!("{}+{:#x}", short_name(&symbol.name), site - symbol.start))
 }
 
-/// Function and offset for a sample line's 32-byte bucket (`<hex addr>
+/// Function and offset for a sample line's 64-byte bucket (`<hex addr>
 /// <tenths>`), sampled mid-bucket.
 fn sample_site(symbols: &[FunctionSymbol], sample: &str) -> String {
     let Some(address) = sample
@@ -308,7 +308,7 @@ fn sample_site(symbols: &[FunctionSymbol], sample: &str) -> String {
     else {
         return String::new();
     };
-    let site = address + 16;
+    let site = address + 32;
     sample_function(symbols, site).unwrap_or_default()
 }
 

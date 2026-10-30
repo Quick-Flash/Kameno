@@ -227,7 +227,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// Innermost inlined function and source line, with its caller, for a sample
-/// line's 32-byte bucket (`<hex addr> <tenths>`), sampled mid-bucket.
+/// line's 64-byte bucket (`<hex addr> <tenths>`), sampled mid-bucket.
 fn sample_site(debug: &DebugInfo, sample: &str) -> String {
     let Some(address) = sample
         .split_whitespace()
@@ -236,7 +236,7 @@ fn sample_site(debug: &DebugInfo, sample: &str) -> String {
     else {
         return String::new();
     };
-    let site = address + 16;
+    let site = address + 32;
     let chains = debug.inline_chains(&[site]);
     let Some(chain) = chains.get(&site) else {
         return String::new();

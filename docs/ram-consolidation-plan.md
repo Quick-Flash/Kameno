@@ -105,3 +105,45 @@ functions (check they appear in its output, not just that it passes).
   RAM-function mechanism for GB/NES. All current GB hot code goes to RAM for
   now; the NES stays in flash.
 - Removing the `.nes_ramfunc` attributes or the `.nes_code` section.
+
+## Outcome
+
+Commits on `emulation`: step 1 `5a1c70a`, step 3 `769b63a` (done before step
+2: the Game Boy code overlay sat on the arena step 2 deletes), step 2
+`a3faa9d`, step 4 follows.
+
+| Release build                | Before      | After       |
+| ---------------------------- | ----------- | ----------- |
+| Linked main RAM              | 440.19 KB   | 440.01 KB   |
+| Flash                        | 6.02 MB     | 5.97 MB     |
+| Display task future (`POOL`) | 61,184 B    | 10,616 B    |
+| Screen session storage       | in `POOL`   | 192,328 B `.bss` static |
+| Session arena (`.gb_session`) | 171,112 B  | gone        |
+| Game Boy hot code            | 29,240 B overlay | 29,240 B in `.data` |
+| Largest stack frame          | 10,496 B    | 10,496 B    |
+
+RAM is about even, not lower. The Game Boy is the largest session and
+already used both areas at once: its 50 KB machine in `ActiveGame` plus the
+whole arena (scratch, pool and overlaid code). Folding the areas removes no
+Game Boy bytes, and its code is now resident. RAM comes back from shrinking
+`gameboy::cart::POOL_BYTES` (112 KiB, from the arena's 114,808-byte
+remainder) or from loading emulator code into the session again.
+
+`cargo xtask no-panic` reports the same 15 functions (35 sites) as the
+commit before step 1, so it does not pass, but nothing new fails. The new
+layout let the prover see Balmung's `drop_update` `unreachable!()`, which
+inlining used to delete; it now returns `None` for a non-drop kind instead.
+The prover disassembles the 23 `supren_gb` functions now in `.data`.
+
+Deviations from the plan:
+
+- Step 4 keeps the prover's overlay support (`no_panic.rs`, `dwarf.rs`): it
+  is generic, harmless with no overlapping sections, and what a shared
+  RAM-code mechanism would need again. `.gb_code` is now only a name in its
+  unit tests.
+- The Game Boy profiler covers `.data` from `__sdata` in 64-byte buckets
+  (was 32 bytes from the session start), so the histogram stays 4 KiB.
+- `ActiveGame`'s size test passes under `cargo xtask test`, which tests
+  `supren-games` alone. Testing it together with `supren-nes` enables every
+  mapper, and the NES session then exceeds the cap (it failed to compile
+  before, as its pool length went negative).

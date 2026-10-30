@@ -392,17 +392,17 @@ pub fn drop_update(
     player_y: f32,
 ) -> Option<DropPickup> {
     if e.life == 1 {
-        tic.sfx(match e.kind {
-            EffectKind::HeartDrop => 9,
-            _ => 20,
-        });
-        return Some(match e.kind {
-            EffectKind::HeartDrop => DropPickup::Heal(5),
-            EffectKind::CoinSmall => DropPickup::Money(1),
-            EffectKind::CoinMedium => DropPickup::Money(5),
-            EffectKind::CoinLarge => DropPickup::Money(25),
-            _ => unreachable!("drop_update only ever spawned with a Drop-family kind"),
-        });
+        // Only Drop-family kinds are ever spawned here; any other has
+        // nothing to pick up.
+        let (sfx, pickup) = match e.kind {
+            EffectKind::HeartDrop => (9, DropPickup::Heal(5)),
+            EffectKind::CoinSmall => (20, DropPickup::Money(1)),
+            EffectKind::CoinMedium => (20, DropPickup::Money(5)),
+            EffectKind::CoinLarge => (20, DropPickup::Money(25)),
+            _ => return None,
+        };
+        tic.sfx(sfx);
+        return Some(pickup);
     }
     if e.life > 1 {
         let sf = 30.0 / (e.life * e.life) as f32;
