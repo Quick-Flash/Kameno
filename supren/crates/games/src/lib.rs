@@ -36,6 +36,7 @@ pub mod pico8;
 pub mod pico_checkmate;
 pub mod picozelda;
 pub mod plugin;
+pub mod ram_code;
 pub mod rng;
 pub mod scores;
 pub mod snake;

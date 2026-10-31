@@ -51,10 +51,6 @@ static mut nes_mapper1_mirror_table: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
 ];
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_init")
-)]
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
         *nes.nes_mapper.state.mapper1() = mapper1_register_t {
@@ -84,10 +80,6 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_apply_prgbank")
-)]
 unsafe fn nes_mapper_apply_prgbank(nes: &mut nes) {
     unsafe {
         let surom: bool = nes.nes_rom.chr_rom_size == 0 && nes.nes_rom.prg_rom_size > 16;
@@ -123,10 +115,6 @@ unsafe fn nes_mapper_apply_prgbank(nes: &mut nes) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_apply_chrbank")
-)]
 unsafe fn nes_mapper_apply_chrbank(nes: &mut nes, window: u8, bank: u8) {
     if nes.nes_rom.chr_rom_size == 0 {
         let first: u16 = ((bank & 1) as u16) * 4;
@@ -143,10 +131,6 @@ unsafe fn nes_mapper_apply_chrbank(nes: &mut nes, window: u8, bank: u8) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_apply_chr")
-)]
 unsafe fn nes_mapper_apply_chr(nes: &mut nes) {
     unsafe {
         if control_c(nes.nes_mapper.state.mapper1_ref().control) != 0 {
@@ -169,10 +153,6 @@ unsafe fn nes_mapper_apply_chr(nes: &mut nes) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_control")
-)]
 unsafe fn nes_mapper_write_control(nes: &mut nes, data: u8) {
     unsafe {
         let old_p: u8 = control_p(nes.nes_mapper.state.mapper1_ref().control);
@@ -187,10 +167,6 @@ unsafe fn nes_mapper_write_control(nes: &mut nes, data: u8) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_chrbank0")
-)]
 unsafe fn nes_mapper_write_chrbank0(nes: &mut nes) {
     unsafe {
         nes.nes_mapper.state.mapper1().chr_bank0 = nes.nes_mapper.state.mapper1().shift & 0x1f;
@@ -201,10 +177,6 @@ unsafe fn nes_mapper_write_chrbank0(nes: &mut nes) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_chrbank1")
-)]
 unsafe fn nes_mapper_write_chrbank1(nes: &mut nes) {
     unsafe {
         nes.nes_mapper.state.mapper1().chr_bank1 = nes.nes_mapper.state.mapper1().shift & 0x1f;
@@ -212,20 +184,12 @@ unsafe fn nes_mapper_write_chrbank1(nes: &mut nes) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_prgbank")
-)]
 unsafe fn nes_mapper_write_prgbank(nes: &mut nes) {
     unsafe {
         nes.nes_mapper.state.mapper1().prg_bank = nes.nes_mapper.state.mapper1().shift & 0x1f;
         nes_mapper_apply_prgbank(nes);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper1_wram_enabled")
-)]
 pub(crate) unsafe fn nes_mapper1_wram_enabled(nes: &mut nes) -> u8 {
     unsafe {
         if nes.nes_mapper.state.mapper1_ref().prg_bank & 0x10 != 0 {
@@ -241,10 +205,6 @@ pub(crate) unsafe fn nes_mapper1_wram_enabled(nes: &mut nes) -> u8 {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write_register")
-)]
 unsafe fn nes_mapper_write_register(nes: &mut nes, address: u16) {
     unsafe {
         match (address & 0x7fff) >> 13 {
@@ -264,10 +224,6 @@ unsafe fn nes_mapper_write_register(nes: &mut nes, address: u16) {
         };
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper_write")
-)]
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) {
     unsafe {
         let strict: u8 = nes.nes_rom.mmc1_strict;
@@ -299,10 +255,6 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) 
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper1.nes_mapper1_init")
-)]
 pub unsafe fn nes_mapper1_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M1Init);
     nes.nes_mapper.mapper_deinit = None;

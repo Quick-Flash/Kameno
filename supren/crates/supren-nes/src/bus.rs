@@ -27,6 +27,14 @@ pub trait BusHost {
     fn draw_line_job(&self, _y: u16, _job: &LineJob) -> bool {
         false
     }
+    /// Where to build line `y`'s job in place, or `None` to build it in the
+    /// core and pass it to [`BusHost::draw_line_job`]. A returned slot stays
+    /// valid and unread until [`BusHost::commit_line_job`] for `y`.
+    fn line_job_slot(&self, _y: u16) -> Option<core::ptr::NonNull<LineJob>> {
+        None
+    }
+    /// The job built in the slot from [`BusHost::line_job_slot`] is done.
+    fn commit_line_job(&self, _y: u16) {}
     fn draw_line(&self, _core: &nes, _y: u16, _indices: &[u8; 256], _mask: u8) {}
     fn audio(&self, _samples: &[u8]) {}
     /// End of each frame, with the core: a runner can read it or stop it.

@@ -113,6 +113,17 @@ impl<'a> PpuMemoryBus<'a> {
     fn name_bank_read(&self, slot: usize, offset: usize) -> u8 {
         match self.ppu.banks.nametable[slot] {
             PpuNameBank::Vram(page) => self.ppu.ppu_vram[usize::from(page)][offset],
+            bank => self.name_bank_read_other(bank, offset),
+        }
+    }
+
+    /// Nametables outside the PPU's VRAM (CHR ROM, MMC5 ExRAM and fill), out
+    /// of line so the per-tile fetch loops stay small.
+    #[cold]
+    #[inline(never)]
+    fn name_bank_read_other(&self, bank: PpuNameBank, offset: usize) -> u8 {
+        match bank {
+            PpuNameBank::Vram(page) => self.ppu.ppu_vram[usize::from(page)][offset],
             PpuNameBank::ChrRom(offset_base) => crate::nes_rom::nes_chr_storage_byte_from(
                 self.rom_info,
                 self.rom_image,
@@ -560,10 +571,6 @@ pub(crate) unsafe fn nes_ppu_screen_mirrors(nes: &mut nes, mut mirror_type: u32)
         nametables[index] = PpuNameBank::Vram(mirror);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_ppu_init")
-)]
 pub(crate) unsafe fn nes_ppu_init(nes: &mut nes) {
     unsafe {
         nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);

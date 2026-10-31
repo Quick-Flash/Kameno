@@ -7,7 +7,7 @@
 use crate::core::*;
 
 impl<H: Host> Gb<H> {
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     pub fn run_frame(&mut self) {
         self.flags.gb_frame = false;
         'frame: while !self.flags.gb_frame {

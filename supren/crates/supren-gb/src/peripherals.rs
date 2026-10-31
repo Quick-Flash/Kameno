@@ -9,7 +9,7 @@ use crate::core::*;
 impl<H: Host> Gb<H> {
     /// Copies one aligned CGB DMA block; CPU stall clocks remain unmodelled.
     #[inline(never)]
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     pub(crate) fn copy_cgb_dma_block(&mut self) {
         for offset in (0..16u16).step_by(4) {
             let value = self.read32((self.cgb.dma_source & 0xfff0).wrapping_add(offset));
@@ -66,7 +66,7 @@ impl<H: Host> Gb<H> {
         self.host.profile_exit();
     }
 
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn advance_event(&mut self, inst_cycles: u32) {
         self.advance_peripherals_body(inst_cycles);
         self.counter.quiet_cycles = self.quiet_cycles();
@@ -81,7 +81,7 @@ impl<H: Host> Gb<H> {
         self.advance_quiet_counters(cycles);
     }
 
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn advance_quiet_counters(&mut self, cycles: u32) {
         let divider = u32::from(self.div()) << 8 | self.counter.div_count;
         self.advance_divider(cycles);
@@ -112,7 +112,7 @@ impl<H: Host> Gb<H> {
     /// or line change, LCD-off frame, RTC second, or serial transfer start
     /// or end; zero while halted, or while TIMA reload or OAM DMA needs
     /// per-instruction work.
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn quiet_cycles(&self) -> u32 {
         let c = &self.counter;
         if self.flags.gb_halt

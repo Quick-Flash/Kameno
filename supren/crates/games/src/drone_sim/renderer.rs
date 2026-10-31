@@ -973,7 +973,7 @@ impl Part {
 
     // Hot per-frame path: RAM keeps it off the shared XIP cache.
     #[inline(never)]
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".drone_ramfunc"))]
     #[no_panic]
     fn prepare_chunk(
         &mut self,
@@ -1151,7 +1151,7 @@ impl Part {
 
     /// Quads that rounding made non-convex fall back to their two triangles.
     #[inline(never)]
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".drone_ramfunc"))]
     #[no_panic]
     fn project_polygon(&mut self, vertices: [ProjectedVertex; 4], count: usize, color: u16) {
         let xy = vertices.map(|vertex| vertex.xy);
@@ -1173,7 +1173,7 @@ impl Part {
     }
 
     #[inline(never)]
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".drone_ramfunc"))]
     #[no_panic]
     fn push_polygon(
         &mut self,
@@ -1516,7 +1516,7 @@ impl RasterCounts {
 // Hot per-strip path, run by both cores: RAM keeps it off the shared XIP
 // cache, and a standalone function keeps its registers apart from callers.
 #[inline(never)]
-#[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".drone_ramfunc"))]
 #[no_panic]
 pub(super) fn draw_band(
     frame: &Frame<'_>,

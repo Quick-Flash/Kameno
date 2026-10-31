@@ -385,7 +385,7 @@ impl NesLive {
         if let (Some(vm), Some(profiler)) =
             (self.vm_slot.as_deref_mut(), self.profiler.as_deref_mut())
         {
-            runner::publish(vm.as_mut_ptr(), profiler, self.region);
+            runner::publish(vm.as_mut_ptr(), profiler);
         }
     }
 
@@ -573,6 +573,7 @@ impl GamePlugin for NesLive {
     #[inline(never)]
     #[panic_unproven(reason = "calls the firmware's card service through rom_store")]
     unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
+        crate::ram_code::load(crate::ram_code::RamCode::Nes);
         // SAFETY: the caller provides aligned, writable storage for Self that
         // stays put for the session's life; `init_empty` initializes every
         // field but `storage`, which is `MaybeUninit`.
@@ -711,6 +712,11 @@ impl GamePlugin for NesLive {
         if self.phase == Phase::Playing {
             self.draw_frame = None;
             self.first_draws = self.first_draws.saturating_add(1);
+            // Normally the last line requested the next frame; this restarts
+            // the runner when that line never came (dropped, or a stall).
+            if runner::idle() && self.queue.is_some_and(|queue| queue.is_empty()) {
+                runner::request_frame();
+            }
         }
     }
 
@@ -732,8 +738,12 @@ impl GamePlugin for NesLive {
         true
     }
 
-    /// Packs this strip's rows from the lines the runner queued, oldest
-    /// first. A row whose line is missing (dropped, or not yet run when the
+    /// Composes and packs this strip's rows from the line jobs the runner
+    /// queued, oldest first. When a newer frame reaches the head of the
+    /// queue, the rest of the current one is gone (dropped while the queue
+    /// was full), so drawing moves on to the newer frame: otherwise its lines
+    /// would block the queue and every later frame would lose most of its
+    /// rows. A row whose line is missing (dropped, or not yet run when the
     /// wait gave up) keeps its previous contents.
     #[no_panic]
     fn draw_raw(&mut self, mut buf: StripBuf<'_>, _data: &GameData<Self>) -> bool {
@@ -748,8 +758,12 @@ impl GamePlugin for NesLive {
         if self.draw_frame.is_none() {
             queue.draw_begin();
             self.draw_frame = queue.peek().map(|line| line.frame);
+            #[cfg(feature = "nes-diagnostics")]
+            if let Some(frame) = self.draw_frame {
+                super::diag::shown_frame(frame);
+            }
         }
-        let Some(frame) = self.draw_frame else {
+        let Some(mut frame) = self.draw_frame else {
             return true;
         };
         #[cfg(feature = "nes-diagnostics")]
@@ -763,13 +777,29 @@ impl GamePlugin for NesLive {
                 break;
             }
             while let Some(line) = queue.peek() {
-                let age = line.frame.wrapping_sub(frame) as i32;
+                let mut age = line.frame.wrapping_sub(frame) as i32;
+                if age > 0 {
+                    frame = line.frame;
+                    self.draw_frame = Some(frame);
+                    #[cfg(feature = "nes-diagnostics")]
+                    super::diag::shown_frame(frame);
+                    age = 0;
+                }
                 if age < 0 || (age == 0 && i32::from(line.y) < y) {
                     queue.pop();
                     continue;
                 }
+                #[cfg(feature = "nes-diagnostics")]
+                super::diag::row_drawn(age == 0 && i32::from(line.y) == y);
                 if age == 0 && i32::from(line.y) == y {
-                    pack_row(row, self.palette.colors(line.mask), &line.pixels);
+                    if line.y == LAST_LINE - 1 {
+                        runner::request_frame();
+                    }
+                    let mut indices = [0; 256];
+                    supren_nes::nes::render_line_job(&line.job, &mut indices);
+                    if let Some(visible) = indices[8..].first_chunk() {
+                        pack_row(row, self.palette.colors(line.job.mask), visible);
+                    }
                     queue.pop();
                 }
                 break;
@@ -1060,14 +1090,14 @@ mod plugin_bench_tests {
     }
 
     #[test]
-    fn draw_packs_queued_lines_into_their_rows_oldest_frame_first() {
+    fn draw_packs_queued_lines_into_their_rows_and_catches_up_to_newer_frames() {
         // Starting a session resets the shared audio ring.
         let _audio_guard = audio::TEST_AUDIO_LOCK.lock().unwrap();
         let mut plugin = Harness::new(BenchCase::BusyBg);
         let queue = plugin.live.queue.unwrap();
         let data = GameData::<NesLive>::default();
         let colors = *Palette::new().colors(0);
-        let line_of = |value: u8| [value & 63; 256];
+        let line_of = |value: u8| supren_nes::output::LineJob::backdrop(value, 0);
         let expected_row = |value: u8| {
             let mut row: supren_render::PixelRow = [[0; 3]; 120];
             pack_row(&mut row, &colors, &[value & 63; 240]);
@@ -1090,20 +1120,22 @@ mod plugin_bench_tests {
         };
 
         queue.frame_begin();
-        queue.push(5, 8, 0, &line_of(1));
-        queue.push(5, 10, 0, &line_of(2));
-        queue.push(6, 8, 0, &line_of(3));
+        queue.push(5, 8, &line_of(1));
+        queue.push(5, 10, &line_of(2));
+        // Frame 5's line 11 was dropped; frame 6 is next in the queue.
+        queue.push(6, 8, &line_of(3));
+        queue.push(6, 11, &line_of(4));
         let rows = draw(&mut plugin);
         assert_eq!(rows[0], expected_row(1), "line 8 of the oldest frame");
         assert_eq!(rows[1], UNTOUCHED, "missing line 9 keeps its row");
         assert_eq!(rows[2], expected_row(2), "line 10");
         assert_eq!(
-            rows[3], UNTOUCHED,
-            "frame 6 waits for the next display frame"
+            rows[3],
+            expected_row(4),
+            "frame 6 at the head moves drawing on to it, so the queue drains"
         );
-
-        let rows = draw(&mut plugin);
-        assert_eq!(rows[0], expected_row(3), "next display frame draws frame 6");
+        queue.draw_begin();
+        assert!(queue.peek().is_none(), "frame 6's line 8 was passed over");
     }
 
     #[test]

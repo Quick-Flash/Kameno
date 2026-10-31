@@ -37,6 +37,8 @@ pub struct mapper4_register_t {
 }
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER4_PROTECT_RAM_SIZE: u32 = 2048_u32;
+// MMC3 (the most common board) rebanks on many register writes; it fits the
+// NES RAM image at no extra RAM.
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_mapper4.mapper4_update_banks")
@@ -190,10 +192,6 @@ unsafe fn mapper4_update_banks(nes: &mut nes) {
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_init")
-)]
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
         *nes.nes_mapper.state.mapper4() = mapper4_register_t {
@@ -220,10 +218,6 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
         mapper4_update_banks(nes);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_apu_write")
-)]
 pub(crate) unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         if address != 0x5010 {
@@ -236,10 +230,6 @@ pub(crate) unsafe fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8)
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_write")
-)]
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address & 0xe001 {
@@ -286,10 +276,6 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         };
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.mapper4_clock_irq")
-)]
 unsafe fn mapper4_clock_irq(nes: &mut nes) {
     unsafe {
         if nes.nes_mapper.state.mapper4_ref().irq_counter == 0
@@ -308,10 +294,6 @@ unsafe fn mapper4_clock_irq(nes: &mut nes) {
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper_hsync")
-)]
 pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
     unsafe {
         if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
@@ -320,10 +302,6 @@ pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
         mapper4_clock_irq(nes);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper4_cpu_clock")
-)]
 pub(crate) unsafe fn nes_mapper4_cpu_clock(nes: &mut nes, cycles: u16) {
     unsafe {
         if nes.nes_mapper.state.mapper4_ref().a12_high == 0 {
@@ -338,10 +316,6 @@ pub(crate) unsafe fn nes_mapper4_cpu_clock(nes: &mut nes, cycles: u16) {
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper4_ppu_address")
-)]
 pub(crate) fn nes_mapper4_ppu_address_state(
     state: &mut mapper4_register_t,
     irq_pending: &mut u8,
@@ -383,10 +357,6 @@ fn mapper4_clock_irq_state(state: &mut mapper4_register_t, irq_pending: &mut u8)
         *irq_pending = 1;
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.mapper4_state_reapply")
-)]
 pub(crate) unsafe fn mapper4_state_reapply(nes: &mut nes) {
     unsafe {
         mapper4_update_banks(nes);
@@ -398,10 +368,6 @@ pub(crate) unsafe fn mapper4_state_reapply(nes: &mut nes) {
         };
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper4.nes_mapper4_init")
-)]
 pub unsafe fn nes_mapper4_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M4Init);
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M4Write);

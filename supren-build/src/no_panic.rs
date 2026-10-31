@@ -1061,7 +1061,8 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
     let overlays: Vec<(u64, u64)> = file
         .sections()
         .filter_map(|section| {
-            matches!(section.name().ok()?, ".gb_code" | ".nes_code")
+            overlay_domain(section.name().ok()?)
+                .is_some()
                 .then_some((section.address(), section.address() + section.size()))
         })
         .collect();
@@ -1086,16 +1087,9 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
         let target = symbols.iter().find(|(name, _, _)| name == target_name);
         if let Some((_, address, section_index)) = target {
             let section = file.section_by_index(*section_index)?;
-            let domain = match section.name()? {
-                ".gb_code" => 1,
-                ".nes_code" => 2,
-                _ => 0,
-            };
-            let thunk_domain = match file.section_by_index(*thunk_section)?.name()? {
-                ".gb_code" => 1,
-                ".nes_code" => 2,
-                _ => 0,
-            };
+            let domain = overlay_domain(section.name()?).unwrap_or(0);
+            let thunk_domain =
+                overlay_domain(file.section_by_index(*thunk_section)?.name()?).unwrap_or(0);
             thunk_symbols.insert(
                 tag_address(*thunk_address, thunk_domain),
                 tag_address(*address, domain),
@@ -1119,11 +1113,24 @@ fn raw_address(address: u64) -> u64 {
 }
 
 fn image_name(address: u64) -> &'static str {
-    match address >> 32 {
-        1 => ".gb_code",
-        2 => ".nes_code",
-        _ => "common",
-    }
+    OVERLAY_SECTIONS
+        .iter()
+        .zip(1..)
+        .find(|(_, domain)| *domain == address >> 32)
+        .map_or("common", |(name, _)| name)
+}
+
+/// Session RAM code images (`supren_games::ram_code`), which `memory.x`
+/// links to the same RAM addresses.
+pub(crate) const OVERLAY_SECTIONS: [&str; 3] = [".gb_code", ".nes_code", ".drone_code"];
+
+/// The overlay domain (1-based) of section `name`, if it is an overlay image.
+pub(crate) fn overlay_domain(name: &str) -> Option<u64> {
+    OVERLAY_SECTIONS
+        .iter()
+        .zip(1..)
+        .find(|(section, _)| **section == name)
+        .map(|(_, domain)| domain)
 }
 
 #[cfg(test)]
@@ -1145,11 +1152,7 @@ fn disassembly_sites_with_overlays(
     for line in text.lines() {
         if let Some(section) = line.strip_prefix("Disassembly of section ") {
             let section = section.trim_end_matches(':');
-            domain = match section {
-                ".gb_code" => 1,
-                ".nes_code" => 2,
-                _ => 0,
-            };
+            domain = overlay_domain(section).unwrap_or(0);
             continue;
         }
         if line.ends_with(">:") {

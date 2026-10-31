@@ -71,6 +71,10 @@ pub(crate) struct SectorCache {
     hand: usize,
     last_page: u32,
     last_at: usize,
+    /// The same for [`SectorCache::read_rom_row`] (NES CHR), so pattern
+    /// reads and CPU reads don't evict each other's fast path.
+    row_page: u32,
+    row_at: usize,
 }
 
 /// Bit `index` of `words`.
@@ -117,6 +121,8 @@ impl SectorCache {
             hand: 0,
             last_page: u32::MAX,
             last_at: 0,
+            row_page: u32::MAX,
+            row_at: 0,
         }
     }
 
@@ -151,6 +157,7 @@ impl SectorCache {
         self.slots = slots;
         self.hand = 0;
         self.last_page = u32::MAX;
+        self.row_page = u32::MAX;
         self.tables.owner = [u16::MAX; SLOTS_MAX];
         self.tables.dirty = [0; SLOTS_MAX.div_ceil(32)];
         self.tables.used = [0; SLOTS_MAX.div_ceil(32)];
@@ -165,6 +172,7 @@ impl SectorCache {
         self.tables.rom.len = 0;
         self.tables.rom.extent_count = 0;
         self.last_page = u32::MAX;
+        self.row_page = u32::MAX;
         self.rom_pages = 0;
         self.ram_pages = 0;
         self.ram_len = 0;
@@ -256,12 +264,13 @@ impl SectorCache {
     #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
     pub(crate) fn read_rom_row(&mut self, addr: u32) -> u16 {
         let within = addr as usize & (SECTOR - 1);
-        if addr >> 9 == self.last_page && within < SECTOR - 8 {
-            // SAFETY: last_at names a complete resident sector. Both offsets
-            // are in that sector; the second plane is eight bytes after first.
+        if addr >> 9 == self.row_page && within < SECTOR - 8 {
+            // SAFETY: row_at names a complete resident sector, invalidated
+            // like last_at. Both offsets are in that sector; the second plane
+            // is eight bytes after first.
             return unsafe {
-                u16::from(*self.pool.get_unchecked(self.last_at + within))
-                    | (u16::from(*self.pool.get_unchecked(self.last_at + within + 8)) << 8)
+                u16::from(*self.pool.get_unchecked(self.row_at + within))
+                    | (u16::from(*self.pool.get_unchecked(self.row_at + within + 8)) << 8)
             };
         }
         core::hint::black_box(Self::read_rom_row_slow as fn(&mut Self, u32) -> u16)(self, addr)
@@ -269,12 +278,23 @@ impl SectorCache {
 
     #[inline(never)]
     #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
+    // Hot for both emulators (every miss of the one-sector fast paths), and
+    // small: resident RAM code.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn read_rom_row_slow(&mut self, addr: u32) -> u16 {
-        u16::from(self.read_rom(addr)) | (u16::from(self.read_rom(addr.wrapping_add(8))) << 8)
+        let low = self.read_rom(addr);
+        if addr >> 9 == self.last_page {
+            self.row_page = self.last_page;
+            self.row_at = self.last_at;
+        }
+        u16::from(low) | (u16::from(self.read_rom(addr.wrapping_add(8))) << 8)
     }
 
     #[inline(never)]
     #[panic_unproven(reason = "a miss calls the firmware's RomStore, outside the panic policy")]
+    // Hot for both emulators (every miss of the one-sector fast paths), and
+    // small: resident RAM code.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     fn read_rom_slow(&mut self, addr: u32) -> u8 {
         let page = addr >> 9;
         let page_index = page as usize;
@@ -412,6 +432,9 @@ impl SectorCache {
         let old = usize::from(*self.tables.owner.get(slot)?);
         if old as u32 == self.last_page {
             self.last_page = u32::MAX;
+        }
+        if old as u32 == self.row_page {
+            self.row_page = u32::MAX;
         }
         if old < self.rom_pages + self.ram_pages
             && let Some(entry) = self.pool.get_mut(old)
@@ -666,6 +689,28 @@ mod tests {
             );
         }
         assert_eq!(store.reads.lock().unwrap().len(), reads);
+    }
+
+    #[test]
+    fn row_page_survives_byte_reads_and_is_invalidated_by_eviction() {
+        let (mut cache, store) = make_cache(40 * SECTOR);
+        let row = |cache: &mut SectorCache, addr: u32| cache.read_rom_row(addr);
+        let expect =
+            |addr: usize| u16::from(byte(store, addr)) | (u16::from(byte(store, addr + 8)) << 8);
+        assert_eq!(row(&mut cache, 16), expect(16));
+        assert_eq!(cache.row_page, 0);
+        // A byte read elsewhere moves last_page but keeps the row page.
+        assert_eq!(cache.read_rom(SECTOR as u32), byte(store, SECTOR));
+        assert_eq!(cache.row_page, 0);
+        assert_eq!(row(&mut cache, 32), expect(32));
+        // Evicting page 0 invalidates the row page, and the next row reads
+        // the store again.
+        for page in 2..=MIN_SLOTS as u32 + 1 {
+            let addr = page * SECTOR as u32;
+            assert_eq!(cache.read_rom(addr), byte(store, addr as usize));
+        }
+        assert_eq!(cache.row_page, u32::MAX);
+        assert_eq!(row(&mut cache, 48), expect(48));
     }
 
     #[test]

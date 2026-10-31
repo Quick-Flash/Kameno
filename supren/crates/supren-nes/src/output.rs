@@ -27,6 +27,17 @@ pub struct LineJob {
     pub(crate) sprites: crate::nes::sprite_line_t,
 }
 
+impl LineJob {
+    /// A line of backdrop only (background and sprites off), in palette
+    /// entry 0 = `index`.
+    pub fn backdrop(index: u8, mask: u8) -> Self {
+        let mut job = Self::default();
+        job.palette_indexes[0] = index;
+        job.mask = mask & !0x18;
+        job
+    }
+}
+
 impl Default for LineJob {
     fn default() -> Self {
         Self {

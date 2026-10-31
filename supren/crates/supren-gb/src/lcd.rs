@@ -6,7 +6,7 @@
 
 use crate::core::*;
 
-#[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
 pub(crate) fn compare_sprites(sd1: &SpriteData, sd2: &SpriteData) -> i32 {
     let x_res = i32::from(sd1.x) - i32::from(sd2.x);
     if x_res != 0 {
@@ -80,7 +80,7 @@ fn put8(line: &mut [u8; LINE], at: usize, bytes: [u8; 8]) {
 }
 
 impl<H: Host> Gb<H> {
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     pub(crate) fn draw_line(&mut self) {
         self.host.profile_enter(ProfileZone::Render);
         self.draw_line_body();

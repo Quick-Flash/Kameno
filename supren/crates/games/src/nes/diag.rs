@@ -41,6 +41,17 @@ static DISPLAY_US: AtomicU32 = AtomicU32::new(0);
 static RENDER_US: AtomicU32 = AtomicU32::new(0);
 static DEADLINE_MISSES: AtomicU32 = AtomicU32::new(0);
 static MAX_LATE_US: AtomicU32 = AtomicU32::new(0);
+// Display rows drawn and left stale; emulated frames shown, skipped and
+// repeated (by the step between consecutively shown frames).
+static ROWS_DRAWN: AtomicU32 = AtomicU32::new(0);
+static ROWS_STALE: AtomicU32 = AtomicU32::new(0);
+static LAST_SHOWN: AtomicU32 = AtomicU32::new(0);
+static SHOWN: AtomicU32 = AtomicU32::new(0);
+static SKIPPED: AtomicU32 = AtomicU32::new(0);
+static REPEATED: AtomicU32 = AtomicU32::new(0);
+// Line queue waits, [emulator, display]: spun µs and timeouts.
+static QUEUE_WAIT_US: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
+static QUEUE_TIMEOUTS: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 // Render wall-time bins: <=16.64, <=20, <=25, <=33.34, <=50, <=100, >100 ms.
 static FRAME_BINS: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
 
@@ -58,6 +69,41 @@ pub(super) fn core_time(us: u32) {
 #[no_panic]
 pub(super) fn pack_end_time(us: u32) {
     PACK_END_US.fetch_add(us, SeqCst);
+}
+
+/// The display starts showing emulated `frame`.
+#[no_panic]
+pub(super) fn shown_frame(frame: u32) {
+    let step = frame.wrapping_sub(LAST_SHOWN.swap(frame, SeqCst));
+    SHOWN.fetch_add(1, SeqCst);
+    if step == 0 {
+        REPEATED.fetch_add(1, SeqCst);
+    } else if step > 1 && step < 1000 {
+        SKIPPED.fetch_add(step - 1, SeqCst);
+    }
+}
+
+/// A display row got its line (`drawn`) or kept old contents.
+#[no_panic]
+pub(super) fn row_drawn(drawn: bool) {
+    if drawn {
+        ROWS_DRAWN.fetch_add(1, SeqCst);
+    } else {
+        ROWS_STALE.fetch_add(1, SeqCst);
+    }
+}
+
+/// A line queue wait that spun for `us`, by the emulator (`writer`) or the
+/// display, and whether it timed out.
+#[no_panic]
+pub(super) fn queue_wait(writer: bool, us: u32, timed_out: bool) {
+    let side = usize::from(!writer);
+    if let (Some(wait), Some(timeouts)) = (QUEUE_WAIT_US.get(side), QUEUE_TIMEOUTS.get(side)) {
+        wait.fetch_add(us, SeqCst);
+        if timed_out {
+            timeouts.fetch_add(1, SeqCst);
+        }
+    }
 }
 
 #[no_panic]
@@ -378,6 +424,10 @@ pub(super) fn tick(rom: &str) {
         MAX_LATE_US.swap(0, SeqCst),
     ];
     let bins = FRAME_BINS.each_ref().map(|bin| bin.swap(0, SeqCst));
+    let queue_wait = QUEUE_WAIT_US
+        .each_ref()
+        .map(|us| us.swap(0, SeqCst) / frames.max(1));
+    let queue_timeouts = QUEUE_TIMEOUTS.each_ref().map(|n| n.swap(0, SeqCst));
     #[cfg(target_os = "none")]
     defmt::info!(
         "nes-play {=str}: emu {=u64} fps avg {=u32} us max {=u32} us cache reads {=u32} errors {=u32} audio queued {=u32} dry {=u32} overflow {=u32}",
@@ -407,10 +457,40 @@ pub(super) fn tick(rom: &str) {
     );
     #[cfg(target_os = "none")]
     defmt::info!("nes-play pack end us/frame {}", pack_end);
+    #[cfg(target_os = "none")]
+    defmt::info!(
+        "nes-play shown frames {} skipped {} repeated {} rows drawn {} stale {}",
+        SHOWN.swap(0, SeqCst),
+        SKIPPED.swap(0, SeqCst),
+        REPEATED.swap(0, SeqCst),
+        ROWS_DRAWN.swap(0, SeqCst),
+        ROWS_STALE.swap(0, SeqCst)
+    );
+    #[cfg(target_os = "none")]
+    defmt::info!(
+        "nes-play queue wait us/frame emu {} display {} timeouts emu {} display {}",
+        queue_wait[0],
+        queue_wait[1],
+        queue_timeouts[0],
+        queue_timeouts[1]
+    );
     #[cfg(not(target_os = "none"))]
     let _ = (
-        rom, fps, average, max, reads, errors, queued, dry, overflow, timings, display, bins,
+        rom,
+        fps,
+        average,
+        max,
+        reads,
+        errors,
+        queued,
+        dry,
+        overflow,
+        timings,
+        display,
+        bins,
         pack_end,
+        queue_wait,
+        queue_timeouts,
     );
 }
 

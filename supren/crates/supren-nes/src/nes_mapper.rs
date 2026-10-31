@@ -590,10 +590,6 @@ pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
 pub const NES_STREAM_OK: i32 = 0;
 pub const NES_ERROR: i32 = -(1_i32);
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_prgrom_8k_wrap")
-)]
 fn nes_prgrom_8k_wrap(nes: &mut nes, mut src: u16) -> u16 {
     let total_8k = nes.nes_rom.prg_rom_size.wrapping_mul(2);
     if total_8k == 0 {
@@ -602,10 +598,6 @@ fn nes_prgrom_8k_wrap(nes: &mut nes, mut src: u16) -> u16 {
     src %= total_8k;
     src
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_8k")
-)]
 pub(crate) fn nes_load_prgrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     src = nes_prgrom_8k_wrap(nes, src);
     let offset = 8192_u32 * u32::from(src);
@@ -621,10 +613,6 @@ pub(crate) fn nes_load_prgrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     }
     NES_STREAM_OK
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_16k")
-)]
 pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut nes) -> i32 {
     nes_load_prgrom_8k(des.wrapping_mul(2), src.wrapping_mul(2), nes);
     nes_load_prgrom_8k(
@@ -634,10 +622,6 @@ pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut nes) -> i32 {
     );
     NES_STREAM_OK
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_prgrom_32k")
-)]
 pub(crate) fn nes_load_prgrom_32k(_des: u8, src: u16, nes: &mut nes) -> i32 {
     let mut i: u8 = 0_u8;
     while i < 4 {
@@ -646,10 +630,6 @@ pub(crate) fn nes_load_prgrom_32k(_des: u8, src: u16, nes: &mut nes) -> i32 {
     }
     NES_STREAM_OK
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_1k")
-)]
 pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     if nes.nes_rom.chr_rom_size != 0 {
         let total_1k = nes.nes_rom.chr_rom_size.wrapping_mul(8);
@@ -668,10 +648,6 @@ pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     };
     NES_STREAM_OK
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_4k")
-)]
 pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     if des >= 2 {
         return NES_STREAM_ERR_READ;
@@ -706,10 +682,6 @@ pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     }
     NES_STREAM_OK
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_chrrom_8k")
-)]
 pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     if nes.nes_rom.chr_rom_size != 0 {
         if src >= nes.nes_rom.chr_rom_size {
@@ -732,10 +704,6 @@ pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     }
     NES_STREAM_OK
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_mapper_write_ignore")
-)]
 pub(crate) unsafe fn nes_mapper_write_ignore(_nes: &mut nes, _write_addr: u16, _data: u8) {}
 
 /// Set callback and enum fields after a mapper state's byte storage is cleared.
@@ -774,10 +742,6 @@ pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut nes_mapper_t) {
     unsafe { nes_mapper_initialize_empty_in_place(mapper) };
 }
 
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper.nes_load_mapper")
-)]
 pub(crate) unsafe fn nes_load_mapper(nes: &mut nes) -> i32 {
     unsafe {
         if let Some(deinit) = nes.nes_mapper.mapper_deinit.take() {

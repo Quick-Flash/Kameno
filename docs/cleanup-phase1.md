@@ -127,6 +127,11 @@ say which in the commit message.
 `nes_mapper/*.rs` files. Install sites such as
 `Some(crate::hooks::WriteHook::M4Write)` must compile unchanged.
 
+**Keep `call` out of line.** Every generated `Hook::call` must stay
+`#[inline(never)]`. Inlined, each hook site carries a `match` over every
+mapper, and `nes_opcode` doubles in size. That pushed the NES hot code out
+of RAM and cost about 6 ms per frame (`docs/emulators/nes-ram-code-plan.md`).
+
 **Done when.** The three generated sections are gone; `hooks.rs` and
 `mapper_state.rs` hold only the hand-written parts; the gates pass; and
 `git diff --stat` shows no changes under `src/nes_mapper/`. Flash from
@@ -254,6 +259,12 @@ each.
 and the gates pass.
 
 ## Task 5: stale overlay names in the build tooling
+
+**Update (2026-10-30).** Mostly superseded: the firmware overlaps
+`.gb_code`, `.nes_code` and `.drone_code` again (session RAM code, see
+`docs/emulators/nes-ram-code-plan.md`), and the prover's domains come from
+`no_panic::OVERLAY_SECTIONS`. Only the `analyze.rs` fixture rename still
+applies; skip the doc-comment sentence below.
 
 **Problem.** Nothing in the firmware overlaps any more, but the build
 tooling still names the old sections:

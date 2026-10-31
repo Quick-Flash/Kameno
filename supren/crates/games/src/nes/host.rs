@@ -131,6 +131,12 @@ impl NesHost {
         self.queue = queue;
     }
 
+    /// Runner: whether the display's queue has room for another line.
+    #[no_panic]
+    pub(crate) fn queue_has_room(&self) -> bool {
+        self.queue.has_room()
+    }
+
     /// Runner: frame `frame` starts.
     #[no_panic]
     pub(crate) fn begin_frame(&mut self, frame: u32) {
@@ -148,6 +154,7 @@ impl NesHost {
 
 impl Host for NesHost {
     const ROM_PREFETCH: bool = true;
+    const LINE_JOBS: bool = true;
 
     #[no_panic]
     #[inline(always)]
@@ -208,24 +215,76 @@ impl Host for NesHost {
         }
     }
 
+    /// Every line arrives as a job ([`Host::draw_line_job`] accepts them
+    /// all), so composed lines only reach the test trace.
+    #[no_panic]
+    fn draw_line(&mut self, _y: u16, _indices: &[u8; 256], _mask: u8) {}
+
+    /// Queues the job for the display, which composes it on its own core.
+    /// Always accepted: a line the queue drops keeps its old row on screen.
     #[inline(never)]
     #[no_panic]
     #[cfg_attr(
         target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.host.draw_line")
+        unsafe(link_section = ".nes_ramfunc.host.draw_line_job")
     )]
-    fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8) {
+    fn draw_line_job(&mut self, y: u16, job: &supren_nes::output::LineJob) -> bool {
         #[cfg(test)]
-        Host::draw_line(&mut self.trace, y, indices, mask);
+        {
+            let mut indices = [0; 256];
+            supren_nes::nes::render_line_job(job, &mut indices);
+            Host::draw_line(&mut self.trace, y, &indices, job.mask);
+        }
         #[cfg(feature = "nes-diagnostics")]
         let t0 = embassy_time::Instant::now();
         if let Ok(y) = u8::try_from(y)
             && (FIRST_LINE..LAST_LINE).contains(&y)
         {
-            self.queue.push(self.frame, y, mask, indices);
+            self.queue.push(self.frame, y, job);
         }
         #[cfg(feature = "nes-diagnostics")]
         super::diag::pixel_time(t0.elapsed().as_micros() as u32);
+        true
+    }
+
+    /// Visible lines are built straight into their queue slot.
+    #[inline(never)]
+    #[no_panic]
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.host.line_job_slot")
+    )]
+    fn line_job_slot(&mut self, y: u16) -> Option<core::ptr::NonNull<supren_nes::output::LineJob>> {
+        if !u8::try_from(y).is_ok_and(|y| (FIRST_LINE..LAST_LINE).contains(&y)) {
+            return None;
+        }
+        #[cfg(feature = "nes-diagnostics")]
+        let t0 = embassy_time::Instant::now();
+        let slot = self.queue.reserve();
+        #[cfg(feature = "nes-diagnostics")]
+        super::diag::pixel_time(t0.elapsed().as_micros() as u32);
+        slot
+    }
+
+    #[inline(never)]
+    #[no_panic]
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.host.commit_line_job")
+    )]
+    fn commit_line_job(&mut self, y: u16) {
+        #[cfg(test)]
+        {
+            let mut indices = [0; 256];
+            // SAFETY: the reserved slot holds the job just built; the
+            // display reads it only after `commit` below.
+            let job = unsafe { self.queue.reserved().as_ref() };
+            supren_nes::nes::render_line_job(job, &mut indices);
+            Host::draw_line(&mut self.trace, y, &indices, job.mask);
+        }
+        if let Ok(y) = u8::try_from(y) {
+            self.queue.commit(self.frame, y);
+        }
     }
 
     #[no_panic]

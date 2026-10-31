@@ -583,6 +583,7 @@ impl GamePlugin for GameBoyLive {
 
     #[panic_unproven(reason = "calls into supren-gb, which is not yet under the panic policy")]
     unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
+        crate::ram_code::load(crate::ram_code::RamCode::Gb);
         let store = store::rom_store();
         // SAFETY: the caller provides aligned, writable storage for Self.
         // Every field is written before a reference to the session is made.

@@ -46,10 +46,6 @@ const NOISE_PERIOD_PAL: [u16; 16] = [
 ];
 
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_update_irq_line")
-)]
 fn nes_apu_update_irq_line(apu: &mut nes_apu) {
     apu.irq_line = (if apu.status.frame_interrupt() as i32 != 0 || apu.dmc.irq_flag as i32 != 0 {
         1_u32
@@ -57,18 +53,10 @@ fn nes_apu_update_irq_line(apu: &mut nes_apu) {
         0_u32
     }) as u8;
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_irq_pending")
-)]
 pub(crate) fn nes_apu_irq_pending(apu: &nes_apu) -> u8 {
     apu.irq_line
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_pulse_sweep")
-)]
 fn nes_apu_pulse_sweep(pulse: &mut pulse_t, period_one: u8) {
     if pulse.sweep_divider as i32 == 0_i32
         && pulse.control1.enabled() as i32 != 0
@@ -94,10 +82,6 @@ fn nes_apu_pulse_sweep(pulse: &mut pulse_t, period_one: u8) {
     };
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_length_counter_and_sweep")
-)]
 fn nes_apu_length_counter_and_sweep(apu: &mut nes_apu) {
     if apu.pulse1.control0.len_counter_halt() == 0 && apu.pulse1.length_counter as i32 != 0 {
         apu.pulse1.length_counter = apu.pulse1.length_counter.wrapping_sub(1);
@@ -115,10 +99,6 @@ fn nes_apu_length_counter_and_sweep(apu: &mut nes_apu) {
     nes_apu_pulse_sweep(&mut apu.pulse2, 0_u8);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_pulse_envelopes")
-)]
 fn nes_apu_pulse_envelopes(pulse: &mut pulse_t) {
     if pulse.envelope_restart != 0 {
         pulse.envelope_restart = 0_u8;
@@ -136,10 +116,6 @@ fn nes_apu_pulse_envelopes(pulse: &mut pulse_t) {
     };
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_noise_envelopes")
-)]
 fn nes_apu_noise_envelopes(noise: &mut noise_t) {
     if noise.envelope_restart != 0 {
         noise.envelope_restart = 0_u8;
@@ -157,10 +133,6 @@ fn nes_apu_noise_envelopes(noise: &mut noise_t) {
     };
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_triangle_linear_counter")
-)]
 fn nes_apu_triangle_linear_counter(triangle: &mut triangle_t) {
     if triangle.linear_restart != 0 {
         triangle.linear_counter = triangle.control0.linear_counter_load();
@@ -172,10 +144,6 @@ fn nes_apu_triangle_linear_counter(triangle: &mut triangle_t) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_envelopes_and_linear_counter")
-)]
 fn nes_apu_envelopes_and_linear_counter(apu: &mut nes_apu) {
     nes_apu_pulse_envelopes(&mut apu.pulse1);
     nes_apu_pulse_envelopes(&mut apu.pulse2);
@@ -183,10 +151,6 @@ fn nes_apu_envelopes_and_linear_counter(apu: &mut nes_apu) {
     nes_apu_noise_envelopes(&mut apu.noise);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_play")
-)]
 unsafe fn nes_apu_play(nes: &mut nes) {
     unsafe {
         let seg: u16 = u16::from(nes.nes_apu.segment & 3);
@@ -365,10 +329,6 @@ unsafe fn nes_apu_play(nes: &mut nes) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_render_expansion")
-)]
 fn nes_apu_render_expansion(nes: &mut nes) {
     let apu = &mut nes.nes_apu;
     let mapper_audio = nes.nes_mapper.mapper_audio;
@@ -390,10 +350,6 @@ fn nes_apu_render_expansion(nes: &mut nes) {
     );
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_frame_irq")
-)]
 fn nes_apu_frame_irq(nes: &mut nes) {
     if nes.nes_apu.frame_counter.irq_inhibit() as i32 == 0_i32 {
         nes.nes_apu.status.set_frame_interrupt(1);
@@ -407,10 +363,6 @@ const dmc_rate_table: [u16; 16] = [
 const DMC_RATE_PAL: [u16; 16] = [
     398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50,
 ];
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.dmc_period")
-)]
 fn dmc_period(frame_rate: u8, rate: u8) -> u16 {
     if frame_rate == 50 {
         DMC_RATE_PAL[(rate & 15) as usize]
@@ -419,19 +371,11 @@ fn dmc_period(frame_rate: u8, rate: u8) -> u16 {
     }
 }
 
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_stop")
-)]
 fn nes_apu_dmc_stop(d: &mut dmc_t) {
     d.bytes_remaining = 0_u16;
     d.silence = 1_u8;
     d.bits_remaining = 0_u8;
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_restart")
-)]
 fn nes_apu_dmc_restart(d: &mut dmc_t) {
     d.cur_address =
         (0xc000_u32).wrapping_add(((d.sample_address as u16 as i32) << 6_i32) as u32) as u16;
@@ -440,10 +384,6 @@ fn nes_apu_dmc_restart(d: &mut dmc_t) {
     d.silence = 0_u8;
     d.bits_remaining = 0_u8;
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_tick")
-)]
 unsafe fn nes_apu_dmc_tick(nes: &mut nes) {
     if nes.nes_apu.dmc.enabled == 0 {
         return;
@@ -490,10 +430,6 @@ unsafe fn nes_apu_dmc_tick(nes: &mut nes) {
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_dmc_advance")
-)]
 unsafe fn nes_apu_dmc_advance(nes: &mut nes, cycles_q8: u32) {
     unsafe {
         let mut period: u32 = (nes.nes_apu.dmc.timer_period as u32) << 8_i32;
@@ -512,10 +448,6 @@ unsafe fn nes_apu_dmc_advance(nes: &mut nes, cycles_q8: u32) {
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_frame")
-)]
 pub(crate) unsafe fn nes_apu_frame(nes: &mut nes) {
     unsafe {
         if nes.nes_apu.frame_counter.mode() != 0 {
@@ -562,10 +494,6 @@ pub(crate) unsafe fn nes_apu_frame(nes: &mut nes) {
         nes.nes_apu.segment = nes.nes_apu.segment.wrapping_add(1);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_init")
-)]
 pub(crate) fn nes_apu_init(nes: &mut nes) {
     nes.nes_apu.status.0 = 0;
     nes.nes_apu.noise.lfsr = 1_u16;
@@ -579,10 +507,6 @@ pub(crate) fn nes_apu_init(nes: &mut nes) {
     nes.nes_apu.irq_line = 0_u8;
     nes_apu_expansion_init(nes);
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_read_apu_register")
-)]
 pub(crate) fn nes_read_apu_register(apu: &mut nes_apu, address: u16) -> u8 {
     let mut data: u8 = 0_u8;
     if address == 0x4015 {
@@ -616,10 +540,6 @@ pub(crate) fn nes_read_apu_register(apu: &mut nes_apu, address: u16) -> u8 {
     }
     data
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_write_apu_register")
-)]
 pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address: u16, data: u8) {
     match address as i32 {
         16384 => {
@@ -758,37 +678,21 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
         _ => {}
     };
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_frequency")
-)]
 fn n163_frequency(a: &nes_apu_exp_t, channel: u8) -> u32 {
     let base: u8 = (0x40_u32).wrapping_add((channel as u32).wrapping_mul(8_u32)) as u8;
     return (a.n163_ram[(base as i32 + 4_i32) as usize] as u32 & 0x3_u32) << 16_i32
         | (a.n163_ram[(base as i32 + 2_i32) as usize] as u32) << 8_i32
         | a.n163_ram[base as usize] as u32;
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_set_phase")
-)]
 fn n163_set_phase(a: &mut nes_apu_exp_t, channel: u8, phase: u32) {
     let base: u8 = (0x40_u32).wrapping_add((channel as u32).wrapping_mul(8_u32)) as u8;
     a.n163_ram[(base as i32 + 5_i32) as usize] = (phase >> 16_i32 & 0xff_u32) as u8;
     a.n163_ram[(base as i32 + 3_i32) as usize] = (phase >> 8_i32 & 0xff_u32) as u8;
     a.n163_ram[(base as i32 + 1_i32) as usize] = (phase & 0xff_u32) as u8;
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_channel_count")
-)]
 fn n163_channel_count(a: &nes_apu_exp_t) -> u8 {
     ((a.n163_ram[0x7f_usize] as i32 >> 4_i32) as u32 & 0x7_u32) as u8
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_output_level")
-)]
 fn n163_output_level(a: &nes_apu_exp_t) -> i16 {
     let count: u8 = n163_channel_count(a);
     let mut summed: i16 = 0_i16;
@@ -800,10 +704,6 @@ fn n163_output_level(a: &nes_apu_exp_t) -> i16 {
     }
     (summed as i32 / (count as u32).wrapping_add(1_u32) as i16 as i32) as i16
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_update_channel")
-)]
 fn n163_update_channel(a: &mut nes_apu_exp_t, channel: u8) {
     let base: u8 = (0x40_u32).wrapping_add((channel as u32).wrapping_mul(8_u32)) as u8;
     let freq: u32 = n163_frequency(a, channel);
@@ -827,10 +727,6 @@ fn n163_update_channel(a: &mut nes_apu_exp_t, channel: u8) {
     a.n163_last_output = n163_output_level(a);
     n163_set_phase(a, channel, phase);
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.n163_advance")
-)]
 fn n163_advance(a: &mut nes_apu_exp_t, cycles_q8: u32) -> i16 {
     if a.n163_disable != 0 {
         return 0_i16;
@@ -846,10 +742,6 @@ fn n163_advance(a: &mut nes_apu_exp_t, cycles_q8: u32) -> i16 {
     }
     a.n163_last_output
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_pulse_write")
-)]
 fn vrc6_pulse_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
     let pulse = &mut a.vrc6_pulse[usize::from(index)];
     match address as u32 & 0x3_u32 {
@@ -872,10 +764,6 @@ fn vrc6_pulse_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
         }
     };
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_saw_write")
-)]
 fn vrc6_saw_write(a: &mut nes_apu_exp_t, address: u16, value: u8) {
     match address as u32 & 0x3_u32 {
         0 => {
@@ -896,10 +784,6 @@ fn vrc6_saw_write(a: &mut nes_apu_exp_t, address: u16, value: u8) {
         }
     };
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_pulse_volume")
-)]
 fn vrc6_pulse_volume(a: &nes_apu_exp_t, index: u8) -> u8 {
     let pulse = &a.vrc6_pulse[usize::from(index)];
     let volume = pulse.volume;
@@ -915,10 +799,6 @@ fn vrc6_pulse_volume(a: &nes_apu_exp_t, index: u8) -> u8 {
         0_u32
     }) as u8
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_clock")
-)]
 fn vrc6_clock(a: &mut nes_apu_exp_t) {
     if a.vrc6_halt != 0 {
         return;
@@ -951,10 +831,6 @@ fn vrc6_clock(a: &mut nes_apu_exp_t) {
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc6_level")
-)]
 fn vrc6_level(a: &nes_apu_exp_t) -> u8 {
     let pulses: u8 = (vrc6_pulse_volume(a, 0_u8) as i32 + vrc6_pulse_volume(a, 1_u8) as i32) as u8;
     let saw: u8 = (if a.vrc6_saw.enabled as i32 != 0 {
@@ -964,10 +840,6 @@ fn vrc6_level(a: &nes_apu_exp_t) -> u8 {
     }) as u8;
     (pulses as i32 + saw as i32) as u8
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.s5b_build_volume_lut")
-)]
 fn s5b_build_volume_lut(a: &mut nes_apu_exp_t) {
     let mut output_q16: u32 = 65536_u32;
     a.s5b_volume_lut[0_usize] = 0_u8;
@@ -978,10 +850,6 @@ fn s5b_build_volume_lut(a: &mut nes_apu_exp_t) {
         i += 1;
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.s5b_clock")
-)]
 fn s5b_clock(a: &mut nes_apu_exp_t) {
     let mut ch: i32 = 0_i32;
     while ch < 3_i32 {
@@ -997,10 +865,6 @@ fn s5b_clock(a: &mut nes_apu_exp_t) {
         ch += 1;
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.s5b_level")
-)]
 fn s5b_level(a: &nes_apu_exp_t) -> u16 {
     let mut summed: u16 = 0_u16;
     let mut ch: i32 = 0_i32;
@@ -1026,10 +890,6 @@ const mmc5_length_table: [u8; 32] = [
     26_u8, 14_u8, 12_u8, 16_u8, 24_u8, 18_u8, 48_u8, 20_u8, 96_u8, 22_u8, 192_u8, 24_u8, 72_u8,
     26_u8, 16_u8, 28_u8, 32_u8, 30_u8,
 ];
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_square_write")
-)]
 fn mmc5_square_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
     let square = &mut a.mmc5_square[usize::from(index)];
     match address as u32 & 0x3_u32 {
@@ -1057,10 +917,6 @@ fn mmc5_square_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) 
         }
     };
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_square_tick")
-)]
 fn mmc5_square_tick(a: &mut nes_apu_exp_t, index: u8) {
     let sq = &mut a.mmc5_square[usize::from(index)];
     if sq.env_start != 0 {
@@ -1084,10 +940,6 @@ fn mmc5_square_tick(a: &mut nes_apu_exp_t, index: u8) {
         sq.length_counter = sq.length_counter.wrapping_sub(1);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_square_output")
-)]
 fn mmc5_square_output(a: &nes_apu_exp_t, index: u8) -> u8 {
     let sq = &a.mmc5_square[usize::from(index)];
     if sq.enabled == 0 || sq.length_counter as u32 == 0_u32 {
@@ -1095,10 +947,6 @@ fn mmc5_square_output(a: &nes_apu_exp_t, index: u8) -> u8 {
     }
     mmc5_duty_table[sq.duty as usize][sq.duty_pos as usize]
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.mmc5_render")
-)]
 fn mmc5_render(
     a: &mut nes_apu_exp_t,
     buffer: &mut [u8],
@@ -1155,10 +1003,6 @@ fn mmc5_render(
         i = i.wrapping_add(1);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_init")
-)]
 pub(crate) fn nes_apu_expansion_init(nes: &mut nes) {
     let a = &mut nes.nes_apu.exp_audio;
     *a = nes_apu_exp_t::default();
@@ -1264,10 +1108,6 @@ static vrc7_mul_x2: [u8; 16] = [
     30_u8, 30_u8,
 ];
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_sine_at")
-)]
 fn vrc7_sine_at(index: u32) -> i16 {
     let quad: u8 = (index >> 8_i32 & 3_u32) as u8;
     let pos: u8 = (index & 0xff_u32) as u8;
@@ -1282,10 +1122,6 @@ fn vrc7_sine_at(index: u32) -> i16 {
         s as i32
     }) as i16
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_decode")
-)]
 fn vrc7_decode(dump: [u8; 4], s: &mut vrc7_slot_t) {
     s.mul = dump[0] & 0xf;
     s.tl = dump[1] & 0x3f;
@@ -1296,10 +1132,6 @@ fn vrc7_decode(dump: [u8; 4], s: &mut vrc7_slot_t) {
     s.am = u8::from(dump[0] & 0x80 != 0);
     s.vib = u8::from(dump[0] & 0x40 != 0);
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_set_instrument")
-)]
 fn vrc7_set_instrument(v: &mut vrc7_t, ch: u8, inst: u8) {
     let dump = if inst == 0 {
         v.inst_dump
@@ -1320,10 +1152,6 @@ fn vrc7_set_instrument(v: &mut vrc7_t, ch: u8, inst: u8) {
     vrc7_decode([d0, d1, d2, d3], modulator);
     vrc7_decode([d4, d5, d6, d7], carrier);
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_update_inc")
-)]
 fn vrc7_update_inc(v: &mut vrc7_t, ch: u8) {
     let ctl: u8 = v.reg[(0x20_u32).wrapping_add(ch as u32) as usize];
     let fnum: u16 = (((ctl as u32 & 0x1_u32) as u16 as i32) << 8_i32
@@ -1337,10 +1165,6 @@ fn vrc7_update_inc(v: &mut vrc7_t, ch: u8) {
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_key_on")
-)]
 fn vrc7_key_on(v: &mut vrc7_t, ch: u8, on: u8) {
     let first = usize::from(ch) * 2;
     let Some(pair) = v.slot.get_mut(first..first + 2) else {
@@ -1370,10 +1194,6 @@ fn vrc7_key_on(v: &mut vrc7_t, ch: u8, on: u8) {
     }
     v.active = (v.key_status as u32 != 0_u32) as u8;
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_sustain_level")
-)]
 fn vrc7_sustain_level(sl: u8) -> u16 {
     (0x3ff_u32).wrapping_sub(
         (sl as u32)
@@ -1383,10 +1203,6 @@ fn vrc7_sustain_level(sl: u8) -> u16 {
             .wrapping_div(4_u32) as u16 as u32,
     ) as u16
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_eg_tick")
-)]
 fn vrc7_eg_tick(s: &mut vrc7_slot_t) {
     match s.eg_state as i32 {
         VRC7_EG_ATTACK => {
@@ -1435,10 +1251,6 @@ fn vrc7_eg_tick(s: &mut vrc7_slot_t) {
         }
     };
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.vrc7_sample")
-)]
 fn vrc7_sample(v: &mut vrc7_t) -> i16 {
     let mut acc: i32 = 0_i32;
     let mut ch: u8 = 0_u8;
@@ -1474,10 +1286,6 @@ fn vrc7_sample(v: &mut vrc7_t) -> i16 {
     }
     (acc >> 6_i32) as i16
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_exp_vrc7_write")
-)]
 fn nes_exp_vrc7_write(v: &mut vrc7_t, address: u16, data: u8) {
     match address as u32 & 0xf030_u32 {
         36880 => {
@@ -1519,10 +1327,6 @@ fn nes_exp_vrc7_write(v: &mut vrc7_t, address: u16, data: u8) {
         vrc7_key_on(v, ch_1, (data as u32 & 0x10_u32 != 0_u32) as u8);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_exp_vrc7_render")
-)]
 fn nes_exp_vrc7_render(
     v: &mut vrc7_t,
     buffer: &mut [u8],
@@ -1564,10 +1368,6 @@ fn nes_exp_vrc7_render(
         i = i.wrapping_add(1);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_write")
-)]
 pub(crate) fn nes_apu_expansion_write(nes: &mut nes, address: u16, data: u8) {
     nes_apu_expansion_write_state(
         nes.nes_mapper.mapper_audio,
@@ -1659,10 +1459,6 @@ fn nes_apu_expansion_write_state(mapper_audio: u8, a: &mut nes_apu_exp_t, addres
         _ => {}
     };
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_read")
-)]
 pub(crate) fn nes_apu_expansion_read(nes: &mut nes, address: u16) -> u8 {
     nes_apu_expansion_read_state(
         nes.nes_mapper.mapper_audio,
@@ -1698,10 +1494,6 @@ fn nes_apu_expansion_read_state(mapper_audio: u8, a: &mut nes_apu_exp_t, address
     }
     0_u8
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_apu.nes_apu_expansion_render")
-)]
 pub(crate) fn nes_apu_expansion_render(
     mapper_audio: u8,
     a: &mut nes_apu_exp_t,

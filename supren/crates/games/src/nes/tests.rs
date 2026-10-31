@@ -11,7 +11,7 @@ use crate::gameboy::{
     cart::cache::{CacheTables, SectorCache},
     store::{EXTENTS_MAX, Extent, OpenError, RomFolder, RomLayout, RomName, RomStore, SECTOR},
 };
-use supren_nes::{cartridge::Region, instance::Host};
+use supren_nes::{cartridge::Region, instance::Host, output::LineJob};
 use supren_render::raw_pixels::{self, PixelRow};
 
 struct EmptyStore;
@@ -120,18 +120,20 @@ fn audio_callback_stages_full_frames_and_truncates_oversize_input() {
 }
 
 #[test]
-fn draw_line_queues_visible_lines_cropped_to_240_pixels() {
+fn draw_line_job_queues_visible_lines() {
     let (mut host, queue) = host_and_queue();
-    let indices: [u8; 256] = std::array::from_fn(|i| i as u8);
+    let job = LineJob::backdrop(0x21, 0x01);
     host.begin_frame(7);
     for y in [7, 8, 231, 232] {
-        Host::draw_line(&mut host, y, &indices, 0x21);
+        assert!(Host::draw_line_job(&mut host, y, &job));
     }
     queue.draw_begin();
     for y in [8, 231] {
         let line = queue.peek().expect("queued line");
-        assert_eq!((line.frame, line.y, line.mask), (7, y, 0x21));
-        assert_eq!(&line.pixels[..], &indices[8..248]);
+        assert_eq!((line.frame, line.y, line.job.mask), (7, y, 0x01));
+        let mut indices = [0; 256];
+        supren_nes::nes::render_line_job(&line.job, &mut indices);
+        assert_eq!(indices, [0x21; 256]);
         queue.pop();
     }
     assert!(
@@ -143,15 +145,15 @@ fn draw_line_queues_visible_lines_cropped_to_240_pixels() {
 #[test]
 fn queue_keeps_order_across_wraparound_and_drops_when_full() {
     let queue = std::boxed::Box::leak(std::boxed::Box::new(LineQueue::EMPTY));
-    let indices = [0u8; 256];
+    let job = LineJob::default();
     queue.frame_begin();
     queue.draw_begin();
     for round in 0..3u32 {
         for y in 0..QUEUE_LINES as u8 {
-            queue.push(round, y, 0, &indices);
+            queue.push(round, y, &job);
         }
         // Full: waits once for the display, then drops the rest of the frame.
-        queue.push(round, 0xff, 0, &indices);
+        queue.push(round, 0xff, &job);
         for y in 0..QUEUE_LINES as u8 {
             let line = queue.peek().expect("queued line");
             assert_eq!((line.frame, line.y), (round, y));

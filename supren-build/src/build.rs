@@ -432,6 +432,7 @@ fn build_with_options(
 
     let uf2_output = project_root.join("supren.uf2");
 
+    crate::ram_code::check(&elf_path, &project_root.join("memory.map"))?;
     report_stack_frames(&elf_path);
 
     run_command(
@@ -516,7 +517,9 @@ pub fn build_probe_elf(
 ) -> Result<std::path::PathBuf, DynError> {
     let build_args = probe_args("build", release, diagnostics)?;
     run_command("cargo", build_args, project_root, DEFMT_ENV)?;
-    Ok(probe_elf_path(project_root, release))
+    let elf = probe_elf_path(project_root, release);
+    crate::ram_code::check(&elf, &project_root.join("memory.map"))?;
+    Ok(elf)
 }
 
 /// Release probe ELF (RTT logging), built with cargo's output shown only on
@@ -532,7 +535,9 @@ pub fn build_probe_release_elf_quiet(project_root: &Path) -> Result<std::path::P
         features.push_str(",rtt-nonblocking,gb-diagnostics,nes-diagnostics");
     }
     run_command_quiet("cargo", args, project_root, DEFMT_ENV)?;
-    Ok(probe_elf_path(project_root, true))
+    let elf = probe_elf_path(project_root, true);
+    crate::ram_code::check(&elf, &project_root.join("memory.map"))?;
+    Ok(elf)
 }
 
 /// Checked-in ELF built from `supren-build/tests/fixtures/panic_fixture`.

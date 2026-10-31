@@ -91,14 +91,39 @@ SECTIONS {
     } > RAM
 } INSERT BEFORE .data;
 
-/* NES hot code executes from XIP flash; the section groups it for the
- * profiler and the panic prover. */
+/* Compiler builtins (memcpy, memset, division, ...) run from RAM, copied at
+ * boot with .data. RAM code then reaches them without linker thunks, which
+ * matters for the session RAM code below. */
 SECTIONS {
-    .nes_code : ALIGN(4)
+    .ram_text : ALIGN(4)
     {
-        *(.nes_ramfunc .nes_ramfunc.*);
-    } > FLASH
-} INSERT AFTER .text;
+        *libcompiler_builtins*:(.text .text.*)
+        . = ALIGN(4);
+    } > RAM AT > FLASH
+} INSERT AFTER .data;
+
+/* Session RAM code (supren_games::ram_code). Games that never run at the
+ * same time share one RAM region: each image is linked to run at the
+ * region's start, and a session copies its image in when it starts. The
+ * images are stored in flash after `.end_block`, the last flash section, so
+ * no other section's load address can overlap them. */
+SECTIONS {
+    OVERLAY : AT(ALIGN(ADDR(.end_block) + SIZEOF(.end_block), 8))
+    {
+        .gb_code { *(.gb_ramfunc .gb_ramfunc.*) }
+        .nes_code { *(.nes_ramfunc .nes_ramfunc.*) }
+        .drone_code { *(.drone_ramfunc .drone_ramfunc.*) }
+    } > RAM
+    __gb_code_start = ADDR(.gb_code);
+    __gb_code_end = ADDR(.gb_code) + SIZEOF(.gb_code);
+    __gb_code_load = LOADADDR(.gb_code);
+    __nes_code_start = ADDR(.nes_code);
+    __nes_code_end = ADDR(.nes_code) + SIZEOF(.nes_code);
+    __nes_code_load = LOADADDR(.nes_code);
+    __drone_code_start = ADDR(.drone_code);
+    __drone_code_end = ADDR(.drone_code) + SIZEOF(.drone_code);
+    __drone_code_load = LOADADDR(.drone_code);
+} INSERT BEFORE .bss;
 
 /* SRAM8 - dedicated bank for core 0 */
 SECTIONS {
@@ -146,4 +171,5 @@ ASSERT(SIZEOF(.audio_dma_ring) == 4K, "Audio DMA ring must remain exactly 4 KiB"
 /* Core 0 executes migrated tasks too. Leave room for synchronous task frames
  * and IRQs; a successful data-region link alone does not reserve a stack. */
 ASSERT(ORIGIN(RAM) + LENGTH(RAM) - __euninit >= 32K, "Core 0 stack reserve fell below 32 KiB");
+ASSERT(LOADADDR(.drone_code) + SIZEOF(.drone_code) <= ORIGIN(BOOT_CONFIG), "RAM code images overflowed into BOOT_CONFIG region");
 ASSERT(ORIGIN(BOOT_CONFIG) + LENGTH(BOOT_CONFIG) == ORIGIN(PERSISTENT_FLASH), "BOOT_CONFIG and PERSISTENT_FLASH must be adjacent");

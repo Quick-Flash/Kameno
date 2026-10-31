@@ -536,6 +536,7 @@ impl GamePlugin for DroneSim {
     #[inline(never)]
     #[no_panic]
     unsafe fn init_session(destination: *mut Self, ctx: SessionContext, data: &GameData<Self>) {
+        crate::ram_code::load(crate::ram_code::RamCode::Drone);
         let radius = data.options.val.tuning().collision_radius;
         // SAFETY: the caller provides aligned, writable storage for Self;
         // `init_fields!` writes every field but `scratch`, which

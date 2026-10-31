@@ -22,6 +22,12 @@ pub trait Host {
     fn draw_line_job(&mut self, _y: u16, _job: &crate::output::LineJob) -> bool {
         false
     }
+    /// As [`crate::bus::BusHost::line_job_slot`].
+    fn line_job_slot(&mut self, _y: u16) -> Option<core::ptr::NonNull<crate::output::LineJob>> {
+        None
+    }
+    /// As [`crate::bus::BusHost::commit_line_job`].
+    fn commit_line_job(&mut self, _y: u16) {}
 
     fn rom_prefetch(&mut self, _offset: u32, _out: &mut [u8; 16]) -> bool {
         false
@@ -174,6 +180,20 @@ impl<H: Host> BusHost for HostContext<H> {
     }
     #[cfg_attr(
         target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_line_job_slot")
+    )]
+    fn line_job_slot(&self, y: u16) -> Option<core::ptr::NonNull<crate::output::LineJob>> {
+        self.host.borrow_mut().line_job_slot(y)
+    }
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.instance.host_commit_line_job")
+    )]
+    fn commit_line_job(&self, y: u16) {
+        self.host.borrow_mut().commit_line_job(y)
+    }
+    #[cfg_attr(
+        target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.host_draw_line")
     )]
     fn draw_line(&self, _core: &NesContext<'_>, y: u16, indices: &[u8; 256], mask: u8) {
@@ -280,10 +300,6 @@ impl<'a, H: Host> Nes<'a, H> {
     /// # Safety
     /// `slot` must not contain a live `Nes`. On error, slot contains no live
     /// value and may be initialized again. Prefer `NesStorage` when available.
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.init_in_place")
-    )]
     pub unsafe fn init_in_place<'slot>(
         slot: &'slot mut MaybeUninit<Self>,
         context: &'a HostContext<H>,
@@ -321,10 +337,6 @@ impl<'a, H: Host> Nes<'a, H> {
         Ok(instance)
     }
 
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.validate")
-    )]
     fn validate(info: &CartridgeInfo, host: &H) -> Result<(), InitError> {
         if !mapper_enabled(info.mapper) {
             return Err(InitError::UnsupportedMapper(info.mapper));
@@ -361,10 +373,6 @@ impl<'a, H: Host> Nes<'a, H> {
         Ok(())
     }
 
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.instance.initialize")
-    )]
     unsafe fn initialize(slot: &mut Self) -> Result<(), InitError> {
         unsafe {
             let context = slot.context;

@@ -48,10 +48,8 @@ impl DebugInfo {
         let mut info = Self::from_dwarf(dwarf)?;
         for section in file.sections() {
             let Ok(name) = section.name() else { continue };
-            let domain = match name {
-                ".gb_code" => 1,
-                ".nes_code" => 2,
-                _ => continue,
+            let Some(domain) = super::overlay_domain(name) else {
+                continue;
             };
             info.overlay_ranges
                 .push((section.address(), section.address() + section.size()));

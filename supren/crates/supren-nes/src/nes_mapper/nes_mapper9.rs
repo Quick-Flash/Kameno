@@ -24,10 +24,6 @@ pub struct mapper9_reg_t {
     pub latch1: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper9.mapper9_update_prg")
-)]
 unsafe fn mapper9_update_prg(nes: &mut nes) {
     unsafe {
         let num_8k = nes.nes_rom.prg_rom_size.wrapping_mul(2);
@@ -44,10 +40,6 @@ unsafe fn mapper9_update_prg(nes: &mut nes) {
         nes_load_prgrom_8k(3_u8, num_8k.wrapping_sub(1), nes);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_init")
-)]
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
         *nes.nes_mapper.state.mapper9() = mapper9_reg_t {
@@ -82,10 +74,6 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
         nes_ppu_screen_mirrors(nes, mirror_type);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_write")
-)]
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address & 0xf000 {
@@ -148,10 +136,6 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         };
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper_ppu")
-)]
 pub(crate) unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
     unsafe {
         if address == 0x0fd8 {
@@ -185,10 +169,6 @@ pub(crate) unsafe fn nes_mapper_ppu(nes: &mut nes, address: u16) {
         }
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_mapper9.nes_mapper9_init")
-)]
 pub unsafe fn nes_mapper9_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M9Init);
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M9Write);

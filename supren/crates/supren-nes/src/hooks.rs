@@ -413,7 +413,7 @@ impl InitHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes) {
         unsafe {
             match self {
@@ -824,7 +824,7 @@ impl DeinitHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes) {
         unsafe {
             match self {
@@ -848,7 +848,7 @@ impl VsyncHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes) {
         unsafe {
             match self {
@@ -958,7 +958,7 @@ impl HsyncHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes) {
         unsafe {
             match self {
@@ -1164,7 +1164,7 @@ impl StateReapplyHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes) {
         unsafe {
             match self {
@@ -1697,7 +1697,7 @@ impl WriteHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, address: u16, data: u8) {
         unsafe {
             match self {
@@ -2440,7 +2440,7 @@ impl SramHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, address: u16, data: u8) {
         unsafe {
             match self {
@@ -2702,7 +2702,7 @@ impl ApuHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, address: u16, data: u8) {
         unsafe {
             match self {
@@ -2888,7 +2888,7 @@ impl IoWriteHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, address: u16, data: u8) {
         unsafe {
             match self {
@@ -2936,7 +2936,7 @@ impl ReadSramHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, address: u16) -> u8 {
         unsafe {
             match self {
@@ -3048,7 +3048,7 @@ impl ReadApuHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, address: u16) -> u8 {
         unsafe {
             match self {
@@ -3206,7 +3206,7 @@ impl CpuClockHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, address: u16) {
         unsafe {
             match self {
@@ -3344,7 +3344,13 @@ impl PpuHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
+    // Runs on every tile fetch for boards that watch the PPU bus (MMC2/MMC4,
+    // MMC3's A12); small enough for the NES RAM image.
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".nes_ramfunc.hooks.ppu")
+    )]
     pub unsafe fn call(self, nes: &mut nes, address: u16) {
         unsafe {
             match self {
@@ -3376,7 +3382,7 @@ impl RenderScreenHook {
     /// # Safety
     /// As for the hook itself: `nes` is the initialized context it was
     /// installed for.
-    #[inline(always)]
+    #[inline(never)]
     pub unsafe fn call(self, nes: &mut nes, line: u8) {
         unsafe {
             match self {

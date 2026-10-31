@@ -26,7 +26,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
 | 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
 | 10 | Board quirks that don't work on device | Mappers 31, 176 | Route through the host | M |
-| 11 | Dead prover overlay support | `supren-build/src/no_panic*.rs` | Remove, or keep with a test | S |
+| 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
 | 12 | `no-panic` still fails (2 functions) | Game Boy and NES sessions | Static `RomStore`, or card I/O off the display task | M–L |
 | 13 | New lint suppressions | `supren-games` (7) | Refactor where cheap | S |
 | 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
@@ -172,6 +172,13 @@ share a core, a wait can only time out. Behavior on the device is unknown.
 pack time). If it spins much, make the waits async (`embassy_sync`
 signals) so the task yields.
 
+**Update (2026-10-31).** Measured. The waits weren't the cost, but the
+runner's own clock let it get ahead of the display and overrun the queue,
+which rolled the picture. The display now paces the runner
+(`docs/emulators/nes-ram-code-plan.md#frame-pacing-the-rolling-picture-bug`).
+The waits still spin; `nes-play` reports their time, timeouts and stale
+rows.
+
 ## 9. Legacy host-less mode doubles the CHR paths
 
 `supren-nes` still supports a "memory mode" with no host (`nes_load_rom`,
@@ -207,6 +214,12 @@ addresses any more, and `.gb_code` exists only in their unit tests. The
 
 **Fix.** Kept deliberately for a future shared-RAM-code scheme. If that
 isn't planned soon, remove it with its tests; otherwise rename the fixtures.
+
+**Update (2026-10-30).** In use again: `.gb_code`, `.nes_code` and
+`.drone_code` share RAM as session RAM code
+(`docs/emulators/nes-ram-code-plan.md#session-ram-code`), and the domain
+list is `no_panic::OVERLAY_SECTIONS`. Only the `analyze.rs` fixture's old
+`.gb_session` name remains.
 
 ## 12. `no-panic` still fails
 

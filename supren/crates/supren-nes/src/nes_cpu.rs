@@ -129,14 +129,8 @@ fn nes_read_cpu(nes: &mut nes, address: u16) -> u8 {
         return nes_read_cpu_inner(nes, address);
     }
     // Cache hits must precede mapped-bus register saves and device decoding.
+    // Mapper 235 reads PRG through its own path, which never fills the cache.
     if address >= 0x8000 && nes.nes_cpu.fetch_base == address & 0xfff0 {
-        #[cfg(feature = "mapper-all")]
-        if matches!(
-            nes.nes_mapper.state,
-            crate::mapper_state::MapperState::Mapper235(_)
-        ) {
-            return nes_read_cpu_inner(nes, address);
-        }
         return nes.nes_cpu.fetch_bytes[usize::from(address & 15)];
     }
     if address < 0x2000 {
@@ -155,27 +149,27 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
         return value;
     }
     if address >= 0x8000 {
+        // Mappers 31 and 235 read PRG their own way; keep that, and the
+        // arguments it needs, off every other cartridge's read path.
         #[cfg(feature = "mapper-all")]
-        let (mapper31, mapper235): (&[u8], _) = match &mut nes.nes_mapper.state {
-            crate::mapper_state::MapperState::Mapper31(state) => (&state.prg_buf, None),
-            crate::mapper_state::MapperState::Mapper235(state) => (&[], Some(state)),
-            _ => (&[], None),
-        };
-        #[cfg(not(feature = "mapper-all"))]
-        let mapper31: &[u8] = &[];
+        if matches!(
+            nes.nes_mapper.state,
+            crate::mapper_state::MapperState::Mapper31(_)
+                | crate::mapper_state::MapperState::Mapper235(_)
+        ) {
+            return nes_read_prg_special(nes, address);
+        }
         #[cfg(not(target_os = "none"))]
         let rom_image = nes.rom_image.as_deref().unwrap_or(&[]);
         #[cfg(target_os = "none")]
         let rom_image: &[u8] = &[];
         return nes_read_prg_cpu_parts(
             &mut nes.nes_cpu,
-            mapper31,
+            &[],
             rom_image,
             &nes.nes_rom,
             nes.bus.host,
             &nes.prg_offsets,
-            #[cfg(feature = "mapper-all")]
-            mapper235,
             address,
         );
     }
@@ -234,6 +228,48 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
     }
 }
 
+/// PRG reads for mappers 31 (PRG from its own buffer) and 235 (open bus in
+/// unmapped banks, no fetch cache).
+#[cfg(feature = "mapper-all")]
+#[cold]
+#[inline(never)]
+fn nes_read_prg_special(nes: &mut nes, address: u16) -> u8 {
+    #[cfg(not(target_os = "none"))]
+    let rom_image = nes.rom_image.as_deref().unwrap_or(&[]);
+    #[cfg(target_os = "none")]
+    let rom_image: &[u8] = &[];
+    let (mapper31, mapper235): (&[u8], _) = match &mut nes.nes_mapper.state {
+        crate::mapper_state::MapperState::Mapper31(state) => (&state.prg_buf, None),
+        crate::mapper_state::MapperState::Mapper235(state) => (&[], Some(state)),
+        _ => (&[], None),
+    };
+    let Some(mapper235) = mapper235 else {
+        return nes_read_prg_cpu_parts(
+            &mut nes.nes_cpu,
+            mapper31,
+            rom_image,
+            &nes.nes_rom,
+            nes.bus.host,
+            &nes.prg_offsets,
+            address,
+        );
+    };
+    if let Some(value) = crate::nes_mapper::nes_mapper235::nes_mapper_read_prg(mapper235, address) {
+        return value;
+    }
+    let bank = usize::from((address >> 13) & 3);
+    nes_prg_bank_slice_parts(
+        &nes.nes_cpu.prg_banks,
+        mapper31,
+        rom_image,
+        &nes.nes_rom,
+        bank,
+    )
+    .and_then(|bytes| bytes.get(usize::from(address & 0x1fff)))
+    .copied()
+    .unwrap_or(0xff)
+}
+
 /// PRG reads use only CPU fetch state and cartridge/bank bus state.
 #[inline(always)]
 fn nes_read_prg_cpu_parts(
@@ -243,25 +279,8 @@ fn nes_read_prg_cpu_parts(
     rom_info: &crate::nes::nes_rom_info,
     host: Option<&dyn crate::bus::BusHost>,
     prg_offsets: &[u32; 4],
-    #[cfg(feature = "mapper-all")] mapper235: Option<
-        &mut crate::nes_mapper::nes_mapper235::mapper235_t,
-    >,
     address: u16,
 ) -> u8 {
-    #[cfg(feature = "mapper-all")]
-    if let Some(mapper235) = mapper235 {
-        if let Some(value) =
-            crate::nes_mapper::nes_mapper235::nes_mapper_read_prg(mapper235, address)
-        {
-            return value;
-        }
-        let bank = usize::from((address >> 13) & 3);
-        return nes_prg_bank_slice_parts(&cpu.prg_banks, mapper31, rom_image, rom_info, bank)
-            .and_then(|bytes| bytes.get(usize::from(address & 0x1fff)))
-            .copied()
-            .unwrap_or(0xff);
-    }
-
     let bank = usize::from((address >> 13) & 3);
     if cpu.fetch_base == address & 0xfff0 {
         return cpu.fetch_bytes[usize::from(address & 15)];
@@ -1604,10 +1623,6 @@ pub(crate) fn nes_cpu_irq(nes: &mut nes) {
 fn nes_cpu_irq_state(cpu: &mut crate::nes::nes_cpu) {
     cpu.irq_pending = 1_u8;
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_reset")
-)]
 pub(crate) fn nes_cpu_reset(nes: &mut nes) {
     nes.nes_cpu.prefetch_enabled = nes.bus.host.is_some_and(|host| host.supports_prefetch());
     nes.nes_cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
@@ -2290,10 +2305,6 @@ mod bus_callback_tests {
         nes::nes_deinit(nes);
     }
 }
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_init")
-)]
 pub(crate) fn nes_cpu_init(nes: &mut nes) {
     nes.nes_cpu.status = CpuStatus::from_bits(0_u8);
     nes.nes_cpu.Y = nes.nes_cpu.status.bits();

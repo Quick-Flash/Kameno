@@ -236,23 +236,22 @@ pub(super) fn tick(rom: &str, frame: u32) {
 
 // ── PC sampling (`#profile`) ──────────────────────────────────────────
 
-/// Start of the RAM code the histogram covers: `.data`, where cortex-m-rt
-/// copies the RAM functions (`.data.ramfunc`, the emulator's hot code among
-/// them) at boot.
+/// Start of the RAM code the histogram covers: the shared session RAM code
+/// region (`crate::ram_code`), where the running emulator's hot code is,
+/// followed by `.data`.
 #[no_panic]
 fn ram_code_base() -> u32 {
     #[cfg(target_os = "none")]
     {
         unsafe extern "C" {
-            static __sdata: u8;
+            static __gb_code_start: u8;
         }
-        (&raw const __sdata) as u32
+        (&raw const __gb_code_start) as u32
     }
     #[cfg(not(target_os = "none"))]
     0x2000_0000
 }
-/// The histogram's buckets: 64 bytes each, 128 KiB from `ram_code_base`,
-/// enough for all of `.data`.
+/// The histogram's buckets: 64 bytes each, 128 KiB from `ram_code_base`.
 const BUCKET_SHIFT: u32 = 6;
 const BUCKETS: usize = 2048;
 /// Hottest buckets logged.
