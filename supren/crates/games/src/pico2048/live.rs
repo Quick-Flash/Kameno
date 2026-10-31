@@ -256,6 +256,7 @@ impl crate::plugin::GamePlugin for Pico2048Live {
         crate::MenuItemKind::Options,
         crate::MenuItemKind::Scores,
     ];
+    const RAM_CODE: Option<crate::ram_code::RamCode> = Some(crate::ram_code::RamCode::Pico8);
 
     type Options = super::settings::Pico2048Settings;
     type Scores = crate::scores::HighScores;

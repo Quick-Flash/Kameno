@@ -94,6 +94,18 @@ fn try_main() -> Result<(), DynError> {
                 supren_build::nes_play_device::play(&project_root(), rom, seconds, dry_run)?;
             }
         }
+        Some("game-play-device") => {
+            let args: Vec<_> = env::args().skip(2).collect();
+            let usage = "usage: cargo xtask game-play-device <game display name> [seconds]";
+            let game = args.first().ok_or(usage)?;
+            if game == "--help" || game == "-h" {
+                println!("{usage}");
+                println!("Builds the probe image, starts the game, prints PERF display lines.");
+            } else {
+                let seconds = args.get(1).map_or(Ok(30), |s| s.parse())?;
+                supren_build::nes_play_device::play_game(&project_root(), game, seconds)?;
+            }
+        }
         Some("stack-high-water") => {
             let dumps: Vec<_> = env::args_os().skip(2).map(PathBuf::from).collect();
             stack_high_water(&dumps)?;

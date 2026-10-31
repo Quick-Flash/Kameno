@@ -495,6 +495,7 @@ impl GamePlugin for MarioLive {
         show_level: false,
     };
     const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+    const RAM_CODE: Option<crate::ram_code::RamCode> = Some(crate::ram_code::RamCode::Pico8);
     type Options = ();
     type Scores = ();
     type Save = MarioSaveSlots;

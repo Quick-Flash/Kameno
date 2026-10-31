@@ -1122,7 +1122,8 @@ fn image_name(address: u64) -> &'static str {
 
 /// Session RAM code images (`supren_games::ram_code`), which `memory.x`
 /// links to the same RAM addresses.
-pub(crate) const OVERLAY_SECTIONS: [&str; 3] = [".gb_code", ".nes_code", ".drone_code"];
+pub(crate) const OVERLAY_SECTIONS: [&str; 4] =
+    [".gb_code", ".nes_code", ".drone_code", ".pico8_code"];
 
 /// The overlay domain (1-based) of section `name`, if it is an overlay image.
 pub(crate) fn overlay_domain(name: &str) -> Option<u64> {

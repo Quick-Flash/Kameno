@@ -451,6 +451,10 @@ pub trait GamePlugin: Sized {
     /// Start-menu row kinds. Empty slice for self-managed games (those
     /// that go straight to their own title screen inside `GamePlay`).
     const MENU_ITEMS: &'static [crate::MenuItemKind];
+    /// The session RAM code image this game's code runs from, loaded before
+    /// the session starts (`crate::ram_code`). A game whose code calls into
+    /// an image must name it here.
+    const RAM_CODE: Option<crate::ram_code::RamCode> = None;
 
     /// Per-game options (e.g. grid size, speed). `()` if none.
     type Options: Copy + Default;
@@ -486,6 +490,9 @@ pub trait GamePlugin: Sized {
         ctx: SessionContext,
         data: &GameData<Self>,
     ) {
+        if let Some(code) = Self::RAM_CODE {
+            crate::ram_code::load(code);
+        }
         // SAFETY: this method owns the empty slot and initializer fully writes it.
         unsafe { slot.initialize(|destination| Self::init_session(destination, ctx, data)) };
     }

@@ -31,6 +31,28 @@ const FLASH_TIMEOUT: Duration = Duration::from_secs(600);
 /// Interval between `StartGame` attempts until the device accepts one.
 const RETRY: Duration = Duration::from_secs(2);
 
+/// Starts game `game` (its display name, e.g. "Balmung") for `seconds`
+/// after the device boots, printing the display's `PERF` lines: frame rate
+/// and the display task's CPU time per frame, for comparing games' costs.
+pub fn play_game(project_root: &Path, game: &str, seconds: u64) -> Result<(), DynError> {
+    let elf = match std::env::var_os("NES_PLAY_ELF") {
+        Some(path) => path.into(),
+        None => build_probe_release_elf_quiet(project_root)?,
+    };
+    let name: &'static [u8] = Box::leak(game.as_bytes().to_vec().into_boxed_slice());
+    let mut started = false;
+    run_on_device(&elf, name, b"", &mut |line| {
+        if line.contains("PERF display") {
+            println!("{}", line.trim_start_matches("INFO ").trim());
+        }
+        if !started {
+            started = true;
+            return Some(Instant::now() + Duration::from_secs(seconds));
+        }
+        None
+    })
+}
+
 /// Plays ROM file `rom` from `/NES` for `seconds` after it starts, printing
 /// the session's speed lines.
 pub fn play(project_root: &Path, rom: &str, seconds: u64, dry_run: bool) -> Result<(), DynError> {

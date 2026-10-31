@@ -70,6 +70,7 @@ pub struct FitGeometry {
 }
 
 #[no_panic]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
 pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
     let crop_x = ((NATIVE_W * FIT_SCALE - display_w) / (2 * FIT_SCALE)).max(0);
     let scaled_w = (NATIVE_W - 2 * crop_x) * FIT_SCALE;
@@ -97,6 +98,7 @@ pub fn fit_geometry(display_w: i32, display_h: i32) -> FitGeometry {
 /// its own `draw`, which is why it lives here rather than being repeated
 /// nine times.
 #[no_panic]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
 pub fn strip_screen_target(
     buf: crate::plugin::StripBuf<'_>,
     native_h: Option<i32>,
@@ -159,12 +161,14 @@ impl Pico8State {
 
     /// Set the raw button bitmask directly (bits 0–5).
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn set_buttons_raw(&mut self, raw: u8) {
         self.buttons = raw;
     }
 
     /// Set or clear a button. `b` is 0–5 (left/right/up/down/jump/dash).
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn set_button(&mut self, b: i32, pressed: bool) {
         if (0..6).contains(&b) {
             if pressed {
@@ -176,6 +180,7 @@ impl Pico8State {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn push_audio_event(&mut self, event: Pico8AudioEvent) {
         let index = self.audio_event_len as usize;
         if index < self.audio_events.len() {
@@ -185,6 +190,7 @@ impl Pico8State {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn take_audio_event(&mut self) -> Option<Pico8AudioEvent> {
         if self.audio_event_len == 0 {
             return None;
@@ -198,6 +204,7 @@ impl Pico8State {
 
 impl Default for Pico8State {
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn default() -> Self {
         Self::new()
     }
@@ -231,6 +238,7 @@ impl ScreenTarget<'_> {
     /// will be clipped to nothing by `fill_run` and can be skipped entirely.
     #[inline]
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn visible_native_y_range(&self) -> (i32, i32) {
         let buf_h = self.buf.len() as i32;
         // Native row y maps to display row: origin_y + y * scale
@@ -264,6 +272,7 @@ impl MapData {
     /// `mget(x, y)` — the sprite index at map cell `(x, y)`. Out-of-bounds
     /// reads return 0, matching real PICO-8.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn tile_at(&self, x: i32, y: i32) -> i32 {
         if x < 0 || y < 0 || x >= self.map_w || y >= self.map_h {
             return 0;
@@ -275,6 +284,7 @@ impl MapData {
 
     /// `fget(tile)`'s raw 8-bit flag byte. Out-of-range tiles return 0.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn flags_raw(&self, tile: i32) -> u8 {
         usize::try_from(tile)
             .ok()
@@ -292,6 +302,7 @@ impl MapData {
 /// standard-palette indices.
 #[inline]
 #[no_panic]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
 fn resolve_color(palette: &[u8; 16], color: u8) -> u16 {
     let idx = palette[color as usize & 15];
     if idx < 16 {
@@ -320,6 +331,7 @@ impl<'a> Pico8Screen<'a> {
     /// needs [`with_map`](Self::with_map) even here — physics doesn't
     /// draw, but it does read the map.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn state_only(state: &'a mut Pico8State) -> Self {
         Self {
             state,
@@ -332,6 +344,7 @@ impl<'a> Pico8Screen<'a> {
 
     /// For an actual draw pass (`draw()`), writing into `target`.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn with_target(state: &'a mut Pico8State, target: ScreenTarget<'a>) -> Self {
         Self {
             state,
@@ -346,6 +359,7 @@ impl<'a> Pico8Screen<'a> {
     /// 8×8 sprites, 16 per row (see [`GFX_ROW_BYTES`]'s own doc comment).
     /// Every game on this platform has its own sheet; there's no default.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn with_gfx(mut self, gfx_data: &'static [u8]) -> Self {
         self.gfx_data = gfx_data;
         self
@@ -355,6 +369,7 @@ impl<'a> Pico8Screen<'a> {
     /// Text-cart `__gfx__` data and existing game assets use the renderer's
     /// high-nibble-left convention, so this stays opt-in.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn with_raw_cart_gfx(mut self) -> Self {
         self.low_nibble_left = true;
         self
@@ -370,6 +385,7 @@ impl<'a> Pico8Screen<'a> {
     /// reading back an "empty" map forever — see this module's own doc
     /// comment for why.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn with_map(
         mut self,
         cells: &'static [u8],
@@ -388,6 +404,7 @@ impl<'a> Pico8Screen<'a> {
 
     #[inline]
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn gfx_pixel(&self, x: usize, y: usize) -> u8 {
         let idx = y * GFX_ROW_BYTES + x / 2;
         if idx >= self.gfx_data.len() {
@@ -405,6 +422,7 @@ impl<'a> Pico8Screen<'a> {
     /// `cols`/`rows` support, factored out so its multi-cell loop can call
     /// this once per cell without duplicating the clipping/run logic.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn spr_cell(&mut self, sprite: i32, x: i32, y: i32, flip_x: bool, flip_y: bool) {
         if sprite < 0 {
             return;
@@ -468,12 +486,14 @@ impl<'a> Pico8Screen<'a> {
 
     /// Convenience passthrough — see [`Pico8State::set_buttons_raw`].
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn set_buttons_raw(&mut self, raw: u8) {
         self.state.set_buttons_raw(raw);
     }
 
     /// Convenience passthrough — see [`Pico8State::set_button`].
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     pub fn set_button(&mut self, b: i32, pressed: bool) {
         self.state.set_button(b, pressed);
     }
@@ -489,6 +509,7 @@ impl<'a> Pico8Screen<'a> {
     /// row `y`, scaled and cropped into the destination buffer. Out-of-range
     /// rows/columns are clipped; a no-op if there's no target.
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn fill_run(&mut self, x0: i32, x1: i32, y: i32, color: u8) {
         let native_h = self.target.as_ref().map_or(H as i32, |t| t.native_h);
         if y < 0 || y >= native_h {
@@ -524,11 +545,13 @@ impl<'a> Pico8Screen<'a> {
     /// and clipping.
     #[inline]
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn set_pixel(&mut self, x: i32, y: i32, color: u8) {
         self.fill_run(x, x, y, color);
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn blend_pixel(&mut self, x: i32, y: i32, foreground: u8, background: u8, alpha: f32) {
         let native_h = self.target.as_ref().map_or(H as i32, |t| t.native_h);
         if y < 0 || y >= native_h {
@@ -569,6 +592,7 @@ impl<'a> Pico8Screen<'a> {
     /// Draw a horizontal native-space line (inclusive on both ends), clipped.
     #[inline]
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn hline(&mut self, mut x0: i32, mut x1: i32, y: i32, color: u8) {
         if x0 > x1 {
             core::mem::swap(&mut x0, &mut x1);
@@ -579,6 +603,7 @@ impl<'a> Pico8Screen<'a> {
 
 impl Pico8Screen<'_> {
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn draw_glyph_rows(&mut self, rows: &[u8; 8], x: i32, y: i32, color: u8) {
         for (py, &row) in rows.iter().enumerate() {
             let mut px = 0;
@@ -603,6 +628,7 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Rendering ───────────────────────────────────────────────────────
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn spr(
         &mut self,
         sprite: i32,
@@ -635,6 +661,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn sspr(
         &mut self,
         sx: i32,
@@ -709,6 +736,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn rectfill(&mut self, mut x0: i32, mut y0: i32, mut x1: i32, mut y1: i32, col: i32) {
         if x0 > x1 {
             core::mem::swap(&mut x0, &mut x1);
@@ -736,11 +764,13 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn pset_blended(&mut self, x: i32, y: i32, foreground: i32, background: i32, alpha: f32) {
         self.blend_pixel(x, y, foreground as u8, background as u8, alpha);
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn circfill(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
         let cx = cx - self.state.cam_x;
         let cy = cy - self.state.cam_y;
@@ -791,6 +821,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn ovalfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         let x0 = x0 - self.state.cam_x;
         let y0 = y0 - self.state.cam_y;
@@ -863,6 +894,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn circ(&mut self, cx: i32, cy: i32, r: i32, col: i32) {
         let cx = cx - self.state.cam_x;
         let cy = cy - self.state.cam_y;
@@ -897,6 +929,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, col: i32) {
         let mut x0 = x0 - self.state.cam_x;
         let mut y0 = y0 - self.state.cam_y;
@@ -962,6 +995,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn print(&mut self, text: &str, x: i32, y: i32, col: i32) {
         let c = col as u8 & 15;
         let start_x = x - self.state.cam_x;
@@ -1008,6 +1042,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn print_outlined(&mut self, text: &str, x: i32, y: i32, col: i32, outline_col: i32) {
         let start_x = x - self.state.cam_x;
         let fg = col as u8 & 15;
@@ -1078,6 +1113,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn map(&mut self, mx: i32, my: i32, tx: i32, ty: i32, mw: i32, mh: i32, mask: i32) {
         let Some(m) = self.map_data else {
             debug_assert!(false, "map() called without with_map() configured");
@@ -1112,6 +1148,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn visible_y_range(&self) -> (i32, i32) {
         self.target
             .as_ref()
@@ -1121,6 +1158,7 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Palette ─────────────────────────────────────────────────────────
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn pal(&mut self, a: i32, b: i32) {
         // `a` (the color being drawn) is always a standard 0-15 index;
         // `b` (the remap target) can additionally be 16-31 to reach
@@ -1132,6 +1170,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn palt(&mut self, color: i32, transparent: bool) {
         if (0..16).contains(&color) {
             self.state.transparent[color as usize] = transparent;
@@ -1139,6 +1178,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn pal_reset(&mut self) {
         for (i, color) in self.state.palette.iter_mut().enumerate() {
             *color = i as u8;
@@ -1154,6 +1194,7 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Camera ──────────────────────────────────────────────────────────
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn camera(&mut self, x: i32, y: i32) {
         self.state.cam_x = x;
         self.state.cam_y = y;
@@ -1162,6 +1203,7 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Data ────────────────────────────────────────────────────────────
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn mget(&self, x: i32, y: i32) -> i32 {
         let Some(m) = self.map_data else {
             debug_assert!(false, "mget() called without with_map() configured");
@@ -1171,6 +1213,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn fget(&self, tile: i32, flag: i32) -> bool {
         let Some(m) = self.map_data else {
             debug_assert!(false, "fget() called without with_map() configured");
@@ -1182,6 +1225,7 @@ impl Pico8 for Pico8Screen<'_> {
     // ── Input ───────────────────────────────────────────────────────────
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn btn(&self, b: i32) -> bool {
         if (0..6).contains(&b) {
             self.state.buttons & (1 << b) != 0
@@ -1191,6 +1235,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn music(&mut self, track: i32, fade: i32, mask: i32) {
         self.state.push_audio_event(Pico8AudioEvent::Music {
             track: track as i16,
@@ -1200,6 +1245,7 @@ impl Pico8 for Pico8Screen<'_> {
     }
 
     #[no_panic]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".pico8_ramfunc"))]
     fn sfx(&mut self, id: i32) {
         if let Ok(id) = u8::try_from(id) {
             self.state.push_audio_event(Pico8AudioEvent::Sfx(id));

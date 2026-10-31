@@ -3347,10 +3347,7 @@ impl PpuHook {
     #[inline(never)]
     // Runs on every tile fetch for boards that watch the PPU bus (MMC2/MMC4,
     // MMC3's A12); small enough for the NES RAM image.
-    #[cfg_attr(
-        target_os = "none",
-        unsafe(link_section = ".nes_ramfunc.hooks.ppu")
-    )]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.hooks.ppu"))]
     pub unsafe fn call(self, nes: &mut nes, address: u16) {
         unsafe {
             match self {

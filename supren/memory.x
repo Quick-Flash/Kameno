@@ -113,6 +113,7 @@ SECTIONS {
         .gb_code { *(.gb_ramfunc .gb_ramfunc.*) }
         .nes_code { *(.nes_ramfunc .nes_ramfunc.*) }
         .drone_code { *(.drone_ramfunc .drone_ramfunc.*) }
+        .pico8_code { *(.pico8_ramfunc .pico8_ramfunc.*) }
     } > RAM
     __gb_code_start = ADDR(.gb_code);
     __gb_code_end = ADDR(.gb_code) + SIZEOF(.gb_code);
@@ -123,6 +124,9 @@ SECTIONS {
     __drone_code_start = ADDR(.drone_code);
     __drone_code_end = ADDR(.drone_code) + SIZEOF(.drone_code);
     __drone_code_load = LOADADDR(.drone_code);
+    __pico8_code_start = ADDR(.pico8_code);
+    __pico8_code_end = ADDR(.pico8_code) + SIZEOF(.pico8_code);
+    __pico8_code_load = LOADADDR(.pico8_code);
 } INSERT BEFORE .bss;
 
 /* SRAM8 - dedicated bank for core 0 */
@@ -171,5 +175,5 @@ ASSERT(SIZEOF(.audio_dma_ring) == 4K, "Audio DMA ring must remain exactly 4 KiB"
 /* Core 0 executes migrated tasks too. Leave room for synchronous task frames
  * and IRQs; a successful data-region link alone does not reserve a stack. */
 ASSERT(ORIGIN(RAM) + LENGTH(RAM) - __euninit >= 32K, "Core 0 stack reserve fell below 32 KiB");
-ASSERT(LOADADDR(.drone_code) + SIZEOF(.drone_code) <= ORIGIN(BOOT_CONFIG), "RAM code images overflowed into BOOT_CONFIG region");
+ASSERT(LOADADDR(.pico8_code) + SIZEOF(.pico8_code) <= ORIGIN(BOOT_CONFIG), "RAM code images overflowed into BOOT_CONFIG region");
 ASSERT(ORIGIN(BOOT_CONFIG) + LENGTH(BOOT_CONFIG) == ORIGIN(PERSISTENT_FLASH), "BOOT_CONFIG and PERSISTENT_FLASH must be adjacent");

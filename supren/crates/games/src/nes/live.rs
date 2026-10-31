@@ -554,6 +554,7 @@ impl GamePlugin for NesLive {
         show_level: false,
     };
     const MENU_ITEMS: &'static [crate::MenuItemKind] = &[];
+    const RAM_CODE: Option<crate::ram_code::RamCode> = Some(crate::ram_code::RamCode::Nes);
     type Options = ();
     type Scores = ();
     type Save = ();
@@ -573,7 +574,6 @@ impl GamePlugin for NesLive {
     #[inline(never)]
     #[panic_unproven(reason = "calls the firmware's card service through rom_store")]
     unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
-        crate::ram_code::load(crate::ram_code::RamCode::Nes);
         // SAFETY: the caller provides aligned, writable storage for Self that
         // stays put for the session's life; `init_empty` initializes every
         // field but `storage`, which is `MaybeUninit`.
