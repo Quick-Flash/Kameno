@@ -220,8 +220,8 @@ impl Host for NesHost {
     #[no_panic]
     fn draw_line(&mut self, _y: u16, _indices: &[u8; 256], _mask: u8) {}
 
-    /// Queues the job for the display, which composes it on its own core.
-    /// Always accepted: a line the queue drops keeps its old row on screen.
+    /// Lines without a queue slot (overscan, or the display stopped keeping
+    /// up this frame) aren't shown. Accepted, so the core skips composing.
     #[inline(never)]
     #[no_panic]
     #[cfg_attr(
@@ -235,15 +235,8 @@ impl Host for NesHost {
             supren_nes::nes::render_line_job(job, &mut indices);
             Host::draw_line(&mut self.trace, y, &indices, job.mask);
         }
-        #[cfg(feature = "nes-diagnostics")]
-        let t0 = embassy_time::Instant::now();
-        if let Ok(y) = u8::try_from(y)
-            && (FIRST_LINE..LAST_LINE).contains(&y)
-        {
-            self.queue.push(self.frame, y, job);
-        }
-        #[cfg(feature = "nes-diagnostics")]
-        super::diag::pixel_time(t0.elapsed().as_micros() as u32);
+        #[cfg(not(test))]
+        let _ = (y, job);
         true
     }
 

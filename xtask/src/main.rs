@@ -103,7 +103,7 @@ fn try_main() -> Result<(), DynError> {
                 println!("Builds the probe image, starts the game, prints PERF display lines.");
             } else {
                 let seconds = args.get(1).map_or(Ok(30), |s| s.parse())?;
-                supren_build::nes_play_device::play_game(&project_root(), game, seconds)?;
+                supren_build::play_device::play_game(&project_root(), game, seconds)?;
             }
         }
         Some("stack-high-water") => {

@@ -4,7 +4,8 @@
 
 //! NES line jobs, passed from the emulator task to the display.
 //!
-//! One producer (the runner, through `NesHost::draw_line_job`) and one
+//! One producer (the runner, building each job in its slot through
+//! `NesHost::line_job_slot`/`commit_line_job`) and one
 //! consumer (`NesLive::draw_raw`, which composes each job's pixels, so that
 //! work runs on the display's core instead of the emulator's). A whole frame does not fit in RAM, so the queue
 //! holds a few strips' worth and the two sides follow each other: the
@@ -139,28 +140,6 @@ impl LineQueue {
         self.writer_gave_up.store(false, SeqCst);
     }
 
-    /// Emulator: queues `y` of `frame`, waiting while the queue is full, or
-    /// drops it once the display has stopped keeping up this frame.
-    #[no_panic]
-    pub(crate) fn push(&self, frame: u32, y: u8, job: &LineJob) {
-        if !wait(WRITE_WAIT_US, &self.writer_gave_up, true, || {
-            self.len() < QUEUE_LINES as u32
-        }) {
-            return;
-        }
-        let pushed = self.pushed.load(SeqCst);
-        let Some(slot) = self.slot(pushed) else {
-            return;
-        };
-        // SAFETY: the slot is outside `popped .. pushed`, so the consumer
-        // does not read it until `pushed` advances below.
-        let line = unsafe { &mut *slot.get() };
-        line.frame = frame;
-        line.y = y;
-        line.job = *job;
-        self.pushed.store(pushed.wrapping_add(1), SeqCst);
-    }
-
     /// Emulator: the slot for the next line, to build its job in place,
     /// waiting while the queue is full; `None` once the display has stopped
     /// keeping up this frame (the line is dropped). [`LineQueue::commit`]
@@ -176,6 +155,17 @@ impl LineQueue {
         // SAFETY: the slot is outside `popped .. pushed`, so the consumer
         // does not read it until `commit` advances `pushed`.
         Some(core::ptr::NonNull::from(unsafe { &mut (*slot.get()).job }))
+    }
+
+    /// Test: queues a copy of `job` as `y` of `frame`, or drops it as
+    /// [`LineQueue::reserve`] does.
+    #[cfg(test)]
+    pub(crate) fn push(&self, frame: u32, y: u8, job: &LineJob) {
+        if let Some(mut slot) = self.reserve() {
+            // SAFETY: a reserved slot is the producer's until `commit`.
+            unsafe { *slot.as_mut() = *job };
+            self.commit(frame, y);
+        }
     }
 
     /// Test: the slot [`LineQueue::reserve`] returned, not yet committed.

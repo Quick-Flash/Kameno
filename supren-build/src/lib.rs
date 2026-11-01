@@ -12,6 +12,7 @@ pub mod license_checker;
 pub mod nes_play_device;
 pub mod nes_upload;
 pub mod no_panic;
+pub mod play_device;
 pub mod ram_code;
 pub mod scheduler_compare;
 pub mod stack_high_water;

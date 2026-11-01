@@ -120,12 +120,19 @@ fn audio_callback_stages_full_frames_and_truncates_oversize_input() {
 }
 
 #[test]
-fn draw_line_job_queues_visible_lines() {
+fn visible_lines_are_built_in_queue_slots() {
     let (mut host, queue) = host_and_queue();
     let job = LineJob::backdrop(0x21, 0x01);
     host.begin_frame(7);
     for y in [7, 8, 231, 232] {
-        assert!(Host::draw_line_job(&mut host, y, &job));
+        match Host::line_job_slot(&mut host, y) {
+            Some(mut slot) => {
+                // SAFETY: the slot is the producer's until commit.
+                unsafe { *slot.as_mut() = job };
+                Host::commit_line_job(&mut host, y);
+            }
+            None => assert!(Host::draw_line_job(&mut host, y, &job)),
+        }
     }
     queue.draw_begin();
     for y in [8, 231] {
