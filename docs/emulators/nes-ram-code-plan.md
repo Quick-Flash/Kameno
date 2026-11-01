@@ -70,6 +70,9 @@ waits on its own core, the emulator never waited, and no wait timed out.
 
 ## Session RAM code
 
+The mechanism is described in [docs/ram-code.md](../ram-code.md); this
+section records how it came about.
+
 RAM was the constraint: resident `.data` couldn't hold both the GB code
 (29 KB) and the NES code (44 KB) while keeping the 32 KiB core-0 stack
 reserve. Games that never run together now share one RAM region. See

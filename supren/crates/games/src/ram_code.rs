@@ -10,9 +10,9 @@
 //! (`.gb_ramfunc`, `.nes_ramfunc`, `.drone_ramfunc`, `.pico8_ramfunc`).
 //! `memory.x` links every image to run at the same RAM address (an
 //! `OVERLAY`) and keeps each one in flash; a game names its image in
-//! `GamePlugin::RAM_CODE`, and [`load`] copies it in before the session. Code that runs
-//! outside its session (menus, tasks, interrupts) stays in `.data.ramfunc`,
-//! which is resident.
+//! `GamePlugin::RAM_CODE`, and [`load`] copies it in before the session.
+//! Code that runs outside its session (menus, tasks, interrupts) stays in
+//! `.data.ramfunc`, which is resident. See docs/ram-code.md.
 
 use supren_no_panic::no_panic;
 
