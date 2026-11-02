@@ -4,9 +4,7 @@
 
 //! SD request channels and hardware-independent unavailable-card replies.
 
-use super::file_ops::{
-    FILE_OP_QUEUE, FILE_OP_REPLY, FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
-};
+use super::file_ops::{FILE_OP_QUEUE, FILE_OP_REPLY, FileOpReply, UI_LIST_QUEUE, UI_LIST_REPLY};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_sync::waitqueue::AtomicWaker;
@@ -74,6 +72,7 @@ pub enum SdPlaybackRequest {
 pub enum SdPlaybackReply {
     Opened {
         channels: u16,
+        length_secs: u32,
     },
     Data {
         bytes: usize,
@@ -219,7 +218,7 @@ pub async fn reject_unavailable_request(requests: &mut RequestReceiver, replies:
     use embassy_futures::select::{Either3, select3};
     match select3(
         FILE_OP_QUEUE.receive(),
-        MUSIC_LIST_QUEUE.receive(),
+        UI_LIST_QUEUE.receive(),
         requests.receive(),
     )
     .await
@@ -228,7 +227,7 @@ pub async fn reject_unavailable_request(requests: &mut RequestReceiver, replies:
             id: call.id,
             reply: FileOpReply::Err(ErrorCode::StorageFailed),
         }),
-        Either3::Second(()) => MUSIC_LIST_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed)),
+        Either3::Second(_) => UI_LIST_REPLY.signal(FileOpReply::Err(ErrorCode::StorageFailed)),
         Either3::Third(request) => replies.send(match request {
             SdPlaybackRequest::Close => SdPlaybackReply::Complete,
             _ => SdPlaybackReply::Failed,

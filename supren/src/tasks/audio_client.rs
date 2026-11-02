@@ -5,7 +5,11 @@
 //! Playback control and PCM production, independent of I2S hardware.
 
 use super::game_audio::GAME_AUDIO_EVENTS;
-use super::playback::{NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand};
+use core::sync::atomic::Ordering;
+
+use super::playback::{
+    NOW_PLAYING, NowPlaying, PLAYBACK_CONTROL, PlaybackCommand, TRACK_FRAMES, TRACK_LENGTH_S,
+};
 use super::sd_service::{ReplyReceiver, RequestSender, SdPlaybackReply, SdPlaybackRequest};
 use supren_games::audio::GameAudioPlayer;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
@@ -91,7 +95,10 @@ async fn open_track(
     match replies.receive().await {
         SdPlaybackReply::Opened {
             channels: channels @ (1 | 2),
+            length_secs,
         } => {
+            TRACK_LENGTH_S.store(length_secs, Ordering::Relaxed);
+            TRACK_FRAMES.store(0, Ordering::Relaxed);
             NOW_PLAYING.signal(playing(&path, path_len, shuffle));
             Some(channels)
         }
@@ -151,13 +158,16 @@ pub async fn run(
     let mut game_stream_active = false;
     // None is stopped: no reads or retries until an explicit play command.
     let mut channels = open_track(&mut requests, &mut replies, path, path_len, shuffle).await;
+    // Stopped mid-track: the file stays open so Resume continues from here.
+    let mut paused = false;
     loop {
+        let active = channels.is_some() && !paused;
         update_stats();
         while let Ok(event) = GAME_AUDIO_EVENTS.try_receive() {
             game_audio.handle_event(event);
         }
 
-        if channels.is_none() && game_audio.is_active() {
+        if !active && game_audio.is_active() {
             let space = out.space().await;
             space.fill(0);
             game_audio.mix_into(space, volume());
@@ -166,13 +176,13 @@ pub async fn run(
             game_stream_active = true;
             continue;
         }
-        if channels.is_none() && game_stream_active {
+        if !active && game_stream_active {
             out.drain().await;
             game_stream_active = false;
             continue;
         }
 
-        let command = if channels.is_none() {
+        let command = if !active {
             match embassy_futures::select::select(
                 PLAYBACK_CONTROL.wait(),
                 GAME_AUDIO_EVENTS.receive(),
@@ -194,6 +204,12 @@ pub async fn run(
                 out.stop().await;
                 game_stream_active = false;
             }
+            if !matches!(
+                command,
+                PlaybackCommand::SetShuffle(_) | PlaybackCommand::Stop
+            ) {
+                paused = false;
+            }
             match command {
                 PlaybackCommand::Play {
                     path: next,
@@ -210,14 +226,20 @@ pub async fn run(
                         open_track(&mut requests, &mut replies, path, path_len, shuffle).await;
                 }
                 PlaybackCommand::Stop => {
-                    if channels.take().is_some() {
-                        close_file(&mut requests, &mut replies).await;
-                    }
+                    paused = channels.is_some();
                     NOW_PLAYING.signal(NowPlaying::stopped(shuffle));
+                }
+                PlaybackCommand::Resume => {
+                    if channels.is_some() {
+                        NOW_PLAYING.signal(playing(&path, path_len, shuffle));
+                    } else if path_len > 0 {
+                        channels =
+                            open_track(&mut requests, &mut replies, path, path_len, shuffle).await;
+                    }
                 }
                 PlaybackCommand::SetShuffle(value) => {
                     shuffle = value;
-                    NOW_PLAYING.signal(if channels.is_some() {
+                    NOW_PLAYING.signal(if channels.is_some() && !paused {
                         playing(&path, path_len, shuffle)
                     } else {
                         NowPlaying::stopped(shuffle)
@@ -250,6 +272,10 @@ pub async fn run(
                     && bytes % (channels_count as usize * 2) == 0
                     && (bytes > 0 || end) =>
             {
+                TRACK_FRAMES.fetch_add(
+                    (bytes / (usize::from(channels_count) * 2)) as u32,
+                    Ordering::Relaxed,
+                );
                 write_pcm(
                     &mut out,
                     game_audio,

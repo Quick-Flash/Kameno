@@ -5,7 +5,7 @@
 use supren_no_panic::no_panic;
 use supren_render::Rgb444;
 
-use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, TOKYO_FG};
+use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes};
 use crate::ui::raster::{blit_mask, fill_rect};
 
 const QUETZAL_HEIGHT: i32 = 98;
@@ -16,7 +16,8 @@ const START_Y: i32 = 164;
 const END_Y: i32 = -98;
 const SUPREN_Y: i32 = (DISPLAY_HEIGHT - SUPREN_HEIGHT) / 2;
 
-/// 1-bit artwork; set bits are drawn in `TOKYO_FG`, clear bits are transparent.
+/// 1-bit artwork; set bits are drawn in the theme's text colour, clear bits
+/// are transparent.
 static SUPREN_LOGO: &[u8] = include_bytes!("../../../../../../assets/Supren-v2.raw");
 static QUETZAL: &[u8] = include_bytes!("../../../../../../assets/quetzalcoatlus-v2.raw");
 
@@ -62,7 +63,7 @@ pub fn render_strip<D>(
             SUPREN_WIDTH,
             (DISPLAY_WIDTH - SUPREN_WIDTH as i32) / 2,
             SUPREN_Y - window_y0,
-            TOKYO_FG,
+            crate::ui::theme::theme().text,
         );
     }
 
@@ -83,7 +84,7 @@ pub fn render_strip<D>(
         QUETZAL_WIDTH,
         (DISPLAY_WIDTH - QUETZAL_WIDTH as i32) / 2,
         top,
-        TOKYO_FG,
+        crate::ui::theme::theme().text,
     );
 }
 
@@ -119,7 +120,7 @@ mod tests {
             for py in 0..raw.size().height as i32 {
                 for px in 0..width as i32 {
                     if raw.pixel(Point::new(px, py)) == Some(BinaryColor::On) {
-                        Pixel(Point::new(px + x, py + y), TOKYO_FG)
+                        Pixel(Point::new(px + x, py + y), crate::ui::theme::theme().text)
                             .draw(display)
                             .unwrap();
                     }

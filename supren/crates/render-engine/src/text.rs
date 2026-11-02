@@ -364,15 +364,15 @@ mod tests {
 
     #[test]
     fn draw_text_matches_embedded_graphics_text() {
+        use crate::fonts::{TER_6X12, TER_8X16, TER_10X20_BOLD};
         use crate::windowed_target::WindowedTarget;
         use embedded_graphics::Drawable;
         use embedded_graphics::text::Text;
-        use multi_mono_font::ascii::{FONT_6X10, FONT_9X15, FONT_10X20};
 
         const W: usize = crate::raw_pixels::STRIP_WIDTH;
         const H: usize = 40;
         let color = Rgb444::new(15, 10, 3);
-        for font in [&FONT_6X10, &FONT_9X15, &FONT_10X20] {
+        for font in [&TER_6X12, &TER_8X16, &TER_10X20_BOLD] {
             let fonts = [font];
             for text in ["", "A", "Hello, World", "0123456789 ~!?", "wide é text"] {
                 for alignment in [Alignment::Left, Alignment::Center, Alignment::Right] {

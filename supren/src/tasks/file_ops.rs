@@ -143,9 +143,12 @@ pub async fn request_file_op(request: FileOpRequest) -> FileOpReply {
     }
 }
 
-/// Dedicated to `display_task`'s Music page so it cannot steal USB replies.
-/// No request
-/// payload needed (the path is always `/MUSIC`, page 0); the reply reuses
-/// `FileOpReply` since the shape (a directory listing) is identical.
-pub static MUSIC_LIST_QUEUE: Channel<CriticalSectionRawMutex, (), 1> = Channel::new();
-pub static MUSIC_LIST_REPLY: Signal<CriticalSectionRawMutex, FileOpReply> = Signal::new();
+/// Dedicated to `display_task`'s music page and ROM lists so they cannot
+/// steal USB replies: a folder and the index of the page's first entry.
+/// The reply reuses `FileOpReply` since the shape (a directory listing) is
+/// identical.
+pub static UI_LIST_QUEUE: Channel<CriticalSectionRawMutex, (supren_core::ui::ListFolder, u16), 1> =
+    Channel::new();
+/// The listing; for `/MUSIC`, each entry's `size` holds the track's length
+/// in seconds instead of its byte size (0 when it cannot be read).
+pub static UI_LIST_REPLY: Signal<CriticalSectionRawMutex, FileOpReply> = Signal::new();

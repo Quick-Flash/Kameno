@@ -22,7 +22,7 @@ pub fn render_strip<D>(
 ) where
     D: RawPixelBytes,
 {
-    common::render_static_strip(display, glyph_cache, "ABOUT", window_y0, window_height)
+    common::render_static_strip(display, glyph_cache, "About", window_y0, window_height)
 }
 
 #[cfg(test)]
@@ -31,15 +31,14 @@ mod tests {
     use embedded_graphics::geometry::Point;
     use embedded_graphics::text::{Alignment, Text};
     use multi_mono_font::MultiMonoTextStyle;
-    use multi_mono_font::ascii::FONT_10X20;
-    use supren_render::Rgb444;
     use supren_render::command_count_for;
+    use supren_render::fonts::TER_10X20_BOLD;
 
     const PROBE_CAPACITY: usize = 4096;
 
     #[test]
     fn about_title_command_count_is_known_and_bounded() {
-        let style = MultiMonoTextStyle::new(&[&FONT_10X20], Rgb444::new(15, 15, 15));
+        let style = MultiMonoTextStyle::new(&[&TER_10X20_BOLD], crate::ui::theme::theme().text);
         let count = command_count_for::<PROBE_CAPACITY>(|sink| {
             Text::with_alignment("ABOUT", Point::new(120, 30), style, Alignment::Center)
                 .draw(sink)

@@ -2,32 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! UI version of `profile_select` — see `common`'s module doc for
-//! the shared mechanics this delegates to.
-//!
-//! The regular `profile_select` is a scrolling row list with 64 numbered
-//! slots. This version uses the menu visual style (background image +
-//! centered text, large/small font for selected/unselected) and adds a
-//! visible "Back" item at the end instead of relying on the left-button
-//! back gesture alone.
-//!
-//! With 64 profiles + Back = 65 items, most are off-screen at any given
-//! time. To avoid generating 65 formatted strings every frame, only items
-//! whose y-position falls within the display are rendered.
+//! Profile switching: all 64 profile slots as a scrolling list, plus Back.
 
 use crate::ui::text::PutText as _;
 use supren_no_panic::no_panic;
 
-use embedded_graphics::prelude::*;
 use heapless::String;
-use matrix_gui::animation::ANIM_SCALE;
 
 use crate::settings::NUM_PROFILES;
 use crate::ui::display::RawPixelBytes;
-use crate::ui::pages::common::{
-    self, CENTER_Y, FONT_LARGE_BASELINE, FONT_LARGE_H, ITEM_MARGIN, LEFT_X, ROW_HEIGHT,
-    TITLE_MARGIN, TITLE_Y,
-};
+use crate::ui::pages::common;
+use crate::ui::pages::widgets::{self, Font, Window};
+use crate::ui::theme::theme;
 
 /// Total items: 64 profiles + Back.
 pub const ITEM_COUNT: usize = NUM_PROFILES + 1;
@@ -48,15 +34,13 @@ fn push_name(out: &mut String<24>, bytes: &[u8; 16]) {
     }
 }
 
+/// One strip of the profile list: number and name per row, the active
+/// profile tagged, Back last.
 #[allow(clippy::too_many_arguments)]
-/// Real strip/DMA-window entry point — see `common::render_list_strip`'s
-/// doc comment for the general pattern.
 #[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
-    position_scaled: i32,
-    bounce_position_scaled: i32,
     selected: usize,
     active: u8,
     active_name: &str,
@@ -66,84 +50,91 @@ pub fn render_strip<D>(
 ) where
     D: RawPixelBytes,
 {
-    let window_y1 = window_y0 + window_height;
-
+    let win = Window {
+        y0: window_y0,
+        height: window_height,
+    };
+    let t = theme();
     common::blit_background_rows_windowed(display, window_y0, window_height);
+    widgets::list_header(
+        display,
+        glyph_cache,
+        win,
+        "Profiles",
+        selected == BACK_INDEX,
+    );
 
-    let title_y0 = TITLE_Y - TITLE_MARGIN;
-    let title_y1 = TITLE_Y + TITLE_MARGIN;
-    if title_y1 > window_y0 && title_y0 < window_y1 {
-        common::draw_title_direct(display, glyph_cache, "PROFILES", window_y0, window_height);
-    }
-
-    let selected_item_pos = selected as i32 * ANIM_SCALE;
-
-    #[allow(clippy::needless_range_loop)]
-    for i in 0..ITEM_COUNT {
-        let item_pos = i as i32 * ANIM_SCALE;
-        let is_selected = item_pos == selected_item_pos;
-
-        let pos = if is_selected {
-            bounce_position_scaled
-        } else {
-            position_scaled
-        };
-        let y = CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32;
-
-        if y + ITEM_MARGIN <= window_y0 || y - ITEM_MARGIN >= window_y1 {
+    let visible = BACK_INDEX.min(widgets::LIST_ROWS);
+    let first = widgets::list_first(selected, BACK_INDEX);
+    widgets::list_card(display, win, first, visible, selected);
+    for i in first..first + visible {
+        let row_y = widgets::list_row_y(i, first, selected);
+        let h = widgets::list_row_h(i, selected);
+        if row_y >= window_y0 + window_height || row_y + h <= window_y0 {
             continue;
         }
-
-        if is_selected {
-            common::draw_selection_bar_windowed(
+        let focused = i == selected;
+        if focused {
+            widgets::list_focus(display, win, row_y, h);
+        }
+        let (font, ink, dim) = widgets::row_ink(focused);
+        let y = widgets::row_text_top(row_y, focused) - 2;
+        let mut number: String<4> = String::new();
+        number.put_u32_zero_padded(i as u32, 2);
+        widgets::text(display, glyph_cache, win, font, 17, y + 2, &number, dim);
+        let is_active = i as u8 == active;
+        let mut name: String<24> = String::new();
+        if is_active {
+            let _ = name.push_str(active_name);
+        } else if let Some(bytes) = names.get(i) {
+            push_name(&mut name, bytes);
+        }
+        if name.is_empty() {
+            let _ = name.push_str("-");
+        }
+        widgets::text(display, glyph_cache, win, font, 41, y + 2, &name, ink);
+        if is_active {
+            widgets::text_right(
                 display,
-                y,
-                FONT_LARGE_BASELINE,
-                FONT_LARGE_H,
-                window_y0,
-                window_height,
+                glyph_cache,
+                win,
+                Font::Small,
+                223,
+                y + 4,
+                "active",
+                if focused && widgets::pressed() {
+                    ink
+                } else {
+                    t.good
+                },
             );
         }
+    }
+    widgets::footer(
+        display,
+        glyph_cache,
+        win,
+        "Up/Down: choose",
+        "Center: switch",
+    );
+}
 
-        let (font_id, char_w) = if is_selected {
-            (common::FONT_LARGE_ID, common::FONT_LARGE_CHAR_W)
-        } else {
-            (common::FONT_SMALL_ID, common::FONT_SMALL_CHAR_W)
-        };
+#[cfg(test)]
+mod dump_tests {
+    use super::*;
 
-        if i == BACK_INDEX {
-            supren_render::draw_str_cached_direct(
-                display,
-                window_y0,
-                window_height,
-                glyph_cache,
-                font_id,
-                "Back",
-                Point::new(LEFT_X, y),
-                char_w,
-                common::TEXT_COLOR,
-            );
-        } else {
-            let mut line: String<24> = String::new();
-            let is_active = i as u8 == active;
-            let marker = if is_active { "*" } else { " " };
-            line.put(marker).put_u32_width(i as u32, 2).put(" ");
-            if is_active {
-                let _ = line.push_str(active_name);
-            } else {
-                push_name(&mut line, &names[i]);
-            }
-            supren_render::draw_str_cached_direct(
-                display,
-                window_y0,
-                window_height,
-                glyph_cache,
-                font_id,
-                &line,
-                Point::new(LEFT_X, y),
-                char_w,
-                common::TEXT_COLOR,
-            );
+    /// `SUPREN_UI_DUMP=/some/dir cargo test -p supren-core dump_profile_select -- --ignored`
+    #[test]
+    #[ignore = "writes images; run by hand"]
+    fn dump_profile_select() {
+        let mut cache = common::GlyphCache::new();
+        common::warm_glyph_cache(&mut cache);
+        let mut names = [[0u8; 16]; NUM_PROFILES];
+        for (i, n) in ["Quad 5in", "Tiny Whoop", "Wing", "Sim"].iter().enumerate() {
+            names[i][..n.len()].copy_from_slice(n.as_bytes());
         }
+        widgets::dump_page("profiles", |strip, y0| {
+            render_strip(strip, &mut cache, 2, 0, "Quad 5in", &names, y0, 32);
+        });
     }
 }

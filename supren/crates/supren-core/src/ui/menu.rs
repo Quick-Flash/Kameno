@@ -34,6 +34,8 @@ pub enum MenuState {
     GamePlay,
     /// Music browser and now-playing controls for `/MUSIC`.
     Music,
+    /// A console's ROMs, picked from the games page.
+    RomList,
     /// ExpressLRS link status.
     Elrs,
     /// ExpressLRS module settings tree.
@@ -61,6 +63,7 @@ impl MenuState {
             MenuState::Music => 12,
             MenuState::Elrs => 14,
             MenuState::ElrsConfig => 15,
+            MenuState::RomList => 16,
         }
     }
 }
@@ -148,6 +151,9 @@ pub enum MenuAction {
     MenuBack,
     /// Right button held on the main menu: jump straight to profile switching.
     OpenProfileSelect,
+    /// Left/right pressed on the main menu: move between tile columns.
+    FocusLeft,
+    FocusRight,
 }
 
 #[no_panic]
@@ -175,6 +181,7 @@ fn menu_selection_state(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuA
 
 #[no_panic]
 pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> MenuAction {
+    let (physical_left, physical_right) = (ui_controls.left, ui_controls.right);
     // Back is "go back"/"cancel" everywhere in here — every arm below only
     // ever checks `left` for that, and Left no longer does (freed up for
     // pure directional use elsewhere, e.g. moving a cursor). Substituting
@@ -196,6 +203,12 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
             } else {
                 MenuAction::None
             }
+        }
+        MenuState::Menu | MenuState::Games | MenuState::RomList if physical_left == ButtonAction::Pressed => {
+            MenuAction::FocusLeft
+        }
+        MenuState::Menu | MenuState::Games | MenuState::RomList if physical_right == ButtonAction::Pressed => {
+            MenuAction::FocusRight
         }
         MenuState::Menu => menu_selection_state(menu, ui_controls),
         MenuState::Settings => {
@@ -262,7 +275,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 encoder_direction(ui_controls)
             }
         }
-        MenuState::Music => {
+        MenuState::Music | MenuState::RomList => {
             if ui_controls.left == ButtonAction::Pressed {
                 // `Music`'s own `handle_input` arm decides what "back" means
                 // (leave the NowPlaying sub-view, or leave the page) — it

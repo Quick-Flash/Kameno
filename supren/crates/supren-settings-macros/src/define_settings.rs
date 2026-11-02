@@ -1341,6 +1341,9 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             storage_impls.push(quote! {
                 impl supren_protocol::storage::StorageEntity for #ty {
                     const STORAGE_KEY: u16 = #storage_key_expr;
+                    fn decode_stored(bytes: &[u8]) -> Option<Self> {
+                        Self::from_stored_bytes(bytes)
+                    }
                 }
             });
             cache_fields.push(quote! { pub #field_name: #ty });
@@ -1349,6 +1352,9 @@ fn generate(input: MacroInput) -> Result<TokenStream> {
             storage_impls.push(quote! {
                 impl supren_protocol::storage::StorageEntity for #ty {
                     const STORAGE_KEY: u16 = #storage_key_expr;
+                    fn decode_stored(bytes: &[u8]) -> Option<Self> {
+                        Self::from_stored_bytes(bytes)
+                    }
                     const IS_INSTANCED: bool = true;
                     const INSTANCE_COUNT: usize = #instances_ts;
                 }
@@ -2028,6 +2034,7 @@ pub(crate) fn generate_struct(s: &StructDef) -> Result<TokenStream> {
     let name = &s.name;
 
     let mut field_defs: Vec<TokenStream> = Vec::new();
+    let mut stored_field_reads: Vec<TokenStream> = Vec::new();
     let mut default_inits: Vec<TokenStream> = Vec::new();
     let mut validation_stmts: Vec<TokenStream> = Vec::new();
     let mut setters: Vec<TokenStream> = Vec::new();
@@ -2039,6 +2046,14 @@ pub(crate) fn generate_struct(s: &StructDef) -> Result<TokenStream> {
         let default_init_ts = spec_default_expr(&field.spec);
 
         field_defs.push(quote! { pub #fname: #field_type_ts });
+        stored_field_reads.push(quote! {
+            if __rest.is_empty() {
+                return Some(__value);
+            }
+            let (__field, __next) = postcard::take_from_bytes::<#field_type_ts>(__rest).ok()?;
+            __value.#fname = __field;
+            __rest = __next;
+        });
         default_inits.push(quote! { #fname: #default_init_ts });
         // One comparison per field; external struct types must implement PartialEq.
         eq_comparisons.push(quote! { self.#fname == other.#fname });
@@ -2129,6 +2144,17 @@ pub(crate) fn generate_struct(s: &StructDef) -> Result<TokenStream> {
         impl #name {
             pub const fn const_default() -> Self {
                 Self { #(#default_inits),* }
+            }
+
+            /// Decodes a stored value, upgrading one saved before fields were
+            /// appended to this struct: the fields it lacks keep their
+            /// defaults. `None` for a value cut off inside a field or with
+            /// bytes left over (saved by a newer layout).
+            pub fn from_stored_bytes(bytes: &[u8]) -> Option<Self> {
+                let mut __value = Self::const_default();
+                let mut __rest = bytes;
+                #(#stored_field_reads)*
+                __rest.is_empty().then_some(__value)
             }
 
             pub fn validate(&self) -> Self {

@@ -9,12 +9,12 @@ use embassy_rp::peripherals::FLASH;
 use embassy_rp::{Peri, dma};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use postcard::{from_bytes, to_slice};
+use postcard::to_slice;
 use sequential_storage::{
     cache::NoCache,
     map::{MapConfig, MapStorage},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use task_runtime::task_handle::TaskHandle;
 
 use crate::board_settings::{AppCache, ESTIMATED_STORAGE_USAGE, MAX_ENTITY_SIZE};
@@ -169,8 +169,9 @@ pub async fn init_storage<D>(
     *STORAGE.lock().await = Some(storage);
 
     // A version mismatch (or unreadable GlobalSettings) means the persisted layout is
-    // stale — wipe and reinitialize to current defaults. Bumping `VERSION` after a
-    // settings-layout change forces this one-time clean reinit (see settings.rs).
+    // stale — wipe and reinitialize to current defaults. Fields appended to the end
+    // of a settings struct load without this (`from_stored_bytes` gives them their
+    // defaults); bump `VERSION` only for other layout changes (see settings.rs).
     if !crate::board_settings::check_storage_version().await {
         erase_storage_region().await;
         crate::board_settings::init_entity_defaults().await;
@@ -290,13 +291,13 @@ pub async fn store_value_bytes(key: u16, bytes: &[u8]) -> StorageResult<()> {
 
 pub async fn load_value<T>(key: u16) -> Option<T>
 where
-    T: for<'de> Deserialize<'de>,
+    T: supren_protocol::storage::StorageEntity + DeserializeOwned,
 {
     let mut storage = STORAGE.lock().await;
     let map = storage.as_mut()?;
     let mut buf = [0u8; STORE_BUF_SIZE];
     if let Ok(Some(bytes)) = map.fetch_item::<&[u8]>(&mut buf, &key).await {
-        from_bytes::<T>(bytes).ok()
+        T::decode_stored(bytes)
     } else {
         None
     }

@@ -11,11 +11,11 @@ use supren_protocol::entity::{DataType, EntityValue, SettingDescriptor};
 #[no_panic]
 pub(super) fn group_title(group_id: u8) -> &'static str {
     match group_id {
-        0 => "GLOBAL SETTINGS",
-        1 => "PROFILE",
-        3 => "HARDWARE",
+        0 => "Global settings",
+        1 => "Profile",
+        3 => "Hardware",
         4 => "ELRS",
-        _ => "SETTINGS",
+        _ => "Settings",
     }
 }
 
@@ -436,6 +436,46 @@ fn put_scalar(value: &EntityValue, out: &mut String<16>) -> bool {
         _ => return false,
     }
     true
+}
+
+/// Where a number with both bounds sits in its range, 0-100; `None` for
+/// anything else. `bytes` starts at the field.
+#[no_panic]
+pub(super) fn fill_pct(desc: &SettingDescriptor, bytes: &[u8]) -> Option<u32> {
+    if !(desc.has_min() && desc.has_max()) {
+        return None;
+    }
+    let c = &desc.constraints;
+    let b = |i: usize| bytes.get(i).copied();
+    let (v, min, max) = match desc.data_type() {
+        DataType::U8 => (f32::from(b(0)?), f32::from(c[0]), f32::from(c[1])),
+        DataType::I8 => (
+            f32::from(b(0)? as i8),
+            f32::from(c[0] as i8),
+            f32::from(c[1] as i8),
+        ),
+        DataType::U16 => (
+            f32::from(u16::from_le_bytes([b(0)?, b(1)?])),
+            f32::from(u16::from_le_bytes([c[0], c[1]])),
+            f32::from(u16::from_le_bytes([c[2], c[3]])),
+        ),
+        DataType::I16 => (
+            f32::from(i16::from_le_bytes([b(0)?, b(1)?])),
+            f32::from(i16::from_le_bytes([c[0], c[1]])),
+            f32::from(i16::from_le_bytes([c[2], c[3]])),
+        ),
+        DataType::F32 => (
+            f32::from_le_bytes([b(0)?, b(1)?, b(2)?, b(3)?]),
+            f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+            f32::from_le_bytes([c[4], c[5], c[6], c[7]]),
+        ),
+        _ => return None,
+    };
+    if !(max > min) {
+        return None;
+    }
+    let pct = (v - min) / (max - min) * 100.0;
+    Some(pct.clamp(0.0, 100.0) as u32)
 }
 
 #[no_panic]

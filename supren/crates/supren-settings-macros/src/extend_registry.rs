@@ -267,12 +267,18 @@ fn generate(input: ExtendInput) -> Result<TokenStream> {
             storage_impls.push(quote! {
                 impl supren_protocol::storage::StorageEntity for #ty {
                     const STORAGE_KEY: u16 = #storage_key_ts;
+                    fn decode_stored(bytes: &[u8]) -> Option<Self> {
+                        Self::from_stored_bytes(bytes)
+                    }
                 }
             });
         } else {
             storage_impls.push(quote! {
                 impl supren_protocol::storage::StorageEntity for #ty {
                     const STORAGE_KEY: u16 = #storage_key_ts;
+                    fn decode_stored(bytes: &[u8]) -> Option<Self> {
+                        Self::from_stored_bytes(bytes)
+                    }
                     const IS_INSTANCED: bool = true;
                     const INSTANCE_COUNT: usize = #instances_ts;
                 }

@@ -11,6 +11,8 @@ pub struct WavReader<R> {
     channels: u16,
     remaining: u32,
     data_offset: u64,
+    /// PCM bytes in the whole track.
+    data_len: u32,
 }
 
 // Parsing and validation live in synchronous `#[no_panic]` helpers. The async
@@ -143,6 +145,7 @@ impl<R: Read + Seek> WavReader<R> {
                         channels,
                         remaining: size,
                         data_offset: position,
+                        data_len: size,
                     });
                 }
                 _ => {}
@@ -154,6 +157,16 @@ impl<R: Read + Seek> WavReader<R> {
             position = next;
         }
         Err(WavError::Invalid)
+    }
+
+    /// Track length in whole seconds (every track is 44.1 kHz 16-bit).
+    #[no_panic]
+    pub fn length_secs(&self) -> u32 {
+        // u64: channels * 88_200 cannot overflow it.
+        let secs = u64::from(self.data_len)
+            .checked_div(u64::from(self.channels) * (2 * 44_100))
+            .unwrap_or(0);
+        secs as u32
     }
 
     #[no_panic]

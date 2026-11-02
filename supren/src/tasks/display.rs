@@ -9,10 +9,10 @@ use crate::board_settings::{
 use crate::driver::pio_spi::PioDisplay;
 use crate::tasks::adc::{STICK_VALUES, drain_stick_history, hid_axes};
 use crate::tasks::crsf::{MENU_REQUESTS, MODULE_FRAMES, MenuRequest, link_state, menu_session};
-use crate::tasks::file_ops::{FileOpReply, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY};
+use crate::tasks::file_ops::{FileOpReply, UI_LIST_QUEUE, UI_LIST_REPLY};
 use crate::tasks::game_audio::GAME_AUDIO_EVENTS;
 use crate::tasks::mcp23017::{RAW_IO, UI_CONTROLS};
-use crate::tasks::playback::{NOW_PLAYING, PLAYBACK_CONTROL};
+use crate::tasks::playback::{NOW_PLAYING, PLAYBACK_CONTROL, TRACK_FRAMES, TRACK_LENGTH_S};
 use crate::tasks::storage::{CACHE_UPDATE_COUNT, get_cached_app_cache};
 use crate::tasks::usb_serial::hid_buttons;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
@@ -135,30 +135,34 @@ fn apply_cache_snapshot<const TASKS: usize, const CORES: usize>(
     );
 }
 
-/// Services one music-list refresh request. File browsing owns a dedicated
-/// queue/reply pair because USB file operations have a different consumer.
-async fn refresh_music_list<const TASKS: usize, const CORES: usize>(
+/// Services one folder-listing request (music, or a console's ROMs). File
+/// browsing owns a dedicated queue/reply pair because USB file operations
+/// have a different consumer.
+async fn refresh_list<const TASKS: usize, const CORES: usize>(
     renderer: &mut UiRenderer<TASKS, CORES>,
 ) {
-    if !renderer.take_request_music_list() {
+    let Some((folder, start)) = renderer.take_list_request() else {
         return;
-    }
+    };
 
-    MUSIC_LIST_QUEUE.send(()).await;
-    if let FileOpReply::List { entries, .. } = MUSIC_LIST_REPLY.wait().await {
-        renderer.update_music_list(entries.as_slice().iter().filter_map(|entry| {
-            if entry.is_dir || entry.name_len < 4 {
-                return None;
-            }
-            let name = entry.name.get(..usize::from(entry.name_len))?;
-            let (_, extension) = name.split_last_chunk::<4>()?;
-            if !extension.eq_ignore_ascii_case(b".wav") {
-                return None;
-            }
-            Some((&entry.name, entry.name_len))
-        }));
+    UI_LIST_QUEUE.send((folder, start)).await;
+    // The SD task lists only the files `folder` accepts, and their total.
+    if let FileOpReply::List {
+        entries,
+        next_start_index,
+        ..
+    } = UI_LIST_REPLY.wait().await
+    {
+        renderer.update_list(
+            entries
+                .as_slice()
+                .iter()
+                .map(|entry| (&entry.name, entry.name_len, entry.size)),
+            next_start_index,
+            true,
+        );
     } else {
-        renderer.update_music_list(core::iter::empty());
+        renderer.update_list(core::iter::empty(), 0, false);
     }
 }
 
@@ -372,6 +376,10 @@ async fn display_task_impl(
             false
         };
         let hid_outputs_updated = renderer.update_hid_outputs(hid_axes(), hid_buttons());
+        let track_time_updated = renderer.update_track_time(
+            TRACK_FRAMES.load(core::sync::atomic::Ordering::Relaxed) / 44_100,
+            TRACK_LENGTH_S.load(core::sync::atomic::Ordering::Relaxed),
+        );
         let battery_updated =
             renderer.update_battery_mv(supren_core::telemetry::SYSTEM_TELEMETRY.battery_mv());
 
@@ -439,7 +447,7 @@ async fn display_task_impl(
             }
         }
 
-        refresh_music_list(&mut renderer).await;
+        refresh_list(&mut renderer).await;
 
         if let Some(command) = renderer.take_pending_playback_command() {
             PLAYBACK_CONTROL.signal(command);
@@ -541,6 +549,7 @@ async fn display_task_impl(
             || cpu_stats_updated
             || stick_values_updated
             || hid_outputs_updated
+            || track_time_updated
             || battery_updated
             || blink_dirty
             || strip_bench

@@ -7,18 +7,12 @@
 
 use supren_no_panic::no_panic;
 
-use embedded_graphics::prelude::*;
-use matrix_gui::animation::ANIM_SCALE;
-
 use crate::crsf::{ArmState, Field, FieldKind, LinkState, command_status};
 use crate::elrs_menu::{Command, ElrsMenu};
 use crate::ui::display::RawPixelBytes;
-use crate::ui::pages::common::{
-    self, CENTER_Y, FONT_LARGE_BASELINE, FONT_LARGE_H, ITEM_MARGIN, LEFT_X, ROW_HEIGHT,
-};
-
-const DATA_TOP: i32 = 66;
-const LINE_H: i32 = 18;
+use crate::ui::pages::common;
+use crate::ui::pages::widgets::{self, Font, Window};
+use crate::ui::theme::theme;
 
 pub struct Line {
     bytes: [u8; 48],
@@ -113,34 +107,6 @@ fn put_bytes(out: &mut Line, bytes: &[u8]) {
     }
 }
 
-#[no_panic]
-fn draw<D: RawPixelBytes>(
-    display: &mut D,
-    glyph_cache: &mut common::GlyphCache,
-    text: &str,
-    large: bool,
-    y: i32,
-    window_y0: i32,
-    window_height: i32,
-) {
-    let (font_id, char_w) = if large {
-        (common::FONT_LARGE_ID, common::FONT_LARGE_CHAR_W)
-    } else {
-        (common::FONT_SMALL_ID, common::FONT_SMALL_CHAR_W)
-    };
-    supren_render::draw_str_cached_direct(
-        display,
-        window_y0,
-        window_height,
-        glyph_cache,
-        font_id,
-        text,
-        Point::new(LEFT_X, y),
-        char_w,
-        common::TEXT_COLOR,
-    );
-}
-
 /// Warning text worth showing: flags above "connected" (bit 0) and bit 1.
 #[no_panic]
 fn warning(menu: &ElrsMenu) -> Option<&[u8]> {
@@ -156,74 +122,262 @@ pub fn render_status<D: RawPixelBytes>(
     window_y0: i32,
     window_height: i32,
 ) {
-    common::render_static_strip(display, glyph_cache, "ELRS", window_y0, window_height);
+    let win = Window {
+        y0: window_y0,
+        height: window_height,
+    };
+    let t = theme();
+    common::blit_background_rows_windowed(display, window_y0, window_height);
 
-    let mut lines: [Line; 8] = Default::default();
-    {
-        let line = &mut lines[0];
-        line.put("Module  ");
-        if menu.has_device() {
-            put_bytes(line, menu.name());
-        } else {
-            line.put("none");
-        }
-    }
+    let mut module = Line::new();
     if menu.has_device() {
+        put_bytes(&mut module, menu.name());
         let (major, minor, rev) = menu.version;
-        lines[1]
-            .put("Version ")
+        module
+            .put(" ")
             .put_u32(u32::from(major))
             .put(".")
             .put_u32(u32::from(minor))
             .put(".")
             .put_u32(u32::from(rev));
-        if !menu.is_elrs {
-            lines[1].put(" (not ELRS)");
-        }
     }
-    lines[2].put("Link    ").put(if !link.module_alive {
-        "no module"
-    } else if link.connected {
-        "connected"
-    } else {
-        "no receiver"
-    });
-    lines[3].put("Rate    ");
-    if link.rate_hz == 0 {
-        lines[3].put("-");
-    } else {
-        lines[3].put_u32(u32::from(link.rate_hz)).put(" Hz");
-    }
-    lines[3].put("  Baud ").put_u32(link.baud);
-    if link.connected {
-        lines[4]
-            .put("LQ      ")
-            .put_u32(u32::from(link.lq))
-            .put("%  RSSI -")
-            .put_u32(u32::from(link.rssi))
-            .put(" dBm");
-    }
-    lines[5].put("Arm     ").put(match link.arm {
-        ArmState::Armed => "ARMED",
-        ArmState::Disarmed => "disarmed",
-        ArmState::NoSwitch => "set arm switch",
-        ArmState::Blocked => "throttle low, flip",
-    });
-    if let Some(message) = warning(menu) {
-        put_bytes(&mut lines[6], message);
-    }
-    lines[7].put("Center: module settings");
+    widgets::header_extra(display, glyph_cache, win, "ELRS", &module);
 
-    for (index, line) in lines.iter().enumerate() {
-        draw(
+    let armed = link.arm == ArmState::Armed;
+    let (state, state_color) = if !link.module_alive {
+        ("NO MODULE", t.muted)
+    } else if link.connected {
+        ("CONNECTED", t.good)
+    } else {
+        ("NO RECEIVER", t.warn)
+    };
+    let arm_tag = match link.arm {
+        ArmState::Armed => "ARMED",
+        ArmState::Disarmed => "DISARMED",
+        ArmState::NoSwitch => "NO ARM SWITCH",
+        ArmState::Blocked => "THROTTLE LOW",
+    };
+    // Banner: link state, with the arm state on the right. Armed turns the
+    // whole banner red.
+    if armed {
+        widgets::rect(display, win, 9, 36, 222, 26, t.radius, t.bad);
+        widgets::text(
             display,
             glyph_cache,
-            line,
-            false,
-            DATA_TOP + index as i32 * LINE_H,
-            window_y0,
-            window_height,
+            win,
+            Font::Bold,
+            17,
+            41,
+            "ARMED",
+            t.canvas,
         );
+        widgets::text_right(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            223,
+            44,
+            state,
+            t.canvas,
+        );
+    } else {
+        widgets::card(display, win, 9, 36, 222, 26);
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Bold,
+            17,
+            41,
+            state,
+            state_color,
+        );
+        let tag_color = if link.arm == ArmState::Disarmed {
+            t.muted
+        } else {
+            t.warn
+        };
+        widgets::text_right(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            223,
+            44,
+            arm_tag,
+            tag_color,
+        );
+    }
+
+    if !link.module_alive {
+        let mut search = Line::new();
+        search
+            .put("Searching at ")
+            .put_u32(link.baud)
+            .put(" baud...");
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            12,
+            70,
+            &search,
+            t.muted,
+        );
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            12,
+            83,
+            "Check the module is seated.",
+            t.muted,
+        );
+        widgets::footer(display, glyph_cache, win, "", "Back: menu");
+        return;
+    }
+
+    // Link quality and RSSI meters; empty without a receiver.
+    let lq = if link.connected {
+        u32::from(link.lq)
+    } else {
+        0
+    };
+    let lq_color = if lq >= 70 {
+        t.good
+    } else if lq >= 40 {
+        t.warn
+    } else {
+        t.bad
+    };
+    widgets::text(
+        display,
+        glyph_cache,
+        win,
+        Font::Small,
+        12,
+        74,
+        "Link quality",
+        t.muted,
+    );
+    let mut lq_text = Line::new();
+    if link.connected {
+        lq_text.put_u32(lq).put("%");
+    } else {
+        lq_text.put("--");
+    }
+    widgets::text_right(
+        display,
+        glyph_cache,
+        win,
+        Font::Big,
+        228,
+        66,
+        &lq_text,
+        lq_color,
+    );
+    widgets::meter(display, win, 9, 90, 222, 8, lq, lq_color);
+
+    widgets::text(
+        display,
+        glyph_cache,
+        win,
+        Font::Small,
+        12,
+        112,
+        "RSSI",
+        t.muted,
+    );
+    let mut rssi_text = Line::new();
+    let mut rssi_pct = 0;
+    if link.connected {
+        rssi_text.put("-").put_u32(u32::from(link.rssi)).put(" dBm");
+        // -50 dBm and stronger is full, -130 dBm empty.
+        rssi_pct = (130 - u32::from(link.rssi).min(130)).min(80) * 100 / 80;
+    } else {
+        rssi_text.put("--");
+    }
+    widgets::text_right(
+        display,
+        glyph_cache,
+        win,
+        Font::Body,
+        228,
+        109,
+        &rssi_text,
+        t.text,
+    );
+    widgets::meter(display, win, 9, 128, 222, 6, rssi_pct, t.accent);
+
+    // Info grid.
+    let mut rate = Line::new();
+    if link.rate_hz == 0 {
+        rate.put("-");
+    } else {
+        rate.put_u32(u32::from(link.rate_hz)).put(" Hz");
+    }
+    let mut baud = Line::new();
+    baud.put_u32(link.baud);
+    let mut firmware = Line::new();
+    if menu.is_elrs {
+        firmware.put("ExpressLRS");
+    } else {
+        firmware.put("Not ELRS");
+    }
+    let cells: [(&str, &str); 4] = [
+        ("Rate", &rate),
+        ("Baud", &baud),
+        ("Firmware", &firmware),
+        ("Arm", arm_tag),
+    ];
+    for (i, (label, value)) in cells.into_iter().enumerate() {
+        let x = 9 + (i as i32 % 2) * 112;
+        let y = 142 + (i as i32 / 2) * 37;
+        widgets::card(display, win, x, y, 110, 34);
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            x + 7,
+            y + 4,
+            label,
+            t.muted,
+        );
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Body,
+            x + 7,
+            y + 16,
+            value,
+            t.text,
+        );
+    }
+
+    if let Some(message) = warning(menu) {
+        let mut line = Line::new();
+        put_bytes(&mut line, message);
+        widgets::outline(display, win, 9, 220, 222, 20, t.radius, t.warn, t.canvas);
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            17,
+            224,
+            &line,
+            t.warn,
+        );
+    }
+    if armed {
+        widgets::footer(display, glyph_cache, win, "Settings locked while armed", "");
+    } else {
+        widgets::footer(display, glyph_cache, win, "Center: settings", "Back: menu");
     }
 }
 
@@ -324,31 +478,28 @@ fn put_value(line: &mut Line, kind: &FieldKind<'_>, edit: Option<i32>) {
     }
 }
 
-/// One row: `Name: value`, `[Command]`, or `Folder >`. `edit` wraps the
-/// pending value in `< >`.
+/// The right-hand side of a settings row.
 #[no_panic]
-pub fn field_line(field: &Field<'_>, edit: Option<i32>) -> Line {
-    let mut line = Line::new();
+fn field_value(field: &Field<'_>, edit: Option<i32>) -> Line {
+    let mut value = Line::new();
     match field.kind {
         FieldKind::Folder => {
-            put_bytes(&mut line, field.name);
-            line.put(" >");
+            value.put(">");
         }
         FieldKind::Command { .. } => {
-            line.put("[");
-            put_bytes(&mut line, field.name);
-            line.put("]");
+            value.put("[run]");
         }
         _ => {
-            put_bytes(&mut line, field.name);
-            line.put(if edit.is_some() { ": <" } else { ": " });
-            put_value(&mut line, &field.kind, edit);
             if edit.is_some() {
-                line.put(">");
+                value.put("< ");
+            }
+            put_value(&mut value, &field.kind, edit);
+            if edit.is_some() {
+                value.put(" >");
             }
         }
     }
-    line
+    value
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -360,18 +511,10 @@ pub fn render_config<D: RawPixelBytes>(
     link: &LinkState,
     folder: u8,
     edit: Option<(u8, i32)>,
-    position_scaled: i32,
-    bounce_position_scaled: i32,
     selected: usize,
     window_y0: i32,
     window_height: i32,
 ) {
-    let mut title = Line::new();
-    if folder != 0 && !menu.folder_name().is_empty() {
-        put_bytes(&mut title, menu.folder_name());
-    } else {
-        title.put("ELRS SETTINGS");
-    }
     if let Some(command) = menu.command() {
         render_command(
             display,
@@ -383,118 +526,123 @@ pub fn render_config<D: RawPixelBytes>(
         );
         return;
     }
-    let window_y1 = window_y0 + window_height;
-    common::render_static_strip(display, glyph_cache, &title, window_y0, window_height);
-
-    let row_y = |index: usize, selected_row: bool| {
-        let pos = if selected_row {
-            bounce_position_scaled
-        } else {
-            position_scaled
-        };
-        let item_pos = index as i32 * ANIM_SCALE;
-        CENTER_Y + ((item_pos - pos) as i64 * ROW_HEIGHT as i64 / ANIM_SCALE as i64) as i32
+    let win = Window {
+        y0: window_y0,
+        height: window_height,
     };
-    let in_window = |y: i32| y + ITEM_MARGIN > window_y0 && y - ITEM_MARGIN < window_y1;
-
-    let selected_y = row_y(selected, true);
-    if in_window(selected_y) {
-        common::draw_selection_bar_windowed(
-            display,
-            selected_y,
-            FONT_LARGE_BASELINE,
-            FONT_LARGE_H,
-            window_y0,
-            window_height,
-        );
+    let t = theme();
+    common::blit_background_rows_windowed(display, window_y0, window_height);
+    let mut title = Line::new();
+    if folder != 0 && !menu.folder_name().is_empty() {
+        put_bytes(&mut title, menu.folder_name());
+    } else {
+        title.put("ELRS settings");
     }
+    // The last item, Back, is the header.
+    let rows = item_count(menu, folder, link).saturating_sub(1);
+    widgets::list_header(display, glyph_cache, win, &title, selected == rows);
+    let visible = rows.min(widgets::LIST_ROWS);
+    let first = widgets::list_first(selected, rows);
+    widgets::list_card(display, win, first, visible, selected);
+    let shown = |i: usize| (first..first + visible).contains(&i);
+    // (row top, row height, text top) of row `i` when it is in this strip.
+    let row = |i: usize| {
+        let y = widgets::list_row_y(i, first, selected);
+        let h = widgets::list_row_h(i, selected);
+        (shown(i) && y < window_y0 + window_height && y + h > window_y0)
+            .then(|| (y, h, widgets::row_text_top(y, i == selected)))
+    };
 
     let mut index = 0;
     for (id, field) in menu.visible(folder) {
-        let is_selected = index == selected;
-        let y = row_y(index, is_selected);
-        if in_window(y) {
+        if let Some((y, h, top)) = row(index) {
             let value = edit.filter(|&(edit_id, _)| edit_id == id).map(|e| e.1);
-            let line = field_line(&field, value);
-            draw(
+            let editing = value.is_some();
+            let focused = index == selected;
+            if focused {
+                widgets::list_focus(display, win, y, h);
+            }
+            let (font, ink, dim) = widgets::row_ink(focused);
+            let mut name = Line::new();
+            put_bytes(&mut name, field.name);
+            widgets::text(display, glyph_cache, win, font, 17, top, &name, ink);
+            let value_color = match field.kind {
+                _ if focused && widgets::pressed() => ink,
+                FieldKind::Command { .. } => t.warn,
+                _ if editing => t.accent,
+                _ => dim,
+            };
+            let value = field_value(&field, value);
+            widgets::text_right(
                 display,
                 glyph_cache,
-                &line,
-                is_selected,
-                y,
-                window_y0,
-                window_height,
+                win,
+                font,
+                223,
+                top,
+                &value,
+                value_color,
             );
         }
         index += 1;
     }
-    for (shown, label) in [
+    for (present, label) in [
         (menu.has_previous(), "Previous page"),
         (menu.has_next(), "Next page"),
     ] {
-        if shown {
-            let y = row_y(index, index == selected);
-            if in_window(y) {
-                draw(
-                    display,
-                    glyph_cache,
-                    label,
-                    index == selected,
-                    y,
-                    window_y0,
-                    window_height,
-                );
-            }
-            index += 1;
+        if !present {
+            continue;
         }
+        if let Some((y, h, top)) = row(index) {
+            if index == selected {
+                widgets::list_focus(display, win, y, h);
+            }
+            let (font, ink, _) = widgets::row_ink(index == selected);
+            widgets::text(display, glyph_cache, win, font, 17, top, label, ink);
+        }
+        index += 1;
     }
     if let Some(notice) = notice(menu, link) {
-        let y = row_y(index, index == selected);
-        if in_window(y) {
+        if let Some((y, h, top)) = row(index) {
+            if index == selected {
+                widgets::list_focus(display, win, y, h);
+            }
             let mut line = Line::new();
-            match notice {
+            let color = match notice {
                 Notice::Searching => {
                     line.put("Searching for module");
+                    t.muted
                 }
                 Notice::Armed => {
                     line.put("Disarm to configure");
+                    t.bad
                 }
                 Notice::Failed => {
-                    line.put("Module request failed; reopen to retry");
+                    line.put("Request failed; reopen");
+                    t.warn
                 }
                 Notice::Loading { done, total } => {
                     line.put("Loading ")
                         .put_u32(u32::from(done))
                         .put("/")
                         .put_u32(u32::from(total));
+                    t.muted
                 }
-            }
-            draw(
-                display,
-                glyph_cache,
-                &line,
-                index == selected,
-                y,
-                window_y0,
-                window_height,
-            );
+            };
+            let (font, ink, _) = widgets::row_ink(index == selected);
+            let color = if index == selected { ink } else { color };
+            widgets::text(display, glyph_cache, win, font, 17, top, &line, color);
         }
-        index += 1;
     }
-    let y = row_y(index, index == selected);
-    if in_window(y) {
-        draw(
-            display,
-            glyph_cache,
-            "Back",
-            index == selected,
-            y,
-            window_y0,
-            window_height,
-        );
+    if edit.is_some() {
+        widgets::footer(display, glyph_cache, win, "<> adjust", "Center: save");
+    } else {
+        widgets::footer(display, glyph_cache, win, "Up/Down: choose", "Center: edit");
     }
 }
 
+/// A running module command (such as Bind) as a dialog: the module's
+/// message and what the buttons do.
 #[no_panic]
 fn render_command<D: RawPixelBytes>(
     display: &mut D,
@@ -504,37 +652,104 @@ fn render_command<D: RawPixelBytes>(
     window_y0: i32,
     window_height: i32,
 ) {
+    let win = Window {
+        y0: window_y0,
+        height: window_height,
+    };
+    let t = theme();
+    common::blit_background_rows_windowed(display, window_y0, window_height);
+    widgets::header(display, glyph_cache, win, "ELRS settings");
+
     let mut title = Line::new();
     if let Some(field) = menu.field(command.field) {
         put_bytes(&mut title, field.name);
     }
-    common::render_static_strip(display, glyph_cache, &title, window_y0, window_height);
-
     let mut info = Line::new();
     put_bytes(&mut info, command.info());
-    let hint = match command.status {
-        command_status::ASK_CONFIRM => "Center: confirm  Back: cancel",
-        command_status::EXECUTING => "Back: cancel",
-        _ => "Working...",
-    };
-    draw(
+    widgets::outline(display, win, 19, 80, 202, 92, t.radius, t.warn, t.surface);
+    widgets::text(
         display,
         glyph_cache,
+        win,
+        Font::Bold,
+        29,
+        88,
+        &title,
+        t.warn,
+    );
+    widgets::text(
+        display,
+        glyph_cache,
+        win,
+        Font::Small,
+        29,
+        110,
         &info,
-        false,
-        CENTER_Y,
-        window_y0,
-        window_height,
+        t.text,
     );
-    draw(
-        display,
-        glyph_cache,
-        hint,
-        false,
-        CENTER_Y + ROW_HEIGHT * 2,
-        window_y0,
-        window_height,
-    );
+    match command.status {
+        command_status::ASK_CONFIRM => {
+            widgets::rect(display, win, 29, 140, 86, 22, t.radius - 2, t.warn);
+            let cx = 29 + (86 - Font::Small.width("Center: OK")) / 2;
+            widgets::text(
+                display,
+                glyph_cache,
+                win,
+                Font::Small,
+                cx,
+                145,
+                "Center: OK",
+                t.canvas,
+            );
+            widgets::outline(
+                display,
+                win,
+                125,
+                140,
+                86,
+                22,
+                t.radius - 2,
+                t.line,
+                t.surface,
+            );
+            let bx = 125 + (86 - Font::Small.width("Back: cancel")) / 2;
+            widgets::text(
+                display,
+                glyph_cache,
+                win,
+                Font::Small,
+                bx,
+                145,
+                "Back: cancel",
+                t.text,
+            );
+        }
+        command_status::EXECUTING => {
+            widgets::text(
+                display,
+                glyph_cache,
+                win,
+                Font::Small,
+                29,
+                145,
+                "Running...",
+                t.muted,
+            );
+            widgets::footer(display, glyph_cache, win, "", "Back: cancel");
+        }
+        _ => {
+            widgets::text(
+                display,
+                glyph_cache,
+                win,
+                Font::Small,
+                29,
+                145,
+                "Working...",
+                t.muted,
+            );
+        }
+    }
 }
 
 /// Next value when editing `kind` one step in `direction`: select skips
@@ -601,8 +816,8 @@ mod tests {
                 unit: b"mW",
             },
         };
-        assert_eq!(field_line(&field, None).as_str(), "Max Power: 25mW");
-        assert_eq!(field_line(&field, Some(2)).as_str(), "Max Power: <100mW>");
+        assert_eq!(field_value(&field, None).as_str(), "25mW");
+        assert_eq!(field_value(&field, Some(2)).as_str(), "< 100mW >");
         let float = Field {
             kind: FieldKind::Float {
                 value: -5,
@@ -614,6 +829,6 @@ mod tests {
             },
             ..field
         };
-        assert_eq!(field_line(&float, None).as_str(), "Max Power: -0.5");
+        assert_eq!(field_value(&float, None).as_str(), "-0.5");
     }
 }

@@ -71,6 +71,16 @@ pub fn hid_buttons() -> u32 {
     HID_BUTTONS.load(Ordering::Acquire)
 }
 
+/// Records the buttons for the HID page and the next report.
+pub fn publish_hid_buttons(
+    state: &supren_core::RadioIOState<
+        { crate::board_settings::TWO_POS_SWITCH_MAX_COUNT },
+        { crate::board_settings::THREE_POS_SWITCH_MAX_COUNT },
+    >,
+) {
+    HID_BUTTONS.store(gamepad_buttons(state), Ordering::Release);
+}
+
 fn apply_trim(action: supren_core::io::TrimButtonAction, offset: &mut i16, direction: i16) -> bool {
     if matches!(
         action,
@@ -181,7 +191,6 @@ async fn run_hid<'d, D: embassy_usb::driver::Driver<'d>>(
             {
                 Either::First(state) => {
                     buttons = gamepad_buttons(&state);
-                    HID_BUTTONS.store(buttons, Ordering::Release);
                     let trims = state.trims;
                     let changed = apply_trim(trims.roll_up, &mut trim_offsets[0], 1)
                         | apply_trim(trims.roll_down, &mut trim_offsets[0], -1)

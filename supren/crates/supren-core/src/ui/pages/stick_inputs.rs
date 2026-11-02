@@ -8,17 +8,20 @@ use supren_no_panic::no_panic;
 use embedded_graphics::prelude::Point;
 use heapless::String;
 
+use super::widgets::{self, Font, Window};
 use crate::ui::display::RawPixelBytes;
 use crate::ui::ink::Ink;
-use crate::ui::pages::common::{
-    self, FONT_SMALL, FONT_SMALL_CHAR_W, FONT_SMALL_ID, LEFT_X, TEXT_COLOR, TITLE_MARGIN, TITLE_Y,
-};
-use crate::ui::raster::{blit_mask, fill_rect};
+use crate::ui::pages::common;
+use crate::ui::raster::blit_mask;
+use crate::ui::theme::theme;
 use supren_render::PixelRow;
 
-const PLOT_Y: i32 = 52;
+const PLOT_Y: i32 = 42;
 const PLOT_SIZE: u32 = 88;
-const DATA_TOP: i32 = 180;
+/// Card around each plot and its label.
+const PLOT_CARD_Y: i32 = 36;
+const PLOT_CARD_H: i32 = PLOT_SIZE as i32 + 26;
+const DATA_TOP: i32 = PLOT_CARD_Y + PLOT_CARD_H + 6;
 const LINE_H: i32 = 32;
 /// Pixels from plot centre to full deflection.
 const TRAVEL: i32 = PLOT_SIZE as i32 / 2 - 5;
@@ -35,14 +38,11 @@ const TRAIL_MAX_ALPHA: u32 = 200;
 /// Every row either plot can touch.
 pub const PLOT_ROWS: (i32, i32) = (PLOT_Y - 2, PLOT_Y + PLOT_SIZE as i32 + 2);
 const PLOT_CENTER_Y: i32 = PLOT_Y + PLOT_SIZE as i32 / 2;
-const PLOT_XS: [i32; 2] = [12, 140];
+/// Plots centred in two 110px cards at x 9 and 121.
+const PLOT_XS: [i32; 2] = [20, 132];
 
-/// Rows the readout lines' glyphs cover (text is drawn on its baseline).
-const TEXT_ROWS: (i32, i32) = (
-    DATA_TOP - FONT_SMALL[0].baseline as i32,
-    DATA_TOP + 3 * LINE_H - FONT_SMALL[0].baseline as i32
-        + FONT_SMALL[0].character_size.height as i32,
-);
+/// Rows the readout card covers.
+const TEXT_ROWS: (i32, i32) = (DATA_TOP, DATA_TOP + 4 * LINE_H + 6);
 
 #[no_panic]
 pub fn dirty_regions(plot: Option<(i32, i32)>, text: bool) -> [Option<(i32, i32)>; 3] {
@@ -199,120 +199,138 @@ pub fn render_strip<D>(
         None => common::blit_background_rows_windowed(display, window_y0, window_height),
     }
 
-    let title_y0 = TITLE_Y - TITLE_MARGIN;
-    let title_y1 = TITLE_Y + TITLE_MARGIN;
-    if title_y1 > window_y0 && title_y0 < window_y1 {
-        common::draw_title_direct(
+    let win = Window {
+        y0: window_y0,
+        height: window_height,
+    };
+    let t = theme();
+    // Over the ink effect, skip opaque fills so the ink shows through.
+    let solid = ink.is_none();
+    widgets::header(display, glyph_cache, win, "Stick inputs");
+
+    for (n, label) in ["Stick 1", "Stick 2"].into_iter().enumerate() {
+        let card_x = 9 + n as i32 * 112;
+        if solid {
+            widgets::card(display, win, card_x, PLOT_CARD_Y, 110, PLOT_CARD_H);
+        }
+        let label_x = card_x + (110 - Font::Small.width(label)) / 2;
+        let label_y = PLOT_Y + PLOT_SIZE as i32 + 6;
+        widgets::text(
             display,
             glyph_cache,
-            "STICK INPUTS",
-            window_y0,
-            window_height,
+            win,
+            Font::Small,
+            label_x,
+            label_y,
+            label,
+            t.muted,
         );
     }
-
-    // Plot both physical sticks only in plot-intersecting strips. Rendering
-    // them in every strip redraws all trail segments repeatedly, even in the
-    // data area below the plots.
     let plot_y1 = PLOT_Y + PLOT_SIZE as i32;
     if plot_y1 > window_y0 && PLOT_Y < window_y1 {
-        draw_plot(
-            display,
-            PLOT_XS[0],
-            PLOT_Y,
-            &trails[0],
-            window_y0,
-            window_height,
-        );
-        draw_plot(
-            display,
-            PLOT_XS[1],
-            PLOT_Y,
-            &trails[1],
-            window_y0,
-            window_height,
-        );
+        for (n, trail) in trails.iter().enumerate() {
+            draw_plot(display, win, PLOT_XS[n], trail, solid);
+        }
     }
 
-    if 56 > window_y0 && 36 < window_y1 {
-        supren_render::draw_str_cached_direct(
-            display,
-            window_y0,
-            window_height,
-            glyph_cache,
-            FONT_SMALL_ID,
-            "STICK 1",
-            Point::new(34, 46),
-            FONT_SMALL_CHAR_W,
-            TEXT_COLOR,
-        );
-        supren_render::draw_str_cached_direct(
-            display,
-            window_y0,
-            window_height,
-            glyph_cache,
-            FONT_SMALL_ID,
-            "STICK 2",
-            Point::new(162, 46),
-            FONT_SMALL_CHAR_W,
-            TEXT_COLOR,
-        );
+    // Readouts: pin, raw ADC value, volts, and the calibrated position as
+    // a bar from the centre.
+    if solid {
+        widgets::card(display, win, 9, DATA_TOP, 222, 4 * LINE_H + 6);
     }
-
     for (index, value) in values.into_iter().enumerate() {
-        let y = DATA_TOP + index as i32 * LINE_H;
-        if y - LINE_H >= window_y1 || y + LINE_H <= window_y0 {
+        let top = DATA_TOP + 3 + index as i32 * LINE_H;
+        if top >= window_y1 || top + LINE_H <= window_y0 {
             continue;
         }
+        let mut pin: String<8> = String::new();
+        pin.put("GPIO").put_u32(index as u32 + 26);
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            17,
+            top + 3,
+            &pin,
+            t.muted,
+        );
         let millivolts = (u32::from(value) * 3300) / 4095;
-        let normalized_milli = (normalized[index] * 1000.0) as i32;
-        let normalized_abs = normalized_milli.unsigned_abs();
-        let normalized_sign = if normalized_milli < 0 { "-" } else { "+" };
-        let mut line: String<40> = String::new();
-        line.put("GPIO")
-            .put_u32(index as u32 + 26)
-            .put(" ")
-            .put_u32_width(u32::from(value), 4)
-            .put("  N ")
-            .put(normalized_sign)
-            .put_u32(normalized_abs / 1000)
-            .put(".")
-            .put_u32_zero_padded(normalized_abs % 1000, 3)
+        let mut raw: String<16> = String::new();
+        raw.put_u32_width(u32::from(value), 4)
             .put("  ")
             .put_u32(millivolts / 1000)
             .put(".")
             .put_u32((millivolts % 1000) / 100)
             .put("V");
-        supren_render::draw_str_cached_direct(
+        widgets::text(
             display,
-            window_y0,
-            window_height,
             glyph_cache,
-            FONT_SMALL_ID,
-            &line,
-            Point::new(LEFT_X, y),
-            FONT_SMALL_CHAR_W,
-            TEXT_COLOR,
+            win,
+            Font::Small,
+            71,
+            top + 3,
+            &raw,
+            t.text,
         );
+        let normalized_milli = (normalized[index] * 1000.0) as i32;
+        let normalized_abs = normalized_milli.unsigned_abs();
+        let mut norm: String<8> = String::new();
+        norm.put(if normalized_milli < 0 { "-" } else { "+" })
+            .put_u32(normalized_abs / 1000)
+            .put(".")
+            .put_u32_zero_padded(normalized_abs % 1000, 3);
+        widgets::text_right(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            223,
+            top + 3,
+            &norm,
+            t.text,
+        );
+
+        let (x, w) = (17, 206);
+        let mid = x + w / 2;
+        widgets::rect(display, win, x, top + 19, w, 5, 2, t.line);
+        let reach = normalized_milli.clamp(-1000, 1000) * (w / 2) / 1000;
+        let (from, to) = if reach < 0 {
+            (mid + reach, mid)
+        } else {
+            (mid, mid + reach)
+        };
+        if to > from {
+            widgets::rect(display, win, from, top + 19, to - from, 5, 0, t.accent);
+        }
+        widgets::rect(display, win, mid, top + 17, 1, 9, 0, t.muted);
     }
+    widgets::footer(display, glyph_cache, win, "Bar: calibrated", "Back: menu");
 }
 
 #[no_panic]
-fn draw_plot<D: RawPixelBytes>(
-    display: &mut D,
-    x: i32,
-    y: i32,
-    trail: &Trail,
-    window_y0: i32,
-    window_height: i32,
-) {
-    let y = y - window_y0;
-    draw_outline(display, x, y);
+fn draw_plot<D: RawPixelBytes>(display: &mut D, win: Window, x: i32, trail: &Trail, solid: bool) {
+    let t = theme();
+    let size = PLOT_SIZE as i32;
+    // Border marks full deflection; over the ink effect only the border.
+    let r = (t.radius - 2).max(0);
+    if solid {
+        widgets::outline(display, win, x, PLOT_Y, size, size, r, t.line, t.select);
+    } else {
+        widgets::rect(display, win, x, PLOT_Y, size, 1, 0, t.line);
+        widgets::rect(display, win, x, PLOT_Y + size - 1, size, 1, 0, t.line);
+        widgets::rect(display, win, x, PLOT_Y, 1, size, 0, t.line);
+        widgets::rect(display, win, x + size - 1, PLOT_Y, 1, size, 0, t.line);
+    }
+    // Centre axes, inset 4px from the plot edge.
+    let center_x = x + size / 2;
+    widgets::rect(display, win, x + 4, PLOT_CENTER_Y, size - 8, 1, 0, t.line);
+    widgets::rect(display, win, center_x, PLOT_Y + 4, 1, size - 8, 0, t.line);
 
-    let center_x = x + PLOT_SIZE as i32 / 2;
-    let center_y = y + PLOT_SIZE as i32 / 2;
+    let y = PLOT_Y - win.y0;
+    let center_y = y + size / 2;
     let point = |px: i8, py: i8| Point::new(center_x + i32::from(px), center_y - i32::from(py));
-
+    let target = t.accent.raw();
     for age in 1..usize::from(trail.len) {
         let older = trail.point(age);
         let elapsed = trail.now.wrapping_sub(older.sequence());
@@ -322,33 +340,22 @@ fn draw_plot<D: RawPixelBytes>(
         let newer = trail.point(age - 1);
         let newer = point(newer.x, newer.y);
         let older = point(older.x, older.y);
-        if newer.y.max(older.y) < -1 || newer.y.min(older.y) > window_height {
+        if newer.y.max(older.y) < -1 || newer.y.min(older.y) > win.height {
             continue;
         }
         let alpha = TRAIL_MAX_ALPHA * (TRAIL_MS - elapsed) / TRAIL_MS;
-        blend_line(display.pixel_rows(), window_height, newer, older, alpha);
+        blend_line(
+            display.pixel_rows(),
+            win.height,
+            newer,
+            older,
+            alpha,
+            target,
+        );
     }
 
-    // Center cross: two 17px, 1px-wide lines.
-    fill_rect(
-        display,
-        TEXT_COLOR,
-        center_x - 8,
-        center_x + 9,
-        center_y,
-        center_y + 1,
-    );
-    fill_rect(
-        display,
-        TEXT_COLOR,
-        center_x,
-        center_x + 1,
-        center_y - 8,
-        center_y + 9,
-    );
-
     let dot = point(trail.position.0, trail.position.1);
-    blit_mask(display, &DOT, 10, dot.x - 5, dot.y - 5, TEXT_COLOR);
+    blit_mask(display, &DOT, 10, dot.x - 5, dot.y - 5, t.accent);
 }
 
 /// The stick dot: a filled 10px circle, one row per `u16` (leftmost pixel in
@@ -368,63 +375,19 @@ const DOT: [u8; 20] = {
     bytes
 };
 
-/// Same pixels as a 2px-stroked, 5px-radius `RoundedRectangle` around the
-/// plot (a test compares them). The stroke is centered on the rectangle's
-/// edge, so it spans one pixel outside it. Rows `0..4` from the top (and
-/// mirrored from the bottom) shape the corner; below that the sides are plain.
-#[no_panic]
-fn draw_outline<D: RawPixelBytes>(display: &mut D, x: i32, y: i32) {
-    // Per corner row: the leftmost stroke column, and the rightmost one
-    // before the stroke runs on to the opposite corner (`None`: it runs
-    // across to the mirrored start). Columns count from the stroke's
-    // outer edge, `x - 1`.
-    const CORNER: [(i32, Option<i32>); 4] = [(4, None), (2, None), (1, Some(3)), (1, Some(2))];
-    let size = PLOT_SIZE as i32;
-    for (row, (start, end)) in CORNER.into_iter().enumerate() {
-        let row = row as i32;
-        for edge_y in [y - 1 + row, y + size - row] {
-            match end {
-                None => fill_rect(
-                    display,
-                    TEXT_COLOR,
-                    x - 1 + start,
-                    x + size - start + 1,
-                    edge_y,
-                    edge_y + 1,
-                ),
-                Some(end) => {
-                    fill_rect(
-                        display,
-                        TEXT_COLOR,
-                        x - 1 + start,
-                        x + end,
-                        edge_y,
-                        edge_y + 1,
-                    );
-                    fill_rect(
-                        display,
-                        TEXT_COLOR,
-                        x + size - end,
-                        x + size - start + 1,
-                        edge_y,
-                        edge_y + 1,
-                    );
-                }
-            }
-        }
-    }
-    // Straight sides, two pixels thick.
-    for left in [x - 1, x + size - 1] {
-        fill_rect(display, TEXT_COLOR, left, left + 2, y + 3, y + size - 3);
-    }
-}
-
 /// 3px-wide line from `start` up to (not including) `end`, blended toward
-/// white. The brush spans the minor axis only, so every pixel is blended
+/// the 0RGB colour `target`. The brush spans the minor axis only, so every pixel is blended
 /// once per segment, and skipping `end` avoids double-blending polyline
 /// joints.
 #[no_panic]
-fn blend_line(rows: &mut [PixelRow], height: i32, start: Point, end: Point, alpha: u32) {
+fn blend_line(
+    rows: &mut [PixelRow],
+    height: i32,
+    start: Point,
+    end: Point,
+    alpha: u32,
+    target: u16,
+) {
     let mut x = start.x;
     let mut y = start.y;
     let dx = (end.x - start.x).abs();
@@ -443,7 +406,7 @@ fn blend_line(rows: &mut [PixelRow], height: i32, start: Point, end: Point, alph
                 && py < height
                 && let Some(row) = rows.get_mut(py as usize)
             {
-                blend_pixel(row, px as usize, alpha);
+                blend_pixel(row, px as usize, alpha, target);
             }
         }
         let twice_error = 2 * error;
@@ -458,31 +421,25 @@ fn blend_line(rows: &mut [PixelRow], height: i32, start: Point, end: Point, alph
     }
 }
 
-/// Blend packed RGB444 pixel toward white, preserving neighboring pixel.
+/// Blend a packed RGB444 pixel toward the 0RGB colour `target`, preserving
+/// its neighbor.
 #[no_panic]
-fn blend_pixel(row: &mut PixelRow, x: usize, alpha: u32) {
+fn blend_pixel(row: &mut PixelRow, x: usize, alpha: u32, target: u16) {
     let value = u32::from(supren_render::raw_pixels::read_rgb444(row, x));
-    let r = (value >> 8) & 15;
-    let g = (value >> 4) & 15;
-    let b = value & 15;
-    let r = r + (((15 - r) * alpha) >> 8);
-    let g = g + (((15 - g) * alpha) >> 8);
-    let b = b + (((15 - b) * alpha) >> 8);
+    let target = u32::from(target);
+    let mix = |shift: u32| {
+        let from = (value >> shift) & 15;
+        let to = (target >> shift) & 15;
+        // Signed step toward `to`, scaled by alpha/256.
+        ((from as i32) + (((to as i32) - (from as i32)) * alpha as i32 >> 8)) as u32
+    };
+    let (r, g, b) = (mix(8), mix(4), mix(0));
     supren_render::raw_pixels::write_rgb444(row, x, ((r << 8) | (g << 4) | b) as u16);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use embedded_graphics::Drawable;
-    use embedded_graphics::prelude::{Primitive, Size};
-    use embedded_graphics::primitives::{
-        Circle, Line, PrimitiveStyle, Rectangle, RoundedRectangle,
-    };
-    use supren_render::PackedFrameBuf;
-
-    const WIDTH: usize = 240;
-    const STRIP: usize = 32;
 
     #[test]
     fn compact_trail_keeps_full_sequences_across_ring_and_clock_wraps() {
@@ -517,69 +474,35 @@ mod tests {
         }
     }
 
+    /// `SUPREN_UI_DUMP=/some/dir cargo test -p supren-core dump_stick_inputs -- --ignored`
     #[test]
-    fn outline_matches_rounded_rectangle_in_every_strip() {
-        for window_y0 in PLOT_Y - STRIP as i32..PLOT_Y + PLOT_SIZE as i32 + 2 {
-            let mut expected = [0u8; WIDTH * STRIP / 2 * 3];
-            let mut actual = [0u8; WIDTH * STRIP / 2 * 3];
-            let y = PLOT_Y - window_y0;
-            RoundedRectangle::with_equal_corners(
-                Rectangle::new(Point::new(12, y), Size::new(PLOT_SIZE, PLOT_SIZE)),
-                Size::new(5, 5),
-            )
-            .into_styled(PrimitiveStyle::with_stroke(TEXT_COLOR, 2))
-            .draw(&mut PackedFrameBuf::new(&mut expected[..], WIDTH, STRIP))
-            .ok();
-            draw_outline(
-                &mut PackedFrameBuf::new(&mut actual[..], WIDTH, STRIP),
-                12,
-                y,
-            );
-            assert!(expected == actual, "strip at y={window_y0}");
-        }
-    }
-
-    #[test]
-    fn cross_and_dot_match_embedded_graphics_in_every_strip() {
-        for position in [(0i8, 0i8), (30, -20), (-38, 38), (38, -38)] {
-            let mut trail = Trail::new();
-            trail.position = position;
-            for window_y0 in PLOT_Y - STRIP as i32..PLOT_Y + PLOT_SIZE as i32 + 2 {
-                let (mut expected, mut actual) =
-                    ([0u8; WIDTH * STRIP / 2 * 3], [0u8; WIDTH * STRIP / 2 * 3]);
-                {
-                    let mut display = PackedFrameBuf::new(&mut expected[..], WIDTH, STRIP);
-                    let y = PLOT_Y - window_y0;
-                    let (cx, cy) = (12 + PLOT_SIZE as i32 / 2, y + PLOT_SIZE as i32 / 2);
-                    let style = PrimitiveStyle::with_stroke(TEXT_COLOR, 1);
-                    Line::new(Point::new(cx - 8, cy), Point::new(cx + 8, cy))
-                        .into_styled(style)
-                        .draw(&mut display)
-                        .ok();
-                    Line::new(Point::new(cx, cy - 8), Point::new(cx, cy + 8))
-                        .into_styled(style)
-                        .draw(&mut display)
-                        .ok();
-                    let dot = Point::new(cx + i32::from(position.0), cy - i32::from(position.1));
-                    Circle::new(Point::new(dot.x - 5, dot.y - 5), 10)
-                        .into_styled(PrimitiveStyle::with_fill(TEXT_COLOR))
-                        .draw(&mut display)
-                        .ok();
-                }
-                let mut display = PackedFrameBuf::new(&mut actual[..], WIDTH, STRIP);
-                // Outline is covered by its own test; draw it into both.
-                draw_plot(&mut display, 12, PLOT_Y, &trail, window_y0, STRIP as i32);
-                let mut with_outline = [0u8; WIDTH * STRIP / 2 * 3];
-                draw_outline(
-                    &mut PackedFrameBuf::new(&mut with_outline[..], WIDTH, STRIP),
-                    12,
-                    PLOT_Y - window_y0,
+    #[ignore = "writes images; run by hand"]
+    fn dump_stick_inputs() {
+        let mut cache = common::GlyphCache::new();
+        common::warm_glyph_cache(&mut cache);
+        extern crate std;
+        let mut trails = [Trail::new(), Trail::new()];
+        for (n, trail) in trails.iter_mut().enumerate() {
+            for i in 0..40u32 {
+                let a = i as f32 * 0.15 + n as f32;
+                trail.push(
+                    i * 10,
+                    (std::primitive::f32::sin(a) * 20000.0) as i16,
+                    (std::primitive::f32::cos(a) * 16000.0) as i16,
                 );
-                for (pixel, outline) in expected.iter_mut().zip(with_outline) {
-                    *pixel |= outline;
-                }
-                assert!(expected == actual, "{position:?} strip {window_y0}");
             }
         }
+        widgets::dump_page("stick-inputs", |strip, y0| {
+            render_strip(
+                strip,
+                &mut cache,
+                [2048, 3900, 600, 2500],
+                [0.0, 0.9, -0.7, 0.2],
+                &trails,
+                None,
+                y0,
+                32,
+            );
+        });
     }
 }

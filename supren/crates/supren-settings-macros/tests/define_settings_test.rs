@@ -418,3 +418,48 @@ fn all_descriptors_ordered_by_id() {
         assert!(w[0].id < w[1].id, "descriptors must be ordered by id");
     }
 }
+
+// ── upgrading stored values ───────────────────────────────────────────────────
+
+/// Encodes `value` the way storage saves it.
+fn stored(value: &impl serde::Serialize) -> Vec<u8> {
+    let mut buf = [0u8; 64];
+    postcard::to_slice(value, &mut buf).unwrap().to_vec()
+}
+
+/// `Widget` as saved before `mode` was appended (postcard encodes a struct
+/// as its fields back to back, the same as this tuple).
+fn widget_saved_without_mode() -> Vec<u8> {
+    stored(&(42u16, 77u8, 2.5f32, *b"saved\0\0\0"))
+}
+
+#[test]
+fn stored_widget_round_trips() {
+    let mut w = Widget::const_default();
+    w.count = 77;
+    w.mode = TestMode::High;
+    assert_eq!(Widget::decode_stored(&stored(&w)), Some(w));
+}
+
+#[test]
+fn stored_widget_missing_appended_field_keeps_old_values() {
+    let w = Widget::decode_stored(&widget_saved_without_mode()).expect("upgrades");
+    assert_eq!(w.count, 77);
+    assert!((w.rate - 2.5).abs() < f32::EPSILON);
+    assert_eq!(&w.label[..5], b"saved");
+    assert_eq!(w.mode, Widget::const_default().mode);
+}
+
+#[test]
+fn stored_widget_cut_inside_a_field_is_rejected() {
+    let bytes = widget_saved_without_mode();
+    // Drop the last byte of `label`: the value ends mid-field.
+    assert_eq!(Widget::decode_stored(&bytes[..bytes.len() - 1]), None);
+}
+
+#[test]
+fn stored_widget_with_extra_bytes_is_rejected() {
+    let mut bytes = stored(&Widget::const_default());
+    bytes.push(0);
+    assert_eq!(Widget::decode_stored(&bytes), None);
+}

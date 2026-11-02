@@ -808,4 +808,67 @@ mod tests {
         assert_eq!(menu.loading(), None);
         assert_eq!(menu.poll(0).unwrap(), TxFrame::elrs_status_request());
     }
+    /// Writes the ELRS status, settings list and a command dialog to
+    /// `$SUPREN_UI_DUMP`:
+    /// `SUPREN_UI_DUMP=/some/dir cargo test -p supren-core dump_elrs -- --ignored`
+    #[test]
+    #[ignore = "writes images; run by hand"]
+    fn dump_elrs() {
+        use crate::crsf::{ArmState, LinkState};
+        use crate::ui::pages::{common, elrs, widgets};
+        let mut cache = common::GlyphCache::new();
+        common::warm_glyph_cache(&mut cache);
+        let mut menu = menu(4);
+        let fields: [&[u8]; 4] = [
+            b"\0\x0cVersion\0" as &[u8],
+            b"\0\x0cModel Match\0",
+            b"\0\x0cTX Power\0",
+            b"\0\x0dBind\0\0\x14Ready\0",
+        ];
+        let values: [&[u8]; 3] = [b"3.4.3\0", b"Off\0", b"100mW\0"];
+        for (i, field) in fields.iter().enumerate() {
+            let mut data = Vec::from(*field);
+            if let Some(v) = values.get(i) {
+                data.extend_from_slice(v);
+            }
+            menu.poll(0);
+            menu.on_frame(&entry(i as u8 + 1, &data), 0);
+        }
+        let connected = LinkState {
+            module_alive: true,
+            connected: true,
+            lq: 98,
+            rssi: 62,
+            rate_hz: 500,
+            baud: 420000,
+            ..LinkState::default()
+        };
+        let armed = LinkState {
+            arm: ArmState::Armed,
+            lq: 64,
+            rssi: 94,
+            ..connected
+        };
+        let no_module = LinkState {
+            baud: 420000,
+            ..LinkState::default()
+        };
+        for (name, link) in [
+            ("elrs-status", &connected),
+            ("elrs-armed", &armed),
+            ("elrs-nomodule", &no_module),
+        ] {
+            widgets::dump_page(name, |strip, y0| {
+                elrs::render_status(strip, &mut cache, &menu, link, y0, 32);
+            });
+        }
+        widgets::dump_page("elrs-config", |strip, y0| {
+            elrs::render_config(strip, &mut cache, &menu, &connected, 0, None, 1, y0, 32);
+        });
+        menu.click(4, 10);
+        menu.on_frame(&entry(4, b"\0\x0dBind\0\x03\x14Bind receiver?\0"), 11);
+        widgets::dump_page("elrs-command", |strip, y0| {
+            elrs::render_config(strip, &mut cache, &menu, &connected, 0, None, 3, y0, 32);
+        });
+    }
 }

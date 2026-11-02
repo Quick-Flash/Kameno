@@ -28,8 +28,11 @@ pub enum PlaybackCommand {
     /// Live update to the shuffle flag only — does not interrupt whatever
     /// is currently streaming, only governs the next natural end-of-track.
     SetShuffle(bool),
-    /// Stop whatever's playing (if anything) and go idle.
+    /// Pause whatever's playing (if anything); the track stays open.
     Stop,
+    /// Continue the paused track where it stopped, or replay the last
+    /// track from the start once it has ended.
+    Resume,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

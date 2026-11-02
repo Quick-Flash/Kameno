@@ -12,9 +12,9 @@ use supren_protocol::storage::entity_key;
 use supren_protocol::{EntityValue, ProtocolSettings};
 
 // GlobalSettings: version, target_fps, volume, backlight, startup_time_ms,
-//                 animation_time_ms, overclock_preset, stick_mode = 8 fields
+//                 animation_time_ms, overclock_preset, stick_mode, theme = 9 fields
 // active_profile/profiles index now lives in _SelectionState (auto-generated).
-const GS_COUNT: usize = 8;
+const GS_COUNT: usize = 9;
 // Profile: name, four trim offsets = 5 fields
 const PROFILE_COUNT: usize = 5;
 // _SelectionState: profiles = 1 field

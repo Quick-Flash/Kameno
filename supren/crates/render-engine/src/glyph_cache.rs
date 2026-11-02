@@ -45,13 +45,14 @@ use supren_no_panic::no_panic;
 /// Printable ASCII (`' '..='~'`): the characters the cache stores.
 const FIRST_CHAR: u32 = 0x20;
 const CHAR_COUNT: usize = 95;
-/// Measured ink coverage for UI's 6x10, 9x15 and 10x20 fonts, excluding
-/// empty cell margins. Larger glyphs retain uncached rendering fallback.
-const MAX_ROWS: usize = 15;
+/// Measured ink coverage for the UI's Terminus 6x12, 8x16 and 10x20 bold
+/// fonts (`crate::fonts`), excluding empty cell margins. Larger glyphs
+/// retain uncached rendering fallback.
+const MAX_ROWS: usize = 16;
 const MAX_COLS: usize = 9;
 const BITMAP_BYTES: usize = (MAX_ROWS * MAX_COLS).div_ceil(8);
 /// Ink pixels one glyph decode may capture. Exhaustive tests over the UI
-/// fonts measure a maximum of 68 ('M', 10x20).
+/// fonts measure a maximum of 71 (Terminus 10x20 bold).
 const MAX_INK: usize = 72;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -305,7 +306,7 @@ pub fn draw_str_cached_direct<D, const FONTS: usize>(
 
 #[cfg(test)]
 mod tests {
-    use multi_mono_font::ascii::{FONT_6X10, FONT_9X15, FONT_10X20};
+    use crate::fonts::{TER_6X12, TER_8X16, TER_8X16_BOLD, TER_10X20_BOLD};
 
     use super::*;
     use crate::command::DrawCommand;
@@ -314,13 +315,13 @@ mod tests {
     use embedded_graphics::text::{Alignment, Text};
     use multi_mono_font::MultiMonoTextStyle;
 
-    const FONT_SMALL: MultiMonoFontList<'static> = &[&FONT_6X10];
-    const FONT_LARGE: MultiMonoFontList<'static> = &[&FONT_10X20];
+    const FONT_SMALL: MultiMonoFontList<'static> = &[&TER_6X12];
+    const FONT_LARGE: MultiMonoFontList<'static> = &[&TER_10X20_BOLD];
 
     #[test]
     fn every_printable_ui_glyph_keeps_exact_coverage_in_packed_bitmap() {
         let (mut width, mut height) = (0, 0);
-        for font in [FONT_SMALL, &[&FONT_9X15], FONT_LARGE] {
+        for font in [FONT_SMALL, &[&TER_8X16], &[&TER_8X16_BOLD], FONT_LARGE] {
             for code in FIRST_CHAR..FIRST_CHAR + CHAR_COUNT as u32 {
                 let ch = char::from_u32(code).unwrap();
                 let offsets = glyph_ink_offsets::<MAX_INK>(font, ch).unwrap();
@@ -373,7 +374,7 @@ mod tests {
 
     #[test]
     fn sheet_decoding_matches_drawn_glyphs_for_every_ui_glyph() {
-        for font in [FONT_SMALL, &[&FONT_9X15], FONT_LARGE] {
+        for font in [FONT_SMALL, &[&TER_8X16], &[&TER_8X16_BOLD], FONT_LARGE] {
             for code in FIRST_CHAR..FIRST_CHAR + CHAR_COUNT as u32 {
                 let ch = char::from_u32(code).unwrap();
                 let mut drawn = drawn_ink_offsets(font, ch);

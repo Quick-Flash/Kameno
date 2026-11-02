@@ -15,6 +15,10 @@ use supren_settings_macros::define_settings;
 /// same way `supren`'s own storage task and the build-size report do.
 pub use supren_games::storage_size::ESTIMATED_GAME_DATA_FLASH_USAGE;
 
+/// Stored-layout version: a mismatch erases the settings flash region on boot.
+/// Appending a field to the end of a settings struct needs no bump (old values
+/// load with the new field at its default); reordering, removing or retyping
+/// fields does.
 pub const VERSION: u16 = 4;
 pub const NUM_PROFILES: usize = 64;
 /// `entity_group` index of the `Profile` registry entry — matches its
@@ -36,6 +40,26 @@ pub struct TrimOffsets {
     pub pitch: i16,
     pub yaw: i16,
     pub throttle: i16,
+}
+
+/// UI colour theme (`ui::theme`).
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+    supren_protocol::Protocol,
+)]
+#[repr(u8)]
+pub enum UiTheme {
+    /// Nebula artwork with white text: the original look.
+    Nebula = 0,
+    Tokyo = 1,
+    Paper = 2,
+    Oled = 3,
 }
 
 /// Transmitter stick layout, shared by everything that flies with the sticks.
@@ -154,6 +178,7 @@ define_settings! {
         animation_time_ms: u16 = 2000 in 0..=5000,
         overclock_preset: OverclockPreset = OverclockPreset::Mhz275, // TODO find more valid clock settings
         stick_mode: StickMode = StickMode::Mode2,
+        theme: UiTheme = UiTheme::Nebula,
     }
 
     pub struct Profile {

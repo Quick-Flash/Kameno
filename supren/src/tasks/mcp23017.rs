@@ -176,6 +176,9 @@ async fn mcp23017_task_impl(
             read_a.is_ok() && (!needs_b || fresh_b),
         );
 
+        // Published here, not in the HID task, so the HID page shows
+        // presses with no USB host attached.
+        crate::tasks::usb_serial::publish_hid_buttons(&radio_state);
         // Always update the IO state for the main loop (switch positions, etc.)
         IO_STATE.signal(radio_state);
 

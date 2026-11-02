@@ -57,8 +57,6 @@ pub const DESTINATIONS: [MenuState; ITEM_COUNT] = [
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
-    position_scaled: i32,
-    bounce_position_scaled: i32,
     selected: usize,
     active_profile_idx: u8,
     active_profile_name: &str,
@@ -89,10 +87,8 @@ pub fn render_strip<D>(
     common::render_list_strip(
         display,
         glyph_cache,
-        "SETTINGS",
+        "Settings",
         &labels,
-        position_scaled,
-        bounce_position_scaled,
         selected,
         window_y0,
         window_height,

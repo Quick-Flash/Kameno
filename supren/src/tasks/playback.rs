@@ -9,6 +9,8 @@
 //! needs them too — this module only owns the cross-task `Signal`s, the
 //! same split already used for `CpuStats`/`CPU_STATE`.
 
+use core::sync::atomic::AtomicU32;
+
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 
@@ -23,3 +25,8 @@ pub static PLAYBACK_CONTROL: Signal<CriticalSectionRawMutex, PlaybackCommand> = 
 /// Consumer: `display_task`, polled once per frame via `try_take()` (same
 /// idiom as `CPU_STATE`) and cached locally — not a locked Mutex.
 pub static NOW_PLAYING: Signal<CriticalSectionRawMutex, NowPlaying> = Signal::new();
+
+/// Length of the open track in seconds; set when it opens.
+pub static TRACK_LENGTH_S: AtomicU32 = AtomicU32::new(0);
+/// 44.1 kHz frames of the open track read so far; reset when it opens.
+pub static TRACK_FRAMES: AtomicU32 = AtomicU32::new(0);

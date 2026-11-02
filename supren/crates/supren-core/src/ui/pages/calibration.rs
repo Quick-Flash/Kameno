@@ -2,229 +2,178 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embedded_graphics::prelude::Point;
 use heapless::String;
 use supren_no_panic::no_panic;
-use supren_render::Rgb444;
 
 use crate::io::Active;
 use crate::ui::calibration::CalibrationWizard;
-use crate::ui::display::{ACCENT_TITLE, DISPLAY_WIDTH, RawPixelBytes, TOKYO_BG, TOKYO_FG};
-use crate::ui::pages::common::{
-    self, FONT_LARGE_CHAR_W, FONT_LARGE_ID, FONT_SMALL_CHAR_W, FONT_SMALL_ID, GlyphCache,
-};
-use crate::ui::raster::fill_rect;
+use crate::ui::display::RawPixelBytes;
+use crate::ui::pages::common::{self, GlyphCache};
+use crate::ui::pages::widgets::{self, Font, Window};
 use crate::ui::text::PutText as _;
-use embedded_graphics::text::Alignment;
+use crate::ui::theme::theme;
 
-/// Strip-mode entry point (rendering overhaul Phase 9): renders the
-/// calibration page into a small window-sized buffer whose row 0 is screen
-/// row `window_y0`. Region geometry from the `matrix_gui` region macros is
-/// replicated as plain constants so no `Ui`/widget is needed.
+/// One strip of the calibration wizard: progress, the current prompt, and
+/// what the wizard last detected.
 #[no_panic]
 pub fn render_strip<D>(
     display: &mut D,
     glyph_cache: &GlyphCache,
     wizard: Option<&CalibrationWizard>,
-    canvas_color: Rgb444,
     window_y0: i32,
     window_height: i32,
 ) where
     D: RawPixelBytes,
 {
-    // Region geometry from `free_form_region!` above:
-    // TITLE = (0, 4, 240, 24)  — x=0, y=4, w=240, h=24
-    // BODY  = (4, 40, 232, 270) — x=4, y=40, w=232, h=270
-    const TITLE_Y: i32 = 4;
-    const TITLE_H: i32 = 24;
-    const BODY_X: i32 = 4;
-    const BODY_Y: i32 = 40;
-    const BODY_W: i32 = 232;
-    const BODY_H: i32 = 270;
-
-    // Fill the entire strip with canvas color.
-    fill_rect(display, canvas_color, 0, DISPLAY_WIDTH, 0, window_height);
-
-    // Title: "CALIBRATE" centered at the midpoint of the TITLE region.
-    let title_center_y = TITLE_Y + TITLE_H / 2 + 10; // baseline approx for FONT_10X20
-    let title = "CALIBRATE";
-    supren_render::draw_str_cached_direct(
-        display,
-        window_y0,
-        window_height,
-        glyph_cache,
-        FONT_LARGE_ID,
-        title,
-        common::resolve_monospace_left_start(
-            Point::new(DISPLAY_WIDTH / 2, title_center_y),
-            title,
-            FONT_LARGE_CHAR_W,
-            Alignment::Center,
-        ),
-        FONT_LARGE_CHAR_W,
-        ACCENT_TITLE,
-    );
-
+    let win = Window {
+        y0: window_y0,
+        height: window_height,
+    };
+    let t = theme();
+    common::blit_background_rows_windowed(display, window_y0, window_height);
+    widgets::header(display, glyph_cache, win, "Calibrate");
     let Some(w) = wizard else {
         return;
     };
 
-    // Body panel background.
-    let panel_y = BODY_Y - window_y0;
-    fill_rect(
-        display,
-        TOKYO_BG,
-        BODY_X,
-        BODY_X + BODY_W,
-        panel_y,
-        panel_y + BODY_H,
-    );
-
-    // Body text.
-    let mut body: String<256> = String::new();
-
     if w.settling {
-        body.put(
-            "SET DEFAULT SWITCHES
-RELEASE INPUTS
-
-Learning
-resting state
-",
+        widgets::card(display, win, 9, 36, 222, 92);
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            17,
+            42,
+            "GETTING READY",
+            t.muted,
         );
-    } else {
-        let (step, total) = w.progress();
-        body.put("Step ")
-            .put_u32(u32::from(step))
-            .put(" / ")
-            .put_u32(u32::from(total))
-            .put(
-                "
-
-",
-            );
-
-        let (action, name) = w.step.prompt();
-        body.put(action)
-            .put(
-                "
-",
-            )
-            .put(name)
-            .put(
-                "
-",
-            );
-        if let Some(count) = w.selected_switch_count() {
-            body.put(
-                "
-COUNT ",
-            )
-            .put_u32(u32::from(count))
-            .put(
-                "
-",
-            );
-        }
-        if let Some(input) = w.last_detected() {
-            let polarity = match input.active {
-                Active::Low => "LOW",
-                Active::High => "HIGH",
-            };
-            body.put(
-                "
-LAST PIN ",
-            )
-            .put_u32(u32::from(input.pin))
-            .put(" ")
-            .put(polarity)
-            .put(
-                "
-",
-            );
-        }
-        if w.can_restart() {
-            body.put(
-                "
-HOLD START + BACK
-TO RESTART
-",
-            );
-        }
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Bold,
+            17,
+            58,
+            "Set default switches",
+            t.accent,
+        );
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Body,
+            17,
+            78,
+            "Release all inputs",
+            t.text,
+        );
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            17,
+            104,
+            "Learning resting state...",
+            t.muted,
+        );
+        return;
     }
 
-    // Draw body text line by line (centered). BODY_FONT is FONT_6X10, 10px high.
-    const LINE_HEIGHT: i32 = 10;
-    let body_text_y = BODY_Y + 4; // 4px top padding
-    for (i, line) in body.split('\n').enumerate() {
-        if line.is_empty() {
-            continue;
+    // Progress.
+    let (step, total) = w.progress();
+    widgets::card(display, win, 9, 36, 222, 34);
+    let mut progress: String<16> = String::new();
+    progress
+        .put("Step ")
+        .put_u32(u32::from(step))
+        .put(" of ")
+        .put_u32(u32::from(total));
+    widgets::text(
+        display,
+        glyph_cache,
+        win,
+        Font::Small,
+        17,
+        41,
+        &progress,
+        t.muted,
+    );
+    let pct = u32::from(step) * 100 / u32::from(total).max(1);
+    widgets::meter(display, win, 17, 58, 206, 5, pct, t.accent);
+
+    // Prompt: what to do, and to which input.
+    let (action, name) = w.step.prompt();
+    widgets::card(display, win, 9, 76, 222, 60);
+    widgets::text(
+        display,
+        glyph_cache,
+        win,
+        Font::Small,
+        17,
+        82,
+        action,
+        t.muted,
+    );
+    widgets::text(
+        display,
+        glyph_cache,
+        win,
+        Font::Big,
+        17,
+        100,
+        name,
+        t.accent,
+    );
+
+    // What the wizard has seen so far.
+    let mut rows: heapless::Vec<(&str, String<16>), 2> = heapless::Vec::new();
+    if let Some(count) = w.selected_switch_count() {
+        let mut v: String<16> = String::new();
+        v.put_u32(u32::from(count));
+        let _ = rows.push(("Count", v));
+    }
+    if let Some(input) = w.last_detected() {
+        let mut v: String<16> = String::new();
+        v.put("Pin ")
+            .put_u32(u32::from(input.pin))
+            .put(match input.active {
+                Active::Low => " low",
+                Active::High => " high",
+            });
+        let _ = rows.push(("Last pin", v));
+    }
+    if !rows.is_empty() {
+        widgets::card(display, win, 9, 142, 222, rows.len() as i32 * 20 + 6);
+        for (i, (label, value)) in rows.iter().enumerate() {
+            let y = 147 + i as i32 * 20;
+            widgets::text(display, glyph_cache, win, Font::Body, 17, y, label, t.muted);
+            widgets::text_right(display, glyph_cache, win, Font::Body, 223, y, value, t.text);
         }
-        let y = body_text_y + (i as i32) * LINE_HEIGHT + LINE_HEIGHT;
-        supren_render::draw_str_cached_direct(
-            display,
-            window_y0,
-            window_height,
-            glyph_cache,
-            FONT_SMALL_ID,
-            line,
-            common::resolve_monospace_left_start(
-                Point::new(DISPLAY_WIDTH / 2, y),
-                line,
-                FONT_SMALL_CHAR_W,
-                Alignment::Center,
-            ),
-            FONT_SMALL_CHAR_W,
-            TOKYO_FG,
-        );
+    }
+    if w.can_restart() {
+        widgets::footer(display, glyph_cache, win, "Hold Start+Back:", "restart");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use embedded_graphics::prelude::*;
-    use embedded_graphics::primitives::{PrimitiveStyle, Rectangle};
-    use embedded_graphics::text::Text;
-    use multi_mono_font::MultiMonoTextStyle;
-    use multi_mono_font::ascii::FONT_10X20;
-    use supren_render::PackedFrameBuf;
 
-    const STRIP: usize = 32;
-
+    /// `SUPREN_UI_DUMP=/some/dir cargo test -p supren-core dump_calibration -- --ignored`
     #[test]
-    fn idle_page_matches_embedded_graphics_text_and_fills() {
+    #[ignore = "writes images; run by hand"]
+    fn dump_calibration() {
         let mut cache = GlyphCache::new();
         common::warm_glyph_cache(&mut cache);
-        let canvas = Rgb444::new(0, 0, 1);
-        for window_y0 in (0..320).step_by(STRIP) {
-            let mut expected = [0u8; DISPLAY_WIDTH as usize * STRIP / 2 * 3];
-            {
-                let mut target =
-                    PackedFrameBuf::new(&mut expected[..], DISPLAY_WIDTH as usize, STRIP);
-                Rectangle::new(Point::zero(), Size::new(DISPLAY_WIDTH as u32, STRIP as u32))
-                    .into_styled(PrimitiveStyle::with_fill(canvas))
-                    .draw(&mut target)
-                    .unwrap();
-                Text::with_alignment(
-                    "CALIBRATE",
-                    Point::new(DISPLAY_WIDTH / 2, 26 - window_y0),
-                    MultiMonoTextStyle::new(&[&FONT_10X20], ACCENT_TITLE),
-                    Alignment::Center,
-                )
-                .draw(&mut target)
-                .unwrap();
-            }
-            let mut actual = [0u8; DISPLAY_WIDTH as usize * STRIP / 2 * 3];
-            render_strip(
-                &mut PackedFrameBuf::new(&mut actual[..], DISPLAY_WIDTH as usize, STRIP),
-                &cache,
-                None,
-                canvas,
-                window_y0,
-                STRIP as i32,
-            );
-            assert!(expected == actual, "window {window_y0}");
-        }
+        let mut wizard = CalibrationWizard::new(0);
+        widgets::dump_page("calibration-settling", |strip, y0| {
+            render_strip(strip, &cache, Some(&wizard), y0, 32);
+        });
+        wizard.settling = false;
+        widgets::dump_page("calibration", |strip, y0| {
+            render_strip(strip, &cache, Some(&wizard), y0, 32);
+        });
     }
 }

@@ -16,13 +16,14 @@ use crate::driver::sd_init::{SdBus, init_sd_card};
 use embassy_rp::gpio::Output;
 use static_cell::StaticCell;
 use supren_core::audio_codec::WavReader;
+
 use supren_protocol::file_ops::FILE_LIST_PAGE_MAX;
 use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
 use task_runtime::task_handle::TaskHandle;
 
 use super::file_ops::{
     FILE_NAME_MAX_LEN, FILE_OP_QUEUE, FILE_OP_REPLY, FileEntries, FileEntryData, FileOpReply,
-    FileOpRequest, MUSIC_LIST_QUEUE, MUSIC_LIST_REPLY,
+    FileOpRequest, UI_LIST_QUEUE, UI_LIST_REPLY,
 };
 use embassy_time::Instant;
 use supren_games::rng::{RandomGenerator, XorShift64};
@@ -53,7 +54,7 @@ pub(crate) async fn handle_file_op(fs: &'static FatFs, req: FileOpRequest) -> Fi
             path,
             path_len,
             start_index,
-        } => handle_list(fs, &path[..path_len], start_index).await,
+        } => handle_list(fs, &path[..path_len], start_index, None).await,
         FileOpRequest::Delete { path, path_len } => handle_delete(fs, &path[..path_len]).await,
         FileOpRequest::Mkdir { path, path_len } => handle_mkdir(fs, &path[..path_len]).await,
         FileOpRequest::Rename {
@@ -89,7 +90,17 @@ async fn handle_mkdir(fs: &'static FatFs, path: &[u8]) -> FileOpReply {
 // call-site count (2) — not the widely-shared-utility-function case that
 // caused a real regression earlier this session.
 #[inline(never)]
-pub(crate) async fn handle_list(fs: &'static FatFs, path: &[u8], start_index: u16) -> FileOpReply {
+/// `ui`: a UI list. Only the files that folder accepts are listed and
+/// indexed, the whole folder is walked so `next_start_index` is their total,
+/// and for Music each `size` is the WAV length in seconds (0 when not a
+/// playable WAV), read through the entry so no path lookup rescans the folder.
+pub(crate) async fn handle_list(
+    fs: &'static FatFs,
+    path: &[u8],
+    start_index: u16,
+    ui: Option<supren_core::ui::ListFolder>,
+) -> FileOpReply {
+    use supren_core::ui::ListFolder;
     let Ok(path) = core::str::from_utf8(path) else {
         return FileOpReply::Err(ErrorCode::PathTooLong);
     };
@@ -116,24 +127,51 @@ pub(crate) async fn handle_list(fs: &'static FatFs, path: &[u8], start_index: u1
         if short == b"." || short == b".." {
             continue;
         }
+        let mut name = [0u8; FILE_NAME_MAX_LEN];
+        let name_len = entry_name_into(&entry, &mut name);
+        if let Some(folder) = ui
+            && (entry.is_dir() || !folder.accepts(&name[..name_len]))
+        {
+            continue;
+        }
         if index < start_index {
-            index += 1;
+            index = index.saturating_add(1);
             continue;
         }
         if entries.len() == FILE_LIST_PAGE_MAX {
             has_more = true;
-            break;
+            if ui.is_none() {
+                break;
+            }
+            index = index.saturating_add(1);
+            continue;
         }
-        let mut name = [0u8; FILE_NAME_MAX_LEN];
-        let name_len = entry_name_into(&entry, &mut name);
+        let size = if ui != Some(ListFolder::Music) {
+            entry.len() as u32
+        } else {
+            // Size from the entry, channels from the header's first bytes:
+            // no seek to the end, which walks the file's whole FAT chain.
+            let mut head = [0u8; 24];
+            let mut file = entry.to_file();
+            match embedded_io_async::Read::read_exact(&mut file, &mut head).await {
+                Ok(()) if &head[..4] == b"RIFF" && &head[8..12] == b"WAVE" => {
+                    let channels = u32::from(u16::from_le_bytes([head[22], head[23]]));
+                    (entry.len() as u32)
+                        .saturating_sub(44)
+                        .checked_div(channels * 2 * 44_100)
+                        .unwrap_or(0)
+                }
+                _ => 0,
+            }
+        };
         let _ = entries.push(FileEntryData {
             index,
             is_dir: entry.is_dir(),
-            size: entry.len() as u32,
+            size,
             name,
             name_len: name_len as u8,
         });
-        index += 1;
+        index = index.saturating_add(1);
     }
     FileOpReply::List {
         entries,
@@ -318,7 +356,7 @@ pub async fn sd_card_task(
         // to back and would otherwise starve it.
         let selected = embassy_futures::select::select3(
             super::gb_card::LEND_REQUEST.wait(),
-            embassy_futures::select::select(FILE_OP_QUEUE.receive(), MUSIC_LIST_QUEUE.receive()),
+            embassy_futures::select::select(FILE_OP_QUEUE.receive(), UI_LIST_QUEUE.receive()),
             requests.receive(),
         )
         .await;
@@ -348,10 +386,11 @@ pub async fn sd_card_task(
                         reply: handle_file_op(fs, request.request).await,
                     });
                 }
-                embassy_futures::select::Either::Second(()) => {
-                    MUSIC_LIST_REPLY.reset();
+                embassy_futures::select::Either::Second((folder, start)) => {
+                    UI_LIST_REPLY.reset();
                     task_runtime::perf_span!("sd_music_list");
-                    MUSIC_LIST_REPLY.signal(handle_list(fs, b"MUSIC", 0).await);
+                    let reply = handle_list(fs, folder.path(), start, Some(folder)).await;
+                    UI_LIST_REPLY.signal(reply);
                 }
             },
             embassy_futures::select::Either::Second(request) => {
@@ -377,6 +416,7 @@ pub async fn sd_card_task(
                         match current_file.as_ref() {
                             Some(file) => SdPlaybackReply::Opened {
                                 channels: file.channels(),
+                                length_secs: file.length_secs(),
                             },
                             None => SdPlaybackReply::Failed,
                         }
