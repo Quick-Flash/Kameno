@@ -23,6 +23,14 @@ fonts. Every render is exactly what the 240×320 RGB444 panel would show:
 python3 -I docs/ui-redesign/sim/ui_sim.py
 ```
 
+## Gallery
+
+`gallery/` builds one HTML page (published at
+https://claude.ai/artifact/7huHXp1Wk16y2cXNXaPBGV) from the firmware's own
+screen dumps, so it cannot drift from the real UI, plus startup animation
+ideas and logo studies (`gallery/startup.js`, drawn at panel resolution and
+snapped to RGB444). See `gallery/build.py` for how to rebuild it.
+
 ## Fonts
 
 `assets/fonts/terminus/` holds Terminus 4.49.1 (SIL OFL, `OFL.TXT`),
