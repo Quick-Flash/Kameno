@@ -9,7 +9,9 @@
 use crate::crsf::{self, ADDR_MODULE, Field, FieldKind, Message, TxFrame, command_status};
 use crate::crsf_field::{FieldData, FieldStream};
 
-pub const PAGE_FIELDS: usize = 8;
+/// Fields held per page: a typical module root folder fits on one page and
+/// one screen (`widgets::LIST_ROWS` is 13, leaving a row for Next page).
+pub const PAGE_FIELDS: usize = 12;
 const READ_TIMEOUT_MS: u64 = 500;
 const READ_RETRIES: u8 = 5;
 const RELOAD_DELAY_MS: u64 = 200;
@@ -63,7 +65,8 @@ impl Row {
     };
 }
 
-const _: () = assert!(core::mem::size_of::<ElrsMenu>() < 2048);
+// Budget: twelve ~137 B rows plus the 256 B parent table and stream state.
+const _: () = assert!(core::mem::size_of::<ElrsMenu>() < 2560);
 
 pub struct ElrsMenu {
     name: [u8; 24],
@@ -659,7 +662,8 @@ mod tests {
     #[test]
     fn pages_reach_all_255_fields_with_bounded_ram() {
         let mut menu = menu(255);
-        for page in 0..32 {
+        let pages = 255usize.div_ceil(PAGE_FIELDS);
+        for page in 0..pages {
             for id in 1..=255u8 {
                 if menu.loading == 0 {
                     break;
@@ -671,14 +675,14 @@ mod tests {
             let first = page * PAGE_FIELDS + 1;
             assert_eq!(ids.first().copied(), Some(first as u8));
             assert_eq!(ids.len(), (256 - first).min(PAGE_FIELDS));
-            assert_eq!(menu.has_next(), page != 31);
+            assert_eq!(menu.has_next(), page != pages - 1);
             if menu.has_next() {
                 menu.turn_page(true, 0);
             }
         }
-        assert!(core::mem::size_of::<ElrsMenu>() < 2048);
+        assert!(core::mem::size_of::<ElrsMenu>() < 2560);
         menu.turn_page(false, 0);
-        assert_eq!(menu.offset, 240);
+        assert_eq!(usize::from(menu.offset), (pages - 2) * PAGE_FIELDS);
     }
     #[test]
     fn rejected_write_and_confirmation_are_retained() {
@@ -818,19 +822,30 @@ mod tests {
         use crate::ui::pages::{common, elrs, widgets};
         let mut cache = common::GlyphCache::new();
         common::warm_glyph_cache(&mut cache);
-        let mut menu = menu(4);
-        let fields: [&[u8]; 4] = [
-            b"\0\x0cVersion\0" as &[u8],
-            b"\0\x0cModel Match\0",
-            b"\0\x0cTX Power\0",
-            b"\0\x0dBind\0\0\x14Ready\0",
+        // A realistic root folder: 13 entries, so one spills to page two, with
+        // the long names/values that used to overlap.
+        let rows: [(&[u8], &[u8]); 13] = [
+            (b"Packet Rate", b"333Hz Full(-105dBm)"),
+            (b"Telem Ratio", b"Std (1:64)"),
+            (b"Switch Mode", b"Wide Hybrid"),
+            (b"Model Match", b"Off"),
+            (b"TX Power", b"100mW Dynamic"),
+            (b"VTX Administrator", b"Off"),
+            (b"WiFi Connectivity", b"Off"),
+            (b"Antenna Mode", b"Diversity"),
+            (b"Link Mode", b"Normal"),
+            (b"Bad/Good", b"0/250"),
+            (b"Version", b"3.4.3 ISM2G4"),
+            (b"Other Devices", b"0"),
+            (b"Extra Field", b"x"),
         ];
-        let values: [&[u8]; 3] = [b"3.4.3\0", b"Off\0", b"100mW\0"];
-        for (i, field) in fields.iter().enumerate() {
-            let mut data = Vec::from(*field);
-            if let Some(v) = values.get(i) {
-                data.extend_from_slice(v);
-            }
+        let mut menu = menu(rows.len() as u8);
+        for (i, (name, value)) in rows.iter().enumerate() {
+            let mut data = Vec::from(b"\0\x0c" as &[u8]);
+            data.extend_from_slice(name);
+            data.push(0);
+            data.extend_from_slice(value);
+            data.push(0);
             menu.poll(0);
             menu.on_frame(&entry(i as u8 + 1, &data), 0);
         }
@@ -853,22 +868,23 @@ mod tests {
             baud: 420000,
             ..LinkState::default()
         };
-        for (name, link) in [
-            ("elrs-status", &connected),
-            ("elrs-armed", &armed),
-            ("elrs-nomodule", &no_module),
+        for (name, link, selected) in [
+            ("elrs-status", &connected, elrs::STATUS_SETTINGS),
+            ("elrs-status-back", &connected, elrs::STATUS_BACK),
+            ("elrs-armed", &armed, elrs::STATUS_SETTINGS),
+            ("elrs-nomodule", &no_module, elrs::STATUS_SETTINGS),
         ] {
             widgets::dump_page(name, |strip, y0| {
-                elrs::render_status(strip, &mut cache, &menu, link, y0, 32);
+                elrs::render_status(strip, &mut cache, &menu, link, selected, y0, 32);
             });
         }
-        widgets::dump_page("elrs-config", |strip, y0| {
-            elrs::render_config(strip, &mut cache, &menu, &connected, 0, None, 1, y0, 32);
-        });
-        menu.click(4, 10);
-        menu.on_frame(&entry(4, b"\0\x0dBind\0\x03\x14Bind receiver?\0"), 11);
-        widgets::dump_page("elrs-command", |strip, y0| {
-            elrs::render_config(strip, &mut cache, &menu, &connected, 0, None, 3, y0, 32);
-        });
+        // Focus on the long Packet Rate row, then on a short one.
+        for (name, selected) in [("elrs-config", 0), ("elrs-config-short", 3)] {
+            widgets::dump_page(name, |strip, y0| {
+                elrs::render_config(
+                    strip, &mut cache, &menu, &connected, 0, None, selected, y0, 32,
+                );
+            });
+        }
     }
 }

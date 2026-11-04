@@ -1113,6 +1113,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     | MenuState::ProfileSelect
                     | MenuState::Music
                     | MenuState::SettingsGroup(_)
+                    | MenuState::Elrs
                     | MenuState::ElrsConfig
                     | MenuState::RomList
             )
@@ -1398,10 +1399,16 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             }
 
             (MenuState::Elrs, MenuAction::MenuBack) => self.menu_system.goto_page(MenuState::Menu),
+            (MenuState::Elrs, MenuAction::FocusNext) => self.menu_anim.focus_next(),
+            (MenuState::Elrs, MenuAction::FocusPrev) => self.menu_anim.focus_prev(),
             (MenuState::Elrs, MenuAction::FocusTrigger) => {
-                self.elrs_folder = 0;
-                self.elrs_edit = None;
-                self.menu_system.goto_page(MenuState::ElrsConfig);
+                if self.menu_anim.selected() == elrs::STATUS_BACK {
+                    self.menu_system.goto_page(MenuState::Menu);
+                } else {
+                    self.elrs_folder = 0;
+                    self.elrs_edit = None;
+                    self.menu_system.goto_page(MenuState::ElrsConfig);
+                }
             }
             (MenuState::ElrsConfig, action) => self.elrs_config_input(action),
 
@@ -1444,6 +1451,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                         self.active_profile_idx as usize,
                     )
                 }
+                MenuState::Elrs => self.menu_anim = common::MenuAnim::new(elrs::STATUS_ITEMS),
                 MenuState::ElrsConfig => {
                     self.menu_anim = common::MenuAnim::new(self.elrs_item_count())
                 }
@@ -2094,11 +2102,13 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 about::render_strip(display, &mut *self.glyph_cache, window_y0, window_height);
             }
             MenuState::Elrs => {
+                let selected = self.menu_anim.selected();
                 elrs::render_status(
                     display,
                     &mut *self.glyph_cache,
                     self.elrs,
                     &self.elrs_link,
+                    selected,
                     window_y0,
                     window_height,
                 );
@@ -2224,6 +2234,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 | MenuState::Games
                 | MenuState::ProfileSelect
                 | MenuState::SettingsGroup(_)
+                | MenuState::Elrs
                 | MenuState::ElrsConfig
                 | MenuState::RomList
         ) && self.menu_anim.changed();

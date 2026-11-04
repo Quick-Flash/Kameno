@@ -113,12 +113,64 @@ fn warning(menu: &ElrsMenu) -> Option<&[u8]> {
     (menu.flags > 3 && !menu.message().is_empty()).then(|| menu.message())
 }
 
+/// Status page items: the settings button, then the header's Back.
+pub const STATUS_ITEMS: usize = 2;
+pub const STATUS_SETTINGS: usize = 0;
+pub const STATUS_BACK: usize = 1;
+
+/// The status page's Module settings button: `locked` while armed.
+#[no_panic]
+fn settings_button<D: RawPixelBytes>(
+    display: &mut D,
+    glyph_cache: &mut common::GlyphCache,
+    win: Window,
+    focused: bool,
+    locked: bool,
+) {
+    let t = theme();
+    let (x, y, w, h) = (9, 268, 222, 30);
+    if focused {
+        widgets::focus_box(display, win, x, y, w, h, t.radius);
+    } else {
+        widgets::card(display, win, x, y, w, h);
+    }
+    let (font, ink, dim) = widgets::row_ink(focused);
+    let ink = if locked && !(focused && widgets::pressed()) {
+        t.muted
+    } else {
+        ink
+    };
+    widgets::text(
+        display,
+        glyph_cache,
+        win,
+        font,
+        x + 8,
+        y + 7,
+        "Module settings",
+        ink,
+    );
+    let right = if locked { "locked" } else { ">" };
+    widgets::text_right(
+        display,
+        glyph_cache,
+        win,
+        font,
+        x + w - 8,
+        y + 7,
+        right,
+        dim,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub fn render_status<D: RawPixelBytes>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
     menu: &ElrsMenu,
     link: &LinkState,
+    selected: usize,
     window_y0: i32,
     window_height: i32,
 ) {
@@ -141,9 +193,34 @@ pub fn render_status<D: RawPixelBytes>(
             .put(".")
             .put_u32(u32::from(rev));
     }
-    widgets::header_extra(display, glyph_cache, win, "ELRS", &module);
+    // The header is the Back item, as on the list pages.
+    let back = selected == STATUS_BACK;
+    widgets::list_header(display, glyph_cache, win, "ELRS", back);
+    let module_ink = if back && widgets::pressed() {
+        t.on_accent
+    } else {
+        t.muted
+    };
+    widgets::text_right(
+        display,
+        glyph_cache,
+        win,
+        Font::Small,
+        223,
+        14,
+        &module,
+        module_ink,
+    );
+    let armed_now = link.arm == ArmState::Armed;
+    settings_button(
+        display,
+        glyph_cache,
+        win,
+        selected == STATUS_SETTINGS,
+        armed_now,
+    );
 
-    let armed = link.arm == ArmState::Armed;
+    let armed = armed_now;
     let (state, state_color) = if !link.module_alive {
         ("NO MODULE", t.muted)
     } else if link.connected {
@@ -236,7 +313,13 @@ pub fn render_status<D: RawPixelBytes>(
             "Check the module is seated.",
             t.muted,
         );
-        widgets::footer(display, glyph_cache, win, "", "Back: menu");
+        widgets::footer(
+            display,
+            glyph_cache,
+            win,
+            "Up/Down: choose",
+            "Center: select",
+        );
         return;
     }
 
@@ -377,7 +460,13 @@ pub fn render_status<D: RawPixelBytes>(
     if armed {
         widgets::footer(display, glyph_cache, win, "Settings locked while armed", "");
     } else {
-        widgets::footer(display, glyph_cache, win, "Center: settings", "Back: menu");
+        widgets::footer(
+            display,
+            glyph_cache,
+            win,
+            "Up/Down: choose",
+            "Center: select",
+        );
     }
 }
 
@@ -502,6 +591,49 @@ fn field_value(field: &Field<'_>, edit: Option<i32>) -> Line {
     value
 }
 
+/// Width between a row's left text edge and its right-aligned value edge.
+const ROW_TEXT_W: i32 = 223 - 17;
+/// Space kept between a row's name and its value.
+const ROW_GAP: i32 = 8;
+
+/// First `max` characters of ASCII `text`.
+#[no_panic]
+fn clip(text: &str, max: usize) -> &str {
+    text.get(..max.min(text.len())).unwrap_or(text)
+}
+
+/// Font and text for a settings row so name and value never overlap: drop
+/// to the small font when the row's own font is too wide, then shorten the
+/// value to the row and the name to what is left (scrolling it if focused).
+#[no_panic]
+fn fit_row<'a>(
+    font: Font,
+    name: &'a str,
+    value: &'a str,
+    focused: bool,
+) -> (Font, &'a str, &'a str) {
+    let font = if font.width(name) + ROW_GAP + font.width(value) > ROW_TEXT_W {
+        Font::Small
+    } else {
+        font
+    };
+    let char_w = font.char_width().max(1);
+    let value = clip(value, (ROW_TEXT_W / char_w) as usize);
+    let room = (ROW_TEXT_W - ROW_GAP - font.width(value)).max(0) / char_w;
+    let name = if focused {
+        widgets::scroll_text(name, room as usize)
+    } else {
+        clip(name, room as usize)
+    };
+    (font, name, value)
+}
+
+/// Extra top offset that centres `font` where a 16 px row font would sit.
+#[no_panic]
+fn font_drop(font: Font) -> i32 {
+    if matches!(font, Font::Small) { 2 } else { 0 }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub fn render_config<D: RawPixelBytes>(
@@ -565,14 +697,17 @@ pub fn render_config<D: RawPixelBytes>(
             let (font, ink, dim) = widgets::row_ink(focused);
             let mut name = Line::new();
             put_bytes(&mut name, field.name);
-            widgets::text(display, glyph_cache, win, font, 17, top, &name, ink);
+            let value = field_value(&field, value);
+            let (font, name_text, value_text) = fit_row(font, &name, &value, focused);
+            // Small text sits lower to stay centred in the 16 px row.
+            let top = top + font_drop(font);
+            widgets::text(display, glyph_cache, win, font, 17, top, name_text, ink);
             let value_color = match field.kind {
                 _ if focused && widgets::pressed() => ink,
                 FieldKind::Command { .. } => t.warn,
                 _ if editing => t.accent,
                 _ => dim,
             };
-            let value = field_value(&field, value);
             widgets::text_right(
                 display,
                 glyph_cache,
@@ -580,7 +715,7 @@ pub fn render_config<D: RawPixelBytes>(
                 font,
                 223,
                 top,
-                &value,
+                value_text,
                 value_color,
             );
         }
