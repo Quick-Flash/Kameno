@@ -10,6 +10,13 @@ board-feather-rp2350 = []
 defmt-rtt-transport = ["dep:defmt-rtt"]
 defmt-over-usb = []
 diagnostics = ["task-runtime/diagnostics", "defmt-rtt?/disable-blocking-mode"]
+static-scheduler = ["task-runtime/static-tasks"]
+static-direct-finish = ["static-scheduler", "embassy-executor/scheduler-static-direct-finish"]
+static-worker-broadcast = ["static-scheduler", "embassy-executor/scheduler-static-broadcast"]
+stack-startup = ["static-scheduler", "task-runtime/stack-startup"]
+static-zero-init = ["static-scheduler", "task-runtime/static-zero-init"]
+static-trace-context = ["static-scheduler", "task-runtime/static-trace-context"]
+fixed-task-signals = ["static-scheduler", "task-runtime/fixed-signals"]
 # RTT drops output instead of stalling when no probe reads it, so the radio
 # keeps running after a device tool (`cargo xtask gb-play-device`) detaches.
 rtt-nonblocking = ["defmt-rtt?/disable-blocking-mode"]

@@ -22,8 +22,8 @@ use task_runtime::define_cpu_monitor_task;
 
 use crate::define_usb_task;
 
-pub const TOTAL_TASKS: usize = 12;
-pub const TOTAL_CORES: usize = 2;
+pub const TOTAL_TASKS: usize = crate::task_manifest::tasks::TELEMETRY_COUNT;
+pub const TOTAL_CORES: usize = crate::task_manifest::tasks::CORE_COUNT;
 pub(crate) const CORE1_STACK_SIZE: usize = 64 * 1024;
 const GAME_ENTRY_STACK_RESERVE: usize = 8 * 1024;
 
@@ -37,6 +37,16 @@ const _: () = assert!(
 #[unsafe(no_mangle)]
 pub extern "Rust" fn __supren_trace_current_core() -> u8 {
     embassy_rp::multicore::current_core() as u8
+}
+
+/// All thread workers use the RP2350's broadcast event register mechanism.
+#[cfg(feature = "static-worker-broadcast")]
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
+#[unsafe(no_mangle)]
+pub extern "Rust" fn __embassy_static_notify_workers() {
+    // Keep publication and notification adjacent, without a flash helper call.
+    unsafe { core::arch::asm!("dsb sy", "sev", options(nostack, preserves_flags)) };
 }
 
 // Stable symbol for halted-debugger stack dumps. Paint before core 1 starts.

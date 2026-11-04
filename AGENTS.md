@@ -16,6 +16,7 @@ All build operations go through `cargo xtask`. The `xtask` alias is defined in `
 cargo xtask                         # Interactive menu
 cargo xtask build-debug             # Debug build → supren.uf2 + memory analysis
 cargo xtask build-release           # Release build → supren.uf2 + memory analysis
+cargo xtask scheduler-compare       # Build-only scheduler option comparison → target/scheduler-comparison/
 cargo xtask build-release-deploy    # Build + flash to device
 cargo xtask deploy                  # Flash existing supren.uf2 (auto-detects BOOTSEL mode)
 cargo xtask clippy                  # Lint (embedded + xtask, -D warnings)
@@ -64,6 +65,22 @@ docs/                 # Design notes: protocol-improvements.md, panic-free-progr
 ## Architecture
 
 ### Dual-Core Task Model
+
+`SUPREN_TELEMETRY_CORES=2|4` selects accounting capacity at compilation (default 2).
+Experimental compact scheduling uses `SUPREN_STATIC_SCHEDULER=1`. Additional
+xtask options are `SUPREN_STATIC_NOTIFY=generic|broadcast`,
+`SUPREN_STATIC_FINISH=live|direct`, `SUPREN_BOOT_STORAGE=static|stack`,
+`SUPREN_STATIC_TRACE=generic|context`, `SUPREN_TASK_STORAGE=image|zero`, and
+`SUPREN_STATIC_SIGNALS=generic|fixed`;
+the optimized selections imply compact scheduling. Static boot storage remains
+the default. Stack startup borrows core 0's stack while keeping task/timer control
+permanent. See `docs/static-dual-core-scheduler.md` for measurements and remaining
+validation. `cargo xtask scheduler-compare` archives the reference, each of the
+three follow-up experiments, their combination, and the zero-storage/fixed-signal
+pair under `target/scheduler-comparison-next/`, and
+restores default queue firmware without flashing hardware.
+Use `cargo xtask scheduler-compare --only zero-fixed` for a filtered reference/candidate
+comparison with separate reports and the same default restoration.
 
 Core 0 starts both Embassy executors. Send tasks are placed across both cores at
 wake time; scheduler work stealing may move them. Hardware tasks that are not

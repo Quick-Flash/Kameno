@@ -19,7 +19,6 @@ fn wake() {
     WAKE.signal(());
 }
 
-#[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn emu_task(handle: &'static TaskHandle) -> impl Future<Output = ()> + Send {
     emu_task_impl(handle)

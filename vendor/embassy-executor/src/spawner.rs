@@ -1,6 +1,7 @@
 use core::future::{Future, poll_fn};
 use core::marker::PhantomData;
 use core::mem;
+#[cfg(feature = "scheduler-static")]
 use core::sync::atomic::Ordering;
 use core::task::Poll;
 
@@ -39,6 +40,30 @@ impl<S> SpawnToken<S> {
     /// This can be used in combination with rtos-trace to match task names with IDs
     pub fn id(&self) -> u32 {
         self.raw_task.id()
+    }
+
+    /// Bind this task to a permanent application slot for the static worker backend.
+    ///
+    /// Slots must be unique and below 16. Binding happens before publication;
+    /// completed slots cannot be reused. Affine executors retain their own queues.
+    /// `migratable` permits an audited boot-pin release; false keeps a worker
+    /// task on its initial core even if it requests release.
+    /// This is a no-op when `scheduler-static` is disabled.
+    pub fn set_static_slot(&mut self, slot: usize, migratable: bool) {
+        #[cfg(feature = "scheduler-static")]
+        {
+            assert!(slot < 16);
+            self.raw_task
+                .header()
+                .static_slot
+                .store(slot as u8, Ordering::Relaxed);
+            self.raw_task
+                .header()
+                .static_migratable
+                .store(migratable, Ordering::Relaxed);
+        }
+        #[cfg(not(feature = "scheduler-static"))]
+        let _ = (slot, migratable);
     }
 
     /// Get the metadata for this task. You can use this to set metadata fields
@@ -148,14 +173,7 @@ impl Spawner {
     pub unsafe fn for_current_executor() -> impl Future<Output = Self> {
         poll_fn(|cx| {
             let task = raw::task_from_waker(cx.waker());
-            let executor = unsafe {
-                task.header()
-                    .executor
-                    .load(Ordering::Acquire)
-                    .as_ref()
-                    .unwrap_unchecked()
-            };
-            let executor = unsafe { raw::Executor::wrap(executor) };
+            let executor = unsafe { task.executor().unwrap_unchecked() };
             Poll::Ready(Self::new(executor))
         })
     }
@@ -191,10 +209,15 @@ impl Spawner {
 /// If you want to spawn non-Send tasks, use [Spawner].
 #[derive(Copy, Clone)]
 pub struct SendSpawner {
-    executor: &'static raw::SyncExecutor,
+    pub(crate) executor: &'static raw::SyncExecutor,
 }
 
 impl SendSpawner {
+    /// Return the unique identity of this spawner's executor.
+    pub fn executor_id(&self) -> usize {
+        self.executor as *const raw::SyncExecutor as usize
+    }
+
     pub(crate) fn new(executor: &'static raw::SyncExecutor) -> Self {
         Self { executor }
     }
@@ -211,14 +234,8 @@ impl SendSpawner {
     pub fn for_current_executor() -> impl Future<Output = Self> {
         poll_fn(|cx| {
             let task = raw::task_from_waker(cx.waker());
-            let executor = unsafe {
-                task.header()
-                    .executor
-                    .load(Ordering::Acquire)
-                    .as_ref()
-                    .unwrap_unchecked()
-            };
-            Poll::Ready(Self::new(executor))
+            let executor = unsafe { task.executor().unwrap_unchecked() };
+            Poll::Ready(executor.spawner().make_send())
         })
     }
 

@@ -59,7 +59,6 @@ pub fn audio_health_stats() -> AudioHealthStats {
     }
 }
 
-#[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn audio_task(
     handle: &'static TaskHandle,

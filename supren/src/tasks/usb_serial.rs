@@ -253,7 +253,6 @@ macro_rules! define_usb_task {
         usb = $usb:ty,
         irq = $irq:ty
     ) => {
-        #[embassy_executor::task]
         pub async fn usb_task(
             handle: &'static task_runtime::task_handle::TaskHandle,
             usb: embassy_rp::Peri<'static, $usb>,
@@ -353,9 +352,8 @@ pub async fn usb_task_impl<USB, IRQ>(
 /// interface serving the SD card's raw blocks directly — no chunked
 /// protocol, no FAT layer, the host mounts the on-disk filesystem itself.
 /// `cdc_handle` only needs to satisfy `run_protocol`'s stats bookkeeping;
-/// mass-storage mode spawns this via a bare `Spawner::spawn` rather than the
-/// `spawn_task!` macro, so this handle is deliberately NOT part of the
-/// global CPU-stats linker section (see `init_and_spawn_mass_storage`).
+/// mass-storage mode reuses the manifest's USB handle and task pool. The CPU
+/// monitor is only activated in normal mode.
 pub async fn usb_task_mass_storage_impl<USB, IRQ>(
     cdc_handle: &'static TaskHandle,
     usb_peripheral: Peri<'static, USB>,

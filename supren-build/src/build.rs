@@ -226,7 +226,123 @@ fn firmware_features(
         }
         _ => features.to_string(),
     };
+    let features = scheduler_features(
+        &features,
+        std::env::var("SUPREN_STATIC_SCHEDULER").as_deref() == Ok("1"),
+    );
+    let features = configured_runtime_features(&features)?;
     diagnostic_features(&features, diagnostics)
+}
+
+fn runtime_features(
+    features: &str,
+    notify: &str,
+    finish: &str,
+    startup: &str,
+) -> Result<String, DynError> {
+    let mut result = features.to_owned();
+    for (value, baseline, optimized, feature, variable) in [
+        (
+            notify,
+            "generic",
+            "broadcast",
+            "static-worker-broadcast",
+            "SUPREN_STATIC_NOTIFY",
+        ),
+        (
+            finish,
+            "live",
+            "direct",
+            "static-direct-finish",
+            "SUPREN_STATIC_FINISH",
+        ),
+        (
+            startup,
+            "static",
+            "stack",
+            "stack-startup",
+            "SUPREN_BOOT_STORAGE",
+        ),
+    ] {
+        if value == optimized {
+            if !result.split(',').any(|known| known == feature) {
+                result.push(',');
+                result.push_str(feature);
+            }
+        } else if value != baseline {
+            return Err(format!("{variable} must be {baseline} or {optimized}").into());
+        }
+    }
+    Ok(result)
+}
+
+fn configured_runtime_features(features: &str) -> Result<String, DynError> {
+    let features = runtime_features(
+        features,
+        &std::env::var("SUPREN_STATIC_NOTIFY").unwrap_or_else(|_| "generic".into()),
+        &std::env::var("SUPREN_STATIC_FINISH").unwrap_or_else(|_| "live".into()),
+        &std::env::var("SUPREN_BOOT_STORAGE").unwrap_or_else(|_| "static".into()),
+    )?;
+    static_task_features(
+        &features,
+        &std::env::var("SUPREN_STATIC_TRACE").unwrap_or_else(|_| "generic".into()),
+        &std::env::var("SUPREN_TASK_STORAGE").unwrap_or_else(|_| "image".into()),
+        &std::env::var("SUPREN_STATIC_SIGNALS").unwrap_or_else(|_| "generic".into()),
+    )
+}
+
+fn static_task_features(
+    features: &str,
+    trace: &str,
+    storage: &str,
+    signals: &str,
+) -> Result<String, DynError> {
+    let mut result = features.to_owned();
+    for (value, baseline, optimized, feature, variable) in [
+        (
+            trace,
+            "generic",
+            "context",
+            "static-trace-context",
+            "SUPREN_STATIC_TRACE",
+        ),
+        (
+            storage,
+            "image",
+            "zero",
+            "static-zero-init",
+            "SUPREN_TASK_STORAGE",
+        ),
+        (
+            signals,
+            "generic",
+            "fixed",
+            "fixed-task-signals",
+            "SUPREN_STATIC_SIGNALS",
+        ),
+    ] {
+        if value == optimized {
+            if !result.split(',').any(|known| known == feature) {
+                result.push(',');
+                result.push_str(feature);
+            }
+        } else if value != baseline {
+            return Err(format!("{variable} must be {baseline} or {optimized}").into());
+        }
+    }
+    Ok(result)
+}
+
+fn scheduler_features(features: &str, enabled: bool) -> String {
+    if enabled
+        && !features
+            .split(',')
+            .any(|feature| feature == "static-scheduler")
+    {
+        format!("{features},static-scheduler")
+    } else {
+        features.to_owned()
+    }
 }
 
 /// Build firmware exactly as `build(.., release = true, ..)` would, honoring
@@ -382,7 +498,7 @@ fn probe_args(command: &str, release: bool, diagnostics: bool) -> Result<Vec<Str
         TARGET_TRIPLE.to_string(),
         "--no-default-features".to_string(),
         "--features".to_string(),
-        diagnostic_features("board-feather-rp2350,defmt-rtt-transport", diagnostics)?,
+        firmware_features("board-feather-rp2350,defmt-rtt-transport", "", diagnostics)?,
     ];
     if release {
         args.push("--profile".to_string());
@@ -680,6 +796,11 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
             "board-feather-rp2350,defmt-over-usb,diagnostics",
         ),
     ] {
+        let features = scheduler_features(
+            features,
+            std::env::var("SUPREN_STATIC_SCHEDULER").as_deref() == Ok("1"),
+        );
+        let features = configured_runtime_features(&features)?;
         println!("🧹 Running Clippy on supren (embedded) with {}...", label);
         run_command(
             "cargo",
@@ -691,7 +812,7 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
                 TARGET_TRIPLE,
                 "--no-default-features",
                 "--features",
-                features,
+                &features,
                 "--no-deps",
                 "--",
                 "-D",
@@ -772,10 +893,41 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
         project_root,
         &[],
     )?;
+    println!("▶ Running static worker scheduler tests...");
+    run_command(
+        "cargo",
+        [
+            "test",
+            "--manifest-path",
+            "vendor/embassy-executor/Cargo.toml",
+            "--features",
+            "platform-std,scheduler-static",
+            "--test",
+            "static_smp",
+        ],
+        project_root,
+        &[],
+    )?;
     println!("▶ Running tests on supren-build...");
     run_command("cargo", ["test", "-p", "supren-build"], project_root, &[])?;
 
-    println!("▶ Running tests on task-runtime...");
+    for cores in ["2", "4"] {
+        println!("▶ Running task-runtime tests with {cores}-core telemetry capacity...");
+        run_command(
+            "cargo",
+            [
+                "test",
+                "-p",
+                "task-runtime",
+                "--features",
+                "embassy-executor/platform-std,embassy-executor/executor-thread,embassy-time/mock-driver",
+            ],
+            project_root,
+            &[("SUPREN_TELEMETRY_CORES", cores)],
+        )?;
+    }
+
+    println!("▶ Running compact manifest storage/timer/tracing tests...");
     run_command(
         "cargo",
         [
@@ -783,12 +935,26 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
             "-p",
             "task-runtime",
             "--features",
-            "embassy-executor/platform-std,embassy-executor/executor-thread,embassy-time/mock-driver",
+            "static-tasks,embassy-executor/trace",
+            "--test",
+            "static_manifest",
         ],
         project_root,
         &[],
     )?;
-
+    println!("▶ Running startup storage and optimized scheduler tests...");
+    run_command(
+        "cargo",
+        [
+            "test",
+            "-p",
+            "task-runtime",
+            "--features",
+            "stack-startup,static-zero-init,static-trace-context,fixed-signals,embassy-executor/trace,embassy-executor/scheduler-static-direct-finish,embassy-executor/scheduler-static-broadcast",
+        ],
+        project_root,
+        &[],
+    )?;
     println!("▶ Running tests on supren-core...");
     run_command("cargo", ["test", "-p", "supren-core"], project_root, &[])?;
 
@@ -818,6 +984,68 @@ pub fn fmt(project_root: &Path) -> Result<(), DynError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_task_experiments_select_independently_and_validate_values() {
+        assert_eq!(
+            static_task_features("board", "generic", "image", "generic").unwrap(),
+            "board"
+        );
+        assert_eq!(
+            static_task_features("board", "context", "zero", "fixed").unwrap(),
+            "board,static-trace-context,static-zero-init,fixed-task-signals"
+        );
+        assert_eq!(
+            static_task_features("board,static-zero-init", "generic", "zero", "generic").unwrap(),
+            "board,static-zero-init"
+        );
+        for args in [
+            ("bad", "image", "generic"),
+            ("generic", "bad", "generic"),
+            ("generic", "image", "bad"),
+        ] {
+            assert!(static_task_features("board", args.0, args.1, args.2).is_err());
+        }
+    }
+
+    #[test]
+    fn runtime_experiment_selection_is_independent_and_rejects_typos() {
+        assert_eq!(
+            runtime_features("board", "generic", "live", "static").unwrap(),
+            "board"
+        );
+        assert_eq!(
+            runtime_features("board", "broadcast", "direct", "stack").unwrap(),
+            "board,static-worker-broadcast,static-direct-finish,stack-startup"
+        );
+        assert_eq!(
+            runtime_features("board,stack-startup", "generic", "live", "stack").unwrap(),
+            "board,stack-startup"
+        );
+        for values in [
+            ("bad", "live", "static"),
+            ("generic", "bad", "static"),
+            ("generic", "live", "bad"),
+        ] {
+            assert!(runtime_features("board", values.0, values.1, values.2).is_err());
+        }
+    }
+
+    #[test]
+    fn static_scheduler_selection_preserves_and_deduplicates_features() {
+        assert_eq!(
+            scheduler_features("board-feather-rp2350", false),
+            "board-feather-rp2350"
+        );
+        assert_eq!(
+            scheduler_features("board-feather-rp2350", true),
+            "board-feather-rp2350,static-scheduler"
+        );
+        assert_eq!(
+            scheduler_features("static-scheduler,diagnostics", true),
+            "static-scheduler,diagnostics"
+        );
+    }
 
     #[test]
     fn diagnostics_are_opt_in_and_require_a_transport() {

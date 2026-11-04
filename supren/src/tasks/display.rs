@@ -208,7 +208,6 @@ fn send_elrs_request<const TASKS: usize, const CORES: usize>(
 /// pins at runtime from the stored hardware settings) and handed in already
 /// type-erased, so this task is not generic over the pin set. The backlight
 /// brightness is driven from the `backlight` global setting on cache changes.
-#[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn display_task(
     handle: &'static TaskHandle,

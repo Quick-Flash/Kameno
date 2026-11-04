@@ -392,7 +392,6 @@ fn average_block(samples: &SampleBlock) -> [u16; CHANNEL_COUNT] {
     core::array::from_fn(|index| (sums[index] / SAMPLES_PER_AXIS as u32) as u16)
 }
 
-#[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn adc_process_task(handle: &'static TaskHandle) -> impl Future<Output = ()> + Send {
     async move {

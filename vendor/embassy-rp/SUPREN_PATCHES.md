@@ -11,6 +11,12 @@ grep -rn "SUPREN PATCH" vendor/embassy-rp/src/
 
 ### `src/executor.rs`
 
+- `Executor::run_with_startup` gives a temporary startup scope access to the raw
+  worker before the outer run loop starts. `run` delegates to it. Supren's optional
+  `stack-startup` mode uses this scope to run boot alongside ordinary tasks, then
+  return boot's future stack frame while retaining permanent control/timer storage.
+  The existing WFE loop and interrupt executor are unchanged.
+
 Mirrors `embassy-executor`'s own `platform/cortex_m.rs` patch (see that
 crate's `SUPREN_PATCHES.md`) — both had to change together, since
 `embassy-rp`'s `Executor` wraps `embassy_executor::raw::Executor` directly:

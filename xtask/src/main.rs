@@ -239,6 +239,11 @@ fn pre_commit(root: &Path) -> Result<(), DynError> {
 
 const TASKS: &[Task] = &[
     Task {
+        command: "scheduler-compare",
+        label: "Compare scheduler compile-time options (build only)",
+        handler: supren_build::scheduler_compare::compare,
+    },
+    Task {
         command: "build-debug",
         label: "Build (debug)",
         handler: build_debug,

@@ -3,21 +3,26 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::task_handle::TaskHandle;
-use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+#[cfg(not(feature = "static-tasks"))]
+use core::sync::atomic::AtomicPtr;
+use core::sync::atomic::{AtomicU32, Ordering};
 
-pub const MAX_CORES: usize = 4;
+/// Compile-time accounting capacity, selected by SUPREN_TELEMETRY_CORES (2 or 4).
+pub const MAX_CORES: usize = include!(concat!(env!("OUT_DIR"), "/telemetry_cores.rs"));
 
 #[cfg(any(target_os = "none", test))]
 mod nested;
 
+#[cfg(not(feature = "static-tasks"))]
 const TRACE_TASK_SLOTS: usize = 32;
 
+#[cfg(not(feature = "static-tasks"))]
 struct TraceTaskSlot {
     task_id: AtomicU32,
     handle: AtomicPtr<TaskHandle>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "static-tasks")))]
 mod registration_tests {
     use super::*;
 
@@ -52,6 +57,7 @@ mod registration_tests {
     }
 }
 
+#[cfg(not(feature = "static-tasks"))]
 impl TraceTaskSlot {
     #[supren_no_panic::no_panic]
     const fn new() -> Self {
@@ -62,6 +68,7 @@ impl TraceTaskSlot {
     }
 }
 
+#[cfg(not(feature = "static-tasks"))]
 static TRACE_TASKS: [TraceTaskSlot; TRACE_TASK_SLOTS] =
     [const { TraceTaskSlot::new() }; TRACE_TASK_SLOTS];
 
@@ -69,29 +76,34 @@ static TRACE_TASKS: [TraceTaskSlot; TRACE_TASK_SLOTS] =
 /// poll, so they must not linearly scan all task handles.
 #[supren_no_panic::no_panic]
 pub fn register_task_handle(task_id: u32, handle: &'static TaskHandle) {
-    let start = (task_id as usize >> 4) % TRACE_TASK_SLOTS;
-    for offset in 0..TRACE_TASK_SLOTS {
-        let slot = &TRACE_TASKS[(start + offset) % TRACE_TASK_SLOTS];
-        let current = slot.task_id.load(Ordering::Acquire);
-        if current == task_id {
-            return;
-        }
-        if current == 0 {
-            slot.handle
-                .store(core::ptr::from_ref(handle).cast_mut(), Ordering::Relaxed);
-            if slot
-                .task_id
-                .compare_exchange(0, task_id, Ordering::Release, Ordering::Relaxed)
-                .is_ok()
-            {
+    #[cfg(feature = "static-tasks")]
+    let _ = (task_id, handle);
+    #[cfg(not(feature = "static-tasks"))]
+    {
+        let start = (task_id as usize >> 4) % TRACE_TASK_SLOTS;
+        for offset in 0..TRACE_TASK_SLOTS {
+            let slot = &TRACE_TASKS[(start + offset) % TRACE_TASK_SLOTS];
+            let current = slot.task_id.load(Ordering::Acquire);
+            if current == task_id {
                 return;
             }
+            if current == 0 {
+                slot.handle
+                    .store(core::ptr::from_ref(handle).cast_mut(), Ordering::Relaxed);
+                if slot
+                    .task_id
+                    .compare_exchange(0, task_id, Ordering::Release, Ordering::Relaxed)
+                    .is_ok()
+                {
+                    return;
+                }
+            }
         }
+        // Full table still works: task_handle_for falls back to linker handles.
     }
-    // Full table still works: task_handle_for falls back to linker handles.
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", not(feature = "static-tasks")))]
 #[supren_no_panic::no_panic]
 fn task_handle_for(task_id: u32) -> Option<&'static TaskHandle> {
     let start = (task_id as usize >> 4) % TRACE_TASK_SLOTS;
@@ -118,6 +130,12 @@ fn task_handle_for(task_id: u32) -> Option<&'static TaskHandle> {
         .iter()
         .copied()
         .find(|handle| handle.task_id() == task_id)
+}
+
+#[cfg(all(target_os = "none", feature = "static-tasks"))]
+#[supren_no_panic::no_panic]
+fn task_handle_for(task_id: u32) -> Option<&'static TaskHandle> {
+    crate::manifest::static_handle_for_id(task_id)
 }
 
 pub struct TaskCpuAccum {
@@ -228,6 +246,8 @@ pub fn scheduler_overhead_total_for_core(core: u8) -> u32 {
 
 #[cfg(target_os = "none")]
 mod embassy_trace {
+    #[cfg(feature = "static-trace-context")]
+    use super::TaskHandle;
     use super::{MAX_CORES, SCHEDULER_TOTALS, nested::CoreTrace, task_handle_for};
     use core::cell::UnsafeCell;
     use core::sync::atomic::Ordering;
@@ -269,6 +289,90 @@ mod embassy_trace {
         });
     }
 
+    #[cfg(feature = "static-trace-context")]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
+    #[supren_no_panic::no_panic]
+    fn with_known_core(core: u8, f: impl FnOnce(usize, &mut CoreTrace, u32)) {
+        cortex_m::interrupt::free(|_| {
+            let Some(local) = CORES.get(usize::from(core)) else {
+                return;
+            };
+            // Same sole-core/local-PRIMASK contract as with_core. The worker
+            // supplies its physical identity; no SIO/core-ID lookup is needed.
+            let trace = unsafe { &mut *local.0.get() };
+            let now = embassy_time::Instant::now().as_ticks() as u32;
+            f(usize::from(core), trace, now);
+        });
+    }
+
+    #[cfg(feature = "static-trace-context")]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
+    #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
+    pub extern "Rust" fn _embassy_trace_static_poll_start(core: u8, executor: u32) {
+        with_known_core(core, |_, trace, now| trace.start(executor, now));
+    }
+
+    #[cfg(feature = "static-trace-context")]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
+    #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
+    pub extern "Rust" fn _embassy_trace_static_idle(core: u8, executor: u32) {
+        with_known_core(core, |core, trace, now| {
+            let Some(overhead) = trace.finish(executor, now) else {
+                return;
+            };
+            let Some(total) = SCHEDULER_TOTALS.get(core) else {
+                return;
+            };
+            // Preserve the load/store-only path immediately before WFE.
+            total.store(
+                total.load(Ordering::Relaxed).wrapping_add(overhead),
+                Ordering::Relaxed,
+            );
+        });
+    }
+
+    /// # Safety
+    /// Context is a permanent TaskHandle supplied by the manifest, or null.
+    #[cfg(feature = "static-trace-context")]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
+    #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
+    pub unsafe extern "Rust" fn _embassy_trace_static_exec_begin(
+        core: u8,
+        executor: u32,
+        context: *const (),
+        migrated: bool,
+    ) {
+        let handle = unsafe { context.cast::<TaskHandle>().as_ref() };
+        with_known_core(core, |core, trace, now| {
+            trace.task_begin(executor, now, core, handle, migrated)
+        });
+    }
+
+    /// # Safety
+    /// Context is a permanent TaskHandle supplied by the manifest, or null.
+    #[cfg(feature = "static-trace-context")]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
+    #[unsafe(no_mangle)]
+    #[supren_no_panic::no_panic]
+    pub unsafe extern "Rust" fn _embassy_trace_static_exec_end(
+        core: u8,
+        executor: u32,
+        context: *const (),
+    ) {
+        let handle = unsafe { context.cast::<TaskHandle>().as_ref() };
+        with_known_core(core, |core, trace, now| {
+            trace.task_end(executor, now, core, handle)
+        });
+    }
+
     // Executor begins a wake/drain cycle: reset this cycle's task-busy
     // tally and mark when it started.
     // See `with_core`'s doc comment above.
@@ -288,18 +392,14 @@ mod embassy_trace {
     #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_task_exec_begin(executor_id: u32, task_id: u32) {
         with_core(|core, trace, now| {
-            if let Some(handle) = task_handle_for(task_id) {
-                let Some(clock) = trace.clock(executor_id, now) else {
-                    return;
-                };
+            let handle = task_handle_for(task_id);
+            let migrated = if let Some(handle) = handle {
                 let previous_core = handle.core.load(Ordering::Relaxed);
-                if previous_core != crate::task_handle::CORE_UNKNOWN && previous_core != core as u8
-                {
-                    handle.cpu_accum.record_migration();
-                }
-                handle.cpu_accum.exec_begin(clock);
-                handle.core.store(core as u8, Ordering::Relaxed);
-            }
+                previous_core != crate::task_handle::CORE_UNKNOWN && previous_core != core as u8
+            } else {
+                false
+            };
+            trace.task_begin(executor_id, now, core, handle, migrated);
         });
     }
 
@@ -313,13 +413,7 @@ mod embassy_trace {
     #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_task_exec_end(executor_id: u32, task_id: u32) {
         with_core(|core, trace, now| {
-            if let Some(handle) = task_handle_for(task_id) {
-                let Some(clock) = trace.clock(executor_id, now) else {
-                    return;
-                };
-                let delta = handle.cpu_accum.exec_end(clock, core);
-                trace.record_task(executor_id, delta);
-            }
+            trace.task_end(executor_id, now, core, task_handle_for(task_id));
         });
     }
 

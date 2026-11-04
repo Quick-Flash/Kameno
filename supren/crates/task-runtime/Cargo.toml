@@ -16,11 +16,33 @@ cortex-m = "0.7.7"
 
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
 critical-section = { workspace = true, features = ["std"] }
+embassy-executor = { version = "0.10.0", features = ["platform-std", "executor-thread"] }
+embassy-time = { workspace = true, features = ["mock-driver"] }
 
 [features]
 default = []
 diagnostics = []
+static-tasks = ["embassy-executor/scheduler-static-compact"]
+stack-startup = ["static-tasks"]
+static-zero-init = ["static-tasks", "embassy-executor/scheduler-static-zero-init"]
+static-trace-context = ["static-tasks", "embassy-executor/scheduler-static-trace-context"]
+fixed-signals = ["static-tasks"]
 
 [package.metadata.unused-dependencies]
 # critical-section: enables the `std` implementation for host tests (link error without it)
 ignore = ["critical-section"]
+
+[[test]]
+name = "static_manifest"
+path = "tests/static_manifest.rs"
+required-features = ["static-tasks"]
+
+[[test]]
+name = "startup_storage"
+path = "tests/startup_storage.rs"
+required-features = ["stack-startup"]
+
+[[test]]
+name = "fixed_signal"
+path = "tests/fixed_signal.rs"
+required-features = ["fixed-signals"]

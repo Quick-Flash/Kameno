@@ -531,6 +531,13 @@ rtos-trace = [
 ]
 scheduler-deadline = []
 scheduler-priority = []
+# Supren: shared packed ready/running state for manifest-bound worker tasks.
+scheduler-static = []
+scheduler-static-compact = ["scheduler-static"]
+scheduler-static-direct-finish = ["scheduler-static-compact"]
+scheduler-static-broadcast = ["scheduler-static-compact"]
+scheduler-static-zero-init = ["scheduler-static-compact"]
+scheduler-static-trace-context = ["scheduler-static-compact", "trace"]
 trace = ["_any_trace"]
 turbowakers = []
 
@@ -553,6 +560,11 @@ path = "tests/smp.rs"
 [[test]]
 name = "smp_concurrent"
 path = "tests/smp_concurrent.rs"
+
+[[test]]
+name = "static_smp"
+path = "tests/static_smp.rs"
+required-features = ["scheduler-static"]
 
 [dependencies.aarch32-cpu]
 version = "0.1"

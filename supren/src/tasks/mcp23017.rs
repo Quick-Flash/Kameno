@@ -35,7 +35,6 @@ const BATTERY_PERIOD_S: f32 = 0.1;
 /// constructed in the board's `init_and_spawn` (physical pins chosen at runtime from
 /// the stored hardware settings) and handed in already type-erased, so this task is
 /// not generic over the pin set.
-#[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn mcp23017_task(
     handle: &'static TaskHandle,

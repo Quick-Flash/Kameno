@@ -39,6 +39,100 @@ only option once the design was settled.
 
 ## Patch inventory, by file
 
+### Experimental `scheduler-static` worker backend
+
+Feature off by default. `SpawnToken::set_static_slot` binds manifest-created
+workers before publication. `raw/static_scheduler.rs` holds 16 permanent task
+pointers, packed READY/RUNNING bits in one AtomicU32, live/home/migration masks,
+and a fair rotating claim cursor per worker. A successful claim is followed by
+a lifetime recheck; retirement clears LIVE before dropping future storage.
+Wake, claim, finish, and notification helpers reside in `.data.ramfunc`.
+
+The worker path bypasses intrusive queues, queue membership state, placement,
+and stealing for bound tasks. Existing headers, timer ABI, executor pointers,
+and tracing remain for compatibility. Unbound Embassy main uses the legacy
+queue, and affine interrupt executors retain one private batch per interrupt.
+The common poll body is shared, with queue-stealing advertisement disabled for
+packed workers. New `tests/static_smp.rs` runs real futures on two OS threads
+and checks concurrent wakes, lifetime, affinity, long-peer-poll progress, and
+fairness. This is not a weak-memory proof or RP2350 timing validation.
+
+### Experimental `scheduler-static-compact` storage
+
+Additional independent experiments:
+
+- `scheduler-static-zero-init` encodes last core as zero for unknown, one for
+  core 0, two for core 1. The common control and opaque future storage can then
+  reside in BSS. Getter/setter methods preserve inactive-home fallback and the
+  logical last-core API, including stack startup and migrations.
+- `scheduler-static-trace-context` adds a permanent opaque context pointer to
+  immutable worker descriptors. Four worker trace callbacks receive the known
+  core, direct context, and already-computed migration result. Private IRQ
+  executors retain ordinary tracing. The application supplies matching handle
+  pointers and implements both callback paths using shared accounting, with
+  timestamp sampling still protected by local interrupt masking.
+- `StaticTaskDescriptor::wake` wakes a permanent slot directly, without falling
+  through the legacy IRQ header/enqueue path. Manifest-generated recipient
+  types use it for the optional fixed LED signals in task-runtime.
+
+The next comparison archives reference/individual/combined variants under
+`target/scheduler-comparison-next/`, including flash PT_LOAD bytes and task
+storage residency. Native tests cover fixed mailboxes, cancellation, concurrent
+producers, wake-before-activation, retired recipients, migration, direct trace
+context identity, timer lifetime, and preactivation home lookup in both encodings.
+
+Follow-up compile-time experiments retain the compact reference path:
+
+- `scheduler-static-direct-finish` passes poll completion to `finish`, removing
+  its redundant LIVE load. The older bitmap/compact path still reloads LIVE.
+- `scheduler-static-broadcast` uses the platform's
+  `__embassy_static_notify_workers` hook on Cortex-M. Supren implements adjacent
+  `DSB; SEV` in RAM, with no generic pender dispatch. Host tests retain real
+  platform penders. The private IRQ path never uses this hook.
+- `raw/static_startup.rs` gives startup a permanent control/timer identity and
+  an affine, pinned future on a temporary stack frame. A scope guard retires
+  before releasing that frame, including on host unwind. Generated startup
+  runners require an explicit unsafe polling-context contract. The std executor
+  adds `run_until_with_startup` for actual timer/interleaving/retained-waker tests.
+
+`cargo xtask scheduler-compare` archives comparable ELFs/UF2s and derives RAM
+measurements from each ELF. See `docs/static-dual-core-scheduler.md` for options,
+remaining candidates, and the distinction between linked RAM and peak stack.
+
+This builds on `scheduler-static` with `raw/static_task.rs`: immutable descriptor
+and indexed tables in flash, future-sized opaque static storage, and a compact
+timer/last-core control record. Worker tasks have no reusable TaskHeader or
+runtime pointer registry. Initialization is guarded by a shared permanent bitmap;
+completion retires LIVE before dropping the future, retaining RUNNING through
+all tracing and destruction. Generated constructors enforce full-future Send
+for movable entries. Initial executor/core validation precedes slot consumption.
+
+TaskRef's low pointer bit distinguishes a static descriptor from a legacy header;
+wakers retain the ordinary vtable. All header/control accessors decode it first,
+including the integrated timer queue bridge and current-executor APIs. Basic
+trace callbacks use TaskRef::id, a dense application ID for both compact workers
+and manifest-bound legacy IRQ tasks. The application manifest supplies the
+`__embassy_static_task_table` symbol and a separate flash telemetry table.
+
+All workers, including boot/main, use compact storage. Legacy worker spawning is
+rejected. Private affine executors keep only their pinned queue; unused local
+queue/batch state is compiled out. Worker idle and queue-stealing bookkeeping is
+also compiled out; last-core tracking and migration counts remain. Incompatible
+nightly storage, turbowakers, RTOS trace, priority, and deadline features fail
+at compilation.
+
+`platform/std.rs` adds explicit worker-core construction using its existing
+Signaler/pender. Application integration coverage is in
+`supren/crates/task-runtime/tests/static_manifest.rs`, including actual integrated
+timers across migration, current-spawner APIs, non-Send affinity, late activation,
+trace lookup, retirement, concurrent wakes, and private IRQ storage compatibility.
+`cargo xtask test` runs it with basic tracing enabled. Hardware and weak-memory
+acceptance remain outstanding.
+
+Supren exposes this compact mode as `static-scheduler`; xtask selects it when
+`SUPREN_STATIC_SCHEDULER=1`, including diagnostics and panic-check builds.
+Queue-based firmware remains the default until hardware acceptance.
+
 ### `src/raw/run_queue.rs` — the core SMP redesign
 
 Stock: one `TransferStack` per executor, drained in full every poll cycle,

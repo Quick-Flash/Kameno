@@ -19,6 +19,7 @@ mod pin_pool;
 mod platform;
 mod protocol_handler;
 mod runtime;
+mod task_manifest;
 mod tasks;
 
 #[cfg(feature = "defmt-over-usb")]
@@ -72,11 +73,24 @@ fn init_dedicated_sram_banks() {
     }
 }
 
-#[embassy_executor::main(
-    executor = "embassy_rp::executor::Executor",
-    entry = "cortex_m_rt::entry"
-)]
-async fn main(spawner: Spawner) {
+#[cortex_m_rt::entry]
+fn main() -> ! {
+    static EXECUTOR: static_cell::StaticCell<embassy_rp::executor::Executor> =
+        static_cell::StaticCell::new();
+    let executor = EXECUTOR.init(embassy_rp::executor::Executor::new_for_core(0));
+    #[cfg(feature = "stack-startup")]
+    executor.run_with_startup(|raw| {
+        // SAFETY: core 0's startup closure owns polling until boot returns;
+        // WFE consumes latched notifications without clearing a pending event.
+        unsafe { task_manifest::tasks::boot::run(raw, cortex_m::asm::wfe, raw.spawner()) };
+    });
+    #[cfg(not(feature = "stack-startup"))]
+    executor.run(|spawner| {
+        task_manifest::tasks::boot::spawn(spawner, spawner);
+    })
+}
+
+async fn main_future(spawner: Spawner) {
     init_dedicated_sram_banks();
 
     // Read overclock preset from fixed flash before embassy clock init.

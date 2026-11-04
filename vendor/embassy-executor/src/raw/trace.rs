@@ -81,6 +81,87 @@
 
 #![allow(unused)]
 
+// Static-worker callbacks carry physical identity and a permanent opaque handle
+// directly. Private IRQ executors continue through the ordinary trace ABI.
+#[cfg(feature = "scheduler-static-trace-context")]
+unsafe extern "Rust" {
+    fn _embassy_trace_static_poll_start(core: u8, executor: u32);
+    fn _embassy_trace_static_idle(core: u8, executor: u32);
+    fn _embassy_trace_static_exec_begin(
+        core: u8,
+        executor: u32,
+        context: *const (),
+        migrated: bool,
+    );
+    fn _embassy_trace_static_exec_end(core: u8, executor: u32, context: *const ());
+}
+
+#[inline(always)]
+pub(crate) fn worker_poll_start(executor: &SyncExecutor) {
+    #[cfg(feature = "scheduler-static-trace-context")]
+    unsafe {
+        _embassy_trace_static_poll_start(
+            executor.worker_core.unwrap_unchecked(),
+            executor as *const _ as u32,
+        );
+    }
+    #[cfg(not(feature = "scheduler-static-trace-context"))]
+    poll_start(executor);
+}
+
+#[inline(always)]
+pub(crate) fn worker_idle(executor: &SyncExecutor) {
+    #[cfg(feature = "scheduler-static-trace-context")]
+    unsafe {
+        _embassy_trace_static_idle(
+            executor.worker_core.unwrap_unchecked(),
+            executor as *const _ as u32,
+        );
+    }
+    #[cfg(not(feature = "scheduler-static-trace-context"))]
+    executor_idle(executor);
+}
+
+#[cfg(feature = "scheduler-static-compact")]
+#[inline(always)]
+pub(crate) fn static_exec_begin(
+    executor: &SyncExecutor,
+    task: &TaskRef,
+    descriptor: &super::StaticTaskDescriptor,
+    migrated: bool,
+) {
+    #[cfg(feature = "scheduler-static-trace-context")]
+    unsafe {
+        _embassy_trace_static_exec_begin(
+            executor.worker_core.unwrap_unchecked(),
+            executor as *const _ as u32,
+            descriptor.trace_context,
+            migrated,
+        );
+    }
+    #[cfg(not(feature = "scheduler-static-trace-context"))]
+    task_exec_begin(executor, task);
+}
+
+#[cfg(feature = "scheduler-static-compact")]
+#[inline(always)]
+pub(crate) fn static_exec_end(
+    executor: &SyncExecutor,
+    task: &TaskRef,
+    descriptor: &super::StaticTaskDescriptor,
+) {
+    #[cfg(feature = "scheduler-static-trace-context")]
+    unsafe {
+        _embassy_trace_static_exec_end(
+            executor.worker_core.unwrap_unchecked(),
+            executor as *const _ as u32,
+            descriptor.trace_context,
+        );
+    }
+    #[cfg(not(feature = "scheduler-static-trace-context"))]
+    task_exec_end(executor, task);
+}
+
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
@@ -133,12 +214,19 @@ impl TaskTracker {
         loop {
             let current_head = self.head.load(Ordering::Acquire);
             unsafe {
-                (*task_ptr).all_tasks_next.store(current_head, Ordering::Relaxed);
+                (*task_ptr)
+                    .all_tasks_next
+                    .store(current_head, Ordering::Relaxed);
             }
 
             if self
                 .head
-                .compare_exchange(current_head, task_ptr.cast_mut(), Ordering::Release, Ordering::Relaxed)
+                .compare_exchange(
+                    current_head,
+                    task_ptr.cast_mut(),
+                    Ordering::Release,
+                    Ordering::Relaxed,
+                )
                 .is_ok()
             {
                 break;
@@ -240,7 +328,7 @@ pub(crate) fn poll_start(executor: &SyncExecutor) {
 pub(crate) fn task_new(executor: &SyncExecutor, task: &TaskRef) {
     #[cfg(feature = "trace")]
     unsafe {
-        _embassy_trace_task_new(executor as *const _ as u32, task.as_ptr() as u32)
+        _embassy_trace_task_new(executor as *const _ as u32, task.id())
     }
 
     #[cfg(feature = "rtos-trace")]
@@ -264,7 +352,7 @@ pub(crate) fn task_new(executor: &SyncExecutor, task: &TaskRef) {
 pub(crate) fn task_end(executor: *const SyncExecutor, task: &TaskRef) {
     #[cfg(feature = "trace")]
     unsafe {
-        _embassy_trace_task_end(executor as u32, task.as_ptr() as u32)
+        _embassy_trace_task_end(executor as u32, task.id())
     }
 }
 
@@ -272,7 +360,7 @@ pub(crate) fn task_end(executor: *const SyncExecutor, task: &TaskRef) {
 pub(crate) fn task_ready_begin(executor: &SyncExecutor, task: &TaskRef) {
     #[cfg(feature = "trace")]
     unsafe {
-        _embassy_trace_task_ready_begin(executor as *const _ as u32, task.as_ptr() as u32)
+        _embassy_trace_task_ready_begin(executor as *const _ as u32, task.id())
     }
     #[cfg(feature = "rtos-trace")]
     rtos_trace::trace::task_ready_begin(task.as_ptr() as u32);
@@ -282,7 +370,7 @@ pub(crate) fn task_ready_begin(executor: &SyncExecutor, task: &TaskRef) {
 pub(crate) fn task_exec_begin(executor: &SyncExecutor, task: &TaskRef) {
     #[cfg(feature = "trace")]
     unsafe {
-        _embassy_trace_task_exec_begin(executor as *const _ as u32, task.as_ptr() as u32)
+        _embassy_trace_task_exec_begin(executor as *const _ as u32, task.id())
     }
     #[cfg(feature = "rtos-trace")]
     rtos_trace::trace::task_exec_begin(task.as_ptr() as u32);
@@ -292,7 +380,7 @@ pub(crate) fn task_exec_begin(executor: &SyncExecutor, task: &TaskRef) {
 pub(crate) fn task_exec_end(executor: &SyncExecutor, task: &TaskRef) {
     #[cfg(feature = "trace")]
     unsafe {
-        _embassy_trace_task_exec_end(executor as *const _ as u32, task.as_ptr() as u32)
+        _embassy_trace_task_exec_end(executor as *const _ as u32, task.id())
     }
     #[cfg(feature = "rtos-trace")]
     rtos_trace::trace::task_exec_end();

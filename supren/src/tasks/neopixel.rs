@@ -4,16 +4,21 @@
 use crate::bus::AnyWs2812;
 use crate::driver::smart_led::LedColor;
 use embassy_futures::select::{Either, select};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
+#[cfg(not(feature = "fixed-task-signals"))]
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
 use smart_leds::RGB8;
 use task_runtime::event_task;
 use task_runtime::task_handle::TaskHandle;
 
-pub static LED_COLOR: Signal<CriticalSectionRawMutex, LedColor> = Signal::new();
-pub static LED_BRIGHTNESS: Signal<CriticalSectionRawMutex, u8> = Signal::new();
+#[cfg(feature = "fixed-task-signals")]
+type LedSignal<T> =
+    task_runtime::fixed_signal::FixedSignal<crate::task_manifest::tasks::neopixel::Recipient, T>;
+#[cfg(not(feature = "fixed-task-signals"))]
+type LedSignal<T> = Signal<CriticalSectionRawMutex, T>;
 
-#[embassy_executor::task]
+pub static LED_COLOR: LedSignal<LedColor> = LedSignal::new();
+pub static LED_BRIGHTNESS: LedSignal<u8> = LedSignal::new();
+
 #[allow(clippy::manual_async_fn)]
 pub fn neopixel_task(
     handle: &'static TaskHandle,

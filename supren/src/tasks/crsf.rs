@@ -436,7 +436,6 @@ fn apply_settings(transport: &mut CrsfTransport) -> bool {
     true
 }
 
-#[embassy_executor::task]
 #[allow(clippy::manual_async_fn)]
 pub fn crsf_task(
     handle: &'static TaskHandle,

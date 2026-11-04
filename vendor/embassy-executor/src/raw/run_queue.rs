@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use core::ptr::{NonNull, addr_of_mut};
+#[cfg(not(feature = "scheduler-static-compact"))]
 use core::cell::RefCell;
+use core::ptr::{NonNull, addr_of_mut};
+#[cfg(not(feature = "scheduler-static-compact"))]
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use cordyceps::Linked;
@@ -72,23 +74,28 @@ pub(crate) struct RunQueue {
     pinned: TransferStack<TaskHeader>,
 
     /// Producers push migratable tasks here without acquiring the batch lock.
+    #[cfg(not(feature = "scheduler-static-compact"))]
     local: TransferStack<TaskHeader>,
 
     /// Detached local batch stays shared. Owner and thief claim one task at a
     /// time, so a long poll cannot hide the remainder from the other core.
     /// Critical section covers pointer operations only, never a task poll.
+    #[cfg(not(feature = "scheduler-static-compact"))]
     local_batch: critical_section::Mutex<RefCell<cordyceps::Stack<TaskHeader>>>,
     /// Empty fast path must avoid RMW/critical-section acquisition before WFE.
+    #[cfg(not(feature = "scheduler-static-compact"))]
     local_batch_ready: AtomicBool,
-
 }
 
 impl RunQueue {
     pub const fn new() -> Self {
         Self {
             pinned: TransferStack::new(),
+            #[cfg(not(feature = "scheduler-static-compact"))]
             local: TransferStack::new(),
+            #[cfg(not(feature = "scheduler-static-compact"))]
             local_batch: critical_section::Mutex::new(RefCell::new(cordyceps::Stack::new())),
+            #[cfg(not(feature = "scheduler-static-compact"))]
             local_batch_ready: AtomicBool::new(false),
         }
     }
@@ -109,6 +116,7 @@ impl RunQueue {
     ///
     /// `item` must NOT be already enqueued in any queue.
     #[inline(always)]
+    #[cfg(not(feature = "scheduler-static-compact"))]
     pub(crate) unsafe fn enqueue_local(&self, task: TaskRef, _tok: super::state::Token) {
         self.local.push_was_empty(
             task,
@@ -160,6 +168,7 @@ impl RunQueue {
     // for why.
     #[inline(never)]
     #[unsafe(link_section = ".data.ramfunc")]
+    #[cfg(not(feature = "scheduler-static-compact"))]
     pub(crate) fn dequeue_one_local(&self, on_task: impl Fn(TaskRef)) -> bool {
         if !self.local_batch_ready.load(Ordering::Acquire) && Self::definitely_empty(&self.local) {
             return false;
@@ -171,7 +180,8 @@ impl RunQueue {
                 *batch = self.local.take_all();
             }
             let task = batch.pop();
-            self.local_batch_ready.store(!batch.is_empty(), Ordering::Release);
+            self.local_batch_ready
+                .store(!batch.is_empty(), Ordering::Release);
             task
         });
         if let Some(task) = task {
@@ -230,7 +240,9 @@ struct MutexTransferStack<T: Linked<cordyceps::stack::Links<T>>> {
 impl<T: Linked<cordyceps::stack::Links<T>>> MutexTransferStack<T> {
     const fn new() -> Self {
         Self {
-            inner: critical_section::Mutex::new(core::cell::UnsafeCell::new(cordyceps::Stack::new())),
+            inner: critical_section::Mutex::new(core::cell::UnsafeCell::new(
+                cordyceps::Stack::new(),
+            )),
         }
     }
 

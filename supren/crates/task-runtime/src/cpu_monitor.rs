@@ -130,7 +130,6 @@ macro_rules! define_cpu_monitor_task {
         task_count = $task_count:expr,
         core_count = $core_count:expr
     ) => {
-        #[embassy_executor::task]
         #[allow(clippy::manual_async_fn)]
         pub fn cpu_monitor_task(
             handle: &'static task_runtime::task_handle::TaskHandle,

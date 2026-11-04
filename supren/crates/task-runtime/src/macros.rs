@@ -142,7 +142,7 @@ macro_rules! spawn_task {
         match $task_fn(&TASK_HANDLE, $( $args ),* ) {
             Ok(task) => {
                 let task_id = task.id();
-                unsafe { TASK_HANDLE.set_task_id(task_id); }
+                TASK_HANDLE.set_task_id(task_id);
                 $crate::trace::register_task_handle(task_id, &TASK_HANDLE);
                 $spawner.spawn(task);
             }
@@ -211,7 +211,8 @@ mod tests {
     fn task_spawn_failures_are_counted_without_logging() {
         let before = spawn_failure_count();
         report_spawn_failure("test task");
-        assert_eq!(spawn_failure_count(), before.wrapping_add(1));
+        // Other activation tests may reject a slot concurrently.
+        assert!(spawn_failure_count().wrapping_sub(before) >= 1);
     }
 
     #[test]

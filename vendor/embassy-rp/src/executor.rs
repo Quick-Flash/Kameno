@@ -123,7 +123,16 @@ mod thread {
         ///
         /// This function never returns.
         pub fn run(&'static mut self, init: impl FnOnce(Spawner)) -> ! {
-            init(self.inner.spawner());
+            self.run_with_startup(|executor| init(executor.spawner()))
+        }
+
+        /// Run a temporary startup scope before entering the normal worker loop.
+        /// Startup may poll this executor; its stack frame is returned on exit.
+        pub fn run_with_startup(
+            &'static mut self,
+            startup: impl FnOnce(&'static raw::Executor),
+        ) -> ! {
+            startup(&self.inner);
 
             loop {
                 unsafe {

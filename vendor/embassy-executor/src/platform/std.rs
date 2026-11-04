@@ -26,6 +26,17 @@ mod thread {
     }
 
     impl Executor {
+        /// Create one explicit worker for host tests of the static SMP backend.
+        #[cfg(feature = "scheduler-static")]
+        pub fn new_for_core(core: u8) -> Self {
+            let signaler = Box::leak(Box::new(Signaler::new()));
+            Self {
+                inner: raw::Executor::new_for_core(signaler as *mut Signaler as *mut (), core),
+                not_send: PhantomData,
+                signaler,
+            }
+        }
+
         /// Create a new Executor.
         pub fn new() -> Self {
             let signaler = Box::leak(Box::new(Signaler::new()));
@@ -62,8 +73,21 @@ mod thread {
         /// Run the executor until a flag is raised.
         ///
         /// This function is identical to `Executor::run()` apart from offering a `done` flag to stop execution.
-        pub fn run_until(&'static mut self, init: impl FnOnce(Spawner), mut done: impl FnMut() -> bool) {
-            init(self.inner.spawner());
+        pub fn run_until(
+            &'static mut self,
+            init: impl FnOnce(Spawner),
+            done: impl FnMut() -> bool,
+        ) {
+            self.run_until_with_startup(|executor| init(executor.spawner()), done)
+        }
+
+        /// Run a temporary startup scope, then continue with ordinary polling.
+        pub fn run_until_with_startup(
+            &'static mut self,
+            startup: impl FnOnce(&'static raw::Executor),
+            mut done: impl FnMut() -> bool,
+        ) {
+            startup(&self.inner);
 
             loop {
                 unsafe { self.inner.poll() };

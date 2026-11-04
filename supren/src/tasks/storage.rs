@@ -144,7 +144,6 @@ pub async fn run_storage_task(handle: &'static TaskHandle) {
     });
 }
 
-#[embassy_executor::task]
 pub async fn storage_task(handle: &'static TaskHandle) {
     run_storage_task(handle).await;
 }

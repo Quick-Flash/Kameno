@@ -22,21 +22,12 @@ use crate::driver::pio_i2s::PioI2sRing;
 use crate::driver::pio_spi::PioDisplay;
 use crate::driver::sd_init::SdBus;
 use crate::platform::rp2350::{
-    ADC_EXECUTOR, CPU_STATE, EXECUTOR1, Irqs, SUPREN_CORE1_STACK, TOTAL_TASKS, cpu_monitor_task,
-    enable_raster_doorbell, paint_core1_stack, usb_task,
+    ADC_EXECUTOR, CPU_STATE, EXECUTOR1, Irqs, SUPREN_CORE1_STACK, enable_raster_doorbell,
+    paint_core1_stack,
 };
-use crate::tasks::adc::{adc_process_task, adc_task, init_adc};
-use crate::tasks::audio::audio_task;
-use crate::tasks::crsf::crsf_task;
-use crate::tasks::display::display_task;
-use crate::tasks::emu::emu_task;
-use crate::tasks::mcp23017::mcp23017_task;
-use crate::tasks::neopixel::neopixel_task;
-use crate::tasks::rm2::rm2_bluetooth_task;
-use crate::tasks::sd_card::sd_card_task;
+use crate::task_manifest::tasks as manifest;
+use crate::tasks::adc::init_adc;
 use crate::tasks::sd_service::split_playback_channels;
-use crate::tasks::storage::storage_task;
-use task_runtime::{spawn_all_tasks_core, spawn_task};
 
 pub struct DisplayResources {
     pub display: PioDisplay,
@@ -114,50 +105,29 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
     let ((playback_requests_tx, playback_requests_rx), (playback_replies_tx, playback_replies_rx)) =
         split_playback_channels();
 
-    spawn_all_tasks_core!(
-        spawner = spawner,
-        task_count = TOTAL_TASKS - 2,
-        tasks = [
-            {
-                name = "CPU_MONITOR",
-                task = cpu_monitor_task(1_000_000, &CPU_STATE)
-            },
-            {
-                name = "DISPLAY",
-                task = display_task(display.display, display.backlight)
-            },
-            {
-                name = "MCP23017",
-                task = mcp23017_task(
-                    mcp23017.i2c,
-                    mcp23017.inta,
-                    mcp23017.intb,
-                    mcp23017.inta2,
-                    mcp23017.intb2
-                )
-            },
-            { name = "NEOPIXEL", task = neopixel_task(neopixel) },
-            { name = "EMU", task = emu_task() },
-            {
-                name = "AUDIO",
-                task = audio_task(playback_requests_tx, playback_replies_rx, audio.i2s)
-            },
-            { name = "USB", task = usb_task(usb, Irqs, None) },
-            { name = "STORAGE", task = storage_task() },
-            { name = "CRSF", task = crsf_task(crsf) },
-            {
-                name = "RM2_BLUETOOTH",
-                task = rm2_bluetooth_task(
-                    spawner,
-                    rm2.pio,
-                    rm2.dio,
-                    rm2.clk,
-                    rm2.dma,
-                    rm2.power,
-                    rm2.cs
-                )
-            },
-        ]
+    manifest::cpu_monitor::spawn(spawner, 1_000_000, &CPU_STATE);
+    manifest::display::spawn(spawner, display.display, display.backlight);
+    manifest::mcp23017::spawn(
+        spawner,
+        mcp23017.i2c,
+        mcp23017.inta,
+        mcp23017.intb,
+        mcp23017.inta2,
+        mcp23017.intb2,
+    );
+    manifest::neopixel::spawn(spawner, neopixel);
+    manifest::emu::spawn(spawner);
+    manifest::audio::spawn(
+        spawner,
+        playback_requests_tx,
+        playback_replies_rx,
+        audio.i2s,
+    );
+    manifest::usb::spawn(spawner, usb, Irqs, None);
+    manifest::storage::spawn(spawner);
+    manifest::crsf::spawn(spawner, crsf);
+    manifest::rm2_bluetooth::spawn(
+        spawner, spawner, rm2.pio, rm2.dio, rm2.clk, rm2.dma, rm2.power, rm2.cs,
     );
 
     start_crsf_deadlines_on_core(0);
@@ -176,22 +146,16 @@ pub fn run_normal(spawner: Spawner, resources: NormalResources) {
             start_crsf_deadlines_on_core(1);
             supren_games::drone_sim::set_raster_helper_ready();
             let adc_spawner = ADC_EXECUTOR.start(embassy_rp::interrupt::SWI_IRQ_0);
-            task_runtime::spawn_task!(
-                spawner = adc_spawner,
-                name = "ADC",
-                task = adc_task(sampler)
-            );
+            manifest::adc::spawn(adc_spawner, sampler);
             let executor = EXECUTOR1.init(Executor::new_for_core(1));
             executor.run(|spawner| {
-                task_runtime::spawn_task!(
-                    spawner = spawner,
-                    name = "ADC_PROCESS",
-                    task = adc_process_task()
-                );
-                task_runtime::spawn_task!(
-                    spawner = spawner,
-                    name = "SD_CARD",
-                    task = sd_card_task(sd.spi, sd.cs, playback_requests_rx, playback_replies_tx)
+                manifest::adc_process::spawn(spawner);
+                manifest::sd_card::spawn(
+                    spawner,
+                    sd.spi,
+                    sd.cs,
+                    playback_requests_rx,
+                    playback_replies_tx,
                 );
             });
         },
@@ -204,38 +168,19 @@ pub async fn run_mass_storage(spawner: Spawner, resources: MassStorageResources)
     // power loss while in mass-storage mode falls back to Normal on next boot.
     crate::tasks::storage::write_boot_mode(supren_core::boot_config::BootMode::Normal).await;
 
-    static STORAGE_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("STORAGE");
-    spawner.spawn(
-        crate::tasks::storage::storage_task(&STORAGE_HANDLE).expect("Failed to create task"),
-    );
-
-    static CDC_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("USB_MSC_CDC");
-    spawner.spawn(
-        usb_task(
-            &CDC_HANDLE,
-            resources.usb,
-            Irqs,
-            Some((resources.sd_spi, resources.sd_cs)),
-        )
-        .expect("Failed to create task"),
+    manifest::storage::spawn(spawner);
+    manifest::usb::spawn(
+        spawner,
+        resources.usb,
+        Irqs,
+        Some((resources.sd_spi, resources.sd_cs)),
     );
 
     // MSC owns raw SD. CDC file requests must fail quickly because no FAT task
     // exists in this profile.
-    static FILE_OP_STUB_HANDLE: task_runtime::task_handle::TaskHandle =
-        task_runtime::task_handle::TaskHandle::new("FILE_OP_STUB");
     let (
         (_playback_requests_tx, playback_requests_rx),
         (playback_replies_tx, _playback_replies_rx),
     ) = split_playback_channels();
-    spawner.spawn(
-        crate::tasks::sd_card::file_op_stub_task(
-            &FILE_OP_STUB_HANDLE,
-            playback_requests_rx,
-            playback_replies_tx,
-        )
-        .expect("Failed to create task"),
-    );
+    manifest::file_op_stub::spawn(spawner, playback_requests_rx, playback_replies_tx);
 }

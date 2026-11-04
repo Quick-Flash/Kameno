@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::trace::{MAX_CORES, TaskCpuAccum};
-use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 /// Sentinel for `TaskHandle::core`: this task hasn't executed yet, so no
@@ -101,12 +100,11 @@ pub struct TaskHandle {
     /// "home" no longer determines where it actually executes, so a static
     /// label here would just be fiction; `CORE_UNKNOWN` until its first poll.
     pub core: AtomicU8,
-    pub task_id: UnsafeCell<u32>,
+    #[cfg(not(feature = "static-tasks"))]
+    task_id: AtomicU32,
     pub stats: TaskStats,
     pub cpu_accum: TaskCpuAccum,
 }
-
-unsafe impl Sync for TaskHandle {}
 
 impl TaskHandle {
     #[supren_no_panic::no_panic]
@@ -114,7 +112,8 @@ impl TaskHandle {
         Self {
             name,
             core: AtomicU8::new(CORE_UNKNOWN),
-            task_id: UnsafeCell::new(0),
+            #[cfg(not(feature = "static-tasks"))]
+            task_id: AtomicU32::new(0),
             stats: TaskStats::new(),
             cpu_accum: TaskCpuAccum::new(),
         }
@@ -185,17 +184,34 @@ impl TaskHandle {
     #[unsafe(link_section = ".data.ramfunc")]
     #[supren_no_panic::no_panic]
     pub fn task_id(&self) -> u32 {
-        unsafe { *self.task_id.get() }
+        #[cfg(feature = "static-tasks")]
+        {
+            // Cold compatibility API. Poll tracing indexes this table directly.
+            for (slot, handle) in crate::manifest::static_trace_table()
+                .handles
+                .iter()
+                .enumerate()
+            {
+                if let Some(handle) = handle {
+                    if core::ptr::eq(*handle, self) {
+                        return embassy_executor::raw::STATIC_TASK_ID_BASE | slot as u32;
+                    }
+                }
+            }
+            return 0;
+        }
+        #[cfg(not(feature = "static-tasks"))]
+        self.task_id.load(Ordering::Acquire)
     }
 
-    /// # Safety
-    ///
-    /// Call once during task creation, before any concurrent `task_id` read.
+    /// Publish the Embassy pointer ID before enqueueing the task. Other cores
+    /// may already inspect the manifest's permanent handle array during boot.
     #[supren_no_panic::no_panic]
-    pub unsafe fn set_task_id(&self, id: u32) {
-        unsafe {
-            *self.task_id.get() = id;
-        }
+    pub fn set_task_id(&self, id: u32) {
+        #[cfg(feature = "static-tasks")]
+        let _ = id;
+        #[cfg(not(feature = "static-tasks"))]
+        self.task_id.store(id, Ordering::Release);
     }
 }
 
@@ -226,7 +242,7 @@ mod tests {
         assert_eq!(stats.migrations, 0);
 
         let reset = handle.stats.take_and_reset();
-        assert_eq!(reset.runtime_ticks_by_core, [0; 4]);
+        assert_eq!(reset.runtime_ticks_by_core, [0; super::MAX_CORES]);
         assert_eq!(reset.total_runtime_ticks, 0);
         assert_eq!(reset.run_count, 0);
     }

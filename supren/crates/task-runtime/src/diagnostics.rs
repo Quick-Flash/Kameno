@@ -227,7 +227,7 @@ mod tests {
         let mut window = Window::<1, 1>::new();
         let mut sample = TaskStatsSnapshot {
             total_runtime_ticks: 100,
-            runtime_ticks_by_core: [100, 0, 0, 0],
+            runtime_ticks_by_core: core::array::from_fn(|core| if core == 0 { 100 } else { 0 }),
             run_count: 3,
             max_runtime_ticks: 0,
             min_runtime_ticks: 0,

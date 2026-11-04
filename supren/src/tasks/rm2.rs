@@ -29,15 +29,13 @@ use crate::Irqs;
 // Const initialization avoids copying 11 KiB through task's poll stack.
 static mut CYW43_STATE: ConstStaticCell<cyw43::State> = ConstStaticCell::new(cyw43::State::new());
 
-#[embassy_executor::task]
-async fn cyw43_runner(
+pub(crate) async fn cyw43_runner(
     runner: cyw43::Runner<'static, cyw43::SpiBus<Output<'static>, PioSpi<'static, PIO2, 0>>>,
-) -> ! {
+) {
     // CYW43 runner future is not Send. Keep task boot-pinned.
     runner.run().await
 }
 
-#[embassy_executor::task]
 pub async fn rm2_bluetooth_task(
     handle: &'static TaskHandle,
     spawner: embassy_executor::Spawner,
@@ -199,7 +197,8 @@ pub async fn rm2_bluetooth_task(
             },
         };
 
-    spawner.spawn(cyw43_runner(runner).expect("CYW43 runner task slot unavailable"));
+    // This optional task has a permanent manifest slot, activated after discovery.
+    crate::task_manifest::tasks::cyw43::spawn(spawner, runner);
     let controller = ExternalController::<_, 2>::new(bt);
     let mut hci_rx = [0u8; 260];
     let command = async {

@@ -251,7 +251,6 @@ async fn serve_file_op_errors_forever(
     }
 }
 
-#[embassy_executor::task]
 pub async fn file_op_stub_task(
     handle: &'static TaskHandle,
     mut requests: RequestReceiver,
@@ -302,7 +301,6 @@ async fn init_filesystem(
 }
 
 /// Permanent SD owner; initialization failures keep serving explicit error replies.
-#[embassy_executor::task]
 pub async fn sd_card_task(
     handle: &'static TaskHandle,
     spi: Option<SdBus>,
