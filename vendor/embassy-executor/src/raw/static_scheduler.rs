@@ -58,6 +58,54 @@ fn notify_workers() {
     }
 }
 
+// SUPREN PATCH (`scheduler-static-local-wake`): a wake raised in *thread mode*
+// on a worker core runs inside that core's claim loop (a poll, or the finish
+// that follows one). That loop reclaims before it can reach WFE, so if the
+// task may run on this core, no event is needed and the idle peer is left
+// asleep. Handler-mode wakes always notify: whether an exception return sets
+// the event register before a racing WFE is not relied upon.
+#[cfg(feature = "scheduler-static-local-wake")]
+unsafe extern "Rust" {
+    /// Physical core in bits 0..7; bit 7 set when called in handler mode.
+    fn __embassy_static_local_worker() -> u8;
+}
+
+/// Per core: notifications skipped by local-wake, and notifications sent.
+#[cfg(feature = "scheduler-static-local-wake")]
+static NOTIFY_STATS: [[AtomicU32; 2]; 2] = [const { [const { AtomicU32::new(0) }; 2] }; 2];
+
+/// Monotonic (skipped, sent) wake notifications for `core` (statistics only:
+/// plain load/store, so a same-core preemption may drop an increment).
+#[cfg(feature = "scheduler-static-local-wake")]
+pub fn static_notify_stats(core: usize) -> (u32, u32) {
+    let Some(stats) = NOTIFY_STATS.get(core) else {
+        return (0, 0);
+    };
+    (stats[0].load(Ordering::Relaxed), stats[1].load(Ordering::Relaxed))
+}
+
+#[cfg(feature = "scheduler-static-local-wake")]
+#[inline(always)]
+fn count_notify(context: u8, skipped: bool) {
+    let counter = &NOTIFY_STATS[usize::from(context & 1)][usize::from(!skipped)];
+    counter.store(counter.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+}
+
+/// Notify unless this thread-mode worker can claim `slot` itself.
+#[cfg(feature = "scheduler-static-local-wake")]
+#[inline(always)]
+fn notify_unless_local(slot: usize) {
+    let context = unsafe { __embassy_static_local_worker() };
+    let local = context & 0x80 == 0
+        && (static_task::table().home[usize::from(context & 1)] | MOVABLE.load(Ordering::Acquire))
+            & (1 << slot)
+            != 0;
+    count_notify(context, local);
+    if !local {
+        notify_workers();
+    }
+}
+
 #[inline(always)]
 fn registered_slot(task: TaskRef) -> Option<usize> {
     #[cfg(feature = "scheduler-static-compact")]
@@ -159,6 +207,9 @@ pub(super) fn wake(task: TaskRef) -> bool {
     if LIVE.load(Ordering::Acquire) & ready != 0 {
         let old = STATE.fetch_or(ready, Ordering::AcqRel);
         if old & (ready | (ready << 16)) == 0 {
+            #[cfg(feature = "scheduler-static-local-wake")]
+            notify_unless_local(slot);
+            #[cfg(not(feature = "scheduler-static-local-wake"))]
             notify_workers();
         }
     }
@@ -223,7 +274,12 @@ pub(super) fn finish(slot: usize, complete: bool) {
     };
     let clear = if live { running } else { running | ready };
     let old = STATE.fetch_and(!clear, Ordering::AcqRel);
+    // local-wake: the finishing worker loops back into claim immediately, and
+    // it just ran this task, so it may run it again: no event needed.
+    #[cfg(not(feature = "scheduler-static-local-wake"))]
     if live && old & ready != 0 {
         notify_workers();
     }
+    #[cfg(feature = "scheduler-static-local-wake")]
+    let _ = (live, old);
 }

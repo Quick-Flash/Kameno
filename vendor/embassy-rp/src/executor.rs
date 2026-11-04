@@ -133,15 +133,23 @@ mod thread {
             startup: impl FnOnce(&'static raw::Executor),
         ) -> ! {
             startup(&self.inner);
+            worker_loop(&self.inner)
+        }
+    }
 
-            loop {
-                unsafe {
-                    if self.inner.poll() {
-                        asm!("wfe");
-                        self.inner.clear_idle();
-                    }
-                };
-            }
+    /// SUPREN PATCH: the outer worker loop runs once per wake on both cores.
+    /// Keep it in SRAM, out of the generic (flash-resident) `run_with_startup`
+    /// monomorphizations, so wake/poll/WFE never fetches from XIP flash.
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
+    fn worker_loop(inner: &'static raw::Executor) -> ! {
+        loop {
+            unsafe {
+                if inner.poll() {
+                    asm!("wfe");
+                    inner.clear_idle();
+                }
+            };
         }
     }
 }

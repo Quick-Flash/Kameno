@@ -72,3 +72,6 @@ pub(super) fn frame_begin() -> bool {
 #[inline(always)]
 #[no_panic]
 pub(super) fn frame_end(_profiling: bool) {}
+#[inline(always)]
+#[no_panic]
+pub(super) fn available(_rom: &str) {}

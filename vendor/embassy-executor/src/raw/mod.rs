@@ -10,6 +10,8 @@
 mod run_queue;
 #[cfg(feature = "scheduler-static")]
 mod static_scheduler;
+#[cfg(feature = "scheduler-static-local-wake")]
+pub use static_scheduler::static_notify_stats;
 #[cfg(feature = "scheduler-static-compact")]
 mod static_startup;
 #[cfg(feature = "scheduler-static-compact")]

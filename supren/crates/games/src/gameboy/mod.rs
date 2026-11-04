@@ -323,6 +323,13 @@ impl GameBoyLive {
                 .is_some_and(|listed| listed.as_bytes() == name.as_bytes())
         });
         diag::autostart(name.as_str(), found);
+        if found.is_none() {
+            for index in 0..self.count {
+                if let Some(listed) = self.name(index) {
+                    diag::available(listed.as_str());
+                }
+            }
+        }
         match found {
             Some(index) => {
                 self.selected = index;

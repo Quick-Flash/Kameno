@@ -2,8 +2,13 @@ use core::task::{RawWaker, RawWakerVTable, Waker};
 
 use super::{TaskHeader, TaskRef, wake_task};
 
+// SUPREN PATCH: every Waker wake/clone/drop dispatches through this table,
+// so keep the table and all entries in SRAM, not XIP flash.
+#[cfg_attr(target_os = "none", unsafe(link_section = ".data.static_tasks"))]
 static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, wake, drop);
 
+#[inline(never)]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
 unsafe fn clone(p: *const ()) -> RawWaker {
     RawWaker::new(p, &VTABLE)
 }
@@ -18,6 +23,8 @@ unsafe fn wake(p: *const ()) {
     wake_task(TaskRef::from_ptr(p as *const TaskHeader))
 }
 
+#[inline(never)]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
 unsafe fn drop(_: *const ()) {
     // nop
 }

@@ -57,6 +57,18 @@ packed workers. New `tests/static_smp.rs` runs real futures on two OS threads
 and checks concurrent wakes, lifetime, affinity, long-peer-poll progress, and
 fairness. This is not a weak-memory proof or RP2350 timing validation.
 
+### Experimental `scheduler-static-local-wake`
+
+Implies `scheduler-static-broadcast`. In `raw/static_scheduler.rs`, `wake`
+skips the DSB+SEV notification when the platform hook
+`__embassy_static_local_worker()` reports thread mode on a core allowed to
+run the task (home mask or MOVABLE): that thread is inside this core's claim
+loop and reclaims before WFE. Handler-mode wakes still notify. `finish` never
+notifies; the finishing worker loops straight back into `claim`.
+`static_notify_stats(core)` gives skipped/sent counts (statistics only).
+Supren rejects it together with `stack-startup` at compile time. Measured in
+`docs/static-dual-core-scheduler.md` ("Local-wake").
+
 ### Experimental `scheduler-static-compact` storage
 
 Additional independent experiments:
@@ -264,7 +276,10 @@ on that hot path:
   `Executor::clear_idle`), `wake_idle`, `set_polling_task`,
   `placement_target`, `Executor::poll`, `wake_task`, `wake_task_no_pend`.
 - `raw/run_queue.rs`: `dequeue_one_local`, `dequeue_all_from`.
-- `raw/waker.rs`: `wake` (the vtable entry).
+- `raw/waker.rs`: `wake`, `clone`, `drop` (all vtable entries) and the
+  `VTABLE` itself (`.data.static_tasks`), so Waker dispatch never reads flash.
+  Measured 2026-11-03 together with the embassy-rp `worker_loop` move; see
+  `docs/static-dual-core-scheduler.md` "Follow-up: RAM placement".
 
 Deliberately **not** patched this way: `SyncExecutor::enqueue`, `run_one`,
 `drain_own`, `steal_from_polling_peer`, and the inner `SyncExecutor::poll`

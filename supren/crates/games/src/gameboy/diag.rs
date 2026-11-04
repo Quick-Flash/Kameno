@@ -474,3 +474,11 @@ extern "C" fn record_pc(pc: u32) {
         samples.other += 1;
     }
 }
+
+#[panic_unproven(reason = "defmt logging, which is outside the panic policy")]
+pub(super) fn available(rom: &str) {
+    #[cfg(target_os = "none")]
+    defmt::info!("gb-play available {=str}", rom);
+    #[cfg(not(target_os = "none"))]
+    let _ = rom;
+}

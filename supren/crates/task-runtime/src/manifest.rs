@@ -350,6 +350,8 @@ macro_rules! __manifest_startup {
     ($task:path, $arguments:ident, $name:expr, ($( $arg:ident : $arg_ty:ty ),* $(,)?)) => {
         $crate::__manifest_future!([] future, $task, Affine, $arguments, ($( $arg : $arg_ty ),*));
         static STORAGE: $crate::manifest::raw::StaticStartupStorage = $crate::manifest::raw::StaticStartupStorage::new();
+        // Read on every claim and wake: keep it in SRAM, not XIP flash.
+        #[cfg_attr(target_os = "none", unsafe(link_section = ".data.static_tasks"))]
         pub static TASK: $crate::manifest::raw::StaticTaskDescriptor = unsafe {
             // SAFETY: this permanent slot is activated only by run below.
             $crate::__manifest_trace_descriptor!(STORAGE.descriptor(future, ID as u8, super::DESCRIPTORS[ID as usize].initial_core), $arguments)
@@ -418,6 +420,8 @@ macro_rules! __manifest_worker {
             // constructor. This is Embassy's opaque pool-holder representation.
             core::mem::transmute($crate::manifest::raw::static_task_new(future))
         };
+        // Read on every claim and wake: keep it in SRAM, not XIP flash.
+        #[cfg_attr(target_os = "none", unsafe(link_section = ".data.static_tasks"))]
         pub static TASK: $crate::manifest::raw::StaticTaskDescriptor = unsafe {
             // SAFETY: permanent typed storage and poll entry share `future`.
             $crate::__manifest_trace_descriptor!($crate::manifest::raw::StaticTaskDescriptor::new(
@@ -561,6 +565,7 @@ macro_rules! __manifest_tables {
      external: [$($external:ident)*]) => {
         #[used]
         #[unsafe(export_name = "__embassy_static_task_table")]
+        #[cfg_attr(target_os = "none", unsafe(link_section = ".data.static_tasks"))]
         pub static STATIC_TASKS: $crate::manifest::raw::StaticTaskTable =
             $crate::manifest::raw::StaticTaskTable::new(&[
                 $( $crate::__manifest_static_ref!($slot, $policy), )*
@@ -569,6 +574,7 @@ macro_rules! __manifest_tables {
             ]);
         #[used]
         #[unsafe(export_name = "__supren_static_task_handles")]
+        #[cfg_attr(target_os = "none", unsafe(link_section = ".data.static_tasks"))]
         pub static STATIC_TRACE: $crate::manifest::StaticTraceTable =
             $crate::manifest::StaticTraceTable::new(&[
                 $( Some(&$slot::HANDLE), )*

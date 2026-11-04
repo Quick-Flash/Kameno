@@ -99,3 +99,22 @@ Used by `supren/src/platform/flash_timing.rs`.
    cover with a host test (it depends on CORE0's actual IRQ being enabled).
 5. After a settings write, the `DIAG flash` line (diagnostics builds) must
    still show `flash_timing`'s configuration, not the bootrom's.
+
+## Thread executor `worker_loop` in RAM (`src/executor.rs`)
+
+`Executor::run_with_startup` is generic over its startup closure, so its
+monomorphizations (and the outer `poll(); wfe; clear_idle()` loop inside them)
+lived in XIP flash. The loop now calls a non-generic
+`#[inline(never)] #[link_section = ".data.ramfunc"] fn worker_loop`, so the
+per-wake loop on both cores runs from SRAM. Startup stays in flash. Verify:
+`nm` shows `embassy_rp::executor::thread::worker_loop` at `0x2000xxxx`.
+Measured in `docs/static-dual-core-scheduler.md` ("Follow-up: RAM placement").
+
+## Critical-section statistics (`cs-stats` feature, `src/critical_section_impl.rs`)
+
+Off by default; Supren's `diagnostics` feature enables it. Counts per-core
+outermost acquisitions and failed spinlock-31 `try_claim` attempts, updated
+only while holding the lock with interrupts disabled (plain load/store, no
+RMW). `critical_section_stats(core)` is re-exported from the crate root.
+Shipping builds compile none of it.
+

@@ -10,6 +10,8 @@ struct Frame {
     start: u32,
     nested_ticks: u32,
     task_ticks: u32,
+    /// Task polls begun in this cycle (diagnostics: empty-wakeup counting).
+    polls: u32,
 }
 
 pub(super) struct CoreTrace {
@@ -30,6 +32,9 @@ impl CoreTrace {
         handle: Option<&crate::task_handle::TaskHandle>,
         migrated: bool,
     ) {
+        if let Some(frame) = self.current(executor) {
+            frame.polls = frame.polls.wrapping_add(1);
+        }
         let Some(handle) = handle else {
             return;
         };
@@ -71,6 +76,7 @@ impl CoreTrace {
                 start: 0,
                 nested_ticks: 0,
                 task_ticks: 0,
+                polls: 0,
             }; 4],
             depth: 0,
         }
@@ -88,6 +94,7 @@ impl CoreTrace {
             start: now,
             nested_ticks: 0,
             task_ticks: 0,
+            polls: 0,
         };
         self.depth += 1;
     }
@@ -109,6 +116,16 @@ impl CoreTrace {
             return;
         };
         frame.task_ticks = frame.task_ticks.wrapping_add(ticks);
+    }
+
+    /// Polls begun in `executor`'s current cycle, if it is the outermost
+    /// (thread worker) frame. Nested IRQ executor cycles return `None`.
+    #[supren_no_panic::no_panic]
+    pub(super) fn outer_polls(&mut self, executor: u32) -> Option<u32> {
+        if self.depth != 1 {
+            return None;
+        }
+        Some(self.current(executor)?.polls)
     }
 
     #[supren_no_panic::no_panic]

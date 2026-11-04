@@ -49,6 +49,24 @@ pub extern "Rust" fn __embassy_static_notify_workers() {
     unsafe { core::arch::asm!("dsb sy", "sev", options(nostack, preserves_flags)) };
 }
 
+// Stack startup polls from a temporary scope whose wait loop is not proven to
+// reclaim thread-mode local wakes; keep the two experiments exclusive.
+#[cfg(all(feature = "static-local-wake", feature = "stack-startup"))]
+compile_error!("static-local-wake is not validated with stack-startup");
+
+/// Physical core id, with bit 7 set in handler mode (IPSR != 0). Used by the
+/// executor's local-wake policy to skip events for thread-mode local wakes.
+#[cfg(feature = "static-local-wake")]
+#[unsafe(no_mangle)]
+#[inline(never)]
+#[unsafe(link_section = ".data.ramfunc")]
+pub extern "Rust" fn __embassy_static_local_worker() -> u8 {
+    let ipsr: u32;
+    unsafe { core::arch::asm!("mrs {}, ipsr", out(reg) ipsr, options(nomem, nostack, preserves_flags)) };
+    let core = embassy_rp::pac::SIO.cpuid().read() as u8 & 1;
+    core | (u8::from(ipsr & 0x1ff != 0) << 7)
+}
+
 // Stable symbol for halted-debugger stack dumps. Paint before core 1 starts.
 #[unsafe(no_mangle)]
 pub(crate) static mut SUPREN_CORE1_STACK: Stack<CORE1_STACK_SIZE> = Stack::new();

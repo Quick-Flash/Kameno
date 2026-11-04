@@ -161,6 +161,8 @@ features = [
 ]
 
 [features]
+# Supren: critical-section acquisition/contention counters (diagnostics).
+cs-stats = []
 _rp235x = ["rp-pac/rp235x"]
 _test = []
 binary-info = [

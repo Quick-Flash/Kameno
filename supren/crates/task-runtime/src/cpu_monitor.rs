@@ -279,8 +279,22 @@ pub async fn cpu_monitor_task_impl<const TASKS: usize, const CORES: usize>(
         from_fn(|core| crate::trace::scheduler_overhead_total_for_core(core as u8));
     let mut last_smp_stats: [embassy_executor::raw::SmpExecutorStats; CORES] =
         from_fn(embassy_executor::raw::smp_executor_stats);
+    #[cfg(all(feature = "diagnostics", target_os = "none"))]
+    let mut last_wake_cycles: [(u32, u32); CORES] =
+        from_fn(|core| crate::trace::wake_cycles_for_core(core as u8));
 
     periodic_task!(handle = handle, interval_us = report_interval_usecs, {
+        #[cfg(all(feature = "diagnostics", target_os = "none"))]
+        for (core, last) in last_wake_cycles.iter_mut().enumerate() {
+            let now = crate::trace::wake_cycles_for_core(core as u8);
+            defmt::info!(
+                "DIAG wakes core={} cycles={} empty={}",
+                core,
+                now.0.wrapping_sub(last.0),
+                now.1.wrapping_sub(last.1)
+            );
+            *last = now;
+        }
         let period_ticks = Instant::now()
             .as_ticks()
             .wrapping_sub(last_start_time.as_ticks())

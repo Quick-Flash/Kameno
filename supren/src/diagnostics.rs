@@ -37,6 +37,9 @@ pub extern "Rust" fn __supren_diag_context(seq: u32) {
         qmi.rfmt().read().0,
         qmi.rcmd().read().0
     );
+    log_contention(seq);
+    #[cfg(feature = "static-local-wake")]
+    log_local_wake(seq);
     let audio = crate::tasks::audio::audio_health_stats();
     defmt::info!(
         "DIAG health seq={} audio_underruns_total={} dma_stop_delays_total={} adc_overruns_total={} adc_stale_total={} adc_handoff_drops_total={} playback_protocol_violations_total={}",
@@ -75,3 +78,44 @@ pub extern "Rust" fn __supren_diag_context(seq: u32) {
 pub extern "Rust" fn __supren_diag_cycles_per_us() -> u32 {
     embassy_rp::clocks::clk_sys_freq() / 1_000_000
 }
+
+/// Per-window deltas: critical-section acquisitions/spins per core, and the
+/// chip-wide XIP cache hit/access counters (shared by both cores and DMA).
+/// Only the diagnostics report task calls this, so plain statics suffice.
+fn log_contention(seq: u32) {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static LAST: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+    let delta = |index: usize, now: u32| now.wrapping_sub(LAST[index].swap(now, Relaxed));
+    let (a0, s0) = embassy_rp::critical_section_stats(0);
+    let (a1, s1) = embassy_rp::critical_section_stats(1);
+    let xip = embassy_rp::pac::XIP_CTRL;
+    let (hit, acc) = (xip.ctr_hit().read(), xip.ctr_acc().read());
+    defmt::info!(
+        "DIAG contention seq={} cs_acq0={} cs_spin0={} cs_acq1={} cs_spin1={} xip_hit={} xip_acc={}",
+        seq,
+        delta(0, a0),
+        delta(1, s0),
+        delta(2, a1),
+        delta(3, s1),
+        delta(4, hit),
+        delta(5, acc)
+    );
+}
+
+#[cfg(feature = "static-local-wake")]
+fn log_local_wake(seq: u32) {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static LAST: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+    let delta = |index: usize, now: u32| now.wrapping_sub(LAST[index].swap(now, Relaxed));
+    let (k0, n0) = embassy_executor::raw::static_notify_stats(0);
+    let (k1, n1) = embassy_executor::raw::static_notify_stats(1);
+    defmt::info!(
+        "DIAG local_wake seq={} skipped0={} sent0={} skipped1={} sent1={}",
+        seq,
+        delta(0, k0),
+        delta(1, n0),
+        delta(2, k1),
+        delta(3, n1)
+    );
+}
+

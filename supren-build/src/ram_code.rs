@@ -161,6 +161,8 @@ pub fn check(elf: &Path, map: &Path) -> Result<(), DynError> {
         std::fs::read_to_string(map).map_err(|error| format!("{}: {error}", map.display()))?;
     let mut map_sections = parse_map(&map_text);
     let mut checked = Vec::new();
+    // Deliberately inverted: widened by min/max below; stays empty if no images.
+    #[allow(clippy::reversed_empty_ranges)]
     let mut images = u64::MAX..0;
     for section in file.sections() {
         let Ok(name) = section.name() else { continue };

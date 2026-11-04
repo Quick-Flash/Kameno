@@ -24,6 +24,23 @@ static LOCK_OWNER: AtomicU8 = AtomicU8::new(LOCK_UNOWNED);
 /// The value 2 indicates that we aren't the outermost call, and should not release the spinlock or re-enable interrupts in `release`
 const LOCK_ALREADY_OWNED: u8 = 2;
 
+/// SUPREN PATCH (`cs-stats`): per-core outermost acquisitions and failed
+/// `try_claim` attempts. Updated only while this core holds the lock with
+/// interrupts disabled, so plain load/store is race-free (no RMW, no event).
+#[cfg(feature = "cs-stats")]
+static ACQUIRES: [core::sync::atomic::AtomicU32; 2] = [const { core::sync::atomic::AtomicU32::new(0) }; 2];
+#[cfg(feature = "cs-stats")]
+static SPINS: [core::sync::atomic::AtomicU32; 2] = [const { core::sync::atomic::AtomicU32::new(0) }; 2];
+
+/// Monotonic (outermost acquisitions, failed spin attempts) for `core`.
+#[cfg(feature = "cs-stats")]
+pub fn critical_section_stats(core: usize) -> (u32, u32) {
+    match (ACQUIRES.get(core), SPINS.get(core)) {
+        (Some(a), Some(s)) => (a.load(Ordering::Relaxed), s.load(Ordering::Relaxed)),
+        _ => (0, 0),
+    }
+}
+
 unsafe impl critical_section::Impl for RpSpinlockCs {
     unsafe fn acquire() -> u8 {
         RpSpinlockCs::acquire()
@@ -46,6 +63,8 @@ impl RpSpinlockCs {
             // Return the magic inner-loop value so that we know not to re-enable interrupts in release()
             LOCK_ALREADY_OWNED
         } else {
+            #[cfg(feature = "cs-stats")]
+            let mut failed: u32 = 0;
             // Spin until we get the lock
             loop {
                 // Need to disable interrupts to ensure that we will not deadlock
@@ -60,7 +79,19 @@ impl RpSpinlockCs {
                     core::mem::forget(lock);
                     // 2. Store which core we are so we can tell if we're called recursively
                     LOCK_OWNER.store(core, Ordering::Relaxed);
+                    #[cfg(feature = "cs-stats")]
+                    {
+                        let index = usize::from(core - 1) & 1;
+                        let a = &ACQUIRES[index];
+                        a.store(a.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+                        let s = &SPINS[index];
+                        s.store(s.load(Ordering::Relaxed).wrapping_add(failed), Ordering::Relaxed);
+                    }
                     break;
+                }
+                #[cfg(feature = "cs-stats")]
+                {
+                    failed = failed.wrapping_add(1);
                 }
                 // We didn't get the lock, enable interrupts if they were enabled before we started
                 if interrupts_active {

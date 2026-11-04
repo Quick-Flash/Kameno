@@ -380,6 +380,316 @@ checks add no new failures; the same two UI-to-GamesHost proof failures remain.
 Default queue ELF/UF2/map files were restored and archived. No hardware flashing or
 CPU timing was performed; the existing weak-memory/hardware acceptance remains open.
 
+## Hardware A/B: queue vs compact bitmap (2026-11-03)
+
+First on-device CPU comparison of this backend. Both images were built from the
+same tree (`emulation-rebased` after rebasing onto `440c3b2`, rev `4c5ce2f7ff64`
+plus uncommitted `.idea`) with the `probe-release` profile and
+`board-feather-rp2350,defmt-rtt-transport,diagnostics`. They differ only in
+scheduler features:
+
+| Build | Extra features | ELF SHA-256 prefix |
+| --- | --- | --- |
+| queue (default) | none | `e4537112fdba0fc5` |
+| bitmap | `static-scheduler,static-worker-broadcast,static-direct-finish` | `48b7283f85c61de3` |
+
+Both ran at 276 MHz, flashed over SWD on the same radio, one after the other.
+
+### Workload 1: idle main menu, DIAG telemetry
+
+About 4.3 minutes per build. The first nine report windows were discarded, leaving
+43–44 windows of 5–6 s. `cpu_pm` and `scheduler_pm` are normalized per window,
+so mixed window lengths don't bias them. Values are mean ± standard deviation
+across windows, in permille of one core.
+
+| Core | Queue task | Queue scheduler | Bitmap task | Bitmap scheduler |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 110.0 | 22.6 ± 1.4 | 100.1 | 11.5 ± 0.6 |
+| 1 | 112.2 | 19.2 ± 1.1 | 133.8 | 10.6 ± 0.5 |
+| Busy total (task + scheduler) | 264.0 | | 256.0 | |
+
+Per-core busy spread was ±11–25‰ per window. The standard error of the total
+difference is about 6‰.
+
+Per-task `cpu_pm` (selected; full logs not retained in repo):
+
+| Task | Queue | Bitmap | Queue migrations/window | Bitmap migrations/window |
+| --- | ---: | ---: | ---: | ---: |
+| ADC (IRQ executor, unchanged path) | 22.0 | 24.5 | 0 | 0 |
+| ADC_PROCESS | 32.2 | 35.6 | 5604 | 1495 |
+| MCP23017 | 37.0 | 39.5 | 8262 | 1742 |
+| CRSF | 12.9 | 14.4 | 2693 | 157 |
+| DISPLAY | 40.0 | 42.0 | 2038 | 657 |
+| SD_CARD (core-1 affine) | 18.3 | 19.0 | 0 | 0 |
+| USB (core-0 affine) | 49.3 | 49.2 | 0 | 0 |
+
+Health counters stayed at zero in both builds (audio underruns, ADC overrun,
+stale and handoff counters). Max lateness improved: CRSF 277 → 168 µs and ADC
+44 → 33 µs, but these are single-window maxima.
+
+### Workload 2: Mario title screen, PERF display
+
+`cargo xtask game-play-device Mario 150` with `GAME_PLAY_ELF` pointing at each
+image. There was no input, so only about 7 frames are drawn per window. 24 windows per build.
+
+| Build | Display CPU per frame |
+| --- | ---: |
+| queue | 9,540 ± 163 µs |
+| bitmap | 9,489 ± 168 µs |
+
+The difference (0.5%) is within noise.
+
+### Interpretation
+
+- **Scheduler overhead halves, and the result is unambiguous.** It drops from
+  22.6 to 11.5‰ on core 0 and from 19.2 to 10.6‰ on core 1, about 20‰ combined.
+  That is more than ten standard errors. Fewer exclusive RMWs per poll
+  (one CAS plus one `fetch_and`, versus the queue push/pop, `poll_state`, idle
+  handshake and placement path) and no `idle_slot_for` calls explain the drop.
+- **The end-to-end saving is not established.** Task time rose about 12‰ in
+  total, so busy CPU fell only 8‰, which is within noise. Part of the task increase
+  is in code the bitmap doesn't touch: ADC runs on the unchanged IRQ executor
+  (+11%), and SD_CARD has a fixed affinity (+4%). That pattern matches
+  the binary-layout/XIP-cache effects recorded in `smp-adc-validation.md`,
+  not a cost of the scheduler itself. Two images, one run each, can't separate
+  the two.
+- **Load shifted toward core 1** (busy 131 → 144‰ on core 1, 133 → 112‰ on core 0)
+  and migrations fell 3–17×. Both cores claim from one word, and core 1
+  wins more often at idle. On RP2350 a migration is cheap (no data cache), so
+  fewer migrations is not by itself a speedup.
+- **Game rendering is unaffected.** Display CPU per frame is identical within noise.
+
+### Hot-path observations from the code
+
+- `claim` and `wake` read `__embassy_static_task_table` (48 B, linked in
+  `.rodata` at `0x101f3dd4`) and each task's `StaticTaskDescriptor`. Both are
+  plain immutable statics, so they are in flash. Every claim and every wake therefore
+  does XIP reads. They usually hit the cache, but the hot metadata on the queue backend
+  lived in SRAM, and cross-core XIP contention has measurably hurt hot paths
+  here before. Linking the table and descriptors into RAM costs a few hundred bytes and is
+  the obvious next experiment.
+- Every dormant-to-ready wake notifies *both* workers (pender pair, or
+  `DSB; SEV` with `broadcast`). The queue backend woke only the chosen idle
+  target. The non-claiming core then runs one empty claim plus the trace
+  idle bookkeeping. The idle scheduler numbers above already include this cost.
+- All wake/claim/finish traffic from both cores (and IRQ wakes) hits the one
+  `STATE` word. At the current wake rates (about 1–3 kHz per task) the
+  scheduler numbers show no contention problem. Exclusive-retry counts are
+  not instrumented yet.
+
+### Follow-up: RAM placement and inline cortex-m asm (same day)
+
+Three changes, applied to both backends:
+
+1. **Static descriptors and tables in SRAM.** `TASK` descriptors,
+   `__embassy_static_task_table` and `__supren_static_task_handles` get
+   `link_section = ".data.static_tasks"` (`task-runtime/src/manifest.rs`).
+   These are read on every claim and wake.
+2. **Waker vtable and the worker loop in SRAM.** The vendored executor's
+   `waker::VTABLE`, `clone` and `drop` now sit next to the already-RAM `wake`.
+   embassy-rp's thread executor loop moves from the generic, flash-resident
+   `run_with_startup` into a RAM `worker_loop`.
+3. **`cortex-m` `inline-asm` feature** (`supren/Cargo.toml`). Without it, every
+   `cpsid`/`cpsie`/`mrs primask`/`sev`/`wfe` is an out-of-line 4–6 byte function
+   in flash: more than 1,000 call sites, including the RAM-resident trace hooks (four per
+   poll), `wake_task`, `AtomicWaker::wake`/`register` and `adc_poll_once`, each
+   reached through a long-branch thunk. Firmware-wide, not scheduler-specific.
+
+Linked cost (bitmap build): changes 1 and 2 add 384 B of RAM. Change 3 removes 684 B of
+RAM code and adds 12.6 KB of flash text.
+
+Idle-menu DIAG results, same method as above. Total busy is task plus scheduler,
+summed over both cores, in permille of one core:
+
+| Build | Scheduler ‰ (c0 / c1) | Task ‰ | Total busy ‰ |
+| --- | ---: | ---: | ---: |
+| queue, run 1 | 22.6 / 19.2 | 222.2 | 264.0 |
+| queue, run 2 (same ELF) | 22.6 / 19.0 | 221.7 | 263.3 |
+| queue + 1–2 | 22.6 / 18.2 | 208.7 | 249.5 |
+| queue + 1–3 | 19.4 / 15.2 | 213.5 | 248.0 |
+| bitmap | 11.5 / 10.6 | 233.9 | 256.0 |
+| bitmap + 1–2 | 11.3 / 10.1 | 219.9 | 241.3 |
+| **bitmap + 1–3** | **8.6 / 7.6** | 204.0 | **220.2** |
+
+How to read it:
+
+- **Run-to-run noise for one image is under 1‰** of total busy (264.0 vs 263.3).
+  **Image-to-image layout noise is much larger.** Single tasks swing ±30% between
+  images in code nobody touched (ADC_PROCESS 20.5–35.6‰, USB 42.7–52.2‰),
+  which matches the XIP-layout effects in `smp-adc-validation.md`. Treat
+  per-change attributions below 10–15‰ of total busy as unresolved.
+- **The robust signal is `scheduler_pm`.** It hardly moves with layout. The bitmap
+  roughly halves it, and inline asm takes another ~2.5‰ per core off either backend.
+- **The bitmap beats the queue at every equal patch level** (−8, −8, −28‰ total).
+  Its extra task time (about +11‰ in the first two pairs) is reproducible, not
+  layout noise. A plausible but unverified cause is more simultaneous two-core execution,
+  and so more shared XIP/SRAM contention, because both workers claim work immediately.
+  Instrument the XIP hit counters before acting on that.
+- **Best measured image: bitmap + 1–3, at 220.2‰ total busy versus 263.6‰ for the
+  original default, which is 16% less busy CPU at idle.** Health counters stayed at zero in every run.
+  The `trace` feature is enabled in shipping builds too (the CPU monitor), so
+  the cheaper trace hooks are a real saving, not just diagnostics overhead.
+
+Changes 1–3 benefit the default queue firmware as well and carry no protocol risk.
+They can ship independently of the backend decision.
+
+### Where the remaining scheduler time goes
+
+Diagnostics builds now print `DIAG wakes core=N cycles=… empty=…` once per
+second. `cycles` counts outer worker wake cycles (poll start → idle). `empty` counts
+those that polled no task. Nested IRQ executor cycles are excluded. The counters use
+plain load/store with a single writer per core, so the pre-WFE path stays RMW-free.
+
+Idle menu, both backends with RAM moves and inline asm:
+
+| Build | Core | Cycles/s | Empty/s | Empty share |
+| --- | --- | ---: | ---: | ---: |
+| bitmap | 0 | 13,481 | 10,265 | 76% |
+| bitmap | 1 | 11,539 | 7,960 | 69% |
+| queue | 0 | 12,204 | 8,471 | 69% |
+| queue | 1 | 10,569 | 7,388 | 70% |
+
+- At about 9‰ of core 0, scheduler time is ~0.7 µs (~190 cycles) per
+  cycle. The cost comes from the number of cycles, not from the claim path.
+- Broadcast notification adds only ~1,800 (core 0) and ~600 (core 1) empty
+  cycles/s over the queue backend. The rest come from interrupts ending
+  WFE and from the pender's SEV, which reaches both cores on RP2350 even when
+  the queue backend's idle handshake picks one target.
+- An empty cycle only ever runs on a core that was already idle. It counts as
+  `scheduler_pm`, but delays task work by at most one ~0.7 µs cycle. About three
+  quarters of the remaining scheduler figure therefore isn't lost throughput, and
+  further scheduler work has a small ceiling (a few permille per core).
+  Targeted wakes (SIO doorbell instead of SEV, skipping notification for
+  same-core wakes) would reduce power and accounting noise more than CPU.
+- Hardware ISR time is not subtracted from either bucket. An interrupt during a
+  poll counts as that task's time, and one between polls counts as scheduler time.
+  The time spent inside tasks (~200‰ of ~220‰ busy) is now the larger target.
+  At idle: USB ~45–50‰ for ~20 loop iterations/s, MCP23017 ~31–37‰,
+  ADC + ADC_PROCESS ~45–55‰, SD_CARD ~18‰ with no playback.
+
+### Contention counters: XIP cache and critical section
+
+Diagnostics builds also print `DIAG contention seq=… cs_acq0/1 cs_spin0/1
+xip_hit xip_acc`, as per-window deltas. `cs_*` count outermost
+`critical_section` acquisitions and failed spinlock-31 attempts on each core,
+via embassy-rp's `cs-stats` feature. `xip_*` are the chip-wide XIP cache
+counters, which cover both cores and DMA. One back-to-back pair, idle menu. Device
+conditions differed from the runs above (total busy is about 60‰ lower), so compare
+only within this pair:
+
+| Build | Scheduler ‰ (c0+c1) | Task ‰ | Total busy ‰ | XIP misses/window | XIP hit | CS acquires/window | CS spins/window |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| queue | 27.7 | 151.4 | 179.1 | 2.77 M | 91.1% | 150 k | 220 k |
+| bitmap | 12.3 | 165.5 | 177.9 | 3.26 M | 89.2% | 124 k | 149 k |
+
+- **The bitmap's extra task time matches extra XIP misses.** Misses rise 18%
+  (about 80 k/s). At an estimated ~40 core cycles per 8-byte line fill (QMI at
+  138 MHz, quad continuous read; not measured), that is roughly 3 M cycles/s,
+  about 11‰ of one core. That is the size of the reproducible task-time increase.
+  A plausible mechanism, not yet isolated: the bitmap runs more work on the idle peer
+  *concurrently* with the waking core (core 1 busy rises, core 0 falls), so the
+  two instruction streams evict each other from the shared XIP cache.
+- **The bitmap's net CPU benefit is now uncertain.** Total busy changed by −8, −8,
+  −28 and −1‰ across four image pairs. The scheduler reduction itself
+  (−15 to −20‰) is robust. Treat the end-to-end gain as unproven until a
+  layout-controlled repeat settles it.
+- **Critical-section contention is small.** It takes about 20–25 k acquisitions/s and
+  25–37 k failed attempts/s. At about 10 cycles per failed attempt, that is ~1‰ in
+  total, so it isn't worth redesigning.
+- **XIP misses are the largest lever found so far.** About 0.5 M misses/s chip-wide,
+  at the same estimate, is around 7% of one core spent stalled on flash. Attributing
+  misses per task (sample the counters in the trace begin/end hooks) would show
+  which task code to move into RAM.
+
+### Local-wake: skip the peer event when this core will claim the task
+
+Cargo feature `static-local-wake` (supren), which enables
+`scheduler-static-local-wake` in the executor. Changes:
+
+- `wake`: on the dormant-to-ready edge, read `__embassy_static_local_worker()`
+  (core id, bit 7 set when IPSR is nonzero, in RAM). In thread mode, if the
+  task is allowed on this core (home mask or MOVABLE), send no event. The waker
+  is running inside this core's claim loop, which reclaims before reaching WFE.
+  Handler-mode wakes still send DSB + SEV. Whether an exception return sets
+  the event register before a racing WFE is deliberately not relied on (not
+  verified from Arm documentation in this session).
+- `finish`: a wake that arrived during the task's own poll sends no event.
+  The finishing worker loops straight back into `claim`, and it may run that task.
+- `DIAG local_wake` reports skipped/sent notifications per core. These are statistics only
+  (plain load/store). The `finish` skips are not counted.
+- Not valid together with `stack-startup` (compile error): the temporary startup
+  scope's wait loop has not been shown to reclaim locally woken tasks.
+
+Idle menu, run in the same session as the contention pair above. Layout control: a 2 KiB
+`.text` pad relinked all hot task code, as with the padded pair:
+
+| Layout | Bitmap busy ‰ | + local-wake ‰ | Δ | XIP misses/window bitmap → local-wake |
+| --- | ---: | ---: | ---: | ---: |
+| original | 177.9 | 166.5 | −11.4 | 3.26 M → 2.68 M |
+| padded | 176.9 | 163.7 | −13.2 | 3.29 M → 2.70 M |
+| (queue reference, original) | 179.1 | | | 2.77 M |
+
+- The padding moved the bitmap by only 1‰, and local-wake gained 11–13‰ in both
+  layouts, with XIP misses down about 18% each time, back to or below the queue's level.
+  This supports the concurrent-thrash explanation for the bitmap's earlier extra
+  task time.
+- Only 5–7% of `wake` notifications are skipped (about 700 of 15,500 per window
+  on core 0). Most wakes come from interrupts. The uncounted `finish` skips may
+  contribute more.
+- Net against the queue backend in the same session: 179.1 → 166.5/163.7‰,
+  about 7–9% less busy CPU at idle.
+- Latency trade-off, not yet measured: a locally woken task now waits for the
+  current poll on this core to end instead of running on the idle peer. Check
+  `max_late_us` under load (display polls reach ~2 ms) before adopting.
+
+### Heavy workload: Game Boy emulation with input (2026-11-04)
+
+`GB_SHOW_DIAG=1 GB_PLAY_ELF=<elf> cargo xtask gb-play-device "Super Mario Bros
+Deluxe.gbc#input" 180`: GBC emulation with scripted Start/A/Right input.
+`GB_PLAY_ELF` and `GB_SHOW_DIAG` are new harness options. On an autostart miss,
+`gb-diagnostics` builds also print `gb-play available <name>` for each ROM (shown with
+`GB_VERBOSE=1`). Three images, identical except for scheduler features:
+`diagnostics,gb-diagnostics`, plus nothing (queue), bitmap
+(`static-scheduler,static-worker-broadcast,static-direct-finish`), or bitmap +
+`static-local-wake`. 31–32 DIAG windows each.
+
+| Build | Scheduler ‰ (c0 + c1) | Task ‰ | Total busy ‰ | Emu avg/frame | Median XIP misses/window |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| queue | 26.1 | 592.0 | 618.1 | 5,212 µs | 3.87 M |
+| bitmap | 12.1 | 606.1 | 618.3 | 5,188 µs | 4.30 M |
+| bitmap + local-wake | 10.8 | 598.6 | 609.4 | 5,206 µs | 4.04 M |
+
+All three: 59 fps emulated, 60 drawn, 0 dropped, 0 audio dry/overflow, 239 SD misses.
+Each run has one window with a negative XIP delta (the counters appear
+to be reset around ROM start), so medians are used.
+
+- Scheduler time halves again (26 → 12 → 11‰). As at idle, the bitmap
+  gives the saving back as task time, with +11% XIP misses. Local-wake recovers part
+  of it (+4% misses, −9‰ total). That one image pair isn't layout-controlled,
+  so treat −9‰ as within the ±10–15‰ image noise band.
+- Under this load the end-to-end result is flat to slightly positive. Frame time is
+  dominated by EMU (~323‰) and DISPLAY (~144‰), which no scheduler change affects.
+- Steady-state lateness (windows ≥ 5) is the same across backends: ADC mean 30–38 µs
+  (worst 45–132 µs, single-window maxima), and ADC_PROCESS/MCP23017 0. The
+  local-wake latency risk (waiting behind a ~2 ms poll on the same core) did not
+  show up here.
+- **Independent of scheduler: CRSF runs ~3.3 ms late in every window during
+  GB play** (worst 3.7–3.8 ms, plus ~10 ms around ROM load), on all three
+  backends. That is the RC link's 1 kHz frame task, so it deserves its own
+  investigation if the radio is meant to stay usable while a game runs.
+
+### Adoption status
+
+Not yet a default-switch candidate. Remaining before flipping the default:
+
+1. Repeat each build at least three times, and add one layout-perturbed control (for example,
+   the queue build with a padding change), to separate scheduler effect from
+   XIP layout noise in task time.
+2. A heavy workload with input (an emulator or a scrolling game), plus the
+   `smp-adc-validation.md` procedure, including a two-hour soak.
+3. The RAM-resident table/descriptor experiment above.
+4. Weak-memory/RP2350 event acceptance (unchanged from below).
+
 ## Design rationale and remaining acceptance
 
 Generate permanent task identities, execution capabilities, telemetry bindings,

@@ -9,10 +9,11 @@ default = ["board-feather-rp2350"]
 board-feather-rp2350 = []
 defmt-rtt-transport = ["dep:defmt-rtt"]
 defmt-over-usb = []
-diagnostics = ["task-runtime/diagnostics", "defmt-rtt?/disable-blocking-mode"]
+diagnostics = ["task-runtime/diagnostics", "defmt-rtt?/disable-blocking-mode", "embassy-rp/cs-stats"]
 static-scheduler = ["task-runtime/static-tasks"]
 static-direct-finish = ["static-scheduler", "embassy-executor/scheduler-static-direct-finish"]
 static-worker-broadcast = ["static-scheduler", "embassy-executor/scheduler-static-broadcast"]
+static-local-wake = ["static-worker-broadcast", "embassy-executor/scheduler-static-local-wake"]
 stack-startup = ["static-scheduler", "task-runtime/stack-startup"]
 static-zero-init = ["static-scheduler", "task-runtime/static-zero-init"]
 static-trace-context = ["static-scheduler", "task-runtime/static-trace-context"]
@@ -35,7 +36,9 @@ supren-protocol = { path = "crates/supren-protocol" }
 supren-settings-macros = { path = "crates/supren-settings-macros" }
 task-runtime = { path = "crates/task-runtime" }
 
-cortex-m = "0.7"
+# inline-asm: CPSID/CPSIE/MRS PRIMASK/SEV/WFE as inline instructions instead
+# of out-of-line flash shims (1000+ call sites, incl. RAM-resident hot paths).
+cortex-m = { version = "0.7", features = ["inline-asm"] }
 cortex-m-rt = { version = "0.7.5", features = ["paint-stack"] }
 critical-section = { workspace = true }
 defmt = { workspace = true }

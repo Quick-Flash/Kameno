@@ -244,6 +244,41 @@ pub fn scheduler_overhead_total_for_core(core: u8) -> u32 {
     total.load(Ordering::Relaxed)
 }
 
+// Diagnostics only: worker wake cycles and cycles that polled no task.
+// Each core is sole writer; plain load/store keeps the pre-WFE path RMW-free.
+#[cfg(feature = "diagnostics")]
+static WAKE_CYCLES: [AtomicU32; MAX_CORES] = [const { AtomicU32::new(0) }; MAX_CORES];
+#[cfg(feature = "diagnostics")]
+static EMPTY_CYCLES: [AtomicU32; MAX_CORES] = [const { AtomicU32::new(0) }; MAX_CORES];
+
+#[cfg(all(feature = "diagnostics", target_os = "none"))]
+#[inline(always)]
+#[supren_no_panic::no_panic]
+fn record_cycle(core: usize, polls: Option<u32>) {
+    let Some(polls) = polls else {
+        return;
+    };
+    let (Some(cycles), Some(empty)) = (WAKE_CYCLES.get(core), EMPTY_CYCLES.get(core)) else {
+        return;
+    };
+    cycles.store(cycles.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+    if polls == 0 {
+        empty.store(empty.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+    }
+}
+
+/// Monotonic (wake cycles, empty wake cycles) for a core's thread worker.
+#[cfg(feature = "diagnostics")]
+#[supren_no_panic::no_panic]
+pub fn wake_cycles_for_core(core: u8) -> (u32, u32) {
+    let (Some(cycles), Some(empty)) =
+        (WAKE_CYCLES.get(core as usize), EMPTY_CYCLES.get(core as usize))
+    else {
+        return (0, 0);
+    };
+    (cycles.load(Ordering::Relaxed), empty.load(Ordering::Relaxed))
+}
+
 #[cfg(target_os = "none")]
 mod embassy_trace {
     #[cfg(feature = "static-trace-context")]
@@ -322,6 +357,8 @@ mod embassy_trace {
     #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_static_idle(core: u8, executor: u32) {
         with_known_core(core, |core, trace, now| {
+            #[cfg(feature = "diagnostics")]
+            super::record_cycle(core, trace.outer_polls(executor));
             let Some(overhead) = trace.finish(executor, now) else {
                 return;
             };
@@ -427,6 +464,8 @@ mod embassy_trace {
     #[supren_no_panic::no_panic]
     pub extern "Rust" fn _embassy_trace_executor_idle(executor_id: u32) {
         with_core(|core, trace, now| {
+            #[cfg(feature = "diagnostics")]
+            super::record_cycle(core, trace.outer_polls(executor_id));
             let Some(overhead) = trace.finish(executor_id, now) else {
                 return;
             };

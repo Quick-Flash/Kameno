@@ -16,6 +16,8 @@ pub use rp_binary_info as binary_info;
 
 #[cfg(feature = "critical-section-impl")]
 mod critical_section_impl;
+#[cfg(all(feature = "critical-section-impl", feature = "cs-stats"))]
+pub use critical_section_impl::critical_section_stats;
 
 #[cfg(feature = "rp2040")]
 mod intrinsics;

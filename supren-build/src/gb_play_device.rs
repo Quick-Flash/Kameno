@@ -22,7 +22,11 @@ const PLAY_STARTED: &str = "gb-play start";
 /// Plays ROM file `rom` from `/GB` for `seconds` after it starts, printing
 /// the session's speed lines.
 pub fn play(project_root: &Path, rom: &str, seconds: u64) -> Result<(), DynError> {
-    let elf = build_probe_release_elf_quiet(project_root)?;
+    // GB_PLAY_ELF runs a saved ELF (e.g. a diagnostics build) instead.
+    let elf = match std::env::var_os("GB_PLAY_ELF") {
+        Some(path) => path.into(),
+        None => build_probe_release_elf_quiet(project_root)?,
+    };
     let debug = DebugInfo::load(&elf)?;
     let symbols = gb_symbols(&elf)?;
     let mut started = false;
@@ -34,6 +38,8 @@ pub fn play(project_root: &Path, rom: &str, seconds: u64) -> Result<(), DynError
     );
     // GB_VERBOSE=1 prints every line until the ROM starts.
     let verbose = std::env::var_os("GB_VERBOSE").is_some();
+    // GB_SHOW_DIAG=1 also prints diagnostics-build `DIAG` lines once started.
+    let show_diag = std::env::var_os("GB_SHOW_DIAG").is_some();
     run_on_device(&elf, "GB", b"Game Boy", rom.as_bytes(), &mut |line| {
         if (verbose && !started)
             || line.contains("gb-play list")
@@ -47,6 +53,9 @@ pub fn play(project_root: &Path, rom: &str, seconds: u64) -> Result<(), DynError
             started = true;
             println!("{}", line.trim_start_matches("INFO ").trim());
             return Some(Instant::now() + Duration::from_secs(seconds));
+        }
+        if show_diag && started && line.contains("DIAG ") {
+            println!("{line}");
         }
         if let Some(sample) = line.split_once("gb-play sample ").map(|(_, s)| s) {
             println!("sample {sample} {}", sample_site(&debug, &symbols, sample));
