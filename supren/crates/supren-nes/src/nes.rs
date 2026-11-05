@@ -2308,7 +2308,7 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             host.draw_line(nes, scanline, &draw_target, line_mask);
             nes.nes_draw_data = draw_target;
         }
-        nes_opcode(nes, nes.timing.line_split as u16);
+        nes_opcode(nes, u16::from(nes.timing.line_split));
         if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
             nes.nes_ppu.oam_addr = 0_u8;
             if nes.nes_ppu.v.fine_y() < 7 {
@@ -2389,7 +2389,7 @@ fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     }
     if nes.nes_rom.mapper_number == 4 {
         // MMC3 approximation includes pre-render A12 rise at scanline split.
-        nes_opcode(nes, nes.timing.line_split as u16);
+        nes_opcode(nes, u16::from(nes.timing.line_split));
         if let Some(hook) = nes.nes_mapper.mapper_hsync {
             hook.call(nes);
         }
@@ -2597,7 +2597,7 @@ pub(crate) fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) -> bool {
         stepper.in_frame = true;
     }
     stepper.dot_remainder = step_visible_line(nes, stepper.dot_remainder);
-    if nes.scanline as i32 == NES_HEIGHT {
+    if i32::from(nes.scanline) == NES_HEIGHT {
         stepper.dot_remainder = finish_frame(nes, stepper.dot_remainder);
         stepper.in_frame = false;
         true
