@@ -288,9 +288,20 @@ The NES trace baseline is unchanged. Mappers 51, 69 and 142 (`$6000` PRG ROM)
 and 31 (its PRG buffer) now read PRG ROM through `BusHost::prg_read`
 ("Read mapper PRG ROM bytes through the host"), with host tests; before that
 they read `rom_image`, always `None`, so they returned 0xff or 0. Left over:
-`nes.rom_image` is always `None` (its readers in the CPU and PPU could go); `PpuPatternBank::Storage` and `nes_rom_info.chr_ram` still serve
-the unmapped-default banks and MMC5 extended background; `bus.host` stays
+`bus.host` stays
 an `Option` because `nes_init()` builds hostless cores for unit tests.
+
+**Update 2 (2026-11-04).** `rom_image`, `loaded_rom()`, the inline `chr_ram` and
+`sram` arrays (`INLINE_CARTRIDGE_RAM_BYTES`), `PpuPatternBank::Storage` and the
+CPU/PPU rom-image parameters are gone ("Remove the dead ROM-image and inline
+CHR fallback"). A test loads every mapper in the table, with and without CHR
+ROM, and asserts no pattern bank stays off the host. MMC5 extended background
+rows, mapper 19/68 CHR-ROM nametables, and mapper 69/207 cartridge RAM reads
+now go through the host (they read the empty inline copies before).
+`PpuPatternBank` keeps its one `Delegated` variant; removing the enum and the
+`pattern` array means touching ~30 mapper files. Mapper 235's mapped PRG
+still reads 0xff in its special path (its `PrgBank::Rom` slice is never
+available); that wants a host read.
 
 ## 10. Board quirks that don't work on the device
 

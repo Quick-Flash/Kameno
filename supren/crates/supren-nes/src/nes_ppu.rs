@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::{PpuNameBank, PpuPatternBank, nes};
+use crate::nes::{PpuNameBank, nes};
 #[cfg(all(test, any(feature = "mapper-all", feature = "mapper4")))]
 use crate::nes_mapper::nes_mapper4::nes_mapper4_ppu_address;
 pub const NES_MIRROR_AUTO: u32 = 7;
@@ -18,7 +18,6 @@ pub(crate) struct PpuMemoryBus<'a> {
     ppu: &'a mut crate::nes::nes_ppu,
     mapper: &'a mut crate::nes::nes_mapper_t,
     rom_info: &'a mut crate::nes::nes_rom_info,
-    rom_image: &'a [u8],
     chr_offsets: &'a [u32; 8],
     chr_base: u32,
     host: Option<&'a dyn crate::bus::BusHost>,
@@ -30,7 +29,6 @@ impl<'a> PpuMemoryBus<'a> {
         ppu: &'a mut crate::nes::nes_ppu,
         mapper: &'a mut crate::nes::nes_mapper_t,
         rom_info: &'a mut crate::nes::nes_rom_info,
-        rom_image: &'a [u8],
         chr_offsets: &'a [u32; 8],
         chr_base: u32,
         host: Option<&'a dyn crate::bus::BusHost>,
@@ -39,7 +37,6 @@ impl<'a> PpuMemoryBus<'a> {
             ppu,
             mapper,
             rom_info,
-            rom_image,
             chr_offsets,
             chr_base,
             host,
@@ -52,15 +49,10 @@ impl<'a> PpuMemoryBus<'a> {
     {
         let host = nes.bus.host;
         let chr_base = nes.bus.chr_base;
-        #[cfg(not(target_os = "none"))]
-        let rom_image = nes.rom_image.as_deref().unwrap_or(&[]);
-        #[cfg(target_os = "none")]
-        let rom_image: &[u8] = &[];
         PpuMemoryBus::<'b>::new(
             &mut nes.nes_ppu,
             &mut nes.nes_mapper,
             &mut nes.nes_rom,
-            rom_image,
             &nes.chr_offsets,
             chr_base,
             host,
@@ -82,12 +74,9 @@ impl<'a> PpuMemoryBus<'a> {
     fn name_bank_read_other(&self, bank: PpuNameBank, offset: usize) -> u8 {
         match bank {
             PpuNameBank::Vram(page) => self.ppu.ppu_vram[usize::from(page)][offset],
-            PpuNameBank::ChrRom(offset_base) => crate::nes_rom::nes_chr_storage_byte_from(
-                self.rom_info,
-                self.rom_image,
-                offset_base as usize + offset,
-            )
-            .unwrap_or(0),
+            PpuNameBank::ChrRom(offset_base) => self.host.map_or(0, |host| {
+                host.chr_read(self.chr_base + offset_base + offset as u32)
+            }),
             PpuNameBank::Mapper5Exram => {
                 #[cfg(feature = "mapper-all")]
                 {
@@ -137,11 +126,6 @@ impl<'a> PpuMemoryBus<'a> {
         }
     }
 
-    #[inline]
-    fn chr_bank_is_rom(&self, index: usize) -> bool {
-        self.rom_info.chr_rom_size != 0 && self.ppu.banks.pattern[index] == PpuPatternBank::Storage
-    }
-
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_read_ppu_memory")
@@ -153,21 +137,9 @@ impl<'a> PpuMemoryBus<'a> {
         if address < 0x3f00 {
             let next_buffer = if address < 0x2000 {
                 let index = usize::from(address >> 10);
-                let bank = self.ppu.banks.pattern[index];
-                if bank == PpuPatternBank::Delegated {
-                    self.host.map_or(0, |host| {
-                        host.chr_read(self.chr_offsets[index] + offset as u32)
-                    })
-                } else {
-                    let storage_offset =
-                        self.chr_offsets[index].wrapping_sub(self.chr_base) as usize;
-                    crate::nes_rom::nes_chr_storage_byte_from(
-                        self.rom_info,
-                        self.rom_image,
-                        storage_offset + offset,
-                    )
-                    .unwrap_or(0)
-                }
+                self.host.map_or(0, |host| {
+                    host.chr_read(self.chr_offsets[index] + offset as u32)
+                })
             } else {
                 let mirror = if address < 0x3000 {
                     address
@@ -201,16 +173,10 @@ impl<'a> PpuMemoryBus<'a> {
         if address < 0x2000 {
             let index = usize::from(address >> 10);
             let offset = usize::from(address & 0x3ff);
-            let bank = self.ppu.banks.pattern[index];
-            if bank == PpuPatternBank::Delegated {
-                if index < 8 && self.rom_info.chr_rom_size == 0 {
-                    if let Some(host) = self.host {
-                        host.chr_write(self.chr_offsets[index] + offset as u32, data);
-                    }
+            if index < 8 && self.rom_info.chr_rom_size == 0 {
+                if let Some(host) = self.host {
+                    host.chr_write(self.chr_offsets[index] + offset as u32, data);
                 }
-            } else if !self.chr_bank_is_rom(index) {
-                let storage_offset = self.chr_offsets[index].wrapping_sub(self.chr_base) as usize;
-                crate::nes_rom::nes_chr_storage_write(self.rom_info, storage_offset + offset, data);
             }
         } else if address < 0x3f00 {
             let mirror = if address < 0x3000 {

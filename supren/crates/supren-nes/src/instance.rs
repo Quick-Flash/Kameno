@@ -921,9 +921,14 @@ pub(crate) mod tests {
             let mut slot = NesStorage::new();
             {
                 let vm = slot.initialize(&context).unwrap();
-                assert!(vm.context().loaded_rom().is_empty());
-                assert_eq!(vm.context().nes_rom.chr_ram, [0; 0x2000]);
-                assert_eq!(vm.context().nes_rom.sram, [0; 0x2000]);
+                assert!(
+                    vm.context()
+                        .nes_ppu
+                        .banks
+                        .pattern
+                        .iter()
+                        .all(|bank| *bank == crate::nes::PpuPatternBank::Delegated)
+                );
                 vm.run_frame();
                 assert_eq!(vm.host().lines, 240);
                 assert_eq!(vm.host().audio, 735);

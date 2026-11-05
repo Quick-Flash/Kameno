@@ -162,119 +162,6 @@ pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u
     Some(host.prg_read(nes.bus.prg_base.wrapping_add(offset as u32)))
 }
 
-/// Borrow a checked range from the legacy loader's owned PRG image.
-#[cfg(not(target_os = "none"))]
-pub(crate) fn nes_prg_rom_slice_from<'a>(
-    rom_image: &'a [u8],
-    rom_info: &crate::nes::nes_rom_info,
-    offset: usize,
-    range_len: usize,
-) -> Option<&'a [u8]> {
-    let total_len = usize::from(rom_info.prg_rom_size).checked_mul(16 * 1024)?;
-    if offset.checked_add(range_len)? > total_len {
-        return None;
-    }
-    let start = usize::try_from(rom_info.prg_rom_offset)
-        .ok()?
-        .checked_add(offset)?;
-    rom_image.get(start..start.checked_add(range_len)?)
-}
-
-/// Read both planes for one row from legacy ROM or inline RAM storage.
-pub(crate) fn nes_chr_rom_row(nes: &crate::nes::nes, offset: usize) -> Option<(u8, u8)> {
-    #[cfg(not(target_os = "none"))]
-    {
-        let rom_info = &nes.nes_rom;
-        let pages = usize::from(rom_info.chr_rom_size).max(1);
-        let total_len = pages.checked_mul(8 * 1024)?;
-        let high_offset = offset.checked_add(8)?;
-        if high_offset >= total_len {
-            return None;
-        }
-        let chr = if rom_info.chr_rom_size == 0 {
-            &rom_info.chr_ram[..]
-        } else {
-            let start = usize::try_from(rom_info.chr_rom_offset).ok()?;
-            nes.rom_image
-                .as_deref()?
-                .get(start..start.checked_add(total_len)?)?
-        };
-        Some((*chr.get(offset)?, *chr.get(high_offset)?))
-    }
-    #[cfg(target_os = "none")]
-    {
-        if nes.nes_rom.chr_rom_size != 0 {
-            return None;
-        }
-        let low = *nes.nes_rom.chr_ram.get(offset)?;
-        let high = *nes.nes_rom.chr_ram.get(offset.checked_add(8)?)?;
-        Some((low, high))
-    }
-}
-
-/// Read one byte from legacy CHR ROM/RAM storage using explicit storage inputs.
-pub(crate) fn nes_chr_storage_byte_from(
-    rom_info: &crate::nes::nes_rom_info,
-    rom_image: &[u8],
-    offset: usize,
-) -> Option<u8> {
-    #[cfg(not(target_os = "none"))]
-    {
-        let total_len = usize::from(rom_info.chr_rom_size.max(1)).checked_mul(8 * 1024)?;
-        let chr = if rom_info.chr_rom_size == 0 {
-            &rom_info.chr_ram[..]
-        } else {
-            let start = usize::try_from(rom_info.chr_rom_offset).ok()?;
-            rom_image.get(start..start.checked_add(total_len)?)?
-        };
-        chr.get(offset).copied()
-    }
-    #[cfg(target_os = "none")]
-    {
-        let _ = rom_image;
-        if rom_info.chr_rom_size != 0 {
-            return None;
-        }
-        rom_info.chr_ram.get(offset).copied()
-    }
-}
-
-/// Write one byte in fixed CHR RAM storage.
-pub(crate) fn nes_chr_storage_write(
-    rom_info: &mut crate::nes::nes_rom_info,
-    offset: usize,
-    value: u8,
-) -> bool {
-    if rom_info.chr_rom_size != 0 {
-        return false;
-    }
-    if let Some(byte) = rom_info.chr_ram.get_mut(offset) {
-        *byte = value;
-        true
-    } else {
-        false
-    }
-}
-
-/// Read one byte from fixed cartridge SRAM.
-pub(crate) fn nes_sram_read(rom_info: &crate::nes::nes_rom_info, offset: usize) -> Option<u8> {
-    rom_info.sram.get(offset).copied()
-}
-
-/// Write one byte to fixed cartridge SRAM.
-pub(crate) fn nes_sram_write(
-    rom_info: &mut crate::nes::nes_rom_info,
-    offset: usize,
-    value: u8,
-) -> bool {
-    if let Some(byte) = rom_info.sram.get_mut(offset) {
-        *byte = value;
-        true
-    } else {
-        false
-    }
-}
-
 pub(crate) fn nes_rom_apply_mirror_override(nes: &mut nes) {
     match nes.nes_rom.mirror_override as i32 {
         1 => {
@@ -747,5 +634,59 @@ mod mapper_prg_rom_tests {
         mapper_write(&mut core, 0xe000, 5);
         mapper_write(&mut core, 0xf000, 4);
         assert_eq!(read_sram(&mut core, 0x6005), rom_pattern(6 * 8192 + 5));
+    }
+
+    macro_rules! mapper_numbers {
+        ($(
+            $num:literal => $module:ident if ($cfg:meta)
+                load [$($load:ident)?]
+                state [$($state:tt)*]
+            { $($hooks:tt)* }
+        ),* $(,)?) => {
+            [$( #[cfg($cfg)] $num, )*]
+        };
+    }
+
+    /// Every mapper the build includes, loaded the way the instance loader
+    /// does, leaves all eight pattern banks delegated to the host.
+    #[test]
+    fn no_mapper_leaves_a_pattern_bank_on_inline_storage() {
+        use crate::nes::PpuPatternBank;
+        let mappers = crate::mappers::with_mappers!(mapper_numbers);
+        for mapper in mappers {
+            for chr_rom_size in [0, 16] {
+                // A board that needs CHR ROM may panic on a CHR-RAM image
+                // (a zero page count); that is not a pattern-bank finding.
+                let loaded = std::panic::catch_unwind(|| {
+                    let mut core = nes_init();
+                    core.bus.host = Some(&HOST);
+                    core.nes_rom.prg_rom_size = 16;
+                    core.nes_rom.chr_rom_size = chr_rom_size;
+                    core.nes_rom.mapper_number = mapper;
+                    // Table entries without a `load` function aren't loadable.
+                    if nes_load_mapper(&mut core) != 0 {
+                        return true;
+                    }
+                    if let Some(init) = core.nes_mapper.mapper_init {
+                        init.call(&mut core);
+                    }
+                    if let Some(reapply) = core.nes_mapper.mapper_state_reapply {
+                        reapply.call(&mut core);
+                    }
+                    core.nes_ppu
+                        .banks
+                        .pattern
+                        .iter()
+                        .all(|bank| *bank == PpuPatternBank::Delegated)
+                });
+                match loaded {
+                    Ok(all_delegated) => assert!(
+                        all_delegated,
+                        "mapper {mapper} with {chr_rom_size} CHR pages left inline storage"
+                    ),
+                    Err(_) => assert_eq!(chr_rom_size, 0, "mapper {mapper} panicked"),
+                }
+            }
+        }
     }
 }

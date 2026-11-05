@@ -10,18 +10,11 @@ use crate::nes_cpu::nes_opcode;
 use crate::output::{LineJob, TileRow};
 #[cfg(not(target_os = "none"))]
 use alloc::boxed::Box;
-// Firmware always uses Host-backed cartridge RAM. Inline backing serves only
-// host-side legacy ROM loading; retaining both steals ROM-cache capacity.
-pub(crate) const INLINE_CARTRIDGE_RAM_BYTES: usize =
-    if cfg!(target_os = "none") { 0 } else { 8192 };
 
 #[repr(C)]
 pub struct nes<'a> {
     pub nes_quit: u8,
     pub scanline: u16,
-    /// Owned image for the host-only legacy loader; firmware uses Host bus.
-    #[cfg(not(target_os = "none"))]
-    pub(crate) rom_image: Option<Box<[u8]>>,
     pub nes_cpu: nes_cpu,
     /// Internal CPU RAM exposed through the CPU bus, separate from registers.
     pub cpu_ram: [u8; 2048],
@@ -38,12 +31,6 @@ pub struct nes<'a> {
     pub(crate) owned_storage: bool,
     // Cold owned ROM/RAM buffers must not force wide offsets for CPU registers.
     pub nes_rom: nes_rom_info,
-}
-#[cfg(not(target_os = "none"))]
-impl nes<'_> {
-    pub fn loaded_rom(&self) -> &[u8] {
-        self.rom_image.as_deref().unwrap_or(&[])
-    }
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -563,8 +550,7 @@ pub struct PpuBankMap {
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PpuPatternBank {
-    Storage = 0,
-    Delegated = 1,
+    Delegated = 0,
 }
 #[derive(Copy, Clone)]
 #[repr(u8)]
@@ -682,8 +668,6 @@ pub struct nes_rom_info {
     pub chr_rom_size: u16,
     pub prg_rom_offset: u32,
     pub chr_rom_offset: u32,
-    pub chr_ram: [u8; INLINE_CARTRIDGE_RAM_BYTES],
-    pub sram: [u8; INLINE_CARTRIDGE_RAM_BYTES],
     pub mapper_number: u16,
     pub mirroring_type: u8,
     pub four_screen: u8,
@@ -767,12 +751,10 @@ pub(crate) unsafe fn nes_init_in_place(destination: *mut nes<'_>) {
     unsafe {
         core::ptr::addr_of_mut!((*destination).nes_cpu.prg_banks).write([PrgBank::Unmapped; 4]);
         core::ptr::addr_of_mut!((*destination).nes_ppu.banks).write(PpuBankMap {
-            pattern: [PpuPatternBank::Storage; 8],
+            pattern: [PpuPatternBank::Delegated; 8],
             nametable: [PpuNameBank::Vram(0); 4],
         });
         core::ptr::addr_of_mut!((*destination).bus).write(BusCallbacks::empty());
-        #[cfg(not(target_os = "none"))]
-        core::ptr::addr_of_mut!((*destination).rom_image).write(None);
         crate::nes_mapper::nes_mapper_initialize_empty_in_place(core::ptr::addr_of_mut!(
             (*destination).nes_mapper
         ));
@@ -835,32 +817,14 @@ fn nes_mapper_ppu_tile_fetch(nes: &mut nes, tile: u8, address: u16) {
     }
 }
 #[inline]
-fn nes_pattern_bank(nes: &nes, slot: usize) -> PpuPatternBank {
-    nes.nes_ppu.banks.pattern[slot]
-}
-#[inline]
-fn nes_storage_chr_row(nes: &nes, slot: usize, pattern: u8, row: u8) -> Option<(u8, u8)> {
-    let offset = nes.chr_offsets[slot].wrapping_sub(nes.bus.chr_base) as usize
-        + usize::from(pattern & 0x3f) * 16
-        + usize::from(row);
-    crate::nes_rom::nes_chr_rom_row(nes, offset)
-}
-#[inline]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_capture_host_chr_row")
 )]
 fn nes_capture_host_chr_row(nes: &mut nes, slot: u8, pattern: u8, row: u8) -> Option<(u8, u8)> {
     let core = &*nes;
-    let slot = usize::from(slot);
-    // SAFETY: callers derive slots from a 0/4 pattern-table base plus a
-    // tile index in 0..4, so this fits both fixed eight-entry arrays.
-    let pattern_bank = unsafe { *core.nes_ppu.banks.pattern.get_unchecked(slot) };
-    if pattern_bank != PpuPatternBank::Delegated {
-        return None;
-    }
     let host = core.bus.host?;
-    let offset = core.chr_offsets[slot] + u32::from(pattern & 0x3f) * 16;
+    let offset = core.chr_offsets[usize::from(slot)] + u32::from(pattern & 0x3f) * 16;
     let bytes = host.chr_read_row(offset + u32::from(row));
     Some((bytes as u8, (bytes >> 8) as u8))
 }
@@ -1023,7 +987,9 @@ fn nes_extended_bg_row(nes: &nes, ex_bank: u16, pattern_id: u8, fine_y: u8) -> O
         .wrapping_mul(4096_u32)
         .wrapping_add(u32::from(pattern_id) << 4)
         .wrapping_add(u32::from(fine_y));
-    crate::nes_rom::nes_chr_rom_row(nes, address as usize)
+    let host = nes.bus.host?;
+    let bytes = host.chr_read_row(nes.bus.chr_base.wrapping_add(address));
+    Some((bytes as u8, (bytes >> 8) as u8))
 }
 // Each nibble becomes four byte masks, MSB pixel first. Keep hot lookup data
 // with the copied NES code rather than paying XIP reads for every tile.
@@ -1589,7 +1555,7 @@ mod initialization_tests {
                 .banks
                 .pattern
                 .iter()
-                .all(|bank| matches!(bank, PpuPatternBank::Storage))
+                .all(|bank| matches!(bank, PpuPatternBank::Delegated))
         );
         assert!(
             core.nes_ppu
@@ -1599,8 +1565,6 @@ mod initialization_tests {
                 .all(|bank| matches!(bank, PpuNameBank::Vram(0)))
         );
         assert_eq!(core.timing.frame_rate, 60);
-        #[cfg(not(target_os = "none"))]
-        assert!(core.rom_image.is_none());
     }
 }
 
@@ -1663,12 +1627,7 @@ fn nes_background_line<const CAPTURE: bool>(
                     .wrapping_add(u16::from(pattern_id).wrapping_mul(16))
                     .wrapping_add(u16::from(dy));
                 let slot = bg_base.wrapping_add(pattern_id >> 6);
-                let bank = nes_pattern_bank(nes, usize::from(slot));
-                if bank == PpuPatternBank::Delegated {
-                    pattern_row = nes_capture_host_chr_row(nes, slot, pattern_id, dy);
-                } else {
-                    pattern_row = nes_storage_chr_row(nes, usize::from(slot), pattern_id, dy);
-                }
+                pattern_row = nes_capture_host_chr_row(nes, slot, pattern_id, dy);
                 let attribute = crate::nes_ppu::name_bank_read(
                     nes,
                     usize::from(nametable_id),
@@ -1747,12 +1706,7 @@ fn nes_background_line<const CAPTURE: bool>(
                     .wrapping_add(u16::from(pattern_id_0).wrapping_mul(16))
                     .wrapping_add(u16::from(dy));
                 let slot_0 = bg_base.wrapping_add(pattern_id_0 >> 6);
-                let bank_0 = nes_pattern_bank(nes, usize::from(slot_0));
-                if bank_0 == PpuPatternBank::Delegated {
-                    pattern_row_0 = nes_capture_host_chr_row(nes, slot_0, pattern_id_0, dy);
-                } else {
-                    pattern_row_0 = nes_storage_chr_row(nes, usize::from(slot_0), pattern_id_0, dy);
-                }
+                pattern_row_0 = nes_capture_host_chr_row(nes, slot_0, pattern_id_0, dy);
                 let attribute_0 = crate::nes_ppu::name_bank_read(
                     nes,
                     usize::from(nametable_id),
@@ -1889,14 +1843,9 @@ fn nes_prepare_sprite_line(nes: &mut nes, scanline: u16, sprite_line: &mut sprit
                         .wrapping_add(u16::from(spr_pattern).wrapping_mul(16))
                         .wrapping_add(u16::from(dy));
                     let sprite_slot = spr_base.wrapping_add(spr_pattern >> 6);
-                    let sprite_bank = nes_pattern_bank(nes, usize::from(sprite_slot));
-                    let (sprite_bit0, sprite_bit1) = if sprite_bank == PpuPatternBank::Delegated {
+                    let (sprite_bit0, sprite_bit1) =
                         nes_capture_host_chr_row(nes, sprite_slot, spr_pattern, dy)
-                            .unwrap_or((0, 0))
-                    } else {
-                        nes_storage_chr_row(nes, usize::from(sprite_slot), spr_pattern, dy)
-                            .unwrap_or((0, 0))
-                    };
+                            .unwrap_or((0, 0));
                     let index = usize::from(sprite_line.sprite_numbers);
                     let entry = &mut sprite_line.sprite[index];
                     entry.sprite_id = i;
