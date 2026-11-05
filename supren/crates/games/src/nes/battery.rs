@@ -5,7 +5,7 @@
 //! NES battery RAM persistence.
 
 use supren_nes::instance::{Host, Nes};
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::{no_panic, panic_boundary};
 
 use crate::gameboy::store::{self, OpenError, RomFolder, RomLayout, RomName, RomStore};
 
@@ -35,14 +35,15 @@ impl Error {
     }
 }
 
-#[panic_unproven(reason = "battery file metadata reaches the SD card through RomStore")]
+#[no_panic]
 fn save_layout(store: &dyn RomStore, name: &RomName, len: usize) -> Result<RomLayout, Error> {
     let mut layout = empty_layout();
-    match store.open(RomFolder::Nes, name, &mut layout) {
+    match store::open_rom(store, RomFolder::Nes, name, &mut layout) {
         Ok(()) => {}
-        Err(OpenError::NotFound) => store
-            .open_save(RomFolder::Nes, name, len as u32, &mut layout)
-            .map_err(|_| Error::Open)?,
+        Err(OpenError::NotFound) => {
+            store::open_save_file(store, RomFolder::Nes, name, len as u32, &mut layout)
+                .map_err(|_| Error::Open)?
+        }
         Err(_) => return Err(Error::Open),
     }
     if layout.len as usize != len {
@@ -51,14 +52,14 @@ fn save_layout(store: &dyn RomStore, name: &RomName, len: usize) -> Result<RomLa
     Ok(layout)
 }
 
-#[panic_unproven(reason = "battery file reads and writes reach the SD card through RomStore")]
+#[no_panic]
 pub(super) fn load<H: Host>(
     nes: &mut Nes<'_, H>,
     store: &dyn RomStore,
     rom_name: &RomName,
 ) -> Result<(), Error> {
     let name = rom_name.save_name().ok_or(Error::BadName)?;
-    let len = nes.battery_len();
+    let len = battery_len(nes);
     let layout = save_layout(store, &name, len)?;
     let mut sector = [0; store::SECTOR];
     let mut offset = 0;
@@ -67,24 +68,23 @@ pub(super) fn load<H: Host>(
             .lba((offset / store::SECTOR) as u32)
             .ok_or(Error::Fragmented)?;
         let chunk_len = (len - offset).min(store::SECTOR);
-        if !store.read_sectors(lba, &mut sector) {
+        if !store::read_card(store, lba, &mut sector) {
             return Err(Error::Read);
         }
-        nes.load_battery_chunk(offset, &sector[..chunk_len])
-            .map_err(|_| Error::Core)?;
+        load_chunk(nes, offset, sector.get(..chunk_len).ok_or(Error::Core)?)?;
         offset += chunk_len;
     }
-    nes.finish_battery_load();
+    finish_load(nes);
     Ok(())
 }
 
-#[panic_unproven(reason = "battery file reads and writes reach the SD card through RomStore")]
+#[no_panic]
 pub(super) fn save<H: Host>(
     nes: &mut Nes<'_, H>,
     store: &dyn RomStore,
     rom_name: &RomName,
 ) -> Result<(), Error> {
-    let len = nes.battery_len();
+    let len = battery_len(nes);
     if len == 0 || !nes.battery_dirty() {
         return Ok(());
     }
@@ -97,15 +97,41 @@ pub(super) fn save<H: Host>(
             .lba((offset / store::SECTOR) as u32)
             .ok_or(Error::Fragmented)?;
         let chunk_len = (len - offset).min(store::SECTOR);
-        nes.save_battery_chunk(offset, &mut sector[..chunk_len])
-            .map_err(|_| Error::Core)?;
-        if !store.write_sectors(lba, &sector) {
+        save_chunk(nes, offset, sector.get_mut(..chunk_len).ok_or(Error::Core)?)?;
+        if !store::write_card(store, lba, &sector) {
             return Err(Error::Write);
         }
         offset += chunk_len;
     }
-    nes.mark_battery_saved();
+    mark_saved(nes);
     Ok(())
+}
+
+#[panic_boundary(reason = "reads the NES core's cartridge info (expect on a missing header)")]
+pub(super) fn battery_len<H: Host>(nes: &Nes<'_, H>) -> usize {
+    nes.battery_len()
+}
+
+#[panic_boundary(reason = "copies battery RAM into the NES core")]
+fn load_chunk<H: Host>(nes: &mut Nes<'_, H>, offset: usize, chunk: &[u8]) -> Result<(), Error> {
+    nes.load_battery_chunk(offset, chunk)
+        .map_err(|_| Error::Core)
+}
+
+#[panic_boundary(reason = "copies battery RAM out of the NES core")]
+fn save_chunk<H: Host>(nes: &mut Nes<'_, H>, offset: usize, chunk: &mut [u8]) -> Result<(), Error> {
+    nes.save_battery_chunk(offset, chunk)
+        .map_err(|_| Error::Core)
+}
+
+#[panic_boundary(reason = "tells the NES core its battery RAM was loaded")]
+fn finish_load<H: Host>(nes: &mut Nes<'_, H>) {
+    nes.finish_battery_load();
+}
+
+#[panic_boundary(reason = "tells the NES core its battery RAM was saved")]
+fn mark_saved<H: Host>(nes: &mut Nes<'_, H>) {
+    nes.mark_battery_saved();
 }
 
 #[no_panic]

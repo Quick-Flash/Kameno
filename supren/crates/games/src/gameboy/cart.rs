@@ -18,7 +18,7 @@
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use supren_gb::core::{CgbState, Gb, Host};
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::{no_panic, panic_boundary, panic_unproven};
 
 #[path = "cache.rs"]
 pub(crate) mod cache;
@@ -397,7 +397,9 @@ impl CartHost {
     }
 
     /// Writes every changed cartridge RAM page to the save file.
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
+    #[panic_boundary(
+        reason = "writes cartridge RAM pages to the card through the firmware's RomStore"
+    )]
     pub fn flush(&mut self) -> bool {
         let ok = self.cache.flush();
         if ok {
@@ -407,7 +409,9 @@ impl CartHost {
     }
 
     /// Writes one changed cartridge RAM page; `None` means none changed.
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
+    #[panic_boundary(
+        reason = "writes cartridge RAM pages to the card through the firmware's RomStore"
+    )]
     pub fn flush_one(&mut self) -> Option<bool> {
         self.cache.flush_one()
     }

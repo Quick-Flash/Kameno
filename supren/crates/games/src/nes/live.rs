@@ -16,7 +16,7 @@ use supren_nes::{
     cartridge::Region,
     instance::{HostContext, InitError, Nes},
 };
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::{no_panic, panic_boundary};
 use supren_render::Rgb444;
 
 use crate::{
@@ -178,13 +178,13 @@ impl NesLive {
         (scratch, pool)
     }
 
-    #[panic_unproven(reason = "calls the firmware's SD card through RomStore")]
+    #[no_panic]
     fn refresh_list(&mut self) {
         let Some(store) = self.store else {
             self.phase = Phase::Message("SD card unavailable");
             return;
         };
-        let listed = store.list(RomFolder::Nes, roms_mut(&mut self.storage));
+        let listed = store::list_roms(store, RomFolder::Nes, roms_mut(&mut self.storage));
         super::diag::listed(listed);
         self.phase = match listed {
             None => Phase::Message("No /NES folder on the SD card"),
@@ -203,7 +203,7 @@ impl NesLive {
         roms(&self.storage).get(self.selected).copied()
     }
 
-    #[panic_unproven(reason = "ROM initialization reads the SD card through the cache")]
+    #[no_panic]
     fn start_named(&mut self, name: RomName) {
         if self.running && !self.save_battery() {
             self.phase = Phase::Message("Battery save failed; retry exit");
@@ -223,7 +223,7 @@ impl NesLive {
             extents: [store::Extent::default(); store::EXTENTS_MAX],
             extent_count: 0,
         };
-        if let Err(error) = store.open(RomFolder::Nes, &name, &mut layout) {
+        if let Err(error) = store::open_rom(store, RomFolder::Nes, &name, &mut layout) {
             let message = match error {
                 OpenError::NotFound => "ROM file not found",
                 OpenError::Fragmented => "ROM file is fragmented: copy it again",
@@ -269,7 +269,7 @@ impl NesLive {
         // SAFETY: scratch lease keeps host context initialized and unmoved until VM drop.
         let context: &'static HostContext<NesHost> = unsafe { &*context_ptr };
         super::diag::phase(name.as_str(), "before-core-init");
-        let nes = match unsafe { Nes::init_in_place(vm, context) } {
+        let nes = match unsafe { init_core(vm, context) } {
             Ok(nes) => {
                 super::diag::phase(name.as_str(), "core-ready");
                 nes
@@ -283,7 +283,7 @@ impl NesLive {
                 return;
             }
         };
-        let battery_len = nes.battery_len();
+        let battery_len = super::battery::battery_len(nes);
         super::diag::phase(name.as_str(), "battery-load");
         if battery_len != 0
             && let Err(error) = super::battery::load(nes, store, &name)
@@ -297,12 +297,12 @@ impl NesLive {
             self.phase = Phase::Message(error.message());
             return;
         }
-        self.region = nes.cartridge().region;
-        let info = nes.cartridge();
+        let (mapper, region) = cartridge_info(nes);
+        self.region = region;
         self.palette.set_region(self.region);
         super::diag::started(
             name.as_str(),
-            info.mapper,
+            mapper,
             match self.region {
                 Region::Ntsc => "NTSC",
                 Region::Pal => "PAL",
@@ -323,7 +323,7 @@ impl NesLive {
         runner::publish(vm.as_mut_ptr(), profiler);
     }
 
-    #[panic_unproven(reason = "battery writes reach the SD card through RomStore")]
+    #[no_panic]
     fn save_battery(&mut self) -> bool {
         let Some(store) = self.store else {
             return false;
@@ -375,7 +375,7 @@ impl NesLive {
         }
     }
 
-    #[panic_unproven(reason = "writes battery RAM to SD before leaving the game")]
+    #[no_panic]
     fn leave(&mut self) -> GameRequest {
         if self.running && !self.save_battery() {
             self.phase = Phase::Message("Battery save failed; retry exit");
@@ -512,7 +512,7 @@ impl GamePlugin for NesLive {
     type Save = ();
 
     /// Whole-session value: for host-side construction only.
-    #[panic_unproven(reason = "calls the firmware's card service through rom_store")]
+    #[no_panic]
     fn new_session(ctx: SessionContext, data: &GameData<Self>) -> Self {
         let mut session = MaybeUninit::uninit();
         // SAFETY: `init_session` initializes every field but `storage`,
@@ -541,7 +541,7 @@ impl GamePlugin for NesLive {
         };
     }
 
-    #[panic_unproven(reason = "reads ROM files and initializes the NES core")]
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &GameControls,
@@ -590,11 +590,11 @@ impl GamePlugin for NesLive {
         }
     }
 
-    #[panic_unproven(reason = "acquires shared SD card and initializes selected ROM")]
+    #[no_panic]
     fn tick(&mut self, _now_ms: u64, _data: &mut GameData<Self>) -> GameRequest {
         match self.phase {
             Phase::WaitCard => {
-                if self.store.is_some_and(|store| store.acquire()) {
+                if self.store.is_some_and(store::acquire_card) {
                     self.card_held = true;
                     if let Some(name) = store::take_rom_request(RomFolder::Nes) {
                         super::diag::autostart(name.as_str(), None);
@@ -764,7 +764,7 @@ impl GamePlugin for NesLive {
 /// boards with more (up to `cartridge::CHR_RAM_MAX`), a zeroed tail of the
 /// page pool, which the ROM cache then does without. Falls back to 8 KiB when
 /// the header cannot be read; core initialization reports a bad header.
-#[panic_unproven(reason = "reads the ROM header from the SD card through RomStore")]
+#[no_panic]
 fn board_chr_ram(
     store: &'static dyn RomStore,
     layout: &RomLayout,
@@ -774,16 +774,48 @@ fn board_chr_ram(
     let mut sector = [0u8; store::SECTOR];
     let needed = layout
         .lba(0)
-        .filter(|&lba| store.read_sectors(lba, &mut sector))
-        .and_then(|_| supren_nes::cartridge::parse(&sector, layout.len as usize).ok())
-        .filter(|info| info.chr_rom_bytes == 0)
-        .map_or(0, |info| info.chr_ram_bytes);
+        .filter(|&lba| store::read_card(store, lba, &mut sector))
+        .map_or(0, |_| chr_ram_needed(&sector, layout.len as usize));
     if needed <= chr_ram.len() || needed > pool.len() {
         return (pool, chr_ram);
     }
-    let (pool, tail) = pool.split_at_mut(pool.len() - needed);
+    let split = pool.len() - needed;
+    if pool.split_at_mut_checked(split).is_none() {
+        return (pool, chr_ram);
+    }
+    let (pool, tail) = pool.split_at_mut(split);
     tail.fill(0);
     (pool, tail)
+}
+
+/// CHR RAM bytes the header in `sector` asks for, 0 when it has CHR ROM or
+/// does not parse.
+#[panic_boundary(reason = "parses the cartridge header in supren-nes")]
+fn chr_ram_needed(sector: &[u8], rom_len: usize) -> usize {
+    supren_nes::cartridge::parse(sector, rom_len)
+        .ok()
+        .filter(|info| info.chr_rom_bytes == 0)
+        .map_or(0, |info| info.chr_ram_bytes)
+}
+
+/// The loaded cartridge's mapper number and region.
+#[panic_boundary(reason = "reads the NES core's cartridge info (expect on a missing header)")]
+fn cartridge_info(nes: &Nes<'_, NesHost>) -> (u16, Region) {
+    let info = nes.cartridge();
+    (info.mapper, info.region)
+}
+
+/// Starts the core on `vm`.
+///
+/// # Safety
+/// `vm` is uninitialized and `context` outlives the machine.
+#[panic_boundary(reason = "initializes the supren-nes core")]
+unsafe fn init_core<'a>(
+    vm: &'a mut MaybeUninit<Nes<'static, NesHost>>,
+    context: &'static HostContext<NesHost>,
+) -> Result<&'a mut Nes<'static, NesHost>, InitError> {
+    // SAFETY: the caller's contract.
+    unsafe { Nes::init_in_place(vm, context) }
 }
 
 /// Core serializes controller 1 from bit 15 (A) through bit 8 (Right).

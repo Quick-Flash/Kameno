@@ -8,7 +8,7 @@
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use supren_no_panic::no_panic;
+use supren_no_panic::{no_panic, panic_boundary};
 
 /// Longest ROM file name, in bytes, that the browser lists.
 pub const NAME_MAX: usize = 100;
@@ -247,6 +247,53 @@ pub fn rom_store() -> Option<&'static dyn RomStore> {
     // SAFETY: only `set_rom_store` writes non-null values, from a
     // `&'static &'static dyn RomStore`.
     unsafe { store.as_ref() }.copied()
+}
+
+/// The card calls below are the only places a session reaches the firmware's
+/// SD stack (`embedded-fatfs`, `sdspi`) through the `dyn` store. Each is a
+/// panic boundary so the session logic around it stays proven; card I/O
+/// happens at menu time and when saving, never per frame.
+#[panic_boundary(reason = "asks the firmware's card service for the card (dyn call)")]
+pub fn acquire_card(store: &dyn RomStore) -> bool {
+    store.acquire()
+}
+
+#[panic_boundary(reason = "lists a folder through the firmware's SD card stack (dyn call)")]
+pub fn list_roms(store: &dyn RomStore, folder: RomFolder, names: &mut [RomName]) -> Option<usize> {
+    store.list(folder, names)
+}
+
+#[panic_boundary(reason = "maps a file through the firmware's SD card stack (dyn call)")]
+pub fn open_rom(
+    store: &dyn RomStore,
+    folder: RomFolder,
+    name: &RomName,
+    layout: &mut RomLayout,
+) -> Result<(), OpenError> {
+    store.open(folder, name, layout)
+}
+
+#[panic_boundary(
+    reason = "creates or maps a save file through the firmware's SD card stack (dyn call)"
+)]
+pub fn open_save_file(
+    store: &dyn RomStore,
+    folder: RomFolder,
+    name: &RomName,
+    len: u32,
+    layout: &mut RomLayout,
+) -> Result<(), OpenError> {
+    store.open_save(folder, name, len, layout)
+}
+
+#[panic_boundary(reason = "reads sectors through the firmware's SD card stack (dyn call)")]
+pub fn read_card(store: &dyn RomStore, lba: u32, out: &mut [u8]) -> bool {
+    store.read_sectors(lba, out)
+}
+
+#[panic_boundary(reason = "writes sectors through the firmware's SD card stack (dyn call)")]
+pub fn write_card(store: &dyn RomStore, lba: u32, data: &[u8]) -> bool {
+    store.write_sectors(lba, data)
 }
 
 #[cfg(test)]

@@ -28,8 +28,8 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::Alignment;
 use multi_mono_font::MultiMonoTextStyle;
-use supren_gb::core::GbInitError;
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_gb::core::{Gb, GbInitError};
+use supren_no_panic::{no_panic, panic_boundary};
 use supren_render::Rgb444;
 use supren_render::raw_pixels::PixelRow;
 use supren_render::text::draw_text;
@@ -40,7 +40,7 @@ use crate::ui::display::{
     ACCENT_TITLE, BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
 };
 use crate::ui::game_theme::{draw_title_text, fill};
-use cart::{HEIGHT, Machine, ROW_BYTES};
+use cart::{CartHost, HEIGHT, Machine, ROW_BYTES};
 use store::{LIST_MAX, OpenError, RomFolder, RomLayout, RomName, RomStore};
 
 /// Scaled picture: 240×216, centered vertically.
@@ -55,6 +55,45 @@ const LIST_ROWS: usize = 18;
 #[no_panic]
 pub fn request_rom(name: &[u8]) -> bool {
     store::request_rom(RomFolder::GameBoy, name)
+}
+
+/// Resets the machine, loads the ROM and starts the core. Returns the save
+/// RAM length and whether the cartridge has an MBC3 clock.
+#[panic_boundary(
+    reason = "initializes the supren-gb core and reads the ROM header through the card cache"
+)]
+fn init_core(
+    gb: &mut Gb<CartHost>,
+    layout: RomLayout,
+    name: RomName,
+) -> Result<(usize, bool), &'static str> {
+    gb.reinit();
+    supren_gb::apu::minigb_apu_audio_init(&mut gb.apu);
+    if gb.host.load(layout, name).is_err() {
+        return Err("ROM too large");
+    }
+    match gb.init() {
+        GbInitError::NoError => {}
+        GbInitError::CartridgeUnsupported => return Err("Cartridge type not supported"),
+        GbInitError::InvalidChecksum => return Err("Bad ROM header checksum"),
+    }
+    let ram_len = gb.get_save_size() as usize;
+    let has_rtc = matches!(
+        supren_gb::core::Host::rom_read(&mut gb.host, 0x147),
+        0x0f | 0x10
+    );
+    Ok((ram_len, has_rtc))
+}
+
+/// Bytes of cartridge RAM the loaded ROM's header declares.
+#[panic_boundary(reason = "reads the ROM header through the card cache")]
+fn save_size(gb: &mut Gb<CartHost>) -> usize {
+    gb.get_save_size() as usize
+}
+
+#[panic_boundary(reason = "initializes the supren-gb LCD state")]
+fn init_lcd(gb: &mut Gb<CartHost>) {
+    gb.init_lcd();
 }
 
 #[no_panic]
@@ -147,7 +186,7 @@ impl GameBoyLive {
     }
 
     /// Lets the runner run the machine.
-    #[panic_unproven(reason = "calls the firmware's waker, outside the panic policy")]
+    #[no_panic]
     fn publish(&mut self) {
         if let Some(gb) = self.gb.as_mut_ptr() {
             runner::publish(gb);
@@ -169,7 +208,7 @@ impl GameBoyLive {
         self.gb.get()?.host.names()?.get(index).copied()
     }
 
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
+    #[no_panic]
     fn refresh_list(&mut self) {
         let Some(store) = self.store() else {
             return;
@@ -185,7 +224,7 @@ impl GameBoyLive {
         let Some(names) = gb.host.names_mut() else {
             return;
         };
-        let listed = store.list(RomFolder::GameBoy, names);
+        let listed = store::list_roms(store, RomFolder::GameBoy, names);
         diag::listed(listed);
         self.phase = match listed {
             None => Phase::Message("No /GB folder on the SD card"),
@@ -199,9 +238,7 @@ impl GameBoyLive {
         self.stamp = self.stamp.wrapping_add(1);
     }
 
-    #[panic_unproven(
-        reason = "calls into supren-gb and the firmware's RomStore, outside the panic policy"
-    )]
+    #[no_panic]
     fn start(&mut self, request: diag::Request) {
         self.revoke();
         diag::starting();
@@ -226,7 +263,7 @@ impl GameBoyLive {
             extent_count: 0,
         };
         self.stamp = self.stamp.wrapping_add(1);
-        let opened = store.open(RomFolder::GameBoy, &name, &mut layout);
+        let opened = store::open_rom(store, RomFolder::GameBoy, &name, &mut layout);
         diag::opened(name.as_str(), opened.is_ok(), layout.extent_count);
         if let Err(error) = opened {
             self.phase = Phase::Message(match error {
@@ -236,28 +273,13 @@ impl GameBoyLive {
             });
             return;
         }
-        gb.reinit();
-        supren_gb::apu::minigb_apu_audio_init(&mut gb.apu);
-        if gb.host.load(layout, name).is_err() {
-            self.phase = Phase::Message("ROM too large");
-            return;
-        }
-        match gb.init() {
-            GbInitError::NoError => {}
-            GbInitError::CartridgeUnsupported => {
-                self.phase = Phase::Message("Cartridge type not supported");
+        let (ram_len, has_rtc) = match init_core(gb, layout, name) {
+            Ok(header) => header,
+            Err(message) => {
+                self.phase = Phase::Message(message);
                 return;
             }
-            GbInitError::InvalidChecksum => {
-                self.phase = Phase::Message("Bad ROM header checksum");
-                return;
-            }
-        }
-        let ram_len = gb.get_save_size() as usize;
-        let has_rtc = matches!(
-            supren_gb::core::Host::rom_read(&mut gb.host, 0x147),
-            0x0f | 0x10
-        );
+        };
         // Cartridge RAM lives in `<rom>.sav` (then the clock, if any).
         let save_len = ram_len + if has_rtc { RTC_FOOTER } else { 0 };
         let mut save = None;
@@ -268,7 +290,13 @@ impl GameBoyLive {
                 extent_count: 0,
             };
             let opened = name.save_name().map(|file| {
-                store.open_save(RomFolder::GameBoy, &file, save_len as u32, &mut layout)
+                store::open_save_file(
+                    store,
+                    RomFolder::GameBoy,
+                    &file,
+                    save_len as u32,
+                    &mut layout,
+                )
             });
             if opened != Some(Ok(())) {
                 self.phase = Phase::Message("Could not open the save file");
@@ -283,7 +311,7 @@ impl GameBoyLive {
         let mut sector = [0u8; store::SECTOR];
         if has_rtc
             && let Some(lba) = gb.host.save_lba(ram_len)
-            && store.read_sectors(lba, &mut sector)
+            && store::read_card(store, lba, &mut sector)
             && let Some(footer) = sector.first_chunk::<RTC_FOOTER>()
         {
             let (real, latched) = rtc_from_footer(footer);
@@ -294,7 +322,7 @@ impl GameBoyLive {
         gb.host.ram_dirty = false;
         gb.host.ram_written = false;
         runner::RAM_DIRTY.store(false, Ordering::SeqCst);
-        gb.init_lcd();
+        init_lcd(gb);
         runner::JOYPAD.store(0xff, Ordering::SeqCst);
         runner::RAM_QUIET_FRAMES.store(0, Ordering::SeqCst);
         self.first_draws = 0;
@@ -311,9 +339,7 @@ impl GameBoyLive {
 
     /// Starts the listed ROM called `name`, if there is one (with the
     /// device tools' `#input`/`#profile` suffixes, see `diag`).
-    #[panic_unproven(
-        reason = "calls into supren-gb and the firmware's RomStore, outside the panic policy"
-    )]
+    #[no_panic]
     fn start_named(&mut self, name: &RomName) {
         let mut name = *name;
         let request = diag::parse_request(&mut name);
@@ -342,7 +368,7 @@ impl GameBoyLive {
 
     /// Writes battery RAM to `<rom>.sav` if it changed. The runner must
     /// not be running the machine.
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
+    #[no_panic]
     fn save(&mut self) {
         let Some(gb) = self.gb.get_mut() else {
             return;
@@ -350,14 +376,14 @@ impl GameBoyLive {
         let mut saved = gb.host.flush();
         if self.has_rtc {
             // The footer's sector; the bytes after it are past the file's end.
-            let ram_len = gb.get_save_size() as usize;
+            let ram_len = save_size(gb);
             let mut sector = [0u8; store::SECTOR];
             if let (Some(lba), Some(footer)) = (
                 gb.host.save_lba(ram_len),
                 sector.first_chunk_mut::<RTC_FOOTER>(),
             ) {
                 *footer = rtc_footer(&gb.rtc_real, &gb.rtc_latched);
-                saved &= gb.host.store().write_sectors(lba, &sector);
+                saved &= store::write_card(gb.host.store(), lba, &sector);
             }
         }
         if saved {
@@ -366,7 +392,7 @@ impl GameBoyLive {
     }
 
     /// Saves, hands the card back, and leaves; entering again resumes.
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
+    #[no_panic]
     fn leave(&mut self) -> GameRequest {
         let resume = self.phase == Phase::Playing;
         if resume {
@@ -623,7 +649,7 @@ impl GamePlugin for GameBoyLive {
         }
     }
 
-    #[panic_unproven(reason = "calls the firmware's RomStore, outside the panic policy")]
+    #[no_panic]
     fn handle_input(
         &mut self,
         c: &GameControls,
@@ -677,13 +703,11 @@ impl GamePlugin for GameBoyLive {
     }
 
     #[inline(never)]
-    #[panic_unproven(
-        reason = "calls into supren-gb and the firmware's RomStore, outside the panic policy"
-    )]
+    #[no_panic]
     fn tick(&mut self, _now_ms: u64, _data: &mut GameData<Self>) -> GameRequest {
         match self.phase {
             Phase::WaitCard { resume } => {
-                if self.store().is_some_and(|store| store.acquire()) {
+                if self.store().is_some_and(store::acquire_card) {
                     if let Some(name) = take_autostart() {
                         self.refresh_list();
                         self.start_named(&name);

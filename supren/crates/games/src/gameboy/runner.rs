@@ -13,7 +13,7 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, Ordering::SeqCst};
 use supren_gb::core::Gb;
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::{no_panic, panic_boundary, panic_unproven};
 
 use super::cart::CartHost;
 use super::diag;
@@ -68,7 +68,7 @@ pub fn set_waker(wake: fn()) {
     WAKE.store(wake as *mut (), SeqCst);
 }
 
-#[panic_unproven(reason = "calls the firmware's waker, outside the panic policy")]
+#[panic_boundary(reason = "calls the firmware's waker, outside the panic policy")]
 fn wake() {
     let wake = WAKE.load(SeqCst);
     if !wake.is_null() {
@@ -80,7 +80,7 @@ fn wake() {
 
 /// Starts running `gb` from now. It must stay valid and untouched by
 /// anything else until [`revoke`] returns.
-#[panic_unproven(reason = "calls the firmware's waker, outside the panic policy")]
+#[no_panic]
 pub(super) fn publish(gb: *mut Gb<CartHost>) {
     RESTART_CLOCK.store(true, SeqCst);
     ACTIVE.store(gb, SeqCst);

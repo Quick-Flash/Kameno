@@ -17,7 +17,7 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, AtomicU32, Ordering::SeqCst};
 use embassy_time::Instant;
 use supren_nes::instance::Nes;
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::{no_panic, panic_boundary, panic_unproven};
 
 use super::diag;
 use super::host::NesHost;
@@ -58,7 +58,7 @@ pub fn set_waker(wake: fn()) {
     WAKE.store(wake as *mut (), SeqCst);
 }
 
-#[panic_unproven(reason = "calls the firmware's waker, outside the panic policy")]
+#[panic_boundary(reason = "calls the firmware's waker, outside the panic policy")]
 fn wake() {
     let wake = WAKE.load(SeqCst);
     if !wake.is_null() {
@@ -71,7 +71,7 @@ fn wake() {
 /// Starts running `nes` on display frame requests, sampling into
 /// `profiler`. Both must stay valid and untouched by anything else until
 /// [`revoke`] returns.
-#[panic_unproven(reason = "calls the firmware's waker, outside the panic policy")]
+#[no_panic]
 pub(super) fn publish(nes: *mut Nes<'static, NesHost>, profiler: *mut diag::Samples) {
     PROFILER.store(profiler, SeqCst);
     // SAFETY: the runner is not using `STATE`: no machine is published.
