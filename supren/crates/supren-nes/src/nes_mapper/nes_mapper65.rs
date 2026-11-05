@@ -53,7 +53,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_reload: 0,
     };
     let num_8k = nes.nes_rom.prg_rom_size.wrapping_mul(2);
-    state(&mut nes.nes_mapper.state).prg[2_usize] = (num_8k as u32).wrapping_sub(2_u32) as u8;
+    state(&mut nes.nes_mapper.state).prg[2_usize] = num_8k.wrapping_sub(2) as u8;
     nes_load_prgrom_8k(
         0_u8,
         state_ref(&nes.nes_mapper.state).prg[0_usize] as u16,
@@ -111,11 +111,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             );
         }
         36867 => {
-            state(&mut nes.nes_mapper.state).irq_enable = (if data as u32 & 0x80_u32 != 0 {
-                1_u32
-            } else {
-                0_u32
-            }) as u8;
+            state(&mut nes.nes_mapper.state).irq_enable =
+                (if data & 0x80 != 0 { 1_u32 } else { 0_u32 }) as u8;
             nes.nes_cpu.irq_pending = 0_u8;
         }
         36868 => {

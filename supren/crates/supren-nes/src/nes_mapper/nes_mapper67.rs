@@ -44,12 +44,12 @@ pub struct nes_mapper67_t {
 pub const NES_OK: i32 = 0_i32;
 #[inline]
 fn mapper67_load_chr2k(nes: &mut nes, slot: u8, bank: u8) {
-    let num_1k: u16 = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16;
-    if num_1k as u32 == 0_u32 {
+    let num_1k: u16 = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+    if num_1k == 0 {
         return;
     }
     nes_load_chrrom_1k(
-        (slot as u32).wrapping_mul(2_u32) as u8,
+        slot.wrapping_mul(2),
         (bank as u32)
             .wrapping_mul(2_u32)
             .wrapping_rem(num_1k as u32) as u16,
@@ -71,20 +71,16 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_counter: 0,
     };
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(
-        1_u8,
-        (nes.nes_rom.prg_rom_size as u32).wrapping_sub(1_u32) as u16,
-        nes,
-    );
+    nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
     let mut i: u8 = 0_u8;
-    while (i as u32) < 4_u32 {
+    while i < 4 {
         mapper67_load_chr2k(nes, i, i);
         i = i.wrapping_add(1);
     }
     nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xf800_u32 {
+    match address & 0xf800 {
         34816 => {
             mapper67_load_chr2k(nes, 0_u8, data);
         }
@@ -114,7 +110,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             m.irq_latch = 0_u8;
             nes.nes_cpu.irq_pending = 0_u8;
         }
-        59392 => match data as u32 & 3_u32 {
+        59392 => match data & 3 {
             0 => {
                 nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
             }

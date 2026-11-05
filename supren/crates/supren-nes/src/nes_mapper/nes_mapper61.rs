@@ -34,10 +34,10 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
             },
         );
     }
-    if address as u32 & 0x8_u32 != 0 {
+    if address & 0x8 != 0 {
         nes_load_prgrom_32k(0_u8, (address >> 1) & 0x7, nes);
     } else {
-        let b: u16 = (address as u32 & 0xf_u32) as u16;
+        let b: u16 = address & 0xf;
         nes_load_prgrom_16k(0_u8, b, nes);
         nes_load_prgrom_16k(1_u8, b, nes);
     };

@@ -77,8 +77,8 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    m.mode = (address as u32 & 0x3fff_u32) as u16;
-    m.bank = (data as u32 & 0x3_u32) as u8;
+    m.mode = address & 0x3fff;
+    m.bank = data & 0x3;
     mapper62_sync(nes);
 }
 pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {

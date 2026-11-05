@@ -58,7 +58,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
     if mirror_control != 0 {
-        if data as u32 & 0x80_u32 != 0 {
+        if data & 0x80 != 0 {
             state(&mut nes.nes_mapper.state).mirroring_control = 1_u8;
         }
         if state_ref(&nes.nes_mapper.state).mirroring_control != 0 {

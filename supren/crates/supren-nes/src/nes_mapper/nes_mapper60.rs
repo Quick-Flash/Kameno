@@ -18,8 +18,8 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    let bank: u8 = (address as u32 & 0x7_u32) as u8;
-    if address as u32 & 0x8_u32 != 0 {
+    let bank: u8 = (address & 0x7) as u8;
+    if address & 0x8 != 0 {
         nes_load_prgrom_32k(0_u8, bank as u16, nes);
     } else {
         nes_load_prgrom_16k(0_u8, bank as u16, nes);

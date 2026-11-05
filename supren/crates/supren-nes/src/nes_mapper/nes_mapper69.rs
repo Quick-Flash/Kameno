@@ -120,7 +120,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         }
         8 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.prg6_bank = (data as u32 & 0x3f_u32) as u8;
+            m.prg6_bank = data & 0x3f;
             m.prg6_ram_en = (data >> 6) & 1;
         }
         9 => {

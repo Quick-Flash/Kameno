@@ -60,7 +60,7 @@ fn mapper57_update(nes: &mut nes) {
     if reg1 & 0x10 != 0 {
         let bank: u16 = u16::from((reg1 >> 5) & 0x6);
         nes_load_prgrom_16k(0_u8, bank, nes);
-        nes_load_prgrom_16k(1_u8, (bank as u32).wrapping_add(1_u32) as u16, nes);
+        nes_load_prgrom_16k(1_u8, bank.wrapping_add(1), nes);
     } else {
         let bank_0: u16 = u16::from((reg1 >> 5) & 0x7);
         nes_load_prgrom_16k(0_u8, bank_0, nes);
@@ -72,7 +72,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper57_update(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0x8800_u32 {
+    match address & 0x8800 {
         32768 => {
             state(&mut nes.nes_mapper.state).reg[0_usize] = data;
         }

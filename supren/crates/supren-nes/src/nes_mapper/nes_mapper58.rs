@@ -24,8 +24,8 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     }
 }
 fn nes_mapper_apply(nes: &mut nes, address: u16) {
-    let prg_bank: u8 = (address as u32 & 0x7_u32) as u8;
-    if address as u32 & 0x40_u32 != 0 {
+    let prg_bank: u8 = (address & 0x7) as u8;
+    if address & 0x40 != 0 {
         nes_load_prgrom_16k(0_u8, prg_bank as u16, nes);
         nes_load_prgrom_16k(1_u8, prg_bank as u16, nes);
     } else {

@@ -46,8 +46,8 @@ pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
 #[inline]
 fn mapper68_load_chr2k(nes: &mut nes, slot: u8, bank: u8) {
-    let num_1k: u16 = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16;
-    if num_1k as u32 == 0_u32 {
+    let num_1k: u16 = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+    if num_1k == 0 {
         return;
     }
     nes_load_chrrom_1k(
@@ -86,7 +86,7 @@ fn mapper68_update_nt(nes: &mut nes) {
         return;
     }
     let num_1k: u16 = u16::from(nes.nes_rom.chr_rom_size).wrapping_mul(8);
-    if num_1k as u32 == 0_u32 {
+    if num_1k == 0 {
         return;
     }
     let m = state_ref(&nes.nes_mapper.state);
