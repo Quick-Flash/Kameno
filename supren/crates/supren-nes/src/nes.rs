@@ -4,9 +4,6 @@
 
 use crate::bus::BusCallbacks;
 use crate::nes_apu::nes_apu_frame;
-#[cfg(not(target_os = "none"))]
-use crate::nes_cpu::nes_cpu_reset;
-use crate::nes_cpu::nes_opcode;
 use crate::output::{LineJob, TileRow};
 #[cfg(not(target_os = "none"))]
 use alloc::boxed::Box;
@@ -2312,7 +2309,7 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
             host.draw_line(nes, scanline, &draw_target, line_mask);
             nes.nes_draw_data = draw_target;
         }
-        nes_opcode(nes, u16::from(nes.timing.line_split));
+        nes.run_cpu(u16::from(nes.timing.line_split));
         if nes.ppu.mask.show_background() || nes.ppu.mask.show_sprites() {
             nes.ppu.oam_addr = 0_u8;
             if nes.ppu.v.fine_y() < 7 {
@@ -2335,10 +2332,7 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
             );
         }
         nes.mapper_hsync();
-        nes_opcode(
-            nes,
-            scanline_ticks.wrapping_sub(u16::from(nes.timing.line_split)),
-        );
+        nes.run_cpu(scanline_ticks.wrapping_sub(u16::from(nes.timing.line_split)));
         if nes.scanline % u16::from(nes.timing.apu_frame_divisor)
             == u16::from(nes.timing.apu_frame_divisor.wrapping_sub(1))
         {
@@ -2360,7 +2354,7 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
         dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
         scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
     }
-    nes_opcode(nes, scanline_ticks_0);
+    nes.run_cpu(scanline_ticks_0);
     nes.ppu
         .status
         .set(crate::registers::PpuStatus::VBLANK, true);
@@ -2377,7 +2371,7 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
             dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
             scanline_ticks_1 = scanline_ticks_1.wrapping_add(1);
         }
-        nes_opcode(nes, scanline_ticks_1);
+        nes.run_cpu(scanline_ticks_1);
         i = i.wrapping_add(1);
     }
     nes.ppu.status = crate::registers::PpuStatus::from_bits(0_u8);
@@ -2389,14 +2383,11 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
     }
     if nes.cart.rom.mapper_number == 4 {
         // MMC3 approximation includes pre-render A12 rise at scanline split.
-        nes_opcode(nes, u16::from(nes.timing.line_split));
+        nes.run_cpu(u16::from(nes.timing.line_split));
         nes.mapper_hsync();
-        nes_opcode(
-            nes,
-            scanline_ticks_2.wrapping_sub(u16::from(nes.timing.line_split)),
-        );
+        nes.run_cpu(scanline_ticks_2.wrapping_sub(u16::from(nes.timing.line_split)));
     } else {
-        nes_opcode(nes, scanline_ticks_2);
+        nes.run_cpu(scanline_ticks_2);
     }
     if nes.ppu.mask.show_background() || nes.ppu.mask.show_sprites() {
         nes.ppu.v = crate::registers::PpuAddress::from_bits(nes.ppu.t.bits());
@@ -2612,7 +2603,7 @@ pub(crate) fn run_frame(nes: &mut Machine, dot_remainder: u8) -> u8 {
 #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.nes.nes_run"))]
 #[cfg(not(target_os = "none"))]
 pub fn nes_run(nes: &mut Machine) {
-    nes_cpu_reset(nes);
+    nes.reset_cpu();
     let mut dot_remainder: u8 = 0_u8;
     while nes.nes_quit == 0 {
         dot_remainder = run_frame(nes, dot_remainder);

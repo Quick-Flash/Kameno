@@ -62,6 +62,7 @@ Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
 | Slice | bg | spr | apu | mmc1 | mmc3 | ramfunc |
 | ----- | -: | --: | --: | ---: | ---: | ------: |
 | cartridge | 4,730,291 | 5,442,660 | 4,785,172 | 6,272,463 | 5,059,075 | 26,910 |
+| cpu bus | 4,744,693 | 5,465,072 | 4,799,964 | 6,276,601 | 5,079,014 | 27,946 |
 
 - **cartridge**: `Cartridge` (PRG window with the fetch cache, CHR offsets,
   `write_burst`, host bases, `Mapper`, `RomInfo`) and `Interrupts` leave `Cpu`
@@ -71,6 +72,15 @@ Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
   are on `Cartridge` and take `MapperLinks` (IRQ line, PPU, and APU and
   scanline in the all-mapper build). `Machine::mapper_*` are one-line wrappers
   for the system glue.
+- **cpu bus**: `CpuBus` (internal RAM, PPU, APU, cartridge, interrupt lines,
+  joypads) is built by `Machine::cpu_bus` next to `&mut Cpu`; `nes_opcode`,
+  the addressing modes, read-modify-write, stack, interrupts, OAM DMA and the
+  bus reads and writes take `(cpu, bus)` instead of `&mut Machine`. The old
+  `CpuBus` trait over RAM is `Memory`. `Machine::run_cpu` and `reset_cpu` are
+  the glue. Two pointers instead of one made `nes_opcode` 13.5 -> 17.6 KB
+  (`ramfunc` 31.1 KB, over the Game Boy's 29.5 KB the overlay is sized by);
+  `nes_abs` out of line (`#[inline(never)]`) brings it to 27.9 KB for +1.9%
+  instructions, still below the task 8 numbers.
 
 ## Phase 1 outcome (2026-11-04)
 

@@ -285,36 +285,40 @@ impl<'a> Machine<'a> {
         cart.mapper_state_reapply(links)
     }
 
+    #[cfg(feature = "mapper-all")]
+    #[inline(always)]
+    pub(crate) fn mapper_render_screen(&mut self, mode: u8) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_render_screen(links, mode)
+    }
+
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mapper_write(&mut self, address: u16, data: u8) {
         let (cart, links) = self.mapper_links();
         cart.mapper_write(links, address, data)
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mapper_apu(&mut self, address: u16, data: u8) {
         let (cart, links) = self.mapper_links();
         cart.mapper_apu(links, address, data)
     }
 
-    #[cfg(feature = "mapper-all")]
-    #[inline(always)]
-    pub(crate) fn mapper_read_apu(&mut self, address: u16) -> u8 {
-        let (cart, links) = self.mapper_links();
-        cart.mapper_read_apu(links, address)
-    }
-
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mapper_cpu_clock(&mut self, cycles: u16) {
         let (cart, links) = self.mapper_links();
         cart.mapper_cpu_clock(links, cycles)
     }
 
+    #[cfg(test)]
     #[cfg(feature = "mapper-all")]
     #[inline(always)]
-    pub(crate) fn mapper_render_screen(&mut self, mode: u8) {
+    pub(crate) fn mapper_read_sram(&mut self, address: u16) -> Option<u8> {
         let (cart, links) = self.mapper_links();
-        cart.mapper_render_screen(links, mode)
+        cart.mapper_read_sram(links, address)
     }
 
     /// The active mapper's registers and a view of the rest.
@@ -329,27 +333,6 @@ impl<'a> Machine<'a> {
     pub(crate) fn mapper_deinit(&mut self) {
         let (cart, links) = self.mapper_links();
         cart.mapper_deinit(links)
-    }
-
-    #[cfg(feature = "mapper-all")]
-    #[inline(always)]
-    pub(crate) fn mapper_io_write(&mut self, address: u16, data: u8) {
-        let (cart, links) = self.mapper_links();
-        cart.mapper_io_write(links, address, data)
-    }
-
-    #[cfg(feature = "mapper-all")]
-    #[inline(always)]
-    pub(crate) fn mapper_sram(&mut self, address: u16, data: u8) {
-        let (cart, links) = self.mapper_links();
-        cart.mapper_sram(links, address, data)
-    }
-
-    #[cfg(feature = "mapper-all")]
-    #[inline(always)]
-    pub(crate) fn mapper_read_sram(&mut self, address: u16) -> Option<u8> {
-        let (cart, links) = self.mapper_links();
-        cart.mapper_read_sram(links, address)
     }
 
     #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.hooks.ppu"))]

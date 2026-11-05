@@ -15,7 +15,6 @@ use std::{
 
 use crate::cpu_test_bus::{self, BusAccess, FlatBus};
 use crate::nes::Machine;
-use crate::nes_cpu::nes_opcode;
 
 const VECTOR_FILE_COUNT: usize = 256;
 const VECTORS_PER_FILE: usize = 10_000;
@@ -299,7 +298,7 @@ fn run_case(
     {
         let _active = cpu_test_bus::activate(bus);
         // SAFETY: every CPU access goes to the active flat bus.
-        nes_opcode(&mut *nes, 1);
+        nes.run_cpu(1);
     }
     let elapsed = usize::from(nes.cpu.cycles.wrapping_add(1));
 

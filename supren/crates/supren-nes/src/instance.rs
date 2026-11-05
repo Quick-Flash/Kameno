@@ -396,7 +396,7 @@ impl<'a, H: Host> Nes<'a, H> {
         core.cart.rom.mirroring_type = u8::from(info.mirroring == cartridge::Mirroring::Vertical);
         core.cart.rom.four_screen = u8::from(info.four_screen);
         core.cart.rom.save_ram = u8::from(info.battery);
-        nes_cpu::nes_cpu_init(core);
+        nes_cpu::nes_cpu_init(&mut core.cpu);
         // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
         let mut crc = 0xffff_ffff;
         for (offset, len) in [
@@ -436,7 +436,7 @@ impl<'a, H: Host> Nes<'a, H> {
         core.mapper_init();
         nes_rom::nes_rom_apply_mirror_override(core);
         Self::apply_trainer(context);
-        nes_cpu::nes_cpu_reset(core);
+        core.reset_cpu();
         Ok(())
     }
 
