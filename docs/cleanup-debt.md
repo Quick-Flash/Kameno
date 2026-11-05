@@ -27,7 +27,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
 | 10 | ~~Board quirks that don't work on device~~ | Mappers 31, 176 | Done (`f6bce79`): kept out of the firmware until routed through the host | — |
 | 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
-| 12 | ~~`no-panic` still fails (2 functions)~~ | Game Boy and NES sessions | Done (`6791c03`, `8801701`): 21 `#[panic_boundary]` functions (remaining debt) | — |
+| 12 | ~~`no-panic` still fails (2 functions)~~ | Game Boy and NES sessions | Done (`6791c03`, `8801701`): 21 `#[panic_boundary]` functions, 14 after Phase 3 task 2 | — |
 | 13 | ~~New lint suppressions~~ | `supren-games`, `supren-core` | Done (`1ee6eba`, `ee33d4e`); C-port allows go with item 3 | — |
 | 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
 
@@ -283,18 +283,23 @@ on the calls into card and core code (`docs/cleanup-phase2.md` task 5).
 functions. The sessions' `tick`, `handle_input`, `refresh_list`, `start`,
 `start_named`, `save`, `save_battery`, `leave` and the battery `load`/`save`
 are now `#[no_panic]`, as are the runners' `publish`. 21
+`#[panic_boundary]` functions were the first debt; Phase 3 task 2 proved
+`chr_ram_needed`, `cartridge_info`, `battery_len`, `load_chunk`,
+`save_chunk`, `mark_saved` and `init_lcd` (`Nes::battery_len` and the new
+`Nes::cartridge_info` return a value instead of `expect`ing; the chunk
+copies use `try_borrow_mut` and a `BatteryError::HostBusy`). 14
 `#[panic_boundary]` functions remain as the debt, each a thin wrapper
 around one call into the card or a core:
 
 - Card (`gameboy/store.rs`, shared by both sessions): `acquire_card`,
   `list_roms`, `open_rom`, `open_save_file`, `read_card`, `write_card`
   (`dyn RomStore` calls).
-- Game Boy: `gameboy/cart.rs` `CartHost::flush`, `CartHost::flush_one`;
-  `gameboy/mod.rs` `init_core`, `save_size`, `init_lcd`;
+- Game Boy: `gameboy/cart.rs` `CartHost::flush`, `CartHost::flush_one`
+  (card writes); `gameboy/mod.rs` `init_core` (core init, ROM reads),
+  `save_size` (reads the header through the card cache);
   `gameboy/runner.rs` `wake`.
-- NES: `nes/battery.rs` `battery_len`, `load_chunk`, `save_chunk`,
-  `finish_load`, `mark_saved`; `nes/live.rs` `chr_ram_needed`,
-  `cartridge_info`, `init_core`; `nes/runner.rs` `wake`.
+- NES: `nes/battery.rs` `finish_load` (copies the trainer from ROM, a
+  card-cache read); `nes/live.rs` `init_core`; `nes/runner.rs` `wake`.
 
 Removing them belongs to proving the `supren-nes` and `supren-gb` entry
 points (item 3 style work) or to card I/O on its own task.

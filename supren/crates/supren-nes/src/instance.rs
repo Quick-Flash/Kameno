@@ -62,6 +62,8 @@ pub enum BatteryError {
         len: usize,
         expected: usize,
     },
+    /// The host is already borrowed; nothing in the core does that.
+    HostBusy,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -503,7 +505,12 @@ impl<'a, H: Host> Nes<'a, H> {
         unsafe(link_section = ".nes_ramfunc.instance.cartridge")
     )]
     pub fn cartridge(&self) -> CartridgeInfo {
-        self.context.info.get().expect("cartridge info initialized")
+        self.cartridge_info().expect("cartridge info initialized")
+    }
+
+    /// The loaded cartridge's header info; `None` only before init finishes.
+    pub fn cartridge_info(&self) -> Option<CartridgeInfo> {
+        self.context.info.get()
     }
 
     /// Number of raw PRG NVRAM bytes in conventional `.sav` data.
@@ -511,8 +518,7 @@ impl<'a, H: Host> Nes<'a, H> {
         self.context
             .info
             .get()
-            .expect("cartridge info initialized")
-            .prg_nvram_bytes
+            .map_or(0, |info| info.prg_nvram_bytes)
     }
 
     /// Whether emulation wrote battery-backed PRG RAM since last load/save mark.
@@ -549,12 +555,13 @@ impl<'a, H: Host> Nes<'a, H> {
         bytes: &mut [u8],
     ) -> Result<(), BatteryError> {
         Self::validate_battery_chunk(self.battery_len(), offset, bytes.len())?;
+        let mut host = self
+            .context
+            .host
+            .try_borrow_mut()
+            .map_err(|_| BatteryError::HostBusy)?;
         for (index, byte) in bytes.iter_mut().enumerate() {
-            *byte = self
-                .context
-                .host
-                .borrow_mut()
-                .prg_ram_read((offset + index) as u16);
+            *byte = host.prg_ram_read((offset + index) as u16);
         }
         Ok(())
     }
@@ -590,11 +597,13 @@ impl<'a, H: Host> Nes<'a, H> {
     /// exact file size and loading every chunk.
     pub fn load_battery_chunk(&mut self, offset: usize, bytes: &[u8]) -> Result<(), BatteryError> {
         Self::validate_battery_chunk(self.battery_len(), offset, bytes.len())?;
+        let mut host = self
+            .context
+            .host
+            .try_borrow_mut()
+            .map_err(|_| BatteryError::HostBusy)?;
         for (index, byte) in bytes.iter().copied().enumerate() {
-            self.context
-                .host
-                .borrow_mut()
-                .prg_ram_write((offset + index) as u16, byte);
+            host.prg_ram_write((offset + index) as u16, byte);
         }
         Ok(())
     }

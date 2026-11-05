@@ -91,7 +91,7 @@ fn save_size(gb: &mut Gb<CartHost>) -> usize {
     gb.get_save_size() as usize
 }
 
-#[panic_boundary(reason = "initializes the supren-gb LCD state")]
+#[no_panic]
 fn init_lcd(gb: &mut Gb<CartHost>) {
     gb.init_lcd();
 }

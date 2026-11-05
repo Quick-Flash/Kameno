@@ -790,7 +790,7 @@ fn board_chr_ram(
 
 /// CHR RAM bytes the header in `sector` asks for, 0 when it has CHR ROM or
 /// does not parse.
-#[panic_boundary(reason = "parses the cartridge header in supren-nes")]
+#[no_panic]
 fn chr_ram_needed(sector: &[u8], rom_len: usize) -> usize {
     supren_nes::cartridge::parse(sector, rom_len)
         .ok()
@@ -799,10 +799,10 @@ fn chr_ram_needed(sector: &[u8], rom_len: usize) -> usize {
 }
 
 /// The loaded cartridge's mapper number and region.
-#[panic_boundary(reason = "reads the NES core's cartridge info (expect on a missing header)")]
+#[no_panic]
 fn cartridge_info(nes: &Nes<'_, NesHost>) -> (u16, Region) {
-    let info = nes.cartridge();
-    (info.mapper, info.region)
+    nes.cartridge_info()
+        .map_or((0, Region::Ntsc), |info| (info.mapper, info.region))
 }
 
 /// Starts the core on `vm`.

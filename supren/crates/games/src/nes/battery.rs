@@ -107,29 +107,29 @@ pub(super) fn save<H: Host>(
     Ok(())
 }
 
-#[panic_boundary(reason = "reads the NES core's cartridge info (expect on a missing header)")]
+#[no_panic]
 pub(super) fn battery_len<H: Host>(nes: &Nes<'_, H>) -> usize {
     nes.battery_len()
 }
 
-#[panic_boundary(reason = "copies battery RAM into the NES core")]
+#[no_panic]
 fn load_chunk<H: Host>(nes: &mut Nes<'_, H>, offset: usize, chunk: &[u8]) -> Result<(), Error> {
     nes.load_battery_chunk(offset, chunk)
         .map_err(|_| Error::Core)
 }
 
-#[panic_boundary(reason = "copies battery RAM out of the NES core")]
+#[no_panic]
 fn save_chunk<H: Host>(nes: &mut Nes<'_, H>, offset: usize, chunk: &mut [u8]) -> Result<(), Error> {
     nes.save_battery_chunk(offset, chunk)
         .map_err(|_| Error::Core)
 }
 
-#[panic_boundary(reason = "tells the NES core its battery RAM was loaded")]
+#[panic_boundary(reason = "reads the trainer through the card cache into PRG RAM")]
 fn finish_load<H: Host>(nes: &mut Nes<'_, H>) {
     nes.finish_battery_load();
 }
 
-#[panic_boundary(reason = "tells the NES core its battery RAM was saved")]
+#[no_panic]
 fn mark_saved<H: Host>(nes: &mut Nes<'_, H>) {
     nes.mark_battery_saved();
 }
