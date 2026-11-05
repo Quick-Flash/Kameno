@@ -21,7 +21,7 @@ impl<H: Host> Gb<H> {
         self.cgb.dma_size -= 1;
         if self.cgb.dma_size == 0 || self.cgb.dma_dest == 0 {
             self.cgb.dma_size = 0;
-            self.cgb.dma_active = 1;
+            self.cgb.dma_active = true;
         }
     }
 
@@ -88,7 +88,7 @@ impl<H: Host> Gb<H> {
         // The budget stops before frame-sequencer clocks, so only the wave
         // timer and its read window can move here.
         let wave = &self.apu.chans[2];
-        if wave.enabled != 0 && wave.powered != 0 || wave.wave.read_window != 0 {
+        if wave.enabled && wave.powered || wave.wave.read_window != 0 {
             self.host.profile_enter(ProfileZone::Apu);
             self.advance_apu(cycles, divider);
             self.host.profile_exit();
@@ -119,7 +119,7 @@ impl<H: Host> Gb<H> {
             || c.tima_reload_delay != 0
             || c.oam_dma_restart_delay != 0
             || c.oam_dma_delay != 0
-            || c.oam_dma_active != 0
+            || c.oam_dma_active
         {
             return 0;
         }
@@ -298,10 +298,7 @@ impl<H: Host> Gb<H> {
                             self.display.window_clear = 0;
                         }
                         self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_OAM_SCAN);
-                        if self.cgb.cgb_mode != 0
-                            && self.cgb.dma_active == 0
-                            && self.cgb.dma_mode != 0
-                        {
+                        if self.cgb.cgb_mode && !self.cgb.dma_active && self.cgb.dma_mode {
                             self.copy_cgb_dma_block();
                         }
                         if self.stat() & STAT_MODE_2_INTR != 0 {

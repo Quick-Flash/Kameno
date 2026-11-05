@@ -140,9 +140,9 @@ impl<H: Host> Gb<H> {
         }
 
         self.write(0xff04, 0);
-        if self.cgb.cgb_mode != 0 && self.cgb.double_speed_prep != 0 {
+        if self.cgb.cgb_mode && self.cgb.double_speed_prep {
             self.cgb.double_speed ^= 1;
-            self.cgb.double_speed_prep = 0;
+            self.cgb.double_speed_prep = false;
             if !pending {
                 self.counter.speed_switch_remaining = SPEED_SWITCH_CLOCKS;
             }

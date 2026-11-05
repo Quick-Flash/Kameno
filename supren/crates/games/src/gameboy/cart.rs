@@ -112,7 +112,7 @@ impl Frame {
             }
             if line == 0 {
                 core::ptr::addr_of_mut!((*frame).palettes).write([cgb.bg_palette, cgb.oam_palette]);
-                core::ptr::addr_of_mut!((*frame).cgb).write(cgb.cgb_mode);
+                core::ptr::addr_of_mut!((*frame).cgb).write(u8::from(cgb.cgb_mode));
             }
         }
     }

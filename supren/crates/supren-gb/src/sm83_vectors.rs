@@ -90,11 +90,11 @@ fn compare_vector(
         gb.hram_io[core::IO_TAC] = IoReg(0);
         gb.hram_io[core::IO_IF] = IoReg(0);
         gb.hram_io[core::IO_IE] = IoReg(0);
-        gb.cgb.cgb_mode = 0;
+        gb.cgb.cgb_mode = false;
         gb.cgb.double_speed = 0;
-        gb.cgb.double_speed_prep = 0;
-        gb.cgb.dma_active = 0;
-        gb.cgb.dma_mode = 0;
+        gb.cgb.double_speed_prep = false;
+        gb.cgb.dma_active = false;
+        gb.cgb.dma_mode = false;
         gb.cgb.dma_size = 0;
         gb.cgb.dma_source = 0;
         gb.cgb.dma_dest = 0;

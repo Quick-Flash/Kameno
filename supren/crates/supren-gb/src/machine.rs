@@ -62,8 +62,8 @@ impl<H: Host> Gb<H> {
         self.flags.gb_ime = false;
         self.selected_rom_bank = 1;
         self.cart_ram_bank = 0;
-        self.enable_cart_ram = 0;
-        self.cart_mode_select = 0;
+        self.enable_cart_ram = false;
+        self.cart_mode_select = false;
         if !self.host.has_bootrom() {
             let hdr_chk: u8;
             hdr_chk = (self.host.rom_read(ROM_HEADER_CHECKSUM_LOC as u32) as i32 != 0) as i32 as u8;
@@ -82,7 +82,7 @@ impl<H: Host> Gb<H> {
             self.set_stat(0x85);
             self.set_boot(0x1);
             self.write(0xff26, 0xf1);
-            if self.cgb.cgb_mode != 0 {
+            if self.cgb.cgb_mode {
                 self.cpu_reg.a = 0x11;
                 self.cpu_reg.set_flag(FLAG_Z, 1);
                 self.cpu_reg.set_flag(FLAG_N, 0);
@@ -116,7 +116,7 @@ impl<H: Host> Gb<H> {
         self.set_joyp(0xcf);
         self.set_sb(0);
         self.set_sc(0x7e);
-        if self.cgb.cgb_mode != 0 {
+        if self.cgb.cgb_mode {
             self.set_sc(0x7f);
         }
         self.set_tima(0);
@@ -135,7 +135,7 @@ impl<H: Host> Gb<H> {
         self.set_interrupt_enable(0);
         self.set_interrupt_flag(0xe1);
         self.cgb.double_speed = 0;
-        self.cgb.double_speed_prep = 0;
+        self.cgb.double_speed_prep = false;
         self.cgb.wram_bank = 1;
         self.cgb.wram_bank_offset = WRAM_0_ADDR as u16;
         self.cgb.vram_bank = 0;
@@ -151,10 +151,10 @@ impl<H: Host> Gb<H> {
         }
         self.cgb.oam_palette_id = 0;
         self.cgb.bg_palette_id = 0;
-        self.cgb.oam_palette_inc = 0;
-        self.cgb.bg_palette_inc = 0;
-        self.cgb.dma_active = 1;
-        self.cgb.dma_mode = 0;
+        self.cgb.oam_palette_inc = false;
+        self.cgb.bg_palette_inc = false;
+        self.cgb.dma_active = true;
+        self.cgb.dma_mode = false;
         self.cgb.dma_size = 0;
         self.cgb.dma_source = 0;
         self.cgb.dma_dest = 0;
@@ -217,7 +217,7 @@ impl<H: Host> Gb<H> {
         if i32::from(x) != self.host.rom_read(ROM_HEADER_CHECKSUM_LOC as u32) as i32 {
             return GbInitError::InvalidChecksum;
         }
-        self.cgb.cgb_mode = ((self.host.rom_read(u32::from(cgb_flag)) as i32 & 0x80) >> 7) as u8;
+        self.cgb.cgb_mode = self.host.rom_read(u32::from(cgb_flag)) & 0x80 != 0;
         let mbc_value: u8 = self.host.rom_read(u32::from(mbc_location));
         let Some(mbc) = cart_mbc.get(usize::from(mbc_value)).copied().flatten() else {
             return GbInitError::CartridgeUnsupported;
@@ -235,10 +235,10 @@ impl<H: Host> Gb<H> {
         };
         self.mbc = mbc;
         self.num_rom_banks_mask = (i32::from(bank_count) - 1) as u16;
-        self.cart_ram = cart_ram[usize::from(mbc_value)];
+        self.cart_ram = cart_ram[usize::from(mbc_value)] != 0;
         self.num_ram_banks = ram_banks;
-        if self.cart_ram == 0 || self.num_ram_banks == 0 {
-            self.cart_ram = 0;
+        if !self.cart_ram || self.num_ram_banks == 0 {
+            self.cart_ram = false;
             self.num_ram_banks = 0;
         }
         if self.mbc == Mbc::Mbc3 {

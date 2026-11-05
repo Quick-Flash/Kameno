@@ -339,13 +339,13 @@ pub struct Gb<H> {
     pub display: DisplayState,
     pub direct: DirectIo,
     pub mbc: Mbc,
-    pub cart_ram: u8,
+    pub cart_ram: bool,
     pub num_rom_banks_mask: u16,
     pub num_ram_banks: u8,
     pub selected_rom_bank: u16,
     pub cart_ram_bank: u8,
-    pub enable_cart_ram: u8,
-    pub cart_mode_select: u8,
+    pub enable_cart_ram: bool,
+    pub cart_mode_select: bool,
     pub rtc_latched: [u8; 5],
     pub rtc_real: [u8; 5],
     pub hram_io: [IoReg; 256],
@@ -470,13 +470,13 @@ impl<H: Host> Gb<H> {
             host,
             flags: CoreFlags::default(),
             mbc: Mbc::default(),
-            cart_ram: 0,
+            cart_ram: false,
             num_rom_banks_mask: 0,
             num_ram_banks: 0,
             selected_rom_bank: 0,
             cart_ram_bank: 0,
-            enable_cart_ram: 0,
-            cart_mode_select: 0,
+            enable_cart_ram: false,
+            cart_mode_select: false,
             rtc_latched: [0; 5],
             rtc_real: [0; 5],
             cpu_reg: Registers::default(),
@@ -496,9 +496,9 @@ impl<H: Host> Gb<H> {
 impl Default for CgbState {
     fn default() -> Self {
         CgbState {
-            cgb_mode: 0,
+            cgb_mode: false,
             double_speed: 0,
-            double_speed_prep: 0,
+            double_speed_prep: false,
             wram_bank: 0,
             wram_bank_offset: 0,
             vram_bank: 0,
@@ -508,10 +508,10 @@ impl Default for CgbState {
             bg_palette: [0; 64],
             oam_palette_id: 0,
             bg_palette_id: 0,
-            oam_palette_inc: 0,
-            bg_palette_inc: 0,
-            dma_active: 0,
-            dma_mode: 0,
+            oam_palette_inc: false,
+            bg_palette_inc: false,
+            dma_active: false,
+            dma_mode: false,
             dma_size: 0,
             dma_source: 0,
             dma_dest: 0,
@@ -527,9 +527,9 @@ pub struct DirectIo {
 }
 #[derive(Copy, Clone)]
 pub struct CgbState {
-    pub cgb_mode: u8,
+    pub cgb_mode: bool,
     pub double_speed: u8,
-    pub double_speed_prep: u8,
+    pub double_speed_prep: bool,
     pub wram_bank: u8,
     pub wram_bank_offset: u16,
     pub vram_bank: u8,
@@ -539,10 +539,10 @@ pub struct CgbState {
     pub bg_palette: [u8; 64],
     pub oam_palette_id: u8,
     pub bg_palette_id: u8,
-    pub oam_palette_inc: u8,
-    pub bg_palette_inc: u8,
-    pub dma_active: u8,
-    pub dma_mode: u8,
+    pub oam_palette_inc: bool,
+    pub bg_palette_inc: bool,
+    pub dma_active: bool,
+    pub dma_mode: bool,
     pub dma_size: u8,
     pub dma_source: u16,
     pub dma_dest: u16,
@@ -570,7 +570,7 @@ pub struct Counters {
     pub cpu_bus_timing: u8,
     pub cpu_bus_cycles: u32,
     pub cpu_timer_cycles: u32,
-    pub oam_dma_active: u8,
+    pub oam_dma_active: bool,
     pub oam_dma_source: u8,
     pub oam_dma_pending_source: u8,
     pub oam_dma_delay: u8,
@@ -1080,7 +1080,7 @@ mod lcd_timing_tests {
         gb.set_ly(ly);
         gb.set_interrupt_enable(Interrupt::VBlank.mask() as u8);
         gb.counter.lcd_count = lcd_count;
-        gb.cgb.cgb_mode = u8::from(speed != 0);
+        gb.cgb.cgb_mode = speed != 0;
         gb.cgb.double_speed = speed;
         gb.flags.lcd_blank = true;
         gb
@@ -1144,7 +1144,7 @@ impl<H: Host> Gb<H> {
     }
     pub(crate) fn audio_write(&mut self, addr: u16, val: u8) {
         self.catch_up_cpu_timer(self.counter.cpu_bus_cycles.saturating_sub(1));
-        self.apu.cgb_mode = self.cgb.cgb_mode != 0;
+        self.apu.cgb_mode = self.cgb.cgb_mode;
         minigb_apu_audio_write(&mut self.apu, addr, val)
     }
 }

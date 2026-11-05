@@ -67,7 +67,7 @@ impl core::Host for Runner {
             process::abort();
         };
         for (out, &pixel) in row.iter_mut().zip(pixels) {
-            *out = if cgb.cgb_mode != 0 {
+            *out = if cgb.cgb_mode {
                 let palette = if pixel < 32 {
                     &cgb.bg_palette
                 } else {
@@ -219,7 +219,7 @@ fn run_rom(
             gb.cpu_reg.de,
             gb.cpu_reg.hl,
             gb.cpu_reg.sp,
-            gb.cgb.cgb_mode,
+            u8::from(gb.cgb.cgb_mode),
             gb.cgb.double_speed,
             gb.counter.lcd_count,
             gb.counter.div_count,

@@ -6,13 +6,13 @@
 // C2Rust output from Walnut-CGB examples/sdl2/minigb_apu.
 #[derive(Copy, Clone, Default)]
 pub struct ChanLenCtr {
-    pub enabled: u8,
+    pub enabled: bool,
     pub counter: u32,
 }
 #[derive(Copy, Clone, Default)]
 pub struct ChanVolEnv {
     pub step: u8,
-    pub up: u8,
+    pub up: bool,
     pub counter: u32,
     pub inc: u32,
 }
@@ -20,7 +20,7 @@ pub struct ChanVolEnv {
 pub struct ChanFreqSweep {
     pub rate: u8,
     pub shift: u8,
-    pub down: u8,
+    pub down: bool,
     pub freq: u16,
     pub counter: u32,
     pub enabled: bool,
@@ -28,10 +28,10 @@ pub struct ChanFreqSweep {
 }
 #[derive(Copy, Clone, Default)]
 pub struct Chan {
-    pub enabled: u8,
-    pub powered: u8,
-    pub on_left: u8,
-    pub on_right: u8,
+    pub enabled: bool,
+    pub powered: bool,
+    pub on_left: bool,
+    pub on_right: bool,
     pub volume: u8,
     pub volume_init: u8,
     pub freq: u16,
@@ -55,7 +55,7 @@ pub struct WaveChannel {
 #[derive(Copy, Clone, Default)]
 pub struct NoiseChannel {
     pub lfsr_reg: u16,
-    pub lfsr_wide: u8,
+    pub lfsr_wide: bool,
     pub lfsr_div: u8,
 }
 #[derive(Copy, Clone, Default)]
@@ -112,7 +112,7 @@ fn chan_enable(ctx: &mut ApuCtx, i: u8, enable: bool) {
     let val: u8;
     // A trigger cannot enable a channel whose DAC is off (Blargg sound
     // 02-len ctr, subtests 13–15).
-    ctx.chans[usize::from(i)].enabled = u8::from(enable && ctx.chans[usize::from(i)].powered != 0);
+    ctx.chans[usize::from(i)].enabled = enable && ctx.chans[usize::from(i)].powered;
     val = (ctx.audio_mem[(0xff26 - AUDIO_ADDR_COMPENSATION) as usize] as i32 & 0x80
         | i32::from(ctx.chans[3].enabled) << 3
         | i32::from(ctx.chans[2].enabled) << 2
@@ -128,7 +128,7 @@ fn update_env(ctx: &mut ApuCtx, idx: usize) {
     while ctx.chans[idx].env.counter > FREQ_INC_REF as u32 {
         if ctx.chans[idx].env.step != 0 {
             ctx.chans[idx].volume = (i32::from(ctx.chans[idx].volume)
-                + if ctx.chans[idx].env.up != 0 { 1 } else { -(1) })
+                + if ctx.chans[idx].env.up { 1 } else { -(1) })
                 as u8;
             if ctx.chans[idx].volume == 0 || i32::from(ctx.chans[idx].volume) == MAX_CHAN_VOLUME {
                 ctx.chans[idx].env.inc = 0;
@@ -167,7 +167,7 @@ pub(crate) fn clock_frame_sequencer(ctx: &mut ApuCtx) {
 }
 
 fn clock_length(ctx: &mut ApuCtx, idx: usize) {
-    if ctx.chans[idx].len.enabled != 0 && ctx.chans[idx].len.counter != 0 {
+    if ctx.chans[idx].len.enabled && ctx.chans[idx].len.counter != 0 {
         ctx.chans[idx].len.counter -= 1;
         if ctx.chans[idx].len.counter == 0 {
             chan_enable(ctx, idx as u8, false);
@@ -193,7 +193,7 @@ fn update_freq(ctx: &mut ApuCtx, idx: usize, pos: &mut u32) -> bool {
 fn sweep_calculate(ctx: &mut ApuCtx) -> u16 {
     let sweep = &mut ctx.chans[0].sweep;
     let delta = sweep.freq >> sweep.shift;
-    let value = if sweep.down != 0 {
+    let value = if sweep.down {
         sweep.negate_used = true;
         sweep.freq - delta
     } else {
@@ -232,13 +232,13 @@ fn clock_sweep(ctx: &mut ApuCtx) {
 }
 fn update_square(ctx: &mut ApuCtx, samples: &mut [i16], ch2: bool) {
     let idx = usize::from(ch2);
-    if ctx.chans[idx].powered == 0 || ctx.chans[idx].enabled == 0 {
+    if !ctx.chans[idx].powered || !ctx.chans[idx].enabled {
         return;
     }
     set_note_freq(ctx, idx);
     let mut i: u32 = 0;
     while i < AUDIO_NSAMPLES {
-        if ctx.chans[idx].enabled == 0 {
+        if !ctx.chans[idx].enabled {
             return;
         }
         update_env(ctx, idx);
@@ -283,7 +283,7 @@ fn update_square(ctx: &mut ApuCtx, samples: &mut [i16], ch2: bool) {
 pub(crate) fn advance_wave(ctx: &mut ApuCtx, cycles: u32) {
     let channel = &mut ctx.chans[2];
     channel.wave.read_window = channel.wave.read_window.saturating_sub(cycles.min(2) as u8);
-    if channel.enabled == 0 || channel.powered == 0 || cycles == 0 {
+    if !channel.enabled || !channel.powered || cycles == 0 {
         return;
     }
     if cycles < u32::from(channel.wave.timer) {
@@ -300,7 +300,7 @@ pub(crate) fn advance_wave(ctx: &mut ApuCtx, cycles: u32) {
 }
 
 fn wave_ram_address(ctx: &ApuCtx, addr: u16) -> Option<usize> {
-    if ctx.chans[2].enabled == 0 {
+    if !ctx.chans[2].enabled {
         Some(usize::from(addr - 0xff10))
     } else if ctx.cgb_mode || ctx.chans[2].wave.read_window != 0 {
         Some(0x20 + usize::from(ctx.chans[2].wave.position / 2))
@@ -327,14 +327,14 @@ fn wave_sample(ctx: &mut ApuCtx, pos: u32, volume: u32) -> u8 {
 }
 fn update_wave(ctx: &mut ApuCtx, samples: &mut [i16]) {
     let idx = 2;
-    if ctx.chans[idx].powered == 0 || ctx.chans[idx].enabled == 0 || ctx.chans[idx].volume == 0 {
+    if !ctx.chans[idx].powered || !ctx.chans[idx].enabled || ctx.chans[idx].volume == 0 {
         return;
     }
     set_note_freq(ctx, idx);
     ctx.chans[idx].freq_inc = ctx.chans[idx].freq_inc.wrapping_mul(2);
     let mut i: u32 = 0;
     while i < AUDIO_NSAMPLES {
-        if ctx.chans[idx].enabled == 0 {
+        if !ctx.chans[idx].enabled {
             return;
         }
         let mut pos: u32 = 0;
@@ -380,9 +380,9 @@ fn update_wave(ctx: &mut ApuCtx, samples: &mut [i16]) {
 fn update_noise(ctx: &mut ApuCtx, samples: &mut [i16]) {
     let idx = 3;
     if i32::from(ctx.chans[idx].freq) >= 14 {
-        ctx.chans[idx].enabled = 0;
+        ctx.chans[idx].enabled = false;
     }
-    if ctx.chans[idx].powered == 0 || ctx.chans[idx].enabled == 0 {
+    if !ctx.chans[idx].powered || !ctx.chans[idx].enabled {
         return;
     }
     let lfsr_div_lut: [u32; 8] = [8, 16, 32, 48, 64, 80, 96, 112];
@@ -393,7 +393,7 @@ fn update_noise(ctx: &mut ApuCtx, samples: &mut [i16]) {
     ctx.chans[idx].freq_inc = freq.wrapping_mul((FREQ_INC_REF / AUDIO_SAMPLE_RATE) as u32);
     let mut i: u32 = 0;
     while i < AUDIO_NSAMPLES {
-        if ctx.chans[idx].enabled == 0 {
+        if !ctx.chans[idx].enabled {
             return;
         }
         update_env(ctx, idx);
@@ -405,7 +405,7 @@ fn update_noise(ctx: &mut ApuCtx, samples: &mut [i16]) {
                 ctx.chans[idx].noise.lfsr_reg = (i32::from(ctx.chans[idx].noise.lfsr_reg) << 1
                     | (ctx.chans[idx].val >= VOL_INIT_MAX / MAX_CHAN_VOLUME) as i32)
                     as u16;
-                if ctx.chans[idx].noise.lfsr_wide != 0 {
+                if ctx.chans[idx].noise.lfsr_wide {
                     ctx.chans[idx].val = if i32::from(ctx.chans[idx].noise.lfsr_reg) >> 14 & 1
                         ^ i32::from(ctx.chans[idx].noise.lfsr_reg) >> 13 & 1
                         == 0
@@ -457,7 +457,7 @@ fn chan_trigger(ctx: &mut ApuCtx, i: u8) {
     let idx = usize::from(i);
     // DMG retrigger during the fetch pipeline corrupts the first RAM bytes.
     // Blargg dmg_sound/10-wave trigger while on checks the hardware pattern.
-    if idx == 2 && !ctx.cgb_mode && ctx.chans[2].enabled != 0 && ctx.chans[2].wave.timer == 2 {
+    if idx == 2 && !ctx.cgb_mode && ctx.chans[2].enabled && ctx.chans[2].wave.timer == 2 {
         let source = usize::from(((ctx.chans[2].wave.position + 1) & 31) / 2);
         if source < 4 {
             ctx.audio_mem[0x20] = ctx.audio_mem[0x20 + source];
@@ -472,14 +472,14 @@ fn chan_trigger(ctx: &mut ApuCtx, i: u8) {
     let val: u8;
     val = ctx.audio_mem[(0xff12 + i32::from(i) * 5 - AUDIO_ADDR_COMPENSATION) as usize];
     ctx.chans[idx].env.step = val & 0x7;
-    ctx.chans[idx].env.up = val & 0x8;
+    ctx.chans[idx].env.up = val & 0x8 != 0;
     ctx.chans[idx].env.inc = inc_lut[usize::from(ctx.chans[idx].env.step)];
     ctx.chans[idx].env.counter = 0;
     if i == 0 {
         let val_0: u8 = ctx.audio_mem[(0xff10 - AUDIO_ADDR_COMPENSATION) as usize];
         ctx.chans[idx].sweep.freq = ctx.chans[idx].freq;
         ctx.chans[idx].sweep.rate = (i32::from(val_0) >> 4 & 0x7) as u8;
-        ctx.chans[idx].sweep.down = val_0 & 0x8;
+        ctx.chans[idx].sweep.down = val_0 & 0x8 != 0;
         ctx.chans[idx].sweep.shift = val_0 & 0x7;
         ctx.chans[idx].sweep.counter = if ctx.chans[idx].sweep.rate == 0 {
             8
@@ -506,7 +506,7 @@ fn chan_trigger(ctx: &mut ApuCtx, i: u8) {
     }
     if ctx.chans[idx].len.counter == 0 {
         ctx.chans[idx].len.counter = len_max as u32;
-        if ctx.chans[idx].len.enabled != 0 && ctx.frame_step & 1 != 0 {
+        if ctx.chans[idx].len.enabled && ctx.frame_step & 1 != 0 {
             clock_length(ctx, idx);
         }
     }
@@ -581,17 +581,17 @@ pub fn minigb_apu_audio_write(ctx: &mut ApuCtx, addr: u16, val: u8) {
                 chan_enable(ctx, 0, false);
             }
             ctx.chans[0].sweep.rate = (val >> 4) & 7;
-            ctx.chans[0].sweep.down = val & 8;
+            ctx.chans[0].sweep.down = val & 8 != 0;
             ctx.chans[0].sweep.shift = val & 7;
             current_block_52 = 5891011138178424807;
         }
         65298 | 65303 | 65313 => {
             ctx.chans[usize::from(i)].volume_init = (i32::from(val) >> 4) as u8;
-            ctx.chans[usize::from(i)].powered = (i32::from(val) >> 3 != 0) as i32 as u8;
-            if ctx.chans[usize::from(i)].powered == 0 {
+            ctx.chans[usize::from(i)].powered = i32::from(val) >> 3 != 0;
+            if !ctx.chans[usize::from(i)].powered {
                 chan_enable(ctx, i, false);
             }
-            if ctx.chans[usize::from(i)].powered != 0 && ctx.chans[usize::from(i)].enabled != 0 {
+            if ctx.chans[usize::from(i)].powered && ctx.chans[usize::from(i)].enabled {
                 if ctx.chans[usize::from(i)].env.step as i32 == 0
                     && ctx.chans[usize::from(i)].env.inc != 0
                 {
@@ -633,9 +633,9 @@ pub fn minigb_apu_audio_write(ctx: &mut ApuCtx, addr: u16, val: u8) {
             current_block_52 = 5891011138178424807;
         }
         65306 => {
-            ctx.chans[usize::from(i)].powered = (i32::from(val) & 0x80 != 0) as i32 as u8;
+            ctx.chans[usize::from(i)].powered = i32::from(val) & 0x80 != 0;
             // Powering the wave DAC on does not trigger the channel.
-            if ctx.chans[usize::from(i)].powered == 0 {
+            if !ctx.chans[usize::from(i)].powered {
                 chan_enable(ctx, i, false);
             }
             current_block_52 = 5891011138178424807;
@@ -651,7 +651,7 @@ pub fn minigb_apu_audio_write(ctx: &mut ApuCtx, addr: u16, val: u8) {
         }
         65314 => {
             ctx.chans[3].freq = (i32::from(val) >> 4) as u16;
-            ctx.chans[3].noise.lfsr_wide = (i32::from(val) & 0x8 == 0) as i32 as u8;
+            ctx.chans[3].noise.lfsr_wide = i32::from(val) & 0x8 == 0;
             ctx.chans[3].noise.lfsr_div = val & 0x7;
             current_block_52 = 5891011138178424807;
         }
@@ -663,8 +663,8 @@ pub fn minigb_apu_audio_write(ctx: &mut ApuCtx, addr: u16, val: u8) {
         65317 => {
             let mut j: u8 = 0;
             while i32::from(j) < 4 {
-                ctx.chans[usize::from(j)].on_left = (i32::from(val) >> 4 + i32::from(j) & 1) as u8;
-                ctx.chans[usize::from(j)].on_right = (i32::from(val) >> i32::from(j) & 1) as u8;
+                ctx.chans[usize::from(j)].on_left = i32::from(val) >> 4 + i32::from(j) & 1 != 0;
+                ctx.chans[usize::from(j)].on_right = i32::from(val) >> i32::from(j) & 1 != 0;
                 j = j.wrapping_add(1);
             }
             current_block_52 = 5891011138178424807;
@@ -675,8 +675,8 @@ pub fn minigb_apu_audio_write(ctx: &mut ApuCtx, addr: u16, val: u8) {
     }
     match current_block_52 {
         9196619179599823550 => {
-            let was_enabled = ctx.chans[usize::from(i)].len.enabled != 0;
-            ctx.chans[usize::from(i)].len.enabled = val & 0x40;
+            let was_enabled = ctx.chans[usize::from(i)].len.enabled;
+            ctx.chans[usize::from(i)].len.enabled = val & 0x40 != 0;
             if !was_enabled && val & 0x40 != 0 && ctx.frame_step & 1 != 0 {
                 clock_length(ctx, usize::from(i));
             }

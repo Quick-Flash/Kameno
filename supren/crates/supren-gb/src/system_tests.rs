@@ -77,9 +77,9 @@ fn machine_with<H: Host>(host: H, cgb: u8, speed: u8, armed: u8) -> std::boxed::
     gb.direct.joypad = 0xff;
     gb.hram_io[IO_DIV as usize] = IoReg(0xab);
     gb.counter.div_count = 0xe0;
-    gb.cgb.cgb_mode = cgb;
+    gb.cgb.cgb_mode = cgb != 0;
     gb.cgb.double_speed = speed;
-    gb.cgb.double_speed_prep = armed;
+    gb.cgb.double_speed_prep = armed != 0;
     gb
 }
 
@@ -87,7 +87,7 @@ fn switch_consumes_padding(speed: u8) {
     let mut gb = machine(1, speed, 1);
     assert_eq!(gb.step(), Step::Executed);
     assert_eq!(gb.cgb.double_speed, speed ^ 1);
-    assert_eq!(gb.cgb.double_speed_prep, 0);
+    assert!(!gb.cgb.double_speed_prep);
     assert_eq!({ gb.cpu_reg.pc }, 0x102);
     assert_eq!(gb.divider(), 0);
 }
@@ -181,7 +181,7 @@ fn held_button_enters_halt_and_suppresses_armed_switch() {
     gb.direct.joypad = 0xfe;
     gb.step();
     assert_eq!(gb.cgb.double_speed, 0);
-    assert_eq!(gb.cgb.double_speed_prep, 1);
+    assert!(gb.cgb.double_speed_prep);
     assert_eq!(gb.divider(), 0xabe4);
     assert_eq!(gb.step(), Step::Advanced);
     assert_eq!(gb.cpu_reg.a, 0);
@@ -225,11 +225,11 @@ fn speed_switch_wait_advances_devices_without_retiring_opcodes() {
 fn key1_arms_and_disarms_only_with_bit_zero() {
     let mut gb = machine(1, 0, 0);
     gb.write(0xff4d, 0xff);
-    assert_eq!(gb.cgb.double_speed_prep, 1);
+    assert!(gb.cgb.double_speed_prep);
     assert_eq!(gb.cgb.double_speed, 0);
     assert_eq!({ gb.read(0xff4d) }, 0x7f);
     gb.write(0xff4d, 0xfe);
-    assert_eq!(gb.cgb.double_speed_prep, 0);
+    assert!(!gb.cgb.double_speed_prep);
     assert_eq!({ gb.read(0xff4d) }, 0x7e);
 }
 
@@ -285,9 +285,9 @@ fn read16_at_ffff_takes_high_byte_from_address_zero() {
 fn read32_in_rtc_bank_repeats_the_selected_register_byte() {
     let mut gb = machine(0, 0, 0);
     gb.mbc = Mbc::Mbc3;
-    gb.cart_ram = 1;
-    gb.enable_cart_ram = 1;
-    gb.cart_mode_select = 1;
+    gb.cart_ram = true;
+    gb.enable_cart_ram = true;
+    gb.cart_mode_select = true;
     gb.cart_ram_bank = 0x08;
     gb.rtc_latched[0] = 0x2a;
     let byte = gb.read(0xa000);
@@ -300,8 +300,8 @@ fn read32_in_rtc_bank_repeats_the_selected_register_byte() {
 fn rtc_bank_reads_and_writes_stay_inside_the_registers() {
     let mut gb = machine(0, 0, 0);
     gb.mbc = Mbc::Mbc3;
-    gb.cart_ram = 1;
-    gb.enable_cart_ram = 1;
+    gb.cart_ram = true;
+    gb.enable_cart_ram = true;
     gb.cart_ram_bank = 0x0c;
     gb.rtc_latched[4] = 0x41;
     assert_eq!(gb.read16(0xa000), 0x4141);
@@ -675,7 +675,7 @@ fn mbc1_cgb_dma_uses_selected_bank_in_each_rom_window() {
         gb.write(0x4000, 2);
         gb.write(0x2000, 3);
         gb.write(0x6000, 1);
-        gb.cgb.cgb_mode = 1;
+        gb.cgb.cgb_mode = true;
         gb.write(0xff51, source);
         gb.write(0xff52, 0);
         gb.write(0xff53, 0x80);

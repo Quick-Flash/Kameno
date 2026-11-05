@@ -326,13 +326,13 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     }
 
     mbc_field(c, mbc);
-    u8_field(c, cart_ram);
+    bool_field(c, cart_ram);
     u16_field(c, num_rom_banks_mask);
     u8_field(c, num_ram_banks);
     u16_field(c, selected_rom_bank);
     u8_field(c, cart_ram_bank);
-    u8_field(c, enable_cart_ram);
-    u8_field(c, cart_mode_select);
+    bool_field(c, enable_cart_ram);
+    bool_field(c, cart_mode_select);
     c.block(rtc_latched);
     c.block(rtc_real);
 
@@ -396,8 +396,8 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     u8_field(c, cpu_bus_timing);
     u32_field(c, cpu_bus_cycles);
     u32_field(c, cpu_timer_cycles);
+    bool_field(c, oam_dma_active);
     for value in [
-        oam_dma_active,
         oam_dma_source,
         oam_dma_pending_source,
         oam_dma_delay,
@@ -454,9 +454,10 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
         dma_source,
         dma_dest,
     } = cgb;
-    for value in [cgb_mode, double_speed, double_speed_prep, wram_bank] {
-        u8_field(c, value);
-    }
+    bool_field(c, cgb_mode);
+    u8_field(c, double_speed);
+    bool_field(c, double_speed_prep);
+    u8_field(c, wram_bank);
     u16_field(c, wram_bank_offset);
     u8_field(c, vram_bank);
     u16_field(c, vram_bank_offset);
@@ -465,17 +466,13 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     }
     c.block(oam_palette);
     c.block(bg_palette);
-    for value in [
-        oam_palette_id,
-        bg_palette_id,
-        oam_palette_inc,
-        bg_palette_inc,
-        dma_active,
-        dma_mode,
-        dma_size,
-    ] {
-        u8_field(c, value);
-    }
+    u8_field(c, oam_palette_id);
+    u8_field(c, bg_palette_id);
+    bool_field(c, oam_palette_inc);
+    bool_field(c, bg_palette_inc);
+    bool_field(c, dma_active);
+    bool_field(c, dma_mode);
+    u8_field(c, dma_size);
     u16_field(c, dma_source);
     u16_field(c, dma_dest);
 
@@ -525,16 +522,18 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
         wave,
         noise,
     } = chan;
-    for value in [enabled, powered, on_left, on_right, volume, volume_init] {
-        u8_field(c, value);
+    for value in [enabled, powered, on_left, on_right] {
+        bool_field(c, value);
     }
+    u8_field(c, volume);
+    u8_field(c, volume_init);
     u16_field(c, freq);
     u32_field(c, freq_counter);
     u32_field(c, freq_inc);
     i32_field(c, val);
 
     let ChanLenCtr { enabled, counter } = len;
-    u8_field(c, enabled);
+    bool_field(c, enabled);
     u32_field(c, counter);
 
     let ChanVolEnv {
@@ -544,7 +543,7 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
         inc,
     } = env;
     u8_field(c, step);
-    u8_field(c, up);
+    bool_field(c, up);
     u32_field(c, counter);
     u32_field(c, inc);
 
@@ -557,9 +556,9 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
         enabled,
         negate_used,
     } = sweep;
-    for value in [rate, shift, down] {
-        u8_field(c, value);
-    }
+    u8_field(c, rate);
+    u8_field(c, shift);
+    bool_field(c, down);
     u16_field(c, freq);
     u32_field(c, counter);
     bool_field(c, enabled);
@@ -586,7 +585,7 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
         lfsr_div,
     } = noise;
     u16_field(c, lfsr_reg);
-    u8_field(c, lfsr_wide);
+    bool_field(c, lfsr_wide);
     u8_field(c, lfsr_div);
 }
 
@@ -635,7 +634,7 @@ impl<H: Host> Gb<H> {
     }
 
     fn cart_ram_len(&mut self) -> u32 {
-        if self.cart_ram == 0 {
+        if !self.cart_ram {
             0
         } else {
             self.get_save_size()

@@ -17,7 +17,7 @@ impl<H: Host> Gb<H> {
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn rom_address(&self, addr: u16) -> u32 {
         let bank = if addr < 0x4000 {
-            if self.mbc == Mbc::Mbc1 && self.cart_mode_select != 0 {
+            if self.mbc == Mbc::Mbc1 && self.cart_mode_select {
                 (u16::from(self.cart_ram_bank) << 5) & self.num_rom_banks_mask
             } else {
                 0
@@ -77,7 +77,7 @@ impl<H: Host> Gb<H> {
                         return (self.host.bootrom_read(u32::from(addr)) as u16 as i32
                             | (self.host.bootrom_read((i32::from(addr) + 1) as u32) as u16 as i32)
                                 << 8) as u16;
-                    } else if self.cgb.cgb_mode != 0
+                    } else if self.cgb.cgb_mode
                         && self.boot() == 0
                         && i32::from(addr) >= 0x200
                         && i32::from(addr) < 0x900
@@ -106,11 +106,11 @@ impl<H: Host> Gb<H> {
                             self.read(addr),
                             self.read(addr.wrapping_add(1)),
                         ]);
-                    } else if self.cart_ram != 0 && self.enable_cart_ram != 0 {
+                    } else if self.cart_ram && self.enable_cart_ram {
                         let offset: u16;
                         if self.mbc == Mbc::Mbc2 {
                             offset = addr & 0x1ff;
-                        } else if (self.cart_mode_select != 0 || self.mbc != Mbc::Mbc1)
+                        } else if (self.cart_mode_select || self.mbc != Mbc::Mbc1)
                             && i32::from(self.cart_ram_bank) < i32::from(self.num_ram_banks)
                         {
                             offset = (i32::from(addr) - CART_RAM_ADDR
@@ -127,7 +127,7 @@ impl<H: Host> Gb<H> {
                     return 0xffff;
                 }
                 12 | 13 => {
-                    let off = if self.cgb.cgb_mode != 0 && i32::from(addr) >= WRAM_1_ADDR {
+                    let off = if self.cgb.cgb_mode && i32::from(addr) >= WRAM_1_ADDR {
                         (i32::from(addr) - i32::from(self.cgb.wram_bank_offset)) as usize
                     } else {
                         (i32::from(addr) - WRAM_0_ADDR) as usize
@@ -200,7 +200,7 @@ impl<H: Host> Gb<H> {
                             | (self.host.bootrom_read((i32::from(addr) + 1) as u32) as u32) << 8
                             | (self.host.bootrom_read((i32::from(addr) + 2) as u32) as u32) << 16
                             | (self.host.bootrom_read((i32::from(addr) + 3) as u32) as u32) << 24;
-                    } else if self.cgb.cgb_mode != 0
+                    } else if self.cgb.cgb_mode
                         && self.boot() == 0
                         && i32::from(addr) >= 0x200
                         && i32::from(addr) < 0x900
@@ -234,7 +234,7 @@ impl<H: Host> Gb<H> {
                     return 0xffffffff;
                 }
                 12 | 13 => {
-                    if self.cgb.cgb_mode != 0 && i32::from(addr) >= WRAM_1_ADDR {
+                    if self.cgb.cgb_mode && i32::from(addr) >= WRAM_1_ADDR {
                         let off = (i32::from(addr) - i32::from(self.cgb.wram_bank_offset)) as usize;
                         return self.read_wram32(addr, off);
                     }
@@ -322,7 +322,7 @@ impl<H: Host> Gb<H> {
                 Some(self.host.rom_read(address))
             }
             12 | 13 => {
-                let offset = if self.cgb.cgb_mode != 0 && i32::from(addr) >= WRAM_1_ADDR {
+                let offset = if self.cgb.cgb_mode && i32::from(addr) >= WRAM_1_ADDR {
                     i32::from(self.cgb.wram_bank_offset)
                 } else {
                     WRAM_0_ADDR
@@ -344,7 +344,7 @@ impl<H: Host> Gb<H> {
         // DMA is idle while the quiet budget is positive (see `tick_cpu_bus`).
         let dma_blocks = |gb: &Self| {
             gb.counter.quiet_cycles == 0
-                && gb.counter.oam_dma_active != 0
+                && gb.counter.oam_dma_active
                 && gb.counter.oam_dma_bus_read == 0
         };
         match addr >> 12 {
@@ -361,7 +361,7 @@ impl<H: Host> Gb<H> {
                 if dma_blocks(self) {
                     return 0xff;
                 }
-                let offset = if self.cgb.cgb_mode != 0 && i32::from(addr) >= WRAM_1_ADDR {
+                let offset = if self.cgb.cgb_mode && i32::from(addr) >= WRAM_1_ADDR {
                     i32::from(self.cgb.wram_bank_offset)
                 } else {
                     WRAM_0_ADDR
@@ -388,7 +388,7 @@ impl<H: Host> Gb<H> {
             // the timer's remaining cycle after the sampled value has been read.
             self.catch_up_cpu_timer(self.counter.cpu_bus_cycles.saturating_sub(1));
         }
-        if self.counter.oam_dma_active != 0
+        if self.counter.oam_dma_active
             && self.counter.oam_dma_bus_read == 0
             && !(addr >= 0xff80 && addr < 0xffff)
             && addr != 0xff46
@@ -400,7 +400,7 @@ impl<H: Host> Gb<H> {
             0 => {
                 if self.boot() == 0 && i32::from(addr) < 0x100 {
                     return self.host.bootrom_read(u32::from(addr));
-                } else if self.cgb.cgb_mode != 0
+                } else if self.cgb.cgb_mode
                     && self.boot() == 0
                     && i32::from(addr) < 0x900
                     && i32::from(addr) >= 0x200
@@ -428,11 +428,11 @@ impl<H: Host> Gb<H> {
                         .get(usize::from(self.cart_ram_bank) - 0x8)
                         .copied()
                         .unwrap_or(0xff);
-                } else if self.cart_ram != 0 && self.enable_cart_ram != 0 {
+                } else if self.cart_ram && self.enable_cart_ram {
                     if self.mbc == Mbc::Mbc2 {
                         addr = addr & 0x1ff;
                         return self.host.cart_ram_read(u32::from(addr));
-                    } else if (self.cart_mode_select != 0 || self.mbc != Mbc::Mbc1)
+                    } else if (self.cart_mode_select || self.mbc != Mbc::Mbc1)
                         && i32::from(self.cart_ram_bank) < i32::from(self.num_ram_banks)
                     {
                         return self.host.cart_ram_read(
@@ -449,7 +449,7 @@ impl<H: Host> Gb<H> {
                 return 0xff;
             }
             12 | 13 => {
-                if self.cgb.cgb_mode != 0 && i32::from(addr) >= WRAM_1_ADDR {
+                if self.cgb.cgb_mode && i32::from(addr) >= WRAM_1_ADDR {
                     return self.wram
                         [(i32::from(addr) - i32::from(self.cgb.wram_bank_offset)) as usize];
                 }
@@ -474,8 +474,9 @@ impl<H: Host> Gb<H> {
                 }
                 match i32::from(addr) & 0xff {
                     77 => {
-                        return if self.cgb.cgb_mode != 0 {
-                            0x7e | (self.cgb.double_speed << 7) | self.cgb.double_speed_prep
+                        return if self.cgb.cgb_mode {
+                            0x7e | (self.cgb.double_speed << 7)
+                                | u8::from(self.cgb.double_speed_prep)
                         } else {
                             0xff
                         };
@@ -541,7 +542,7 @@ impl<H: Host> Gb<H> {
         match addr >> 12 {
             8 | 9 | 12 | 13 => {
                 self.tick_cpu_bus(4);
-                if self.counter.quiet_cycles == 0 && self.counter.oam_dma_active != 0 {
+                if self.counter.quiet_cycles == 0 && self.counter.oam_dma_active {
                     return;
                 }
                 let offset = match addr >> 12 {
@@ -587,8 +588,7 @@ impl<H: Host> Gb<H> {
         if timer_register_write {
             self.catch_up_cpu_timer(self.counter.cpu_bus_cycles);
         }
-        if self.counter.oam_dma_active != 0 && !(addr >= 0xff80 && addr < 0xffff) && addr != 0xff46
-        {
+        if self.counter.oam_dma_active && !(addr >= 0xff80 && addr < 0xffff) && addr != 0xff46 {
             if timer_register_write {
                 self.tick_cpu_bus(timer_write_after);
                 self.catch_up_cpu_timer(self.counter.cpu_bus_cycles);
@@ -600,8 +600,8 @@ impl<H: Host> Gb<H> {
             match addr >> 12 {
                 0 | 1 => {
                     if self.mbc != Mbc::RomOnly && self.mbc != Mbc::Mbc2 {
-                        if self.cart_ram != 0 {
-                            self.enable_cart_ram = (i32::from(val) & 0xf == 0xa) as i32 as u8;
+                        if self.cart_ram {
+                            self.enable_cart_ram = val & 0xf == 0xa;
                         }
                         return;
                     }
@@ -634,10 +634,10 @@ impl<H: Host> Gb<H> {
                 }
                 6 | 7 => {
                     val = val & 1;
-                    if self.mbc == Mbc::Mbc3 && val != 0 && self.cart_mode_select == 0 {
+                    if self.mbc == Mbc::Mbc3 && val != 0 && !self.cart_mode_select {
                         self.rtc_latched = self.rtc_real;
                     }
-                    self.cart_mode_select = val;
+                    self.cart_mode_select = val != 0;
                     return;
                 }
                 8 | 9 => {
@@ -656,13 +656,13 @@ impl<H: Host> Gb<H> {
                         {
                             *rtc = val & mask;
                         }
-                    } else if self.cart_ram != 0 && self.enable_cart_ram != 0 {
+                    } else if self.cart_ram && self.enable_cart_ram {
                         if self.mbc == Mbc::Mbc2 {
                             addr &= 0x1ff;
                             val = val & 0xf;
                             val = val | 0xf0;
                             self.host.cart_ram_write(addr, val);
-                        } else if (self.mbc == Mbc::Mbc1 && self.cart_mode_select != 0
+                        } else if (self.mbc == Mbc::Mbc1 && self.cart_mode_select
                             || self.mbc != Mbc::Mbc1)
                             && i32::from(self.cart_ram_bank) < i32::from(self.num_ram_banks)
                         {
@@ -824,12 +824,12 @@ impl<H: Host> Gb<H> {
                         }
                         70 => {
                             let mut dma_addr = u16::from(val) << 8;
-                            if self.cgb.cgb_mode == 0 && val >= 0xe0 {
+                            if !self.cgb.cgb_mode && val >= 0xe0 {
                                 dma_addr &= 0xdfff;
                             }
                             self.set_dma(val);
                             self.counter.oam_dma_pending_source = (dma_addr >> 8) as u8;
-                            if self.counter.oam_dma_active != 0 {
+                            if self.counter.oam_dma_active {
                                 self.counter.oam_dma_restart_delay = 8;
                             } else {
                                 self.counter.oam_dma_delay = 8;
@@ -869,12 +869,12 @@ impl<H: Host> Gb<H> {
                             return;
                         }
                         77 => {
-                            self.cgb.double_speed_prep = val & 1;
+                            self.cgb.double_speed_prep = val & 1 != 0;
                             return;
                         }
                         79 => {
                             self.cgb.vram_bank = val & 0x1;
-                            if self.cgb.cgb_mode != 0 {
+                            if self.cgb.cgb_mode {
                                 self.cgb.vram_bank_offset =
                                     (VRAM_ADDR - (i32::from(self.cgb.vram_bank) << 13)) as u16;
                             }
@@ -907,21 +907,21 @@ impl<H: Host> Gb<H> {
                             return;
                         }
                         85 => {
-                            if self.cgb.cgb_mode == 0 {
+                            if !self.cgb.cgb_mode {
                                 return;
                             }
-                            let was_active = self.cgb.dma_active == 0;
+                            let was_active = !self.cgb.dma_active;
                             self.cgb.dma_size = (val & 0x7f) + 1;
-                            self.cgb.dma_mode = val >> 7;
+                            self.cgb.dma_mode = val & 0x80 != 0;
                             if was_active {
                                 // FF55 writes replace length; clearing bit 7 cancels.
-                                self.cgb.dma_active = self.cgb.dma_mode ^ 1;
-                            } else if self.cgb.dma_mode == 0 {
+                                self.cgb.dma_active = !self.cgb.dma_mode;
+                            } else if !self.cgb.dma_mode {
                                 while self.cgb.dma_size != 0 {
                                     self.copy_cgb_dma_block();
                                 }
                             } else {
-                                self.cgb.dma_active = 0;
+                                self.cgb.dma_active = false;
                                 if self.lcdc() & LCDC_ENABLE == 0
                                     || self.stat() & STAT_MODE == IO_STAT_MODE_HBLANK
                                 {
@@ -936,7 +936,7 @@ impl<H: Host> Gb<H> {
                         }
                         104 => {
                             self.cgb.bg_palette_id = val & 0x3f;
-                            self.cgb.bg_palette_inc = (i32::from(val) >> 7) as u8;
+                            self.cgb.bg_palette_inc = val & 0x80 != 0;
                             return;
                         }
                         105 => {
@@ -953,7 +953,7 @@ impl<H: Host> Gb<H> {
                                             [(i32::from(self.cgb.bg_palette_id) & 0x3e) as usize]
                                             as i32) as u16,
                                 );
-                            if self.cgb.bg_palette_inc != 0 {
+                            if self.cgb.bg_palette_inc {
                                 self.cgb.bg_palette_id = self.cgb.bg_palette_id.wrapping_add(1);
                                 self.cgb.bg_palette_id = self.cgb.bg_palette_id & 0x3f;
                             }
@@ -961,7 +961,7 @@ impl<H: Host> Gb<H> {
                         }
                         106 => {
                             self.cgb.oam_palette_id = val & 0x3f;
-                            self.cgb.oam_palette_inc = (i32::from(val) >> 7) as u8;
+                            self.cgb.oam_palette_inc = val & 0x80 != 0;
                             return;
                         }
                         107 => {
@@ -978,7 +978,7 @@ impl<H: Host> Gb<H> {
                                         [(self.cgb.oam_palette_id as i32 & 0x3e) as usize]
                                         as i32) as u16,
                             );
-                            if self.cgb.oam_palette_inc != 0 {
+                            if self.cgb.oam_palette_inc {
                                 self.cgb.oam_palette_id = self.cgb.oam_palette_id.wrapping_add(1);
                                 self.cgb.oam_palette_id = self.cgb.oam_palette_id & 0x3f;
                             }
@@ -987,7 +987,7 @@ impl<H: Host> Gb<H> {
                         112 => {
                             self.cgb.wram_bank = val;
                             self.cgb.wram_bank_offset = (WRAM_1_ADDR - ((1) << 12)) as u16;
-                            if self.cgb.cgb_mode != 0 && i32::from(self.cgb.wram_bank) & 7 > 0 {
+                            if self.cgb.cgb_mode && i32::from(self.cgb.wram_bank) & 7 > 0 {
                                 self.cgb.wram_bank_offset = (WRAM_1_ADDR
                                     - ((i32::from(self.cgb.wram_bank) & 7) << 12))
                                     as u16;
@@ -1035,7 +1035,7 @@ impl<H: Host> Gb<H> {
                         self.selected_rom_bank = self.selected_rom_bank.wrapping_add(1);
                     }
                 } else {
-                    self.enable_cart_ram = (i32::from(val) & 0xf == 0xa) as i32 as u8;
+                    self.enable_cart_ram = val & 0xf == 0xa;
                     return;
                 }
             } else if self.mbc == Mbc::Mbc3 {
@@ -1077,7 +1077,7 @@ impl<H: Host> Gb<H> {
                 if self.mbc == Mbc::Mbc3 && i32::from(self.cart_ram_bank) >= 0x8 {
                     self.write(addr, (val & 0xff) as u8);
                     self.write(addr.wrapping_add(1), (i32::from(val) >> 8) as u8);
-                } else if self.cart_ram != 0 && self.enable_cart_ram != 0 {
+                } else if self.cart_ram && self.enable_cart_ram {
                     self.host.cart_ram_write(
                         addr.wrapping_sub(CART_RAM_ADDR as u32)
                             .wrapping_add((i32::from(self.cart_ram_bank) * CRAM_BANK_SIZE) as u32),

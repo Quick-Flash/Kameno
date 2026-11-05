@@ -91,7 +91,7 @@ impl<H: Host> Gb<H> {
     fn draw_line_body(&mut self) {
         let mut pixels = [0u8; LINE];
         let hram_io_ly: u8 = self.ly();
-        let cgb_mode: u8 = self.cgb.cgb_mode;
+        let cgb_mode = self.cgb.cgb_mode;
         if !self.host.draws_lines() {
             return;
         }
@@ -127,7 +127,7 @@ impl<H: Host> Gb<H> {
         } else {
             usize::from(LCD_WIDTH)
         };
-        if cgb_mode != 0 || self.lcdc() & LCDC_BG_ENABLE != 0 {
+        if cgb_mode || self.lcdc() & LCDC_BG_ENABLE != 0 {
             // Each pixel depends only on its own column, so fetch once per
             // tile and emit the tile's visible pixels.
             let scx = self.scx();
@@ -150,7 +150,7 @@ impl<H: Host> Gb<H> {
                 } else {
                     VRAM_TILES_2 + (idx + 0x80) % 0x100 * 0x10
                 };
-                if cgb_mode != 0 {
+                if cgb_mode {
                     if idx_att & 0x8 != 0 {
                         tile += 0x2000;
                     }
@@ -163,17 +163,17 @@ impl<H: Host> Gb<H> {
                 }
                 let t1 = self.vram[tile as u16 as usize];
                 let t2 = self.vram[(tile + 1) as u16 as usize];
-                let flip = cgb_mode != 0 && idx_att & 0x20 != 0;
+                let flip = cgb_mode && idx_att & 0x20 != 0;
                 let first = bg_x & 0x7;
                 let count = usize::from(8 - first).min(background_end - disp_x);
                 let at = PAD + disp_x - usize::from(first);
-                let base = (cgb_mode != 0).then_some((idx_att & 0x7) << 2);
+                let base = cgb_mode.then_some((idx_att & 0x7) << 2);
                 put8(
                     &mut pixels,
                     at,
                     tile_colors(tile_bytes(t1, t2, flip), base, &dmg_colors),
                 );
-                if cgb_mode != 0 {
+                if cgb_mode {
                     // Only CGB background tiles carry a priority bit.
                     put8(&mut pixels_prio, at, [idx_att >> 7; 8]);
                 }
@@ -203,7 +203,7 @@ impl<H: Host> Gb<H> {
                 } else {
                     VRAM_TILES_2 + (idx + 0x80) % 0x100 * 0x10
                 };
-                if cgb_mode != 0 {
+                if cgb_mode {
                     if idx_att & 0x8 != 0 {
                         tile += 0x2000;
                     }
@@ -216,17 +216,17 @@ impl<H: Host> Gb<H> {
                 }
                 let t1 = self.vram[tile as u16 as usize];
                 let t2 = self.vram[(tile + 1) as u16 as usize];
-                let flip = cgb_mode != 0 && idx_att & 0x20 != 0;
+                let flip = cgb_mode && idx_att & 0x20 != 0;
                 let first = win_x & 0x7;
                 let count = usize::from(8 - first).min(usize::from(LCD_WIDTH) - disp_x);
                 let at = PAD + disp_x - usize::from(first);
-                let base = (cgb_mode != 0).then_some((idx_att & 0x7) << 2);
+                let base = cgb_mode.then_some((idx_att & 0x7) << 2);
                 put8(
                     &mut pixels,
                     at,
                     tile_colors(tile_bytes(t1, t2, flip), base, &dmg_colors),
                 );
-                if cgb_mode != 0 {
+                if cgb_mode {
                     // Only CGB background tiles carry a priority bit.
                     put8(&mut pixels_prio, at, [idx_att >> 7; 8]);
                 }
@@ -255,7 +255,7 @@ impl<H: Host> Gb<H> {
                     >= i32::from(oam_y)
                     || (i32::from(hram_io_ly) + 16) < i32::from(oam_y))
                 {
-                    if cgb_mode == 0 {
+                    if !cgb_mode {
                         let mut current: SpriteData = SpriteData {
                             sprite_number: 0,
                             x: 0,
@@ -319,7 +319,7 @@ impl<H: Host> Gb<H> {
                             7
                         }) - i32::from(py_1)) as u8;
                     }
-                    if cgb_mode != 0 {
+                    if cgb_mode {
                         t1_1 = self.vram[(((i32::from(oam_flags) & OBJ_BANK) << 10)
                             + VRAM_TILES_1
                             + i32::from(oam_tile) * 0x10
@@ -371,7 +371,7 @@ impl<H: Host> Gb<H> {
                         if c_1 == 0 {
                             continue;
                         }
-                        if cgb_mode != 0 {
+                        if cgb_mode {
                             let under = *pixel & 0x3 != 0;
                             if background_disabled || !(prio != 0 && under) && !(behind && under) {
                                 *pixel = cgb_color + c_1;

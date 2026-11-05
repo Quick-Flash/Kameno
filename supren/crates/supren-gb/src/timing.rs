@@ -166,7 +166,7 @@ impl<H: Host> Gb<H> {
             self.oam[self.counter.oam_dma_index as usize] = value;
             self.counter.oam_dma_index += 1;
             if self.counter.oam_dma_index == OAM_SIZE {
-                self.counter.oam_dma_active = 0;
+                self.counter.oam_dma_active = false;
             }
         }
     }
@@ -175,7 +175,7 @@ impl<H: Host> Gb<H> {
         // Idle DMA changes nothing per cycle; skip the loop entirely.
         if self.counter.oam_dma_restart_delay != 0
             || self.counter.oam_dma_delay != 0
-            || self.counter.oam_dma_active != 0
+            || self.counter.oam_dma_active
         {
             self.tick_busy_oam_dma(cycles);
         }
@@ -198,9 +198,9 @@ impl<H: Host> Gb<H> {
                     self.counter.oam_dma_source = self.counter.oam_dma_pending_source;
                     self.counter.oam_dma_index = 0;
                     self.counter.oam_dma_cycle = 0;
-                    self.counter.oam_dma_active = 1;
+                    self.counter.oam_dma_active = true;
                 }
-            } else if self.counter.oam_dma_active != 0 {
+            } else if self.counter.oam_dma_active {
                 self.oam_dma_byte();
             }
         }
