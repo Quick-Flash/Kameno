@@ -145,8 +145,7 @@ fn settings_button<D: RawPixelBytes>(
         glyph_cache,
         win,
         font,
-        x + 8,
-        y + 7,
+        (x + 8, y + 7),
         "Module settings",
         ink,
     );
@@ -156,14 +155,12 @@ fn settings_button<D: RawPixelBytes>(
         glyph_cache,
         win,
         font,
-        x + w - 8,
-        y + 7,
+        (x + w - 8, y + 7),
         right,
         dim,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub fn render_status<D: RawPixelBytes>(
     display: &mut D,
@@ -206,8 +203,7 @@ pub fn render_status<D: RawPixelBytes>(
         glyph_cache,
         win,
         Font::Small,
-        223,
-        14,
+        (223, 14),
         &module,
         module_ink,
     );
@@ -237,14 +233,13 @@ pub fn render_status<D: RawPixelBytes>(
     // Banner: link state, with the arm state on the right. Armed turns the
     // whole banner red.
     if armed {
-        widgets::rect(display, win, 9, 36, 222, 26, t.radius, t.bad);
+        widgets::rect(display, win, (9, 36), 222, 26, t.radius, t.bad);
         widgets::text(
             display,
             glyph_cache,
             win,
             Font::Bold,
-            17,
-            41,
+            (17, 41),
             "ARMED",
             t.canvas,
         );
@@ -253,8 +248,7 @@ pub fn render_status<D: RawPixelBytes>(
             glyph_cache,
             win,
             Font::Small,
-            223,
-            44,
+            (223, 44),
             state,
             t.canvas,
         );
@@ -265,8 +259,7 @@ pub fn render_status<D: RawPixelBytes>(
             glyph_cache,
             win,
             Font::Bold,
-            17,
-            41,
+            (17, 41),
             state,
             state_color,
         );
@@ -280,8 +273,7 @@ pub fn render_status<D: RawPixelBytes>(
             glyph_cache,
             win,
             Font::Small,
-            223,
-            44,
+            (223, 44),
             arm_tag,
             tag_color,
         );
@@ -298,8 +290,7 @@ pub fn render_status<D: RawPixelBytes>(
             glyph_cache,
             win,
             Font::Small,
-            12,
-            70,
+            (12, 70),
             &search,
             t.muted,
         );
@@ -308,8 +299,7 @@ pub fn render_status<D: RawPixelBytes>(
             glyph_cache,
             win,
             Font::Small,
-            12,
-            83,
+            (12, 83),
             "Check the module is seated.",
             t.muted,
         );
@@ -341,8 +331,7 @@ pub fn render_status<D: RawPixelBytes>(
         glyph_cache,
         win,
         Font::Small,
-        12,
-        74,
+        (12, 74),
         "Link quality",
         t.muted,
     );
@@ -357,20 +346,18 @@ pub fn render_status<D: RawPixelBytes>(
         glyph_cache,
         win,
         Font::Big,
-        228,
-        66,
+        (228, 66),
         &lq_text,
         lq_color,
     );
-    widgets::meter(display, win, 9, 90, 222, 8, lq, lq_color);
+    widgets::meter(display, win, (9, 90), 222, 8, lq, lq_color);
 
     widgets::text(
         display,
         glyph_cache,
         win,
         Font::Small,
-        12,
-        112,
+        (12, 112),
         "RSSI",
         t.muted,
     );
@@ -388,12 +375,11 @@ pub fn render_status<D: RawPixelBytes>(
         glyph_cache,
         win,
         Font::Body,
-        228,
-        109,
+        (228, 109),
         &rssi_text,
         t.text,
     );
-    widgets::meter(display, win, 9, 128, 222, 6, rssi_pct, t.accent);
+    widgets::meter(display, win, (9, 128), 222, 6, rssi_pct, t.accent);
 
     // Info grid.
     let mut rate = Line::new();
@@ -425,8 +411,7 @@ pub fn render_status<D: RawPixelBytes>(
             glyph_cache,
             win,
             Font::Small,
-            x + 7,
-            y + 4,
+            (x + 7, y + 4),
             label,
             t.muted,
         );
@@ -435,8 +420,7 @@ pub fn render_status<D: RawPixelBytes>(
             glyph_cache,
             win,
             Font::Body,
-            x + 7,
-            y + 16,
+            (x + 7, y + 16),
             value,
             t.text,
         );
@@ -445,14 +429,21 @@ pub fn render_status<D: RawPixelBytes>(
     if let Some(message) = warning(menu) {
         let mut line = Line::new();
         put_bytes(&mut line, message);
-        widgets::outline(display, win, 9, 220, 222, 20, t.radius, t.warn, t.canvas);
+        widgets::outline(
+            display,
+            win,
+            (9, 220),
+            (222, 20),
+            t.radius,
+            t.warn,
+            t.canvas,
+        );
         widgets::text(
             display,
             glyph_cache,
             win,
             Font::Small,
-            17,
-            224,
+            (17, 224),
             &line,
             t.warn,
         );
@@ -634,18 +625,15 @@ fn font_drop(font: Font) -> i32 {
     if matches!(font, Font::Small) { 2 } else { 0 }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub fn render_config<D: RawPixelBytes>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
     menu: &ElrsMenu,
     link: &LinkState,
-    folder: u8,
-    edit: Option<(u8, i32)>,
+    (folder, edit): (u8, Option<(u8, i32)>),
     selected: usize,
-    window_y0: i32,
-    window_height: i32,
+    (window_y0, window_height): (i32, i32),
 ) {
     if let Some(command) = menu.command() {
         render_command(
@@ -701,7 +689,7 @@ pub fn render_config<D: RawPixelBytes>(
             let (font, name_text, value_text) = fit_row(font, &name, &value, focused);
             // Small text sits lower to stay centred in the 16 px row.
             let top = top + font_drop(font);
-            widgets::text(display, glyph_cache, win, font, 17, top, name_text, ink);
+            widgets::text(display, glyph_cache, win, font, (17, top), name_text, ink);
             let value_color = match field.kind {
                 _ if focused && widgets::pressed() => ink,
                 FieldKind::Command { .. } => t.warn,
@@ -713,8 +701,7 @@ pub fn render_config<D: RawPixelBytes>(
                 glyph_cache,
                 win,
                 font,
-                223,
-                top,
+                (223, top),
                 value_text,
                 value_color,
             );
@@ -733,7 +720,7 @@ pub fn render_config<D: RawPixelBytes>(
                 widgets::list_focus(display, win, y, h);
             }
             let (font, ink, _) = widgets::row_ink(index == selected);
-            widgets::text(display, glyph_cache, win, font, 17, top, label, ink);
+            widgets::text(display, glyph_cache, win, font, (17, top), label, ink);
         }
         index += 1;
     }
@@ -767,7 +754,7 @@ pub fn render_config<D: RawPixelBytes>(
         };
         let (font, ink, _) = widgets::row_ink(index == selected);
         let color = if index == selected { ink } else { color };
-        widgets::text(display, glyph_cache, win, font, 17, top, &line, color);
+        widgets::text(display, glyph_cache, win, font, (17, top), &line, color);
     }
     if edit.is_some() {
         widgets::footer(display, glyph_cache, win, "<> adjust", "Center: save");
@@ -801,14 +788,21 @@ fn render_command<D: RawPixelBytes>(
     }
     let mut info = Line::new();
     put_bytes(&mut info, command.info());
-    widgets::outline(display, win, 19, 80, 202, 92, t.radius, t.warn, t.surface);
+    widgets::outline(
+        display,
+        win,
+        (19, 80),
+        (202, 92),
+        t.radius,
+        t.warn,
+        t.surface,
+    );
     widgets::text(
         display,
         glyph_cache,
         win,
         Font::Bold,
-        29,
-        88,
+        (29, 88),
         &title,
         t.warn,
     );
@@ -817,32 +811,28 @@ fn render_command<D: RawPixelBytes>(
         glyph_cache,
         win,
         Font::Small,
-        29,
-        110,
+        (29, 110),
         &info,
         t.text,
     );
     match command.status {
         command_status::ASK_CONFIRM => {
-            widgets::rect(display, win, 29, 140, 86, 22, t.radius - 2, t.warn);
+            widgets::rect(display, win, (29, 140), 86, 22, t.radius - 2, t.warn);
             let cx = 29 + (86 - Font::Small.width("Center: OK")) / 2;
             widgets::text(
                 display,
                 glyph_cache,
                 win,
                 Font::Small,
-                cx,
-                145,
+                (cx, 145),
                 "Center: OK",
                 t.canvas,
             );
             widgets::outline(
                 display,
                 win,
-                125,
-                140,
-                86,
-                22,
+                (125, 140),
+                (86, 22),
                 t.radius - 2,
                 t.line,
                 t.surface,
@@ -853,8 +843,7 @@ fn render_command<D: RawPixelBytes>(
                 glyph_cache,
                 win,
                 Font::Small,
-                bx,
-                145,
+                (bx, 145),
                 "Back: cancel",
                 t.text,
             );
@@ -865,8 +854,7 @@ fn render_command<D: RawPixelBytes>(
                 glyph_cache,
                 win,
                 Font::Small,
-                29,
-                145,
+                (29, 145),
                 "Running...",
                 t.muted,
             );
@@ -878,8 +866,7 @@ fn render_command<D: RawPixelBytes>(
                 glyph_cache,
                 win,
                 Font::Small,
-                29,
-                145,
+                (29, 145),
                 "Working...",
                 t.muted,
             );

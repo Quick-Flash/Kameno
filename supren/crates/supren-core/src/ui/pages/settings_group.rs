@@ -324,15 +324,15 @@ pub fn render_strip<D>(
             } else {
                 t.muted
             };
-            widgets::meter(display, win, 17, top + 19, 206, 4, pct, color);
+            widgets::meter(display, win, (17, top + 19), 206, 4, pct, color);
         }
 
         if let Some(cats) = cat_items {
             if let Some((name, count)) = cats.get(i) {
-                widgets::text(display, glyph_cache, win, font, 17, top, name, ink);
+                widgets::text(display, glyph_cache, win, font, (17, top), name, ink);
                 let mut val: String<8> = String::new();
                 val.put_u32(*count as u32).put(" >");
-                widgets::text_right(display, glyph_cache, win, font, 223, top, &val, dim);
+                widgets::text_right(display, glyph_cache, win, font, (223, top), &val, dim);
             }
             continue;
         }
@@ -353,14 +353,14 @@ pub fn render_strip<D>(
             };
             let _ = label.push(c);
         }
-        widgets::text(display, glyph_cache, win, font, 17, top, &label, ink);
+        widgets::text(display, glyph_cache, win, font, (17, top), &label, ink);
 
         let mut val: String<16> = String::new();
         if !is_editing_this {
             if !struct_bytes.is_empty() {
                 settings_group_data::fmt_value(desc, struct_bytes, &mut val);
             }
-            widgets::text_right(display, glyph_cache, win, font, 223, top, &val, ink);
+            widgets::text_right(display, glyph_cache, win, font, (223, top), &val, ink);
             continue;
         }
         settings_group_data::fmt_edit_value(desc, edit_bytes, &mut val);
@@ -372,8 +372,7 @@ pub fn render_strip<D>(
                 glyph_cache,
                 win,
                 font,
-                223,
-                top,
+                (223, top),
                 &decorated,
                 t.accent,
             );
@@ -381,10 +380,18 @@ pub fn render_strip<D>(
         }
         // Text field: the value from mid-row, with a block cursor.
         let text_x = DISPLAY_WIDTH / 2;
-        widgets::text(display, glyph_cache, win, font, text_x, top, &val, t.accent);
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            font,
+            (text_x, top),
+            &val,
+            t.accent,
+        );
         if cursor_blink_on {
             let cx = text_x + edit_cursor as i32 * font.char_width();
-            widgets::rect(display, win, cx, top, font.char_width(), 16, 0, t.text);
+            widgets::rect(display, win, (cx, top), font.char_width(), 16, 0, t.text);
             let cursor_byte = edit_bytes.get(edit_cursor).copied().unwrap_or(0);
             let mut cursor_str: String<1> = String::new();
             let _ = cursor_str.push(if cursor_byte == 0 {
@@ -397,8 +404,7 @@ pub fn render_strip<D>(
                 glyph_cache,
                 win,
                 font,
-                cx,
-                top,
+                (cx, top),
                 &cursor_str,
                 t.surface,
             );

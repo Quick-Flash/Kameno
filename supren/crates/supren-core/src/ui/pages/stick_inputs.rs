@@ -220,8 +220,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            label_x,
-            label_y,
+            (label_x, label_y),
             label,
             t.muted,
         );
@@ -250,8 +249,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            17,
-            top + 3,
+            (17, top + 3),
             &pin,
             t.muted,
         );
@@ -268,8 +266,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            71,
-            top + 3,
+            (71, top + 3),
             &raw,
             t.text,
         );
@@ -285,15 +282,14 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            223,
-            top + 3,
+            (223, top + 3),
             &norm,
             t.text,
         );
 
         let (x, w) = (17, 206);
         let mid = x + w / 2;
-        widgets::rect(display, win, x, top + 19, w, 5, 2, t.line);
+        widgets::rect(display, win, (x, top + 19), w, 5, 2, t.line);
         let reach = normalized_milli.clamp(-1000, 1000) * (w / 2) / 1000;
         let (from, to) = if reach < 0 {
             (mid + reach, mid)
@@ -301,9 +297,9 @@ pub fn render_strip<D>(
             (mid, mid + reach)
         };
         if to > from {
-            widgets::rect(display, win, from, top + 19, to - from, 5, 0, t.accent);
+            widgets::rect(display, win, (from, top + 19), to - from, 5, 0, t.accent);
         }
-        widgets::rect(display, win, mid, top + 17, 1, 9, 0, t.muted);
+        widgets::rect(display, win, (mid, top + 17), 1, 9, 0, t.muted);
     }
     widgets::footer(display, glyph_cache, win, "Bar: calibrated", "Back: menu");
 }
@@ -315,17 +311,17 @@ fn draw_plot<D: RawPixelBytes>(display: &mut D, win: Window, x: i32, trail: &Tra
     // Border marks full deflection; over the ink effect only the border.
     let r = (t.radius - 2).max(0);
     if solid {
-        widgets::outline(display, win, x, PLOT_Y, size, size, r, t.line, t.select);
+        widgets::outline(display, win, (x, PLOT_Y), (size, size), r, t.line, t.select);
     } else {
-        widgets::rect(display, win, x, PLOT_Y, size, 1, 0, t.line);
-        widgets::rect(display, win, x, PLOT_Y + size - 1, size, 1, 0, t.line);
-        widgets::rect(display, win, x, PLOT_Y, 1, size, 0, t.line);
-        widgets::rect(display, win, x + size - 1, PLOT_Y, 1, size, 0, t.line);
+        widgets::rect(display, win, (x, PLOT_Y), size, 1, 0, t.line);
+        widgets::rect(display, win, (x, PLOT_Y + size - 1), size, 1, 0, t.line);
+        widgets::rect(display, win, (x, PLOT_Y), 1, size, 0, t.line);
+        widgets::rect(display, win, (x + size - 1, PLOT_Y), 1, size, 0, t.line);
     }
     // Centre axes, inset 4px from the plot edge.
     let center_x = x + size / 2;
-    widgets::rect(display, win, x + 4, PLOT_CENTER_Y, size - 8, 1, 0, t.line);
-    widgets::rect(display, win, center_x, PLOT_Y + 4, 1, size - 8, 0, t.line);
+    widgets::rect(display, win, (x + 4, PLOT_CENTER_Y), size - 8, 1, 0, t.line);
+    widgets::rect(display, win, (center_x, PLOT_Y + 4), 1, size - 8, 0, t.line);
 
     let y = PLOT_Y - win.y0;
     let center_y = y + size / 2;

@@ -1998,11 +1998,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 };
                 let handled = game.draw_strip(
                     display.as_mut_rgb444_bytes(),
-                    w,
-                    h,
+                    (w, h),
                     window_y0,
-                    DISPLAY_WIDTH,
-                    DISPLAY_HEIGHT,
+                    (DISPLAY_WIDTH, DISPLAY_HEIGHT),
                     0,
                     &self.game_data,
                 );
@@ -2118,11 +2116,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     &mut *self.glyph_cache,
                     self.elrs,
                     &self.elrs_link,
-                    self.elrs_folder,
-                    self.elrs_edit,
+                    (self.elrs_folder, self.elrs_edit),
                     selected,
-                    window_y0,
-                    window_height,
+                    (window_y0, window_height),
                 );
             }
             MenuState::MainMenu => {

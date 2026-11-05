@@ -112,8 +112,8 @@ pub(super) fn render_list_strip<D>(
         }
         let (font, ink, dim) = widgets::row_ink(focused);
         let top = widgets::row_text_top(y, focused);
-        widgets::text(display, glyph_cache, win, font, 17, top, label, ink);
-        widgets::text_right(display, glyph_cache, win, font, 223, top, ">", dim);
+        widgets::text(display, glyph_cache, win, font, (17, top), label, ink);
+        widgets::text_right(display, glyph_cache, win, font, (223, top), ">", dim);
     }
     widgets::footer(display, glyph_cache, win, "Up/Down: choose", "Center: open");
 }

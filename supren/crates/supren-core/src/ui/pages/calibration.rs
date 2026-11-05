@@ -43,8 +43,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            17,
-            42,
+            (17, 42),
             "GETTING READY",
             t.muted,
         );
@@ -53,8 +52,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Bold,
-            17,
-            58,
+            (17, 58),
             "Set default switches",
             t.accent,
         );
@@ -63,8 +61,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Body,
-            17,
-            78,
+            (17, 78),
             "Release all inputs",
             t.text,
         );
@@ -73,8 +70,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            17,
-            104,
+            (17, 104),
             "Learning resting state...",
             t.muted,
         );
@@ -95,13 +91,12 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        17,
-        41,
+        (17, 41),
         &progress,
         t.muted,
     );
     let pct = u32::from(step) * 100 / u32::from(total).max(1);
-    widgets::meter(display, win, 17, 58, 206, 5, pct, t.accent);
+    widgets::meter(display, win, (17, 58), 206, 5, pct, t.accent);
 
     // Prompt: what to do, and to which input.
     let (action, name) = w.step.prompt();
@@ -111,8 +106,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        17,
-        82,
+        (17, 82),
         action,
         t.muted,
     );
@@ -121,8 +115,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Big,
-        17,
-        100,
+        (17, 100),
         name,
         t.accent,
     );
@@ -148,8 +141,24 @@ pub fn render_strip<D>(
         widgets::card(display, win, 9, 142, 222, rows.len() as i32 * 20 + 6);
         for (i, (label, value)) in rows.iter().enumerate() {
             let y = 147 + i as i32 * 20;
-            widgets::text(display, glyph_cache, win, Font::Body, 17, y, label, t.muted);
-            widgets::text_right(display, glyph_cache, win, Font::Body, 223, y, value, t.text);
+            widgets::text(
+                display,
+                glyph_cache,
+                win,
+                Font::Body,
+                (17, y),
+                label,
+                t.muted,
+            );
+            widgets::text_right(
+                display,
+                glyph_cache,
+                win,
+                Font::Body,
+                (223, y),
+                value,
+                t.text,
+            );
         }
     }
     if w.can_restart() {

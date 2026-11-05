@@ -386,12 +386,6 @@ impl SectorCache {
     }
 
     #[no_panic]
-    #[allow(dead_code)] // NES will consume this shared cache operation.
-    pub(crate) fn dirty(&self) -> bool {
-        (0..self.slots).any(|slot| self.slot_dirty(slot))
-    }
-
-    #[no_panic]
     fn set_dirty(&mut self, slot: usize, dirty: bool) {
         set_bit(&mut self.tables.dirty, slot, dirty);
     }

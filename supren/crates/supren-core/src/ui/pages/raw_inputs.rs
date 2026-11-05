@@ -48,8 +48,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            x,
-            REG_Y + 4,
+            (x, REG_Y + 4),
             label,
             t.muted,
         );
@@ -60,8 +59,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Body,
-            x,
-            REG_Y + 16,
+            (x, REG_Y + 16),
             &hex,
             t.text,
         );
@@ -83,13 +81,12 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            x + 4,
-            y + 6,
+            (x + 4, y + 6),
             &label,
             t.muted,
         );
         let dot = if high { t.good } else { t.line };
-        widgets::rect(display, win, x + 30, y + 5, 14, 14, 7, dot);
+        widgets::rect(display, win, (x + 30, y + 5), 14, 14, 7, dot);
     }
     widgets::footer(display, glyph_cache, win, "Lit: pin high", "Back: menu");
 }

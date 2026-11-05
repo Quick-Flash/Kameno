@@ -56,8 +56,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            17,
-            y + 2,
+            (17, y + 2),
             name,
             t.muted,
         );
@@ -68,15 +67,14 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            223,
-            y + 2,
+            (223, y + 2),
             &v,
             t.text,
         );
         // Track, centre mark, and a fill from the centre toward the value.
         let (x, w) = (17, 206);
         let mid = x + w / 2;
-        widgets::rect(display, win, x, y + 16, w, 5, 2, t.line);
+        widgets::rect(display, win, (x, y + 16), w, 5, 2, t.line);
         let reach = i32::from(value) * (w / 2) / 32767;
         let (from, to) = if reach < 0 {
             (mid + reach, mid)
@@ -84,9 +82,9 @@ pub fn render_strip<D>(
             (mid, mid + reach)
         };
         if to > from {
-            widgets::rect(display, win, from, y + 16, to - from, 5, 0, t.accent);
+            widgets::rect(display, win, (from, y + 16), to - from, 5, 0, t.accent);
         }
-        widgets::rect(display, win, mid, y + 14, 1, 9, 0, t.muted);
+        widgets::rect(display, win, (mid, y + 14), 1, 9, 0, t.muted);
     }
 
     // 32 buttons, eight to a row.
@@ -95,8 +93,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        12,
-        BUTTONS_Y - 12,
+        (12, BUTTONS_Y - 12),
         "BUTTONS",
         t.muted,
     );
@@ -116,8 +113,7 @@ pub fn render_strip<D>(
         widgets::rect(
             display,
             win,
-            x,
-            y,
+            (x, y),
             KEY_W,
             KEY_H,
             (t.radius - 2).max(0),
@@ -126,7 +122,7 @@ pub fn render_strip<D>(
         let mut n: String<2> = String::new();
         n.put_u32(b + 1);
         let tx = x + (KEY_W - Font::Small.width(&n)) / 2;
-        widgets::text(display, glyph_cache, win, Font::Small, tx, y + 4, &n, ink);
+        widgets::text(display, glyph_cache, win, Font::Small, (tx, y + 4), &n, ink);
     }
     widgets::footer(display, glyph_cache, win, "USB joystick", "Back: menu");
 }

@@ -142,9 +142,6 @@ impl CelesteGame {
         )
     }
 
-    // An index range, not `iter().enumerate()`: the returned index is then
-    // known to be below MAX_OBJECTS, which proves callers' `objects[hit]`.
-    #[allow(clippy::needless_range_loop)]
     #[no_panic]
     pub(crate) fn obj_collide(
         &self,
@@ -154,8 +151,12 @@ impl CelesteGame {
         oy: f32,
     ) -> Option<usize> {
         let me = &self.objects[idx];
+        // An index range, not `iter().enumerate()`: the returned index is then
+        // known to be below MAX_OBJECTS, which proves callers' `objects[hit]`.
         for i in 0..MAX_OBJECTS {
-            let other = &self.objects[i];
+            let Some(other) = self.objects.get(i) else {
+                continue;
+            };
             if other.active
                 && other.obj_type == obj_type
                 && i != idx

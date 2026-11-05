@@ -99,13 +99,11 @@ fn corner_inset(r: i32, yy: i32, height: i32) -> i32 {
 }
 
 /// Filled rectangle with hard-edged corners of radius `r`.
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub(super) fn rect<D: RawPixelBytes>(
     display: &mut D,
     win: Window,
-    x: i32,
-    y: i32,
+    (x, y): (i32, i32),
     w: i32,
     h: i32,
     r: i32,
@@ -126,15 +124,13 @@ pub(super) fn rect<D: RawPixelBytes>(
 }
 
 /// Text whose character cell starts at `(x, top)`.
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub(super) fn text<D: RawPixelBytes>(
     display: &mut D,
     cache: &GlyphCache,
     win: Window,
     font: Font,
-    x: i32,
-    top: i32,
+    (x, top): (i32, i32),
     s: &str,
     color: Rgb444,
 ) {
@@ -156,15 +152,13 @@ pub(super) fn text<D: RawPixelBytes>(
 }
 
 /// Text ending at column `right`.
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub(super) fn text_right<D: RawPixelBytes>(
     display: &mut D,
     cache: &GlyphCache,
     win: Window,
     font: Font,
-    right: i32,
-    top: i32,
+    (right, top): (i32, i32),
     s: &str,
     color: Rgb444,
 ) {
@@ -173,8 +167,7 @@ pub(super) fn text_right<D: RawPixelBytes>(
         cache,
         win,
         font,
-        right - font.width(s),
-        top,
+        (right - font.width(s), top),
         s,
         color,
     );
@@ -215,10 +208,10 @@ pub(super) fn list_header<D: RawPixelBytes>(
     if back_selected {
         focus_box(display, win, 9, 7, 222, 24, t.radius);
     } else {
-        rect(display, win, 9, 7, 222, 24, t.radius, t.surface);
+        rect(display, win, (9, 7), 222, 24, t.radius, t.surface);
     }
-    text(display, cache, win, Font::Bold, 17, 12, "<", marker);
-    text(display, cache, win, Font::Bold, 31, 12, title, ink);
+    text(display, cache, win, Font::Bold, (17, 12), "<", marker);
+    text(display, cache, win, Font::Bold, (31, 12), title, ink);
 }
 
 /// Button hints along the bottom edge, `right` right-aligned.
@@ -231,30 +224,26 @@ pub(super) fn footer<D: RawPixelBytes>(
     right: &str,
 ) {
     let t = theme();
-    text(display, cache, win, Font::Small, 12, 306, left, t.muted);
-    text_right(display, cache, win, Font::Small, 228, 306, right, t.muted);
+    text(display, cache, win, Font::Small, (12, 306), left, t.muted);
+    text_right(display, cache, win, Font::Small, (228, 306), right, t.muted);
 }
 
 /// A rounded box with a one-pixel `border` around a `fill` inside.
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub(super) fn outline<D: RawPixelBytes>(
     display: &mut D,
     win: Window,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
+    (x, y): (i32, i32),
+    (w, h): (i32, i32),
     r: i32,
     border: Rgb444,
     fill: Rgb444,
 ) {
-    rect(display, win, x, y, w, h, r, border);
+    rect(display, win, (x, y), w, h, r, border);
     rect(
         display,
         win,
-        x + 1,
-        y + 1,
+        (x + 1, y + 1),
         w - 2,
         h - 2,
         (r - 1).max(0),
@@ -320,7 +309,6 @@ pub(super) const FOCUS_GROW: i32 = 0;
 
 /// The focused item's box: an accent outline, or an accent fill while
 /// pressed.
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub(super) fn focus_box<D: RawPixelBytes>(
     display: &mut D,
@@ -333,9 +321,9 @@ pub(super) fn focus_box<D: RawPixelBytes>(
 ) {
     let t = theme();
     if pressed() {
-        rect(display, win, x, y, w, h, r, t.accent);
+        rect(display, win, (x, y), w, h, r, t.accent);
     } else {
-        outline(display, win, x, y, w, h, r, t.accent, t.select);
+        outline(display, win, (x, y), (w, h), r, t.accent, t.select);
     }
 }
 
@@ -432,18 +420,16 @@ pub(super) fn row_ink(focused: bool) -> (Font, Rgb444, Rgb444) {
 #[no_panic]
 pub(super) fn card<D: RawPixelBytes>(display: &mut D, win: Window, x: i32, y: i32, w: i32, h: i32) {
     let t = theme();
-    rect(display, win, x, y, w, h, t.radius, t.surface);
+    rect(display, win, (x, y), w, h, t.radius, t.surface);
 }
 
 /// Horizontal meter: a `line`-coloured track with `pct` (0-100) filled in
 /// `color`.
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub(super) fn meter<D: RawPixelBytes>(
     display: &mut D,
     win: Window,
-    x: i32,
-    y: i32,
+    (x, y): (i32, i32),
     w: i32,
     h: i32,
     pct: u32,
@@ -452,10 +438,10 @@ pub(super) fn meter<D: RawPixelBytes>(
     if !win.overlaps(y, y + h) {
         return;
     }
-    rect(display, win, x, y, w, h, 2, theme().line);
+    rect(display, win, (x, y), w, h, 2, theme().line);
     let filled = (w * pct.min(100) as i32 + 50) / 100;
     if filled > 0 {
-        rect(display, win, x, y, filled, h, 2, color);
+        rect(display, win, (x, y), filled, h, 2, color);
     }
 }
 

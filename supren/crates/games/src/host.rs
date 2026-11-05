@@ -150,16 +150,13 @@ impl GamesHost {
     /// from the raw byte slice and delegates to the macro-generated
     /// `draw<D>()`. Returns `true` if the game handled the draw,
     /// `false` if the raw-bytes path should be used instead.
-    #[allow(clippy::too_many_arguments)]
     #[no_panic]
     pub fn draw_strip(
         &mut self,
         fb: &mut [u8],
-        w: usize,
-        h: usize,
+        (w, h): (usize, usize),
         window_y0: i32,
-        display_w: i32,
-        display_h: i32,
+        (display_w, display_h): (i32, i32),
         back_idx: usize,
         data: &GameDataStore,
     ) -> bool {
@@ -348,11 +345,9 @@ mod tests {
                 let window_y0 = (strip * STRIP_H) as i32;
                 let handled = host.draw_strip(
                     fb.as_flattened_mut().as_flattened_mut(),
-                    W,
-                    STRIP_H,
+                    (W, STRIP_H),
                     window_y0,
-                    W as i32,
-                    H,
+                    (W as i32, H),
                     0,
                     &data,
                 ) || host.draw_raw_strip(&mut fb, window_y0, W as i32, H, 0, &data);

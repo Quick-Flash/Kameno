@@ -132,11 +132,9 @@ mod tests {
                 assert!(
                     game.draw_strip(
                         pixels.as_flattened_mut().as_flattened_mut(),
-                        240,
-                        32,
+                        (240, 32),
                         y,
-                        240,
-                        320,
+                        (240, 320),
                         0,
                         &data
                     ) || game.draw_raw_strip(&mut pixels, y, 240, 320, 0, &data)

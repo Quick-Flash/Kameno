@@ -882,7 +882,13 @@ mod tests {
         for (name, selected) in [("elrs-config", 0), ("elrs-config-short", 3)] {
             widgets::dump_page(name, |strip, y0| {
                 elrs::render_config(
-                    strip, &mut cache, &menu, &connected, 0, None, selected, y0, 32,
+                    strip,
+                    &mut cache,
+                    &menu,
+                    &connected,
+                    (0, None),
+                    selected,
+                    (y0, 32),
                 );
             });
         }

@@ -129,15 +129,14 @@ pub fn render_strip<D>(
     if back {
         widgets::focus_box(display, win, 9, 7, 222, 34, t.radius);
     } else {
-        widgets::rect(display, win, 9, 7, 222, 34, t.radius, t.surface);
+        widgets::rect(display, win, (9, 7), 222, 34, t.radius, t.surface);
     }
     widgets::text(
         display,
         glyph_cache,
         win,
         Font::Bold,
-        17,
-        10,
+        (17, 10),
         "< Supren",
         title_ink,
     );
@@ -152,8 +151,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        17,
-        27,
+        (17, 27),
         &profile,
         profile_ink,
     );
@@ -168,8 +166,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            12,
-            y,
+            (12, y),
             label,
             t.muted,
         );
@@ -185,8 +182,8 @@ pub fn render_strip<D>(
             let (font, ink, dim) = widgets::row_ink(focused);
             let top = widgets::row_text_top(y, focused);
             let name = LABELS.get(i).copied().unwrap_or_default();
-            widgets::text(display, glyph_cache, win, font, 17, top, name, ink);
-            widgets::text_right(display, glyph_cache, win, font, 223, top, ">", dim);
+            widgets::text(display, glyph_cache, win, font, (17, top), name, ink);
+            widgets::text_right(display, glyph_cache, win, font, (223, top), ">", dim);
             y += h + 3;
         }
         y += 4;
@@ -196,8 +193,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        12,
-        y,
+        (12, y),
         "SETUP",
         t.muted,
     );
@@ -216,8 +212,7 @@ pub fn render_strip<D>(
                 glyph_cache,
                 win,
                 Font::Body,
-                tx + 6,
-                ty + 2,
+                (tx + 6, ty + 2),
                 name,
                 ink,
             );
@@ -227,8 +222,7 @@ pub fn render_strip<D>(
                 glyph_cache,
                 win,
                 Font::Small,
-                tx + 7,
-                ty + 4,
+                (tx + 7, ty + 4),
                 name,
                 t.text,
             );
@@ -252,7 +246,7 @@ fn item_card<D: RawPixelBytes>(
     if focused {
         widgets::focus_box(display, win, x, y, w, h, t.radius);
     } else {
-        widgets::rect(display, win, x, y, w, h, t.radius, t.surface);
+        widgets::rect(display, win, (x, y), w, h, t.radius, t.surface);
     }
 }
 

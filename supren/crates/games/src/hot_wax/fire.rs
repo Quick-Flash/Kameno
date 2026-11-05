@@ -461,14 +461,12 @@ const FLAME_ROWS: [[(i32, i32, i32); 4]; 4] = [
 
 /// `draw_flame(x,y,v,lay)` — cheap procedural flame renderer.
 /// `full_detail` remains in signature for call-site compatibility.
-#[allow(clippy::too_many_arguments)]
 #[no_panic]
 pub fn draw_flame(
     screen: &mut HotWaxScreen,
     _rng: &mut Pico8Rng,
     t: f32,
-    x: i32,
-    y: i32,
+    (x, y): (i32, i32),
     v: f32,
     lay: i32,
     _full_detail: bool,
@@ -765,7 +763,7 @@ pub fn draw_fire(game: &mut HotWaxGame, screen: &mut HotWaxScreen, flames: &mut 
         for &entry in flames.entries.iter().take(flames.len) {
             let x = entry.x;
             let y = entry.y;
-            draw_flame(screen, &mut game.rng, ti, x, y, entry.s, j, false);
+            draw_flame(screen, &mut game.rng, ti, (x, y), entry.s, j, false);
             if let Some(wick) = entry.wick {
                 wick.draw(screen);
             }
@@ -1228,8 +1226,8 @@ mod tests {
         rng_a.srand(42);
         let mut rng_b = rng_a;
 
-        draw_flame(&mut screen, &mut rng_a, 0.0, 10, 10, 3.0, 0, true);
-        draw_flame(&mut screen, &mut rng_b, 0.0, 10, 10, 3.0, 0, false);
+        draw_flame(&mut screen, &mut rng_a, 0.0, (10, 10), 3.0, 0, true);
+        draw_flame(&mut screen, &mut rng_b, 0.0, (10, 10), 3.0, 0, false);
 
         assert_eq!(rng_a.lo, rng_b.lo);
         assert_eq!(rng_a.hi, rng_b.hi);

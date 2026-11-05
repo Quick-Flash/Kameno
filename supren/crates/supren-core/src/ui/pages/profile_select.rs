@@ -81,7 +81,7 @@ pub fn render_strip<D>(
         let y = widgets::row_text_top(row_y, focused) - 2;
         let mut number: String<4> = String::new();
         number.put_u32_zero_padded(i as u32, 2);
-        widgets::text(display, glyph_cache, win, font, 17, y + 2, &number, dim);
+        widgets::text(display, glyph_cache, win, font, (17, y + 2), &number, dim);
         let is_active = i as u8 == active;
         let mut name: String<24> = String::new();
         if is_active {
@@ -92,15 +92,14 @@ pub fn render_strip<D>(
         if name.is_empty() {
             let _ = name.push_str("-");
         }
-        widgets::text(display, glyph_cache, win, font, 41, y + 2, &name, ink);
+        widgets::text(display, glyph_cache, win, font, (41, y + 2), &name, ink);
         if is_active {
             widgets::text_right(
                 display,
                 glyph_cache,
                 win,
                 Font::Small,
-                223,
-                y + 4,
+                (223, y + 4),
                 "active",
                 if focused && widgets::pressed() {
                     ink

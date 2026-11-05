@@ -161,9 +161,8 @@ pub fn check(elf: &Path, map: &Path) -> Result<(), DynError> {
         std::fs::read_to_string(map).map_err(|error| format!("{}: {error}", map.display()))?;
     let mut map_sections = parse_map(&map_text);
     let mut checked = Vec::new();
-    // Deliberately inverted: widened by min/max below; stays empty if no images.
-    #[allow(clippy::reversed_empty_ranges)]
-    let mut images = u64::MAX..0;
+    // Widened by each overlay section; stays `None` if there are no images.
+    let mut bounds: Option<(u64, u64)> = None;
     for section in file.sections() {
         let Ok(name) = section.name() else { continue };
         let overlay = OVERLAY_SECTIONS.contains(&name);
@@ -181,14 +180,17 @@ pub fn check(elf: &Path, map: &Path) -> Result<(), DynError> {
             return Ok(());
         }
         if overlay {
-            images.start = images.start.min(range.0);
-            images.end = images.end.max(range.1);
+            bounds = Some(match bounds {
+                Some((start, end)) => (start.min(range.0), end.max(range.1)),
+                None => range,
+            });
         }
         checked.push((name.to_string(), !overlay, functions));
     }
-    if images.is_empty() {
+    let Some((start, end)) = bounds.filter(|(start, end)| start < end) else {
         return Ok(());
-    }
+    };
+    let images = start..end;
     let mut problems = Vec::new();
     for (name, resident, functions) in &checked {
         let output = Command::new("llvm-objdump")

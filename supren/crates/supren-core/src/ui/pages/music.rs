@@ -77,7 +77,7 @@ fn put_time(out: &mut String<16>, secs: u32) {
 #[no_panic]
 fn play_mark<D: RawPixelBytes>(display: &mut D, win: Window, x: i32, y: i32, color: Rgb444) {
     for i in 0..5 {
-        widgets::rect(display, win, x + i, y + i, 1, 9 - 2 * i, 0, color);
+        widgets::rect(display, win, (x + i, y + i), 1, 9 - 2 * i, 0, color);
     }
 }
 
@@ -116,8 +116,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        17,
-        CARD_Y + 6,
+        (17, CARD_Y + 6),
         "NOW PLAYING",
         t.muted,
     );
@@ -133,8 +132,8 @@ pub fn render_strip<D>(
     if view.playing {
         play_mark(display, win, 17, CARD_Y + 21, t.accent);
     } else if has_track {
-        widgets::rect(display, win, 17, CARD_Y + 21, 2, 9, 0, t.muted);
-        widgets::rect(display, win, 21, CARD_Y + 21, 2, 9, 0, t.muted);
+        widgets::rect(display, win, (17, CARD_Y + 21), 2, 9, 0, t.muted);
+        widgets::rect(display, win, (21, CARD_Y + 21), 2, 9, 0, t.muted);
     }
     let name_x = if has_track { 27 } else { 17 };
     widgets::text(
@@ -142,8 +141,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Bold,
-        name_x,
-        CARD_Y + 18,
+        (name_x, CARD_Y + 18),
         &name_line,
         name_color,
     );
@@ -160,8 +158,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        17,
-        CARD_Y + 37,
+        (17, CARD_Y + 37),
         &time,
         time_color,
     );
@@ -171,7 +168,7 @@ pub fn render_strip<D>(
         0
     };
     let bar = if view.playing { t.accent } else { t.muted };
-    widgets::meter(display, win, 17, CARD_Y + 52, 206, 4, pct, bar);
+    widgets::meter(display, win, (17, CARD_Y + 52), 206, 4, pct, bar);
     let shuffle_text = if view.shuffle {
         "Shuffle on"
     } else {
@@ -183,8 +180,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        223,
-        CARD_Y + 37,
+        (223, CARD_Y + 37),
         shuffle_text,
         shuffle_color,
     );
@@ -196,15 +192,14 @@ pub fn render_strip<D>(
         .enumerate()
     {
         let x = 17 + i as i32 * 52;
-        widgets::rect(display, win, x, BUTTONS_Y, 46, 15, t.radius - 2, t.select);
+        widgets::rect(display, win, (x, BUTTONS_Y), 46, 15, t.radius - 2, t.select);
         let tx = x + (46 - Font::Small.width(label)) / 2;
         widgets::text(
             display,
             glyph_cache,
             win,
             Font::Small,
-            tx,
-            BUTTONS_Y + 2,
+            (tx, BUTTONS_Y + 2),
             label,
             t.text,
         );
@@ -217,8 +212,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        12,
-        TRACKS_Y - 12,
+        (12, TRACKS_Y - 12),
         "TRACKS",
         t.muted,
     );
@@ -257,7 +251,15 @@ pub fn render_strip<D>(
         let (font, ink, _) = widgets::row_ink(focused);
         let top = widgets::row_text_top(y, focused);
         if i == view.track_count {
-            widgets::text(display, glyph_cache, win, font, 27, top, "Shuffle all", ink);
+            widgets::text(
+                display,
+                glyph_cache,
+                win,
+                font,
+                (27, top),
+                "Shuffle all",
+                ink,
+            );
             continue;
         }
         let name = match (view.track_names.get(i), view.track_lens.get(i)) {
@@ -272,7 +274,7 @@ pub fn render_strip<D>(
         if playing {
             play_mark(display, win, 17, top + 4, color);
         }
-        widgets::text(display, glyph_cache, win, font, 27, top, &line, color);
+        widgets::text(display, glyph_cache, win, font, (27, top), &line, color);
         // The focused track's length.
         let secs = view.track_secs.get(i).copied().unwrap_or(0);
         if focused && secs > 0 {
@@ -284,8 +286,7 @@ pub fn render_strip<D>(
                 glyph_cache,
                 win,
                 Font::Small,
-                223,
-                top + 2,
+                (223, top + 2),
                 &len,
                 dim,
             );

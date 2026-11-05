@@ -241,7 +241,7 @@ pub fn draw_particles(game: &HotWaxGame, screen: &mut HotWaxScreen, dpa: i32, dp
                 num,
                 mult,
                 len,
-            } => draw_score_txt(game, screen, x, y, hw, stt, num, mult, len),
+            } => draw_score_txt(game, screen, (x, y), hw, (stt, num), mult, len),
             Particle::Smoke { x, y, r, .. } => {
                 if smoke_drawn < MAX_SMOKE_DRAW {
                     draw_smoke(screen, x, y, r);
@@ -375,17 +375,14 @@ fn mid_f(a: f32, b: f32, c: f32) -> f32 {
 }
 
 /// `score_txt`'s `drw` — `hot_wax.p8:1638-1665`.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 #[no_panic]
 fn draw_score_txt(
     game: &HotWaxGame,
     screen: &mut HotWaxScreen,
-    s_x: f32,
-    s_y: f32,
+    (s_x, s_y): (f32, f32),
     _hw: f32,
-    stt: f32,
-    num: f32,
+    (stt, num): (f32, f32),
     mult: Option<f32>,
     len: i32,
 ) {

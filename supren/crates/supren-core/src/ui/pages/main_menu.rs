@@ -61,8 +61,7 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
             glyph_cache,
             win,
             Font::Small,
-            x + 7,
-            41,
+            (x + 7, 41),
             &label,
             t.muted,
         );
@@ -75,8 +74,7 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
             glyph_cache,
             win,
             Font::Small,
-            x + card_w - 7,
-            41,
+            (x + card_w - 7, 41),
             &sched,
             t.muted,
         );
@@ -89,12 +87,11 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
             glyph_cache,
             win,
             Font::Big,
-            x + 7,
-            53,
+            (x + 7, 53),
             &value,
             value_color,
         );
-        widgets::meter(display, win, x + 7, 80, card_w - 14, 5, pct, load);
+        widgets::meter(display, win, (x + 7, 80), card_w - 14, 5, pct, load);
     }
 
     // Executor and audio/ADC counters.
@@ -113,8 +110,7 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
         glyph_cache,
         win,
         Font::Small,
-        16,
-        STATS_CARD_Y + 4,
+        (16, STATS_CARD_Y + 4),
         &migrate,
         t.text,
     );
@@ -134,8 +130,7 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
         glyph_cache,
         win,
         Font::Small,
-        16,
-        STATS_CARD_Y + 4 + LINE_H,
+        (16, STATS_CARD_Y + 4 + LINE_H),
         &io,
         t.text,
     );
@@ -159,8 +154,7 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
             glyph_cache,
             win,
             Font::Small,
-            16,
-            top,
+            (16, top),
             task.name,
             t.muted,
         );
@@ -179,8 +173,7 @@ pub fn render_strip<D, const TASKS: usize, const CORES: usize>(
             glyph_cache,
             win,
             Font::Small,
-            224,
-            top,
+            (224, top),
             &line,
             t.text,
         );

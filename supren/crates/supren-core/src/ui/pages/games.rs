@@ -164,12 +164,11 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         font,
-        17,
-        SIM_Y + 4,
+        (17, SIM_Y + 4),
         "Drone Sim",
         ink,
     );
-    widgets::text_right(display, glyph_cache, win, font, 223, SIM_Y + 4, ">", dim);
+    widgets::text_right(display, glyph_cache, win, font, (223, SIM_Y + 4), ">", dim);
 
     // Consoles: a lettered badge, the name and the folder its ROMs are in.
     widgets::text(
@@ -177,8 +176,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        12,
-        CONSOLES_Y - 12,
+        (12, CONSOLES_Y - 12),
         "CONSOLES",
         t.muted,
     );
@@ -196,14 +194,13 @@ pub fn render_strip<D>(
             t.muted
         };
         let y = CONSOLES_Y;
-        widgets::rect(display, win, x + 7, y + 7, 30, 30, t.radius - 2, tint);
+        widgets::rect(display, win, (x + 7, y + 7), 30, 30, t.radius - 2, tint);
         widgets::text(
             display,
             glyph_cache,
             win,
             Font::Bold,
-            x + 18,
-            y + 14,
+            (x + 18, y + 14),
             letter,
             t.canvas,
         );
@@ -212,8 +209,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Body,
-            x + 43,
-            y + 6,
+            (x + 43, y + 6),
             name,
             ink,
         );
@@ -222,8 +218,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             Font::Small,
-            x + 43,
-            y + 25,
+            (x + 43, y + 25),
             folder,
             sub,
         );
@@ -235,8 +230,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         Font::Small,
-        12,
-        TILES_Y - 12,
+        (12, TILES_Y - 12),
         "GAMES",
         t.muted,
     );
@@ -307,7 +301,7 @@ pub(super) fn tile<D: RawPixelBytes>(
         }
         let _ = label.push_str("...");
     }
-    widgets::text(display, glyph_cache, win, font, x + 6, top, &label, ink);
+    widgets::text(display, glyph_cache, win, font, (x + 6, top), &label, ink);
 }
 
 /// A card, or the focus box when focused.

@@ -138,8 +138,7 @@ pub fn render_strip<D>(
         glyph_cache,
         win,
         widgets::Font::Small,
-        223,
-        14,
+        (223, 14),
         &count,
         t.muted,
     );
@@ -161,8 +160,7 @@ pub fn render_strip<D>(
             glyph_cache,
             win,
             widgets::Font::Body,
-            17,
-            widgets::LIST_Y + 5,
+            (17, widgets::LIST_Y + 5),
             notice,
             t.muted,
         );
