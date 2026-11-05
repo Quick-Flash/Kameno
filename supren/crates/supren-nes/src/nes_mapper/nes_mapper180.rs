@@ -12,7 +12,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes_load_prgrom_16k(1_u8, (data as i32 & 0x7_i32) as u16, nes);
+    nes_load_prgrom_16k(1_u8, u16::from(data & 0x7), nes);
 }
 pub fn nes_mapper180_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M180Init);

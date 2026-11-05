@@ -11,15 +11,15 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_8k(1_u8, 1_u16, nes);
     nes_load_prgrom_8k(2_u8, 2_u16, nes);
     nes_load_prgrom_8k(3_u8, 3_u16, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0xf000_u32 != 0x5000_u32 {
+    if address & 0xf000 != 0x5000 {
         return;
     }
-    nes_load_prgrom_8k(0_u8, (data as u32 & 0x7_u32) as u16, nes);
+    nes_load_prgrom_8k(0_u8, u16::from(data & 0x7), nes);
 }
 pub fn nes_mapper179_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M179Init);
