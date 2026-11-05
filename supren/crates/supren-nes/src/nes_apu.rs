@@ -1563,7 +1563,7 @@ mod frame_counter_audio_tests {
 
     #[test]
     fn mid_frame_4017_writes_still_emit_one_full_frame_of_samples() {
-        let mut core = nes::nes_init();
+        let mut core = crate::nes::Machine::boxed();
         nes::nes_timing_set_ntsc(&mut core.timing);
         nes_apu_init(&mut core.apu, core.timing.frame_rate);
         core.cart.bus = crate::bus::BusCallbacks {
@@ -1616,7 +1616,7 @@ mod pal_period_tests {
         ];
         for region in 0..2 {
             for rate in 0..16 {
-                let mut core = nes::nes_init();
+                let mut core = crate::nes::Machine::boxed();
                 if region == 0 {
                     nes::nes_timing_set_ntsc(&mut core.timing);
                 } else {
@@ -1636,7 +1636,7 @@ mod pal_period_tests {
                     NOISE[region][rate],
                     "region{region} rate{rate}"
                 );
-                nes::nes_deinit(core);
+                drop(core);
             }
         }
     }

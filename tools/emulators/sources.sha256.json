@@ -292,7 +292,7 @@
   "vendor/emulators/walnut/version.all": "aabcc788aa6aa08d5693230c58f463d6cd02fc54ce82acb9df99effc4e66572d",
   "vendor/emulators/walnut/walnut_cgb.h": "d4af629f597e8f3748d243d3605457dfcd7fbc867bc251a21f5760f63f0a075a",
   "supren/crates/supren-nes/src/cpu_test_bus.rs": "8cb25e828e090505f3a86d8fdb6c26d256dc94465168a8a45e9f6299f6ec57ac",
-  "supren/crates/supren-nes/src/cpu_vectors.rs": "79de94ae0a7ac1dcec64312b22c1395237fbdced972712e06415b0bad1ee3883",
+  "supren/crates/supren-nes/src/cpu_vectors.rs": "9ea1bf2a708be38610963236f4f60514a9ac2de759446e34d5693b18acfa6dfe",
   "tools/emulators/nes6502.py": "21330730c54ab148f8a67628bcfc1b8c4fd33c4908a8febcf33eb55a6fcae8d0",
   "tools/emulators/nes-regressions/mmc3-a12.c": "74e3d818fcd9d49526895d84f489cc3ed8f64d95cc5937685024228fdc0a0b51",
   "tools/emulators/nes-regressions/mmc1-banks.c": "875e4950917091a6c70aa7888a94e77b988d2305b86adaa1a10799e5aa8cb7fa",

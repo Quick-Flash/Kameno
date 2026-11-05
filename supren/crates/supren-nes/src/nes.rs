@@ -5,12 +5,13 @@
 use crate::bus::BusCallbacks;
 use crate::nes_ppu::PpuBus;
 use crate::output::{LineJob, TileRow};
-#[cfg(not(target_os = "none"))]
+#[cfg(test)]
 use alloc::boxed::Box;
+use core::mem::MaybeUninit;
+use core::ptr::addr_of_mut;
 
 #[repr(C)]
 pub struct Machine<'a> {
-    pub nes_quit: u8,
     pub scanline: u16,
     pub cpu: Cpu,
     pub irq: Interrupts,
@@ -47,6 +48,23 @@ pub struct Cartridge<'a> {
     // Cold owned ROM/RAM buffers must not force wide offsets for hot fields.
     pub rom: RomInfo,
 }
+impl Default for Cartridge<'_> {
+    fn default() -> Self {
+        Self {
+            prg_offsets: [0; 4],
+            chr_offsets: [0; 8],
+            prg_banks: [PrgBank::Unmapped; 4],
+            fetch_base: 0,
+            fetch_bytes: [0; 16],
+            prefetch_enabled: false,
+            write_burst: 0,
+            owned_storage: false,
+            bus: BusCallbacks::empty(),
+            mapper: Mapper::default(),
+            rom: RomInfo::default(),
+        }
+    }
+}
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct Mapper {
@@ -61,6 +79,20 @@ pub struct Mapper {
     pub cpu_clock_armed: bool,
     /// The active mapper's registers and memory; only one mapper is live.
     pub state: crate::mapper_state::MapperState,
+}
+impl Default for Mapper {
+    /// No mapper selected, and an empty PPU tile range so the PPU hook is
+    /// never called until a mapper sets one.
+    fn default() -> Self {
+        Self {
+            mapper_ppu_tile_min: u8::MAX,
+            mapper_ppu_tile_max: 0,
+            mapper_chr_hi: 0,
+            mapper_audio: 0,
+            cpu_clock_armed: false,
+            state: crate::mapper_state::MapperState::None,
+        }
+    }
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -82,6 +114,25 @@ pub struct Apu {
     pub exp_audio: ApuExp,
     pub sample_buffer: [u8; 882],
     pub sample_index: u16,
+}
+impl Default for Apu {
+    fn default() -> Self {
+        Self {
+            pulse1: Pulse::default(),
+            pulse2: Pulse::default(),
+            triangle: Triangle::default(),
+            noise: Noise::default(),
+            dmc: Dmc::default(),
+            status: ApuStatus::default(),
+            frame_counter: ApuFrameCounter::default(),
+            clock_count: 0,
+            irq_line: 0,
+            segment: 0,
+            exp_audio: ApuExp::default(),
+            sample_buffer: [0; 882],
+            sample_index: 0,
+        }
+    }
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -276,7 +327,7 @@ impl ApuFrameCounter {
         self.0 >> 7
     }
 }
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Dmc {
     pub control0: DmcControl0,
@@ -318,14 +369,7 @@ impl DmcControl0 {
 #[repr(transparent)]
 pub struct DmcControl1(pub u8);
 
-impl DmcControl1 {
-    #[inline]
-    pub const fn load_counter(self) -> u8 {
-        self.0 & 0x7f
-    }
-}
-
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Noise {
     pub control0: NoiseControl0,
@@ -383,7 +427,7 @@ impl NoiseControl3 {
     }
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Triangle {
     pub control0: TriangleControl0,
@@ -425,7 +469,7 @@ impl TriangleControl3 {
     }
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Pulse {
     pub control0: PulseControl,
@@ -515,6 +559,21 @@ pub struct Timing {
     pub samples_per_frame: u16,
     pub frame_rate: u8,
 }
+impl Timing {
+    pub(crate) const fn ntsc() -> Self {
+        Self {
+            line_clocks: 113,
+            line_split: 85,
+            remainder_add: 2,
+            remainder_mod: 3,
+            vblank_lines: 20,
+            apu_frame_divisor: 66,
+            cpu_clock: 1789773,
+            samples_per_frame: 735,
+            frame_rate: 60,
+        }
+    }
+}
 /// Raw, unclipped output for one pattern row and its four palette colors.
 /// Full content keys make CHR bank/RAM and palette changes self-invalidating.
 #[derive(Copy, Clone, Default)]
@@ -548,10 +607,41 @@ pub struct Ppu {
     pub background_palette: [u32; 16],
     pub sprite_palette: [u32; 16],
 }
+impl Default for Ppu {
+    fn default() -> Self {
+        Self {
+            control: Default::default(),
+            mask: Default::default(),
+            status: Default::default(),
+            scroll_latch: Default::default(),
+            oam_addr: 0,
+            buffer: 0,
+            v: Default::default(),
+            t: Default::default(),
+            banks: PpuBankMap::default(),
+            ppu_vram: [[0; 1024]; 4],
+            oam: Default::default(),
+            palette_indexes: [0; 32],
+            bg_opaque: [0; 256],
+            background_tiles: [BackgroundTileCacheEntry::default(); 64],
+            background_palette_keys: [0; 4],
+            background_palette: [0; 16],
+            sprite_palette: [0; 16],
+        }
+    }
+}
 #[repr(C)]
 pub struct PpuBankMap {
     pub pattern: [PpuPatternBank; 8],
     pub nametable: [PpuNameBank; 4],
+}
+impl Default for PpuBankMap {
+    fn default() -> Self {
+        Self {
+            pattern: [PpuPatternBank::Delegated; 8],
+            nametable: [PpuNameBank::Vram(0); 4],
+        }
+    }
 }
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[repr(u8)]
@@ -604,7 +694,7 @@ mod ppu_bank_map_tests {
 }
 
 pub use crate::registers::{ControllerButtons, CpuStatus};
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Cpu {
     pub a: u8,
@@ -618,7 +708,7 @@ pub struct Cpu {
 }
 
 /// Interrupt lines shared by the CPU, PPU, APU and mapper.
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Interrupts {
     pub counter: u8,
@@ -634,7 +724,7 @@ pub enum PrgBank {
     Rom(u32),
     Mapper31(u8),
 }
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Joypad {
     pub offset1: u8,
@@ -693,6 +783,28 @@ pub struct RomInfo {
     pub sram_persist: u8,
     pub rom_path: [u8; 256],
 }
+impl Default for RomInfo {
+    fn default() -> Self {
+        Self {
+            prg_rom_size: 0,
+            chr_rom_size: 0,
+            prg_rom_offset: 0,
+            chr_rom_offset: 0,
+            mapper_number: 0,
+            mirroring_type: 0,
+            four_screen: 0,
+            save_ram: 0,
+            rom_crc: 0,
+            vrc4d: 0,
+            mirror_override: 0,
+            mmc1_strict: 0,
+            prg_ram: 0,
+            sram_dirty: 0,
+            sram_persist: 0,
+            rom_path: [0; 256],
+        }
+    }
+}
 
 #[derive(Copy, Clone, Default)]
 // Sprite snapshots and enclosing line jobs cross cores as word-aligned copies.
@@ -727,59 +839,43 @@ pub(crate) fn nes_timing_set_pal(timing: &mut Timing) {
     timing.samples_per_frame = 882;
 }
 pub(crate) fn nes_timing_set_ntsc(timing: &mut Timing) {
-    timing.line_clocks = 113_u16;
-    timing.line_split = 85_u8;
-    timing.remainder_add = 2_u8;
-    timing.remainder_mod = 3_u8;
-    timing.vblank_lines = 20_u8;
-    timing.frame_rate = 60_u8;
-    timing.apu_frame_divisor = 66_u8;
-    timing.cpu_clock = 1789773_u32;
-    timing.samples_per_frame = 735;
+    *timing = Timing::ntsc();
 }
-#[cfg(not(target_os = "none"))]
-pub fn nes_init() -> Box<Machine<'static>> {
-    let mut allocation = Box::<Machine<'static>>::new_uninit();
-    // SAFETY: allocation is fresh, aligned, and uninitialized. Initializer
-    // writes every field in place before assuming the box initialized.
-    unsafe { nes_init_in_place(allocation.as_mut_ptr()) };
-    // SAFETY: `nes_init_in_place` initialized every field above.
-    unsafe { allocation.assume_init() }
-}
-
-/// Initialize one complete context directly in its final storage.
-///
-/// # Safety
-/// `destination` must be aligned, writable, and point to uninitialized storage
-/// for one `nes` value. Caller must not overwrite a live context.
-pub(crate) unsafe fn nes_init_in_place(destination: *mut Machine<'_>) {
-    // SAFETY: caller provides a valid writable allocation. This byte clear is
-    // an initialization primitive, not a claim that arbitrary zeroed Rust
-    // values are valid. Immediately afterward, write non-zero-safe state:
-    // host owner, PRG/PPU bank enums, callbacks, and mapper enum. Remaining
-    // fields are integers, fixed arrays, or integer-backed register wrappers;
-    // mapper register structs contain only those same fields.
-    unsafe { core::ptr::write_bytes(destination, 0, 1) };
-    unsafe {
-        core::ptr::addr_of_mut!((*destination).cart.prg_banks).write([PrgBank::Unmapped; 4]);
-        core::ptr::addr_of_mut!((*destination).ppu.banks).write(PpuBankMap {
-            pattern: [PpuPatternBank::Delegated; 8],
-            nametable: [PpuNameBank::Vram(0); 4],
-        });
-        core::ptr::addr_of_mut!((*destination).cart.bus).write(BusCallbacks::empty());
-        crate::nes_mapper::nes_mapper_initialize_empty_in_place(core::ptr::addr_of_mut!(
-            (*destination).cart.mapper
-        ));
+impl<'a> Machine<'a> {
+    /// Initializes a whole machine in `slot`, power-on state, NTSC timing and
+    /// no cartridge attached. The value is too large for the firmware's stack
+    /// (the mapper state alone is 32 KB), so each field is built from its
+    /// `Default` straight into place instead of through a `Machine` temporary.
+    #[inline(never)]
+    pub(crate) fn init(slot: &mut MaybeUninit<Self>) -> &mut Self {
+        let this = slot.as_mut_ptr();
+        // SAFETY: `this` is valid, aligned and exclusively borrowed through
+        // `slot`. `addr_of_mut!` projects without forming references to
+        // uninitialized fields, and every field of `Machine` is written exactly
+        // once below; `Machine` has no `Drop` to run on the overwritten bytes.
+        unsafe {
+            addr_of_mut!((*this).scanline).write(0);
+            addr_of_mut!((*this).cpu).write(Cpu::default());
+            addr_of_mut!((*this).irq).write(Interrupts::default());
+            addr_of_mut!((*this).cpu_ram).write([0; 2048]);
+            addr_of_mut!((*this).joypad).write(Joypad::default());
+            addr_of_mut!((*this).ppu).write(Ppu::default());
+            addr_of_mut!((*this).timing).write(Timing::ntsc());
+            addr_of_mut!((*this).apu).write(Apu::default());
+            addr_of_mut!((*this).nes_draw_data).write([0; 256]);
+            addr_of_mut!((*this).cart).write(Cartridge::default());
+            &mut *this
+        }
     }
-    // SAFETY: all fields are valid after explicit writes above. Integer and
-    // array fields received zero bytes; every enum, owner, and callback was set.
-    nes_timing_set_ntsc(unsafe { &mut (*destination).timing });
-}
-#[cfg(not(target_os = "none"))]
-pub fn nes_deinit(mut nes: Box<Machine>) -> i32 {
-    nes.nes_quit = 1_u8;
-    drop(nes);
-    NES_OK
+
+    /// A machine on the heap, for the tests.
+    #[cfg(test)]
+    pub(crate) fn boxed() -> Box<Machine<'static>> {
+        let mut allocation = Box::<Machine<'static>>::new_uninit();
+        Machine::init(&mut allocation);
+        // SAFETY: `init` wrote every field.
+        unsafe { allocation.assume_init() }
+    }
 }
 pub(crate) fn nes_palette_generate_state(ppu: &mut Ppu) {
     let palette_indexes = ppu.palette_indexes;
@@ -836,7 +932,7 @@ fn nes_capture_host_chr_row(cart: &Cartridge, slot: u8, pattern: u8, row: u8) ->
 
 #[cfg(all(test, any(feature = "mapper-all", feature = "mapper9")))]
 mod host_mmc2_render_tests {
-    use super::{nes_background_line, nes_deinit, nes_init};
+    use super::{Machine, nes_background_line};
     use crate::{bus::BusHost, nes_mapper, nes_ppu};
     use core::cell::RefCell;
     use std::rc::Rc;
@@ -891,7 +987,7 @@ mod host_mmc2_render_tests {
 
     #[test]
     fn mmc2_reads_fd_from_old_bank_and_fe_from_latched_bank() {
-        let mut context = nes_init();
+        let mut context = Machine::boxed();
         let chr = Rc::new(RefCell::new(MockChr {
             bytes: (0..32768)
                 .map(|offset| 0x10 + (offset / 4096) as u8)
@@ -935,7 +1031,7 @@ mod host_mmc2_render_tests {
         assert_eq!(job.background[1].lo, 0x10);
         assert_eq!(job.background[1].hi, 0x10);
 
-        nes_deinit(context);
+        drop(context);
     }
 }
 #[inline]
@@ -1450,7 +1546,7 @@ mod background_tile_tests {
 
     #[test]
     fn palette_generation_refreshes_masked_mirrored_palette_keys() {
-        let mut instance = super::nes_init();
+        let mut instance = super::Machine::boxed();
         for (index, value) in instance.ppu.palette_indexes.iter_mut().enumerate() {
             *value = 0x80 | index as u8;
         }
@@ -1534,11 +1630,11 @@ mod background_tile_tests {
 
 #[cfg(test)]
 mod initialization_tests {
-    use super::{PpuNameBank, PpuPatternBank, PrgBank, nes_init};
+    use super::{Machine, PpuNameBank, PpuPatternBank, PrgBank};
 
     #[test]
     fn context_starts_with_explicit_empty_hooks_and_bank_maps() {
-        let core = nes_init();
+        let core = Machine::boxed();
         assert_eq!(core.cart.bus.host.prg_read(0), 0xff);
         assert_eq!(core.cart.bus.prg_base, 0);
         assert_eq!(core.cart.bus.chr_base, 0);
@@ -2617,23 +2713,9 @@ pub(crate) fn step_scanline(nes: &mut Machine, stepper: &mut FrameStepper) -> bo
     }
 }
 
-#[cfg(not(target_os = "none"))]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes.run_frame")
-)]
+#[cfg(test)]
 pub(crate) fn run_frame(nes: &mut Machine, dot_remainder: u8) -> u8 {
     let mut stepper = FrameStepper::new(dot_remainder);
     while !step_scanline(nes, &mut stepper) {}
     stepper.dot_remainder
-}
-
-#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.nes.nes_run"))]
-#[cfg(not(target_os = "none"))]
-pub fn nes_run(nes: &mut Machine) {
-    nes.reset_cpu();
-    let mut dot_remainder: u8 = 0_u8;
-    while nes.nes_quit == 0 {
-        dot_remainder = run_frame(nes, dot_remainder);
-    }
 }

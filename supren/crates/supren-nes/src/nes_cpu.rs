@@ -551,14 +551,6 @@ fn nes_write_cpu(cpu: &mut Cpu, bus: &mut CpuBus, address: u16, data: u8) {
         _ => return,
     }
 }
-pub const NES_FLAG_C: i32 = CpuStatus::CARRY as i32;
-pub const NES_FLAG_Z: i32 = CpuStatus::ZERO as i32;
-pub const NES_FLAG_I: i32 = CpuStatus::INTERRUPT_DISABLE as i32;
-pub const NES_FLAG_D: i32 = CpuStatus::DECIMAL as i32;
-pub const NES_FLAG_B: i32 = CpuStatus::BREAK as i32;
-pub const NES_FLAG_U: i32 = CpuStatus::UNUSED as i32;
-pub const NES_FLAG_V: i32 = CpuStatus::OVERFLOW as i32;
-pub const NES_FLAG_N: i32 = CpuStatus::NEGATIVE as i32;
 #[inline]
 #[cfg_attr(
     target_os = "none",
@@ -1591,7 +1583,7 @@ mod bus_callback_tests {
     }
 
     fn new_context() -> alloc::boxed::Box<nes::Machine<'static>> {
-        nes::nes_init()
+        crate::nes::Machine::boxed()
     }
 
     #[test]
@@ -1647,7 +1639,7 @@ mod bus_callback_tests {
         assert!(!nes.cpu.status.contains(CpuStatus::NEGATIVE));
         assert!(!nes.cpu.status.contains(CpuStatus::ZERO));
         drop(memory);
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[test]
@@ -1713,7 +1705,7 @@ mod bus_callback_tests {
                 "opcode {opcode:#04x}"
             );
             drop(memory);
-            nes::nes_deinit(nes);
+            drop(nes);
         }
     }
 
@@ -1775,13 +1767,13 @@ mod bus_callback_tests {
             } else if opcode == 0xb6 {
                 assert_eq!(nes.cpu.x, value);
             }
-            nes::nes_deinit(nes);
+            drop(nes);
         }
     }
 
     #[test]
     fn nmi_state_push_uses_disjoint_order_and_wrapping_stack() {
-        let mut cpu = crate::nes::nes_init();
+        let mut cpu = crate::nes::Machine::boxed();
         cpu.cpu.sp = 0;
         cpu.cpu.pc = 0x8123;
         cpu.cpu.status = CpuStatus::from_bits(CpuStatus::BREAK | CpuStatus::CARRY);
@@ -1822,7 +1814,7 @@ mod bus_callback_tests {
         assert!(cpu.cpu.status.contains(CpuStatus::INTERRUPT_DISABLE));
         assert!(cpu.cpu.status.contains(CpuStatus::CARRY));
         drop(memory);
-        nes::nes_deinit(cpu);
+        drop(cpu);
     }
 
     #[test]
@@ -1852,7 +1844,7 @@ mod bus_callback_tests {
             assert!(nes_prg_bank_slice(&nes, 3).is_none());
         }
 
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     fn prefetch_bus(allow_prefetch: bool) -> Rc<RefCell<MockBus>> {
@@ -1921,7 +1913,7 @@ mod bus_callback_tests {
         }
         assert_eq!(bus.borrow().prg_reads.len(), 2 + 1 + 256);
         assert_eq!(bus.borrow().ram_reads.len(), 256);
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[test]
@@ -1936,7 +1928,7 @@ mod bus_callback_tests {
         for index in 0_usize..256 {
             assert_eq!(oam.read(index as u8), (index.wrapping_add(2)) as u8);
         }
-        nes::nes_deinit(context);
+        drop(context);
     }
 
     #[test]
@@ -1951,7 +1943,7 @@ mod bus_callback_tests {
         nes.cart.prefetch_enabled = true;
         nes.reset_cpu();
         assert!(!nes.cart.prefetch_enabled);
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[test]
@@ -1969,7 +1961,7 @@ mod bus_callback_tests {
             assert_eq!(nes_read_cpu(&mut nes, 7), 0x93);
             assert_eq!(flat.borrow().accesses.len(), 1);
         }
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[test]
@@ -2001,7 +1993,7 @@ mod bus_callback_tests {
         assert_eq!(nes_read_cpu(&mut *nes, 0x8002), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert!(bus.borrow().prg_reads.len() == 1);
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[test]
@@ -2036,7 +2028,7 @@ mod bus_callback_tests {
         nes.cpu.pc = 0x8001;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x12);
         assert_eq!(bus.borrow().prg_prefetches, [8192, 8192, 16384]);
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[test]
@@ -2061,7 +2053,7 @@ mod bus_callback_tests {
         nes.cpu.pc = 0x9000;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
         assert_eq!(bus.borrow().prg_reads, [8192 + 0x10, 8192]);
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[test]
@@ -2088,7 +2080,7 @@ mod bus_callback_tests {
         assert_eq!(bus.borrow().ram_writes, [(0, 0xa6)]);
         assert_eq!(bus.borrow().prg_prefetches.len(), 2);
         assert!(bus.borrow().prg_reads.is_empty());
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 
     #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
@@ -2125,7 +2117,7 @@ mod bus_callback_tests {
         assert_eq!(bus.borrow().ram_writes, [(1, 0x33)]);
         assert_eq!(bus.borrow().ram[1], 0x33);
         assert_eq!(nes.cart.rom.sram_dirty, 1);
-        nes::nes_deinit(nes);
+        drop(nes);
     }
 }
 pub(crate) fn nes_cpu_init(cpu: &mut Cpu) {

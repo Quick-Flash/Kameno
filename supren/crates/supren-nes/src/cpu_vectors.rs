@@ -411,7 +411,7 @@ fn all_single_step_vectors() {
         "missing or extra opcode files"
     );
 
-    let mut nes = crate::nes::nes_init();
+    let mut nes = crate::nes::Machine::boxed();
     let bus = Rc::new(RefCell::new(FlatBus::new()));
 
     let mut vector = Vector::default();

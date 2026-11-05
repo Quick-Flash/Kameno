@@ -4,120 +4,10 @@
 
 use crate::nes::nes_timing_set_pal;
 use crate::nes::{Ppu, RomInfo, Timing};
-use crate::nes_ppu::nes_ppu_screen_mirrors_parts;
-pub const NES_STREAM_ERR_READ: i32 = -3;
-pub const NES_STREAM_ERR_SEEK: i32 = -2;
-pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
-pub const NES_STREAM_OK: i32 = 0;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct HeaderInes {
-    pub identification: [u8; 4],
-    pub prg_rom_size: u8,
-    pub chr_rom_size: u8,
-    pub c2rust_unnamed: InesFlags6,
-    pub c2rust_unnamed_0: InesFlags7,
-    pub prg_ram_size: u8,
-    pub c2rust_unnamed_1: InesFlags9,
-    pub c2rust_unnamed_2: InesFlags10,
-    pub reserved: [u8; 5],
-}
-macro_rules! byte_register {
-    ($name:ident { $($getter:ident: $shift:literal, $mask:literal;)* }) => {
-        #[derive(Copy, Clone, Default)]
-        #[repr(transparent)]
-        pub struct $name(pub u8);
-
-        impl $name {
-            $(
-                #[inline(always)]
-                pub const fn $getter(self) -> u8 {
-                    (self.0 >> $shift) & $mask
-                }
-            )*
-        }
-    };
-}
-
-byte_register!(InesFlags10 {
-    tv_system_ex: 0, 0x03;
-    prg_rom: 4, 0x01;
-    board_conflicts: 5, 0x01;
-});
-byte_register!(InesFlags9 { tv_system: 0, 0x01; });
-byte_register!(InesFlags7 {
-    unisystem: 0, 0x01;
-    playchoice_10: 1, 0x01;
-    identifier: 2, 0x03;
-    mapper_number_h: 4, 0x0f;
-});
-byte_register!(InesFlags6 {
-    mirroring: 0, 0x01;
-    save: 1, 0x01;
-    trainer: 2, 0x01;
-    four_screen: 3, 0x01;
-    mapper_number_l: 4, 0x0f;
-});
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct HeaderNes2 {
-    pub identification: [u8; 4],
-    pub prg_rom_size_l: u8,
-    pub chr_rom_size_l: u8,
-    pub c2rust_unnamed: Nes2Flags6,
-    pub c2rust_unnamed_0: Nes2Flags7,
-    pub c2rust_unnamed_1: Nes2Mapper8,
-    pub c2rust_unnamed_2: Nes2RomSizeMsb,
-    pub c2rust_unnamed_3: Nes2PrgRamSize,
-    pub c2rust_unnamed_4: Nes2ChrRamSize,
-    pub c2rust_unnamed_5: Nes2Timing,
-    pub c2rust_unnamed_6: Nes2SystemType,
-    pub c2rust_unnamed_7: Nes2MiscRoms,
-    pub c2rust_unnamed_8: Nes2ExpansionDevice,
-}
-byte_register!(Nes2ExpansionDevice { expansion_device: 0, 0x3f; });
-byte_register!(Nes2MiscRoms { miscellaneous_number: 0, 0x03; });
-byte_register!(Nes2SystemType {
-    ppu_type: 0, 0x0f;
-    hardware_type: 4, 0x0f;
-});
-byte_register!(Nes2Timing { timing_mode: 0, 0x03; });
-byte_register!(Nes2ChrRamSize {
-    chr_ram_size_m: 0, 0x0f;
-    chr_nvram_size_m: 4, 0x0f;
-});
-byte_register!(Nes2PrgRamSize {
-    prg_ram_size_m: 0, 0x0f;
-    eeprom_size_m: 4, 0x0f;
-});
-byte_register!(Nes2RomSizeMsb {
-    prg_rom_size_m: 0, 0x0f;
-    chr_rom_size_m: 4, 0x0f;
-});
-byte_register!(Nes2Mapper8 {
-    mapper_number_h: 0, 0x0f;
-    submapper: 4, 0x0f;
-});
-byte_register!(Nes2Flags7 {
-    console_type: 0, 0x03;
-    identifier: 2, 0x03;
-    mapper_number_m: 4, 0x0f;
-});
-byte_register!(Nes2Flags6 {
-    mirroring: 0, 0x01;
-    save: 1, 0x01;
-    trainer: 2, 0x01;
-    four_screen: 3, 0x01;
-    mapper_number_l: 4, 0x0f;
-});
-pub const NES_MIRROR_AUTO: u32 = 7;
-pub const NES_MIRROR_COUNT: u32 = 6;
-pub const NES_MIRROR_MAPPER: u32 = 5;
-pub const NES_MIRROR_ONE_SCREEN1: u32 = 4;
-pub const NES_MIRROR_ONE_SCREEN0: u32 = 3;
-pub const NES_MIRROR_VERTICAL: u32 = 2;
-pub const NES_MIRROR_HORIZONTAL: u32 = 1;
-pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
+use crate::nes_ppu::{
+    NES_MIRROR_HORIZONTAL, NES_MIRROR_ONE_SCREEN0, NES_MIRROR_ONE_SCREEN1, NES_MIRROR_VERTICAL,
+    nes_ppu_screen_mirrors_parts,
+};
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct RomdbEntry {
@@ -129,15 +19,6 @@ pub struct RomdbEntry {
     pub mmc1_strict: u8,
     pub prg_ram: u8,
 }
-pub const SEEK_SET: i32 = 0_i32;
-pub const SEEK_CUR: i32 = 1_i32;
-pub const NES_PATH_MAX: i32 = 256_i32;
-pub const SRAM_SIZE: i32 = 0x2000_i32;
-pub const TRAINER_SIZE: i32 = 0x200_i32;
-pub const PRG_ROM_UNIT_SIZE: i32 = 0x4000_i32;
-pub const CHR_ROM_UNIT_SIZE: i32 = 0x2000_i32;
-pub const NES_OK: i32 = 0_i32;
-pub const NES_ERROR: i32 = -(1_i32);
 pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     for byte in data {
         crc ^= u32::from(*byte);
@@ -526,7 +407,7 @@ pub(crate) fn nes_romdb_apply(rom: &mut RomInfo, timing: &mut Timing, crc: u32) 
 #[cfg(all(test, feature = "mapper-all"))]
 mod mapper_prg_rom_tests {
     use crate::bus::BusHost;
-    use crate::nes::{Machine, nes_init};
+    use crate::nes::Machine;
 
     /// Host whose PRG ROM byte at offset `o` is `(o >> 12) + 1`.
     struct RomHost;
@@ -552,7 +433,7 @@ mod mapper_prg_rom_tests {
 
     /// A 256 KiB-PRG core with `mapper` loaded and initialised.
     fn core(mapper: u16) -> alloc::boxed::Box<Machine<'static>> {
-        let mut core = nes_init();
+        let mut core = Machine::boxed();
         core.cart.bus.host = &HOST;
         core.cart.rom.prg_rom_size = 16;
         core.cart.rom.mapper_number = mapper;
@@ -640,7 +521,7 @@ mod mapper_prg_rom_tests {
                 // A board that needs CHR ROM may panic on a CHR-RAM image
                 // (a zero page count); that is not a pattern-bank finding.
                 let loaded = std::panic::catch_unwind(|| {
-                    let mut core = nes_init();
+                    let mut core = Machine::boxed();
                     core.cart.bus.host = &HOST;
                     core.cart.rom.prg_rom_size = 16;
                     core.cart.rom.chr_rom_size = chr_rom_size;

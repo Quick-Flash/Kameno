@@ -42,7 +42,7 @@ pub trait BusHost {
 }
 
 /// Stands in for the host on a core that has none attached yet (the state
-/// `nes_init_in_place` leaves it in, and what the unit tests that build bare
+/// `Machine::init` leaves it in, and what the unit tests that build bare
 /// cores run on). PRG reads as open bus, CHR and cartridge RAM as zero;
 /// writes are dropped.
 struct NullHost;

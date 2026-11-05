@@ -318,7 +318,7 @@ impl<'a, H: Host> Nes<'a, H> {
         let destination = slot.as_mut_ptr();
         // SAFETY: this function's contract requires fresh uninitialized storage.
         unsafe {
-            nes::nes_init_in_place(core::ptr::addr_of_mut!((*destination).core));
+            nes::Machine::init(&mut *core::ptr::addr_of_mut!((*destination).core).cast());
             core::ptr::addr_of_mut!((*destination).context).write(context);
             core::ptr::addr_of_mut!((*destination).stepper).write(FrameStepper::new(0));
         }

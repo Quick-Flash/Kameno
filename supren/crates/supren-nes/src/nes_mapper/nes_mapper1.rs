@@ -219,7 +219,7 @@ impl MapperHooks for Mapper1 {
 #[cfg(test)]
 mod host_chr_window_tests {
     use super::Mapper1;
-    use crate::{bus::BusHost, nes};
+    use crate::bus::BusHost;
 
     fn unused_prg_read(_data: &mut (), _offset: u32) -> u8 {
         panic!("unexpected PRG read")
@@ -259,7 +259,7 @@ mod host_chr_window_tests {
 
     #[test]
     fn host_chr_ram_keeps_both_mmc1_windows_as_offsets() {
-        let mut context = nes::nes_init();
+        let mut context = crate::nes::Machine::boxed();
         context.cart.bus.host = &BUS;
 
         let (_, mut view) = context.mapper_parts();
@@ -276,6 +276,6 @@ mod host_chr_window_tests {
             assert!(context.ppu.banks.pattern[slot] == crate::nes::PpuPatternBank::Delegated);
         }
 
-        nes::nes_deinit(context);
+        drop(context);
     }
 }

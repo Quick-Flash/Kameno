@@ -549,7 +549,7 @@ mod host_chr_tests {
         nes_ppu_init, nes_read_ppu_memory, nes_read_ppu_register, nes_write_ppu_memory,
         nes_write_ppu_register,
     };
-    use crate::{bus::BusHost, nes};
+    use crate::bus::BusHost;
     use core::cell::RefCell;
     use std::rc::Rc;
 
@@ -611,7 +611,7 @@ mod host_chr_tests {
 
     #[test]
     fn ppudata_buffers_chr_reads_blocks_rom_writes_and_keeps_nametable_io() {
-        let mut context = nes::nes_init();
+        let mut context = crate::nes::Machine::boxed();
         let chr = Rc::new(RefCell::new(MockChr {
             bytes: [0; 8192],
             writes: 0,
@@ -646,12 +646,12 @@ mod host_chr_tests {
         assert_eq!(nes_read_ppu_memory(&mut context), 0x22);
         assert_eq!(context.ppu.buffer, 0xa7);
 
-        nes::nes_deinit(context);
+        drop(context);
     }
 
     #[test]
     fn ppu_register_scroll_status_nmi_and_data_increment_semantics() {
-        let mut context = nes::nes_init();
+        let mut context = crate::nes::Machine::boxed();
 
         nes_write_ppu_register(&mut context, 0x2005, 0x2d);
         assert_eq!(context.ppu.t.coarse_x(), 5);
@@ -696,6 +696,6 @@ mod host_chr_tests {
         nes_write_ppu_register(&mut context, 0x2007, 0x34);
         assert_eq!(context.ppu.v.bits(), 0x0010);
 
-        nes::nes_deinit(context);
+        drop(context);
     }
 }
