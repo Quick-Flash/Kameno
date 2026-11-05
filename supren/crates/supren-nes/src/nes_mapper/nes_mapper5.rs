@@ -367,7 +367,7 @@ pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     let mapper_reg = state(&mut nes.nes_mapper.state);
-    if address as u32 == 0x5010_u32 || address as u32 == 0x5015_u32 {
+    if address == 0x5010 || address == 0x5015 {
         return nes_apu_expansion_read(nes, address);
     }
     if (0x5c00..=0x5fff).contains(&address) {

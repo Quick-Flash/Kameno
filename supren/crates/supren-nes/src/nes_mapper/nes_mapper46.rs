@@ -51,13 +51,13 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    m.outer_prg = (data as u32 & 0xf_u32) as u8;
+    m.outer_prg = data & 0xf;
     m.outer_chr = (data >> 4) & 0xf;
     mapper46_update(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    m.inner_prg = (data as u32 & 0x1_u32) as u8;
+    m.inner_prg = data & 0x1;
     m.inner_chr = (data >> 4) & 1;
     mapper46_update(nes);
 }

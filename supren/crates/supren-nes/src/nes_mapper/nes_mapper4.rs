@@ -194,8 +194,8 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_enabled: 0,
         a12_high: 0,
         a12_low_cycles: 3,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32 * 2) as u16,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32 * 8) as u16,
+        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2),
+        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
         prot_ram_enabled: 0,
         prot_ram: [0; MAPPER4_PROTECT_RAM_SIZE as usize],
     };
