@@ -883,11 +883,11 @@ pub const OBJ_CGB_PALETTE: i32 = 0x7;
 pub const ROM_HEADER_CHECKSUM_LOC: i32 = 0x14d;
 #[inline]
 pub(crate) fn bgr555_to_rgb565_accurate(c: u16) -> u16 {
-    let r: u16 = (c as i32 & 0x1f) as u16;
-    let mut g: u16 = (c as i32 >> 5 & 0x1f) as u16;
-    let b: u16 = (c as i32 >> 10 & 0x1f) as u16;
-    g = ((g as i32) << 1 | g as i32 >> 4) as u16;
-    return ((r as i32) << 11 | (g as i32) << 5 | b as i32) as u16;
+    let r: u16 = c & 0x1f;
+    let mut g: u16 = c >> 5 & 0x1f;
+    let b: u16 = c >> 10 & 0x1f;
+    g = g << 1 | g >> 4;
+    return r << 11 | g << 5 | b;
 }
 pub const LCD_PALETTE_BG: i32 = 0x20;
 pub const IO_JOYP: usize = 0;
@@ -1025,15 +1025,15 @@ mod timer_tests {
 
         gb.tick_timer(1);
         assert_eq!(gb.tima(), 0);
-        assert_eq!(gb.interrupt_flag() & Interrupt::Timer.mask() as u8, 0);
+        assert_eq!(gb.interrupt_flag() & Interrupt::Timer.mask(), 0);
 
         gb.tick_timer(3);
         assert_eq!(gb.tima(), 0);
-        assert_eq!(gb.interrupt_flag() & Interrupt::Timer.mask() as u8, 0);
+        assert_eq!(gb.interrupt_flag() & Interrupt::Timer.mask(), 0);
 
         gb.tick_timer(1);
         assert_eq!(gb.tima(), 0x5a);
-        assert_ne!(gb.interrupt_flag() & Interrupt::Timer.mask() as u8, 0);
+        assert_ne!(gb.interrupt_flag() & Interrupt::Timer.mask(), 0);
     }
 }
 
@@ -1075,10 +1075,10 @@ mod lcd_timing_tests {
         let mut gb = std::boxed::Box::new(Gb::new(rom));
         gb.cpu_reg.pc = 0x100;
         gb.set_boot(1);
-        gb.set_lcdc(LCDC_ENABLE as u8);
+        gb.set_lcdc(LCDC_ENABLE);
         gb.set_stat(mode);
         gb.set_ly(ly);
-        gb.set_interrupt_enable(Interrupt::VBlank.mask() as u8);
+        gb.set_interrupt_enable(Interrupt::VBlank.mask());
         gb.counter.lcd_count = lcd_count;
         gb.cgb.cgb_mode = speed != 0;
         gb.cgb.double_speed = speed;
@@ -1100,7 +1100,7 @@ mod lcd_timing_tests {
                 );
                 assert_eq!(gb.ly(), 144);
                 assert_eq!(gb.counter.lcd_count, 0);
-                assert_eq!(gb.interrupt_flag() & Interrupt::VBlank.mask() as u8, 1);
+                assert_eq!(gb.interrupt_flag() & Interrupt::VBlank.mask(), 1);
             }
         }
     }
