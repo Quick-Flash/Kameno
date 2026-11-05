@@ -47,22 +47,17 @@ const NOISE_PERIOD_PAL: [u16; 16] = [
 
 #[inline]
 fn nes_apu_update_irq_line(apu: &mut nes_apu) {
-    apu.irq_line = (if apu.status.frame_interrupt() as i32 != 0 || apu.dmc.irq_flag as i32 != 0 {
-        1_u32
-    } else {
-        0_u32
-    }) as u8;
+    apu.irq_line = u8::from(apu.status.frame_interrupt() != 0 || apu.dmc.irq_flag != 0);
 }
 pub(crate) fn nes_apu_irq_pending(apu: &nes_apu) -> u8 {
     apu.irq_line
 }
 #[inline]
 fn nes_apu_pulse_sweep(pulse: &mut pulse_t, period_one: u8) {
-    if pulse.sweep_divider as i32 == 0_i32
-        && pulse.control1.enabled() as i32 != 0
-        && pulse.control1.shift() as i32 != 0
-        && pulse.cur_period as i32 >= 8_i32
-        && pulse.cur_period as i32 <= 0x7ff_i32
+    if pulse.sweep_divider == 0
+        && pulse.control1.enabled() != 0
+        && pulse.control1.shift() != 0
+        && (8..=0x7ff).contains(&pulse.cur_period)
     {
         if pulse.control1.negate() != 0 {
             pulse.cur_period = (pulse.cur_period as i32
@@ -74,7 +69,7 @@ fn nes_apu_pulse_sweep(pulse: &mut pulse_t, period_one: u8) {
                 as u16;
         }
     }
-    if pulse.sweep_reload as i32 != 0 || pulse.sweep_divider as i32 == 0_i32 {
+    if pulse.sweep_reload != 0 || pulse.sweep_divider == 0 {
         pulse.sweep_reload = 0_u8;
         pulse.sweep_divider = pulse.control1.period();
     } else {
@@ -83,16 +78,16 @@ fn nes_apu_pulse_sweep(pulse: &mut pulse_t, period_one: u8) {
 }
 #[inline]
 fn nes_apu_length_counter_and_sweep(apu: &mut nes_apu) {
-    if apu.pulse1.control0.len_counter_halt() == 0 && apu.pulse1.length_counter as i32 != 0 {
+    if apu.pulse1.control0.len_counter_halt() == 0 && apu.pulse1.length_counter != 0 {
         apu.pulse1.length_counter = apu.pulse1.length_counter.wrapping_sub(1);
     }
-    if apu.pulse2.control0.len_counter_halt() == 0 && apu.pulse2.length_counter as i32 != 0 {
+    if apu.pulse2.control0.len_counter_halt() == 0 && apu.pulse2.length_counter != 0 {
         apu.pulse2.length_counter = apu.pulse2.length_counter.wrapping_sub(1);
     }
-    if apu.triangle.control0.len_counter_halt() == 0 && apu.triangle.length_counter as i32 != 0 {
+    if apu.triangle.control0.len_counter_halt() == 0 && apu.triangle.length_counter != 0 {
         apu.triangle.length_counter = apu.triangle.length_counter.wrapping_sub(1);
     }
-    if apu.noise.control0.len_counter_halt() == 0 && apu.noise.length_counter as i32 != 0 {
+    if apu.noise.control0.len_counter_halt() == 0 && apu.noise.length_counter != 0 {
         apu.noise.length_counter = apu.noise.length_counter.wrapping_sub(1);
     }
     nes_apu_pulse_sweep(&mut apu.pulse1, 1_u8);
@@ -157,12 +152,11 @@ fn nes_apu_play(nes: &mut nes) {
     let sample_end: u16 =
         ((seg as i32 + 1_i32) * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
     let p1 = &nes.nes_apu.pulse1;
-    let p1_active: u8 = (nes.nes_apu.status.pulse1() as i32 != 0
-        && p1.length_counter as i32 > 0_i32
-        && p1.cur_period as i32 >= 8_i32
-        && (p1.cur_period as i32) < 0x800_i32) as u8;
-    let p1_vol: u8 = (if p1_active as i32 != 0 {
-        if p1.control0.constant_volume() as i32 != 0 {
+    let p1_active: u8 = (nes.nes_apu.status.pulse1() != 0
+        && p1.length_counter > 0
+        && (8..0x800).contains(&p1.cur_period)) as u8;
+    let p1_vol: u8 = (if p1_active != 0 {
+        if p1.control0.constant_volume() != 0 {
             p1.control0.envelope_lowers() as i32
         } else {
             p1.envelope_volume as i32
@@ -170,7 +164,7 @@ fn nes_apu_play(nes: &mut nes) {
     } else {
         0_i32
     }) as u8;
-    let p1_inc: u32 = if p1.cur_period as i32 >= 8_i32 {
+    let p1_inc: u32 = if p1.cur_period >= 8 {
         (nes.timing.cpu_clock as u64)
             .wrapping_mul(65536_u64)
             .wrapping_div(
@@ -183,12 +177,11 @@ fn nes_apu_play(nes: &mut nes) {
     };
     let p1_duty = &apu_pulse_wave[p1.control0.duty() as usize];
     let p2 = &nes.nes_apu.pulse2;
-    let p2_active: u8 = (nes.nes_apu.status.pulse2() as i32 != 0
-        && p2.length_counter as i32 > 0_i32
-        && p2.cur_period as i32 >= 8_i32
-        && (p2.cur_period as i32) < 0x800_i32) as u8;
-    let p2_vol: u8 = (if p2_active as i32 != 0 {
-        if p2.control0.constant_volume() as i32 != 0 {
+    let p2_active: u8 = (nes.nes_apu.status.pulse2() != 0
+        && p2.length_counter > 0
+        && (8..0x800).contains(&p2.cur_period)) as u8;
+    let p2_vol: u8 = (if p2_active != 0 {
+        if p2.control0.constant_volume() != 0 {
             p2.control0.envelope_lowers() as i32
         } else {
             p2.envelope_volume as i32
@@ -196,7 +189,7 @@ fn nes_apu_play(nes: &mut nes) {
     } else {
         0_i32
     }) as u8;
-    let p2_inc: u32 = if p2.cur_period as i32 >= 8_i32 {
+    let p2_inc: u32 = if p2.cur_period >= 8 {
         (nes.timing.cpu_clock as u64)
             .wrapping_mul(65536_u64)
             .wrapping_div(
@@ -209,11 +202,11 @@ fn nes_apu_play(nes: &mut nes) {
     };
     let p2_duty = &apu_pulse_wave[p2.control0.duty() as usize];
     let tri = &nes.nes_apu.triangle;
-    let tri_active: u8 = (nes.nes_apu.status.triangle() as i32 != 0
-        && tri.length_counter as i32 > 0_i32
-        && tri.linear_counter as i32 > 0_i32
-        && tri.cur_period as i32 >= 2_i32) as u8;
-    let tri_inc: u32 = if tri_active as i32 != 0 {
+    let tri_active: u8 = (nes.nes_apu.status.triangle() != 0
+        && tri.length_counter > 0
+        && tri.linear_counter > 0
+        && tri.cur_period >= 2) as u8;
+    let tri_inc: u32 = if tri_active != 0 {
         (nes.timing.cpu_clock as u64)
             .wrapping_mul(65536_u64)
             .wrapping_div(
@@ -225,10 +218,9 @@ fn nes_apu_play(nes: &mut nes) {
         0_u32
     };
     let noi = &nes.nes_apu.noise;
-    let noi_active: u8 =
-        (nes.nes_apu.status.noise() as i32 != 0 && noi.length_counter as i32 > 0_i32) as u8;
-    let noi_vol: u8 = (if noi_active as i32 != 0 {
-        if noi.control0.constant_volume() as i32 != 0 {
+    let noi_active: u8 = (nes.nes_apu.status.noise() != 0 && noi.length_counter > 0) as u8;
+    let noi_vol: u8 = (if noi_active != 0 {
+        if noi.control0.constant_volume() != 0 {
             noi.control0.volume_envelope() as i32
         } else {
             noi.envelope_volume as i32
@@ -242,7 +234,7 @@ fn nes_apu_play(nes: &mut nes) {
     } else {
         noise_period_table[noise_rate]
     };
-    let noi_inc: u32 = if noi_active as i32 != 0 {
+    let noi_inc: u32 = if noi_active != 0 {
         (nes.timing.cpu_clock as u64)
             .wrapping_mul(65536_u64)
             .wrapping_div((NES_APU_SAMPLE_RATE as u64).wrapping_mul(noi_period as u64))
@@ -267,14 +259,14 @@ fn nes_apu_play(nes: &mut nes) {
     let mut noi_acc: u32 = noi.lfsr_acc;
     let mut lfsr: u16 = noi.lfsr;
     let mut i: u16 = sample_start;
-    while (i as i32) < sample_end as i32 {
+    while i < sample_end {
         let p1_out: u8 =
             (p1_duty[(p1_phase >> 13_i32 & 7_u32) as usize] as i32 * p1_vol as i32) as u8;
         p1_phase = p1_phase.wrapping_add(p1_inc);
         let p2_out: u8 =
             (p2_duty[(p2_phase >> 13_i32 & 7_u32) as usize] as i32 * p2_vol as i32) as u8;
         p2_phase = p2_phase.wrapping_add(p2_inc);
-        let tri_out: u8 = (if tri_active as i32 != 0 {
+        let tri_out: u8 = (if tri_active != 0 {
             apu_triangle_wave[(tri_phase >> 11_i32 & 31_u32) as usize] as i32
         } else {
             0_i32
@@ -289,14 +281,14 @@ fn nes_apu_play(nes: &mut nes) {
             while s < steps {
                 let fb: u16;
                 if noi_mode != 0 {
-                    fb = (((lfsr as i32 ^ lfsr as i32 >> 6_i32) & 1_i32) << 14_i32) as u16;
+                    fb = ((lfsr ^ lfsr >> 6) & 1) << 14;
                 } else {
-                    fb = (((lfsr as i32 ^ lfsr as i32 >> 1_i32) & 1_i32) << 14_i32) as u16;
+                    fb = ((lfsr ^ lfsr >> 1) & 1) << 14;
                 }
-                lfsr = (lfsr as i32 >> 1_i32 | fb as i32) as u16;
+                lfsr = lfsr >> 1 | fb;
                 s = s.wrapping_add(1);
             }
-            noi_out = ((lfsr as i32 & 1_i32) * noi_vol as i32) as u8;
+            noi_out = (lfsr & 1).wrapping_mul(u16::from(noi_vol)) as u8;
         }
         let dmc_out: u8 = nes.nes_apu.dmc.out_level;
         let mixed: u16 = ((247_i32 * (p1_out as u16 as i32 + p2_out as i32)
@@ -304,11 +296,8 @@ fn nes_apu_play(nes: &mut nes) {
             + 162_i32 * noi_out as i32
             + 110_i32 * dmc_out as i32)
             >> 7_i32) as u16;
-        nes.nes_apu.sample_buffer[i as usize] = (if mixed as i32 > 255_i32 {
-            255_i32
-        } else {
-            mixed as i32
-        }) as u8;
+        nes.nes_apu.sample_buffer[i as usize] =
+            (if mixed > 255 { 255_i32 } else { mixed as i32 }) as u8;
         if nes.nes_apu.dmc.enabled != 0 {
             nes_apu_dmc_advance(nes, dmc_step_q8);
         }
@@ -319,7 +308,7 @@ fn nes_apu_play(nes: &mut nes) {
     nes.nes_apu.triangle.phase_acc = tri_phase;
     nes.nes_apu.noise.lfsr_acc = noi_acc;
     nes.nes_apu.noise.lfsr = lfsr;
-    if seg as i32 == 3_i32 {
+    if seg == 3 {
         nes.bus
             .host
             .audio(&nes.nes_apu.sample_buffer[..nes.timing.samples_per_frame as usize]);
@@ -342,13 +331,13 @@ fn nes_apu_render_expansion(nes: &mut nes) {
         &mut apu.exp_audio,
         &mut apu.sample_buffer,
         sample_start,
-        (sample_end as i32 - sample_start as i32) as u16,
+        sample_end.wrapping_sub(sample_start),
         seg_cycles,
     );
 }
 #[inline]
 fn nes_apu_frame_irq(nes: &mut nes) {
-    if nes.nes_apu.frame_counter.irq_inhibit() as i32 == 0_i32 {
+    if nes.nes_apu.frame_counter.irq_inhibit() == 0 {
         nes.nes_apu.status.set_frame_interrupt(1);
         nes_apu_update_irq_line(&mut nes.nes_apu);
     }
@@ -374,10 +363,8 @@ fn nes_apu_dmc_stop(d: &mut dmc_t) {
     d.bits_remaining = 0_u8;
 }
 fn nes_apu_dmc_restart(d: &mut dmc_t) {
-    d.cur_address =
-        (0xc000_u32).wrapping_add(((d.sample_address as u16 as i32) << 6_i32) as u32) as u16;
-    d.bytes_remaining =
-        (((d.sample_length as u16 as i32) << 4_i32) as u32).wrapping_add(1_u32) as u16;
+    d.cur_address = 0xc000_u16.wrapping_add((d.sample_address as u16) << 6);
+    d.bytes_remaining = ((d.sample_length as u16) << 4).wrapping_add(1);
     d.silence = 0_u8;
     d.bits_remaining = 0_u8;
 }
@@ -386,34 +373,30 @@ fn nes_apu_dmc_tick(nes: &mut nes) {
         return;
     }
     if nes.nes_apu.dmc.silence == 0 {
-        if nes.nes_apu.dmc.bits_remaining as u32 == 0_u32 {
+        if nes.nes_apu.dmc.bits_remaining == 0 {
             nes.nes_apu.dmc.shift_reg = nes.nes_apu.dmc.sample_buffer;
             nes.nes_apu.dmc.bits_remaining = 8_u8;
         }
-        if nes.nes_apu.dmc.shift_reg as u32 & 1_u32 != 0 {
-            if nes.nes_apu.dmc.out_level as u32 <= 125_u32 {
-                nes.nes_apu.dmc.out_level =
-                    (nes.nes_apu.dmc.out_level as u32).wrapping_add(2_u32) as u8;
+        if nes.nes_apu.dmc.shift_reg & 1 != 0 {
+            if nes.nes_apu.dmc.out_level <= 125 {
+                nes.nes_apu.dmc.out_level = nes.nes_apu.dmc.out_level.wrapping_add(2);
             }
-        } else if nes.nes_apu.dmc.out_level as u32 >= 2_u32 {
-            nes.nes_apu.dmc.out_level =
-                (nes.nes_apu.dmc.out_level as u32).wrapping_sub(2_u32) as u8;
+        } else if nes.nes_apu.dmc.out_level >= 2 {
+            nes.nes_apu.dmc.out_level = nes.nes_apu.dmc.out_level.wrapping_sub(2);
         }
-        nes.nes_apu.dmc.shift_reg = (nes.nes_apu.dmc.shift_reg as i32 >> 1_i32) as u8;
+        nes.nes_apu.dmc.shift_reg = nes.nes_apu.dmc.shift_reg >> 1;
         nes.nes_apu.dmc.bits_remaining = nes.nes_apu.dmc.bits_remaining.wrapping_sub(1);
     }
-    if nes.nes_apu.dmc.bits_remaining as u32 == 0_u32
-        && nes.nes_apu.dmc.bytes_remaining as u32 > 0_u32
-    {
+    if nes.nes_apu.dmc.bits_remaining == 0 && nes.nes_apu.dmc.bytes_remaining > 0 {
         let address = nes.nes_apu.dmc.cur_address;
         nes.nes_apu.dmc.sample_buffer = nes_cpu_dma_read(nes, address);
-        nes.nes_apu.dmc.cur_address = (if nes.nes_apu.dmc.cur_address as u32 == 0xffff_u32 {
+        nes.nes_apu.dmc.cur_address = (if nes.nes_apu.dmc.cur_address == 0xffff {
             0x8000_u32
         } else {
-            (nes.nes_apu.dmc.cur_address as u32).wrapping_add(1_u32) as u16 as u32
+            nes.nes_apu.dmc.cur_address.wrapping_add(1) as u32
         }) as u16;
         nes.nes_apu.dmc.bytes_remaining = nes.nes_apu.dmc.bytes_remaining.wrapping_sub(1);
-        if nes.nes_apu.dmc.bytes_remaining as u32 == 0_u32 {
+        if nes.nes_apu.dmc.bytes_remaining == 0 {
             if nes.nes_apu.dmc.control0.loop_sample() != 0 {
                 nes_apu_dmc_restart(&mut nes.nes_apu.dmc);
             } else {
@@ -503,29 +486,29 @@ pub(crate) fn nes_apu_init(nes: &mut nes) {
 pub(crate) fn nes_read_apu_register(apu: &mut nes_apu, address: u16) -> u8 {
     let mut data: u8 = 0_u8;
     if address == 0x4015 {
-        data = ((if apu.status.frame_interrupt() as i32 != 0 {
+        data = ((if apu.status.frame_interrupt() != 0 {
             0x40_u32
         } else {
             0_u32
-        }) | (if apu.dmc.irq_flag as i32 != 0 {
+        }) | (if apu.dmc.irq_flag != 0 {
             0x80_u32
         } else {
             0_u32
         })) as u8;
         if apu.pulse1.length_counter != 0 {
-            data = (data as i32 | 1_i32) as u8;
+            data |= 1;
         }
         if apu.pulse2.length_counter != 0 {
-            data = (data as i32 | (1_i32) << 1_i32) as u8;
+            data |= 1 << 1;
         }
         if apu.triangle.length_counter != 0 {
-            data = (data as i32 | (1_i32) << 2_i32) as u8;
+            data |= 1 << 2;
         }
         if apu.noise.length_counter != 0 {
-            data = (data as i32 | (1_i32) << 3_i32) as u8;
+            data |= 1 << 3;
         }
         if apu.dmc.bytes_remaining != 0 {
-            data = (data as i32 | (1_i32) << 4_i32) as u8;
+            data |= 1 << 4;
         }
         apu.status.set_frame_interrupt(0);
         apu.dmc.irq_flag = 0_u8;
@@ -534,7 +517,7 @@ pub(crate) fn nes_read_apu_register(apu: &mut nes_apu, address: u16) -> u8 {
     data
 }
 pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address: u16, data: u8) {
-    match address as i32 {
+    match address {
         16384 => {
             apu.pulse1.control0.0 = data;
         }
@@ -544,8 +527,8 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
         }
         16386 => {
             apu.pulse1.timer_low = data;
-            apu.pulse1.cur_period = ((apu.pulse1.control3.timer_high() as i32) << 8_i32
-                | apu.pulse1.timer_low as i32) as u16;
+            apu.pulse1.cur_period =
+                u16::from(apu.pulse1.control3.timer_high()) << 8 | u16::from(apu.pulse1.timer_low);
         }
         16387 => {
             apu.pulse1.control3.0 = data;
@@ -553,8 +536,8 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
                 apu.pulse1.length_counter =
                     length_counter_table[apu.pulse1.control3.len_counter_load() as usize];
             }
-            apu.pulse1.cur_period = ((apu.pulse1.control3.timer_high() as i32) << 8_i32
-                | apu.pulse1.timer_low as i32) as u16;
+            apu.pulse1.cur_period =
+                u16::from(apu.pulse1.control3.timer_high()) << 8 | u16::from(apu.pulse1.timer_low);
             apu.pulse1.envelope_restart = 1_u8;
             apu.pulse1.phase_acc = 0_u32;
         }
@@ -567,8 +550,8 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
         }
         16390 => {
             apu.pulse2.timer_low = data;
-            apu.pulse2.cur_period = ((apu.pulse2.control3.timer_high() as i32) << 8_i32
-                | apu.pulse2.timer_low as i32) as u16;
+            apu.pulse2.cur_period =
+                u16::from(apu.pulse2.control3.timer_high()) << 8 | u16::from(apu.pulse2.timer_low);
         }
         16391 => {
             apu.pulse2.control3.0 = data;
@@ -576,8 +559,8 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
                 apu.pulse2.length_counter =
                     length_counter_table[apu.pulse2.control3.len_counter_load() as usize];
             }
-            apu.pulse2.cur_period = ((apu.pulse2.control3.timer_high() as i32) << 8_i32
-                | apu.pulse2.timer_low as i32) as u16;
+            apu.pulse2.cur_period =
+                u16::from(apu.pulse2.control3.timer_high()) << 8 | u16::from(apu.pulse2.timer_low);
             apu.pulse2.envelope_restart = 1_u8;
             apu.pulse2.phase_acc = 0_u32;
         }
@@ -586,8 +569,8 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
         }
         16394 => {
             apu.triangle.timer_low = data;
-            apu.triangle.cur_period = ((apu.triangle.control3.timer_high() as i32) << 8_i32
-                | apu.triangle.timer_low as i32) as u16;
+            apu.triangle.cur_period = u16::from(apu.triangle.control3.timer_high()) << 8
+                | u16::from(apu.triangle.timer_low);
         }
         16395 => {
             apu.triangle.control3.0 = data;
@@ -595,8 +578,8 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
                 apu.triangle.length_counter =
                     length_counter_table[apu.triangle.control3.len_counter_load() as usize];
             }
-            apu.triangle.cur_period = ((apu.triangle.control3.timer_high() as i32) << 8_i32
-                | apu.triangle.timer_low as i32) as u16;
+            apu.triangle.cur_period = u16::from(apu.triangle.control3.timer_high()) << 8
+                | u16::from(apu.triangle.timer_low);
             apu.triangle.linear_restart = 1_u8;
         }
         16396 => {
@@ -623,7 +606,7 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
         }
         16401 => {
             apu.dmc.control1.0 = data;
-            apu.dmc.out_level = (data as u32 & 0x7f_u32) as u8;
+            apu.dmc.out_level = data & 0x7f;
         }
         16402 => {
             apu.dmc.sample_address = data;
@@ -633,20 +616,20 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
         }
         16405 => {
             apu.status.0 = data;
-            if apu.status.pulse1() as i32 == 0_i32 {
+            if apu.status.pulse1() == 0 {
                 apu.pulse1.length_counter = 0_u8;
             }
-            if apu.status.pulse2() as i32 == 0_i32 {
+            if apu.status.pulse2() == 0 {
                 apu.pulse2.length_counter = 0_u8;
             }
-            if apu.status.triangle() as i32 == 0_i32 {
+            if apu.status.triangle() == 0 {
                 apu.triangle.length_counter = 0_u8;
             }
-            if apu.status.noise() as i32 == 0_i32 {
+            if apu.status.noise() == 0 {
                 apu.noise.length_counter = 0_u8;
             }
             if apu.status.dmc() != 0 {
-                if apu.dmc.bytes_remaining as u32 == 0_u32 {
+                if apu.dmc.bytes_remaining == 0 {
                     nes_apu_dmc_restart(&mut apu.dmc);
                 }
             } else {
@@ -672,19 +655,19 @@ pub(crate) fn nes_write_apu_register(apu: &mut nes_apu, frame_rate: u8, address:
     };
 }
 fn n163_frequency(a: &nes_apu_exp_t, channel: u8) -> u32 {
-    let base: u8 = (0x40_u32).wrapping_add((channel as u32).wrapping_mul(8_u32)) as u8;
+    let base: u8 = 0x40_u8.wrapping_add(channel.wrapping_mul(8));
     return (a.n163_ram[(base as i32 + 4_i32) as usize] as u32 & 0x3_u32) << 16_i32
         | (a.n163_ram[(base as i32 + 2_i32) as usize] as u32) << 8_i32
         | a.n163_ram[base as usize] as u32;
 }
 fn n163_set_phase(a: &mut nes_apu_exp_t, channel: u8, phase: u32) {
-    let base: u8 = (0x40_u32).wrapping_add((channel as u32).wrapping_mul(8_u32)) as u8;
+    let base: u8 = 0x40_u8.wrapping_add(channel.wrapping_mul(8));
     a.n163_ram[(base as i32 + 5_i32) as usize] = (phase >> 16_i32 & 0xff_u32) as u8;
     a.n163_ram[(base as i32 + 3_i32) as usize] = (phase >> 8_i32 & 0xff_u32) as u8;
     a.n163_ram[(base as i32 + 1_i32) as usize] = (phase & 0xff_u32) as u8;
 }
 fn n163_channel_count(a: &nes_apu_exp_t) -> u8 {
-    ((a.n163_ram[0x7f_usize] as i32 >> 4_i32) as u32 & 0x7_u32) as u8
+    (a.n163_ram[0x7f_usize] >> 4) & 0x7
 }
 fn n163_output_level(a: &nes_apu_exp_t) -> i16 {
     let count: u8 = n163_channel_count(a);
@@ -698,23 +681,23 @@ fn n163_output_level(a: &nes_apu_exp_t) -> i16 {
     (summed as i32 / (count as u32).wrapping_add(1_u32) as i16 as i32) as i16
 }
 fn n163_update_channel(a: &mut nes_apu_exp_t, channel: u8) {
-    let base: u8 = (0x40_u32).wrapping_add((channel as u32).wrapping_mul(8_u32)) as u8;
+    let base: u8 = 0x40_u8.wrapping_add(channel.wrapping_mul(8));
     let freq: u32 = n163_frequency(a, channel);
     let length: u16 =
-        (256_u32).wrapping_sub(a.n163_ram[(base as i32 + 4_i32) as usize] as u32 & 0xfc_u32) as u16;
+        256_u16.wrapping_sub(u16::from(a.n163_ram[(base as i32 + 4_i32) as usize]) & 0xfc);
     let offset: u8 = a.n163_ram[(base as i32 + 6_i32) as usize];
-    let volume: u8 = (a.n163_ram[(base as i32 + 7_i32) as usize] as u32 & 0xf_u32) as u8;
+    let volume: u8 = a.n163_ram[(base as i32 + 7_i32) as usize] & 0xf;
     let mut phase: u32 = (a.n163_ram[(base as i32 + 5_i32) as usize] as u32) << 16_i32
         | (a.n163_ram[(base as i32 + 3_i32) as usize] as u32) << 8_i32
         | a.n163_ram[(base as i32 + 1_i32) as usize] as u32;
     let modulo: u32 = (length as u32) << 16_i32;
     phase = phase.wrapping_add(freq).wrapping_rem(modulo);
-    let sample_position: u8 = ((phase >> 16_i32).wrapping_add(offset as u32) & 0xff_u32) as u8;
+    let sample_position: u8 = ((phase >> 16).wrapping_add(u32::from(offset)) & 0xff) as u8;
     let sample: i8;
-    if sample_position as u32 & 0x1_u32 != 0 {
-        sample = (a.n163_ram[(sample_position as i32 / 2_i32) as usize] as i32 >> 4_i32) as i8;
+    if sample_position & 0x1 != 0 {
+        sample = (a.n163_ram[usize::from(sample_position / 2)] as i32 >> 4_i32) as i8;
     } else {
-        sample = (a.n163_ram[(sample_position as i32 / 2_i32) as usize] as u32 & 0xf_u32) as i8;
+        sample = (a.n163_ram[usize::from(sample_position / 2)] as u32 & 0xf_u32) as i8;
     }
     a.n163_channel_out[channel as usize] = ((sample as i32 - 8_i32) * volume as i8 as i32) as i16;
     a.n163_last_output = n163_output_level(a);
@@ -738,20 +721,18 @@ fn n163_advance(a: &mut nes_apu_exp_t, cycles_q8: u32) -> i16 {
 #[cfg(feature = "mapper-all")]
 fn vrc6_pulse_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
     let pulse = &mut a.vrc6_pulse[usize::from(index)];
-    match address as u32 & 0x3_u32 {
+    match address & 0x3 {
         0 => {
-            pulse.volume = (value as u32 & 0xf_u32) as u8;
-            pulse.duty = ((value as u32 & 0x70_u32) >> 4_i32) as u8;
-            pulse.ignore_duty = (value as u32 & 0x80_u32 != 0_u32) as u8;
+            pulse.volume = value & 0xf;
+            pulse.duty = (value & 0x70) >> 4;
+            pulse.ignore_duty = (value & 0x80 != 0) as u8;
         }
         1 => {
-            pulse.frequency = (pulse.frequency as u32 & 0xf00_u32 | value as u32) as u16;
+            pulse.frequency = pulse.frequency & 0xf00 | u16::from(value);
         }
         _ => {
-            pulse.frequency = (pulse.frequency as u32 & 0xff_u32
-                | (((value as u32 & 0xf_u32) as u16 as i32) << 8_i32) as u32)
-                as u16;
-            pulse.enabled = (value as u32 & 0x80_u32 != 0_u32) as u8;
+            pulse.frequency = pulse.frequency & 0xff | (u16::from(value & 0xf) << 8);
+            pulse.enabled = (value & 0x80 != 0) as u8;
             if pulse.enabled == 0 {
                 pulse.step = 0_u8;
             }
@@ -760,18 +741,16 @@ fn vrc6_pulse_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
 }
 #[cfg(feature = "mapper-all")]
 fn vrc6_saw_write(a: &mut nes_apu_exp_t, address: u16, value: u8) {
-    match address as u32 & 0x3_u32 {
+    match address & 0x3 {
         0 => {
-            a.vrc6_saw.acc_rate = (value as u32 & 0x3f_u32) as u8;
+            a.vrc6_saw.acc_rate = value & 0x3f;
         }
         1 => {
-            a.vrc6_saw.frequency = (a.vrc6_saw.frequency as u32 & 0xf00_u32 | value as u32) as u16;
+            a.vrc6_saw.frequency = a.vrc6_saw.frequency & 0xf00 | u16::from(value);
         }
         _ => {
-            a.vrc6_saw.frequency = (a.vrc6_saw.frequency as u32 & 0xff_u32
-                | (((value as u32 & 0xf_u32) as u16 as i32) << 8_i32) as u32)
-                as u16;
-            a.vrc6_saw.enabled = (value as u32 & 0x80_u32 != 0_u32) as u8;
+            a.vrc6_saw.frequency = a.vrc6_saw.frequency & 0xff | (u16::from(value & 0xf) << 8);
+            a.vrc6_saw.enabled = (value & 0x80 != 0) as u8;
             if a.vrc6_saw.enabled == 0 {
                 a.vrc6_saw.accumulator = 0_u8;
                 a.vrc6_saw.step = 0_u8;
@@ -788,7 +767,7 @@ fn vrc6_pulse_volume(a: &nes_apu_exp_t, index: u8) -> u8 {
     if pulse.ignore_duty != 0 {
         return volume;
     }
-    (if pulse.step as i32 <= pulse.duty as i32 {
+    (if pulse.step <= pulse.duty {
         volume as u32
     } else {
         0_u32
@@ -799,12 +778,12 @@ fn vrc6_clock(a: &mut nes_apu_exp_t) {
         return;
     }
     let mut i: u8 = 0_u8;
-    while (i as u32) < 2_u32 {
+    while i < 2 {
         let pulse = &mut a.vrc6_pulse[usize::from(i)];
         if pulse.enabled != 0 {
             pulse.timer -= 1;
             if pulse.timer == 0_i32 {
-                pulse.step = ((pulse.step as u32).wrapping_add(1_u32) & 0xf_u32) as u8;
+                pulse.step = pulse.step.wrapping_add(1) & 0xf;
                 pulse.timer = (pulse.frequency as i32 >> a.vrc6_shift as i32) + 1_i32;
             }
         }
@@ -817,23 +796,22 @@ fn vrc6_clock(a: &mut nes_apu_exp_t) {
                 .wrapping_add(1_u32)
                 .wrapping_rem(14_u32) as u8;
             a.vrc6_saw.timer = (a.vrc6_saw.frequency as i32 >> a.vrc6_shift as i32) + 1_i32;
-            if a.vrc6_saw.step as u32 == 0_u32 {
+            if a.vrc6_saw.step == 0 {
                 a.vrc6_saw.accumulator = 0_u8;
-            } else if a.vrc6_saw.step as u32 & 0x1_u32 == 0_u32 {
-                a.vrc6_saw.accumulator =
-                    (a.vrc6_saw.accumulator as i32 + a.vrc6_saw.acc_rate as i32) as u8;
+            } else if a.vrc6_saw.step & 0x1 == 0 {
+                a.vrc6_saw.accumulator = a.vrc6_saw.accumulator.wrapping_add(a.vrc6_saw.acc_rate);
             }
         }
     }
 }
 fn vrc6_level(a: &nes_apu_exp_t) -> u8 {
-    let pulses: u8 = (vrc6_pulse_volume(a, 0_u8) as i32 + vrc6_pulse_volume(a, 1_u8) as i32) as u8;
-    let saw: u8 = (if a.vrc6_saw.enabled as i32 != 0 {
-        (a.vrc6_saw.accumulator as i32 >> 3_i32) as u8 as u32
+    let pulses: u8 = vrc6_pulse_volume(a, 0_u8).wrapping_add(vrc6_pulse_volume(a, 1_u8));
+    let saw: u8 = (if a.vrc6_saw.enabled != 0 {
+        (a.vrc6_saw.accumulator >> 3) as u32
     } else {
         0_u32
     }) as u8;
-    (pulses as i32 + saw as i32) as u8
+    pulses.wrapping_add(saw)
 }
 fn s5b_build_volume_lut(a: &mut nes_apu_exp_t) {
     let mut output_q16: u32 = 65536_u32;
@@ -850,12 +828,10 @@ fn s5b_clock(a: &mut nes_apu_exp_t) {
     while ch < 3_i32 {
         a.s5b_timer[ch as usize] -= 1;
         if a.s5b_timer[ch as usize] as i32 <= 0_i32 {
-            let period: u16 = (a.s5b_regs[(ch * 2_i32) as usize] as i32
-                | (a.s5b_regs[(ch * 2_i32 + 1_i32) as usize] as u16 as i32) << 8_i32)
-                as u16;
+            let period: u16 = u16::from(a.s5b_regs[(ch * 2_i32) as usize])
+                | (a.s5b_regs[(ch * 2_i32 + 1_i32) as usize] as u16) << 8;
             a.s5b_timer[ch as usize] = period as i16;
-            a.s5b_step[ch as usize] =
-                ((a.s5b_step[ch as usize] as u32).wrapping_add(1_u32) & 0xf_u32) as u8;
+            a.s5b_step[ch as usize] = a.s5b_step[ch as usize].wrapping_add(1) & 0xf;
         }
         ch += 1;
     }
@@ -865,10 +841,10 @@ fn s5b_level(a: &nes_apu_exp_t) -> u16 {
     let mut ch: i32 = 0_i32;
     while ch < 3_i32 {
         let tone_enabled: u8 = ((a.s5b_regs[7_usize] as i32 >> ch) as u32 & 0x1_u32 == 0_u32) as u8;
-        if tone_enabled as i32 != 0 && (a.s5b_step[ch as usize] as u32) < 0x8_u32 {
-            summed = (summed as i32
-                + a.s5b_volume_lut[(a.s5b_regs[(8_i32 + ch) as usize] as u32 & 0xf_u32) as usize]
-                    as i32) as u16;
+        if tone_enabled != 0 && a.s5b_step[ch as usize] < 0x8 {
+            summed = summed.wrapping_add(u16::from(
+                a.s5b_volume_lut[usize::from(a.s5b_regs[(8_i32 + ch) as usize] & 0xf)],
+            ));
         }
         ch += 1;
     }
@@ -889,27 +865,25 @@ const mmc5_length_table: [u8; 32] = [
 #[cfg(feature = "mapper-all")]
 fn mmc5_square_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
     let square = &mut a.mmc5_square[usize::from(index)];
-    match address as u32 & 0x3_u32 {
+    match address & 0x3 {
         0 => {
-            square.duty = ((value as i32 >> 6_i32) as u32 & 0x3_u32) as u8;
-            square.halt = (value as u32 & 0x20_u32 != 0_u32) as u8;
-            square.constant_volume = (value as u32 & 0x10_u32 != 0_u32) as u8;
+            square.duty = (value >> 6) & 0x3;
+            square.halt = (value & 0x20 != 0) as u8;
+            square.constant_volume = (value & 0x10 != 0) as u8;
             if square.constant_volume != 0 {
-                square.volume = (value as u32 & 0xf_u32) as u8;
+                square.volume = value & 0xf;
             }
         }
         1 => {}
         2 => {
-            square.period = (square.period as u32 & 0x700_u32 | value as u32) as u16;
+            square.period = square.period & 0x700 | u16::from(value);
         }
         _ => {
-            square.period = (square.period as u32 & 0xff_u32
-                | (((value as u32 & 0x7_u32) as u16 as i32) << 8_i32) as u32)
-                as u16;
-            square.length_reload = (value as i32 >> 3_i32) as u8;
+            square.period = square.period & 0xff | (u16::from(value & 0x7) << 8);
+            square.length_reload = value >> 3;
             square.env_start = 1_u8;
             if square.enabled != 0 {
-                square.length_counter = mmc5_length_table[(value as i32 >> 3_i32) as usize];
+                square.length_counter = mmc5_length_table[usize::from(value >> 3)];
             }
         }
     };
@@ -919,12 +893,12 @@ fn mmc5_square_tick(a: &mut nes_apu_exp_t, index: u8) {
     if sq.env_start != 0 {
         sq.env_start = 0_u8;
         sq.env_decay = 0xf_u8;
-        sq.env_divider = (sq.length_reload as u32).wrapping_add(1_u32) as u8;
-    } else if sq.env_divider as u32 > 0_u32 {
+        sq.env_divider = sq.length_reload.wrapping_add(1);
+    } else if sq.env_divider > 0 {
         sq.env_divider = sq.env_divider.wrapping_sub(1);
     } else {
-        sq.env_divider = (sq.length_reload as u32).wrapping_add(1_u32) as u8;
-        if sq.env_decay as u32 > 0_u32 {
+        sq.env_divider = sq.length_reload.wrapping_add(1);
+        if sq.env_decay > 0 {
             sq.env_decay = sq.env_decay.wrapping_sub(1);
         } else if sq.halt != 0 {
             sq.env_decay = 0xf_u8;
@@ -933,13 +907,13 @@ fn mmc5_square_tick(a: &mut nes_apu_exp_t, index: u8) {
     if sq.constant_volume == 0 {
         sq.volume = sq.env_decay;
     }
-    if sq.halt == 0 && sq.length_counter as u32 > 0_u32 {
+    if sq.halt == 0 && sq.length_counter > 0 {
         sq.length_counter = sq.length_counter.wrapping_sub(1);
     }
 }
 fn mmc5_square_output(a: &nes_apu_exp_t, index: u8) -> u8 {
     let sq = &a.mmc5_square[usize::from(index)];
-    if sq.enabled == 0 || sq.length_counter as u32 == 0_u32 {
+    if sq.enabled == 0 || sq.length_counter == 0 {
         return 0_u8;
     }
     mmc5_duty_table[sq.duty as usize][sq.duty_pos as usize]
@@ -947,14 +921,14 @@ fn mmc5_square_output(a: &nes_apu_exp_t, index: u8) -> u8 {
 fn mmc5_render(a: &mut nes_apu_exp_t, buffer: &mut [u8], start: u16, count: u16, step_q8: u32) {
     let tick_q8: u32 = (7457_u32) << 8_i32;
     let mut i: u16 = 0_u16;
-    while (i as i32) < count as i32 {
+    while i < count {
         let mut ch: u8 = 0_u8;
-        while (ch as u32) < 2_u32 {
+        while ch < 2 {
             {
                 let sq = &mut a.mmc5_square[ch as usize];
                 sq.timer -= step_q8 as i32;
                 if sq.timer <= 0_i32 {
-                    sq.duty_pos = ((sq.duty_pos as u32).wrapping_sub(1_u32) & 0x7_u32) as u8;
+                    sq.duty_pos = sq.duty_pos.wrapping_sub(1) & 0x7;
                     sq.timer += ((2_u32).wrapping_mul((sq.period as u32).wrapping_add(1_u32))
                         << 8_i32) as i32;
                 }
@@ -1103,12 +1077,12 @@ static vrc7_mul_x2: [u8; 16] = [
 fn vrc7_sine_at(index: u32) -> i16 {
     let quad: u8 = (index >> 8_i32 & 3_u32) as u8;
     let pos: u8 = (index & 0xff_u32) as u8;
-    let s: i16 = vrc7_sine[(if quad as u32 & 1_u32 != 0 {
-        (0xff_u32).wrapping_sub(pos as u32) as u8 as i32
+    let s: i16 = vrc7_sine[(if quad & 1 != 0 {
+        0xff_u8.wrapping_sub(pos) as i32
     } else {
         pos as i32
     }) as usize];
-    (if quad as u32 & 2_u32 != 0 {
+    (if quad & 2 != 0 {
         -(s as i32) as i16 as i32
     } else {
         s as i32
@@ -1149,9 +1123,9 @@ fn vrc7_set_instrument(v: &mut vrc7_t, ch: u8, inst: u8) {
 #[cfg(feature = "mapper-all")]
 fn vrc7_update_inc(v: &mut vrc7_t, ch: u8) {
     let ctl: u8 = v.reg[(0x20_u32).wrapping_add(ch as u32) as usize];
-    let fnum: u16 = (((ctl as u32 & 0x1_u32) as u16 as i32) << 8_i32
-        | v.reg[(0x10_u32).wrapping_add(ch as u32) as usize] as i32) as u16;
-    let blk: u8 = ((ctl as i32 >> 1_i32) as u32 & 0x7_u32) as u8;
+    let fnum: u16 =
+        u16::from(ctl & 0x1) << 8 | u16::from(v.reg[(0x10_u32).wrapping_add(ch as u32) as usize]);
+    let blk: u8 = (ctl >> 1) & 0x7;
     let steps: u32 = (((fnum as u64) << blk as i32).wrapping_mul(73871_u64) >> 10_i32) as u32;
     let first = usize::from(ch) * 2;
     if let Some(pair) = v.slot.get_mut(first..first + 2) {
@@ -1174,35 +1148,35 @@ fn vrc7_key_on(v: &mut vrc7_t, ch: u8, on: u8) {
         m.key = c.key;
         c.eg_state = VRC7_EG_ATTACK as u8;
         m.eg_state = c.eg_state;
-        if m.eg as u32 == 0_u32 {
+        if m.eg == 0 {
             m.eg = 1_u16;
         }
-        if c.eg as u32 == 0_u32 {
+        if c.eg == 0 {
             c.eg = 1_u16;
         }
-        v.key_status = (v.key_status as i32 | ((1_u32) << ch as i32) as u8 as i32) as u8;
+        v.key_status |= ((1_u32) << ch as i32) as u8;
     } else {
         c.key = 0_u8;
         m.key = c.key;
         c.eg_state = VRC7_EG_RELEASE as u8;
         m.eg_state = c.eg_state;
-        v.key_status = (v.key_status as i32 & !((1_u32) << ch as i32) as u8 as i32) as u8;
+        v.key_status &= !(((1_u32) << ch as i32) as u8);
     }
-    v.active = (v.key_status as u32 != 0_u32) as u8;
+    v.active = (v.key_status != 0) as u8;
 }
 fn vrc7_sustain_level(sl: u8) -> u16 {
-    (0x3ff_u32).wrapping_sub(
+    0x3ff_u16.wrapping_sub(
         (sl as u32)
             .wrapping_mul(0x3ff_u32)
             .wrapping_div(15_u32)
             .wrapping_mul(3_u32)
-            .wrapping_div(4_u32) as u16 as u32,
-    ) as u16
+            .wrapping_div(4_u32) as u16,
+    )
 }
 fn vrc7_eg_tick(s: &mut vrc7_slot_t) {
     match s.eg_state as i32 {
         VRC7_EG_ATTACK => {
-            if s.ar as u32 == 0_u32 {
+            if s.ar == 0 {
                 s.eg = 0x3ff_u16;
                 s.eg_state = VRC7_EG_DECAY as u8;
             } else {
@@ -1210,7 +1184,7 @@ fn vrc7_eg_tick(s: &mut vrc7_slot_t) {
                     ((0x3ff_u32).wrapping_sub(s.eg as u32) >> vrc7_eg_shift[s.ar as usize] as i32)
                         .wrapping_add(1_u32),
                 ) as u16;
-                if s.eg as u32 >= 0x3ff_u32 {
+                if s.eg >= 0x3ff {
                     s.eg = 0x3ff_u16;
                     s.eg_state = VRC7_EG_DECAY as u8;
                 }
@@ -1218,13 +1192,13 @@ fn vrc7_eg_tick(s: &mut vrc7_slot_t) {
         }
         VRC7_EG_DECAY => {
             let target: u16 = vrc7_sustain_level(s.sl);
-            if s.eg as i32 > target as i32 {
+            if s.eg > target {
                 s.eg = (s.eg as u32).wrapping_sub(
                     (((s.eg as i32 - target as i32) >> vrc7_eg_shift[s.dr as usize] as i32) as u32)
                         .wrapping_add(1_u32),
                 ) as u16;
             }
-            if s.eg as i32 <= target as i32 {
+            if s.eg <= target {
                 s.eg = target;
                 s.eg_state = VRC7_EG_SUSTAIN as u8;
             }
@@ -1235,7 +1209,7 @@ fn vrc7_eg_tick(s: &mut vrc7_slot_t) {
             }
         }
         VRC7_EG_RELEASE | _ => {
-            if s.eg as u32 > 1_u32 {
+            if s.eg > 1 {
                 s.eg = (s.eg as u32).wrapping_sub(
                     ((s.eg as i32 >> vrc7_eg_shift[s.rr as usize] as i32) as u32)
                         .wrapping_add(1_u32),
@@ -1284,14 +1258,14 @@ fn vrc7_sample(v: &mut vrc7_t) -> i16 {
 }
 #[cfg(feature = "mapper-all")]
 fn nes_exp_vrc7_write(v: &mut vrc7_t, address: u16, data: u8) {
-    match address as u32 & 0xf030_u32 {
+    match address & 0xf030 {
         36880 => {
             v.current_reg = data;
             return;
         }
         36912 => {}
         57344 => {
-            v.muted = (data as u32 & 0x40_u32 != 0_u32) as u8;
+            v.muted = (data & 0x40 != 0) as u8;
             return;
         }
         _ => return,
@@ -1299,33 +1273,31 @@ fn nes_exp_vrc7_write(v: &mut vrc7_t, address: u16, data: u8) {
     if v.muted != 0 {
         return;
     }
-    let reg: u8 = (v.current_reg as u32 & 0x3f_u32) as u8;
+    let reg: u8 = v.current_reg & 0x3f;
     v.reg[reg as usize] = data;
-    if reg as u32 <= 0x7_u32 {
+    if reg <= 0x7 {
         v.inst_dump[reg as usize] = data;
         let mut ch: u8 = 0_u8;
         while (ch as i32) < VRC7_CHANNELS {
-            if (v.reg[(0x30_u32).wrapping_add(ch as u32) as usize] as i32 >> 4_i32) as u32 & 0xf_u32
-                == 0_u32
-            {
+            if (v.reg[(0x30_u32).wrapping_add(ch as u32) as usize] >> 4) & 0xf == 0 {
                 vrc7_set_instrument(v, ch, 0_u8);
             }
             ch = ch.wrapping_add(1);
         }
-    } else if reg as u32 >= 0x30_u32 && reg as u32 <= 0x38_u32 {
-        let ch_0: u8 = (reg as u32).wrapping_sub(0x30_u32) as u8;
-        v.volume[ch_0 as usize] = (data as u32 & 0xf_u32) as u8;
-        vrc7_set_instrument(v, ch_0, ((data as i32 >> 4_i32) as u32 & 0xf_u32) as u8);
-    } else if reg as u32 >= 0x10_u32 && reg as u32 <= 0x18_u32 {
-        vrc7_update_inc(v, (reg as u32).wrapping_sub(0x10_u32) as u8);
-    } else if reg as u32 >= 0x20_u32 && reg as u32 <= 0x28_u32 {
-        let ch_1: u8 = (reg as u32).wrapping_sub(0x20_u32) as u8;
+    } else if (0x30..=0x38).contains(&reg) {
+        let ch_0: u8 = reg.wrapping_sub(0x30);
+        v.volume[ch_0 as usize] = data & 0xf;
+        vrc7_set_instrument(v, ch_0, (data >> 4) & 0xf);
+    } else if (0x10..=0x18).contains(&reg) {
+        vrc7_update_inc(v, reg.wrapping_sub(0x10));
+    } else if (0x20..=0x28).contains(&reg) {
+        let ch_1: u8 = reg.wrapping_sub(0x20);
         vrc7_update_inc(v, ch_1);
-        vrc7_key_on(v, ch_1, (data as u32 & 0x10_u32 != 0_u32) as u8);
+        vrc7_key_on(v, ch_1, (data & 0x10 != 0) as u8);
     }
 }
 fn nes_exp_vrc7_render(v: &mut vrc7_t, buffer: &mut [u8], start: u16, count: u16, _step_q8: u32) {
-    if v.active as u32 == 0_u32 {
+    if v.active == 0 {
         return;
     }
     let eg_need: u32 = (256_u32)
@@ -1333,7 +1305,7 @@ fn nes_exp_vrc7_render(v: &mut vrc7_t, buffer: &mut [u8], start: u16, count: u16
         .wrapping_mul(44100_u32)
         .wrapping_div(49716_u32);
     let mut i: u16 = 0_u16;
-    while (i as i32) < count as i32 {
+    while i < count {
         let level: i16 = vrc7_sample(v);
         let index = usize::from(start.wrapping_add(i));
         let mut mixed: i32 = buffer[index] as i32 + (level as i32 >> 4_i32);
@@ -1348,7 +1320,7 @@ fn nes_exp_vrc7_render(v: &mut vrc7_t, buffer: &mut [u8], start: u16, count: u16
             v.eg_acc = v.eg_acc.wrapping_sub(eg_need);
             let mut ch: u8 = 0_u8;
             while (ch as i32) < VRC7_CHANNELS {
-                if !((v.key_status as i32 & ((1_u32) << ch as i32) as u8 as i32) as u32 == 0_u32) {
+                if !((v.key_status & ((1_u32) << ch as i32) as u8) == 0) {
                     let first = usize::from(ch) * 2;
                     vrc7_eg_tick(&mut v.slot[first]);
                     vrc7_eg_tick(&mut v.slot[first + 1]);
@@ -1372,15 +1344,15 @@ pub(crate) fn nes_apu_expansion_write(nes: &mut nes, address: u16, data: u8) {
 #[cfg(feature = "mapper-all")]
 fn nes_apu_expansion_write_state(mapper_audio: u8, a: &mut nes_apu_exp_t, address: u16, data: u8) {
     match mapper_audio as i32 {
-        NES_APU_EXP_VRC6 => match address as u32 & 0xf003_u32 {
+        NES_APU_EXP_VRC6 => match address & 0xf003 {
             36864..=36866 => {
                 vrc6_pulse_write(a, 0_u8, address, data);
             }
             36867 => {
-                a.vrc6_halt = (data as u32 & 0x1_u32 != 0_u32) as u8;
-                a.vrc6_shift = (if data as u32 & 0x4_u32 != 0_u32 {
+                a.vrc6_halt = (data & 0x1 != 0) as u8;
+                a.vrc6_shift = (if data & 0x4 != 0 {
                     8_u32
-                } else if data as u32 & 0x2_u32 != 0_u32 {
+                } else if data & 0x2 != 0 {
                     4_u32
                 } else {
                     0_u32
@@ -1394,34 +1366,33 @@ fn nes_apu_expansion_write_state(mapper_audio: u8, a: &mut nes_apu_exp_t, addres
             }
             _ => {}
         },
-        NES_APU_EXP_N163 => match address as u32 & 0xf800_u32 {
+        NES_APU_EXP_N163 => match address & 0xf800 {
             18432 => {
-                a.n163_ram[(a.n163_ram_position as u32 & 0x7f_u32) as usize] = data;
+                a.n163_ram[usize::from(a.n163_ram_position & 0x7f)] = data;
                 if a.n163_auto_increment != 0 {
-                    a.n163_ram_position =
-                        ((a.n163_ram_position as u32).wrapping_add(1_u32) & 0x7f_u32) as u8;
+                    a.n163_ram_position = a.n163_ram_position.wrapping_add(1) & 0x7f;
                 }
             }
             57344 => {
-                a.n163_disable = (data as u32 & 0x40_u32 != 0_u32) as u8;
+                a.n163_disable = (data & 0x40 != 0) as u8;
             }
             63488 => {
-                a.n163_ram_position = (data as u32 & 0x7f_u32) as u8;
-                a.n163_auto_increment = (data as u32 & 0x80_u32 != 0_u32) as u8;
+                a.n163_ram_position = data & 0x7f;
+                a.n163_auto_increment = (data & 0x80 != 0) as u8;
             }
             _ => {}
         },
-        NES_APU_EXP_S5B => match address as u32 & 0xe000_u32 {
+        NES_APU_EXP_S5B => match address & 0xe000 {
             49152 => {
                 a.s5b_current_register = data;
             }
-            57344 if a.s5b_current_register as u32 <= 0xf_u32 => {
+            57344 if a.s5b_current_register <= 0xf => {
                 a.s5b_regs[a.s5b_current_register as usize] = data;
             }
             _ => {}
         },
         NES_APU_EXP_VRC7 => nes_exp_vrc7_write(&mut a.vrc7, address, data),
-        NES_APU_EXP_MMC5 => match address as i32 {
+        NES_APU_EXP_MMC5 => match address {
             20480..=20483 => {
                 mmc5_square_write(a, 0_u8, address, data);
             }
@@ -1429,17 +1400,17 @@ fn nes_apu_expansion_write_state(mapper_audio: u8, a: &mut nes_apu_exp_t, addres
                 mmc5_square_write(a, 1_u8, address, data);
             }
             20496 => {
-                a.mmc5_pcm_read_mode = (data as u32 & 0x1_u32 != 0_u32) as u8;
-                a.mmc5_pcm_irq_enabled = (data as u32 & 0x80_u32 != 0_u32) as u8;
+                a.mmc5_pcm_read_mode = (data & 0x1 != 0) as u8;
+                a.mmc5_pcm_irq_enabled = (data & 0x80 != 0) as u8;
             }
             20497 => {
-                if a.mmc5_pcm_read_mode == 0 && data as u32 != 0_u32 {
+                if a.mmc5_pcm_read_mode == 0 && data != 0 {
                     a.mmc5_pcm_output = data;
                 }
             }
             20501 => {
-                a.mmc5_square[0_usize].enabled = (data as u32 & 0x1_u32 != 0_u32) as u8;
-                a.mmc5_square[1_usize].enabled = (data as u32 & 0x2_u32 != 0_u32) as u8;
+                a.mmc5_square[0_usize].enabled = (data & 0x1 != 0) as u8;
+                a.mmc5_square[1_usize].enabled = (data & 0x2 != 0) as u8;
                 if a.mmc5_square[0_usize].enabled == 0 {
                     a.mmc5_square[0_usize].length_counter = 0_u8;
                 }
@@ -1463,11 +1434,10 @@ pub(crate) fn nes_apu_expansion_read(nes: &mut nes, address: u16) -> u8 {
 
 #[cfg(feature = "mapper-all")]
 fn nes_apu_expansion_read_state(mapper_audio: u8, a: &mut nes_apu_exp_t, address: u16) -> u8 {
-    if mapper_audio as i32 == NES_APU_EXP_N163 && address as u32 & 0xf800_u32 == 0x4800_u32 {
-        let value: u8 = a.n163_ram[(a.n163_ram_position as u32 & 0x7f_u32) as usize];
+    if mapper_audio as i32 == NES_APU_EXP_N163 && address & 0xf800 == 0x4800 {
+        let value: u8 = a.n163_ram[usize::from(a.n163_ram_position & 0x7f)];
         if a.n163_auto_increment != 0 {
-            a.n163_ram_position =
-                ((a.n163_ram_position as u32).wrapping_add(1_u32) & 0x7f_u32) as u8;
+            a.n163_ram_position = a.n163_ram_position.wrapping_add(1) & 0x7f;
         }
         return value;
     }
@@ -1476,11 +1446,11 @@ fn nes_apu_expansion_read_state(mapper_audio: u8, a: &mut nes_apu_exp_t, address
             20496 => return 0_u8,
             20501 => {
                 let mut status: u8 = 0_u8;
-                if a.mmc5_square[0_usize].length_counter as u32 > 0_u32 {
-                    status = (status as u32 | 0x1_u32) as u8;
+                if a.mmc5_square[0_usize].length_counter > 0 {
+                    status |= 0x1;
                 }
-                if a.mmc5_square[1_usize].length_counter as u32 > 0_u32 {
-                    status = (status as u32 | 0x2_u32) as u8;
+                if a.mmc5_square[1_usize].length_counter > 0 {
+                    status |= 0x2;
                 }
                 return status;
             }
@@ -1497,14 +1467,14 @@ pub(crate) fn nes_apu_expansion_render(
     count: u16,
     cycles: u32,
 ) {
-    if count as u32 == 0_u32 || mapper_audio as i32 == NES_APU_EXP_NONE {
+    if count == 0 || mapper_audio as i32 == NES_APU_EXP_NONE {
         return;
     }
     let step_q8: u32 = ((cycles as u64) << 8_i32).wrapping_div(count as u64) as u32;
     match mapper_audio as i32 {
         NES_APU_EXP_N163 => {
             let mut i: u16 = 0_u16;
-            while (i as i32) < count as i32 {
+            while i < count {
                 let level: i16 = n163_advance(a, step_q8);
                 let index = usize::from(start.wrapping_add(i));
                 let mixed: i32 = buffer[index] as i32 + level as i32 / 3_i32;
@@ -1521,7 +1491,7 @@ pub(crate) fn nes_apu_expansion_render(
         NES_APU_EXP_VRC6 => {
             let mut acc_q8: u32 = a.n163_acc;
             let mut i_0: u16 = 0_u16;
-            while (i_0 as i32) < count as i32 {
+            while i_0 < count {
                 acc_q8 = acc_q8.wrapping_add(step_q8);
                 while acc_q8 >= 256_u32 {
                     acc_q8 = acc_q8.wrapping_sub(256_u32);
@@ -1543,7 +1513,7 @@ pub(crate) fn nes_apu_expansion_render(
         NES_APU_EXP_S5B => {
             let mut acc_q8_0: u32 = a.s5b_acc;
             let mut i_1: u16 = 0_u16;
-            while (i_1 as i32) < count as i32 {
+            while i_1 < count {
                 acc_q8_0 = acc_q8_0.wrapping_add(step_q8);
                 while acc_q8_0 >= 512_u32 {
                     acc_q8_0 = acc_q8_0.wrapping_sub(512_u32);
