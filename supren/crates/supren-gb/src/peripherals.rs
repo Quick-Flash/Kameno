@@ -177,7 +177,7 @@ impl<H: Host> Gb<H> {
                 self.counter.rtc_count = self.counter.rtc_count.wrapping_add(inst_cycles);
                 while self.counter.rtc_count >= 4194304 {
                     self.counter.rtc_count = self.counter.rtc_count.wrapping_sub(RTC_CYCLES);
-                    if (self.rtc_real[RTC_SEC] == 63) as i32 != 0 {
+                    if self.rtc_real[RTC_SEC] == 63 {
                         self.rtc_real[RTC_SEC] = 0;
                     } else {
                         self.rtc_real[RTC_SEC] = self.rtc_real[RTC_SEC].wrapping_add(1);
@@ -253,7 +253,7 @@ impl<H: Host> Gb<H> {
                     self.counter.lcd_count = (*self)
                         .counter
                         .lcd_count
-                        .wrapping_add(inst_cycles >> i32::from(self.cgb.double_speed));
+                        .wrapping_add(inst_cycles >> self.cgb.double_speed);
                 } else {
                     self.counter.lcd_count = self.counter.lcd_count.wrapping_add(inst_cycles);
                 }
