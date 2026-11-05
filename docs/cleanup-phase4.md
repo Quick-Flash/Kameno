@@ -134,9 +134,21 @@ GB suites:
 - Bench (`before` and `after` both the release runner): total 8.43 s vs 8.41 s,
   1.00x. Gate `after >= 0.95x` met.
 
-M33: `cargo xtask nes-m33-bench` **not runnable**. Python `capstone` is missing
-and the `target/emulators/unicorn-venv` is absent (needs `unicorn==2.1.2` and
-`capstone==5.0.3`). Tasks 7–10 can't be accepted until it is installed.
+M33 baseline (after task 6, `0afb272`+): create the venv once with
+`python3 -m venv target/emulators/unicorn-venv &&
+target/emulators/unicorn-venv/bin/pip install unicorn==2.1.2 capstone==5.0.3`,
+build `CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release -p supren-nes
+--bin nes_reference`, then run `CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask
+nes-m33-bench`:
+
+| Case | Instructions/frame | ms/frame (1.4 CPI, 275 MHz) | digest / state |
+| ---- | -----------------: | --------------------------: | -------------- |
+| `nes-busy-bg` | 4,527,529 | 23.049 | `6acbfa65` / `14f877f2` |
+| `nes-busy-spr` | 5,135,280 | 26.143 | `6acbfa65` / `c1c82a7c` |
+| `nes-busy-apu` | 4,563,905 | 23.234 | `6acbfa65` / `78f35010` |
+
+`ramfunc` 27,060 bytes. Digests and states must stay identical; instruction
+counts may not rise more than 1%.
 
 ## Task 1: record the baselines
 
