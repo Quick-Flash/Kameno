@@ -60,15 +60,15 @@ pub const MAPPER159_EEPROM_STANDBY: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
 fn mapper159_update_banks(nes: &mut nes) {
     let m = *state_ref(&nes.nes_mapper.state);
-    let mut prg16: u8 = (m.prg_bank_count as u32).wrapping_div(2_u32) as u8;
-    if prg16 as u32 == 0_u32 {
+    let mut prg16: u8 = m.prg_bank_count / 2;
+    if prg16 == 0 {
         prg16 = 1_u8;
     }
     nes_load_prgrom_16k(0, u16::from(m.prg) % u16::from(prg16), nes);
-    nes_load_prgrom_16k(1_u8, (prg16 as u32).wrapping_sub(1_u32) as u16, nes);
-    if m.chr_bank_count as u32 > 0_u32 {
+    nes_load_prgrom_16k(1_u8, u16::from(prg16).wrapping_sub(1), nes);
+    if m.chr_bank_count > 0 {
         let mut i: u8 = 0_u8;
-        while (i as u32) < 8_u32 {
+        while i < 8 {
             nes_load_chrrom_1k(i, u16::from(m.chr[i as usize]) % m.chr_bank_count, nes);
             i = i.wrapping_add(1);
         }
@@ -81,7 +81,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_enable: 0,
         irq_counter: 0,
         irq_latch: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2) as u8,
+        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
         chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
         eeprom: [0xff; 128],
         eeprom_state: 0,
@@ -116,7 +116,7 @@ fn mapper159_eeprom_write(m: &mut mapper159_t, data: u8) {
     } else if m.eeprom_scl == 0 && scl != 0 {
         match m.eeprom_state {
             1 => {
-                if (m.eeprom_bit_count as u32) < 7_u32 {
+                if m.eeprom_bit_count < 7 {
                     m.eeprom_word = (m.eeprom_word << 1 | sda) & 0x7f;
                 } else if sda != 0 {
                     m.eeprom_state = MAPPER159_EEPROM_READ as u8;
@@ -126,25 +126,24 @@ fn mapper159_eeprom_write(m: &mut mapper159_t, data: u8) {
                 m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
             }
             2 => {
-                if m.eeprom_bit_count as u32 == 8_u32 {
+                if m.eeprom_bit_count == 8 {
                     m.eeprom_out = 0_u8;
                     m.eeprom_shift = 0_u8;
                     m.eeprom_bit_count = 0_u8;
                 } else {
                     m.eeprom_shift = m.eeprom_shift << 1 | sda;
                     m.eeprom_bit_count = m.eeprom_bit_count.wrapping_add(1);
-                    if m.eeprom_bit_count as u32 == 8_u32 {
+                    if m.eeprom_bit_count == 8 {
                         m.eeprom[m.eeprom_word as usize] = m.eeprom_shift;
-                        m.eeprom_word =
-                            ((m.eeprom_word as u32).wrapping_add(1_u32) & 0x7f_u32) as u8;
+                        m.eeprom_word = m.eeprom_word.wrapping_add(1) & 0x7f;
                     }
                 }
             }
             3 => {
-                if m.eeprom_bit_count as u32 == 8_u32 {
+                if m.eeprom_bit_count == 8 {
                     m.eeprom_out = 0_u8;
                     m.eeprom_shift = m.eeprom[m.eeprom_word as usize];
-                    m.eeprom_word = ((m.eeprom_word as u32).wrapping_add(1_u32) & 0x7f_u32) as u8;
+                    m.eeprom_word = m.eeprom_word.wrapping_add(1) & 0x7f;
                     m.eeprom_bit_count = 0_u8;
                 } else {
                     m.eeprom_out = m.eeprom_shift >> 7;
@@ -166,10 +165,10 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             mapper159_update_banks(nes);
         }
         8 => {
-            state(&mut nes.nes_mapper.state).prg = (data as u32 & 0xf_u32) as u8;
+            state(&mut nes.nes_mapper.state).prg = data & 0xf;
             mapper159_update_banks(nes);
         }
-        9 => match data as u32 & 0x3_u32 {
+        9 => match data & 0x3 {
             0 => {
                 nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
             }
@@ -186,7 +185,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         },
         10 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_enable = (data as u32 & 0x1_u32) as u8;
+            m.irq_enable = data & 0x1;
             m.irq_counter = m.irq_latch;
             nes.nes_cpu.irq_pending = 0_u8;
         }

@@ -29,7 +29,7 @@ pub struct mapper149_register_t {
 }
 pub const NES_OK: i32 = 0_i32;
 fn mapper149_update(nes: &mut nes) {
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, state_ref(&nes.nes_mapper.state).chr as u16, nes);
     }
 }
@@ -40,7 +40,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper149_update(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    state(&mut nes.nes_mapper.state).chr = ((data as i32 >> 7_i32) as u32 & 0x1_u32) as u8;
+    state(&mut nes.nes_mapper.state).chr = (data >> 7) & 0x1;
     mapper149_update(nes);
 }
 pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {

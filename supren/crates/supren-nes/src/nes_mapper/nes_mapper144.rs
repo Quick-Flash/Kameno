@@ -29,21 +29,22 @@ pub struct mapper144_t {
 }
 pub const NES_OK: i32 = 0_i32;
 fn mapper144_sync(nes: &mut nes) {
-    let prg_count32: u16 = (nes.nes_rom.prg_rom_size as i32 >> 1_u32) as u16;
-    if prg_count32 as u32 > 0_u32 {
+    let prg_count32: u16 = nes.nes_rom.prg_rom_size >> 1;
+    if prg_count32 > 0 {
         nes_load_prgrom_32k(
             0_u8,
-            (state_ref(&nes.nes_mapper.state).reg as u32 & 0xf_u32).wrapping_rem(prg_count32 as u32)
-                as u8 as u16,
+            u16::from(
+                ((u16::from(state_ref(&nes.nes_mapper.state).reg) & 0xf) % prg_count32) as u8,
+            ),
             nes,
         );
     }
-    if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         let chr_count: u16 = nes.nes_rom.chr_rom_size;
         nes_load_chrrom_8k(
             0_u8,
-            (((state_ref(&nes.nes_mapper.state).reg as u32 >> 4) & 0xf)
-                .wrapping_rem(chr_count as u32) as u8) as u16,
+            ((((u16::from(state_ref(&nes.nes_mapper.state).reg) >> 4) & 0xf) % chr_count) as u8)
+                as u16,
             nes,
         );
     }
@@ -51,12 +52,12 @@ fn mapper144_sync(nes: &mut nes) {
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper144_t { reg: 0 };
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0xc000_u32 {
+    if address < 0xc000 {
         return;
     }
     state(&mut nes.nes_mapper.state).reg = data;
