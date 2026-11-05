@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::core::IoReg;
 use std::{
     boxed::Box,
     fs,
@@ -85,11 +84,11 @@ fn compare_vector(
         gb.counter.serial_count = 0;
         gb.counter.rtc_count = 0;
         gb.counter.lcd_off_count = 0;
-        gb.hram_io[core::IO_DIV] = IoReg(0);
-        gb.hram_io[core::IO_LCDC] = IoReg(0);
-        gb.hram_io[core::IO_TAC] = IoReg(0);
-        gb.hram_io[core::IO_IF] = IoReg(0);
-        gb.hram_io[core::IO_IE] = IoReg(0);
+        gb.io.timer.div = 0;
+        gb.io.lcd.lcdc = 0;
+        gb.io.timer.tac = 0;
+        gb.io.interrupt.flag = 0;
+        gb.io.interrupt.enable = 0;
         gb.cgb.cgb_mode = false;
         gb.cgb.double_speed = 0;
         gb.cgb.double_speed_prep = false;
@@ -176,8 +175,7 @@ fn compare_vector(
         // RGBDS leaves STOP and HALT elapsed cycles unspecified. Keep state,
         // memory, and bus checks; compare elapsed cycles only when defined.
         if !vector.name.starts_with("10 ") && !vector.name.starts_with("76 ") {
-            let elapsed_t_cycles =
-                gb.counter.div_count as usize + gb.hram_io[core::IO_DIV].0 as usize * 256;
+            let elapsed_t_cycles = gb.counter.div_count as usize + gb.io.timer.div as usize * 256;
             assert_eq!(
                 elapsed_t_cycles,
                 vector.cycles.len() * 4,
@@ -268,8 +266,8 @@ fn mapped_read16_at_ffff_matches_vectors() {
                 continue;
             };
             let mut gb = std::boxed::Box::new(core::Gb::new(ZeroRom(zero)));
-            gb.set_boot(1);
-            gb.set_interrupt_enable(last);
+            gb.io.boot = 1;
+            gb.io.interrupt.enable = last;
             let value = gb.read16(0xffff);
             let expected = u16::from(zero) << 8 | u16::from(last);
             assert_eq!(

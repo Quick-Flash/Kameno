@@ -201,8 +201,8 @@ fn run_rom(
         for byte in &gb.vram {
             memory_hash = hash_byte(memory_hash, *byte);
         }
-        for byte in &gb.hram_io {
-            memory_hash = hash_byte(memory_hash, byte.0);
+        for offset in 0..=255u8 {
+            memory_hash = hash_byte(memory_hash, gb.io.reg(offset));
         }
         for byte in &gb.oam {
             memory_hash = hash_byte(memory_hash, *byte);

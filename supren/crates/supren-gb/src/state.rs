@@ -29,8 +29,7 @@ use crate::apu::{
     WaveChannel,
 };
 use crate::core::{
-    Cartridge, CgbState, CoreFlags, Counters, DirectIo, DisplayState, Gb, Host, IoReg, Mbc,
-    Registers,
+    Cartridge, CgbState, CoreFlags, Counters, DirectIo, DisplayState, Gb, Host, Mbc, Registers,
 };
 
 const STATE_MAGIC: [u8; 4] = *b"SGBS";
@@ -292,7 +291,7 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
         wram,
         vram,
         oam,
-        hram_io,
+        io,
         display,
         cgb,
         direct,
@@ -413,8 +412,14 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     c.block(wram);
     c.block(vram);
     c.block(oam);
-    for IoReg(value) in hram_io.iter_mut() {
-        u8_field(c, value);
+    // The I/O window and HRAM, 256 bytes in address order. Addresses the core
+    // doesn't store (APU, CGB, unused) are written as zero and ignored on load.
+    // `Io::reg_mut` is the only decode, so a new register must be added there.
+    for offset in 0..=255u8 {
+        match io.reg_mut(offset) {
+            Some(value) => u8_field(c, value),
+            None => u8_field(c, &mut 0),
+        }
     }
 
     let DisplayState {

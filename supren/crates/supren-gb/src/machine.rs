@@ -74,10 +74,10 @@ impl<H: Host> Gb<H> {
             self.cpu_reg.hl = 0x14d;
             self.cpu_reg.sp = 0xfffe;
             self.cpu_reg.pc = 0x100;
-            self.set_div(0xab);
-            self.set_lcdc(0x91);
-            self.set_stat(0x85);
-            self.set_boot(0x1);
+            self.io.timer.div = 0xab;
+            self.io.lcd.lcdc = 0x91;
+            self.io.lcd.stat = 0x85;
+            self.io.boot = 0x1;
             self.write(0xff26, 0xf1);
             if self.cgb.cgb_mode {
                 self.cpu_reg.a = 0x11;
@@ -88,15 +88,15 @@ impl<H: Host> Gb<H> {
                 self.cpu_reg.bc = 0;
                 self.cpu_reg.de = 0x8;
                 self.cpu_reg.hl = 0x7c;
-                self.set_div(0xff);
+                self.io.timer.div = 0xff;
             }
             self.vram.fill(0);
         } else {
             self.cpu_reg.pc = 0;
-            self.set_div(0);
-            self.set_lcdc(0);
-            self.set_stat(0x84);
-            self.set_boot(0);
+            self.io.timer.div = 0;
+            self.io.lcd.lcdc = 0;
+            self.io.lcd.stat = 0x84;
+            self.io.boot = 0;
         }
         self.counter.lcd_count = 0;
         self.counter.div_count = 0;
@@ -110,27 +110,27 @@ impl<H: Host> Gb<H> {
         self.counter.quiet_cycles = 0;
         self.counter.quiet_pending = 0;
         self.direct.joypad = 0xff;
-        self.set_joyp(0xcf);
-        self.set_sb(0);
-        self.set_sc(0x7e);
+        self.io.joyp = 0xcf;
+        self.io.serial.sb = 0;
+        self.io.serial.sc = 0x7e;
         if self.cgb.cgb_mode {
-            self.set_sc(0x7f);
+            self.io.serial.sc = 0x7f;
         }
-        self.set_tima(0);
-        self.set_tma(0);
-        self.set_tac(0xf8);
-        self.set_interrupt_flag(0xe1);
-        self.set_scy(0);
-        self.set_scx(0);
-        self.set_ly(0);
-        self.set_lyc(0);
+        self.io.timer.tima = 0;
+        self.io.timer.tma = 0;
+        self.io.timer.tac = 0xf8;
+        self.io.interrupt.flag = 0xe1;
+        self.io.lcd.scy = 0;
+        self.io.lcd.scx = 0;
+        self.io.lcd.ly = 0;
+        self.io.lcd.lyc = 0;
         self.write(0xff47, 0xfc);
         self.write(0xff48, 0xff);
         self.write(0xff49, 0xff);
-        self.set_wy(0);
-        self.set_wx(0);
-        self.set_interrupt_enable(0);
-        self.set_interrupt_flag(0xe1);
+        self.io.lcd.wy = 0;
+        self.io.lcd.wx = 0;
+        self.io.interrupt.enable = 0;
+        self.io.interrupt.flag = 0xe1;
         self.cgb.double_speed = 0;
         self.cgb.double_speed_prep = false;
         self.cgb.wram_bank = 1;

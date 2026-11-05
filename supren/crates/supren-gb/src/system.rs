@@ -35,11 +35,11 @@ pub enum Step {
 impl<H: Host> Gb<H> {
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn pending_interrupt(&mut self) -> bool {
-        self.hram_io[core::IO_IF].0 & self.hram_io[core::IO_IE].0 & 0x1f != 0
+        self.io.interrupt.flag & self.io.interrupt.enable & 0x1f != 0
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn selected_inputs(&mut self) -> u8 {
-        let select = self.hram_io[core::IO_JOYP].0 & 0x30;
+        let select = self.io.joyp & 0x30;
         let physical = self.direct.joypad;
         let mut lines = 0x0f;
         if select & 0x10 == 0 {
@@ -57,8 +57,8 @@ impl<H: Host> Gb<H> {
         // A bounded event slice also permits input and externally clocked devices
         // to be serviced between calls. This does not fetch or retire an opcode.
         let mut clocks = limit.min(256);
-        if self.hram_io[core::IO_LCDC].0 & core::LCDC_ENABLE != 0 {
-            let endpoint = match self.hram_io[core::IO_STAT].0 & 3 {
+        if self.io.lcd.lcdc & core::LCDC_ENABLE != 0 {
+            let endpoint = match self.io.lcd.stat & 3 {
                 2 => 80,
                 3 => 252,
                 _ => 456,
@@ -100,7 +100,7 @@ impl<H: Host> Gb<H> {
                 return Some(Step::Stopped);
             }
             self.counter.stop_state = RUNNING;
-            self.hram_io[core::IO_IF].0 |= core::Interrupt::Joypad.mask();
+            self.io.interrupt.flag |= core::Interrupt::Joypad.mask();
         }
         if self.counter.stop_state == BUTTON_HALT {
             if !self.pending_interrupt() {

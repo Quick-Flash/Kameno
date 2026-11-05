@@ -244,8 +244,8 @@ fn pc_histogram() {
         total / 60,
         halted * 100 / total.max(1),
         gb.cgb.double_speed,
-        gb.tac(),
-        gb.interrupt_enable()
+        gb.io.timer.tac,
+        gb.io.interrupt.enable
     );
     for ((bank, pc), n) in top.iter().take(16) {
         std::println!(

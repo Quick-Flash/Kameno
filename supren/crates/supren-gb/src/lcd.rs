@@ -90,7 +90,7 @@ impl<H: Host> Gb<H> {
     #[inline(always)]
     fn draw_line_body(&mut self) {
         let mut pixels = [0u8; LINE];
-        let hram_io_ly: u8 = self.ly();
+        let current_ly: u8 = self.io.lcd.ly;
         let cgb_mode = self.cgb.cgb_mode;
         if !self.host.draws_lines() {
             return;
@@ -100,12 +100,12 @@ impl<H: Host> Gb<H> {
         }
         let mut pixels_prio = [0u8; LINE];
         if self.direct.interlace {
-            if !self.display.interlace_count && hram_io_ly & 1 == 0
-                || self.display.interlace_count && hram_io_ly & 1 == 1
+            if !self.display.interlace_count && current_ly & 1 == 0
+                || self.display.interlace_count && current_ly & 1 == 1
             {
-                if self.lcdc() & LCDC_WINDOW_ENABLE != 0
-                    && hram_io_ly >= self.display.window_y
-                    && self.wx() <= 166
+                if self.io.lcd.lcdc & LCDC_WINDOW_ENABLE != 0
+                    && current_ly >= self.display.window_y
+                    && self.io.lcd.wx <= 166
                 {
                     self.display.window_clear = self.display.window_clear.wrapping_add(1);
                 }
@@ -117,28 +117,28 @@ impl<H: Host> Gb<H> {
             .display
             .bg_palette
             .map(|shade| shade | LCD_PALETTE_BG as u8);
-        let window_visible = self.lcdc() & LCDC_WINDOW_ENABLE != 0
-            && hram_io_ly >= self.display.window_y
-            && self.wx() <= 166;
+        let window_visible = self.io.lcd.lcdc & LCDC_WINDOW_ENABLE != 0
+            && current_ly >= self.display.window_y
+            && self.io.lcd.wx <= 166;
         // The window overwrites every column from its left edge, priority
         // included, so the background stops there.
         let background_end = if window_visible {
-            (i32::from(self.wx()) - 7).max(0) as usize
+            (i32::from(self.io.lcd.wx) - 7).max(0) as usize
         } else {
             usize::from(LCD_WIDTH)
         };
-        if cgb_mode || self.lcdc() & LCDC_BG_ENABLE != 0 {
+        if cgb_mode || self.io.lcd.lcdc & LCDC_BG_ENABLE != 0 {
             // Each pixel depends only on its own column, so fetch once per
             // tile and emit the tile's visible pixels.
-            let scx = self.scx();
-            let bg_y = hram_io_ly.wrapping_add(self.scy());
-            let bg_map = (if self.lcdc() & LCDC_BG_MAP != 0 {
+            let scx = self.io.lcd.scx;
+            let bg_y = current_ly.wrapping_add(self.io.lcd.scy);
+            let bg_map = (if self.io.lcd.lcdc & LCDC_BG_MAP != 0 {
                 VRAM_BMAP_2
             } else {
                 VRAM_BMAP_1
             }) + (i32::from(bg_y) >> 3) * 0x20;
             let py = i32::from(bg_y & 0x7);
-            let tile_select = self.lcdc() & LCDC_TILE_SELECT != 0;
+            let tile_select = self.io.lcd.lcdc & LCDC_TILE_SELECT != 0;
             let mut disp_x: usize = 0;
             while disp_x < background_end {
                 let bg_x = (disp_x as u8).wrapping_add(scx);
@@ -184,14 +184,14 @@ impl<H: Host> Gb<H> {
             // Per tile, as for the background. The window ignores
             // `cgb_mode` when testing X flip; in DMG mode the attribute bank
             // is never written and reads zero, so the outcome is the same.
-            let wx = i32::from(self.wx());
-            let win_line = (if self.lcdc() & LCDC_WINDOW_MAP != 0 {
+            let wx = i32::from(self.io.lcd.wx);
+            let win_line = (if self.io.lcd.lcdc & LCDC_WINDOW_MAP != 0 {
                 VRAM_BMAP_2
             } else {
                 VRAM_BMAP_1
             }) + (i32::from(self.display.window_clear) >> 3) * 0x20;
             let py = i32::from(self.display.window_clear & 0x7);
-            let tile_select = self.lcdc() & LCDC_TILE_SELECT != 0;
+            let tile_select = self.io.lcd.lcdc & LCDC_TILE_SELECT != 0;
             let mut disp_x = (wx - 7).max(0) as usize;
             while disp_x < usize::from(LCD_WIDTH) {
                 let win_x = (disp_x as i32 - wx + 7) as u8;
@@ -234,8 +234,8 @@ impl<H: Host> Gb<H> {
             }
             self.display.window_clear = self.display.window_clear.wrapping_add(1);
         }
-        if self.lcdc() & LCDC_OBJ_ENABLE != 0 {
-            let background_disabled = self.lcdc() & LCDC_BG_ENABLE == 0;
+        if self.io.lcd.lcdc & LCDC_OBJ_ENABLE != 0 {
+            let background_disabled = self.io.lcd.lcdc & LCDC_BG_ENABLE == 0;
             let mut sprite_number: u8;
             let mut number_of_sprites: u8 = 0;
             let mut sprites_to_render: [SpriteData; 11] = [SpriteData {
@@ -246,14 +246,14 @@ impl<H: Host> Gb<H> {
             while i32::from(sprite_number) < NUM_SPRITES {
                 let oam_y: u8 = self.oam[(4 * i32::from(sprite_number) + 0) as usize];
                 let oam_x: u8 = self.oam[(4 * i32::from(sprite_number) + 1) as usize];
-                if !(i32::from(hram_io_ly)
-                    + (if self.lcdc() & LCDC_OBJ_SIZE != 0 {
+                if !(i32::from(current_ly)
+                    + (if self.io.lcd.lcdc & LCDC_OBJ_SIZE != 0 {
                         0
                     } else {
                         8
                     })
                     >= i32::from(oam_y)
-                    || (i32::from(hram_io_ly) + 16) < i32::from(oam_y))
+                    || (i32::from(current_ly) + 16) < i32::from(oam_y))
                 {
                     if !cgb_mode {
                         let mut current: SpriteData = SpriteData {
@@ -304,16 +304,16 @@ impl<H: Host> Gb<H> {
                 let oam_y_0: u8 = self.oam[(4 * i32::from(s) + 0) as usize];
                 let oam_x_0: u8 = self.oam[(4 * i32::from(s) + 1) as usize];
                 let oam_tile: u8 = (self.oam[(4 * i32::from(s) + 2) as usize] as i32
-                    & (if self.lcdc() & LCDC_OBJ_SIZE != 0 {
+                    & (if self.io.lcd.lcdc & LCDC_OBJ_SIZE != 0 {
                         0xfe
                     } else {
                         0xff
                     })) as u8;
                 let oam_flags: u8 = self.oam[(4 * i32::from(s) + 3) as usize];
                 if !(oam_x_0 == 0 || oam_x_0 >= 168) {
-                    py_1 = (i32::from(hram_io_ly) - i32::from(oam_y_0) + 16) as u8;
+                    py_1 = (i32::from(current_ly) - i32::from(oam_y_0) + 16) as u8;
                     if i32::from(oam_flags) & OBJ_FLIP_Y != 0 {
-                        py_1 = ((if self.lcdc() & LCDC_OBJ_SIZE != 0 {
+                        py_1 = ((if self.io.lcd.lcdc & LCDC_OBJ_SIZE != 0 {
                             15
                         } else {
                             7
@@ -386,7 +386,7 @@ impl<H: Host> Gb<H> {
                 sprite_number = sprite_number.wrapping_sub(1);
             }
         }
-        let line = self.ly();
+        let line = self.io.lcd.ly;
         if let Some(visible) = pixels.get(PAD..).and_then(|rest| rest.first_chunk::<160>()) {
             self.host.draw_line(&self.cgb, visible, line);
         }

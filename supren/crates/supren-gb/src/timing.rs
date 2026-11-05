@@ -12,7 +12,7 @@ impl<H: Host> Gb<H> {
         if tac & IO_TAC_ENABLE_MASK == 0 {
             return false;
         }
-        let divider = u16::from(self.div()) << 8 | self.counter.div_count as u16;
+        let divider = u16::from(self.io.timer.div) << 8 | self.counter.div_count as u16;
         let bit = match tac & IO_TAC_RATE_MASK {
             0 => 9,
             1 => 3,
@@ -23,25 +23,25 @@ impl<H: Host> Gb<H> {
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     pub(crate) fn timer_cycles_until_edge(&mut self) -> u32 {
-        let tac = self.tac();
+        let tac = self.io.timer.tac;
         let period = [1024, 16, 64, 256][usize::from(tac & IO_TAC_RATE_MASK)];
-        let divider = u32::from(self.div()) * 256 + self.counter.div_count;
+        let divider = u32::from(self.io.timer.div) * 256 + self.counter.div_count;
         period - divider % period
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     pub(crate) fn halt_cycles_until_event(&mut self) -> u32 {
         self.flush_quiet();
         let mut cycles = INT_FAST16_MAX;
-        if self.sc() & SERIAL_SC_TX_START != 0 {
+        if self.io.serial.sc & SERIAL_SC_TX_START != 0 {
             cycles = cycles.min(SERIAL_CYCLES.wrapping_sub(self.counter.serial_count));
         }
-        if self.tac() & IO_TAC_ENABLE_MASK != 0 {
+        if self.io.timer.tac & IO_TAC_ENABLE_MASK != 0 {
             cycles = cycles.min(self.timer_cycles_until_edge());
         }
-        if self.lcdc() & LCDC_ENABLE != 0 {
+        if self.io.lcd.lcdc & LCDC_ENABLE != 0 {
             // lcd_count measures dots since line start, so these are absolute
             // boundaries rather than the individual mode durations (172/204).
-            let end = match self.stat() & STAT_MODE {
+            let end = match self.io.lcd.stat & STAT_MODE {
                 mode if mode == IO_STAT_MODE_OAM_SCAN => LCD_MODE2_OAM_SCAN_END,
                 mode if mode == IO_STAT_MODE_LCD_DRAW => LCD_MODE3_LCD_DRAW_END,
                 _ => LCD_LINE_CYCLES,
@@ -56,16 +56,16 @@ impl<H: Host> Gb<H> {
         if self.counter.tima_reload_delay != 0 {
             return;
         }
-        self.set_tima(self.tima().wrapping_add(1));
-        if self.tima() == 0 {
+        self.io.timer.tima = self.io.timer.tima.wrapping_add(1);
+        if self.io.timer.tima == 0 {
             self.counter.tima_reload_delay = 4;
         }
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     pub(crate) fn tick_timer(&mut self, cycles: u32) {
         self.host.profile_enter(ProfileZone::Timer);
-        let tac = self.tac();
-        let divider = u32::from(self.div()) * 256 + self.counter.div_count;
+        let tac = self.io.timer.tac;
+        let divider = u32::from(self.io.timer.div) * 256 + self.counter.div_count;
         // Between events the timer only counts. Jump to one cycle before the
         // next TIMA falling edge and run that cycle (and every TIMA reload
         // delay cycle) exactly; the result equals stepping every cycle.
@@ -78,7 +78,7 @@ impl<H: Host> Gb<H> {
             }
             let quiet = match timer_edge_period(tac) {
                 Some(period) => {
-                    let now = u32::from(self.div()) << 8 | self.counter.div_count;
+                    let now = u32::from(self.io.timer.div) << 8 | self.counter.div_count;
                     let until_edge = period - (now & (period - 1));
                     until_edge - 1
                 }
@@ -105,8 +105,8 @@ impl<H: Host> Gb<H> {
         if self.counter.tima_reload_delay != 0 {
             self.counter.tima_reload_delay -= 1;
             if self.counter.tima_reload_delay == 0 {
-                self.set_tima(self.tma());
-                self.set_interrupt_flag(self.interrupt_flag() | (Interrupt::Timer.mask()));
+                self.io.timer.tima = self.io.timer.tma;
+                self.io.interrupt.flag = self.io.interrupt.flag | (Interrupt::Timer.mask());
                 self.counter.tima_reload_cycle = 1;
             }
         }
@@ -115,7 +115,7 @@ impl<H: Host> Gb<H> {
         self.counter.div_count += 1;
         if self.counter.div_count == DIV_CYCLES {
             self.counter.div_count = 0;
-            self.set_div(self.div().wrapping_add(1));
+            self.io.timer.div = self.io.timer.div.wrapping_add(1);
         }
         if old_signal && !self.timer_signal(tac) {
             self.increment_tima();
@@ -128,9 +128,10 @@ impl<H: Host> Gb<H> {
         if cycles == 0 {
             return;
         }
-        let total = (u32::from(self.div()) << 8 | self.counter.div_count).wrapping_add(cycles);
+        let total =
+            (u32::from(self.io.timer.div) << 8 | self.counter.div_count).wrapping_add(cycles);
         self.counter.div_count = total & 0xff;
-        self.set_div((total >> 8) as u8);
+        self.io.timer.div = (total >> 8) as u8;
         self.counter.tima_reload_cycle = 0;
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]

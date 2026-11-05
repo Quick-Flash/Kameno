@@ -25,7 +25,7 @@ impl<H: Host> Gb<H> {
         if addr == 0xffff {
             self.read(0)
         } else {
-            self.hram_io[hram_io_index(addr + 1)].0
+            self.io.reg((addr + 1 - i32::from(IO_ADDR)) as u8)
         }
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
@@ -65,10 +65,13 @@ impl<H: Host> Gb<H> {
         's_195: {
             match addr >> 12 {
                 0 => {
-                    if self.boot() == 0 && addr < 0x100 {
+                    if self.io.boot == 0 && addr < 0x100 {
                         return u16::from(self.host.bootrom_read(u32::from(addr)))
                             | u16::from(self.host.bootrom_read(u32::from(addr) + 1)) << 8;
-                    } else if self.cgb.cgb_mode && self.boot() == 0 && addr >= 0x200 && addr < 0x900
+                    } else if self.cgb.cgb_mode
+                        && self.io.boot == 0
+                        && addr >= 0x200
+                        && addr < 0x900
                     {
                         return u16::from(self.host.bootrom_read(u32::from(addr)))
                             | u16::from(self.host.bootrom_read(u32::from(addr) + 1)) << 8;
@@ -141,7 +144,7 @@ impl<H: Host> Gb<H> {
                             let hi: u8 = self.audio_read(addr.wrapping_add(1));
                             return u16::from(hi) << 8 | u16::from(lo);
                         }
-                        return u16::from(self.hram_io[hram_io_index(i32::from(addr))].0)
+                        return u16::from(self.io.reg(addr as u8))
                             | u16::from(self.read_high_io_byte(i32::from(addr))) << 8;
                     } else {
                         return 0xffff;
@@ -169,12 +172,15 @@ impl<H: Host> Gb<H> {
         's_246: {
             match addr >> 12 {
                 0 => {
-                    if self.boot() == 0 && addr < 0x100 {
+                    if self.io.boot == 0 && addr < 0x100 {
                         return u32::from(self.host.bootrom_read(u32::from(addr)))
                             | u32::from(self.host.bootrom_read(u32::from(addr) + 1)) << 8
                             | u32::from(self.host.bootrom_read(u32::from(addr) + 2)) << 16
                             | u32::from(self.host.bootrom_read(u32::from(addr) + 3)) << 24;
-                    } else if self.cgb.cgb_mode && self.boot() == 0 && addr >= 0x200 && addr < 0x900
+                    } else if self.cgb.cgb_mode
+                        && self.io.boot == 0
+                        && addr >= 0x200
+                        && addr < 0x900
                     {
                         return u32::from(self.host.bootrom_read(u32::from(addr)))
                             | u32::from(self.host.bootrom_read(u32::from(addr) + 1)) << 8
@@ -239,14 +245,13 @@ impl<H: Host> Gb<H> {
                             }
                             return v;
                         }
-                        let off = hram_io_index(i32::from(addr));
+                        let off = addr as u8;
                         if (i32::from(addr) + 3) <= 0xffff {
-                            let h = &self.hram_io;
                             return u32::from_le_bytes([
-                                h[off].0,
-                                h[off + 1].0,
-                                h[off + 2].0,
-                                h[off + 3].0,
+                                self.io.reg(off),
+                                self.io.reg(off + 1),
+                                self.io.reg(off + 2),
+                                self.io.reg(off + 3),
                             ]);
                         }
                         return self.read32_bus(addr);
@@ -274,7 +279,7 @@ impl<H: Host> Gb<H> {
         if crate::sm83_test_bus::active() {
             return self.read(pc);
         }
-        if self.counter.quiet_cycles != 0 && pc < 0x8000 && (pc >= 0x4000 || self.boot() != 0) {
+        if self.counter.quiet_cycles != 0 && pc < 0x8000 && (pc >= 0x4000 || self.io.boot != 0) {
             debug_assert!(self.counter.cpu_bus_timing != 0);
             self.counter.cpu_bus_cycles += 4;
             let address = self.rom_address(pc);
@@ -288,7 +293,7 @@ impl<H: Host> Gb<H> {
     #[inline(always)]
     pub(crate) fn peek_code(&mut self, addr: u16) -> Option<u8> {
         match addr >> 12 {
-            0..=7 if addr >= 0x4000 || self.boot() != 0 => {
+            0..=7 if addr >= 0x4000 || self.io.boot != 0 => {
                 let address = self.rom_address(addr);
                 Some(self.host.rom_read(address))
             }
@@ -301,7 +306,7 @@ impl<H: Host> Gb<H> {
                 self.wram.get((i32::from(addr) - offset) as usize).copied()
             }
             _ if addr >= HRAM_ADDR as u16 && addr < INTR_EN_ADDR as u16 => {
-                Some(self.hram_io[hram_io_index(i32::from(addr))].0)
+                Some(self.io.hram[usize::from(addr - HRAM_ADDR as u16)])
             }
             _ => None,
         }
@@ -319,7 +324,7 @@ impl<H: Host> Gb<H> {
                 && gb.counter.oam_dma_bus_read == 0
         };
         match addr >> 12 {
-            0..=7 if addr >= 0x4000 || self.boot() != 0 => {
+            0..=7 if addr >= 0x4000 || self.io.boot != 0 => {
                 self.tick_cpu_bus(4);
                 if dma_blocks(self) {
                     return 0xff;
@@ -342,7 +347,7 @@ impl<H: Host> Gb<H> {
             // OAM DMA leaves HRAM accessible.
             _ if addr >= HRAM_ADDR as u16 && addr < INTR_EN_ADDR as u16 => {
                 self.tick_cpu_bus(4);
-                self.hram_io[hram_io_index(i32::from(addr))].0
+                self.io.hram[usize::from(addr - HRAM_ADDR as u16)]
             }
             _ => self.read_mapped(addr),
         }
@@ -369,9 +374,9 @@ impl<H: Host> Gb<H> {
         let current_block_53: u64;
         match addr >> 12 {
             0 => {
-                if self.boot() == 0 && addr < 0x100 {
+                if self.io.boot == 0 && addr < 0x100 {
                     return self.host.bootrom_read(u32::from(addr));
-                } else if self.cgb.cgb_mode && self.boot() == 0 && addr < 0x900 && addr >= 0x200 {
+                } else if self.cgb.cgb_mode && self.io.boot == 0 && addr < 0x900 && addr >= 0x200 {
                     return self.host.bootrom_read(u32::from(addr));
                 }
                 current_block_53 = 10748402505934506251;
@@ -437,7 +442,7 @@ impl<H: Host> Gb<H> {
                         return u8::from(self.cgb.dma_active) << 7
                             | self.cgb.dma_size.wrapping_sub(1);
                     }
-                    86 => return self.hram_io[IO_RP].0,
+                    86 => return self.io.rp,
                     104 => {
                         return (self.cgb.bg_palette_id & 0x3f)
                             + (u8::from(self.cgb.bg_palette_inc) << 7);
@@ -455,7 +460,7 @@ impl<H: Host> Gb<H> {
                     112 => return self.cgb.wram_bank,
                     _ => {
                         if addr >= IO_ADDR {
-                            return self.hram_io[hram_io_index(i32::from(addr))].0;
+                            return self.io.reg(addr as u8);
                         }
                     }
                 }
@@ -502,7 +507,7 @@ impl<H: Host> Gb<H> {
             // OAM DMA leaves HRAM accessible.
             _ if (HRAM_ADDR as u32..INTR_EN_ADDR as u32).contains(&addr) => {
                 self.tick_cpu_bus(4);
-                self.hram_io[addr.wrapping_sub(u32::from(IO_ADDR)) as usize] = IoReg(val);
+                self.io.hram[addr.wrapping_sub(HRAM_ADDR as u32) as usize] = val;
             }
             _ => self.write_mapped(addr, val),
         }
@@ -585,7 +590,7 @@ impl<H: Host> Gb<H> {
                     return;
                 }
                 if HRAM_ADDR as u32 <= addr && addr < INTR_EN_ADDR as u32 {
-                    self.hram_io[addr.wrapping_sub(u32::from(IO_ADDR)) as usize] = IoReg(val);
+                    self.io.hram[addr.wrapping_sub(HRAM_ADDR as u32) as usize] = val;
                     return;
                 }
                 if addr >= 0xff10 && addr <= 0xff3f {
@@ -594,31 +599,31 @@ impl<H: Host> Gb<H> {
                 }
                 match addr & 0xff {
                     0 => {
-                        self.set_joyp(val);
-                        if self.joyp() & 0x10 == 0 {
-                            self.set_joyp(self.joyp() | (self.direct.joypad >> 4));
+                        self.io.joyp = val;
+                        if self.io.joyp & 0x10 == 0 {
+                            self.io.joyp = self.io.joyp | (self.direct.joypad >> 4);
                         } else {
-                            self.set_joyp(self.joyp() | (self.direct.joypad & 0xf));
+                            self.io.joyp = self.io.joyp | (self.direct.joypad & 0xf);
                         }
                         return;
                     }
                     1 => {
-                        self.set_sb(val);
+                        self.io.serial.sb = val;
                         return;
                     }
                     2 => {
-                        self.set_sc(val);
+                        self.io.serial.sc = val;
                         return;
                     }
                     4 => {
-                        let tac = self.tac();
+                        let tac = self.io.timer.tac;
                         if self.timer_signal(tac) {
                             self.increment_tima();
                         }
-                        if self.div() & (0x10 << self.cgb.double_speed) != 0 {
+                        if self.io.timer.div & (0x10 << self.cgb.double_speed) != 0 {
                             crate::apu::clock_frame_sequencer(&mut self.apu);
                         }
-                        self.set_div(0);
+                        self.io.timer.div = 0;
                         self.counter.div_count = 0;
                         self.counter.tima_count = 0;
                         self.tick_cpu_bus(timer_write_after);
@@ -635,46 +640,46 @@ impl<H: Host> Gb<H> {
                             return;
                         }
                         self.counter.tima_reload_delay = 0;
-                        self.set_tima(val);
+                        self.io.timer.tima = val;
                         self.tick_cpu_bus(timer_write_after);
                         self.catch_up_cpu_timer(self.counter.cpu_bus_cycles);
                         return;
                     }
                     6 => {
-                        self.set_tma(val);
+                        self.io.timer.tma = val;
                         if self.counter.tima_reload_delay == 1
                             || self.counter.cpu_bus_timing != 0
                                 && self.counter.tima_reload_cycle != 0
                         {
-                            self.set_tima(val);
+                            self.io.timer.tima = val;
                         }
                         self.tick_cpu_bus(timer_write_after);
                         self.catch_up_cpu_timer(self.counter.cpu_bus_cycles);
                         return;
                     }
                     7 => {
-                        let old_tac = self.tac();
+                        let old_tac = self.io.timer.tac;
                         if self.timer_signal(old_tac) && !self.timer_signal(val) {
                             self.increment_tima();
                         }
-                        self.set_tac(val);
+                        self.io.timer.tac = val;
                         self.tick_cpu_bus(1);
                         self.catch_up_cpu_timer(self.counter.cpu_bus_cycles);
                         return;
                     }
                     15 => {
-                        self.set_interrupt_flag(val | 0xe0);
+                        self.io.interrupt.flag = val | 0xe0;
                         return;
                     }
                     64 => {
                         let lcd_enabled: u8;
-                        lcd_enabled = self.lcdc() & LCDC_ENABLE;
-                        self.set_lcdc(val);
+                        lcd_enabled = self.io.lcd.lcdc & LCDC_ENABLE;
+                        self.io.lcd.lcdc = val;
                         if lcd_enabled == 0 && val & LCDC_ENABLE != 0 {
                             self.flags.lcd_blank = true;
                         } else if lcd_enabled != 0 && val & LCDC_ENABLE == 0 {
-                            self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_HBLANK);
-                            self.set_ly(0);
+                            self.io.lcd.stat = self.io.lcd.stat & !STAT_MODE | IO_STAT_MODE_HBLANK;
+                            self.io.lcd.ly = 0;
                             self.counter.lcd_off_count = self
                                 .counter
                                 .lcd_off_count
@@ -684,19 +689,20 @@ impl<H: Host> Gb<H> {
                         return;
                     }
                     65 => {
-                        self.set_stat(val & STAT_USER_BITS | self.stat() & STAT_MODE | 0x80);
+                        self.io.lcd.stat =
+                            val & STAT_USER_BITS | self.io.lcd.stat & STAT_MODE | 0x80;
                         return;
                     }
                     66 => {
-                        self.set_scy(val);
+                        self.io.lcd.scy = val;
                         return;
                     }
                     67 => {
-                        self.set_scx(val);
+                        self.io.lcd.scx = val;
                         return;
                     }
                     69 => {
-                        self.set_lyc(val);
+                        self.io.lcd.lyc = val;
                         return;
                     }
                     70 => {
@@ -704,7 +710,7 @@ impl<H: Host> Gb<H> {
                         if !self.cgb.cgb_mode && val >= 0xe0 {
                             dma_addr &= 0xdfff;
                         }
-                        self.set_dma(val);
+                        self.io.lcd.dma = val;
                         self.counter.oam_dma_pending_source = (dma_addr >> 8) as u8;
                         if self.counter.oam_dma_active {
                             self.counter.oam_dma_restart_delay = 8;
@@ -714,35 +720,35 @@ impl<H: Host> Gb<H> {
                         return;
                     }
                     71 => {
-                        self.set_bgp(val);
-                        self.display.bg_palette[0] = self.bgp() & 0x3;
-                        self.display.bg_palette[1] = self.bgp() >> 2 & 0x3;
-                        self.display.bg_palette[2] = self.bgp() >> 4 & 0x3;
-                        self.display.bg_palette[3] = self.bgp() >> 6 & 0x3;
+                        self.io.lcd.bgp = val;
+                        self.display.bg_palette[0] = self.io.lcd.bgp & 0x3;
+                        self.display.bg_palette[1] = self.io.lcd.bgp >> 2 & 0x3;
+                        self.display.bg_palette[2] = self.io.lcd.bgp >> 4 & 0x3;
+                        self.display.bg_palette[3] = self.io.lcd.bgp >> 6 & 0x3;
                         return;
                     }
                     72 => {
-                        self.set_obp0(val);
-                        self.display.sp_palette[0] = self.obp0() & 0x3;
-                        self.display.sp_palette[1] = self.obp0() >> 2 & 0x3;
-                        self.display.sp_palette[2] = self.obp0() >> 4 & 0x3;
-                        self.display.sp_palette[3] = self.obp0() >> 6 & 0x3;
+                        self.io.lcd.obp0 = val;
+                        self.display.sp_palette[0] = self.io.lcd.obp0 & 0x3;
+                        self.display.sp_palette[1] = self.io.lcd.obp0 >> 2 & 0x3;
+                        self.display.sp_palette[2] = self.io.lcd.obp0 >> 4 & 0x3;
+                        self.display.sp_palette[3] = self.io.lcd.obp0 >> 6 & 0x3;
                         return;
                     }
                     73 => {
-                        self.set_obp1(val);
-                        self.display.sp_palette[4] = self.obp1() & 0x3;
-                        self.display.sp_palette[5] = self.obp1() >> 2 & 0x3;
-                        self.display.sp_palette[6] = self.obp1() >> 4 & 0x3;
-                        self.display.sp_palette[7] = self.obp1() >> 6 & 0x3;
+                        self.io.lcd.obp1 = val;
+                        self.display.sp_palette[4] = self.io.lcd.obp1 & 0x3;
+                        self.display.sp_palette[5] = self.io.lcd.obp1 >> 2 & 0x3;
+                        self.display.sp_palette[6] = self.io.lcd.obp1 >> 4 & 0x3;
+                        self.display.sp_palette[7] = self.io.lcd.obp1 >> 6 & 0x3;
                         return;
                     }
                     74 => {
-                        self.set_wy(val);
+                        self.io.lcd.wy = val;
                         return;
                     }
                     75 => {
-                        self.set_wx(val);
+                        self.io.lcd.wx = val;
                         return;
                     }
                     77 => {
@@ -758,7 +764,7 @@ impl<H: Host> Gb<H> {
                         return;
                     }
                     80 => {
-                        self.set_boot(0x1);
+                        self.io.boot = 0x1;
                         return;
                     }
                     81 => {
@@ -797,8 +803,8 @@ impl<H: Host> Gb<H> {
                             }
                         } else {
                             self.cgb.dma_active = false;
-                            if self.lcdc() & LCDC_ENABLE == 0
-                                || self.stat() & STAT_MODE == IO_STAT_MODE_HBLANK
+                            if self.io.lcd.lcdc & LCDC_ENABLE == 0
+                                || self.io.lcd.stat & STAT_MODE == IO_STAT_MODE_HBLANK
                             {
                                 self.copy_cgb_dma_block();
                             }
@@ -806,7 +812,7 @@ impl<H: Host> Gb<H> {
                         return;
                     }
                     86 => {
-                        self.hram_io[IO_RP] = IoReg(val);
+                        self.io.rp = val;
                         return;
                     }
                     104 => {
@@ -868,7 +874,7 @@ impl<H: Host> Gb<H> {
                         return;
                     }
                     255 => {
-                        self.set_interrupt_enable(val);
+                        self.io.interrupt.enable = val;
                         return;
                     }
                     _ => {}
@@ -1024,5 +1030,44 @@ impl<H: Host> Gb<H> {
         self.write(u32::from(addr) + 1, (val >> 8) as u8);
         self.write(u32::from(addr) + 2, (val >> 16) as u8);
         self.write(u32::from(addr) + 3, (val >> 24) as u8);
+    }
+}
+
+impl Io {
+    /// Mutable access to the register stored at `0xFF00 + offset`, or `None`
+    /// where the core stores nothing (APU, CGB and unused addresses).
+    pub fn reg_mut(&mut self, offset: u8) -> Option<&mut u8> {
+        Some(match offset {
+            0x00 => &mut self.joyp,
+            0x01 => &mut self.serial.sb,
+            0x02 => &mut self.serial.sc,
+            0x04 => &mut self.timer.div,
+            0x05 => &mut self.timer.tima,
+            0x06 => &mut self.timer.tma,
+            0x07 => &mut self.timer.tac,
+            0x0f => &mut self.interrupt.flag,
+            0x40 => &mut self.lcd.lcdc,
+            0x41 => &mut self.lcd.stat,
+            0x42 => &mut self.lcd.scy,
+            0x43 => &mut self.lcd.scx,
+            0x44 => &mut self.lcd.ly,
+            0x45 => &mut self.lcd.lyc,
+            0x46 => &mut self.lcd.dma,
+            0x47 => &mut self.lcd.bgp,
+            0x48 => &mut self.lcd.obp0,
+            0x49 => &mut self.lcd.obp1,
+            0x4a => &mut self.lcd.wy,
+            0x4b => &mut self.lcd.wx,
+            0x50 => &mut self.boot,
+            0x56 => &mut self.rp,
+            0x80..=0xfe => self.hram.get_mut(usize::from(offset - 0x80))?,
+            0xff => &mut self.interrupt.enable,
+            _ => return None,
+        })
+    }
+
+    /// The stored byte at `0xFF00 + offset`; zero where nothing is stored.
+    pub fn reg(&mut self, offset: u8) -> u8 {
+        self.reg_mut(offset).map_or(0, |reg| *reg)
     }
 }

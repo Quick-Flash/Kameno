@@ -466,7 +466,7 @@ impl<H: Host> Gb<H> {
     fn service_interrupt(&mut self) -> u32 {
         self.flags.gb_halt = false;
         if !self.flags.gb_ime
-            || self.interrupt_flag() & self.interrupt_enable() & Interrupt::ALL_MASK == 0
+            || self.io.interrupt.flag & self.io.interrupt.enable & Interrupt::ALL_MASK == 0
         {
             return 0;
         }
@@ -478,7 +478,7 @@ impl<H: Host> Gb<H> {
         // dispatch jumps to 0x0000 and leaves IF alone. Source: Mooneye
         // acceptance/interrupts/ie_push (verified on DMG, MGB, SGB, SGB2, CGB,
         // AGB, AGS).
-        let pending = self.interrupt_flag() & self.interrupt_enable() & Interrupt::ALL_MASK;
+        let pending = self.io.interrupt.flag & self.io.interrupt.enable & Interrupt::ALL_MASK;
         self.cpu_reg.sp = self.cpu_reg.sp.wrapping_sub(1);
         self.write(u32::from(self.cpu_reg.sp), self.cpu_reg.pc_c());
         if pending == 0 {
@@ -486,7 +486,7 @@ impl<H: Host> Gb<H> {
         } else {
             let bit = pending.trailing_zeros();
             self.cpu_reg.pc = 0x40 + 8 * bit as u16;
-            self.set_interrupt_flag(self.interrupt_flag() & !(1 << bit));
+            self.io.interrupt.flag = self.io.interrupt.flag & !(1 << bit);
         }
         20
     }
@@ -1104,10 +1104,10 @@ impl<H: Host> Gb<H> {
             0
         } else if self.flags.gb_halt
             || self.flags.gb_ime
-                && self.interrupt_flag() & self.interrupt_enable() & Interrupt::ALL_MASK != 0
+                && self.io.interrupt.flag & self.io.interrupt.enable & Interrupt::ALL_MASK != 0
         {
             if self.flags.gb_halt
-                && self.interrupt_flag() & self.interrupt_enable() & Interrupt::ALL_MASK == 0
+                && self.io.interrupt.flag & self.io.interrupt.enable & Interrupt::ALL_MASK == 0
             {
                 // Still halted: nothing is pending, so keep waiting.
                 let cycles = self.halt_cycles_until_event();
@@ -1168,7 +1168,7 @@ impl<H: Host> Gb<H> {
         let pc = self.cpu_reg.pc;
         if self.counter.ime_enable_delay != 0
             || self.flags.gb_ime
-                && self.interrupt_flag() & self.interrupt_enable() & Interrupt::ALL_MASK != 0
+                && self.io.interrupt.flag & self.io.interrupt.enable & Interrupt::ALL_MASK != 0
         {
             return;
         }
@@ -1215,9 +1215,9 @@ impl<H: Host> Gb<H> {
         // F as they are.
         if matches!(address, 0xff41 | 0xff44) {
             let value = if address == 0xff44 {
-                self.ly()
+                self.io.lcd.ly
             } else {
-                self.stat()
+                self.io.lcd.stat
             };
             let a = self.cpu_reg.a;
             let same = if compare {

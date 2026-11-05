@@ -83,7 +83,7 @@ impl<H: Host> Gb<H> {
 
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn advance_quiet_counters(&mut self, cycles: u32) {
-        let divider = u32::from(self.div()) << 8 | self.counter.div_count;
+        let divider = u32::from(self.io.timer.div) << 8 | self.counter.div_count;
         self.advance_divider(cycles);
         // The budget stops before frame-sequencer clocks, so only the wave
         // timer and its read window can move here.
@@ -98,10 +98,10 @@ impl<H: Host> Gb<H> {
         }
         // A pending transfer only counts between its start and its end (the
         // budget stops before both).
-        if self.sc() & SERIAL_SC_TX_START != 0 {
+        if self.io.serial.sc & SERIAL_SC_TX_START != 0 {
             self.counter.serial_count += cycles;
         }
-        if self.lcdc() & LCDC_ENABLE == 0 {
+        if self.io.lcd.lcdc & LCDC_ENABLE == 0 {
             self.counter.lcd_off_count += cycles;
         } else {
             self.counter.lcd_count += cycles >> self.cgb.double_speed;
@@ -126,8 +126,8 @@ impl<H: Host> Gb<H> {
         // A transfer starts (`serial_tx`) on the full path at count 0 and
         // ends at its period, as in `advance_peripherals_body`. Games that
         // wait for a link partner leave one pending with the external clock.
-        let serial = if self.sc() & SERIAL_SC_TX_START != 0 {
-            let period = if self.sc() & 0x3 != 0 {
+        let serial = if self.io.serial.sc & SERIAL_SC_TX_START != 0 {
+            let period = if self.io.serial.sc & 0x3 != 0 {
                 SERIAL_CYCLES_32KB
             } else {
                 SERIAL_CYCLES_1KB
@@ -139,8 +139,8 @@ impl<H: Host> Gb<H> {
         } else {
             u32::MAX
         };
-        let now = u32::from(self.div()) << 8 | c.div_count;
-        let mut quiet = match crate::timing::timer_edge_period(self.tac()) {
+        let now = u32::from(self.io.timer.div) << 8 | c.div_count;
+        let mut quiet = match crate::timing::timer_edge_period(self.io.timer.tac) {
             Some(period) => period - (now & (period - 1)),
             None => u32::MAX,
         }
@@ -149,10 +149,10 @@ impl<H: Host> Gb<H> {
             let period = 8192 << self.cgb.double_speed;
             quiet = quiet.min(period - (now & (period - 1)));
         }
-        if self.lcdc() & LCDC_ENABLE == 0 {
+        if self.io.lcd.lcdc & LCDC_ENABLE == 0 {
             quiet = quiet.min(LCD_FRAME_CYCLES.saturating_sub(c.lcd_off_count));
         } else {
-            let end = match self.stat() & STAT_MODE {
+            let end = match self.io.lcd.stat & STAT_MODE {
                 mode if mode == IO_STAT_MODE_OAM_SCAN => LCD_MODE2_OAM_SCAN_END,
                 mode if mode == IO_STAT_MODE_LCD_DRAW => LCD_MODE3_LCD_DRAW_END,
                 _ => LCD_LINE_CYCLES,
@@ -219,32 +219,32 @@ impl<H: Host> Gb<H> {
                     }
                 }
             }
-            if self.sc() & SERIAL_SC_TX_START != 0 {
+            if self.io.serial.sc & SERIAL_SC_TX_START != 0 {
                 let mut serial_cycles_0: u32 = SERIAL_CYCLES_1KB;
                 if self.counter.serial_count == 0 {
-                    let byte = self.sb();
+                    let byte = self.io.serial.sb;
                     self.host.serial_tx(byte);
                 }
-                if self.sc() & 0x3 != 0 {
+                if self.io.serial.sc & 0x3 != 0 {
                     serial_cycles_0 = SERIAL_CYCLES_32KB;
                 }
                 self.counter.serial_count = self.counter.serial_count.wrapping_add(inst_cycles);
                 if self.counter.serial_count >= serial_cycles_0 {
                     let mut rx: u8 = 0;
                     if self.host.serial_rx(&mut rx) == GbSerialRxRet::Success {
-                        self.set_sb(rx);
-                        self.set_sc(self.sc() & 0x1);
-                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::Serial.mask());
-                    } else if self.sc() & SERIAL_SC_CLOCK_SRC != 0 {
-                        self.set_sb(0xff);
-                        self.set_sc(self.sc() & 0x1);
-                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::Serial.mask());
+                        self.io.serial.sb = rx;
+                        self.io.serial.sc = self.io.serial.sc & 0x1;
+                        self.io.interrupt.flag = self.io.interrupt.flag | Interrupt::Serial.mask();
+                    } else if self.io.serial.sc & SERIAL_SC_CLOCK_SRC != 0 {
+                        self.io.serial.sb = 0xff;
+                        self.io.serial.sc = self.io.serial.sc & 0x1;
+                        self.io.interrupt.flag = self.io.interrupt.flag | Interrupt::Serial.mask();
                     }
                     self.counter.serial_count = 0;
                 }
             }
 
-            if self.lcdc() & LCDC_ENABLE == 0 {
+            if self.io.lcd.lcdc & LCDC_ENABLE == 0 {
                 self.counter.lcd_off_count = self.counter.lcd_off_count.wrapping_add(inst_cycles);
                 if self.counter.lcd_off_count >= LCD_FRAME_CYCLES {
                     self.counter.lcd_off_count =
@@ -263,29 +263,27 @@ impl<H: Host> Gb<H> {
                 if self.counter.lcd_count >= LCD_LINE_CYCLES {
                     self.counter.lcd_count =
                         (*self).counter.lcd_count.wrapping_sub(LCD_LINE_CYCLES);
-                    self.set_ly(self.ly() + 1);
-                    if self.ly() == LCD_VERT_LINES {
-                        self.set_ly(0);
+                    self.io.lcd.ly = self.io.lcd.ly + 1;
+                    if self.io.lcd.ly == LCD_VERT_LINES {
+                        self.io.lcd.ly = 0;
                     }
-                    if self.ly() == self.lyc() {
-                        self.set_stat(self.stat() | STAT_LYC_COINC);
-                        if self.stat() & STAT_LYC_INTR != 0 {
-                            self.set_interrupt_flag(
-                                self.interrupt_flag() | Interrupt::LcdStat.mask(),
-                            );
+                    if self.io.lcd.ly == self.io.lcd.lyc {
+                        self.io.lcd.stat = self.io.lcd.stat | STAT_LYC_COINC;
+                        if self.io.lcd.stat & STAT_LYC_INTR != 0 {
+                            self.io.interrupt.flag =
+                                self.io.interrupt.flag | Interrupt::LcdStat.mask();
                         }
                     } else {
-                        self.set_stat(self.stat() & 0xfb);
+                        self.io.lcd.stat = self.io.lcd.stat & 0xfb;
                     }
-                    if self.ly() == LCD_HEIGHT {
-                        self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_VBLANK);
+                    if self.io.lcd.ly == LCD_HEIGHT {
+                        self.io.lcd.stat = self.io.lcd.stat & !STAT_MODE | IO_STAT_MODE_VBLANK;
                         self.flags.gb_frame = true;
-                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::VBlank.mask());
+                        self.io.interrupt.flag = self.io.interrupt.flag | Interrupt::VBlank.mask();
                         self.flags.lcd_blank = false;
-                        if self.stat() & STAT_MODE_1_INTR != 0 {
-                            self.set_interrupt_flag(
-                                self.interrupt_flag() | Interrupt::LcdStat.mask(),
-                            );
+                        if self.io.lcd.stat & STAT_MODE_1_INTR != 0 {
+                            self.io.interrupt.flag =
+                                self.io.interrupt.flag | Interrupt::LcdStat.mask();
                         }
                         if self.direct.frame_skip {
                             (*self).display.frame_skip_count = !self.display.frame_skip_count;
@@ -295,32 +293,31 @@ impl<H: Host> Gb<H> {
                         {
                             (*self).display.interlace_count = !self.display.interlace_count;
                         }
-                    } else if (self.ly()) < LCD_HEIGHT {
-                        if self.ly() == 0 {
-                            self.display.window_y = self.wy();
+                    } else if (self.io.lcd.ly) < LCD_HEIGHT {
+                        if self.io.lcd.ly == 0 {
+                            self.display.window_y = self.io.lcd.wy;
                             self.display.window_clear = 0;
                         }
-                        self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_OAM_SCAN);
+                        self.io.lcd.stat = self.io.lcd.stat & !STAT_MODE | IO_STAT_MODE_OAM_SCAN;
                         if self.cgb.cgb_mode && !self.cgb.dma_active && self.cgb.dma_mode {
                             self.copy_cgb_dma_block();
                         }
-                        if self.stat() & STAT_MODE_2_INTR != 0 {
-                            self.set_interrupt_flag(
-                                self.interrupt_flag() | Interrupt::LcdStat.mask(),
-                            );
+                        if self.io.lcd.stat & STAT_MODE_2_INTR != 0 {
+                            self.io.interrupt.flag =
+                                self.io.interrupt.flag | Interrupt::LcdStat.mask();
                         }
                     }
-                } else if self.stat() & STAT_MODE == IO_STAT_MODE_LCD_DRAW
+                } else if self.io.lcd.stat & STAT_MODE == IO_STAT_MODE_LCD_DRAW
                     && self.counter.lcd_count >= LCD_MODE3_LCD_DRAW_END
                 {
-                    self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_HBLANK);
-                    if self.stat() & STAT_MODE_0_INTR != 0 {
-                        self.set_interrupt_flag(self.interrupt_flag() | Interrupt::LcdStat.mask());
+                    self.io.lcd.stat = self.io.lcd.stat & !STAT_MODE | IO_STAT_MODE_HBLANK;
+                    if self.io.lcd.stat & STAT_MODE_0_INTR != 0 {
+                        self.io.interrupt.flag = self.io.interrupt.flag | Interrupt::LcdStat.mask();
                     }
-                } else if self.stat() & STAT_MODE == IO_STAT_MODE_OAM_SCAN
+                } else if self.io.lcd.stat & STAT_MODE == IO_STAT_MODE_OAM_SCAN
                     && self.counter.lcd_count >= LCD_MODE2_OAM_SCAN_END
                 {
-                    self.set_stat(self.stat() & !STAT_MODE | IO_STAT_MODE_LCD_DRAW);
+                    self.io.lcd.stat = self.io.lcd.stat & !STAT_MODE | IO_STAT_MODE_LCD_DRAW;
                     if !self.flags.lcd_blank {
                         self.draw_line();
                     }
@@ -332,7 +329,7 @@ impl<H: Host> Gb<H> {
             }
             // A halted CPU with nothing to wake it returns at each frame end
             // (LCD on or off), so the frame loop never spins forever.
-            if !(self.flags.gb_halt && self.interrupt_flag() & self.interrupt_enable() == 0)
+            if !(self.flags.gb_halt && self.io.interrupt.flag & self.io.interrupt.enable == 0)
                 || self.flags.gb_frame
             {
                 break;

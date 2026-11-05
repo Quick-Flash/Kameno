@@ -414,5 +414,6 @@ gate (`docs/emulators/nes.md#running-the-checks`).
 Update (2026-11-05): device check pending for phase 4 task 7 (`gb-play-device`
 with Link's Awakening DX and Pokemon Crystal; the SWD probe was not
 connected). The Game Boy `Cartridge` type (`supren-gb/src/cartridge.rs`)
-moved the MBC state out of `Gb`; host gates (snapshot, state bytes, bench
-1.00x, RAM 435.37 KB) pass.
+moved the MBC state out of `Gb`, and the named I/O registers (`Io` in
+`core.rs`, one decode in `Io::reg_mut`) replaced `hram_io`; host gates
+(snapshot, state bytes, bench 1.00x, RAM 435.26 KB) pass.
