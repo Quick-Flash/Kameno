@@ -105,6 +105,25 @@ Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
   Narrowing the view cost +1.2% over the plain bus split, still below the
   task 8 numbers.
 
+Whole-machine parameters (functions with a `Machine` parameter or `&self` on
+`impl Machine`, outside `cfg(test)`): 135 before (35 mapper `*_init`, the CPU,
+PPU, APU and mapper helpers, 14 `Machine::mapper_*`) and 19 after. What is
+left is the system glue: `nes_init_in_place`, `nes_deinit`, `nes_run`,
+`run_frame`, `step_scanline`, `begin_frame`, `step_visible_line` and
+`finish_frame` (frame sequencing: they drive the CPU, the APU, the mapper
+hooks and the host between lines), the `Machine` methods that split the
+machine (`cpu_bus`, `ppu_bus`, `run_cpu`, `reset_cpu`, `step_apu`,
+`load_mapper`, `mapper_init`, `mapper_vsync`, `mapper_hsync`,
+`mapper_render_screen`), and `emit_frame` in `nes_reference`, which hashes
+every component for the trace baseline. Test helpers (`nes_read_cpu`,
+`nes_load_prgrom_8k`, ...) keep a `&mut Machine` wrapper over the split
+functions.
+
+Final numbers against task 8 (4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
+5,101,134): -5.5% / -5.6% / -5.3% / -4.6% / -3.4%, `ramfunc` 26,722 ->
+28,042 bytes (under the Game Boy's 29.5 KB the shared overlay is sized by),
+firmware `RAM:` 435.27 KB. Device check pending (no SWD probe).
+
 ## Phase 1 outcome (2026-11-04)
 
 Phase 1 is done:

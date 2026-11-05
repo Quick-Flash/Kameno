@@ -30,9 +30,10 @@ module and type, `cfg`, how it loads). `mapper_state.rs` generates
 slot that matches the variant and calls the type's method. Only one mapper
 runs at a time, so the enum costs the largest mapper, not the sum.
 
-**Dispatch.** Each slot has an `#[inline(never)]` method on `Machine`
-(`nes.mapper_write(a, d)`, `mapper_hsync`, ...) that splits the machine with
-`mapper_parts`, matches the state and runs the type's method inlined. A call
+**Dispatch.** Each slot has an `#[inline(never)]` method on `Cartridge`
+(`cart.mapper_write(links, a, d)`, `mapper_hsync`, ...) that splits the
+cartridge with `mapper_parts`, matches the state and runs the type's method
+inlined. A call
 site never contains the `match` over every mapper (`docs/emulators/nes.md`,
 "Speed on the device": inlining the hook dispatch once doubled `nes_opcode`).
 `mapper_ppu` keeps its `.nes_ramfunc.hooks.ppu` link section, and the PPU
@@ -62,7 +63,8 @@ PPU tile range `mapper_ppu_tile_min/max` (empty unless the mapper sets one).
 ## The view
 
 A hook gets its own `&mut self` plus a `MapperView` built by splitting the
-machine, so the registers and the rest of the machine are disjoint borrows:
+cartridge and the links it has to the rest of the machine, so the registers and
+everything else are disjoint borrows:
 
 ```rust
 pub(crate) struct MapperView<'a> {
@@ -70,20 +72,26 @@ pub(crate) struct MapperView<'a> {
     pub prg_base: u32, pub chr_base: u32,  // bus storage bases
     pub prg_offsets: &'a mut [u32; 4],
     pub chr_offsets: &'a mut [u32; 8],
-    pub cpu: &'a mut Cpu,                  // irq_pending, prg_banks, ...
-    pub ppu: &'a mut Ppu,                  // banks.pattern / banks.nametable, mask
+    pub irq_pending: &'a mut u8,           // the CPU's IRQ line
+    pub prg_banks: &'a mut [PrgBank; 4],   // PRG window kinds
+    pub fetch_base: &'a mut u16,           // instruction fetch cache tag
+    pub write_burst: u8,                   // CPU writes this instruction
+    pub ppu: PpuLink<'a>,                  // bank maps, mask, address
     pub cpu_clock: &'a mut bool,           // Mapper::cpu_clock_armed
-    // mapper-all only: host, scanline, apu, chr_hi, audio
+    // mapper-all only: host, scanline, exp_audio, chr_hi, audio
 }
 ```
 
-`Machine::mapper_parts` is the only place that destructures `Machine`. The
-view has no registers of another mapper and no `cpu_ram`. `cpu`, `ppu` and
-`apu` are the whole component structs; task 9 narrows them to bus views.
-The shared bank loaders (`load_prgrom_8k/16k/32k`, `load_chrrom_1k/4k/8k`),
-`screen_mirrors`, `irq`, `prg_rom_byte`, `prg_bank_byte` and the expansion
-audio access are methods on the view. A body that uses a local named `v`
-names the view `view` instead.
+`Cartridge::mapper_parts` is the only place that builds the view; its dispatch
+methods (`Cartridge::mapper_write`, ...) take a `MapperLinks` (IRQ line, PPU and
+in the all-mapper build the expansion audio and scanline). `CpuBus` and `PpuBus`
+(see "Phase 4 task 9 slices" in `docs/cleanup-debt.md`) build the links, and
+`Machine::mapper_*` are one-line wrappers for the system glue and the tests. The
+view has no registers of another mapper and no `cpu_ram`. The shared bank
+loaders (`load_prgrom_8k/16k/32k`, `load_chrrom_1k/4k/8k`), `screen_mirrors`,
+`irq`, `prg_rom_byte`, `prg_bank_byte` and the expansion audio access are
+methods on the view. A body that uses a local named `v` names the view `view`
+instead.
 
 ## Loading, selection, size
 
@@ -98,8 +106,9 @@ the table but was never reachable, and stays so). `init` then builds the
 banks. Mapper types contain only integers and arrays (`Copy`, `repr(C)`).
 
 `size_of::<MapperState>()` is unchanged in the default build (32,816 bytes;
-`Mapper` 32,824, `Machine` 43,600 after the hook slots went) and the firmware
-subset's `Machine` is 12,856 bytes (12,872 before).
+`Mapper` 32,824, `Machine` 43,600 after the hook slots went; task 9 then moved
+`Mapper` into `Cartridge`) and the firmware subset's `Machine` was 12,856 bytes
+(12,872 before).
 
 ## How history went
 

@@ -318,6 +318,9 @@ item) with its M33 numbers.
 **Done when.** No function outside the system glue takes the whole
 machine, and the gates pass with M33 cost and device fps unchanged.
 
+Done except the device check: slices and numbers in `docs/cleanup-debt.md`
+("Phase 4 task 9 slices").
+
 ## Task 10: construction without `zeroed`
 
 Replace `nes_init`/`nes_init_in_place`/`zeroed()` construction in
