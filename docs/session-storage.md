@@ -1,6 +1,6 @@
 # Session storage without self-borrows
 
-Design note for `docs/cleanup-phase3.md` task 7 and `docs/cleanup-debt.md`
+Design note for cleanup phase 3 task 7 and `docs/cleanup-debt.md`
 item 6. Result: neither design meets the task's limits. Nothing was
 implemented; this note is the stopping report.
 

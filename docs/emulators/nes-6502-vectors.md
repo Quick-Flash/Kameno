@@ -6,7 +6,7 @@
 
 ## B1a: AHX/TAS high-byte defect (2026-10-24)
 
-Card B1a ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS.** `93`, `9F`
+Card B1a. **Result: PASS.** `93`, `9F`
 and `9B` are corrected as a pinned source correction (`ahx-tas-page-cross`)
 and moved from the probe list into the gate; each passes 10,000 / 10,000.
 Only these three opcodes' value and address logic changed.
@@ -103,7 +103,7 @@ byte-identical; no test ROM executes `93 9B 9F`), so `trace_changes` stays
 
 ## B1c: B flag in live P (2026-10-24)
 
-Card B1c ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS.** The live
+Card B1c. **Result: PASS.** The live
 B bit is provably unobservable to emulated software, in the frozen C, the
 corrected C (A3 patch, which does not touch P) and `supren-nes`. Path chosen:
 comparator rule, no source correction. No emulation code, patch, ledger,
@@ -212,7 +212,7 @@ Corrected ROM traces changed: none. Pins: `cpu_vectors.rs` only. Logs:
 
 ## B1b: test-only bus hook and JAM probes (2026-10-24)
 
-Card B1b ([nes-port-plan.md](nes-port-plan.md)). **Result: PASS** (card
+Card B1b. **Result: PASS** (card
 gate). All 2,560,000 cases now run. The only non-probe failures are B1c's
 P bit 4 set. B1's own gate (every non-probe case passes) stays red until B1c
 and B1a land. Sections after this one are B1's record; where they say a case
@@ -311,7 +311,7 @@ After editing:
 
 ## B1: harness (historical)
 
-Card B1 ([nes-port-plan.md](nes-port-plan.md)), 2026-10-24. **Result: FAIL.**
+Card B1, 2026-10-24. **Result: FAIL.**
 The harness runs, but 453,312 of the 2,560,000 cases cannot be presented to
 the core without changing emulation code. Among the cases it can run, 15
 non-probe opcodes fail. Nothing in `supren-nes` emulation code, `vendor/`,

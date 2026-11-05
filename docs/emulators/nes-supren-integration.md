@@ -5,8 +5,8 @@
 # NES integration design
 
 This note fixes firmware ownership and scheduling before implementation.
-Host acceptance and remaining evidence live in
-[`nes-port-plan.md`](nes-port-plan.md).
+Host acceptance and remaining evidence live in [`nes.md`](nes.md) and
+[`nes-suites.md`](nes-suites.md).
 
 ## Session and memory ownership
 

@@ -20,7 +20,7 @@ and Rust against all 16 explicit corrected-reference cases per profile, with
 sanitizers and corruption controls. The full vector suite takes about a second
 per profile. G2e's four STOP failures were repaired by
 [G2f](emulators/gb.md#g2f-card). Next bounded work:
-[GB cleanup goals](emulators/gb-cleanup-goals.md), behavior-preserving and
+[phase 4 cleanup](cleanup-phase4.md), behavior-preserving and
 gated by byte-identical traces. Host speed (2026-10-22): Rust is about 14%
 slower than equally corrected C; the timing corrections themselves cost 2.3x
 versus original C.

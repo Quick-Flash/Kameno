@@ -4,7 +4,7 @@
 
 # A3: pinned NES source corrections
 
-Card A3 ([nes-port-plan.md](nes-port-plan.md)), 2026-10-24. The frozen
+Card A3, 2026-10-24. The frozen
 PeakRacing tree (`vendor/emulators/nes/`, `72326d82`) is unchanged. A pinned
 patch is applied to a copy under `target/` at build time, as GB does with
 `gb-timing.patch`. The unpatched check stays and stays red.

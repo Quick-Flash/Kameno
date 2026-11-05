@@ -13,7 +13,7 @@
 //!
 //! What differs per emulator is a [`Machine`]: the Game Boy runs on a fixed
 //! 59.73 Hz deadline with catch-up; the NES runs when the display asks for a
-//! frame (`docs/emulators/nes-ram-code-plan.md`).
+//! frame (`docs/emulators/nes.md#frame-pacing-the-rolling-picture-bug`).
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering::SeqCst};

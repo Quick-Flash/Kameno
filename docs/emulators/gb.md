@@ -10,8 +10,9 @@ timing fixes pass 25/25 Mooneye cases. Original C passes all 16 frozen traces;
 Rust matches all 16 corrected-reference cases in debug/release with sanitizer
 verification. Rust versus unmodified C still differs by design; report that
 separately. G2f repaired the four G2e STOP failures. Next: behavior-preserving
-cleanup in [gb-cleanup-goals.md](gb-cleanup-goals.md), starting at C0.
-API, persistence and integration remain open there as strong-model goals.
+cleanup, tracked in [cleanup-phase4.md](../cleanup-phase4.md). The instance
+API, persistence and firmware integration are done; see "Library design" and
+"Gates" at the end of this file.
 Read [host contract](README.md) first. No firmware dependency in new core.
 
 ## Tested scope
@@ -501,15 +502,60 @@ hardware STOP/KEY1 gate 11/11 per profile, and the corrected replay gate 16/16
 per profile. The reference's STOP correction is reviewed in the timing patch
 ledger, and the device step no longer writes JOYP.
 
-Cleanup and the remaining API/persistence/integration work are tracked as
-goals in [gb-cleanup-goals.md](gb-cleanup-goals.md). Link-cable multiplayer
+Cleanup is tracked in [cleanup-phase4.md](../cleanup-phase4.md). Link-cable multiplayer
 is feasible but is not implemented or accepted; the instance API should permit
 separate emulator states and an eventual externally synchronized serial link.
 
 ## Later cards
 
-Cleanup goals C0–C12, test goals T1–T2 and strong-model goals S1–S6 are in
-[gb-cleanup-goals.md](gb-cleanup-goals.md), with one shared gate and a
-trace-identity snapshot per goal. Add safe per-instance API after mechanical equivalence;
-host standalone completeness precedes firmware integration. The existing no_std
-and ARM link probes are preliminary evidence, not outstanding import tasks.
+Cleanup is in [cleanup-phase4.md](../cleanup-phase4.md), which carries the
+GB snapshot gate. The existing no_std and ARM link probes are preliminary
+evidence, not outstanding import tasks.
+
+## Library design
+
+- **Instance API.** `Gb<H: Host>` owns its host. `Host` is a trait:
+  `rom_read` and `rom_len` are required; cartridge RAM, errors, boot ROM, line
+  output (`draws_lines`/`draw_line`, which receives the CGB palette state) and
+  serial default to "callback absent". Static dispatch, so calls inline (about
+  3% faster than `fn` pointers, identical traces). Two instances are two `Gb`
+  values.
+- **Persistence.** `state.rs`: `save_state`/`load_state` (full machine plus
+  cartridge RAM) and `save_battery`/`load_battery` (cartridge RAM, RTC
+  registers and sub-second counter). Format: magic, `u16` version, ROM
+  identity (title, header and global checksums, length), explicit
+  little-endian fields, FNV-1a-64 trailer. Saves stream through `StateSink`;
+  loads check length, magic, version, ROM, checksum and every bool/enum before
+  any field changes. Field lists destructure each struct without `..`, so a
+  new field fails to compile until the format covers it.
+  `gb-state-roundtrip.py` restores at four frames on 42 ROMs in both profiles
+  and requires the uninterrupted trace. MBC2 internal RAM is not saved, but
+  `init` clears `cart_ram` for MBC2 headers (no declared RAM), so it is also
+  unusable: an inherited emulation gap, not lost save data.
+- **Speed (host, 2026-10-22, Ryzen 9 7900X, release).** The timing corrections
+  cost about 2.3x versus the original C (the original is fast because it is
+  inaccurate; comparing Rust against it compares different emulators). Rust is
+  about 14% slower than equally corrected C (7.61 s vs 6.70 s over six
+  fixtures x 6000 frames), with identical traces. The host runs 50-160x faster
+  than real time, which says little about the RP2350 (XIP cache dominates);
+  measure on the device. The next lever is batching timer/LCD catch-up to
+  event deadlines with identical traces. `tools/emulators/gb-bench.py
+  --candidate NAME=PATH ...` reproduces it (first candidate is the baseline;
+  the stock runners hash about 230 KB per frame, which compresses ratios).
+
+## Gates
+
+Run these for any `supren-gb` change. Build the debug runner too
+(`cargo build -p supren-gb --bin gb_reference`) before the stop-cgb and
+corrections gates.
+
+| Command | Must report |
+| --- | --- |
+| `cargo test -p supren-gb --lib` and `--lib --release` | 0 failed |
+| `python3 tools/emulators/sm83.py test` (after one-time `sm83.py fetch`) | 500,000 pass, both profiles |
+| `python3 -B tools/emulators/mooneye.py target/release/gb_reference` | 25/25 |
+| `python3 -B tools/emulators/gb-stop-cgb.py test --candidate target/debug/gb_reference --candidate target/release/gb_reference` | 11/11 per profile |
+| `python3 -B tools/emulators/gb-corrections.py --candidate target/debug/gb_reference --candidate target/release/gb_reference` | 16/16 per profile |
+| `python3 -B tools/emulators/gb-state-roundtrip.py --candidate target/release/gb_reference --candidate target/debug/gb_reference` | all round trips match |
+| `python3 -B tools/emulators/gb-bench.py --candidate before=... --candidate after=target/release/gb_reference` | `after` total >= 0.95x |
+| GB snapshot ([cleanup-phase4.md](../cleanup-phase4.md#gates)) | diff empty |

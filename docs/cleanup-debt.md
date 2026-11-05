@@ -1,7 +1,6 @@
 # Where the code isn't clean yet
 
-Written after the RAM consolidation (`docs/ram-consolidation-plan.md`) and the
-NES panic-policy work (`docs/emulators/nes-panic-policy.md`), commits
+Written after the RAM consolidation and the NES panic-policy work, commits
 `54ebcc6`..`70c1386` on `emulation`. Those changes improved the structure:
 memory layout lives in Rust instead of `memory.x`, the emulators run on
 their own task, the NES core dispatches through enums instead of function
@@ -33,7 +32,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 
 ## Phase 1 outcome (2026-11-04)
 
-Phase 1 (`docs/cleanup-phase1.md`) is done:
+Phase 1 is done:
 
 - Task 1 `d12ffab`: `hooks.rs` 3,401 → 171 lines, `mapper_state.rs`
   4,570 → 148, `nes_mapper.rs` 1,536 → 208, plus the 1,606-line
@@ -45,7 +44,7 @@ Phase 1 (`docs/cleanup-phase1.md`) is done:
 
 ## Phase 3 outcome (2026-11-04)
 
-Phase 3 (`docs/cleanup-phase3.md`): `cargo xtask pre-commit` passes and the
+Phase 3: `cargo xtask pre-commit` passes and the
 NES trace baseline is unchanged throughout.
 
 - Task 1 `ee42f4d`: the NES acceptance check runs again. It matches the
@@ -69,7 +68,7 @@ and the device pass (item 14).
 
 ## Phase 2 outcome (2026-11-04)
 
-Phase 2 (`docs/cleanup-phase2.md`) is done; `cargo xtask pre-commit`
+Phase 2 is done; `cargo xtask pre-commit`
 passes. Lint allows removed (`ee33d4e`), three functions promoted to
 `#[no_panic]` (`52261b7`), mappers 31 and 176 kept off the firmware
 (`f6bce79`), `NesLive` storage owned (`374d61d`), and the prover's
@@ -258,7 +257,7 @@ signals) so the task yields.
 **Update (2026-10-31).** Measured. The waits weren't the cost, but the
 runner's own clock let it get ahead of the display and overrun the queue,
 which rolled the picture. The display now paces the runner
-(`docs/emulators/nes-ram-code-plan.md#frame-pacing-the-rolling-picture-bug`).
+(`docs/emulators/nes.md#frame-pacing-the-rolling-picture-bug`).
 The waits still spin; `nes-play` reports their time, timeouts and stale
 rows.
 
@@ -337,7 +336,7 @@ isn't planned soon, remove it with its tests; otherwise rename the fixtures.
 
 **Update (2026-10-30).** In use again: `.gb_code`, `.nes_code` and
 `.drone_code` share RAM as session RAM code
-(`docs/emulators/nes-ram-code-plan.md#session-ram-code`), and the domain
+(`docs/ram-code.md`), and the domain
 list is `no_panic::OVERLAY_SECTIONS`. Only the `analyze.rs` fixture's old
 `.gb_session` name remains.
 
@@ -355,7 +354,7 @@ saving, `acquire`). The NES's `start_named` and `refresh_list` are
 graph would still reach panic sites. Moving card I/O to the SD task would
 work, but costs a cross-task job system for menu-time I/O. Decided
 (2026-11-04): a narrow `#[panic_boundary(reason)]` marker in the prover,
-on the calls into card and core code (`docs/cleanup-phase2.md` task 5).
+on the calls into card and core code (see `docs/panic-free-progress.md`).
 
 **Update (2026-11-04).** Done. `cargo xtask no-panic` reports 0 failing
 functions. The sessions' `tick`, `handle_input`, `refresh_list`, `start`,
@@ -410,4 +409,4 @@ test-harness pins for `cpu_test_bus.rs` and `cpu_vectors.rs` were repinned:
 5/17 cases; the other 12 differ only in the audio sample hash, since
 `c3f75d4`'s APU fix (`c3f75d4^` passes 17/17). The Rust output at `f48c314`
 is recorded in `tools/emulators/nes-rust-baseline.sha256` as the regression
-gate (`docs/cleanup-phase3.md`).
+gate (`docs/emulators/nes.md#running-the-checks`).

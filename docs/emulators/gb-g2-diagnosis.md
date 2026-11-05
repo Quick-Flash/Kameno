@@ -28,7 +28,7 @@ exact original-C baseline and explicit corrected-reference replay gates.
 - Repository revision: `225b541` (`add NES and GB/GBC emulator plan`).
 - Worktree at start: four documentation files from the ongoing plan
   consolidation were modified: `docs/emulator-port-plan.md`,
-  `docs/emulator-rust-port-plan.md`, `docs/emulators/README.md`, and
+  `docs/emulators/README.md`, and
   `docs/emulators/gb.md`.
 - Windows Python launcher is unavailable. WSL Ubuntu is available and has
   Python 3.10.12, but its environment does not match the recorded host setup.

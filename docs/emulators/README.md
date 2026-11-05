@@ -8,18 +8,16 @@ GB correctness cards G2a–G2f are complete. G2d verifies all 16 original-C
 frozen cases and all 16 corrected-reference cases per Rust profile, with
 sanitizers and corruption controls. Full 500,000-case vector runs take about
 a second per profile; Mooneye passes 25/25; G2f's STOP/KEY1 gate passes 11/11.
-**Next: behavior-preserving cleanup goals** in
-[gb-cleanup-goals.md](gb-cleanup-goals.md), sized for low-cost models, each
-gated by byte-identical runner traces and a speed check. That file also has
-the 2026-10-22 host speed comparison against original C. See the execution
-records before rerunning completed cards.
+**Next: idiomatic-Rust cleanup** in
+[cleanup-phase4.md](../cleanup-phase4.md), gated by byte-identical runner
+traces. The GB gate commands and host speed comparison are in
+[gb.md](gb.md#gates). See the execution records before rerunning completed
+cards.
 G1 is complete; do not reimport or regenerate the library. The authoritative
 scope and baseline/correction policy are in [the work plan](../emulator-port-plan.md).
-The old `emulator-rust-port-plan.md` is a redirect, not another task queue.
 NES corrected C baseline and standalone Rust import exist; CPU vectors pass.
-Six required MMC1/MMC3 system tests remain red. Active NES sequence and model
-routing live in [nes-port-plan.md](nes-port-plan.md); its cards authorize host
-readiness work followed by firmware integration. Do not restart translation.
+NES gates, device checks and speed notes are in [nes.md](nes.md); suites in
+[nes-suites.md](nes-suites.md). Do not restart translation.
 Hardware flashing remains outside unattended host goal.
 
 ## Reproduce preparation
@@ -171,9 +169,8 @@ dispatcher through one explicit generated `include!`. No emulation logic changes
 
 ## Luna prompt
 
-Use the per-goal prompt in
-[gb-cleanup-goals.md](gb-cleanup-goals.md#contract-for-every-goal). One goal
-per session; goals marked "strong model" are not for low-cost runs.
+Use the per-task rules in [cleanup-phase4.md](../cleanup-phase4.md). One task
+per session; tasks marked "stronger model" are not for low-cost runs.
 
 Do not ask Luna to implement both consoles in one turn. Full acceptance still
 needs independent single-step CPU vectors, interrupt/HALT/STOP/DMA/double-speed

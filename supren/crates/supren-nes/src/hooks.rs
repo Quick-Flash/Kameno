@@ -34,7 +34,7 @@ macro_rules! hook_enum {
 
         impl $name {
             /// Kept out of line: inlined, each hook site carries a `match`
-            /// over every mapper (`docs/emulators/nes-ram-code-plan.md`).
+            /// over every mapper (`docs/ram-code.md`).
             #[inline(never)]
             $(#[$fattr])*
             pub fn call(self, $($param)*) $(-> $ret)? {

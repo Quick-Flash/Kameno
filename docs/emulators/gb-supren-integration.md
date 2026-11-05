@@ -8,7 +8,7 @@ Status (2026-10-23): the **Game Boy** entry plays `.gb`/`.gbc` files from the
 SD card's `/GB` folder at full speed with sound, battery saves and the MBC3
 clock (see "Game Boy entry" below). Phases 2–5 are implemented in the shape
 described there, which differs from the plans further down where noted. This
-is work-plan task 7 (S4/S5 in [gb-cleanup-goals.md](gb-cleanup-goals.md)).
+is work-plan task 7 (firmware integration and on-target performance).
 
 ## Game Boy entry (implemented)
 
