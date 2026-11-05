@@ -18,16 +18,16 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | - | ------- | ----- | --- | ------ |
 | 1 | ~~About 8,000 lines of generated code maintained by hand~~ | `supren-nes`: `hooks.rs`, `mapper_state.rs` | Done (`d12ffab`): `mappers.rs` table | — |
 | 2 | ~~3,547 long, `unsafe` state accessor calls~~ | All 139 mapper modules | Done (`6408cd8`): `state()`/`state_ref()` per mapper | — |
-| 3 | ~~`unsafe` blocks 76 → 1,241~~ | Most of `supren-nes` | Done ("Make NES mapper functions safe"): 1,080 → 13 `unsafe fn`, 875 → 381 `unsafe {` | — |
+| 3 | ~~`unsafe` blocks 76 → 1,241~~ | Most of `supren-nes` | Done (`330f6a8`): 1,080 → 12 `unsafe fn`, 875 → 380 `unsafe {` | — |
 | 4 | ~~Mapper identity in two places~~ | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Done (`2818a86`): match on `MapperState` | — |
-| 5 | ~~Two copies of the runner~~ | `gameboy/runner.rs`, `nes/runner.rs` | Done ("One generic emulator runner"): `Runner<M: Machine>` in `games/src/runner.rs` | — |
-| 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
+| 5 | ~~Two copies of the runner~~ | `gameboy/runner.rs`, `nes/runner.rs` | Done (`c57d256`): `Runner<M: Machine>` in `games/src/runner.rs` | — |
+| 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Open: both designs fail the RAM or scope limit (`docs/session-storage.md`, `69e5765`) | L |
 | 7 | ~~`NesLive` juggles 11 `Option` borrows~~ | `nes/live.rs` | Done (`374d61d`): one owned storage value | — |
 | 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
-| 9 | ~~Legacy host-less mode doubles CHR paths~~ | `supren-nes` | Mostly done ("Retire supren-nes's host-less memory mode"); `rom_image` and the Storage pattern-bank path remain | S |
+| 9 | ~~Legacy host-less mode doubles CHR paths~~ | `supren-nes` | Mostly done (`6944615`); `rom_image` and the Storage pattern-bank path remain | S |
 | 10 | ~~Board quirks that don't work on device~~ | Mappers 31, 176 | Done (`f6bce79`): kept out of the firmware until routed through the host | — |
 | 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
-| 12 | ~~`no-panic` still fails (2 functions)~~ | Game Boy and NES sessions | Done (`6791c03`, `8801701`): 21 `#[panic_boundary]` functions, 14 after Phase 3 task 2 | — |
+| 12 | ~~`no-panic` still fails (2 functions)~~ | Game Boy and NES sessions | Done (`6791c03`, `8801701`): 21 `#[panic_boundary]` functions, 13 after phase 3 | — |
 | 13 | ~~New lint suppressions~~ | `supren-games`, `supren-core` | Done (`1ee6eba`, `ee33d4e`); C-port allows go with item 3 | — |
 | 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
 
@@ -42,6 +42,30 @@ Phase 1 (`docs/cleanup-phase1.md`) is done:
 - Task 2 `6408cd8`: no mapper module calls an accessor outside its two
   helpers; `unsafe {` blocks in `supren-nes`: 877 (817 after task 1).
 - Task 3 `2818a86`, task 4 `1ee6eba`, task 5 `78dd7cb` (fixture names).
+
+## Phase 3 outcome (2026-11-04)
+
+Phase 3 (`docs/cleanup-phase3.md`): `cargo xtask pre-commit` passes and the
+NES trace baseline is unchanged throughout.
+
+- Task 1 `ee42f4d`: the NES acceptance check runs again. It matches the
+  corrected C reference on 5/17 cases; the rest differ only in the audio
+  hash since `c3f75d4`'s APU fix. `tools/emulators/nes-rust-baseline.sha256`
+  is the no-behavior-change gate.
+- Task 2 `c3c3363`: 21 → 14 panic boundaries (13 after task 6 merged the
+  runners' wakers).
+- Task 3 `45e8dc3`: `supren-nes` keeps only the three C-port naming allows.
+- Task 4 `330f6a8`: `unsafe fn` 1,080 → 12, `unsafe {` 875 → 380 in
+  `supren-nes`; every remaining mapper block has a SAFETY comment.
+- Task 5 `6944615`: memory mode gone; follow-ups in item 9.
+- Task 6 `c57d256`: one `Runner<M: Machine>`.
+- Task 7 `69e5765`: design note only. Storage outside the session grows
+  RAM by tens of KiB (it no longer overlays other games' sessions); a
+  pinned slot spreads a lifetime through supren-core and the games macros
+  without removing the unsafe. Item 6 stays open for a decision.
+
+Still open: item 6, item 8 (measured, not the cost), item 9's follow-ups,
+and the device pass (item 14).
 
 ## Phase 2 outcome (2026-11-04)
 
