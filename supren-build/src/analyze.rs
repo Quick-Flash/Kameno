@@ -387,9 +387,9 @@ mod tests {
                 "     VMA      LMA     Size Align Out     In      Symbol\n",
                 "10000000 10000000      100     8 .text\n",
                 "20000000 10000100       80     8 .data\n",
-                "20000100 20000100      200     8 .gb_session\n",
-                "20000100 10000180       80     8 .gb_code\n",
-                "20000100 10000200       90     8 .nes_code\n",
+                "20000100 20000100      200     8 .overlay_data\n",
+                "20000100 10000180       80     8 .overlay_a\n",
+                "20000100 10000200       90     8 .overlay_b\n",
             ),
         )
         .unwrap();
