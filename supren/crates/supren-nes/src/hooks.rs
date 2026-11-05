@@ -86,6 +86,9 @@ macro_rules! define_hooks {
             // Counts teardown calls in `instance` tests.
             #[cfg(test)]
             TestCount => crate::instance::tests::count_mapper_deinit,
+            // A typed mapper (`typed` in the table): its hook method runs.
+            #[cfg(feature = "mapper-all")]
+            Typed => crate::mapper_state::typed_deinit,
             $($( #[cfg($cfg)] $deinit_v => crate::nes_mapper::$module::$deinit_f, )?)*
         }
         hook_enum! {
@@ -142,6 +145,9 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_io_write` runs.
             enum IoWriteHook;
             fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            #[cfg(feature = "mapper-all")]
+            Typed => crate::mapper_state::typed_io_write,
             $($( #[cfg($cfg)] $io_write_v => crate::nes_mapper::$module::$io_write_f, )?)*
         }
         hook_enum! {

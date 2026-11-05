@@ -2,25 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_8k, nes_load_prgrom_32k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper99 {
-    // SAFETY: see above.
-    unsafe { s.mapper99() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper99 {
-    // SAFETY: see above.
-    unsafe { s.mapper99_ref() }
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -30,55 +13,63 @@ pub struct Mapper99 {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper99_update(nes: &mut Machine) {
-    let state = *state_ref(&nes.mapper.state);
-    let prg_bank = if state.prg_bank_count > 0 {
-        Some((u16::from(state.latch & 0x4)).wrapping_rem(u16::from(state.prg_bank_count)))
-    } else {
-        None
-    };
-    let chr_bank = if state.chr_bank_count > 0 {
-        Some((u16::from((state.latch >> 2) & 0x1)).wrapping_rem(u16::from(state.chr_bank_count)))
-    } else {
-        None
-    };
-    nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    if let Some(bank) = prg_bank {
-        nes_load_prgrom_8k(0_u8, bank, nes);
-    }
-    if let Some(bank) = chr_bank {
-        nes_load_chrrom_8k(0_u8, bank, nes);
-    }
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper99 {
-        latch: 0,
-        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.rom.chr_rom_size as u8,
-    };
-    if state_ref(&nes.mapper.state).chr_bank_count == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    }
-    mapper99_update(nes);
-}
-pub(crate) fn nes_mapper_io_write(nes: &mut Machine, address: u16, data: u8) {
-    if address != 0x4016 {
-        return;
-    }
-    let m = state(&mut nes.mapper.state);
-    let changed = m.latch != data;
-    m.latch = data;
-    if changed {
-        mapper99_update(nes);
+impl Mapper99 {
+    fn update(&self, v: &mut MapperView<'_>) {
+        let state = *self;
+        let prg_bank = if state.prg_bank_count > 0 {
+            Some((u16::from(state.latch & 0x4)).wrapping_rem(u16::from(state.prg_bank_count)))
+        } else {
+            None
+        };
+        let chr_bank = if state.chr_bank_count > 0 {
+            Some(
+                (u16::from((state.latch >> 2) & 0x1)).wrapping_rem(u16::from(state.chr_bank_count)),
+            )
+        } else {
+            None
+        };
+        v.load_prgrom_32k(0_u8, 0_u16);
+        if let Some(bank) = prg_bank {
+            v.load_prgrom_8k(0_u8, bank);
+        }
+        if let Some(bank) = chr_bank {
+            v.load_chrrom_8k(0_u8, bank);
+        }
     }
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
-    mapper99_update(nes);
+impl MapperHooks for Mapper99 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper99 {
+            latch: 0,
+            prg_bank_count: v.rom.prg_rom_size.wrapping_mul(2) as u8,
+            chr_bank_count: v.rom.chr_rom_size as u8,
+        };
+        if self.chr_bank_count == 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        }
+        self.update(v);
+    }
+
+    fn io_write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        if address != 0x4016 {
+            return;
+        }
+        let m = &mut *self;
+        let changed = m.latch != data;
+        m.latch = data;
+        if changed {
+            self.update(v);
+        }
+    }
+
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.update(v);
+    }
 }
 pub fn nes_mapper99_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M99Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_io_write = Some(crate::hooks::IoWriteHook::M99IoWrite);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M99StateReapply);
+    nes.mapper.mapper_io_write = Some(crate::hooks::IoWriteHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }

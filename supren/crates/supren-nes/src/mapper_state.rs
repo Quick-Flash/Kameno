@@ -169,6 +169,30 @@ macro_rules! define_mapper_state {
                 }
             }
 
+            /// Runs the `deinit` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            #[cfg(feature = "mapper-all")]
+            pub(crate) fn deinit(&mut self, view: &mut MapperView<'_>) {
+                let _ = (&view);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::deinit(mapper, view), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `io_write` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            #[cfg(feature = "mapper-all")]
+            pub(crate) fn io_write(&mut self, view: &mut MapperView<'_>, address: u16, data: u8) {
+                let _ = (&view, address, data);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::io_write(mapper, view, address, data), )?)*
+                    _ => {},
+                }
+            }
+
             /// Runs the `render_screen` hook of the active typed mapper; nothing for a
             /// legacy mapper (its hook enum runs instead).
             #[inline]
@@ -219,7 +243,7 @@ crate::mappers::with_mappers!(define_mapper_state);
 
 impl MapperState {
     /// Mapper 31's PRG buffer; empty while another mapper is selected.
-    #[cfg(feature = "mapper-all")]
+    #[cfg(all(test, feature = "mapper-all"))]
     pub(crate) fn mapper31_prg_buf(&self) -> &[u8] {
         match self {
             Self::Mapper31(state) => &state.prg_buf,
@@ -314,4 +338,18 @@ pub(crate) fn typed_read_sram(nes: &mut Machine, address: u16) -> u8 {
 pub(crate) fn typed_ppu(nes: &mut Machine, address: u16) {
     let (state, mut view) = nes.mapper_parts();
     state.ppu(&mut view, address);
+}
+
+#[inline]
+#[cfg(feature = "mapper-all")]
+pub(crate) fn typed_deinit(nes: &mut Machine) {
+    let (state, mut view) = nes.mapper_parts();
+    state.deinit(&mut view);
+}
+
+#[inline]
+#[cfg(feature = "mapper-all")]
+pub(crate) fn typed_io_write(nes: &mut Machine, address: u16, data: u8) {
+    let (state, mut view) = nes.mapper_parts();
+    state.io_write(&mut view, address, data);
 }

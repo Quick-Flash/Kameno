@@ -250,6 +250,10 @@ pub(crate) trait MapperHooks {
     }
     fn cpu_clock(&mut self, _v: &mut MapperView<'_>, _cycles: u16) {}
     #[cfg(feature = "mapper-all")]
+    fn deinit(&mut self, _v: &mut MapperView<'_>) {}
+    #[cfg(feature = "mapper-all")]
+    fn io_write(&mut self, _v: &mut MapperView<'_>, _address: u16, _data: u8) {}
+    #[cfg(feature = "mapper-all")]
     fn sram(&mut self, _v: &mut MapperView<'_>, _address: u16, _data: u8) {}
     #[cfg(feature = "mapper-all")]
     fn read_sram(&mut self, _v: &mut MapperView<'_>, _address: u16) -> u8 {

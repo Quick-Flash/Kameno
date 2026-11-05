@@ -37,7 +37,7 @@ pub(crate) fn nes_prg_bank_slice_parts<'a>(
     }
 }
 
-#[cfg(any(test, feature = "mapper-all"))]
+#[cfg(test)]
 pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a Machine, bank: usize) -> Option<&'a [u8]> {
     #[cfg(feature = "mapper-all")]
     let mapper31 = nes.mapper.state.mapper31_prg_buf();
@@ -46,7 +46,7 @@ pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a Machine, bank: usize) -> Option<&'
     nes_prg_bank_slice_parts(&nes.cpu.prg_banks, mapper31, bank)
 }
 
-#[cfg(any(test, feature = "mapper-all"))]
+#[cfg(test)]
 pub(crate) fn nes_prg_bank_byte(nes: &Machine, bank: usize, offset: usize) -> Option<u8> {
     nes_prg_bank_slice(nes, bank)?.get(offset).copied()
 }
