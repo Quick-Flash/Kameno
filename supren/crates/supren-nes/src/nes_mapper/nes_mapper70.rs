@@ -13,13 +13,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut nes_mapper70_t {
+fn state(s: &mut MapperState) -> &mut Mapper70 {
     // SAFETY: see above.
     unsafe { s.mapper70() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &nes_mapper70_t {
+fn state_ref(s: &MapperState) -> &Mapper70 {
     // SAFETY: see above.
     unsafe { s.mapper70_ref() }
 }
@@ -34,7 +34,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_mapper70_t {
+pub struct Mapper70 {
     pub mirroring_control: u8,
 }
 pub const NES_OK: i32 = 0_i32;
@@ -42,7 +42,7 @@ fn mapper70_uses_mirroring_control(nes: &Machine) -> u8 {
     u8::from(nes.rom.prg_rom_size <= 8)
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = nes_mapper70_t {
+    *state(&mut nes.mapper.state) = Mapper70 {
         mirroring_control: 0,
     };
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
