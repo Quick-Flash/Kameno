@@ -33,18 +33,18 @@ pub const NES_OK: i32 = 0_i32;
 fn mapper133_update_banks(nes: &mut nes) {
     let reg = state_ref(&nes.nes_mapper.state).reg;
     nes_load_prgrom_32k(0_u8, u16::from((reg >> 2) & 1), nes);
-    nes_load_chrrom_8k(0_u8, (reg as u32 & 0x3_u32) as u8 as u16, nes);
+    nes_load_chrrom_8k(0_u8, u16::from(reg & 0x3), nes);
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper133_t {
         reg: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
     };
     mapper133_update_banks(nes);
 }
 fn mapper133_apply(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0x6100_u32 != 0x4100_u32 {
+    if address & 0x6100 != 0x4100 {
         return;
     }
     state(&mut nes.nes_mapper.state).reg = data;

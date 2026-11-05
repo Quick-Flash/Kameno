@@ -45,7 +45,7 @@ fn mapper139_update_banks(nes: &mut nes) {
     let m = *state_ref(&nes.nes_mapper.state);
     if m.prg_bank_count != 0 {
         let prg = m.regs[5] % m.prg_bank_count;
-        let last: u8 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
+        let last: u8 = m.prg_bank_count.wrapping_sub(1);
         nes_load_prgrom_8k(0_u8, prg as u16, nes);
         nes_load_prgrom_8k(1_u8, prg as u16, nes);
         nes_load_prgrom_8k(2_u8, last as u16, nes);
@@ -55,10 +55,10 @@ fn mapper139_update_banks(nes: &mut nes) {
         let lo = u16::from(m.regs[0]).wrapping_mul(8) % u16::from(m.chr_bank_count);
         let hi = u16::from(m.regs[1]).wrapping_mul(8) % u16::from(m.chr_bank_count);
         let mut i: u8 = 0_u8;
-        while (i as u32) < 4_u32 {
+        while i < 4 {
             nes_load_chrrom_1k(i, (lo + u16::from(i)) % u16::from(m.chr_bank_count), nes);
             nes_load_chrrom_1k(
-                (i as u32).wrapping_add(4_u32) as u8,
+                i.wrapping_add(4),
                 (hi + u16::from(i)) % u16::from(m.chr_bank_count),
                 nes,
             );
@@ -68,7 +68,7 @@ fn mapper139_update_banks(nes: &mut nes) {
     if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if m.regs[4_usize] as u32 & 1_u32 != 0 {
+            (if m.regs[4_usize] & 1 != 0 {
                 NES_MIRROR_HORIZONTAL
             } else {
                 NES_MIRROR_VERTICAL
@@ -80,15 +80,15 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper139_t {
         regs: [0; 8],
         reg_sel: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
     };
     mapper139_update_banks(nes);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0xff_u32 == 0_u32 {
-        state(&mut nes.nes_mapper.state).reg_sel = (data as u32 & 0x7_u32) as u8;
-    } else if address as u32 & 0xff_u32 == 0x1_u32 {
+    if address & 0xff == 0 {
+        state(&mut nes.nes_mapper.state).reg_sel = data & 0x7;
+    } else if address & 0xff == 0x1 {
         let m = state(&mut nes.nes_mapper.state);
         m.regs[m.reg_sel as usize] = data;
         mapper139_update_banks(nes);

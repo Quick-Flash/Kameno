@@ -37,11 +37,11 @@ pub const MAPPER132_MASK: u32 = 0x7_u32;
 fn mapper132_update_state(nes: &mut nes) {
     let output = state_ref(&nes.nes_mapper.state).output;
     nes_load_prgrom_32k(0_u8, u16::from((output >> 2) & 1), nes);
-    nes_load_chrrom_8k(0_u8, (output as u32 & 0x3_u32) as u8 as u16, nes);
+    nes_load_chrrom_8k(0_u8, u16::from(output & 0x3), nes);
 }
 fn mapper132_txc_write(m: &mut mapper132_t, address: u16, value: u8) {
-    if (address as u32) < 0x8000_u32 {
-        match address as u32 & 0xe103_u32 {
+    if address < 0x8000 {
+        match address & 0xe103 {
             16640 => {
                 if m.increase != 0 {
                     m.accumulator = m.accumulator.wrapping_add(1);
@@ -53,45 +53,37 @@ fn mapper132_txc_write(m: &mut mapper132_t, address: u16, value: u8) {
                 }
             }
             16641 => {
-                m.invert = (value as u32 & 0x1_u32 != 0_u32) as u8;
+                m.invert = (value & 0x1 != 0) as u8;
             }
             16642 => {
-                m.staging = (value as u32 & MAPPER132_MASK) as u8;
-                m.inverter = (value as u32 & 0xf8_u32) as u8;
+                m.staging = (u32::from(value) & MAPPER132_MASK) as u8;
+                m.inverter = value & 0xf8;
             }
             16643 => {
-                m.increase = (value as u32 & 0x1_u32 != 0_u32) as u8;
+                m.increase = (value & 0x1 != 0) as u8;
             }
             _ => {}
         }
     } else {
-        m.output = (m.accumulator as u32 & 0xf_u32 | (m.inverter as u32 & 0x8_u32) << 1_i32) as u8;
+        m.output = m.accumulator & 0xf | (m.inverter & 0x8) << 1;
     };
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    mapper132_txc_write(
-        state(&mut nes.nes_mapper.state),
-        address,
-        (data as u32 & 0xf_u32) as u8,
-    );
+    mapper132_txc_write(state(&mut nes.nes_mapper.state), address, data & 0xf);
     mapper132_update_state(nes);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    mapper132_txc_write(
-        state(&mut nes.nes_mapper.state),
-        address,
-        (data as u32 & 0xf_u32) as u8,
-    );
+    mapper132_txc_write(state(&mut nes.nes_mapper.state), address, data & 0xf);
     mapper132_update_state(nes);
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     let m = state_ref(&nes.nes_mapper.state);
     let mut value: u8 = 0_u8;
-    if address as u32 & 0x103_u32 == 0x100_u32 {
+    if address & 0x103 == 0x100 {
         value = (m.accumulator as u32 & MAPPER132_MASK
             | (m.inverter as u32 ^ (if m.invert != 0 { 0xff_u32 } else { 0_u32 })) & 0xf8_u32)
             as u8;
-        value = (value as u32 & 0xf_u32) as u8;
+        value &= 0xf;
     }
     mapper132_update_state(nes);
     value
