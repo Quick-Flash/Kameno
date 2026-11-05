@@ -22,7 +22,7 @@ pub const NES_VERCTOR_IRQBRK: i32 = 0xfffe_i32;
 pub const NES_PPU_OAM_SIZE: i32 = 0x100_i32;
 
 #[cfg(any(test, feature = "mapper-all"))]
-fn nes_prg_bank_slice_parts<'a>(
+pub(crate) fn nes_prg_bank_slice_parts<'a>(
     banks: &[PrgBank; 4],
     mapper31: &'a [u8],
     bank: usize,

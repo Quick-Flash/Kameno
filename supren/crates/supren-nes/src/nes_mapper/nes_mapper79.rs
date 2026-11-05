@@ -2,32 +2,41 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-}
-fn mapper79_write(nes: &mut Machine, address: u16, data: u8) {
-    if address & 0xe100 != 0x4100 {
-        return;
-    }
-    nes_load_prgrom_32k(0_u8, u16::from((data >> 3) & 1), nes);
-    nes_load_chrrom_8k(0_u8, u16::from(data & 0x7), nes);
-}
-pub(crate) fn nes_mapper_apu_write(nes: &mut Machine, address: u16, data: u8) {
-    if (0x4100..=0x5fff).contains(&address) {
-        mapper79_write(nes, address, data);
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper79;
+impl Mapper79 {
+    fn mapper79_write(&self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        if address & 0xe100 != 0x4100 {
+            return;
+        }
+        v.load_prgrom_32k(0_u8, u16::from((data >> 3) & 1));
+        v.load_chrrom_8k(0_u8, u16::from(data & 0x7));
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    mapper79_write(nes, address, data);
+impl MapperHooks for Mapper79 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        v.load_prgrom_32k(0_u8, 0_u16);
+        v.load_chrrom_8k(0_u8, 0_u16);
+    }
+
+    fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        if (0x4100..=0x5fff).contains(&address) {
+            self.mapper79_write(v, address, data);
+        }
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        self.mapper79_write(v, address, data);
+    }
 }
 pub fn nes_mapper79_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M79Init);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M79ApuWrite);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M79Write);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }

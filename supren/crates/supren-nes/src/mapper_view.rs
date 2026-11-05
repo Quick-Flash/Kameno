@@ -218,6 +218,15 @@ impl MapperView<'_> {
         )
     }
 
+    /// One byte of the PRG bank mapped at CPU window `bank` (0-3), or
+    /// `None` when that window is not a readable ROM or buffer bank.
+    #[cfg(feature = "mapper-all")]
+    pub(crate) fn prg_bank_byte(&self, bank: usize, offset: usize) -> Option<u8> {
+        crate::nes_cpu::nes_prg_bank_slice_parts(&self.cpu.prg_banks, &[], bank)?
+            .get(offset)
+            .copied()
+    }
+
     /// Raises the CPU's IRQ line.
     #[cfg(feature = "mapper-all")]
     #[inline]

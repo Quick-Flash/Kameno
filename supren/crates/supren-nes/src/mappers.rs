@@ -346,135 +346,79 @@ macro_rules! with_mappers {
             {},
             76 => nes_mapper76 if (feature = "mapper-all")
                 load [nes_mapper76_init]
-                state [Mapper76(Mapper76) mapper76 mapper76_ref]
-                typed []
-            {
-                init: M76Init = nes_mapper_init,
-                write: M76Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper76]
+            {},
             77 => nes_mapper77 if (feature = "mapper-all")
                 load [nes_mapper77_init]
-                state [Mapper77(Mapper77) mapper77 mapper77_ref]
-                typed []
-            {
-                init: M77Init = nes_mapper_init,
-                state_reapply: M77StateReapply = mapper77_state_reapply,
-                write: M77Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper77]
+            {},
             78 => nes_mapper78 if (feature = "mapper-all")
                 load [nes_mapper78_init]
                 state []
-                typed []
-            {
-                init: M78Init = nes_mapper_init,
-                write: M78Write = nes_mapper_write,
-            },
+                typed [Mapper78]
+            {},
             79 => nes_mapper79 if (feature = "mapper-all")
                 load [nes_mapper79_init]
                 state []
-                typed []
-            {
-                init: M79Init = nes_mapper_init,
-                write: M79Write = nes_mapper_write,
-                apu: M79ApuWrite = nes_mapper_apu_write,
-            },
+                typed [Mapper79]
+            {},
             80 => nes_mapper80 if (feature = "mapper-all")
                 load [nes_mapper80_init]
-                state [Mapper80(Mapper80Registers) mapper80 mapper80_ref]
-                typed []
-            {
-                init: M80Init = nes_mapper_init,
-                sram: M80Sram = nes_mapper_sram,
-            },
+                state []
+                typed [Mapper80]
+            {},
             81 => nes_mapper81 if (feature = "mapper-all")
                 load []
                 state []
-                typed []
-            {
-                init: M81Init = nes_mapper_init,
-                write: M81Write = nes_mapper_write,
-            },
+                typed [Mapper81]
+            {},
             82 => nes_mapper82 if (feature = "mapper-all")
                 load [nes_mapper82_init]
-                state [Mapper82(Mapper82Registers) mapper82 mapper82_ref]
-                typed []
-            {
-                init: M82Init = nes_mapper_init,
-                sram: M82Sram = nes_mapper_sram,
-            },
+                state []
+                typed [Mapper82]
+            {},
             83 => nes_mapper83 if (feature = "mapper-all")
                 load [nes_mapper83_init]
-                state [Mapper83(Mapper83) mapper83 mapper83_ref]
-                typed []
-            {
-                init: M83Init = nes_mapper_init,
-                write: M83Write = nes_mapper_write,
-                apu: M83Apu = nes_mapper_apu,
-                read_apu: M83ReadApu = nes_mapper_read_apu,
-                cpu_clock: M83CpuClock = nes_mapper_cpu_clock,
-            },
+                state []
+                typed [Mapper83]
+            {},
             85 => nes_mapper85 if (feature = "mapper-all")
                 load [nes_mapper85_init]
-                state [Mapper85(Mapper85Registers) mapper85 mapper85_ref]
-                typed []
-            {
-                init: M85Init = nes_mapper_init,
-                write: M85Write = nes_mapper_write,
-                cpu_clock: M85CpuClock = nes_mapper_cpu_clock,
-            },
+                state []
+                typed [Mapper85]
+            {},
             86 => nes_mapper86 if (feature = "mapper-all")
                 load [nes_mapper86_init]
                 state []
-                typed []
-            {
-                init: M86Init = nes_mapper_init,
-                sram: M86Sram = nes_mapper_sram,
-            },
+                typed [Mapper86]
+            {},
             87 => nes_mapper87 if (feature = "mapper-all")
                 load [nes_mapper87_init]
                 state []
-                typed []
-            {
-                init: M87Init = nes_mapper_init,
-                sram: M87Sram = nes_mapper_sram,
-            },
+                typed [Mapper87]
+            {},
             88 => nes_mapper88 if (feature = "mapper-all")
                 load [nes_mapper88_init]
-                state [Mapper88(Mapper88Registers) mapper88 mapper88_ref]
-                typed []
-            {
-                init: M88Init = nes_mapper_init,
-                write: M88Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper88]
+            {},
             89 => nes_mapper89 if (feature = "mapper-all")
                 load [nes_mapper89_init]
                 state []
-                typed []
-            {
-                init: M89Init = nes_mapper_init,
-                write: M89Write = nes_mapper_write,
-            },
+                typed [Mapper89]
+            {},
             90 => nes_mapper90 if (feature = "mapper-all")
                 load [nes_mapper90_init]
-                state [Mapper90(Mapper90Registers) mapper90 mapper90_ref]
-                typed []
-            {
-                init: M90Init = nes_mapper_init,
-                hsync: M90Hsync = nes_mapper_hsync,
-                write: M90Write = nes_mapper_write,
-                apu: M90Apu = nes_mapper_apu,
-                read_apu: M90ReadApu = nes_mapper_read_apu,
-                cpu_clock: M90CpuClock = nes_mapper_cpu_clock,
-            },
+                state []
+                typed [Mapper90]
+            {},
             91 => nes_mapper91 if (feature = "mapper-all")
                 load [nes_mapper91_init]
-                state [Mapper91(Mapper91Registers) mapper91 mapper91_ref]
-                typed []
-            {
-                init: M91Init = nes_mapper_init,
-                hsync: M91Hsync = nes_mapper_hsync,
-                sram: M91Sram = nes_mapper_sram,
-            },
+                state []
+                typed [Mapper91]
+            {},
             92 => nes_mapper92 if (feature = "mapper-all")
                 load [nes_mapper92_init]
                 state []

@@ -2,29 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_cpu::nes_prg_bank_byte;
-
-use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_32k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper77 {
-    // SAFETY: see above.
-    unsafe { s.mapper77() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper77 {
-    // SAFETY: see above.
-    unsafe { s.mapper77_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -41,59 +20,59 @@ pub struct Mapper77 {
 }
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER77_CHR_PAGE_SIZE: u32 = 0x800_u32;
-fn mapper77_map_chr_ram(nes: &mut Machine) {
-    let mut page: u8 = 0_u8;
-    while page < 3 {
-        let slot: u8 = page.wrapping_add(1).wrapping_mul(2);
-        let offset = u32::from(page) * MAPPER77_CHR_PAGE_SIZE;
-        nes.chr_offsets[slot as usize] = offset;
-        nes.ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;
-        nes.chr_offsets[(slot + 1) as usize] = offset + 0x400;
-        nes.ppu.banks.pattern[(slot + 1) as usize] = crate::nes::PpuPatternBank::Delegated;
-        page = page.wrapping_add(1);
+impl Mapper77 {
+    fn map_chr_ram(&self, v: &mut MapperView<'_>) {
+        let mut page: u8 = 0_u8;
+        while page < 3 {
+            let slot: u8 = page.wrapping_add(1).wrapping_mul(2);
+            let offset = u32::from(page) * MAPPER77_CHR_PAGE_SIZE;
+            v.chr_offsets[slot as usize] = offset;
+            v.ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;
+            v.chr_offsets[(slot + 1) as usize] = offset + 0x400;
+            v.ppu.banks.pattern[(slot + 1) as usize] = crate::nes::PpuPatternBank::Delegated;
+            page = page.wrapping_add(1);
+        }
+    }
+    fn sync(&self, v: &mut MapperView<'_>) {
+        v.load_prgrom_32k(0_u8, u16::from(self.latch & 0xf));
+        if v.rom.chr_rom_size > 0 {
+            let chr_bank: u16 = u16::from(self.latch >> 4).wrapping_mul(2);
+            v.load_chrrom_1k(0_u8, chr_bank);
+            v.load_chrrom_1k(1_u8, chr_bank.wrapping_add(1));
+        } else {
+            v.chr_offsets[0] = 0;
+            v.ppu.banks.pattern[0] = crate::nes::PpuPatternBank::Delegated;
+            v.chr_offsets[1] = 0x400;
+            v.ppu.banks.pattern[1] = crate::nes::PpuPatternBank::Delegated;
+        }
+        self.map_chr_ram(v);
     }
 }
-fn mapper77_sync(nes: &mut Machine) {
-    nes_load_prgrom_32k(
-        0_u8,
-        u16::from(state_ref(&nes.mapper.state).latch & 0xf),
-        nes,
-    );
-    if nes.rom.chr_rom_size > 0 {
-        let chr_bank: u16 = u16::from(state_ref(&nes.mapper.state).latch >> 4).wrapping_mul(2);
-        nes_load_chrrom_1k(0_u8, chr_bank, nes);
-        nes_load_chrrom_1k(1_u8, chr_bank.wrapping_add(1), nes);
-    } else {
-        nes.chr_offsets[0] = 0;
-        nes.ppu.banks.pattern[0] = crate::nes::PpuPatternBank::Delegated;
-        nes.chr_offsets[1] = 0x400;
-        nes.ppu.banks.pattern[1] = crate::nes::PpuPatternBank::Delegated;
+impl MapperHooks for Mapper77 {
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.sync(v);
+        v.screen_mirrors(NES_MIRROR_FOUR_SCREEN);
     }
-    mapper77_map_chr_ram(nes);
-}
-pub(crate) fn mapper77_state_reapply(nes: &mut Machine) {
-    mapper77_sync(nes);
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper77 { latch: 0 };
-    mapper77_sync(nes);
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, mut data: u8) {
-    if let Some(byte) = nes_prg_bank_byte(
-        nes,
-        ((address >> 13) - 4) as usize,
-        (address & 0x1fff) as usize,
-    ) {
-        data &= byte;
+
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper77 { latch: 0 };
+        self.sync(v);
+        v.screen_mirrors(NES_MIRROR_FOUR_SCREEN);
     }
-    state(&mut nes.mapper.state).latch = data;
-    mapper77_sync(nes);
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, mut data: u8) {
+        if let Some(byte) =
+            v.prg_bank_byte(((address >> 13) - 4) as usize, (address & 0x1fff) as usize)
+        {
+            data &= byte;
+        }
+        self.latch = data;
+        self.sync(v);
+    }
 }
 pub fn nes_mapper77_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M77Init);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M77StateReapply);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M77Write);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }

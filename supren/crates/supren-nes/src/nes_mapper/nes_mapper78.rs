@@ -2,11 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_cpu::nes_prg_bank_byte;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -17,57 +14,56 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-fn mapper78_is_holy_diver(nes: &Machine) -> bool {
-    nes.rom.rom_crc == 0xba51ac6f_u32
-        || nes.rom.rom_crc == 0x564f7161_u32
-        || nes.rom.rom_crc == 0xe2ab58ba_u32
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, u16::from(nes.rom.prg_rom_size).wrapping_sub(1), nes);
-    if nes.rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper78;
+impl Mapper78 {
+    fn is_holy_diver(&self, v: &MapperView<'_>) -> bool {
+        v.rom.rom_crc == 0xba51ac6f_u32
+            || v.rom.rom_crc == 0x564f7161_u32
+            || v.rom.rom_crc == 0xe2ab58ba_u32
     }
-    let mirror_type = if mapper78_is_holy_diver(nes) {
-        NES_MIRROR_HORIZONTAL
-    } else {
-        NES_MIRROR_ONE_SCREEN0
-    };
-    nes_ppu_screen_mirrors(nes, mirror_type);
 }
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, mut data: u8) {
-    data &= nes_prg_bank_byte(
-        nes,
-        ((address >> 13) - 4) as usize,
-        (address & 0x1fff) as usize,
-    )
-    .unwrap_or(0xff);
-    nes_load_prgrom_16k(0_u8, u16::from(data & 0x7), nes);
-    if nes.rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, u16::from(data >> 4), nes);
+impl MapperHooks for Mapper78 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, u16::from(v.rom.prg_rom_size).wrapping_sub(1));
+        if v.rom.chr_rom_size > 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        }
+        let mirror_type = if self.is_holy_diver(v) {
+            NES_MIRROR_HORIZONTAL
+        } else {
+            NES_MIRROR_ONE_SCREEN0
+        };
+        v.screen_mirrors(mirror_type);
     }
-    if mapper78_is_holy_diver(nes) {
-        nes_ppu_screen_mirrors(
-            nes,
-            if data & 0x8 != 0 {
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, mut data: u8) {
+        data &= v
+            .prg_bank_byte(((address >> 13) - 4) as usize, (address & 0x1fff) as usize)
+            .unwrap_or(0xff);
+        v.load_prgrom_16k(0_u8, u16::from(data & 0x7));
+        if v.rom.chr_rom_size > 0 {
+            v.load_chrrom_8k(0_u8, u16::from(data >> 4));
+        }
+        if self.is_holy_diver(v) {
+            v.screen_mirrors(if data & 0x8 != 0 {
                 NES_MIRROR_VERTICAL
             } else {
                 NES_MIRROR_HORIZONTAL
-            },
-        );
-    } else {
-        nes_ppu_screen_mirrors(
-            nes,
-            if data & 0x8 != 0 {
+            });
+        } else {
+            v.screen_mirrors(if data & 0x8 != 0 {
                 NES_MIRROR_ONE_SCREEN1
             } else {
                 NES_MIRROR_ONE_SCREEN0
-            },
-        );
-    };
+            });
+        };
+    }
 }
 pub fn nes_mapper78_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M78Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M78Write);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }
