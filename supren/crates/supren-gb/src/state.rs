@@ -25,7 +25,8 @@
 //! load the host should drop queued audio and wait for the next drawn frame.
 
 use crate::apu::{
-    ApuCtx, Chan, ChanFreqSweep, ChanLenCtr, ChanVolEnv, NoiseChannel, SquareChannel, WaveChannel,
+    Apu, Channel, FrequencySweep, LengthCounter, NoiseChannel, SquareChannel, VolumeEnvelope,
+    WaveChannel,
 };
 use crate::core::{
     CgbState, CoreFlags, Counters, DirectIo, DisplayState, Gb, Host, IoReg, Mbc, Registers,
@@ -485,26 +486,26 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     bool_field(c, frame_skip);
     u8_field(c, joypad);
 
-    let ApuCtx {
-        chans,
-        vol_l,
-        vol_r,
+    let Apu {
+        channels,
+        volume_left,
+        volume_right,
         audio_mem,
         frame_step,
         cgb_mode,
     } = apu;
     bounded_u8_field(c, frame_step, 7);
     bool_field(c, cgb_mode);
-    for chan in chans.iter_mut() {
-        visit_chan(chan, c);
+    for channel in channels.iter_mut() {
+        visit_channel(channel, c);
     }
-    i32_field(c, vol_l);
-    i32_field(c, vol_r);
+    i32_field(c, volume_left);
+    i32_field(c, volume_right);
     c.block(audio_mem);
 }
 
-fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
-    let Chan {
+fn visit_channel<C: Codec>(channel: &mut Channel, c: &mut C) {
+    let Channel {
         enabled,
         powered,
         on_left,
@@ -521,7 +522,7 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
         square,
         wave,
         noise,
-    } = chan;
+    } = channel;
     for value in [enabled, powered, on_left, on_right] {
         bool_field(c, value);
     }
@@ -532,11 +533,11 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
     u32_field(c, freq_inc);
     i32_field(c, val);
 
-    let ChanLenCtr { enabled, counter } = len;
+    let LengthCounter { enabled, counter } = len;
     bool_field(c, enabled);
     u32_field(c, counter);
 
-    let ChanVolEnv {
+    let VolumeEnvelope {
         step,
         up,
         counter,
@@ -547,7 +548,7 @@ fn visit_chan<C: Codec>(chan: &mut Chan, c: &mut C) {
     u32_field(c, counter);
     u32_field(c, inc);
 
-    let ChanFreqSweep {
+    let FrequencySweep {
         rate,
         shift,
         down,
@@ -634,11 +635,7 @@ impl<H: Host> Gb<H> {
     }
 
     fn cart_ram_len(&mut self) -> u32 {
-        if !self.cart_ram {
-            0
-        } else {
-            self.get_save_size()
-        }
+        if !self.cart_ram { 0 } else { self.save_size() }
     }
 
     /// Streams magic, version, ROM identity, the payload and the checksum.

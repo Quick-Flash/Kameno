@@ -632,7 +632,7 @@ mod tests {
         let mut cached = Box::new(Gb::new(CartHost::new(scratch, pool, store)));
         cached.host.load(layout, RomName::EMPTY).unwrap();
         assert_eq!(cached.init(), GbInitError::NoError);
-        let ram_len = cached.get_save_size() as usize;
+        let ram_len = cached.save_size() as usize;
         let mut save = RomLayout {
             len: 0,
             extents: [Extent::default(); EXTENTS_MAX],

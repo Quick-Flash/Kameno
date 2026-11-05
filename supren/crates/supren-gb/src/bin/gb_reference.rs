@@ -94,7 +94,7 @@ impl state::StateSink for VecSink {
 
 fn start(runner: Runner) -> io::Result<Box<core::Gb<Runner>>> {
     let mut gb = Box::new(core::Gb::new(runner));
-    apu::minigb_apu_audio_init(&mut gb.apu);
+    apu::reset(&mut gb.apu);
     if gb.init() != core::GbInitError::NoError {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -151,7 +151,7 @@ fn sizes() {
     println!(
         "Gb={} apu={} framebuffer={} cart_ram={} u32={} u32={}",
         std::mem::size_of::<core::Gb<Runner>>(),
-        std::mem::size_of::<apu::ApuCtx>(),
+        std::mem::size_of::<apu::Apu>(),
         std::mem::size_of::<[[u16; WIDTH]; HEIGHT]>(),
         RAM_SIZE,
         std::mem::size_of::<u32>(),
@@ -183,7 +183,7 @@ fn run_rom(
     for frame in 1..=frames {
         gb.run_frame();
         let mut samples = [0i16; apu::AUDIO_SAMPLES_TOTAL as usize];
-        apu::minigb_apu_audio_callback(&mut gb.apu, &mut samples);
+        apu::mix_audio(&mut gb.apu, &mut samples);
         for sample in samples {
             pcm_hash = hash_u16(pcm_hash, sample as u16);
         }

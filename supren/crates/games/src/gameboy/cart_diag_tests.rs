@@ -113,7 +113,7 @@ fn miss_bursts() {
     let mut gb = Box::new(Gb::new(CartHost::new(scratch, pool, store)));
     gb.host.load(layout, RomName::EMPTY).unwrap();
     assert_eq!(gb.init(), GbInitError::NoError);
-    let ram_len = gb.get_save_size() as usize;
+    let ram_len = gb.save_size() as usize;
     let mut save = RomLayout {
         len: 0,
         extents: [Extent::default(); EXTENTS_MAX],
@@ -174,7 +174,7 @@ fn host_speed_through_the_page_cache() {
     let mut gb = Box::new(Gb::new(CartHost::new(scratch, pool, store)));
     gb.host.load(layout, RomName::EMPTY).unwrap();
     assert_eq!(gb.init(), GbInitError::NoError);
-    let ram_len = gb.get_save_size() as usize;
+    let ram_len = gb.save_size() as usize;
     let mut save = RomLayout {
         len: 0,
         extents: [Extent::default(); EXTENTS_MAX],

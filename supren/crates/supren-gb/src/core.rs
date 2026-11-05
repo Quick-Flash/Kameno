@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // C2Rust output from Walnut-CGB; see retained upstream MIT license files.
-use crate::apu::{minigb_apu_audio_read, minigb_apu_audio_write};
+use crate::apu::{read_register, write_register};
 
 /// Audio register access through the APU owned by this core.
 
@@ -349,7 +349,7 @@ pub struct Gb<H> {
     pub rtc_latched: [u8; 5],
     pub rtc_real: [u8; 5],
     pub hram_io: [IoReg; 256],
-    pub apu: crate::apu::ApuCtx,
+    pub apu: crate::apu::Apu,
     pub oam: [u8; 160],
     pub vram: [u8; 16384],
     pub wram: [u8; 32768],
@@ -488,7 +488,7 @@ impl<H: Host> Gb<H> {
             display: DisplayState::default(),
             cgb: CgbState::default(),
             direct: DirectIo::default(),
-            apu: crate::apu::ApuCtx::default(),
+            apu: crate::apu::Apu::default(),
         }
     }
 }
@@ -857,7 +857,7 @@ pub const LCD_VERT_LINES: u8 = 154;
 pub const LCD_WIDTH: u8 = 160;
 pub const LCD_HEIGHT: u8 = 144;
 pub const LCD_LINE_CYCLES: u32 = 456;
-pub const LCD_MODE0_HBLANK_MAX_DRUATION: i32 = 204;
+pub const LCD_MODE0_HBLANK_MAX_DURATION: i32 = 204;
 pub const LCD_MODE2_OAM_SCAN_DURATION: i32 = 80;
 pub const LCD_MODE3_LCD_DRAW_MIN_DURATION: u32 = 172;
 pub const LCD_FRAME_CYCLES: u32 = LCD_LINE_CYCLES * LCD_VERT_LINES as u32;
@@ -1140,11 +1140,11 @@ mod lcd_timing_tests {
 impl<H: Host> Gb<H> {
     pub(crate) fn audio_read(&mut self, addr: u16) -> u8 {
         self.catch_up_cpu_timer(self.counter.cpu_bus_cycles.saturating_sub(1));
-        minigb_apu_audio_read(&mut self.apu, addr)
+        read_register(&mut self.apu, addr)
     }
     pub(crate) fn audio_write(&mut self, addr: u16, val: u8) {
         self.catch_up_cpu_timer(self.counter.cpu_bus_cycles.saturating_sub(1));
         self.apu.cgb_mode = self.cgb.cgb_mode;
-        minigb_apu_audio_write(&mut self.apu, addr, val)
+        write_register(&mut self.apu, addr, val)
     }
 }

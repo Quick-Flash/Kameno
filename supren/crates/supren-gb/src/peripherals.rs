@@ -87,7 +87,7 @@ impl<H: Host> Gb<H> {
         self.advance_divider(cycles);
         // The budget stops before frame-sequencer clocks, so only the wave
         // timer and its read window can move here.
-        let wave = &self.apu.chans[2];
+        let wave = &self.apu.channels[2];
         if wave.enabled && wave.powered || wave.wave.read_window != 0 {
             self.host.profile_enter(ProfileZone::Apu);
             self.advance_apu(cycles, divider);

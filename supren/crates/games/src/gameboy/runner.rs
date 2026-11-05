@@ -87,7 +87,7 @@ impl Machine for GbMachine {
             diag::frame_end(profiling);
             super::beam::frame_end();
             let mut samples = [0i16; supren_gb::apu::AUDIO_NSAMPLES as usize];
-            supren_gb::apu::minigb_apu_audio_callback(&mut gb.apu, &mut samples);
+            supren_gb::apu::mix_audio(&mut gb.apu, &mut samples);
             super::audio::push(gb.host.audio(), &samples);
             FRAME_SEQ.fetch_add(1, SeqCst);
             diag::frame_done(us);

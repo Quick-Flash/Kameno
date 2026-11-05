@@ -68,7 +68,7 @@ fn init_core(
     name: RomName,
 ) -> Result<(usize, bool), &'static str> {
     gb.reinit();
-    supren_gb::apu::minigb_apu_audio_init(&mut gb.apu);
+    supren_gb::apu::reset(&mut gb.apu);
     if gb.host.load(layout, name).is_err() {
         return Err("ROM too large");
     }
@@ -77,7 +77,7 @@ fn init_core(
         GbInitError::CartridgeUnsupported => return Err("Cartridge type not supported"),
         GbInitError::InvalidChecksum => return Err("Bad ROM header checksum"),
     }
-    let ram_len = gb.get_save_size() as usize;
+    let ram_len = gb.save_size() as usize;
     let has_rtc = matches!(
         supren_gb::core::Host::rom_read(&mut gb.host, 0x147),
         0x0f | 0x10
@@ -88,7 +88,7 @@ fn init_core(
 /// Bytes of cartridge RAM the loaded ROM's header declares.
 #[panic_boundary(reason = "reads the ROM header through the card cache")]
 fn save_size(gb: &mut Gb<CartHost>) -> usize {
-    gb.get_save_size() as usize
+    gb.save_size() as usize
 }
 
 #[no_panic]
