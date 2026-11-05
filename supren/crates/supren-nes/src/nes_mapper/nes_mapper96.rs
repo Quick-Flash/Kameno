@@ -12,9 +12,7 @@ pub struct Mapper96 {
     pub inner_chr: u8,
     pub last_addr: u16,
 }
-pub const NES_STATE_ERR_IO: i32 = -(3_i32);
 pub const NES_OK: i32 = 0_i32;
-pub const MAPPER96_CHR_RAM_SIZE: i32 = 0x8000_i32;
 impl Mapper96 {
     fn update_chr(&self, v: &mut MapperView<'_>) {
         let register = &*self;

@@ -20,7 +20,6 @@ pub struct Mapper178 {
     pub wram: [u8; 0x8000],
 }
 pub const NES_OK: i32 = 0_i32;
-pub const MAPPER178_WRAM_SIZE: u32 = 0x8000_u32;
 impl Mapper178 {
     fn update(&self, v: &mut MapperView<'_>) {
         let state = *self;

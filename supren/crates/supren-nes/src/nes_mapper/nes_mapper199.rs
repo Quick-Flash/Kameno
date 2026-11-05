@@ -27,7 +27,6 @@ pub struct Mapper199 {
     pub ex_regs: [u8; 4],
 }
 pub const NES_OK: i32 = 0_i32;
-pub const MAPPER199_CHR_RAM_SIZE: u32 = 0x2000_u32;
 impl Mapper199 {
     fn load_chr1k(&self, v: &mut MapperView<'_>, chr_bank_count: u16, slot: u8, page: u16) {
         if page < 8 {
