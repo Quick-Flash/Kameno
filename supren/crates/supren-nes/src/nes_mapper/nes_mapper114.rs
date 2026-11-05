@@ -49,7 +49,7 @@ pub struct mapper114_t {
     pub chr_bank_count: u16,
 }
 pub const NES_OK: i32 = 0_i32;
-static mut mapper114_security: [u8; 8] = [0_u8, 3_u8, 1_u8, 5_u8, 6_u8, 7_u8, 2_u8, 4_u8];
+static mapper114_security: [u8; 8] = [0_u8, 3_u8, 1_u8, 5_u8, 6_u8, 7_u8, 2_u8, 4_u8];
 fn mapper114_load_chr1k(nes: &mut nes, chr_bank_count: u16, slot: u8, bank: u16) {
     if state_ref(&nes.nes_mapper.state).chr_bank_count as u32 > 0_u32 {
         nes_load_chrrom_1k(slot, bank % chr_bank_count, nes);
@@ -242,8 +242,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         40960 => {
             let m = state(&mut nes.nes_mapper.state);
             m.bank_select = (data as u32 & 0xc0_u32
-                // SAFETY: table is never written; read-only access.
-                | unsafe { mapper114_security }[(data as u32 & 0x7_u32) as usize] as u32)
+                | mapper114_security[(data as u32 & 0x7_u32) as usize] as u32)
                 as u8;
             m.ex_regs[1_usize] = 1_u8;
             mapper114_update_banks(nes);

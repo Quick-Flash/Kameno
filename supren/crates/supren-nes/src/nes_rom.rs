@@ -182,7 +182,7 @@ pub(crate) fn nes_rom_apply_mirror_override(nes: &mut nes) {
         _ => {}
     };
 }
-static mut romdb: [nes_romdb_entry_t; 37] = [
+static romdb: [nes_romdb_entry_t; 37] = [
     nes_romdb_entry_t {
         crc32: 0x3f15d20d_u32,
         mapper: 153_u16,
@@ -518,26 +518,24 @@ static mut romdb: [nes_romdb_entry_t; 37] = [
     },
 ];
 pub(crate) fn nes_romdb_apply(nes: &mut nes, crc: u32) {
-    unsafe {
-        nes.nes_rom.rom_crc = crc;
-        let mut i: usize = 0_usize;
-        while i
-            < (::core::mem::size_of::<[nes_romdb_entry_t; 37]>() as usize)
-                .wrapping_div(::core::mem::size_of::<nes_romdb_entry_t>() as usize)
-        {
-            if romdb[i].crc32 == crc {
-                if romdb[i].pal != 0 {
-                    nes_timing_set_pal(nes);
-                }
-                nes.nes_rom.mapper_number = romdb[i].mapper;
-                nes.nes_rom.vrc4d = romdb[i].vrc4d;
-                nes.nes_rom.mirror_override = romdb[i].mirror;
-                nes.nes_rom.mmc1_strict = romdb[i].mmc1_strict;
-                nes.nes_rom.prg_ram = romdb[i].prg_ram;
-                return;
+    nes.nes_rom.rom_crc = crc;
+    let mut i: usize = 0_usize;
+    while i
+        < (::core::mem::size_of::<[nes_romdb_entry_t; 37]>() as usize)
+            .wrapping_div(::core::mem::size_of::<nes_romdb_entry_t>() as usize)
+    {
+        if romdb[i].crc32 == crc {
+            if romdb[i].pal != 0 {
+                nes_timing_set_pal(nes);
             }
-            i = i.wrapping_add(1);
+            nes.nes_rom.mapper_number = romdb[i].mapper;
+            nes.nes_rom.vrc4d = romdb[i].vrc4d;
+            nes.nes_rom.mirror_override = romdb[i].mirror;
+            nes.nes_rom.mmc1_strict = romdb[i].mmc1_strict;
+            nes.nes_rom.prg_ram = romdb[i].prg_ram;
+            return;
         }
+        i = i.wrapping_add(1);
     }
 }
 

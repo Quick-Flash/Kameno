@@ -49,7 +49,7 @@ pub struct mapper208_t {
     pub ex_regs: [u8; 6],
 }
 pub const NES_OK: i32 = 0_i32;
-static mut mapper208_protection_lut: [u8; 256] = [
+static mapper208_protection_lut: [u8; 256] = [
     0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x49_u8,
     0x19_u8, 0x9_u8, 0x59_u8, 0x49_u8, 0x19_u8, 0x9_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8,
     0x59_u8, 0x59_u8, 0x59_u8, 0x59_u8, 0x51_u8, 0x41_u8, 0x11_u8, 0x1_u8, 0x51_u8, 0x41_u8,
@@ -216,10 +216,8 @@ pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         if address as u32 <= 0x57ff_u32 {
             m.ex_regs[4_usize] = data;
         } else {
-            m.ex_regs[(address as u32 & 0x3_u32) as usize] = (data as i32
-                // SAFETY: table is never written; read-only access.
-                ^ unsafe { mapper208_protection_lut }[m.ex_regs[4_usize] as usize] as i32)
-                as u8;
+            m.ex_regs[(address as u32 & 0x3_u32) as usize] =
+                (data as i32 ^ mapper208_protection_lut[m.ex_regs[4_usize] as usize] as i32) as u8;
         }
         return;
     }

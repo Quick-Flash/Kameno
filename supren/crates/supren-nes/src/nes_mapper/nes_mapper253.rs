@@ -49,7 +49,7 @@ pub struct mapper253_t {
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
-static mut mapper253_mirror_tbl: [u32; 4] = [
+static mapper253_mirror_tbl: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
     NES_MIRROR_ONE_SCREEN0,
@@ -90,9 +90,8 @@ fn mapper253_sync(nes: &mut nes) {
         i = i.wrapping_add(1);
     }
     if nes.nes_rom.four_screen == 0 {
-        // SAFETY: table is never written; read-only access.
-        let mirror_type = unsafe { mapper253_mirror_tbl }
-            [((state_ref(&nes.nes_mapper.state).mirror as u32) & 3) as usize];
+        let mirror_type =
+            mapper253_mirror_tbl[((state_ref(&nes.nes_mapper.state).mirror as u32) & 3) as usize];
         nes_ppu_screen_mirrors(nes, mirror_type);
     }
 }

@@ -188,14 +188,13 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         40960 => {
             m.mirroring = (data as u32 & 0x3_u32) as u8;
             if nes.nes_rom.four_screen as i32 == 0_i32 {
-                static mut table: [u32; 4] = [
+                static table: [u32; 4] = [
                     NES_MIRROR_VERTICAL,
                     NES_MIRROR_HORIZONTAL,
                     NES_MIRROR_ONE_SCREEN0,
                     NES_MIRROR_ONE_SCREEN1,
                 ];
-                // SAFETY: table is never written; read-only access.
-                let mirror_type = unsafe { table }[m.mirroring as usize];
+                let mirror_type = table[m.mirroring as usize];
                 nes_ppu_screen_mirrors(nes, mirror_type);
             }
         }

@@ -61,7 +61,7 @@ const fn control_c(control: u8) -> u8 {
     (control >> 4) & 0x01
 }
 pub const NES_OK: i32 = 0_i32;
-static mut nes_mapper1_mirror_table: [u32; 4] = [
+static nes_mapper1_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
     NES_MIRROR_VERTICAL,
@@ -166,8 +166,7 @@ fn nes_mapper_write_control(nes: &mut nes, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
     let old_p: u8 = control_p(m.control);
     m.control = data;
-    // SAFETY: table is never written; read-only access.
-    let mirror_type = unsafe { nes_mapper1_mirror_table }[usize::from(control_m(m.control))];
+    let mirror_type = nes_mapper1_mirror_table[usize::from(control_m(m.control))];
     nes_ppu_screen_mirrors(nes, mirror_type);
     if control_p(state_ref(&nes.nes_mapper.state).control) != old_p {
         nes_mapper_apply_prgbank(nes);
@@ -233,9 +232,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) {
             m.shift = if strict != 0 { 0 } else { 0x10 };
             m.shift_count = 0_u8;
             m.control |= 0x0c;
-            // SAFETY: table is never written; read-only access.
-            let mirror_type =
-                unsafe { nes_mapper1_mirror_table }[usize::from(control_m(m.control))];
+            let mirror_type = nes_mapper1_mirror_table[usize::from(control_m(m.control))];
             nes_ppu_screen_mirrors(nes, mirror_type);
             nes_mapper_apply_prgbank(nes);
         } else {

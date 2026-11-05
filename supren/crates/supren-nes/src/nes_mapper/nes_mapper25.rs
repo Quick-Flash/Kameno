@@ -138,13 +138,13 @@ fn mapper25_write_chr(nes: &mut nes, reg: u16, data: u8) {
         nes,
     );
 }
-static mut vrc4_mirror_table: [u32; 4] = [
+static vrc4_mirror_table: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-static mut vrc4d_mirror_table: [u32; 4] = [
+static vrc4d_mirror_table: [u32; 4] = [
     NES_MIRROR_HORIZONTAL,
     NES_MIRROR_VERTICAL,
     NES_MIRROR_ONE_SCREEN0,
@@ -166,11 +166,9 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             m.mirror = data & 0x3;
             if data != 0xff && nes.nes_rom.four_screen == 0 {
                 let mirror_type = if nes.nes_rom.vrc4d != 0 {
-                    // SAFETY: table is never written; read-only access.
-                    (unsafe { vrc4d_mirror_table })[usize::from(m.mirror)]
+                    vrc4d_mirror_table[usize::from(m.mirror)]
                 } else {
-                    // SAFETY: table is never written; read-only access.
-                    (unsafe { vrc4_mirror_table })[usize::from(m.mirror)]
+                    vrc4_mirror_table[usize::from(m.mirror)]
                 };
                 nes_ppu_screen_mirrors(nes, mirror_type);
             }

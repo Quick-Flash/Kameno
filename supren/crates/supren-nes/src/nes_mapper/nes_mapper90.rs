@@ -210,7 +210,7 @@ fn mapper90_update_chr(nes: &mut nes) {
         }
     };
 }
-static mut jy_mirror_table: [u32; 4] = [
+static jy_mirror_table: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
     NES_MIRROR_ONE_SCREEN0,
@@ -278,8 +278,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             if nes.nes_rom.four_screen == 0 {
                 nes_ppu_screen_mirrors(
                     nes,
-                    // SAFETY: table is never written; read-only access.
-                    (unsafe { jy_mirror_table })[state_ref(&nes.nes_mapper.state).mirror as usize],
+                    jy_mirror_table[state_ref(&nes.nes_mapper.state).mirror as usize],
                 );
             }
         }

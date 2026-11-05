@@ -49,7 +49,7 @@ pub struct mapper121_t {
     pub exp: [u8; 8],
 }
 pub const NES_OK: i32 = 0_i32;
-static mut mapper121_prot_array: [u8; 4] = [0x83_u8, 0x83_u8, 0x42_u8, 0_u8];
+static mapper121_prot_array: [u8; 4] = [0x83_u8, 0x83_u8, 0x42_u8, 0_u8];
 fn mapper121_reverse5(v: u8) -> u8 {
     ((v as u32 & 0x1_u32) << 5_i32
         | (v as u32 & 0x2_u32) << 3_i32
@@ -233,8 +233,7 @@ pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         return;
     }
     state(&mut nes.nes_mapper.state).exp[4_usize] =
-        // SAFETY: table is never written; read-only access.
-        (unsafe { mapper121_prot_array })[(data as u32 & 0x3_u32) as usize];
+        mapper121_prot_array[(data as u32 & 0x3_u32) as usize];
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     if (address as u32) < 0x5000_u32 || address as u32 > 0x5fff_u32 {

@@ -326,15 +326,14 @@ fn mapper176_update_state(nes: &mut nes) {
     mapper176_update_chr(nes);
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    static mut init_values: [u8; 12] = [
+    static init_values: [u8; 12] = [
         0_u8, 2_u8, 4_u8, 5_u8, 6_u8, 7_u8, 0_u8, 1_u8, 0xfe_u8, 0xff_u8, 0xff_u8, 0xff_u8,
     ];
     let m = state(&mut nes.nes_mapper.state);
     m.reset();
     let mut i: u8 = 0_u8;
     while (i as u32) < 12_u32 {
-        // SAFETY: table is never written; read-only access.
-        m.mmc3_regs[i as usize] = unsafe { init_values }[i as usize];
+        m.mmc3_regs[i as usize] = init_values[i as usize];
         i = i.wrapping_add(1);
     }
     m.mmc3_chr_mode = 1_u8;

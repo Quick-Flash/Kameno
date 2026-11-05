@@ -353,10 +353,9 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     mapper187_write_outer(nes, address, data);
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
-    static mut security: [u8; 4] = [0x83_u8, 0x83_u8, 0x42_u8, 0_u8];
+    static security: [u8; 4] = [0x83_u8, 0x83_u8, 0x42_u8, 0_u8];
     if address as u32 >= 0x5000_u32 && address as u32 <= 0x5fff_u32 {
-        // SAFETY: table is never written; read-only access.
-        return unsafe { security }
+        return security
             [(state_ref(&nes.nes_mapper.state).ex_regs[1_usize] as u32 & 0x3_u32) as usize];
     }
     0_u8

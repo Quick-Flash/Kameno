@@ -84,7 +84,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
     }
 }
-static mut vrc7_mirror_table: [u32; 4] = [
+static vrc7_mirror_table: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
     NES_MIRROR_ONE_SCREEN0,
@@ -138,9 +138,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
             if nes.nes_rom.four_screen as i32 == 0_i32 {
                 nes_ppu_screen_mirrors(
                     nes,
-                    // SAFETY: table is never written; read-only access.
-                    (unsafe { vrc7_mirror_table })
-                        [state_ref(&nes.nes_mapper.state).mirror as usize],
+                    vrc7_mirror_table[state_ref(&nes.nes_mapper.state).mirror as usize],
                 );
             }
         }
