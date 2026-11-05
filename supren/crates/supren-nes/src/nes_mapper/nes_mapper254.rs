@@ -55,9 +55,9 @@ fn mapper254_map_chr_ram(nes: &mut nes, slot: usize, bank: u32) {
 fn mapper254_update_banks(nes: &mut nes) {
     let m = state_ref(&nes.nes_mapper.state);
     let prg_mode = m.bank_select >> 6 & 1;
-    let last: u8 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
-    let slast: u8 = (m.prg_bank_count as u32).wrapping_sub(2_u32) as u8;
-    if prg_mode as u32 == 0_u32 {
+    let last: u8 = m.prg_bank_count.wrapping_sub(1);
+    let slast: u8 = m.prg_bank_count.wrapping_sub(2);
+    if prg_mode == 0 {
         let m = state_ref(&nes.nes_mapper.state);
         nes_load_prgrom_8k(
             0_u8,
@@ -89,7 +89,7 @@ fn mapper254_update_banks(nes: &mut nes) {
         nes_load_prgrom_8k(3_u8, last as u16, nes);
     }
     let chr_mode = state_ref(&nes.nes_mapper.state).bank_select >> 7;
-    if chr_mode as u32 == 0_u32 {
+    if chr_mode == 0 {
         let m = state_ref(&nes.nes_mapper.state);
         let bank0 = u32::from(m.bank_values[0]);
         let bank1 = u32::from(m.bank_values[1]);
@@ -142,19 +142,19 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper254_update_banks(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xe001_u32 {
+    match address & 0xe001 {
         32768 => {
             state(&mut nes.nes_mapper.state).bank_select = data;
             mapper254_update_banks(nes);
         }
         32769 => {
             let m = state(&mut nes.nes_mapper.state);
-            let reg: u8 = (m.bank_select as u32 & 0x7_u32) as u8;
+            let reg: u8 = m.bank_select & 0x7;
             m.bank_values[reg as usize] = data;
             mapper254_update_banks(nes);
         }
         40960 => {
-            state(&mut nes.nes_mapper.state).mirroring = (data as u32 & 1_u32) as u8;
+            state(&mut nes.nes_mapper.state).mirroring = data & 1;
             if nes.nes_rom.four_screen == 0 {
                 nes_ppu_screen_mirrors(
                     nes,
@@ -183,7 +183,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     };
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 == 0x6001_u32 {
+    if address == 0x6001 {
         state(&mut nes.nes_mapper.state).security_reg = data;
     }
 }

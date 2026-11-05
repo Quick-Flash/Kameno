@@ -49,17 +49,17 @@ fn mapper255_sync(nes: &mut nes) {
     } else {
         nes_load_prgrom_32k(
             0_u8,
-            (state_ref(&nes.nes_mapper.state).prg as i32 >> 1_i32) as u16,
+            u16::from(state_ref(&nes.nes_mapper.state).prg >> 1),
             nes,
         );
     }
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, state_ref(&nes.nes_mapper.state).chr as u16, nes);
     }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if state_ref(&nes.nes_mapper.state).mirr as i32 != 0 {
+            (if state_ref(&nes.nes_mapper.state).mirr != 0 {
                 NES_MIRROR_HORIZONTAL as i32
             } else {
                 NES_MIRROR_VERTICAL as i32
@@ -79,23 +79,21 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    let bank: u8 = ((address as i32 >> 14_i32) as u32 & 0x1_u32) as u8;
-    m.mirr = ((address as i32 >> 13_i32) as u32 & 0x1_u32) as u8;
-    m.mode = ((address as i32 >> 12_i32) as u32 & 0x1_u32) as u8;
-    m.chr = (address as u32 & 0x3f_u32 | ((bank as i32) << 6_i32) as u8 as u32) as u8;
-    m.prg =
-        ((address as i32 >> 6_i32) as u32 & 0x3f_u32 | ((bank as i32) << 6_i32) as u8 as u32) as u8;
+    let bank: u8 = ((address >> 14) & 0x1) as u8;
+    m.mirr = ((address >> 13) & 0x1) as u8;
+    m.mode = ((address >> 12) & 0x1) as u8;
+    m.chr = (address as u32 & 0x3f_u32 | (bank << 6) as u32) as u8;
+    m.prg = ((address as i32 >> 6_i32) as u32 & 0x3f_u32 | (bank << 6) as u32) as u8;
     mapper255_sync(nes);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0x800_u32 != 0 {
-        state(&mut nes.nes_mapper.state).extra_ram[(address as u32 & 0x3_u32) as usize] =
-            (data as u32 & 0xf_u32) as u8;
+    if address & 0x800 != 0 {
+        state(&mut nes.nes_mapper.state).extra_ram[usize::from(address & 0x3)] = data & 0xf;
     }
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
-    if address as u32 & 0x800_u32 != 0 {
-        return state_ref(&nes.nes_mapper.state).extra_ram[(address as u32 & 0x3_u32) as usize];
+    if address & 0x800 != 0 {
+        return state_ref(&nes.nes_mapper.state).extra_ram[usize::from(address & 0x3)];
     }
     0_u8
 }

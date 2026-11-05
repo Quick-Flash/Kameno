@@ -56,42 +56,39 @@ static mapper253_mirror_tbl: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 fn mapper253_sync(nes: &mut nes) {
-    let prg_banks: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
-    if prg_banks as u32 == 0_u32 {
+    let prg_banks: u16 = nes.nes_rom.prg_rom_size.wrapping_mul(2);
+    if prg_banks == 0 {
         return;
     }
     nes_load_prgrom_8k(
         0_u8,
-        (state_ref(&nes.nes_mapper.state).prg[0_usize] as i32 % prg_banks as i32) as u16,
+        u16::from(state_ref(&nes.nes_mapper.state).prg[0_usize]) % prg_banks,
         nes,
     );
     nes_load_prgrom_8k(
         1_u8,
-        (state_ref(&nes.nes_mapper.state).prg[1_usize] as i32 % prg_banks as i32) as u16,
+        u16::from(state_ref(&nes.nes_mapper.state).prg[1_usize]) % prg_banks,
         nes,
     );
-    nes_load_prgrom_8k(2_u8, (prg_banks as u32).wrapping_sub(2_u32) as u16, nes);
-    nes_load_prgrom_8k(3_u8, (prg_banks as u32).wrapping_sub(1_u32) as u16, nes);
-    let chr_banks: u16 = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16;
+    nes_load_prgrom_8k(2_u8, prg_banks.wrapping_sub(2), nes);
+    nes_load_prgrom_8k(3_u8, prg_banks.wrapping_sub(1), nes);
+    let chr_banks: u16 = nes.nes_rom.chr_rom_size.wrapping_mul(8);
     let mut i: u8 = 0_u8;
-    while (i as u32) < 8_u32 {
+    while i < 8 {
         let m = state_ref(&nes.nes_mapper.state);
-        let chr: u16 =
-            (m.chrlo[i as usize] as i32 | (m.chrhi[i as usize] as u16 as i32) << 8_i32) as u16;
-        if (m.chrlo[i as usize] as u32 == 4_u32 || m.chrlo[i as usize] as u32 == 5_u32)
-            && m.vlock == 0
-        {
+        let chr: u16 = u16::from(m.chrlo[i as usize]) | (m.chrhi[i as usize] as u16) << 8;
+        if (m.chrlo[i as usize] == 4 || m.chrlo[i as usize] == 5) && m.vlock == 0 {
             let slot = usize::from(i);
             nes.chr_offsets[slot] = u32::from(chr & 1) * 1024;
             nes.nes_ppu.banks.pattern[i as usize] = crate::nes::PpuPatternBank::Delegated;
-        } else if chr_banks as u32 > 0_u32 {
-            nes_load_chrrom_1k(i, (chr as i32 % chr_banks as i32) as u16, nes);
+        } else if chr_banks > 0 {
+            nes_load_chrrom_1k(i, chr % chr_banks, nes);
         }
         i = i.wrapping_add(1);
     }
     if nes.nes_rom.four_screen == 0 {
         let mirror_type =
-            mapper253_mirror_tbl[((state_ref(&nes.nes_mapper.state).mirror as u32) & 3) as usize];
+            mapper253_mirror_tbl[usize::from(state_ref(&nes.nes_mapper.state).mirror & 3)];
         nes_ppu_screen_mirrors(nes, mirror_type);
     }
 }
@@ -111,30 +108,28 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    if address as u32 >= 0xb000_u32 && address as u32 <= 0xe00c_u32 {
-        let ind: u8 = (((address as u32 & 8_u32 | (address as i32 >> 8_i32) as u32) >> 3_u32)
-            .wrapping_add(2_u32)
-            & 7_u32) as u8;
-        let sar: u8 = (address as u32 & 4_u32) as u8;
+    if (0xb000..=0xe00c).contains(&address) {
+        let ind: u8 = (((address & 8 | (address >> 8)) >> 3).wrapping_add(2) & 7) as u8;
+        let sar: u8 = (address & 4) as u8;
         let clo: u8;
         if sar != 0 {
-            clo = (m.chrlo[ind as usize] as u32 & 0xf_u32 | (data as u32 & 0xf_u32) << 4_u32) as u8;
-            m.chrhi[ind as usize] = (data as i32 >> 4_u32) as u8;
+            clo = m.chrlo[ind as usize] & 0xf | (data & 0xf) << 4;
+            m.chrhi[ind as usize] = data >> 4;
         } else {
-            clo = (m.chrlo[ind as usize] as u32 & 0xf0_u32 | data as u32 & 0xf_u32) as u8;
+            clo = m.chrlo[ind as usize] & 0xf0 | data & 0xf;
         }
         m.chrlo[ind as usize] = clo;
-        if ind as u32 == 0_u32 {
-            if clo as u32 == 0xc8_u32 {
+        if ind == 0 {
+            if clo == 0xc8 {
                 m.vlock = 0_u8;
-            } else if clo as u32 == 0x88_u32 {
+            } else if clo == 0x88 {
                 m.vlock = 1_u8;
             }
         }
         mapper253_sync(nes);
         return;
     }
-    match address as i32 {
+    match address {
         32784 => {
             m.prg[0_usize] = data;
             mapper253_sync(nes);
@@ -144,26 +139,22 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             mapper253_sync(nes);
         }
         37888 => {
-            m.mirror = (data as u32 & 3_u32) as u8;
+            m.mirror = data & 3;
             mapper253_sync(nes);
         }
         61440 => {
             nes.nes_cpu.irq_pending = 0_u8;
-            m.irq_latch = (m.irq_latch as u32 & 0xf0_u32 | data as u32 & 0xf_u32) as u8;
+            m.irq_latch = m.irq_latch & 0xf0 | data & 0xf;
         }
         61444 => {
             nes.nes_cpu.irq_pending = 0_u8;
-            m.irq_latch = (m.irq_latch as u32 & 0xf_u32 | (data as u32 & 0xf_u32) << 4_u32) as u8;
+            m.irq_latch = m.irq_latch & 0xf | (data & 0xf) << 4;
         }
         61448 => {
             nes.nes_cpu.irq_pending = 0_u8;
             m.irq_clock = 0_u32;
             m.irq_counter = m.irq_latch as u16;
-            m.irq_enable = (if data as u32 & 2_u32 != 0 {
-                1_u32
-            } else {
-                0_u32
-            }) as u8;
+            m.irq_enable = (if data & 2 != 0 { 1_u32 } else { 0_u32 }) as u8;
         }
         _ => {}
     };
@@ -183,7 +174,7 @@ pub(crate) fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
             .wrapping_sub(341_u32);
         let m = state(&mut nes.nes_mapper.state);
         m.irq_counter = m.irq_counter.wrapping_add(1);
-        if state_ref(&nes.nes_mapper.state).irq_counter as u32 & 0x100_u32 != 0 {
+        if state_ref(&nes.nes_mapper.state).irq_counter & 0x100 != 0 {
             nes_cpu_irq(nes);
             let m = state(&mut nes.nes_mapper.state);
             m.irq_counter = m.irq_latch as u16;
