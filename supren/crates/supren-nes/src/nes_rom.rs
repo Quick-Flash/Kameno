@@ -140,7 +140,7 @@ pub const NES_OK: i32 = 0_i32;
 pub const NES_ERROR: i32 = -(1_i32);
 pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     for byte in data {
-        crc ^= *byte as u32;
+        crc ^= u32::from(*byte);
         let mut j: i32 = 0_i32;
         while j < 8_i32 {
             crc = crc >> 1_u32 ^ 0xedb88320_u32 & -((crc & 1_u32) as i32) as u32;
@@ -166,7 +166,7 @@ pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u
 }
 
 pub(crate) fn nes_rom_apply_mirror_override(nes: &mut nes) {
-    match nes.nes_rom.mirror_override as i32 {
+    match nes.nes_rom.mirror_override {
         1 => {
             nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
         }
@@ -520,9 +520,8 @@ static romdb: [nes_romdb_entry_t; 37] = [
 pub(crate) fn nes_romdb_apply(nes: &mut nes, crc: u32) {
     nes.nes_rom.rom_crc = crc;
     let mut i: usize = 0_usize;
-    while i
-        < (::core::mem::size_of::<[nes_romdb_entry_t; 37]>() as usize)
-            .wrapping_div(::core::mem::size_of::<nes_romdb_entry_t>() as usize)
+    while i < ::core::mem::size_of::<[nes_romdb_entry_t; 37]>()
+        .wrapping_div(::core::mem::size_of::<nes_romdb_entry_t>())
     {
         if romdb[i].crc32 == crc {
             if romdb[i].pal != 0 {
