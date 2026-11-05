@@ -216,7 +216,11 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
         }
         24576 => {
             #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-            if nes.nes_rom.mapper_number == 1 && unsafe { nes_mapper1_wram_enabled(nes) } == 0 {
+            if matches!(
+                nes.nes_mapper.state,
+                crate::mapper_state::MapperState::Mapper1(_)
+            ) && unsafe { nes_mapper1_wram_enabled(nes) } == 0
+            {
                 return 0;
             }
             if let Some(read_sram) = nes.nes_mapper.mapper_read_sram {
@@ -554,7 +558,11 @@ fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
         24576 => {
             #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
             // SAFETY: mapper 1 state exists when mapper number is 1.
-            if (nes).nes_rom.mapper_number == 1 && unsafe { nes_mapper1_wram_enabled(nes) } == 0 {
+            if matches!(
+                nes.nes_mapper.state,
+                crate::mapper_state::MapperState::Mapper1(_)
+            ) && unsafe { nes_mapper1_wram_enabled(nes) } == 0
+            {
                 return;
             }
             let mapper_sram = (nes).nes_mapper.mapper_sram;

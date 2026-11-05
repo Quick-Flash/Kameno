@@ -378,7 +378,10 @@ pub(crate) unsafe fn nes_read_ppu_register(nes: &mut nes, address: u16) -> u8 {
             ppu.v.bits()
         };
         #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-        if nes.nes_rom.mapper_number == 4 {
+        if matches!(
+            nes.nes_mapper.state,
+            crate::mapper_state::MapperState::Mapper4(_)
+        ) {
             nes_mapper4_ppu_address(nes, mapper_address);
         }
         data
@@ -517,7 +520,12 @@ pub(crate) unsafe fn nes_write_ppu_register_mapped(nes: &mut nes, address: u16, 
                     }
                 };
                 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-                if mapper_update && nes.nes_rom.mapper_number == 4 {
+                if mapper_update
+                    && matches!(
+                        nes.nes_mapper.state,
+                        crate::mapper_state::MapperState::Mapper4(_)
+                    )
+                {
                     nes_mapper4_ppu_address(nes, mapper_address);
                 }
                 if mapper_update {
@@ -532,7 +540,10 @@ pub(crate) unsafe fn nes_write_ppu_register_mapped(nes: &mut nes, address: u16, 
                 );
                 let mapper_address = ppu.v.bits();
                 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-                if nes.nes_rom.mapper_number == 4 {
+                if matches!(
+                    nes.nes_mapper.state,
+                    crate::mapper_state::MapperState::Mapper4(_)
+                ) {
                     nes_mapper4_ppu_address(nes, mapper_address);
                 }
             }
