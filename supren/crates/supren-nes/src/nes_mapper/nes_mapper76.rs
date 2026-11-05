@@ -30,7 +30,7 @@ pub struct mapper76_t {
     pub prg: [u8; 2],
 }
 pub const NES_OK: i32 = 0_i32;
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper76_t {
         reg_select: 0,
         chr: [0; 6],
@@ -54,7 +54,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     };
 }
 #[inline]
-unsafe fn mapper76_load_chr_2k(nes: &mut nes, slot: u8, bank: u8) {
+fn mapper76_load_chr_2k(nes: &mut nes, slot: u8, bank: u8) {
     let base: u16 = (bank as u16 as u32).wrapping_mul(2_u32) as u16;
     nes_load_chrrom_1k((slot as u32).wrapping_mul(2_u32) as u8, base, nes);
     nes_load_chrrom_1k(
@@ -63,43 +63,41 @@ unsafe fn mapper76_load_chr_2k(nes: &mut nes, slot: u8, bank: u8) {
         nes,
     );
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        if address as u32 & 1_u32 != 0 {
-            let bank: u8 = (data as u32 & 0x3f_u32) as u8;
-            match state_ref(&nes.nes_mapper.state).reg_select {
-                2 => {
-                    state(&mut nes.nes_mapper.state).chr[2_usize] = bank;
-                    mapper76_load_chr_2k(nes, 0_u8, bank);
-                }
-                3 => {
-                    state(&mut nes.nes_mapper.state).chr[3_usize] = bank;
-                    mapper76_load_chr_2k(nes, 1_u8, bank);
-                }
-                4 => {
-                    state(&mut nes.nes_mapper.state).chr[4_usize] = bank;
-                    mapper76_load_chr_2k(nes, 2_u8, bank);
-                }
-                5 => {
-                    state(&mut nes.nes_mapper.state).chr[5_usize] = bank;
-                    mapper76_load_chr_2k(nes, 3_u8, bank);
-                }
-                6 => {
-                    state(&mut nes.nes_mapper.state).prg[0_usize] = bank;
-                    nes_load_prgrom_8k(0_u8, bank as u16, nes);
-                }
-                7 => {
-                    state(&mut nes.nes_mapper.state).prg[1_usize] = bank;
-                    nes_load_prgrom_8k(1_u8, bank as u16, nes);
-                }
-                _ => {}
+pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+    if address as u32 & 1_u32 != 0 {
+        let bank: u8 = (data as u32 & 0x3f_u32) as u8;
+        match state_ref(&nes.nes_mapper.state).reg_select {
+            2 => {
+                state(&mut nes.nes_mapper.state).chr[2_usize] = bank;
+                mapper76_load_chr_2k(nes, 0_u8, bank);
             }
-        } else {
-            state(&mut nes.nes_mapper.state).reg_select = (data as u32 & 0x7_u32) as u8;
-        };
-    }
+            3 => {
+                state(&mut nes.nes_mapper.state).chr[3_usize] = bank;
+                mapper76_load_chr_2k(nes, 1_u8, bank);
+            }
+            4 => {
+                state(&mut nes.nes_mapper.state).chr[4_usize] = bank;
+                mapper76_load_chr_2k(nes, 2_u8, bank);
+            }
+            5 => {
+                state(&mut nes.nes_mapper.state).chr[5_usize] = bank;
+                mapper76_load_chr_2k(nes, 3_u8, bank);
+            }
+            6 => {
+                state(&mut nes.nes_mapper.state).prg[0_usize] = bank;
+                nes_load_prgrom_8k(0_u8, bank as u16, nes);
+            }
+            7 => {
+                state(&mut nes.nes_mapper.state).prg[1_usize] = bank;
+                nes_load_prgrom_8k(1_u8, bank as u16, nes);
+            }
+            _ => {}
+        }
+    } else {
+        state(&mut nes.nes_mapper.state).reg_select = (data as u32 & 0x7_u32) as u8;
+    };
 }
-pub unsafe fn nes_mapper76_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper76_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M76Init);
     nes.nes_mapper.mapper_deinit = None;
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M76Write);

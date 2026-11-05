@@ -372,28 +372,26 @@ fn nes_write_ppu_memory(nes: &mut nes, data: u8) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_read_ppu_register")
 )]
-pub(crate) unsafe fn nes_read_ppu_register(nes: &mut nes, address: u16) -> u8 {
-    unsafe {
-        if address & 0x7 != 7 {
-            return nes_read_ppu_register_state(&mut nes.nes_ppu, address);
-        }
-        let data = nes_read_ppu_memory(nes);
-        let mapper_address = {
-            let ppu = &mut nes.nes_ppu;
-            ppu.v = crate::registers::PpuAddress::from_bits(
-                ppu.v.bits().wrapping_add(ppu.control.address_increment()),
-            );
-            ppu.v.bits()
-        };
-        #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-        if matches!(
-            nes.nes_mapper.state,
-            crate::mapper_state::MapperState::Mapper4(_)
-        ) {
-            nes_mapper4_ppu_address(nes, mapper_address);
-        }
-        data
+pub(crate) fn nes_read_ppu_register(nes: &mut nes, address: u16) -> u8 {
+    if address & 0x7 != 7 {
+        return nes_read_ppu_register_state(&mut nes.nes_ppu, address);
     }
+    let data = nes_read_ppu_memory(nes);
+    let mapper_address = {
+        let ppu = &mut nes.nes_ppu;
+        ppu.v = crate::registers::PpuAddress::from_bits(
+            ppu.v.bits().wrapping_add(ppu.control.address_increment()),
+        );
+        ppu.v.bits()
+    };
+    #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
+    if matches!(
+        nes.nes_mapper.state,
+        crate::mapper_state::MapperState::Mapper4(_)
+    ) {
+        nes_mapper4_ppu_address(nes, mapper_address);
+    }
+    data
 }
 
 #[inline(always)]
@@ -492,18 +490,16 @@ pub(crate) fn nes_write_ppu_register_state(
 }
 
 #[cfg(test)]
-pub(crate) unsafe fn nes_write_ppu_register(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        if nes_write_ppu_register_state(
-            &mut nes.nes_ppu,
-            &mut nes.nes_cpu.irq_nmi_delay,
-            address,
-            data,
-        ) {
-            return;
-        }
-        nes_write_ppu_register_mapped(nes, address, data);
+pub(crate) fn nes_write_ppu_register(nes: &mut nes, address: u16, data: u8) {
+    if nes_write_ppu_register_state(
+        &mut nes.nes_ppu,
+        &mut nes.nes_cpu.irq_nmi_delay,
+        address,
+        data,
+    ) {
+        return;
     }
+    nes_write_ppu_register_mapped(nes, address, data);
 }
 
 #[cfg(test)]
@@ -511,56 +507,54 @@ pub(crate) unsafe fn nes_write_ppu_register(nes: &mut nes, address: u16, data: u
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_write_ppu_register")
 )]
-pub(crate) unsafe fn nes_write_ppu_register_mapped(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        match address & 0x7 {
-            6 => {
-                let (mapper_update, mapper_address) = {
-                    let ppu = &mut nes.nes_ppu;
-                    if ppu.scroll_latch.second_write() {
-                        ppu.t = crate::registers::PpuAddress::from_bits(
-                            (ppu.t.bits() & 0xff00) | u16::from(data),
-                        );
-                        ppu.v = crate::registers::PpuAddress::from_bits(ppu.t.bits());
-                        (true, ppu.v.bits())
-                    } else {
-                        ppu.t = crate::registers::PpuAddress::from_bits(
-                            (ppu.t.bits() & 0xff) | (u16::from(data & 0x3f) << 8),
-                        );
-                        ppu.scroll_latch.set_second_write(true);
-                        (false, 0)
-                    }
-                };
-                #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-                if mapper_update
-                    && matches!(
-                        nes.nes_mapper.state,
-                        crate::mapper_state::MapperState::Mapper4(_)
-                    )
-                {
-                    nes_mapper4_ppu_address(nes, mapper_address);
-                }
-                if mapper_update {
-                    nes.nes_ppu.scroll_latch.set_second_write(false);
-                }
-            }
-            7 => {
-                nes_write_ppu_memory(nes, data);
+pub(crate) fn nes_write_ppu_register_mapped(nes: &mut nes, address: u16, data: u8) {
+    match address & 0x7 {
+        6 => {
+            let (mapper_update, mapper_address) = {
                 let ppu = &mut nes.nes_ppu;
-                ppu.v = crate::registers::PpuAddress::from_bits(
-                    ppu.v.bits().wrapping_add(ppu.control.address_increment()),
-                );
-                let mapper_address = ppu.v.bits();
-                #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
-                if matches!(
+                if ppu.scroll_latch.second_write() {
+                    ppu.t = crate::registers::PpuAddress::from_bits(
+                        (ppu.t.bits() & 0xff00) | u16::from(data),
+                    );
+                    ppu.v = crate::registers::PpuAddress::from_bits(ppu.t.bits());
+                    (true, ppu.v.bits())
+                } else {
+                    ppu.t = crate::registers::PpuAddress::from_bits(
+                        (ppu.t.bits() & 0xff) | (u16::from(data & 0x3f) << 8),
+                    );
+                    ppu.scroll_latch.set_second_write(true);
+                    (false, 0)
+                }
+            };
+            #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
+            if mapper_update
+                && matches!(
                     nes.nes_mapper.state,
                     crate::mapper_state::MapperState::Mapper4(_)
-                ) {
-                    nes_mapper4_ppu_address(nes, mapper_address);
-                }
+                )
+            {
+                nes_mapper4_ppu_address(nes, mapper_address);
             }
-            _ => {}
+            if mapper_update {
+                nes.nes_ppu.scroll_latch.set_second_write(false);
+            }
         }
+        7 => {
+            nes_write_ppu_memory(nes, data);
+            let ppu = &mut nes.nes_ppu;
+            ppu.v = crate::registers::PpuAddress::from_bits(
+                ppu.v.bits().wrapping_add(ppu.control.address_increment()),
+            );
+            let mapper_address = ppu.v.bits();
+            #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
+            if matches!(
+                nes.nes_mapper.state,
+                crate::mapper_state::MapperState::Mapper4(_)
+            ) {
+                nes_mapper4_ppu_address(nes, mapper_address);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -576,7 +570,7 @@ static nes_mirror_table: [[u8; 4]; 6] = [
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_ppu_screen_mirrors")
 )]
-pub(crate) unsafe fn nes_ppu_screen_mirrors(nes: &mut nes, mut mirror_type: u32) {
+pub(crate) fn nes_ppu_screen_mirrors(nes: &mut nes, mut mirror_type: u32) {
     if mirror_type == NES_MIRROR_AUTO {
         if nes.nes_rom.four_screen != 0 {
             mirror_type = NES_MIRROR_FOUR_SCREEN;
@@ -594,10 +588,8 @@ pub(crate) unsafe fn nes_ppu_screen_mirrors(nes: &mut nes, mut mirror_type: u32)
         nametables[index] = PpuNameBank::Vram(mirror);
     }
 }
-pub(crate) unsafe fn nes_ppu_init(nes: &mut nes) {
-    unsafe {
-        nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
-    }
+pub(crate) fn nes_ppu_init(nes: &mut nes) {
+    nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
 }
 
 #[cfg(test)]
@@ -668,95 +660,91 @@ mod host_chr_tests {
 
     #[test]
     fn ppudata_buffers_chr_reads_blocks_rom_writes_and_keeps_nametable_io() {
-        unsafe {
-            let mut context = nes::nes_init();
-            let chr = Rc::new(RefCell::new(MockChr {
-                bytes: [0; 8192],
-                writes: 0,
-            }));
-            chr.borrow_mut().bytes[0x123] = 0x9a;
-            ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
-            context.bus.host = Some(&BUS);
-            context.nes_ppu.buffer = 0x45;
-            context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0x0123);
-            context.nes_rom.chr_rom_size = 1;
-            // Install delegated CHR banks through the same loader as mapper setup.
-            assert_eq!(
-                crate::nes_mapper::nes_load_chrrom_8k(0, 0, &mut context),
-                crate::nes_mapper::NES_STREAM_OK
-            );
+        let mut context = nes::nes_init();
+        let chr = Rc::new(RefCell::new(MockChr {
+            bytes: [0; 8192],
+            writes: 0,
+        }));
+        chr.borrow_mut().bytes[0x123] = 0x9a;
+        ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
+        context.bus.host = Some(&BUS);
+        context.nes_ppu.buffer = 0x45;
+        context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0x0123);
+        context.nes_rom.chr_rom_size = 1;
+        // Install delegated CHR banks through the same loader as mapper setup.
+        assert_eq!(
+            crate::nes_mapper::nes_load_chrrom_8k(0, 0, &mut context),
+            crate::nes_mapper::NES_STREAM_OK
+        );
 
-            assert_eq!(nes_read_ppu_memory(&mut context), 0x45);
-            assert_eq!(context.nes_ppu.buffer, 0x9a);
-            nes_write_ppu_memory(&mut context, 0x31);
-            assert_eq!(chr.borrow().writes, 0);
+        assert_eq!(nes_read_ppu_memory(&mut context), 0x45);
+        assert_eq!(context.nes_ppu.buffer, 0x9a);
+        nes_write_ppu_memory(&mut context, 0x31);
+        assert_eq!(chr.borrow().writes, 0);
 
-            context.nes_rom.chr_rom_size = 0;
-            nes_write_ppu_memory(&mut context, 0x31);
-            assert_eq!(chr.borrow().writes, 1);
-            assert_eq!(chr.borrow().bytes[0x123], 0x31);
+        context.nes_rom.chr_rom_size = 0;
+        nes_write_ppu_memory(&mut context, 0x31);
+        assert_eq!(chr.borrow().writes, 1);
+        assert_eq!(chr.borrow().bytes[0x123], 0x31);
 
-            nes_ppu_init(&mut context);
-            context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0x2000);
-            nes_write_ppu_memory(&mut context, 0xa7);
-            assert_eq!(context.nes_ppu.ppu_vram[0][0], 0xa7);
-            context.nes_ppu.buffer = 0x22;
-            assert_eq!(nes_read_ppu_memory(&mut context), 0x22);
-            assert_eq!(context.nes_ppu.buffer, 0xa7);
+        nes_ppu_init(&mut context);
+        context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0x2000);
+        nes_write_ppu_memory(&mut context, 0xa7);
+        assert_eq!(context.nes_ppu.ppu_vram[0][0], 0xa7);
+        context.nes_ppu.buffer = 0x22;
+        assert_eq!(nes_read_ppu_memory(&mut context), 0x22);
+        assert_eq!(context.nes_ppu.buffer, 0xa7);
 
-            nes::nes_deinit(context);
-        }
+        nes::nes_deinit(context);
     }
 
     #[test]
     fn ppu_register_scroll_status_nmi_and_data_increment_semantics() {
-        unsafe {
-            let mut context = nes::nes_init();
+        let mut context = nes::nes_init();
 
-            nes_write_ppu_register(&mut context, 0x2005, 0x2d);
-            assert_eq!(context.nes_ppu.t.coarse_x(), 5);
-            assert_eq!(context.nes_ppu.scroll_latch.fine_x(), 5);
-            assert!(context.nes_ppu.scroll_latch.second_write());
-            nes_write_ppu_register(&mut context, 0x2005, 0x6f);
-            assert_eq!(context.nes_ppu.t.fine_y(), 7);
-            assert_eq!(context.nes_ppu.t.coarse_y(), 13);
-            assert!(!context.nes_ppu.scroll_latch.second_write());
+        nes_write_ppu_register(&mut context, 0x2005, 0x2d);
+        assert_eq!(context.nes_ppu.t.coarse_x(), 5);
+        assert_eq!(context.nes_ppu.scroll_latch.fine_x(), 5);
+        assert!(context.nes_ppu.scroll_latch.second_write());
+        nes_write_ppu_register(&mut context, 0x2005, 0x6f);
+        assert_eq!(context.nes_ppu.t.fine_y(), 7);
+        assert_eq!(context.nes_ppu.t.coarse_y(), 13);
+        assert!(!context.nes_ppu.scroll_latch.second_write());
 
-            nes_write_ppu_register(&mut context, 0x2006, 0x3f);
-            assert_eq!(context.nes_ppu.t.bits(), 0x3fa5);
-            assert!(context.nes_ppu.scroll_latch.second_write());
-            nes_write_ppu_register(&mut context, 0x2006, 0xff);
-            assert_eq!(context.nes_ppu.t.bits(), 0x3fff);
-            assert_eq!(context.nes_ppu.v.bits(), 0x3fff);
-            assert!(!context.nes_ppu.scroll_latch.second_write());
+        nes_write_ppu_register(&mut context, 0x2006, 0x3f);
+        assert_eq!(context.nes_ppu.t.bits(), 0x3fa5);
+        assert!(context.nes_ppu.scroll_latch.second_write());
+        nes_write_ppu_register(&mut context, 0x2006, 0xff);
+        assert_eq!(context.nes_ppu.t.bits(), 0x3fff);
+        assert_eq!(context.nes_ppu.v.bits(), 0x3fff);
+        assert!(!context.nes_ppu.scroll_latch.second_write());
 
-            context.nes_ppu.status = crate::registers::PpuStatus::from_bits(0xff);
-            context.nes_ppu.scroll_latch.set_second_write(true);
-            assert_eq!(nes_read_ppu_register(&mut context, 0x2002), 0xff);
-            assert_eq!(context.nes_ppu.status.bits(), 0x7f);
-            assert!(!context.nes_ppu.scroll_latch.second_write());
+        context.nes_ppu.status = crate::registers::PpuStatus::from_bits(0xff);
+        context.nes_ppu.scroll_latch.set_second_write(true);
+        assert_eq!(nes_read_ppu_register(&mut context, 0x2002), 0xff);
+        assert_eq!(context.nes_ppu.status.bits(), 0x7f);
+        assert!(!context.nes_ppu.scroll_latch.second_write());
 
-            context.nes_ppu.status = crate::registers::PpuStatus::from_bits(0x80);
-            context.nes_cpu.irq_nmi_delay = 0;
-            nes_write_ppu_register(&mut context, 0x2000, 0x80);
-            assert_eq!(context.nes_cpu.irq_nmi_delay, 1);
-            context.nes_cpu.irq_nmi_delay = 0;
-            nes_write_ppu_register(&mut context, 0x2000, 0x80);
-            assert_eq!(context.nes_cpu.irq_nmi_delay, 0);
-            nes_write_ppu_register(&mut context, 0x2000, 0);
-            nes_write_ppu_register(&mut context, 0x2000, 0x80);
-            assert_eq!(context.nes_cpu.irq_nmi_delay, 1);
+        context.nes_ppu.status = crate::registers::PpuStatus::from_bits(0x80);
+        context.nes_cpu.irq_nmi_delay = 0;
+        nes_write_ppu_register(&mut context, 0x2000, 0x80);
+        assert_eq!(context.nes_cpu.irq_nmi_delay, 1);
+        context.nes_cpu.irq_nmi_delay = 0;
+        nes_write_ppu_register(&mut context, 0x2000, 0x80);
+        assert_eq!(context.nes_cpu.irq_nmi_delay, 0);
+        nes_write_ppu_register(&mut context, 0x2000, 0);
+        nes_write_ppu_register(&mut context, 0x2000, 0x80);
+        assert_eq!(context.nes_cpu.irq_nmi_delay, 1);
 
-            context.nes_ppu.control = crate::registers::PpuControl::from_bits(0);
-            context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0xffff);
-            nes_write_ppu_register(&mut context, 0x2007, 0x12);
-            assert_eq!(context.nes_ppu.v.bits(), 0);
-            context.nes_ppu.control = crate::registers::PpuControl::from_bits(4);
-            context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0xfff0);
-            nes_write_ppu_register(&mut context, 0x2007, 0x34);
-            assert_eq!(context.nes_ppu.v.bits(), 0x0010);
+        context.nes_ppu.control = crate::registers::PpuControl::from_bits(0);
+        context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0xffff);
+        nes_write_ppu_register(&mut context, 0x2007, 0x12);
+        assert_eq!(context.nes_ppu.v.bits(), 0);
+        context.nes_ppu.control = crate::registers::PpuControl::from_bits(4);
+        context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0xfff0);
+        nes_write_ppu_register(&mut context, 0x2007, 0x34);
+        assert_eq!(context.nes_ppu.v.bits(), 0x0010);
 
-            nes::nes_deinit(context);
-        }
+        nes::nes_deinit(context);
     }
 }

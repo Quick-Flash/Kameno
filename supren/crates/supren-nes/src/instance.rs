@@ -273,10 +273,8 @@ impl<H: Host> Drop for NesStorage<'_, H> {
 
 impl<H: Host> Drop for Nes<'_, H> {
     fn drop(&mut self) {
-        unsafe {
-            if let Some(deinit) = self.core.nes_mapper.mapper_deinit.take() {
-                deinit.call(&mut self.core);
-            }
+        if let Some(deinit) = self.core.nes_mapper.mapper_deinit.take() {
+            deinit.call(&mut self.core);
         }
     }
 }
@@ -376,75 +374,73 @@ impl<'a, H: Host> Nes<'a, H> {
     }
 
     unsafe fn initialize(slot: &mut Self) -> Result<(), InitError> {
-        unsafe {
-            let context = slot.context;
-            let core = &mut slot.core;
-            let info = context.info.get().expect("cartridge info initialized");
-            nes::nes_timing_set_ntsc(core);
-            if info.region == Region::Pal {
-                nes::nes_timing_set_pal(core);
-            }
-            core.owned_storage = true;
-            core.bus = BusCallbacks {
-                host: Some(context),
-                prg_base: info.prg_rom_offset as u32,
-                chr_base: if info.chr_rom_bytes == 0 {
-                    0
-                } else {
-                    info.chr_rom_offset as u32
-                },
-            };
-            core.nes_rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
-            core.nes_rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
-            core.nes_rom.mapper_number = info.mapper;
-            core.nes_rom.mirroring_type = (info.mirroring == cartridge::Mirroring::Vertical) as u8;
-            core.nes_rom.four_screen = info.four_screen as u8;
-            core.nes_rom.save_ram = info.battery as u8;
-            nes_cpu::nes_cpu_init(core);
-            // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
-            let mut crc = 0xffff_ffff;
-            for (offset, len) in [
-                (info.prg_rom_offset, info.prg_rom_bytes),
-                (info.chr_rom_offset, info.chr_rom_bytes),
-            ] {
-                for i in 0..len {
-                    let byte = context.host.borrow_mut().rom_read((offset + i) as u32);
-                    crc = nes_rom::nes_crc32_update(crc, &[byte]);
-                }
-            }
-            nes_rom::nes_romdb_apply(core, crc ^ 0xffff_ffff);
-            let mapper = core.nes_rom.mapper_number;
-            let mut info = info;
-            info.mapper = mapper;
-            info.region = if core.timing.frame_rate == 50 {
-                Region::Pal
-            } else {
-                Region::Ntsc
-            };
-            context.info.set(Some(info));
-            Self::validate(&info, &context.host.borrow())?;
-            if !mapper_enabled(mapper) {
-                return Err(InitError::UnsupportedMapper(mapper));
-            }
-            if mapper == 9 && info.prg_rom_bytes < 32768 {
-                return Err(InitError::UnsupportedBoard);
-            }
-            nes_apu::nes_apu_init(core);
-            nes_ppu::nes_ppu_init(core);
-            if nes_mapper::nes_load_mapper(core) != 0 {
-                return Err(InitError::UnsupportedMapper(mapper));
-            }
-            match mapper {
-                _ => {}
-            }
-            if let Some(init) = core.nes_mapper.mapper_init {
-                init.call(core);
-            }
-            nes_rom::nes_rom_apply_mirror_override(core);
-            Self::apply_trainer(context);
-            nes_cpu::nes_cpu_reset(core);
-            Ok(())
+        let context = slot.context;
+        let core = &mut slot.core;
+        let info = context.info.get().expect("cartridge info initialized");
+        nes::nes_timing_set_ntsc(core);
+        if info.region == Region::Pal {
+            nes::nes_timing_set_pal(core);
         }
+        core.owned_storage = true;
+        core.bus = BusCallbacks {
+            host: Some(context),
+            prg_base: info.prg_rom_offset as u32,
+            chr_base: if info.chr_rom_bytes == 0 {
+                0
+            } else {
+                info.chr_rom_offset as u32
+            },
+        };
+        core.nes_rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
+        core.nes_rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
+        core.nes_rom.mapper_number = info.mapper;
+        core.nes_rom.mirroring_type = (info.mirroring == cartridge::Mirroring::Vertical) as u8;
+        core.nes_rom.four_screen = info.four_screen as u8;
+        core.nes_rom.save_ram = info.battery as u8;
+        nes_cpu::nes_cpu_init(core);
+        // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
+        let mut crc = 0xffff_ffff;
+        for (offset, len) in [
+            (info.prg_rom_offset, info.prg_rom_bytes),
+            (info.chr_rom_offset, info.chr_rom_bytes),
+        ] {
+            for i in 0..len {
+                let byte = context.host.borrow_mut().rom_read((offset + i) as u32);
+                crc = nes_rom::nes_crc32_update(crc, &[byte]);
+            }
+        }
+        nes_rom::nes_romdb_apply(core, crc ^ 0xffff_ffff);
+        let mapper = core.nes_rom.mapper_number;
+        let mut info = info;
+        info.mapper = mapper;
+        info.region = if core.timing.frame_rate == 50 {
+            Region::Pal
+        } else {
+            Region::Ntsc
+        };
+        context.info.set(Some(info));
+        Self::validate(&info, &context.host.borrow())?;
+        if !mapper_enabled(mapper) {
+            return Err(InitError::UnsupportedMapper(mapper));
+        }
+        if mapper == 9 && info.prg_rom_bytes < 32768 {
+            return Err(InitError::UnsupportedBoard);
+        }
+        nes_apu::nes_apu_init(core);
+        nes_ppu::nes_ppu_init(core);
+        if nes_mapper::nes_load_mapper(core) != 0 {
+            return Err(InitError::UnsupportedMapper(mapper));
+        }
+        match mapper {
+            _ => {}
+        }
+        if let Some(init) = core.nes_mapper.mapper_init {
+            init.call(core);
+        }
+        nes_rom::nes_rom_apply_mirror_override(core);
+        Self::apply_trainer(context);
+        nes_cpu::nes_cpu_reset(core);
+        Ok(())
     }
 
     /// Execute through next visible line. True means frame finished, including blanking.
@@ -453,7 +449,7 @@ impl<'a, H: Host> Nes<'a, H> {
         unsafe(link_section = ".nes_ramfunc.instance.step_scanline")
     )]
     pub fn step_scanline(&mut self) -> bool {
-        unsafe { nes::step_scanline(&mut self.core, &mut self.stepper) }
+        nes::step_scanline(&mut self.core, &mut self.stepper)
     }
     /// Finish current frame, or execute one complete frame when at boundary.
     #[cfg_attr(
@@ -903,7 +899,7 @@ pub(crate) mod tests {
     }
     static DEINIT_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-    pub(crate) unsafe fn count_mapper_deinit(_core: &mut NesContext<'_>) {
+    pub(crate) fn count_mapper_deinit(_core: &mut NesContext<'_>) {
         DEINIT_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
     #[test]
@@ -930,7 +926,7 @@ pub(crate) mod tests {
                 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
                 if mapper == 4 {
                     let core = &mut vm.core;
-                    unsafe { core.nes_mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c) };
+                    core.nes_mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c);
                     // SAFETY: mapper 4 is loaded.
                     let state = unsafe { core.nes_mapper.state.mapper4_ref() };
                     assert_eq!(state.prot_ram_enabled, 1);

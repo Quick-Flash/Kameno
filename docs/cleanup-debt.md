@@ -18,7 +18,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | - | ------- | ----- | --- | ------ |
 | 1 | ~~About 8,000 lines of generated code maintained by hand~~ | `supren-nes`: `hooks.rs`, `mapper_state.rs` | Done (`d12ffab`): `mappers.rs` table | — |
 | 2 | ~~3,547 long, `unsafe` state accessor calls~~ | All 139 mapper modules | Done (`6408cd8`): `state()`/`state_ref()` per mapper | — |
-| 3 | `unsafe` blocks 76 → 1,241 (877 after phase 1) | Most of `supren-nes` | Narrow the edition-migration wrapping | L |
+| 3 | ~~`unsafe` blocks 76 → 1,241~~ | Most of `supren-nes` | Done ("Make NES mapper functions safe"): 1,080 → 13 `unsafe fn`, 875 → 381 `unsafe {` | — |
 | 4 | ~~Mapper identity in two places~~ | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Done (`2818a86`): match on `MapperState` | — |
 | 5 | Two copies of the runner | `gameboy/runner.rs`, `nes/runner.rs` | One generic runner | M |
 | 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
@@ -133,6 +133,15 @@ at all; they inherited it from the C port.
 make functions safe where nothing inside needs `unsafe`, and shrink the
 remaining blocks to the operations that do. Start with the mappers the
 firmware's common games use (0, 1, 2, 3, 4, 7, 9).
+
+**Update (2026-11-04).** Done (commit "Make NES mapper functions safe").
+`unsafe fn` in `supren-nes` went from 1,080 to 13 and `unsafe {` from 875
+to 381. Mapper functions, the hook `call` methods, `init_selected_mapper`
+and the PPU/APU/ROM/render helpers that only called them are safe. What
+remains: the two `state()`/`state_ref()` blocks per mapper (the
+selected-mapper invariant), reads of read-only `static mut` tables (each
+with a `SAFETY` comment), `MapperState` accessors, and the raw-pointer
+in-place initializers.
 
 ## 4. Mapper identity in two places
 

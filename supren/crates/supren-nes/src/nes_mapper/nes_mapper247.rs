@@ -30,7 +30,7 @@ pub struct mapper247_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper247_update_banks(nes: &mut nes) {
+fn mapper247_update_banks(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
     let mut prg32: u8 = (state.prg_bank_count as u32).wrapping_div(4_u32) as u8;
     let mut chr8: u8 = (state.chr_bank_count as u32).wrapping_div(8_u32) as u8;
@@ -51,27 +51,23 @@ unsafe fn mapper247_update_banks(nes: &mut nes) {
         nes,
     );
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
     let m = state(&mut nes.nes_mapper.state);
-    unsafe {
-        *m = mapper247_t {
-            reg: 0,
-            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-        };
-        if m.chr_bank_count as u32 == 0_u32 {
-            nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        }
-        mapper247_update_banks(nes);
+    *m = mapper247_t {
+        reg: 0,
+        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+    };
+    if m.chr_bank_count as u32 == 0_u32 {
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
+    mapper247_update_banks(nes);
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    unsafe {
-        state(&mut nes.nes_mapper.state).reg = data;
-        mapper247_update_banks(nes);
-    }
+pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+    state(&mut nes.nes_mapper.state).reg = data;
+    mapper247_update_banks(nes);
 }
-pub unsafe fn nes_mapper247_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper247_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M247Init);
     nes.nes_mapper.mapper_deinit = None;
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M247Write);

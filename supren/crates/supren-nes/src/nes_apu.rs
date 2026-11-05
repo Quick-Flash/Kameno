@@ -151,179 +151,177 @@ fn nes_apu_envelopes_and_linear_counter(apu: &mut nes_apu) {
     nes_apu_noise_envelopes(&mut apu.noise);
 }
 #[inline]
-unsafe fn nes_apu_play(nes: &mut nes) {
-    unsafe {
-        let seg: u16 = u16::from(nes.nes_apu.segment & 3);
-        let sample_start: u16 = (seg as i32 * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
-        let sample_end: u16 =
-            ((seg as i32 + 1_i32) * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
-        let p1 = &nes.nes_apu.pulse1;
-        let p1_active: u8 = (nes.nes_apu.status.pulse1() as i32 != 0
-            && p1.length_counter as i32 > 0_i32
-            && p1.cur_period as i32 >= 8_i32
-            && (p1.cur_period as i32) < 0x800_i32) as u8;
-        let p1_vol: u8 = (if p1_active as i32 != 0 {
-            if p1.control0.constant_volume() as i32 != 0 {
-                p1.control0.envelope_lowers() as i32
-            } else {
-                p1.envelope_volume as i32
-            }
+fn nes_apu_play(nes: &mut nes) {
+    let seg: u16 = u16::from(nes.nes_apu.segment & 3);
+    let sample_start: u16 = (seg as i32 * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
+    let sample_end: u16 =
+        ((seg as i32 + 1_i32) * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
+    let p1 = &nes.nes_apu.pulse1;
+    let p1_active: u8 = (nes.nes_apu.status.pulse1() as i32 != 0
+        && p1.length_counter as i32 > 0_i32
+        && p1.cur_period as i32 >= 8_i32
+        && (p1.cur_period as i32) < 0x800_i32) as u8;
+    let p1_vol: u8 = (if p1_active as i32 != 0 {
+        if p1.control0.constant_volume() as i32 != 0 {
+            p1.control0.envelope_lowers() as i32
         } else {
-            0_i32
-        }) as u8;
-        let p1_inc: u32 = if p1.cur_period as i32 >= 8_i32 {
-            (nes.timing.cpu_clock as u64)
-                .wrapping_mul(65536_u64)
-                .wrapping_div(
-                    (NES_APU_SAMPLE_RATE as u64)
-                        .wrapping_mul(16_u64)
-                        .wrapping_mul((p1.cur_period as i32 + 1_i32) as u64),
-                ) as u32
-        } else {
-            0_u32
-        };
-        let p1_duty = &apu_pulse_wave[p1.control0.duty() as usize];
-        let p2 = &nes.nes_apu.pulse2;
-        let p2_active: u8 = (nes.nes_apu.status.pulse2() as i32 != 0
-            && p2.length_counter as i32 > 0_i32
-            && p2.cur_period as i32 >= 8_i32
-            && (p2.cur_period as i32) < 0x800_i32) as u8;
-        let p2_vol: u8 = (if p2_active as i32 != 0 {
-            if p2.control0.constant_volume() as i32 != 0 {
-                p2.control0.envelope_lowers() as i32
-            } else {
-                p2.envelope_volume as i32
-            }
-        } else {
-            0_i32
-        }) as u8;
-        let p2_inc: u32 = if p2.cur_period as i32 >= 8_i32 {
-            (nes.timing.cpu_clock as u64)
-                .wrapping_mul(65536_u64)
-                .wrapping_div(
-                    (NES_APU_SAMPLE_RATE as u64)
-                        .wrapping_mul(16_u64)
-                        .wrapping_mul((p2.cur_period as i32 + 1_i32) as u64),
-                ) as u32
-        } else {
-            0_u32
-        };
-        let p2_duty = &apu_pulse_wave[p2.control0.duty() as usize];
-        let tri = &nes.nes_apu.triangle;
-        let tri_active: u8 = (nes.nes_apu.status.triangle() as i32 != 0
-            && tri.length_counter as i32 > 0_i32
-            && tri.linear_counter as i32 > 0_i32
-            && tri.cur_period as i32 >= 2_i32) as u8;
-        let tri_inc: u32 = if tri_active as i32 != 0 {
-            (nes.timing.cpu_clock as u64)
-                .wrapping_mul(65536_u64)
-                .wrapping_div(
-                    (NES_APU_SAMPLE_RATE as u64)
-                        .wrapping_mul(32_u64)
-                        .wrapping_mul((tri.cur_period as i32 + 1_i32) as u64),
-                ) as u32
-        } else {
-            0_u32
-        };
-        let noi = &nes.nes_apu.noise;
-        let noi_active: u8 =
-            (nes.nes_apu.status.noise() as i32 != 0 && noi.length_counter as i32 > 0_i32) as u8;
-        let noi_vol: u8 = (if noi_active as i32 != 0 {
-            if noi.control0.constant_volume() as i32 != 0 {
-                noi.control0.volume_envelope() as i32
-            } else {
-                noi.envelope_volume as i32
-            }
-        } else {
-            0_i32
-        }) as u8;
-        let noise_rate = noi.control2.noise_period() as usize;
-        let noi_period = if nes.timing.frame_rate == 50 {
-            NOISE_PERIOD_PAL[noise_rate]
-        } else {
-            noise_period_table[noise_rate]
-        };
-        let noi_inc: u32 = if noi_active as i32 != 0 {
-            (nes.timing.cpu_clock as u64)
-                .wrapping_mul(65536_u64)
-                .wrapping_div((NES_APU_SAMPLE_RATE as u64).wrapping_mul(noi_period as u64))
-                as u32
-        } else {
-            0_u32
-        };
-        let noi_mode: u8 = noi.control2.loop_noise();
-        let seg_samples: u32 = (sample_end as i32 - sample_start as i32) as u32;
-        let seg_cycles: u32 = nes
-            .timing
-            .cpu_clock
-            .wrapping_div(4_u32.wrapping_mul(nes.timing.frame_rate as u32));
-        let dmc_step_q8: u32 = if seg_samples != 0_u32 {
-            ((seg_cycles as u64) << 8_i32).wrapping_div(seg_samples as u64) as u32
-        } else {
-            0_u32
-        };
-        let mut p1_phase: u32 = p1.phase_acc;
-        let mut p2_phase: u32 = p2.phase_acc;
-        let mut tri_phase: u32 = tri.phase_acc;
-        let mut noi_acc: u32 = noi.lfsr_acc;
-        let mut lfsr: u16 = noi.lfsr;
-        let mut i: u16 = sample_start;
-        while (i as i32) < sample_end as i32 {
-            let p1_out: u8 =
-                (p1_duty[(p1_phase >> 13_i32 & 7_u32) as usize] as i32 * p1_vol as i32) as u8;
-            p1_phase = p1_phase.wrapping_add(p1_inc);
-            let p2_out: u8 =
-                (p2_duty[(p2_phase >> 13_i32 & 7_u32) as usize] as i32 * p2_vol as i32) as u8;
-            p2_phase = p2_phase.wrapping_add(p2_inc);
-            let tri_out: u8 = (if tri_active as i32 != 0 {
-                apu_triangle_wave[(tri_phase >> 11_i32 & 31_u32) as usize] as i32
-            } else {
-                0_i32
-            }) as u8;
-            tri_phase = tri_phase.wrapping_add(tri_inc);
-            let mut noi_out: u8 = 0_u8;
-            if noi_active != 0 {
-                noi_acc = noi_acc.wrapping_add(noi_inc);
-                let steps: u32 = noi_acc >> 16_i32;
-                noi_acc &= 0xffff_u32;
-                let mut s: u32 = 0_u32;
-                while s < steps {
-                    let fb: u16;
-                    if noi_mode != 0 {
-                        fb = (((lfsr as i32 ^ lfsr as i32 >> 6_i32) & 1_i32) << 14_i32) as u16;
-                    } else {
-                        fb = (((lfsr as i32 ^ lfsr as i32 >> 1_i32) & 1_i32) << 14_i32) as u16;
-                    }
-                    lfsr = (lfsr as i32 >> 1_i32 | fb as i32) as u16;
-                    s = s.wrapping_add(1);
-                }
-                noi_out = ((lfsr as i32 & 1_i32) * noi_vol as i32) as u8;
-            }
-            let dmc_out: u8 = nes.nes_apu.dmc.out_level;
-            let mixed: u16 = ((247_i32 * (p1_out as u16 as i32 + p2_out as i32)
-                + 279_i32 * tri_out as i32
-                + 162_i32 * noi_out as i32
-                + 110_i32 * dmc_out as i32)
-                >> 7_i32) as u16;
-            nes.nes_apu.sample_buffer[i as usize] = (if mixed as i32 > 255_i32 {
-                255_i32
-            } else {
-                mixed as i32
-            }) as u8;
-            if nes.nes_apu.dmc.enabled != 0 {
-                nes_apu_dmc_advance(nes, dmc_step_q8);
-            }
-            i = i.wrapping_add(1);
+            p1.envelope_volume as i32
         }
-        nes.nes_apu.pulse1.phase_acc = p1_phase;
-        nes.nes_apu.pulse2.phase_acc = p2_phase;
-        nes.nes_apu.triangle.phase_acc = tri_phase;
-        nes.nes_apu.noise.lfsr_acc = noi_acc;
-        nes.nes_apu.noise.lfsr = lfsr;
-        if seg as i32 == 3_i32 {
-            if let Some(host) = nes.bus.host {
-                host.audio(&nes.nes_apu.sample_buffer[..nes.timing.samples_per_frame as usize]);
+    } else {
+        0_i32
+    }) as u8;
+    let p1_inc: u32 = if p1.cur_period as i32 >= 8_i32 {
+        (nes.timing.cpu_clock as u64)
+            .wrapping_mul(65536_u64)
+            .wrapping_div(
+                (NES_APU_SAMPLE_RATE as u64)
+                    .wrapping_mul(16_u64)
+                    .wrapping_mul((p1.cur_period as i32 + 1_i32) as u64),
+            ) as u32
+    } else {
+        0_u32
+    };
+    let p1_duty = &apu_pulse_wave[p1.control0.duty() as usize];
+    let p2 = &nes.nes_apu.pulse2;
+    let p2_active: u8 = (nes.nes_apu.status.pulse2() as i32 != 0
+        && p2.length_counter as i32 > 0_i32
+        && p2.cur_period as i32 >= 8_i32
+        && (p2.cur_period as i32) < 0x800_i32) as u8;
+    let p2_vol: u8 = (if p2_active as i32 != 0 {
+        if p2.control0.constant_volume() as i32 != 0 {
+            p2.control0.envelope_lowers() as i32
+        } else {
+            p2.envelope_volume as i32
+        }
+    } else {
+        0_i32
+    }) as u8;
+    let p2_inc: u32 = if p2.cur_period as i32 >= 8_i32 {
+        (nes.timing.cpu_clock as u64)
+            .wrapping_mul(65536_u64)
+            .wrapping_div(
+                (NES_APU_SAMPLE_RATE as u64)
+                    .wrapping_mul(16_u64)
+                    .wrapping_mul((p2.cur_period as i32 + 1_i32) as u64),
+            ) as u32
+    } else {
+        0_u32
+    };
+    let p2_duty = &apu_pulse_wave[p2.control0.duty() as usize];
+    let tri = &nes.nes_apu.triangle;
+    let tri_active: u8 = (nes.nes_apu.status.triangle() as i32 != 0
+        && tri.length_counter as i32 > 0_i32
+        && tri.linear_counter as i32 > 0_i32
+        && tri.cur_period as i32 >= 2_i32) as u8;
+    let tri_inc: u32 = if tri_active as i32 != 0 {
+        (nes.timing.cpu_clock as u64)
+            .wrapping_mul(65536_u64)
+            .wrapping_div(
+                (NES_APU_SAMPLE_RATE as u64)
+                    .wrapping_mul(32_u64)
+                    .wrapping_mul((tri.cur_period as i32 + 1_i32) as u64),
+            ) as u32
+    } else {
+        0_u32
+    };
+    let noi = &nes.nes_apu.noise;
+    let noi_active: u8 =
+        (nes.nes_apu.status.noise() as i32 != 0 && noi.length_counter as i32 > 0_i32) as u8;
+    let noi_vol: u8 = (if noi_active as i32 != 0 {
+        if noi.control0.constant_volume() as i32 != 0 {
+            noi.control0.volume_envelope() as i32
+        } else {
+            noi.envelope_volume as i32
+        }
+    } else {
+        0_i32
+    }) as u8;
+    let noise_rate = noi.control2.noise_period() as usize;
+    let noi_period = if nes.timing.frame_rate == 50 {
+        NOISE_PERIOD_PAL[noise_rate]
+    } else {
+        noise_period_table[noise_rate]
+    };
+    let noi_inc: u32 = if noi_active as i32 != 0 {
+        (nes.timing.cpu_clock as u64)
+            .wrapping_mul(65536_u64)
+            .wrapping_div((NES_APU_SAMPLE_RATE as u64).wrapping_mul(noi_period as u64))
+            as u32
+    } else {
+        0_u32
+    };
+    let noi_mode: u8 = noi.control2.loop_noise();
+    let seg_samples: u32 = (sample_end as i32 - sample_start as i32) as u32;
+    let seg_cycles: u32 = nes
+        .timing
+        .cpu_clock
+        .wrapping_div(4_u32.wrapping_mul(nes.timing.frame_rate as u32));
+    let dmc_step_q8: u32 = if seg_samples != 0_u32 {
+        ((seg_cycles as u64) << 8_i32).wrapping_div(seg_samples as u64) as u32
+    } else {
+        0_u32
+    };
+    let mut p1_phase: u32 = p1.phase_acc;
+    let mut p2_phase: u32 = p2.phase_acc;
+    let mut tri_phase: u32 = tri.phase_acc;
+    let mut noi_acc: u32 = noi.lfsr_acc;
+    let mut lfsr: u16 = noi.lfsr;
+    let mut i: u16 = sample_start;
+    while (i as i32) < sample_end as i32 {
+        let p1_out: u8 =
+            (p1_duty[(p1_phase >> 13_i32 & 7_u32) as usize] as i32 * p1_vol as i32) as u8;
+        p1_phase = p1_phase.wrapping_add(p1_inc);
+        let p2_out: u8 =
+            (p2_duty[(p2_phase >> 13_i32 & 7_u32) as usize] as i32 * p2_vol as i32) as u8;
+        p2_phase = p2_phase.wrapping_add(p2_inc);
+        let tri_out: u8 = (if tri_active as i32 != 0 {
+            apu_triangle_wave[(tri_phase >> 11_i32 & 31_u32) as usize] as i32
+        } else {
+            0_i32
+        }) as u8;
+        tri_phase = tri_phase.wrapping_add(tri_inc);
+        let mut noi_out: u8 = 0_u8;
+        if noi_active != 0 {
+            noi_acc = noi_acc.wrapping_add(noi_inc);
+            let steps: u32 = noi_acc >> 16_i32;
+            noi_acc &= 0xffff_u32;
+            let mut s: u32 = 0_u32;
+            while s < steps {
+                let fb: u16;
+                if noi_mode != 0 {
+                    fb = (((lfsr as i32 ^ lfsr as i32 >> 6_i32) & 1_i32) << 14_i32) as u16;
+                } else {
+                    fb = (((lfsr as i32 ^ lfsr as i32 >> 1_i32) & 1_i32) << 14_i32) as u16;
+                }
+                lfsr = (lfsr as i32 >> 1_i32 | fb as i32) as u16;
+                s = s.wrapping_add(1);
             }
+            noi_out = ((lfsr as i32 & 1_i32) * noi_vol as i32) as u8;
+        }
+        let dmc_out: u8 = nes.nes_apu.dmc.out_level;
+        let mixed: u16 = ((247_i32 * (p1_out as u16 as i32 + p2_out as i32)
+            + 279_i32 * tri_out as i32
+            + 162_i32 * noi_out as i32
+            + 110_i32 * dmc_out as i32)
+            >> 7_i32) as u16;
+        nes.nes_apu.sample_buffer[i as usize] = (if mixed as i32 > 255_i32 {
+            255_i32
+        } else {
+            mixed as i32
+        }) as u8;
+        if nes.nes_apu.dmc.enabled != 0 {
+            nes_apu_dmc_advance(nes, dmc_step_q8);
+        }
+        i = i.wrapping_add(1);
+    }
+    nes.nes_apu.pulse1.phase_acc = p1_phase;
+    nes.nes_apu.pulse2.phase_acc = p2_phase;
+    nes.nes_apu.triangle.phase_acc = tri_phase;
+    nes.nes_apu.noise.lfsr_acc = noi_acc;
+    nes.nes_apu.noise.lfsr = lfsr;
+    if seg as i32 == 3_i32 {
+        if let Some(host) = nes.bus.host {
+            host.audio(&nes.nes_apu.sample_buffer[..nes.timing.samples_per_frame as usize]);
         }
     }
 }
@@ -383,7 +381,7 @@ fn nes_apu_dmc_restart(d: &mut dmc_t) {
     d.silence = 0_u8;
     d.bits_remaining = 0_u8;
 }
-unsafe fn nes_apu_dmc_tick(nes: &mut nes) {
+fn nes_apu_dmc_tick(nes: &mut nes) {
     if nes.nes_apu.dmc.enabled == 0 {
         return;
     }
@@ -429,69 +427,65 @@ unsafe fn nes_apu_dmc_tick(nes: &mut nes) {
     }
 }
 #[inline]
-unsafe fn nes_apu_dmc_advance(nes: &mut nes, cycles_q8: u32) {
-    unsafe {
-        let mut period: u32 = (nes.nes_apu.dmc.timer_period as u32) << 8_i32;
-        if period == 0_u32 {
-            period = 256_u32;
+fn nes_apu_dmc_advance(nes: &mut nes, cycles_q8: u32) {
+    let mut period: u32 = (nes.nes_apu.dmc.timer_period as u32) << 8_i32;
+    if period == 0_u32 {
+        period = 256_u32;
+    }
+    nes.nes_apu.dmc.timer_acc = nes.nes_apu.dmc.timer_acc.wrapping_add(cycles_q8);
+    while nes.nes_apu.dmc.timer_acc >= period {
+        nes.nes_apu.dmc.timer_acc = nes.nes_apu.dmc.timer_acc.wrapping_sub(period);
+        nes_apu_dmc_tick(nes);
+        if nes.nes_apu.dmc.enabled != 0 {
+            continue;
         }
-        nes.nes_apu.dmc.timer_acc = nes.nes_apu.dmc.timer_acc.wrapping_add(cycles_q8);
-        while nes.nes_apu.dmc.timer_acc >= period {
-            nes.nes_apu.dmc.timer_acc = nes.nes_apu.dmc.timer_acc.wrapping_sub(period);
-            nes_apu_dmc_tick(nes);
-            if nes.nes_apu.dmc.enabled != 0 {
-                continue;
-            }
-            nes.nes_apu.dmc.timer_acc = 0_u32;
-            break;
-        }
+        nes.nes_apu.dmc.timer_acc = 0_u32;
+        break;
     }
 }
-pub(crate) unsafe fn nes_apu_frame(nes: &mut nes) {
-    unsafe {
-        if nes.nes_apu.frame_counter.mode() != 0 {
-            match nes.nes_apu.clock_count.wrapping_rem(5_u64) {
-                0 => {
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                1 => {
-                    nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                2 => {
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                4 => {
-                    nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                _ => {}
+pub(crate) fn nes_apu_frame(nes: &mut nes) {
+    if nes.nes_apu.frame_counter.mode() != 0 {
+        match nes.nes_apu.clock_count.wrapping_rem(5_u64) {
+            0 => {
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
             }
-        } else {
-            match nes.nes_apu.clock_count.wrapping_rem(4_u64) {
-                0 => {
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                1 => {
-                    nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                2 => {
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                3 => {
-                    nes_apu_frame_irq(nes);
-                    nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
-                    nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
-                }
-                _ => {}
+            1 => {
+                nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
             }
+            2 => {
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
+            }
+            4 => {
+                nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
+            }
+            _ => {}
         }
-        nes_apu_play(nes);
-        nes_apu_render_expansion(nes);
-        nes.nes_apu.clock_count = nes.nes_apu.clock_count.wrapping_add(1);
-        nes.nes_apu.segment = nes.nes_apu.segment.wrapping_add(1);
+    } else {
+        match nes.nes_apu.clock_count.wrapping_rem(4_u64) {
+            0 => {
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
+            }
+            1 => {
+                nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
+            }
+            2 => {
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
+            }
+            3 => {
+                nes_apu_frame_irq(nes);
+                nes_apu_length_counter_and_sweep(&mut nes.nes_apu);
+                nes_apu_envelopes_and_linear_counter(&mut nes.nes_apu);
+            }
+            _ => {}
+        }
     }
+    nes_apu_play(nes);
+    nes_apu_render_expansion(nes);
+    nes.nes_apu.clock_count = nes.nes_apu.clock_count.wrapping_add(1);
+    nes.nes_apu.segment = nes.nes_apu.segment.wrapping_add(1);
 }
 pub(crate) fn nes_apu_init(nes: &mut nes) {
     nes.nes_apu.status.0 = 0;
@@ -1610,25 +1604,24 @@ mod frame_counter_audio_tests {
 
     #[test]
     fn mid_frame_4017_writes_still_emit_one_full_frame_of_samples() {
-        unsafe {
-            let mut core = nes::nes_init();
-            nes::nes_timing_set_ntsc(&mut core);
-            nes_apu_init(&mut *core);
-            core.bus = crate::bus::BusCallbacks {
-                host: Some(&AUDIO_COUNTER),
-                ..crate::bus::BusCallbacks::empty()
-            };
-            // An NTSC frame runs four APU steps. Rewriting $4017 between the
-            // second and third used to restart the sample quarters, so the
-            // frame never reached the step that hands samples to the host.
-            for _ in 0..10 {
-                nes_apu_frame(&mut core);
-                nes_apu_frame(&mut core);
-                nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x4017, 0x40);
-                nes_apu_frame(&mut core);
-                nes_apu_frame(&mut core);
-            }
+        let mut core = nes::nes_init();
+        nes::nes_timing_set_ntsc(&mut core);
+        nes_apu_init(&mut *core);
+        core.bus = crate::bus::BusCallbacks {
+            host: Some(&AUDIO_COUNTER),
+            ..crate::bus::BusCallbacks::empty()
+        };
+        // An NTSC frame runs four APU steps. Rewriting $4017 between the
+        // second and third used to restart the sample quarters, so the
+        // frame never reached the step that hands samples to the host.
+        for _ in 0..10 {
+            nes_apu_frame(&mut core);
+            nes_apu_frame(&mut core);
+            nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x4017, 0x40);
+            nes_apu_frame(&mut core);
+            nes_apu_frame(&mut core);
         }
+
         assert_eq!(EMITTED.load(Ordering::Relaxed), 10);
         assert_eq!(LAST_LEN.load(Ordering::Relaxed), 735);
     }
@@ -1662,41 +1655,39 @@ mod pal_period_tests {
                 2048, 8192,
             ],
         ];
-        unsafe {
-            for region in 0..2 {
-                for rate in 0..16 {
-                    let mut core = nes::nes_init();
-                    if region == 0 {
-                        nes::nes_timing_set_ntsc(&mut core);
-                    } else {
-                        nes::nes_timing_set_pal(&mut core);
-                    }
-                    nes_apu_init(&mut *core);
-                    assert_eq!((*core).nes_apu.dmc.timer_period, DMC[region][0]);
-                    nes_write_apu_register(
-                        &mut core.nes_apu,
-                        core.timing.frame_rate,
-                        0x4010,
-                        rate as u8,
-                    );
-                    assert_eq!((*core).nes_apu.dmc.timer_period, DMC[region][rate]);
-                    nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x4015, 8);
-                    nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x400c, 0x1f);
-                    nes_write_apu_register(
-                        &mut core.nes_apu,
-                        core.timing.frame_rate,
-                        0x400e,
-                        rate as u8,
-                    );
-                    nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x400f, 0);
-                    nes_apu_frame(&mut *core);
-                    assert_eq!(
-                        (*core).nes_apu.noise.lfsr,
-                        NOISE[region][rate],
-                        "region{region} rate{rate}"
-                    );
-                    nes::nes_deinit(core);
+        for region in 0..2 {
+            for rate in 0..16 {
+                let mut core = nes::nes_init();
+                if region == 0 {
+                    nes::nes_timing_set_ntsc(&mut core);
+                } else {
+                    nes::nes_timing_set_pal(&mut core);
                 }
+                nes_apu_init(&mut *core);
+                assert_eq!((*core).nes_apu.dmc.timer_period, DMC[region][0]);
+                nes_write_apu_register(
+                    &mut core.nes_apu,
+                    core.timing.frame_rate,
+                    0x4010,
+                    rate as u8,
+                );
+                assert_eq!((*core).nes_apu.dmc.timer_period, DMC[region][rate]);
+                nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x4015, 8);
+                nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x400c, 0x1f);
+                nes_write_apu_register(
+                    &mut core.nes_apu,
+                    core.timing.frame_rate,
+                    0x400e,
+                    rate as u8,
+                );
+                nes_write_apu_register(&mut core.nes_apu, core.timing.frame_rate, 0x400f, 0);
+                nes_apu_frame(&mut *core);
+                assert_eq!(
+                    (*core).nes_apu.noise.lfsr,
+                    NOISE[region][rate],
+                    "region{region} rate{rate}"
+                );
+                nes::nes_deinit(core);
             }
         }
     }

@@ -6,7 +6,7 @@ use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_8k};
 
 pub const NES_OK: i32 = 0_i32;
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
     let prg8k: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
     nes_load_prgrom_8k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(1_u8, (prg8k as u32).wrapping_sub(3_u32) as u16, nes);
@@ -23,8 +23,8 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
         nes_load_chrrom_1k(7_u8, 1_u16, nes);
     }
 }
-pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
-pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
+pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     let base: u16;
     match address as u32 & 0x3_u32 {
         0 => {
@@ -59,7 +59,7 @@ pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-pub unsafe fn nes_mapper193_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper193_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M193Init);
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M193Write);
     nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M193Sram);

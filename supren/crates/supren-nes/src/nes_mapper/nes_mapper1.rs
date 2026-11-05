@@ -68,36 +68,34 @@ static mut nes_mapper1_mirror_table: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
 ];
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        *state(&mut nes.nes_mapper.state) = mapper1_register_t {
-            shift: 0,
-            shift_count: 0,
-            prg_bank: 0,
-            chr_bank0: 0,
-            chr_bank1: 0,
-            control: 0,
-            chr_ram: [0; crate::nes::INLINE_CARTRIDGE_RAM_BYTES],
-        };
-        nes_load_prgrom_16k(0_u8, 0_u16, nes);
-        nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        state(&mut nes.nes_mapper.state).shift = if nes.nes_rom.mmc1_strict != 0 {
-            0
-        } else {
-            0x10
-        };
-        // Keep existing global-last-bank reset/vector mapping by selecting upper 256 KB half.
-        if nes.nes_rom.chr_rom_size == 0 && nes.nes_rom.prg_rom_size > 16 {
-            state(&mut nes.nes_mapper.state).chr_bank0 = 0x10;
-        }
-        state(&mut nes.nes_mapper.state).control = 0xc_u8;
-        nes_mapper_apply_prgbank(nes);
-        nes_mapper_apply_chr(nes);
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    *state(&mut nes.nes_mapper.state) = mapper1_register_t {
+        shift: 0,
+        shift_count: 0,
+        prg_bank: 0,
+        chr_bank0: 0,
+        chr_bank1: 0,
+        control: 0,
+        chr_ram: [0; crate::nes::INLINE_CARTRIDGE_RAM_BYTES],
+    };
+    nes_load_prgrom_16k(0_u8, 0_u16, nes);
+    nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    state(&mut nes.nes_mapper.state).shift = if nes.nes_rom.mmc1_strict != 0 {
+        0
+    } else {
+        0x10
+    };
+    // Keep existing global-last-bank reset/vector mapping by selecting upper 256 KB half.
+    if nes.nes_rom.chr_rom_size == 0 && nes.nes_rom.prg_rom_size > 16 {
+        state(&mut nes.nes_mapper.state).chr_bank0 = 0x10;
     }
+    state(&mut nes.nes_mapper.state).control = 0xc_u8;
+    nes_mapper_apply_prgbank(nes);
+    nes_mapper_apply_chr(nes);
 }
 #[inline]
-unsafe fn nes_mapper_apply_prgbank(nes: &mut nes) {
+fn nes_mapper_apply_prgbank(nes: &mut nes) {
     let surom: bool = nes.nes_rom.chr_rom_size == 0 && nes.nes_rom.prg_rom_size > 16;
     let half_base: u16 = if surom && state_ref(&nes.nes_mapper.state).chr_bank0 & 0x10 != 0 {
         16
@@ -130,7 +128,7 @@ unsafe fn nes_mapper_apply_prgbank(nes: &mut nes) {
     };
 }
 #[inline]
-unsafe fn nes_mapper_apply_chrbank(nes: &mut nes, window: u8, bank: u8) {
+fn nes_mapper_apply_chrbank(nes: &mut nes, window: u8, bank: u8) {
     if nes.nes_rom.chr_rom_size == 0 {
         let first: u16 = ((bank & 1) as u16) * 4;
         let mut i: u16 = 0;
@@ -146,69 +144,60 @@ unsafe fn nes_mapper_apply_chrbank(nes: &mut nes, window: u8, bank: u8) {
     }
 }
 #[inline]
-unsafe fn nes_mapper_apply_chr(nes: &mut nes) {
-    unsafe {
-        if control_c(state_ref(&nes.nes_mapper.state).control) != 0 {
-            nes_mapper_apply_chrbank(nes, 0, state_ref(&nes.nes_mapper.state).chr_bank0);
-            nes_mapper_apply_chrbank(nes, 1, state_ref(&nes.nes_mapper.state).chr_bank1);
-        } else {
-            if nes.nes_rom.chr_rom_size == 0 {
-                for slot in 0..8 {
-                    nes.chr_offsets[slot] = slot as u32 * 1024;
-                    nes.nes_ppu.banks.pattern[slot] = crate::nes::PpuPatternBank::Delegated;
-                }
-            } else {
-                nes_load_chrrom_8k(
-                    0,
-                    (state_ref(&nes.nes_mapper.state).chr_bank0 >> 1) as u16,
-                    nes,
-                );
+fn nes_mapper_apply_chr(nes: &mut nes) {
+    if control_c(state_ref(&nes.nes_mapper.state).control) != 0 {
+        nes_mapper_apply_chrbank(nes, 0, state_ref(&nes.nes_mapper.state).chr_bank0);
+        nes_mapper_apply_chrbank(nes, 1, state_ref(&nes.nes_mapper.state).chr_bank1);
+    } else {
+        if nes.nes_rom.chr_rom_size == 0 {
+            for slot in 0..8 {
+                nes.chr_offsets[slot] = slot as u32 * 1024;
+                nes.nes_ppu.banks.pattern[slot] = crate::nes::PpuPatternBank::Delegated;
             }
+        } else {
+            nes_load_chrrom_8k(
+                0,
+                (state_ref(&nes.nes_mapper.state).chr_bank0 >> 1) as u16,
+                nes,
+            );
         }
     }
 }
 #[inline]
-unsafe fn nes_mapper_write_control(nes: &mut nes, data: u8) {
-    unsafe {
-        let m = state(&mut nes.nes_mapper.state);
-        let old_p: u8 = control_p(m.control);
-        m.control = data;
-        let mirror_type = nes_mapper1_mirror_table[usize::from(control_m(m.control))];
-        nes_ppu_screen_mirrors(nes, mirror_type);
-        if control_p(state_ref(&nes.nes_mapper.state).control) != old_p {
-            nes_mapper_apply_prgbank(nes);
-        }
-        nes_mapper_apply_chr(nes);
+fn nes_mapper_write_control(nes: &mut nes, data: u8) {
+    let m = state(&mut nes.nes_mapper.state);
+    let old_p: u8 = control_p(m.control);
+    m.control = data;
+    // SAFETY: table is never written; read-only access.
+    let mirror_type = unsafe { nes_mapper1_mirror_table }[usize::from(control_m(m.control))];
+    nes_ppu_screen_mirrors(nes, mirror_type);
+    if control_p(state_ref(&nes.nes_mapper.state).control) != old_p {
+        nes_mapper_apply_prgbank(nes);
     }
+    nes_mapper_apply_chr(nes);
 }
 #[inline]
-unsafe fn nes_mapper_write_chrbank0(nes: &mut nes) {
-    unsafe {
-        let m = state(&mut nes.nes_mapper.state);
-        m.chr_bank0 = m.shift & 0x1f;
-        nes_mapper_apply_chr(nes);
-        if nes.nes_rom.chr_rom_size == 0 && nes.nes_rom.prg_rom_size > 16 {
-            nes_mapper_apply_prgbank(nes);
-        }
-    }
-}
-#[inline]
-unsafe fn nes_mapper_write_chrbank1(nes: &mut nes) {
-    unsafe {
-        let m = state(&mut nes.nes_mapper.state);
-        m.chr_bank1 = m.shift & 0x1f;
-        nes_mapper_apply_chr(nes);
-    }
-}
-#[inline]
-unsafe fn nes_mapper_write_prgbank(nes: &mut nes) {
-    unsafe {
-        let m = state(&mut nes.nes_mapper.state);
-        m.prg_bank = m.shift & 0x1f;
+fn nes_mapper_write_chrbank0(nes: &mut nes) {
+    let m = state(&mut nes.nes_mapper.state);
+    m.chr_bank0 = m.shift & 0x1f;
+    nes_mapper_apply_chr(nes);
+    if nes.nes_rom.chr_rom_size == 0 && nes.nes_rom.prg_rom_size > 16 {
         nes_mapper_apply_prgbank(nes);
     }
 }
-pub(crate) unsafe fn nes_mapper1_wram_enabled(nes: &mut nes) -> u8 {
+#[inline]
+fn nes_mapper_write_chrbank1(nes: &mut nes) {
+    let m = state(&mut nes.nes_mapper.state);
+    m.chr_bank1 = m.shift & 0x1f;
+    nes_mapper_apply_chr(nes);
+}
+#[inline]
+fn nes_mapper_write_prgbank(nes: &mut nes) {
+    let m = state(&mut nes.nes_mapper.state);
+    m.prg_bank = m.shift & 0x1f;
+    nes_mapper_apply_prgbank(nes);
+}
+pub(crate) fn nes_mapper1_wram_enabled(nes: &mut nes) -> u8 {
     if state_ref(&nes.nes_mapper.state).prg_bank & 0x10 != 0 {
         return 0;
     }
@@ -221,58 +210,56 @@ pub(crate) unsafe fn nes_mapper1_wram_enabled(nes: &mut nes) -> u8 {
     1
 }
 #[inline]
-unsafe fn nes_mapper_write_register(nes: &mut nes, address: u16) {
-    unsafe {
-        match (address & 0x7fff) >> 13 {
-            0 => {
-                nes_mapper_write_control(nes, state_ref(&nes.nes_mapper.state).shift);
-            }
-            1 => {
-                nes_mapper_write_chrbank0(nes);
-            }
-            2 => {
-                nes_mapper_write_chrbank1(nes);
-            }
-            3 => {
-                nes_mapper_write_prgbank(nes);
-            }
-            _ => {}
-        };
-    }
+fn nes_mapper_write_register(nes: &mut nes, address: u16) {
+    match (address & 0x7fff) >> 13 {
+        0 => {
+            nes_mapper_write_control(nes, state_ref(&nes.nes_mapper.state).shift);
+        }
+        1 => {
+            nes_mapper_write_chrbank0(nes);
+        }
+        2 => {
+            nes_mapper_write_chrbank1(nes);
+        }
+        3 => {
+            nes_mapper_write_prgbank(nes);
+        }
+        _ => {}
+    };
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) {
-    unsafe {
-        let strict: u8 = nes.nes_rom.mmc1_strict;
-        if !(data & 0x80 == 0 && nes.nes_cpu.write_burst > 1) {
-            if data & 0x80 != 0 {
+pub(crate) fn nes_mapper_write(nes: &mut nes, write_addr: u16, data: u8) {
+    let strict: u8 = nes.nes_rom.mmc1_strict;
+    if !(data & 0x80 == 0 && nes.nes_cpu.write_burst > 1) {
+        if data & 0x80 != 0 {
+            let m = state(&mut nes.nes_mapper.state);
+            m.shift = if strict != 0 { 0 } else { 0x10 };
+            m.shift_count = 0_u8;
+            m.control |= 0x0c;
+            // SAFETY: table is never written; read-only access.
+            let mirror_type =
+                unsafe { nes_mapper1_mirror_table }[usize::from(control_m(m.control))];
+            nes_ppu_screen_mirrors(nes, mirror_type);
+            nes_mapper_apply_prgbank(nes);
+        } else {
+            let m = state(&mut nes.nes_mapper.state);
+            let finished = if strict != 0 {
+                m.shift_count = m.shift_count.wrapping_add(1);
+                m.shift_count == 5
+            } else {
+                m.shift & 1 != 0
+            };
+            m.shift >>= 1;
+            m.shift |= (data & 1) << 4;
+            if finished {
+                nes_mapper_write_register(nes, write_addr);
                 let m = state(&mut nes.nes_mapper.state);
                 m.shift = if strict != 0 { 0 } else { 0x10 };
                 m.shift_count = 0_u8;
-                m.control |= 0x0c;
-                let mirror_type = nes_mapper1_mirror_table[usize::from(control_m(m.control))];
-                nes_ppu_screen_mirrors(nes, mirror_type);
-                nes_mapper_apply_prgbank(nes);
-            } else {
-                let m = state(&mut nes.nes_mapper.state);
-                let finished = if strict != 0 {
-                    m.shift_count = m.shift_count.wrapping_add(1);
-                    m.shift_count == 5
-                } else {
-                    m.shift & 1 != 0
-                };
-                m.shift >>= 1;
-                m.shift |= (data & 1) << 4;
-                if finished {
-                    nes_mapper_write_register(nes, write_addr);
-                    let m = state(&mut nes.nes_mapper.state);
-                    m.shift = if strict != 0 { 0 } else { 0x10 };
-                    m.shift_count = 0_u8;
-                }
             }
         }
     }
 }
-pub unsafe fn nes_mapper1_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper1_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M1Init);
     nes.nes_mapper.mapper_deinit = None;
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M1Write);
@@ -322,28 +309,22 @@ mod host_chr_window_tests {
 
     #[test]
     fn host_chr_ram_keeps_both_mmc1_windows_as_offsets() {
-        unsafe {
-            let mut context = nes::nes_init();
-            context.bus.host = Some(&BUS);
+        let mut context = nes::nes_init();
+        context.bus.host = Some(&BUS);
 
-            nes_mapper_apply_chrbank(&mut context, 0, 1);
-            nes_mapper_apply_chrbank(&mut context, 1, 0);
+        nes_mapper_apply_chrbank(&mut context, 0, 1);
+        nes_mapper_apply_chrbank(&mut context, 1, 0);
 
-            for index in 0..4 {
-                assert_eq!(context.chr_offsets[index], 4096 + index as u32 * 1024);
-                assert!(
-                    context.nes_ppu.banks.pattern[index] == crate::nes::PpuPatternBank::Delegated
-                );
-            }
-            for index in 0..4 {
-                let slot = index + 4;
-                assert_eq!(context.chr_offsets[slot], index as u32 * 1024);
-                assert!(
-                    context.nes_ppu.banks.pattern[slot] == crate::nes::PpuPatternBank::Delegated
-                );
-            }
-
-            nes::nes_deinit(context);
+        for index in 0..4 {
+            assert_eq!(context.chr_offsets[index], 4096 + index as u32 * 1024);
+            assert!(context.nes_ppu.banks.pattern[index] == crate::nes::PpuPatternBank::Delegated);
         }
+        for index in 0..4 {
+            let slot = index + 4;
+            assert_eq!(context.chr_offsets[slot], index as u32 * 1024);
+            assert!(context.nes_ppu.banks.pattern[slot] == crate::nes::PpuPatternBank::Delegated);
+        }
+
+        nes::nes_deinit(context);
     }
 }

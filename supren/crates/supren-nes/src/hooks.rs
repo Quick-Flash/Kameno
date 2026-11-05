@@ -10,10 +10,6 @@
 //! The variants come from the mapper table in `mappers`: a mapper that
 //! installs a new function needs a hook there.
 
-// A build without any mapper that installs a hook leaves its enum empty, and
-// its `call` then has no unsafe call in it.
-#![allow(unused_unsafe)]
-
 use crate::nes::nes;
 
 /// One hook enum and its `call`, which matches each variant to its function.
@@ -37,20 +33,14 @@ macro_rules! hook_enum {
         }
 
         impl $name {
-            /// # Safety
-            /// As for the hook itself: `nes` is the initialized context it was
-            /// installed for.
-            ///
             /// Kept out of line: inlined, each hook site carries a `match`
             /// over every mapper (`docs/emulators/nes-ram-code-plan.md`).
             #[inline(never)]
             $(#[$fattr])*
-            pub unsafe fn call(self, $($param)*) $(-> $ret)? {
+            pub fn call(self, $($param)*) $(-> $ret)? {
                 hook_enum!(@read $args);
-                unsafe {
-                    match self {
-                        $( $(#[$vattr])* Self::$variant => $f $args, )*
-                    }
+                match self {
+                    $( $(#[$vattr])* Self::$variant => $f $args, )*
                 }
             }
         }

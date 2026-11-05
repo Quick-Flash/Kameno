@@ -6,19 +6,19 @@ use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 pub const NES_OK: i32 = 0_i32;
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     nes_load_prgrom_32k(0_u8, ((data as i32 >> 4_i32) as u32 & 0xf_u32) as u16, nes);
     if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
         nes_load_chrrom_8k(0_u8, (data as u32 & 0xf_u32) as u8 as u16, nes);
     }
 }
-pub unsafe fn nes_mapper140_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper140_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M140Init);
     nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M140Sram);
     NES_OK

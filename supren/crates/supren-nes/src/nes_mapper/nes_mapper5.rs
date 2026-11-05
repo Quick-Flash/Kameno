@@ -73,7 +73,7 @@ fn mapper5_update_fill_nt(mapper_reg: &mut mapper5_register_t) {
     mapper_reg.fill_nt[..960].fill(fill_tile);
     mapper_reg.fill_nt[960..].fill(attr);
 }
-unsafe fn mapper5_update_nametables(nes: &mut nes) {
+fn mapper5_update_nametables(nes: &mut nes) {
     let nametable_mapping = state_ref(&nes.nes_mapper.state).nametable_mapping;
     let mut i = 0_usize;
     while i < 4 {
@@ -96,7 +96,7 @@ unsafe fn mapper5_update_nametables(nes: &mut nes) {
         i += 1;
     }
 }
-unsafe fn mapper5_update_prg(nes: &mut nes) {
+fn mapper5_update_prg(nes: &mut nes) {
     let (prg_mode, prg_bank, prg_bank_count) = {
         let mapper_reg = state_ref(&nes.nes_mapper.state);
         (
@@ -150,7 +150,7 @@ unsafe fn mapper5_update_prg(nes: &mut nes) {
         _ => {}
     };
 }
-unsafe fn mapper5_apply_chr_sprite(nes: &mut nes) {
+fn mapper5_apply_chr_sprite(nes: &mut nes) {
     let (chr_mode, chr_bank_spr, chr_bank_count) = {
         let mapper_reg = state_ref(&nes.nes_mapper.state);
         (
@@ -197,7 +197,7 @@ unsafe fn mapper5_apply_chr_sprite(nes: &mut nes) {
         _ => {}
     };
 }
-unsafe fn mapper5_apply_chr_bg(nes: &mut nes) {
+fn mapper5_apply_chr_bg(nes: &mut nes) {
     let (chr_mode, chr_bank_bg, chr_bank_count) = {
         let mapper_reg = state_ref(&nes.nes_mapper.state);
         (
@@ -248,128 +248,124 @@ unsafe fn mapper5_apply_chr_bg(nes: &mut nes) {
         _ => {}
     };
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        state(&mut nes.nes_mapper.state).reset();
-        state(&mut nes.nes_mapper.state).prg_bank_count =
-            nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
-        let chr_count = nes.nes_rom.chr_rom_size.wrapping_mul(8);
-        let m = state(&mut nes.nes_mapper.state);
-        m.chr_bank_count = chr_count.min(u16::from(u8::MAX)) as u8;
-        m.prg_mode = 3_u8;
-        m.prg_bank[4_usize] = 0xff_u8;
-        m.prg_bank[3_usize] = 0xff_u8;
-        m.prg_bank[2_usize] = 0xff_u8;
-        m.prg_bank[1_usize] = 0x80_u8;
-        m.chr_mode = 0_u8;
-        m.last_chr_render = 0xff_u8;
-        if nes.nes_rom.mirroring_type != 0 {
-            state(&mut nes.nes_mapper.state).nametable_mapping = 0x44_u8;
-        } else {
-            state(&mut nes.nes_mapper.state).nametable_mapping = 0x50_u8;
-        }
-        mapper5_update_fill_nt(state(&mut nes.nes_mapper.state));
-        if nes.nes_rom.chr_rom_size == 0 {
-            nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        }
-        mapper5_update_prg(nes);
-        mapper5_apply_chr_sprite(nes);
-        mapper5_update_nametables(nes);
-
-        nes.nes_mapper.mapper_chr_hi = state_ref(&nes.nes_mapper.state).chr_hi;
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    state(&mut nes.nes_mapper.state).reset();
+    state(&mut nes.nes_mapper.state).prg_bank_count =
+        nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
+    let chr_count = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+    let m = state(&mut nes.nes_mapper.state);
+    m.chr_bank_count = chr_count.min(u16::from(u8::MAX)) as u8;
+    m.prg_mode = 3_u8;
+    m.prg_bank[4_usize] = 0xff_u8;
+    m.prg_bank[3_usize] = 0xff_u8;
+    m.prg_bank[2_usize] = 0xff_u8;
+    m.prg_bank[1_usize] = 0x80_u8;
+    m.chr_mode = 0_u8;
+    m.last_chr_render = 0xff_u8;
+    if nes.nes_rom.mirroring_type != 0 {
+        state(&mut nes.nes_mapper.state).nametable_mapping = 0x44_u8;
+    } else {
+        state(&mut nes.nes_mapper.state).nametable_mapping = 0x50_u8;
     }
+    mapper5_update_fill_nt(state(&mut nes.nes_mapper.state));
+    if nes.nes_rom.chr_rom_size == 0 {
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    }
+    mapper5_update_prg(nes);
+    mapper5_apply_chr_sprite(nes);
+    mapper5_update_nametables(nes);
+
+    nes.nes_mapper.mapper_chr_hi = state_ref(&nes.nes_mapper.state).chr_hi;
 }
-pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        if address <= 0x5015 {
-            nes_apu_expansion_write(nes, address, data);
+pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+    if address <= 0x5015 {
+        nes_apu_expansion_write(nes, address, data);
+    }
+    if (0x5c00..=0x5fff).contains(&address) {
+        if state_ref(&nes.nes_mapper.state).exram_mode <= 2 {
+            state(&mut nes.nes_mapper.state).exram[usize::from(address & 0x03ff)] = data;
         }
-        if (0x5c00..=0x5fff).contains(&address) {
-            if state_ref(&nes.nes_mapper.state).exram_mode <= 2 {
-                state(&mut nes.nes_mapper.state).exram[usize::from(address & 0x03ff)] = data;
-            }
-            return;
+        return;
+    }
+    match address {
+        20736 => {
+            state(&mut nes.nes_mapper.state).prg_mode = data & 3;
+            mapper5_update_prg(nes);
         }
-        match address {
-            20736 => {
-                state(&mut nes.nes_mapper.state).prg_mode = data & 3;
-                mapper5_update_prg(nes);
-            }
-            20737 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.chr_mode = data & 3;
-                m.last_chr_render = 0xff_u8;
-                if state_ref(&nes.nes_mapper.state).last_chr_write == 0 {
-                    mapper5_apply_chr_sprite(nes);
-                } else {
-                    mapper5_apply_chr_bg(nes);
-                }
-            }
-            20738 => {
-                state(&mut nes.nes_mapper.state).prg_ram_protect1 = data & 3;
-            }
-            20739 => {
-                state(&mut nes.nes_mapper.state).prg_ram_protect2 = data & 3;
-            }
-            20740 => {
-                state(&mut nes.nes_mapper.state).exram_mode = data & 3;
-            }
-            20741 => {
-                state(&mut nes.nes_mapper.state).nametable_mapping = data;
-                mapper5_update_nametables(nes);
-            }
-            20742 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.fill_tile = data;
-                mapper5_update_fill_nt(m);
-            }
-            20743 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.fill_attr = data & 3;
-                mapper5_update_fill_nt(m);
-            }
-            20755 => {
-                state(&mut nes.nes_mapper.state).prg_bank[0_usize] = data;
-            }
-            20756..=20759 => {
-                state(&mut nes.nes_mapper.state).prg_bank[usize::from(address - 0x5113)] = data;
-                mapper5_update_prg(nes);
-            }
-            20768..=20775 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.chr_bank_spr[usize::from(address - 0x5120)] = data;
-                m.last_chr_write = 0_u8;
-                m.last_chr_render = 0xff_u8;
+        20737 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.chr_mode = data & 3;
+            m.last_chr_render = 0xff_u8;
+            if state_ref(&nes.nes_mapper.state).last_chr_write == 0 {
                 mapper5_apply_chr_sprite(nes);
-            }
-            20776..=20779 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.chr_bank_bg[usize::from(address - 0x5128)] = data;
-                m.last_chr_write = 1_u8;
-                m.last_chr_render = 0xff_u8;
+            } else {
                 mapper5_apply_chr_bg(nes);
             }
-            20784 => {
-                state(&mut nes.nes_mapper.state).chr_hi = data & 3;
-                nes.nes_mapper.mapper_chr_hi = data & 3;
-            }
-            20995 => {
-                state(&mut nes.nes_mapper.state).irq_target = data;
-            }
-            20996 => {
-                state(&mut nes.nes_mapper.state).irq_enabled = data & 0x80;
-            }
-            20997 => {
-                state(&mut nes.nes_mapper.state).mul_a = data;
-            }
-            20998 => {
-                state(&mut nes.nes_mapper.state).mul_b = data;
-            }
-            _ => {}
-        };
-    }
+        }
+        20738 => {
+            state(&mut nes.nes_mapper.state).prg_ram_protect1 = data & 3;
+        }
+        20739 => {
+            state(&mut nes.nes_mapper.state).prg_ram_protect2 = data & 3;
+        }
+        20740 => {
+            state(&mut nes.nes_mapper.state).exram_mode = data & 3;
+        }
+        20741 => {
+            state(&mut nes.nes_mapper.state).nametable_mapping = data;
+            mapper5_update_nametables(nes);
+        }
+        20742 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.fill_tile = data;
+            mapper5_update_fill_nt(m);
+        }
+        20743 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.fill_attr = data & 3;
+            mapper5_update_fill_nt(m);
+        }
+        20755 => {
+            state(&mut nes.nes_mapper.state).prg_bank[0_usize] = data;
+        }
+        20756..=20759 => {
+            state(&mut nes.nes_mapper.state).prg_bank[usize::from(address - 0x5113)] = data;
+            mapper5_update_prg(nes);
+        }
+        20768..=20775 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.chr_bank_spr[usize::from(address - 0x5120)] = data;
+            m.last_chr_write = 0_u8;
+            m.last_chr_render = 0xff_u8;
+            mapper5_apply_chr_sprite(nes);
+        }
+        20776..=20779 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.chr_bank_bg[usize::from(address - 0x5128)] = data;
+            m.last_chr_write = 1_u8;
+            m.last_chr_render = 0xff_u8;
+            mapper5_apply_chr_bg(nes);
+        }
+        20784 => {
+            state(&mut nes.nes_mapper.state).chr_hi = data & 3;
+            nes.nes_mapper.mapper_chr_hi = data & 3;
+        }
+        20995 => {
+            state(&mut nes.nes_mapper.state).irq_target = data;
+        }
+        20996 => {
+            state(&mut nes.nes_mapper.state).irq_enabled = data & 0x80;
+        }
+        20997 => {
+            state(&mut nes.nes_mapper.state).mul_a = data;
+        }
+        20998 => {
+            state(&mut nes.nes_mapper.state).mul_b = data;
+        }
+        _ => {}
+    };
 }
-pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     let mapper_reg = state(&mut nes.nes_mapper.state);
     if address as u32 == 0x5010_u32 || address as u32 == 0x5015_u32 {
         return nes_apu_expansion_read(nes, address);
@@ -402,59 +398,51 @@ pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     }
     0_u8
 }
-pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
-pub(crate) unsafe fn nes_mapper_hsync(nes: &mut nes) {
-    unsafe {
-        if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
-            let m = state(&mut nes.nes_mapper.state);
-            m.in_frame = 0;
-            m.scanline_counter = 0;
-            return;
-        }
-        state(&mut nes.nes_mapper.state).in_frame = 1;
-        let m = state_ref(&nes.nes_mapper.state);
-        if m.scanline_counter == m.irq_target {
-            state(&mut nes.nes_mapper.state).irq_pending = 1;
-            if state_ref(&nes.nes_mapper.state).irq_enabled != 0 {
-                nes_cpu_irq(nes);
-            }
-        }
-        state(&mut nes.nes_mapper.state).scanline_counter = nes
-            .nes_mapper
-            .state
-            .mapper5()
-            .scanline_counter
-            .wrapping_add(1);
+pub(crate) fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
+pub(crate) fn nes_mapper_hsync(nes: &mut nes) {
+    if !nes.nes_ppu.mask.show_background() && !nes.nes_ppu.mask.show_sprites() {
+        let m = state(&mut nes.nes_mapper.state);
+        m.in_frame = 0;
+        m.scanline_counter = 0;
+        return;
     }
+    state(&mut nes.nes_mapper.state).in_frame = 1;
+    let m = state_ref(&nes.nes_mapper.state);
+    if m.scanline_counter == m.irq_target {
+        state(&mut nes.nes_mapper.state).irq_pending = 1;
+        if state_ref(&nes.nes_mapper.state).irq_enabled != 0 {
+            nes_cpu_irq(nes);
+        }
+    }
+    // SAFETY: this mapper is selected, so its state variant is active (see `state`).
+    state(&mut nes.nes_mapper.state).scanline_counter = unsafe { nes.nes_mapper.state.mapper5() }
+        .scanline_counter
+        .wrapping_add(1);
 }
-pub(crate) unsafe fn nes_mapper_vsync(nes: &mut nes) {
+pub(crate) fn nes_mapper_vsync(nes: &mut nes) {
     let m = state(&mut nes.nes_mapper.state);
     m.in_frame = 0;
     m.scanline_counter = 0;
 }
-pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
-    unsafe {
-        if state_ref(&nes.nes_mapper.state).chr_bank_count == 0 {
-            return;
-        }
-        if state_ref(&nes.nes_mapper.state).last_chr_render == mode {
-            return;
-        }
-        state(&mut nes.nes_mapper.state).last_chr_render = mode;
-        if mode != 0 {
-            mapper5_apply_chr_bg(nes);
-        } else {
-            mapper5_apply_chr_sprite(nes);
-        };
+pub(crate) fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
+    if state_ref(&nes.nes_mapper.state).chr_bank_count == 0 {
+        return;
     }
-}
-pub(crate) unsafe fn mapper5_state_reapply(nes: &mut nes) {
-    unsafe {
-        mapper5_update_nametables(nes);
-        mapper5_update_prg(nes);
+    if state_ref(&nes.nes_mapper.state).last_chr_render == mode {
+        return;
     }
+    state(&mut nes.nes_mapper.state).last_chr_render = mode;
+    if mode != 0 {
+        mapper5_apply_chr_bg(nes);
+    } else {
+        mapper5_apply_chr_sprite(nes);
+    };
 }
-pub unsafe fn nes_mapper5_init(nes: &mut nes) -> i32 {
+pub(crate) fn mapper5_state_reapply(nes: &mut nes) {
+    mapper5_update_nametables(nes);
+    mapper5_update_prg(nes);
+}
+pub fn nes_mapper5_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M5Init);
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M5Write);
     nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M5Apu);

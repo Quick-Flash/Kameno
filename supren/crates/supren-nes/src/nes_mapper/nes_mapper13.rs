@@ -52,18 +52,18 @@ fn mapper13_select_chr(nes: &mut nes, mut bank: u8) {
         mapper13_map_chr_ram(nes, bank);
     }
 }
-pub(crate) unsafe fn mapper13_state_reapply(nes: &mut nes) {
+pub(crate) fn mapper13_state_reapply(nes: &mut nes) {
     mapper13_select_chr(nes, state_ref(&nes.nes_mapper.state).chr_bank);
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0, 0, nes);
     mapper13_select_chr(nes, 0_u8);
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     mapper13_select_chr(nes, data);
     state(&mut nes.nes_mapper.state).chr_bank = data;
 }
-pub unsafe fn nes_mapper13_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper13_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M13Init);
     *state(&mut nes.nes_mapper.state) = mapper13_state_t {
         chr_bank: 0,

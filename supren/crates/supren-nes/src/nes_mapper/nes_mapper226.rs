@@ -44,7 +44,7 @@ fn mapper226_prg_page(state: mapper226_reg_t) -> u16 {
         | (u16::from(state.reg0 & 0x80) >> 2)
         | (u16::from(state.reg1 & 1) << 6)
 }
-unsafe fn mapper226_update_prg(nes: &mut nes) {
+fn mapper226_update_prg(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
     let total: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
     let page: u16 = mapper226_prg_page(state);
@@ -64,34 +64,32 @@ unsafe fn mapper226_update_prg(nes: &mut nes) {
         );
     };
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper226_reg_t { reg0: 0, reg1: 0 };
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(1_u8, 1_u16, nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        let m = state(&mut nes.nes_mapper.state);
-        if address as u32 & 0x1_u32 != 0 {
-            m.reg1 = data;
-        } else {
-            m.reg0 = data;
-        }
-        mapper226_update_prg(nes);
-        if nes.nes_rom.four_screen as i32 == 0_i32 {
-            nes_ppu_screen_mirrors(
-                nes,
-                (if state_ref(&nes.nes_mapper.state).reg0 as u32 & 0x40_u32 != 0 {
-                    NES_MIRROR_VERTICAL as i32
-                } else {
-                    NES_MIRROR_HORIZONTAL as i32
-                }) as u32,
-            );
-        }
+pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+    let m = state(&mut nes.nes_mapper.state);
+    if address as u32 & 0x1_u32 != 0 {
+        m.reg1 = data;
+    } else {
+        m.reg0 = data;
+    }
+    mapper226_update_prg(nes);
+    if nes.nes_rom.four_screen as i32 == 0_i32 {
+        nes_ppu_screen_mirrors(
+            nes,
+            (if state_ref(&nes.nes_mapper.state).reg0 as u32 & 0x40_u32 != 0 {
+                NES_MIRROR_VERTICAL as i32
+            } else {
+                NES_MIRROR_HORIZONTAL as i32
+            }) as u32,
+        );
     }
 }
-pub unsafe fn nes_mapper226_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper226_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M226Init);
     nes.nes_mapper.mapper_deinit = None;
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M226Write);

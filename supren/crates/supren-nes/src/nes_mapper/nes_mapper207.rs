@@ -30,7 +30,7 @@ pub struct mapper207_register_t {
     pub ram_permission: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper207_update_chr(nes: &mut nes) {
+fn mapper207_update_chr(nes: &mut nes) {
     nes_load_chrrom_1k(
         0_u8,
         state_ref(&nes.nes_mapper.state).chr[0_usize] as u16,
@@ -72,7 +72,7 @@ unsafe fn mapper207_update_chr(nes: &mut nes) {
         nes,
     );
 }
-unsafe fn mapper207_update_prg(nes: &mut nes) {
+fn mapper207_update_prg(nes: &mut nes) {
     let total_8k: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
     nes_load_prgrom_8k(
         0_u8,
@@ -99,7 +99,7 @@ unsafe fn mapper207_update_prg(nes: &mut nes) {
         nes,
     );
 }
-unsafe fn mapper207_update_nt(nes: &mut nes) {
+fn mapper207_update_nt(nes: &mut nes) {
     let m = state_ref(&nes.nes_mapper.state);
     if nes.nes_rom.four_screen != 0 {
         return;
@@ -112,71 +112,67 @@ unsafe fn mapper207_update_nt(nes: &mut nes) {
     ppu.banks.nametable[2] = crate::nes::PpuNameBank::Vram(lower_page as u8);
     ppu.banks.nametable[3] = crate::nes::PpuNameBank::Vram(lower_page as u8);
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        *state(&mut nes.nes_mapper.state) = mapper207_register_t {
-            chr: [0; 6],
-            prg: [0, 1, 2],
-            ram_permission: 0,
-        };
-        mapper207_update_chr(nes);
-        mapper207_update_prg(nes);
-        mapper207_update_nt(nes);
-    }
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    *state(&mut nes.nes_mapper.state) = mapper207_register_t {
+        chr: [0; 6],
+        prg: [0, 1, 2],
+        ram_permission: 0,
+    };
+    mapper207_update_chr(nes);
+    mapper207_update_prg(nes);
+    mapper207_update_nt(nes);
 }
-pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    unsafe {
-        match address as i32 {
-            32496 => {
-                m.chr[0_usize] = data;
-                mapper207_update_chr(nes);
-                mapper207_update_nt(nes);
-            }
-            32497 => {
-                m.chr[1_usize] = data;
-                mapper207_update_chr(nes);
-                mapper207_update_nt(nes);
-            }
-            32498 => {
-                m.chr[2_usize] = data;
-                mapper207_update_chr(nes);
-            }
-            32499 => {
-                m.chr[3_usize] = data;
-                mapper207_update_chr(nes);
-            }
-            32500 => {
-                m.chr[4_usize] = data;
-                mapper207_update_chr(nes);
-            }
-            32501 => {
-                m.chr[5_usize] = data;
-                mapper207_update_chr(nes);
-            }
-            32504 | 32505 => {
-                m.ram_permission = data;
-            }
-            32506 | 32507 => {
-                m.prg[0_usize] = data;
-                mapper207_update_prg(nes);
-            }
-            32508 | 32509 => {
-                m.prg[1_usize] = data;
-                mapper207_update_prg(nes);
-            }
-            32510 | 32511 => {
-                m.prg[2_usize] = data;
-                mapper207_update_prg(nes);
-            }
-            32502 | 32503 | _ => {}
-        };
-    }
+    match address as i32 {
+        32496 => {
+            m.chr[0_usize] = data;
+            mapper207_update_chr(nes);
+            mapper207_update_nt(nes);
+        }
+        32497 => {
+            m.chr[1_usize] = data;
+            mapper207_update_chr(nes);
+            mapper207_update_nt(nes);
+        }
+        32498 => {
+            m.chr[2_usize] = data;
+            mapper207_update_chr(nes);
+        }
+        32499 => {
+            m.chr[3_usize] = data;
+            mapper207_update_chr(nes);
+        }
+        32500 => {
+            m.chr[4_usize] = data;
+            mapper207_update_chr(nes);
+        }
+        32501 => {
+            m.chr[5_usize] = data;
+            mapper207_update_chr(nes);
+        }
+        32504 | 32505 => {
+            m.ram_permission = data;
+        }
+        32506 | 32507 => {
+            m.prg[0_usize] = data;
+            mapper207_update_prg(nes);
+        }
+        32508 | 32509 => {
+            m.prg[1_usize] = data;
+            mapper207_update_prg(nes);
+        }
+        32510 | 32511 => {
+            m.prg[2_usize] = data;
+            mapper207_update_prg(nes);
+        }
+        32502 | 32503 | _ => {}
+    };
 }
 fn mapper207_ram_index(address: u16) -> u16 {
     (0x1f00_u32).wrapping_add(address as u32 & 0x7f_u32) as u16
 }
-pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     if address as u32 & 0xff00_u32 != 0x7f00_u32
         || state_ref(&nes.nes_mapper.state).ram_permission as u32 != 0xa3_u32
     {
@@ -185,14 +181,12 @@ pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     let sram = &nes.nes_rom.sram;
     sram[usize::from(mapper207_ram_index(address))]
 }
-pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    unsafe {
-        mapper207_update_chr(nes);
-        mapper207_update_prg(nes);
-        mapper207_update_nt(nes);
-    }
+pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
+    mapper207_update_chr(nes);
+    mapper207_update_prg(nes);
+    mapper207_update_nt(nes);
 }
-pub unsafe fn nes_mapper207_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper207_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M207Init);
     nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M207Sram);
     nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M207ReadSram);

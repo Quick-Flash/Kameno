@@ -821,7 +821,7 @@ pub(crate) fn nes_palette_generate_state(ppu: &mut nes_ppu) {
         ]);
     }
 }
-pub(crate) unsafe fn nes_palette_generate(nes: &mut nes) {
+pub(crate) fn nes_palette_generate(nes: &mut nes) {
     nes_palette_generate_state(&mut nes.nes_ppu);
 }
 #[inline]
@@ -834,8 +834,7 @@ fn nes_mapper_ppu_tile_fetch(nes: &mut nes, tile: u8, address: u16) {
         && tile >= nes.nes_mapper.mapper_ppu_tile_min
         && tile <= nes.nes_mapper.mapper_ppu_tile_max
     {
-        // Mapper callbacks are unsafe because they mutate core state recursively.
-        unsafe { hook.call(nes, address) };
+        hook.call(nes, address);
     }
 }
 #[inline]
@@ -843,7 +842,7 @@ fn nes_pattern_bank(nes: &nes, slot: usize) -> PpuPatternBank {
     nes.nes_ppu.banks.pattern[slot]
 }
 #[inline]
-unsafe fn nes_storage_chr_row(nes: &nes, slot: usize, pattern: u8, row: u8) -> Option<(u8, u8)> {
+fn nes_storage_chr_row(nes: &nes, slot: usize, pattern: u8, row: u8) -> Option<(u8, u8)> {
     let offset = nes.chr_offsets[slot].wrapping_sub(nes.bus.chr_base) as usize
         + usize::from(pattern & 0x3f) * 16
         + usize::from(row);
@@ -874,12 +873,7 @@ fn inline_chr_row(_nes: &nes, _slot: usize, _pattern: u8, _row: u8) -> Option<(u
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_capture_host_chr_row")
 )]
-unsafe fn nes_capture_host_chr_row(
-    nes: &mut nes,
-    slot: u8,
-    pattern: u8,
-    row: u8,
-) -> Option<(u8, u8)> {
+fn nes_capture_host_chr_row(nes: &mut nes, slot: u8, pattern: u8, row: u8) -> Option<(u8, u8)> {
     unsafe {
         let (host, offset, mapper_row) = {
             let core = &*nes;
@@ -1040,7 +1034,7 @@ fn nes_draw_background_pixel(
 /// palette bits. Out of line so other cartridges' tile loops stay small.
 #[cold]
 #[inline(never)]
-unsafe fn nes_extended_bg_tile(
+fn nes_extended_bg_tile(
     nes: &nes,
     ex_4k_banks: u16,
     tile_y: u8,
@@ -1062,17 +1056,11 @@ unsafe fn nes_extended_bg_tile(
     };
     let ex_bank =
         (u16::from(ex_byte & 0x3f) | (u16::from(nes.nes_mapper.mapper_chr_hi) << 6)) % ex_4k_banks;
-    // SAFETY: as for `nes_extended_bg_row`.
-    let row = unsafe { nes_extended_bg_row(nes, ex_bank, pattern_id, dy) };
+    let row = nes_extended_bg_row(nes, ex_bank, pattern_id, dy);
     (row, ((ex_byte >> 6) & 0x3) << 2)
 }
 #[inline]
-unsafe fn nes_extended_bg_row(
-    nes: &nes,
-    ex_bank: u16,
-    pattern_id: u8,
-    fine_y: u8,
-) -> Option<(u8, u8)> {
+fn nes_extended_bg_row(nes: &nes, ex_bank: u16, pattern_id: u8, fine_y: u8) -> Option<(u8, u8)> {
     let address = u32::from(ex_bank)
         .wrapping_mul(4096_u32)
         .wrapping_add(u32::from(pattern_id) << 4)
@@ -1101,10 +1089,9 @@ static TILE_MASKS: [u32; 16] = [
 ];
 
 #[inline(always)]
-/// # Safety
 /// `x <= 248` and `palette` is one of 0, 4, 8, 12. Callers emit only
 /// complete eight-pixel tiles; partial first/last tiles use the pixel path.
-unsafe fn nes_draw_background_tile(
+fn nes_draw_background_tile(
     background_palette: &[u32; 16],
     show_background_left: bool,
     bg_opaque: &mut [u8; 256],
@@ -1148,7 +1135,7 @@ unsafe fn nes_draw_background_tile(
 /// current selected palette's four indices, refreshed by nes_palette_generate.
 /// Mapper fetches already happened; a hit skips only pixel expansion.
 #[inline(always)]
-unsafe fn nes_draw_background_tile_cached(
+fn nes_draw_background_tile_cached(
     cache: &mut [BackgroundTileCacheEntry; 64],
     background_palette: &[u32; 16],
     show_background_left: bool,
@@ -1160,37 +1147,35 @@ unsafe fn nes_draw_background_tile_cached(
     palette: u8,
     palette_key: u32,
 ) {
-    unsafe {
-        let pattern = u32::from(lo) | (u32::from(hi) << 8);
-        // Mix all pattern bits before choosing a slot; high-plane high bits must
-        // not collide systematically with blank rows. Palette group spreads rows
-        // shared by different palettes without changing their full content key.
-        let hash_key = pattern | (u32::from(palette) << 14);
-        let slot = (hash_key.wrapping_mul(0x9e37_79b1) >> 26) as usize;
-        let entry = &mut cache[slot];
-        if entry.pattern == pattern && entry.palette == palette_key {
-            // SAFETY: the caller guarantees x <= 248, so complete windows fit.
-            out[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.pixels);
-            bg_opaque[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.opaque);
-        } else {
-            // Render the unmasked tile into its destination before remembering it.
-            // Clipping below uses the current backdrop even when the entry hits.
-            nes_draw_background_tile(background_palette, true, bg_opaque, out, x, lo, hi, palette);
-            entry.pattern = pattern;
-            entry.palette = palette_key;
-            entry
-                .pixels
-                .copy_from_slice(&out[usize::from(x)..usize::from(x) + 8]);
-            entry
-                .opaque
-                .copy_from_slice(&bg_opaque[usize::from(x)..usize::from(x) + 8]);
-        }
-        if x < 8 && !show_background_left {
-            let pixels = &mut out[usize::from(x)..usize::from(x) + 8];
-            let opaque = &mut bg_opaque[usize::from(x)..usize::from(x) + 8];
-            opaque[..usize::from(8 - x)].fill(0);
-            pixels[..usize::from(8 - x)].fill(background_palette[0] as u8);
-        }
+    let pattern = u32::from(lo) | (u32::from(hi) << 8);
+    // Mix all pattern bits before choosing a slot; high-plane high bits must
+    // not collide systematically with blank rows. Palette group spreads rows
+    // shared by different palettes without changing their full content key.
+    let hash_key = pattern | (u32::from(palette) << 14);
+    let slot = (hash_key.wrapping_mul(0x9e37_79b1) >> 26) as usize;
+    let entry = &mut cache[slot];
+    if entry.pattern == pattern && entry.palette == palette_key {
+        // SAFETY: the caller guarantees x <= 248, so complete windows fit.
+        out[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.pixels);
+        bg_opaque[usize::from(x)..usize::from(x) + 8].copy_from_slice(&entry.opaque);
+    } else {
+        // Render the unmasked tile into its destination before remembering it.
+        // Clipping below uses the current backdrop even when the entry hits.
+        nes_draw_background_tile(background_palette, true, bg_opaque, out, x, lo, hi, palette);
+        entry.pattern = pattern;
+        entry.palette = palette_key;
+        entry
+            .pixels
+            .copy_from_slice(&out[usize::from(x)..usize::from(x) + 8]);
+        entry
+            .opaque
+            .copy_from_slice(&bg_opaque[usize::from(x)..usize::from(x) + 8]);
+    }
+    if x < 8 && !show_background_left {
+        let pixels = &mut out[usize::from(x)..usize::from(x) + 8];
+        let opaque = &mut bg_opaque[usize::from(x)..usize::from(x) + 8];
+        opaque[..usize::from(8 - x)].fill(0);
+        pixels[..usize::from(8 - x)].fill(background_palette[0] as u8);
     }
 }
 
@@ -1216,7 +1201,7 @@ mod background_tile_tests {
         ])
     }
 
-    unsafe fn render_reference(
+    fn render_reference(
         palette: &[u32; 16],
         show_left: bool,
         opacity: &mut [u8; 256],
@@ -1226,21 +1211,19 @@ mod background_tile_tests {
         hi: u8,
         palette_index: u8,
     ) {
-        unsafe {
-            nes_draw_background_tile(
-                palette,
-                show_left,
-                opacity,
-                output,
-                x,
-                lo,
-                hi,
-                palette_index,
-            );
-        }
+        nes_draw_background_tile(
+            palette,
+            show_left,
+            opacity,
+            output,
+            x,
+            lo,
+            hi,
+            palette_index,
+        );
     }
 
-    unsafe fn render_cached(
+    fn render_cached(
         cache: &mut [BackgroundTileCacheEntry; 64],
         palette: &[u32; 16],
         show_left: bool,
@@ -1251,20 +1234,18 @@ mod background_tile_tests {
         hi: u8,
         palette_index: u8,
     ) {
-        unsafe {
-            nes_draw_background_tile_cached(
-                cache,
-                palette,
-                show_left,
-                opacity,
-                output,
-                x,
-                lo,
-                hi,
-                palette_index,
-                palette_key(palette, palette_index),
-            );
-        }
+        nes_draw_background_tile_cached(
+            cache,
+            palette,
+            show_left,
+            opacity,
+            output,
+            x,
+            lo,
+            hi,
+            palette_index,
+            palette_key(palette, palette_index),
+        );
     }
 
     #[test]
@@ -1272,36 +1253,30 @@ mod background_tile_tests {
         let palette = core::array::from_fn(|index| index as u32 * 0x0101_0101);
         let mut opacity = [0xa5; 256];
         let mut output = [u8::MAX; 256];
-        // SAFETY: last complete tile and last four-color palette.
-        unsafe {
-            nes_draw_background_tile(
-                &palette,
-                false,
-                &mut opacity,
-                &mut output,
-                248,
-                0x81,
-                0x42,
-                12,
-            );
-        }
+        nes_draw_background_tile(
+            &palette,
+            false,
+            &mut opacity,
+            &mut output,
+            248,
+            0x81,
+            0x42,
+            12,
+        );
         assert_eq!(&output[248..], &[13, 14, 12, 12, 12, 12, 14, 13]);
         assert_eq!(&opacity[248..], &[1, 1, 0, 0, 0, 0, 1, 1]);
         assert!(output[..248].iter().all(|&pixel| pixel == u8::MAX));
         assert!(opacity[..248].iter().all(|&pixel| pixel == 0xa5));
-        // SAFETY: first complete tile and a valid four-color palette.
-        unsafe {
-            nes_draw_background_tile(
-                &palette,
-                false,
-                &mut opacity,
-                &mut output,
-                0,
-                0xff,
-                0xff,
-                12,
-            );
-        }
+        nes_draw_background_tile(
+            &palette,
+            false,
+            &mut opacity,
+            &mut output,
+            0,
+            0xff,
+            0xff,
+            12,
+        );
         assert_eq!(&output[..8], &[0; 8]);
         assert_eq!(&opacity[..8], &[0; 8]);
         assert!(output[8..248].iter().all(|&pixel| pixel == u8::MAX));
@@ -1315,18 +1290,16 @@ mod background_tile_tests {
                 for show_background_left in [false, true] {
                     let mut bg_opaque = [0xa5; 256];
                     let mut output = [u8::MAX; 256];
-                    unsafe {
-                        nes_draw_background_tile(
-                            &palette,
-                            show_background_left,
-                            &mut bg_opaque,
-                            &mut output,
-                            3,
-                            lo as u8,
-                            hi as u8,
-                            8,
-                        );
-                    }
+                    nes_draw_background_tile(
+                        &palette,
+                        show_background_left,
+                        &mut bg_opaque,
+                        &mut output,
+                        3,
+                        lo as u8,
+                        hi as u8,
+                        8,
+                    );
 
                     for pixel in 0..8 {
                         let shift = 7 - pixel;
@@ -1353,29 +1326,27 @@ mod background_tile_tests {
         let mut expected_output = [0xa5; 256];
         let mut actual_opacity = expected_opacity;
         let mut actual_output = expected_output;
-        unsafe {
-            render_reference(
-                &palette,
-                true,
-                &mut expected_opacity,
-                &mut expected_output,
-                16,
-                0,
-                0,
-                0,
-            );
-            render_cached(
-                &mut cache,
-                &palette,
-                true,
-                &mut actual_opacity,
-                &mut actual_output,
-                16,
-                0,
-                0,
-                0,
-            );
-        }
+        render_reference(
+            &palette,
+            true,
+            &mut expected_opacity,
+            &mut expected_output,
+            16,
+            0,
+            0,
+            0,
+        );
+        render_cached(
+            &mut cache,
+            &palette,
+            true,
+            &mut actual_opacity,
+            &mut actual_output,
+            16,
+            0,
+            0,
+            0,
+        );
         assert_eq!(actual_opacity, expected_opacity);
         assert_eq!(actual_output, expected_output);
         assert_eq!(cache[0].pattern, 0);
@@ -1395,29 +1366,27 @@ mod background_tile_tests {
         let mut expected_output = [0xa5; 256];
         let mut actual_opacity = expected_opacity;
         let mut actual_output = expected_output;
-        unsafe {
-            render_reference(
-                &palette,
-                true,
-                &mut expected_opacity,
-                &mut expected_output,
-                24,
-                lo,
-                hi,
-                palette_index,
-            );
-            render_cached(
-                &mut cache,
-                &palette,
-                true,
-                &mut actual_opacity,
-                &mut actual_output,
-                24,
-                lo,
-                hi,
-                palette_index,
-            );
-        }
+        render_reference(
+            &palette,
+            true,
+            &mut expected_opacity,
+            &mut expected_output,
+            24,
+            lo,
+            hi,
+            palette_index,
+        );
+        render_cached(
+            &mut cache,
+            &palette,
+            true,
+            &mut actual_opacity,
+            &mut actual_output,
+            24,
+            lo,
+            hi,
+            palette_index,
+        );
         assert_eq!(actual_opacity, expected_opacity);
         assert_eq!(actual_output, expected_output);
 
@@ -1427,19 +1396,17 @@ mod background_tile_tests {
         entry.opaque = [0x7c; 8];
         actual_opacity.fill(0x5a);
         actual_output.fill(0xa5);
-        unsafe {
-            render_cached(
-                &mut cache,
-                &palette,
-                true,
-                &mut actual_opacity,
-                &mut actual_output,
-                24,
-                lo,
-                hi,
-                palette_index,
-            );
-        }
+        render_cached(
+            &mut cache,
+            &palette,
+            true,
+            &mut actual_opacity,
+            &mut actual_output,
+            24,
+            lo,
+            hi,
+            palette_index,
+        );
         assert_eq!(&actual_output[24..32], &[0x9b; 8]);
         assert_eq!(&actual_opacity[24..32], &[0x7c; 8]);
         assert_eq!(&actual_output[..24], &[0xa5; 24]);
@@ -1463,29 +1430,27 @@ mod background_tile_tests {
             let mut expected_output = [0xa5; 256];
             let mut actual_opacity = expected_opacity;
             let mut actual_output = expected_output;
-            unsafe {
-                render_reference(
-                    &palette,
-                    true,
-                    &mut expected_opacity,
-                    &mut expected_output,
-                    40,
-                    lo,
-                    hi,
-                    palette_index,
-                );
-                render_cached(
-                    &mut cache,
-                    &palette,
-                    true,
-                    &mut actual_opacity,
-                    &mut actual_output,
-                    40,
-                    lo,
-                    hi,
-                    palette_index,
-                );
-            }
+            render_reference(
+                &palette,
+                true,
+                &mut expected_opacity,
+                &mut expected_output,
+                40,
+                lo,
+                hi,
+                palette_index,
+            );
+            render_cached(
+                &mut cache,
+                &palette,
+                true,
+                &mut actual_opacity,
+                &mut actual_output,
+                40,
+                lo,
+                hi,
+                palette_index,
+            );
             assert_eq!(actual_opacity, expected_opacity);
             assert_eq!(actual_output, expected_output);
             assert_eq!(
@@ -1503,48 +1468,44 @@ mod background_tile_tests {
         let slot = slot(lo, hi, palette_index);
         let mut first = [0; 256];
         let mut opacity = [0; 256];
-        unsafe {
-            render_cached(
-                &mut cache,
-                &palette,
-                true,
-                &mut opacity,
-                &mut first,
-                32,
-                lo,
-                hi,
-                palette_index,
-            );
-        }
+        render_cached(
+            &mut cache,
+            &palette,
+            true,
+            &mut opacity,
+            &mut first,
+            32,
+            lo,
+            hi,
+            palette_index,
+        );
         let old_key = cache[slot].palette;
         palette[14] ^= 0x0101_0101;
         let mut expected = [0; 256];
         let mut actual = [0; 256];
         let mut expected_opacity = [0; 256];
         let mut actual_opacity = [0; 256];
-        unsafe {
-            render_reference(
-                &palette,
-                true,
-                &mut expected_opacity,
-                &mut expected,
-                32,
-                lo,
-                hi,
-                palette_index,
-            );
-            render_cached(
-                &mut cache,
-                &palette,
-                true,
-                &mut actual_opacity,
-                &mut actual,
-                32,
-                lo,
-                hi,
-                palette_index,
-            );
-        }
+        render_reference(
+            &palette,
+            true,
+            &mut expected_opacity,
+            &mut expected,
+            32,
+            lo,
+            hi,
+            palette_index,
+        );
+        render_cached(
+            &mut cache,
+            &palette,
+            true,
+            &mut actual_opacity,
+            &mut actual,
+            32,
+            lo,
+            hi,
+            palette_index,
+        );
         assert_ne!(cache[slot].palette, old_key);
         assert_eq!(actual_opacity, expected_opacity);
         assert_eq!(actual, expected);
@@ -1558,7 +1519,7 @@ mod background_tile_tests {
             *value = 0x80 | index as u8;
         }
 
-        unsafe { super::nes_palette_generate(&mut instance) };
+        super::nes_palette_generate(&mut instance);
         let ppu = &instance.nes_ppu;
         let colors = &ppu.background_palette;
         for group in 0..4 {
@@ -1579,7 +1540,7 @@ mod background_tile_tests {
 
         let old_key = ppu.background_palette_keys[1];
         instance.nes_ppu.palette_indexes[6] ^= 1;
-        unsafe { super::nes_palette_generate(&mut instance) };
+        super::nes_palette_generate(&mut instance);
         assert_ne!(instance.nes_ppu.background_palette_keys[1], old_key);
     }
 
@@ -1590,47 +1551,43 @@ mod background_tile_tests {
         let (lo, hi, palette_index) = (0x81, 0x42, 4);
         let mut warm_output = [0; 256];
         let mut warm_opacity = [0; 256];
-        unsafe {
-            render_cached(
-                &mut cache,
-                &palette,
-                true,
-                &mut warm_opacity,
-                &mut warm_output,
-                0,
-                lo,
-                hi,
-                palette_index,
-            );
-        }
+        render_cached(
+            &mut cache,
+            &palette,
+            true,
+            &mut warm_opacity,
+            &mut warm_output,
+            0,
+            lo,
+            hi,
+            palette_index,
+        );
         palette[0] = 0x77_77_77_77;
         let mut expected = [0xa5; 256];
         let mut actual = expected;
         let mut expected_opacity = [0x5a; 256];
         let mut actual_opacity = expected_opacity;
-        unsafe {
-            render_reference(
-                &palette,
-                false,
-                &mut expected_opacity,
-                &mut expected,
-                3,
-                lo,
-                hi,
-                palette_index,
-            );
-            render_cached(
-                &mut cache,
-                &palette,
-                false,
-                &mut actual_opacity,
-                &mut actual,
-                3,
-                lo,
-                hi,
-                palette_index,
-            );
-        }
+        render_reference(
+            &palette,
+            false,
+            &mut expected_opacity,
+            &mut expected,
+            3,
+            lo,
+            hi,
+            palette_index,
+        );
+        render_cached(
+            &mut cache,
+            &palette,
+            false,
+            &mut actual_opacity,
+            &mut actual,
+            3,
+            lo,
+            hi,
+            palette_index,
+        );
         assert_eq!(actual_opacity, expected_opacity);
         assert_eq!(actual, expected);
         assert_eq!(&actual[3..8], &[0x77; 5]);
@@ -1690,17 +1647,15 @@ mod initialization_tests {
 }
 
 #[inline(always)]
-unsafe fn nes_render_background_line(nes: &mut nes, scanline: u16, draw_data: &mut [u8; 256]) {
-    unsafe {
-        nes_background_line::<false>(nes, scanline, draw_data, core::ptr::null_mut());
-    }
+fn nes_render_background_line(nes: &mut nes, scanline: u16, draw_data: &mut [u8; 256]) {
+    nes_background_line::<false>(nes, scanline, draw_data, core::ptr::null_mut());
 }
 
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_background_line")
 )]
-unsafe fn nes_background_line<const CAPTURE: bool>(
+fn nes_background_line<const CAPTURE: bool>(
     nes: &mut nes,
     _scanline: u16,
     draw_data: &mut [u8; 256],
@@ -1916,93 +1871,86 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_prepare_sprite_line")
 )]
-unsafe fn nes_prepare_sprite_line(nes: &mut nes, scanline: u16, sprite_line: &mut sprite_line_t) {
-    unsafe {
-        let sprite_size = if nes.nes_ppu.control.large_sprites() {
-            16_u8
-        } else {
-            8_u8
-        };
-        sprite_line.sprite_numbers = 0;
-        let mut i: u8 = 0_u8;
-        while i < 64 {
-            let sprite_info = nes.nes_ppu.oam.sprite(i);
-            if sprite_info.y < 0xef {
-                let sprite_y = sprite_info.y + 1;
-                let sprite_top = u16::from(sprite_y);
-                let sprite_bottom = sprite_top + u16::from(sprite_size);
-                if scanline >= sprite_top && scanline < sprite_bottom {
-                    if sprite_line.sprite_numbers == 8 {
-                        nes.nes_ppu
-                            .status
-                            .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, true);
-                        break;
-                    } else {
-                        let large_sprites = nes.nes_ppu.control.large_sprites();
-                        let spr_base = if large_sprites {
-                            if sprite_info.tile.pattern_8x16() {
-                                4_u8
-                            } else {
-                                0_u8
-                            }
-                        } else if nes.nes_ppu.control.sprite_pattern_high() {
+fn nes_prepare_sprite_line(nes: &mut nes, scanline: u16, sprite_line: &mut sprite_line_t) {
+    let sprite_size = if nes.nes_ppu.control.large_sprites() {
+        16_u8
+    } else {
+        8_u8
+    };
+    sprite_line.sprite_numbers = 0;
+    let mut i: u8 = 0_u8;
+    while i < 64 {
+        let sprite_info = nes.nes_ppu.oam.sprite(i);
+        if sprite_info.y < 0xef {
+            let sprite_y = sprite_info.y + 1;
+            let sprite_top = u16::from(sprite_y);
+            let sprite_bottom = sprite_top + u16::from(sprite_size);
+            if scanline >= sprite_top && scanline < sprite_bottom {
+                if sprite_line.sprite_numbers == 8 {
+                    nes.nes_ppu
+                        .status
+                        .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, true);
+                    break;
+                } else {
+                    let large_sprites = nes.nes_ppu.control.large_sprites();
+                    let spr_base = if large_sprites {
+                        if sprite_info.tile.pattern_8x16() {
                             4_u8
                         } else {
                             0_u8
-                        };
-                        let spr_tile = if large_sprites {
-                            sprite_info.tile.tile_index_8x16() << 1
-                        } else {
-                            sprite_info.tile.bits()
-                        };
-                        let mut spr_pattern = spr_tile;
-                        let mut dy = (scanline - sprite_top) as u8;
-                        if large_sprites {
-                            if sprite_info.attributes.flip_vertical() {
-                                if dy < 8 {
-                                    spr_pattern = spr_pattern.wrapping_add(1);
-                                    dy = sprite_size - dy - 1 - 8;
-                                } else {
-                                    dy = sprite_size - dy - 1;
-                                }
-                            } else if dy > 7 {
-                                spr_pattern = spr_pattern.wrapping_add(1);
-                                dy -= 8;
-                            }
-                        } else if sprite_info.attributes.flip_vertical() {
-                            dy = sprite_size - dy - 1;
                         }
-                        let pattern_address = u16::from(spr_base)
-                            .wrapping_mul(0x400)
-                            .wrapping_add(u16::from(spr_pattern).wrapping_mul(16))
-                            .wrapping_add(u16::from(dy));
-                        let sprite_slot = spr_base.wrapping_add(spr_pattern >> 6);
-                        let sprite_bank = nes_pattern_bank(nes, usize::from(sprite_slot));
-                        let (sprite_bit0, sprite_bit1) = if sprite_bank == PpuPatternBank::Delegated
-                        {
-                            nes_capture_host_chr_row(nes, sprite_slot, spr_pattern, dy)
-                                .unwrap_or((0, 0))
-                        } else {
-                            nes_storage_chr_row(nes, usize::from(sprite_slot), spr_pattern, dy)
-                                .unwrap_or((0, 0))
-                        };
-                        let index = usize::from(sprite_line.sprite_numbers);
-                        let entry = &mut sprite_line.sprite[index];
-                        entry.sprite_id = i;
-                        entry.sprite_info = sprite_info;
-                        entry.bit0 = sprite_bit0;
-                        entry.bit1 = sprite_bit1;
-                        sprite_line.sprite_numbers = sprite_line.sprite_numbers.wrapping_add(1);
-                        nes_mapper_ppu_tile_fetch(
-                            nes,
-                            spr_pattern,
-                            pattern_address.wrapping_add(8),
-                        );
+                    } else if nes.nes_ppu.control.sprite_pattern_high() {
+                        4_u8
+                    } else {
+                        0_u8
+                    };
+                    let spr_tile = if large_sprites {
+                        sprite_info.tile.tile_index_8x16() << 1
+                    } else {
+                        sprite_info.tile.bits()
+                    };
+                    let mut spr_pattern = spr_tile;
+                    let mut dy = (scanline - sprite_top) as u8;
+                    if large_sprites {
+                        if sprite_info.attributes.flip_vertical() {
+                            if dy < 8 {
+                                spr_pattern = spr_pattern.wrapping_add(1);
+                                dy = sprite_size - dy - 1 - 8;
+                            } else {
+                                dy = sprite_size - dy - 1;
+                            }
+                        } else if dy > 7 {
+                            spr_pattern = spr_pattern.wrapping_add(1);
+                            dy -= 8;
+                        }
+                    } else if sprite_info.attributes.flip_vertical() {
+                        dy = sprite_size - dy - 1;
                     }
+                    let pattern_address = u16::from(spr_base)
+                        .wrapping_mul(0x400)
+                        .wrapping_add(u16::from(spr_pattern).wrapping_mul(16))
+                        .wrapping_add(u16::from(dy));
+                    let sprite_slot = spr_base.wrapping_add(spr_pattern >> 6);
+                    let sprite_bank = nes_pattern_bank(nes, usize::from(sprite_slot));
+                    let (sprite_bit0, sprite_bit1) = if sprite_bank == PpuPatternBank::Delegated {
+                        nes_capture_host_chr_row(nes, sprite_slot, spr_pattern, dy)
+                            .unwrap_or((0, 0))
+                    } else {
+                        nes_storage_chr_row(nes, usize::from(sprite_slot), spr_pattern, dy)
+                            .unwrap_or((0, 0))
+                    };
+                    let index = usize::from(sprite_line.sprite_numbers);
+                    let entry = &mut sprite_line.sprite[index];
+                    entry.sprite_id = i;
+                    entry.sprite_info = sprite_info;
+                    entry.bit0 = sprite_bit0;
+                    entry.bit1 = sprite_bit1;
+                    sprite_line.sprite_numbers = sprite_line.sprite_numbers.wrapping_add(1);
+                    nes_mapper_ppu_tile_fetch(nes, spr_pattern, pattern_address.wrapping_add(8));
                 }
             }
-            i = i.wrapping_add(1);
         }
+        i = i.wrapping_add(1);
     }
 }
 fn nes_render_sprite_line(
@@ -2083,18 +2031,16 @@ fn nes_render_sprite_line(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.begin_frame")
 )]
-unsafe fn begin_frame(nes: &mut nes) {
-    unsafe {
-        nes_palette_generate(nes);
-        nes_apu_frame(nes);
-        nes.nes_ppu
-            .status
-            .set(crate::registers::PpuStatus::SPRITE_ZERO_HIT, false);
-        nes.nes_ppu
-            .status
-            .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, false);
-        nes.scanline = 0_u16;
-    }
+fn begin_frame(nes: &mut nes) {
+    nes_palette_generate(nes);
+    nes_apu_frame(nes);
+    nes.nes_ppu
+        .status
+        .set(crate::registers::PpuStatus::SPRITE_ZERO_HIT, false);
+    nes.nes_ppu
+        .status
+        .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, false);
+    nes.scanline = 0_u16;
 }
 
 /// Generate pixels from copied input only. Safe to run on a second core;
@@ -2120,19 +2066,16 @@ pub fn render_line_job(job: &LineJob, out: &mut [u8; 256]) {
             let source = x + fine_x;
             let tile = job.background[source >> 3];
             if source & 7 == 0 && x <= 248 {
-                // SAFETY: complete output window and two-bit palette group.
-                unsafe {
-                    nes_draw_background_tile(
-                        background_palette,
-                        mask.show_background_left(),
-                        &mut opaque,
-                        out,
-                        x as u8,
-                        tile.lo,
-                        tile.hi,
-                        tile.palette & 12,
-                    );
-                }
+                nes_draw_background_tile(
+                    background_palette,
+                    mask.show_background_left(),
+                    &mut opaque,
+                    out,
+                    x as u8,
+                    tile.lo,
+                    tile.hi,
+                    tile.palette & 12,
+                );
                 x += 8;
             } else {
                 let bit = 7 - (source & 7);
@@ -2352,7 +2295,7 @@ mod line_job_tests {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.step_visible_line")
 )]
-unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
+fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     unsafe {
         // Every indexed path fills whole row. Accepted jobs need no prior pixels.
         let mut draw_target = [0_u8; 256];
@@ -2499,63 +2442,61 @@ unsafe fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.finish_frame")
 )]
-unsafe fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
-    unsafe {
-        let mut scanline_ticks_0: u16 = nes.timing.line_clocks;
+fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
+    let mut scanline_ticks_0: u16 = nes.timing.line_clocks;
+    dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
+    if dot_remainder >= nes.timing.remainder_mod {
+        dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
+        scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
+    }
+    nes_opcode(nes, scanline_ticks_0);
+    nes.nes_ppu
+        .status
+        .set(crate::registers::PpuStatus::VBLANK, true);
+    if let Some(hook) = nes.nes_mapper.mapper_vsync {
+        hook.call(nes);
+    }
+    if nes.nes_ppu.control.nmi_enabled() {
+        nes.nes_cpu.irq_nmi = 1_u8;
+    }
+    let mut i: u8 = 0_u8;
+    while i < nes.timing.vblank_lines {
+        let mut scanline_ticks_1: u16 = nes.timing.line_clocks;
         dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
         if dot_remainder >= nes.timing.remainder_mod {
             dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
-            scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
+            scanline_ticks_1 = scanline_ticks_1.wrapping_add(1);
         }
-        nes_opcode(nes, scanline_ticks_0);
-        nes.nes_ppu
-            .status
-            .set(crate::registers::PpuStatus::VBLANK, true);
-        if let Some(hook) = nes.nes_mapper.mapper_vsync {
+        nes_opcode(nes, scanline_ticks_1);
+        i = i.wrapping_add(1);
+    }
+    nes.nes_ppu.status = crate::registers::PpuStatus::from_bits(0_u8);
+    let mut scanline_ticks_2: u16 = nes.timing.line_clocks;
+    dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
+    if dot_remainder >= nes.timing.remainder_mod {
+        dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
+        scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
+    }
+    if nes.nes_rom.mapper_number == 4 {
+        // MMC3 approximation includes pre-render A12 rise at scanline split.
+        nes_opcode(nes, nes.timing.line_split as u16);
+        if let Some(hook) = nes.nes_mapper.mapper_hsync {
             hook.call(nes);
         }
-        if nes.nes_ppu.control.nmi_enabled() {
-            nes.nes_cpu.irq_nmi = 1_u8;
-        }
-        let mut i: u8 = 0_u8;
-        while i < nes.timing.vblank_lines {
-            let mut scanline_ticks_1: u16 = nes.timing.line_clocks;
-            dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
-            if dot_remainder >= nes.timing.remainder_mod {
-                dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
-                scanline_ticks_1 = scanline_ticks_1.wrapping_add(1);
-            }
-            nes_opcode(nes, scanline_ticks_1);
-            i = i.wrapping_add(1);
-        }
-        nes.nes_ppu.status = crate::registers::PpuStatus::from_bits(0_u8);
-        let mut scanline_ticks_2: u16 = nes.timing.line_clocks;
-        dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
-        if dot_remainder >= nes.timing.remainder_mod {
-            dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
-            scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
-        }
-        if nes.nes_rom.mapper_number == 4 {
-            // MMC3 approximation includes pre-render A12 rise at scanline split.
-            nes_opcode(nes, nes.timing.line_split as u16);
-            if let Some(hook) = nes.nes_mapper.mapper_hsync {
-                hook.call(nes);
-            }
-            nes_opcode(
-                nes,
-                scanline_ticks_2.wrapping_sub(u16::from(nes.timing.line_split)),
-            );
-        } else {
-            nes_opcode(nes, scanline_ticks_2);
-        }
-        if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
-            nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(nes.nes_ppu.t.bits());
-        }
-        if let Some(host) = nes.bus.host {
-            host.frame(nes);
-        }
-        dot_remainder
+        nes_opcode(
+            nes,
+            scanline_ticks_2.wrapping_sub(u16::from(nes.timing.line_split)),
+        );
+    } else {
+        nes_opcode(nes, scanline_ticks_2);
     }
+    if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
+        nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(nes.nes_ppu.t.bits());
+    }
+    if let Some(host) = nes.bus.host {
+        host.frame(nes);
+    }
+    dot_remainder
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2741,20 +2682,18 @@ mod sprite_line_tests {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.step_scanline")
 )]
-pub(crate) unsafe fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) -> bool {
-    unsafe {
-        if !stepper.in_frame {
-            begin_frame(nes);
-            stepper.in_frame = true;
-        }
-        stepper.dot_remainder = step_visible_line(nes, stepper.dot_remainder);
-        if nes.scanline as i32 == NES_HEIGHT {
-            stepper.dot_remainder = finish_frame(nes, stepper.dot_remainder);
-            stepper.in_frame = false;
-            true
-        } else {
-            false
-        }
+pub(crate) fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) -> bool {
+    if !stepper.in_frame {
+        begin_frame(nes);
+        stepper.in_frame = true;
+    }
+    stepper.dot_remainder = step_visible_line(nes, stepper.dot_remainder);
+    if nes.scanline as i32 == NES_HEIGHT {
+        stepper.dot_remainder = finish_frame(nes, stepper.dot_remainder);
+        stepper.in_frame = false;
+        true
+    } else {
+        false
     }
 }
 
@@ -2763,22 +2702,18 @@ pub(crate) unsafe fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) ->
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.run_frame")
 )]
-pub(crate) unsafe fn run_frame(nes: &mut nes, dot_remainder: u8) -> u8 {
-    unsafe {
-        let mut stepper = FrameStepper::new(dot_remainder);
-        while !step_scanline(nes, &mut stepper) {}
-        stepper.dot_remainder
-    }
+pub(crate) fn run_frame(nes: &mut nes, dot_remainder: u8) -> u8 {
+    let mut stepper = FrameStepper::new(dot_remainder);
+    while !step_scanline(nes, &mut stepper) {}
+    stepper.dot_remainder
 }
 
 #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.nes.nes_run"))]
 #[cfg(not(target_os = "none"))]
-pub unsafe fn nes_run(nes: &mut nes) {
-    unsafe {
-        nes_cpu_reset(nes);
-        let mut dot_remainder: u8 = 0_u8;
-        while nes.nes_quit == 0 {
-            dot_remainder = run_frame(nes, dot_remainder);
-        }
+pub fn nes_run(nes: &mut nes) {
+    nes_cpu_reset(nes);
+    let mut dot_remainder: u8 = 0_u8;
+    while nes.nes_quit == 0 {
+        dot_remainder = run_frame(nes, dot_remainder);
     }
 }

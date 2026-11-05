@@ -52,7 +52,7 @@ pub struct nes_mapper69_t {
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_APU_EXP_S5B: i32 = 2_i32;
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper69_update_prg(nes: &mut nes) {
+fn mapper69_update_prg(nes: &mut nes) {
     let prg_banks: u16 = u16::from(nes.nes_rom.prg_rom_size).wrapping_mul(2);
     nes_load_prgrom_8k(
         0_u8,
@@ -71,7 +71,7 @@ unsafe fn mapper69_update_prg(nes: &mut nes) {
     );
     nes_load_prgrom_8k(3_u8, prg_banks.wrapping_sub(1), nes);
 }
-unsafe fn mapper69_update_chr(nes: &mut nes) {
+fn mapper69_update_chr(nes: &mut nes) {
     if nes.nes_rom.chr_rom_size == 0 {
         return;
     }
@@ -86,92 +86,88 @@ unsafe fn mapper69_update_chr(nes: &mut nes) {
         i += 1;
     }
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        *state(&mut nes.nes_mapper.state) = nes_mapper69_t {
-            reg_select: 0,
-            prg: [0, 1, 2],
-            chr: [0, 1, 2, 3, 4, 5, 6, 7],
-            prg6_bank: 0,
-            prg6_ram_en: 0,
-            irq_timer_en: 0,
-            irq_counter_en: 0,
-            irq_counter: 0,
-        };
-        if nes.nes_rom.chr_rom_size == 0 {
-            nes_load_chrrom_8k(0, 0, nes);
-        }
-        mapper69_update_prg(nes);
-        mapper69_update_chr(nes);
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    *state(&mut nes.nes_mapper.state) = nes_mapper69_t {
+        reg_select: 0,
+        prg: [0, 1, 2],
+        chr: [0, 1, 2, 3, 4, 5, 6, 7],
+        prg6_bank: 0,
+        prg6_ram_en: 0,
+        irq_timer_en: 0,
+        irq_counter_en: 0,
+        irq_counter: 0,
+    };
+    if nes.nes_rom.chr_rom_size == 0 {
+        nes_load_chrrom_8k(0, 0, nes);
     }
+    mapper69_update_prg(nes);
+    mapper69_update_chr(nes);
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        nes_apu_expansion_write(nes, address, data);
-        if address < 0xa000 {
-            state(&mut nes.nes_mapper.state).reg_select = data & 0xf;
-            return;
+pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+    nes_apu_expansion_write(nes, address, data);
+    if address < 0xa000 {
+        state(&mut nes.nes_mapper.state).reg_select = data & 0xf;
+        return;
+    }
+    if address >= 0xc000 {
+        return;
+    }
+    match state_ref(&nes.nes_mapper.state).reg_select {
+        0..=7 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.chr[m.reg_select as usize] = data;
+            mapper69_update_chr(nes);
         }
-        if address >= 0xc000 {
-            return;
+        8 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.prg6_bank = (data as u32 & 0x3f_u32) as u8;
+            m.prg6_ram_en = (data >> 6) & 1;
         }
-        match state_ref(&nes.nes_mapper.state).reg_select {
-            0..=7 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.chr[m.reg_select as usize] = data;
-                mapper69_update_chr(nes);
+        9 => {
+            state(&mut nes.nes_mapper.state).prg[0] = data & 0x3f;
+            mapper69_update_prg(nes);
+        }
+        10 => {
+            state(&mut nes.nes_mapper.state).prg[1] = data & 0x3f;
+            mapper69_update_prg(nes);
+        }
+        11 => {
+            state(&mut nes.nes_mapper.state).prg[2] = data & 0x3f;
+            mapper69_update_prg(nes);
+        }
+        12 => match data & 0x3 {
+            0 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
             }
-            8 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.prg6_bank = (data as u32 & 0x3f_u32) as u8;
-                m.prg6_ram_en = (data >> 6) & 1;
+            1 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
             }
-            9 => {
-                state(&mut nes.nes_mapper.state).prg[0] = data & 0x3f;
-                mapper69_update_prg(nes);
+            2 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
             }
-            10 => {
-                state(&mut nes.nes_mapper.state).prg[1] = data & 0x3f;
-                mapper69_update_prg(nes);
-            }
-            11 => {
-                state(&mut nes.nes_mapper.state).prg[2] = data & 0x3f;
-                mapper69_update_prg(nes);
-            }
-            12 => match data & 0x3 {
-                0 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
-                }
-                1 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-                }
-                2 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
-                }
-                3 => {
-                    nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
-                }
-                _ => {}
-            },
-            13 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.irq_timer_en = (data >> 7) & 1;
-                m.irq_counter_en = data & 1;
-                nes.nes_cpu.irq_pending = 0_u8;
-            }
-            14 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.irq_counter = (m.irq_counter & 0xff00) | u16::from(data);
-            }
-            15 => {
-                let m = state(&mut nes.nes_mapper.state);
-                m.irq_counter = (m.irq_counter & 0x00ff) | (u16::from(data) << 8);
+            3 => {
+                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
             }
             _ => {}
-        };
-    }
+        },
+        13 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.irq_timer_en = (data >> 7) & 1;
+            m.irq_counter_en = data & 1;
+            nes.nes_cpu.irq_pending = 0_u8;
+        }
+        14 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.irq_counter = (m.irq_counter & 0xff00) | u16::from(data);
+        }
+        15 => {
+            let m = state(&mut nes.nes_mapper.state);
+            m.irq_counter = (m.irq_counter & 0x00ff) | (u16::from(data) << 8);
+        }
+        _ => {}
+    };
 }
-pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
+pub(crate) fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     if state_ref(&nes.nes_mapper.state).prg6_ram_en != 0 {
         return crate::nes_rom::nes_sram_read(&nes.nes_rom, usize::from(address & 0x1fff))
             .unwrap_or(0xff);
@@ -184,25 +180,21 @@ pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     }
     0xff_u8
 }
-pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
-    unsafe {
-        if state_ref(&nes.nes_mapper.state).irq_timer_en == 0 {
-            return;
-        }
-        let prev: u16 = state_ref(&nes.nes_mapper.state).irq_counter;
-        state(&mut nes.nes_mapper.state).irq_counter = nes
-            .nes_mapper
-            .state
-            .mapper69()
-            .irq_counter
-            .wrapping_sub(cycles);
-        let m = state_ref(&nes.nes_mapper.state);
-        if m.irq_counter_en != 0 && m.irq_counter > prev {
-            nes_cpu_irq(nes);
-        }
+pub(crate) fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
+    if state_ref(&nes.nes_mapper.state).irq_timer_en == 0 {
+        return;
+    }
+    let prev: u16 = state_ref(&nes.nes_mapper.state).irq_counter;
+    // SAFETY: this mapper is selected, so its state variant is active (see `state`).
+    state(&mut nes.nes_mapper.state).irq_counter = unsafe { nes.nes_mapper.state.mapper69() }
+        .irq_counter
+        .wrapping_sub(cycles);
+    let m = state_ref(&nes.nes_mapper.state);
+    if m.irq_counter_en != 0 && m.irq_counter > prev {
+        nes_cpu_irq(nes);
     }
 }
-pub unsafe fn nes_mapper69_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper69_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M69Init);
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M69Write);
     nes.nes_mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M69ReadSram);

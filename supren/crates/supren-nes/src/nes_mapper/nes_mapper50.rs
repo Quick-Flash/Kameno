@@ -29,7 +29,7 @@ pub struct mapper50_t {
     pub prg_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper50_update_banks(nes: &mut nes) {
+fn mapper50_update_banks(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
     let last: u8 = (state.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
     nes_load_prgrom_8k(
@@ -52,27 +52,23 @@ unsafe fn mapper50_update_banks(nes: &mut nes) {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        let mut prg_bank_count = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
-        if prg_bank_count as u32 == 0_u32 {
-            prg_bank_count = 1_u8;
-        }
-        *state(&mut nes.nes_mapper.state) = mapper50_t {
-            prg_bank: 0,
-            prg_bank_count,
-        };
-        mapper50_update_banks(nes);
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    let mut prg_bank_count = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
+    if prg_bank_count as u32 == 0_u32 {
+        prg_bank_count = 1_u8;
     }
+    *state(&mut nes.nes_mapper.state) = mapper50_t {
+        prg_bank: 0,
+        prg_bank_count,
+    };
+    mapper50_update_banks(nes);
 }
-pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
-    unsafe {
-        state(&mut nes.nes_mapper.state).prg_bank =
-            ((data as u32 & 0x8_u32) >> 3_u32 | (data as u32 & 0x20_u32) >> 4_u32) as u8;
-        mapper50_update_banks(nes);
-    }
+pub(crate) fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
+    state(&mut nes.nes_mapper.state).prg_bank =
+        ((data as u32 & 0x8_u32) >> 3_u32 | (data as u32 & 0x20_u32) >> 4_u32) as u8;
+    mapper50_update_banks(nes);
 }
-pub unsafe fn nes_mapper50_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper50_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M50Init);
     nes.nes_mapper.mapper_deinit = None;
     nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M50Apu);

@@ -31,7 +31,7 @@ pub struct mapper136_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper136_update_banks(nes: &mut nes) {
+fn mapper136_update_banks(nes: &mut nes) {
     let m = *state_ref(&nes.nes_mapper.state);
     let mut prg32: u8 = (m.prg_bank_count as u32).wrapping_div(4_u32) as u8;
     let mut chr8: u8 = (m.chr_bank_count as u32).wrapping_div(8_u32) as u8;
@@ -52,28 +52,24 @@ unsafe fn mapper136_update_banks(nes: &mut nes) {
         nes,
     );
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        *state(&mut nes.nes_mapper.state) = mapper136_t {
-            regs: [0; 8],
-            reg_sel: 0,
-            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-        };
-        mapper136_update_banks(nes);
-    }
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    *state(&mut nes.nes_mapper.state) = mapper136_t {
+        regs: [0; 8],
+        reg_sel: 0,
+        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+    };
+    mapper136_update_banks(nes);
 }
-pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, _data: u8) {
+pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, _data: u8) {
     state(&mut nes.nes_mapper.state).reg_sel = (address as u32 & 0x7_u32) as u8;
 }
-pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
-    unsafe {
-        let m = state(&mut nes.nes_mapper.state);
-        m.regs[m.reg_sel as usize] = data;
-        mapper136_update_banks(nes);
-    }
+pub(crate) fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
+    let m = state(&mut nes.nes_mapper.state);
+    m.regs[m.reg_sel as usize] = data;
+    mapper136_update_banks(nes);
 }
-pub unsafe fn nes_mapper136_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper136_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M136Init);
     nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M136Apu);
     nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M136Sram);

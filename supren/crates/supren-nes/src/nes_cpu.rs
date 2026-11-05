@@ -116,8 +116,7 @@ fn nes_write_joypad(nes: &mut nes, data: u8) {
 )]
 fn nes_mapper_cpu_tick(nes: &mut nes, cycles: u16) {
     if let (true, Some(hook)) = (cycles != 0, nes.nes_mapper.mapper_cpu_clock) {
-        // SAFETY: mapper callback is installed by mapper initialization.
-        unsafe { hook.call(nes, cycles) };
+        hook.call(nes, cycles);
     }
 }
 #[inline(never)]
@@ -220,7 +219,7 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
             } else if address < 0x4016 {
                 return nes_read_apu_register(&mut nes.nes_apu, address);
             } else if let (true, Some(hook)) = (address >= 0x4020, nes.nes_mapper.mapper_read_apu) {
-                return unsafe { hook.call(nes, address) };
+                return hook.call(nes, address);
             }
             0
         }
@@ -229,12 +228,12 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
             if matches!(
                 nes.nes_mapper.state,
                 crate::mapper_state::MapperState::Mapper1(_)
-            ) && unsafe { nes_mapper1_wram_enabled(nes) } == 0
+            ) && nes_mapper1_wram_enabled(nes) == 0
             {
                 return 0;
             }
             if let Some(read_sram) = nes.nes_mapper.mapper_read_sram {
-                return unsafe { read_sram.call(nes, address) };
+                return read_sram.call(nes, address);
             }
             nes_read_sram_bus(&nes.nes_rom, nes.bus.host, address)
         }
@@ -508,8 +507,7 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
                 (address as u32) < 0x4018_u32,
                 nes.nes_mapper.mapper_io_write,
             ) {
-                // SAFETY: mapper setup installs this callback before emulation.
-                unsafe { hook.call(nes, address, data) };
+                hook.call(nes, address, data);
             }
             if address as i32 == 0x4016_i32 {
                 nes_write_joypad(nes, data);
@@ -562,8 +560,7 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
             } else if let (true, Some(hook)) =
                 (address as i32 >= 0x4020_i32, nes.nes_mapper.mapper_apu)
             {
-                // SAFETY: mapper setup installs this callback before emulation.
-                unsafe { hook.call(nes, address, data) };
+                hook.call(nes, address, data);
             }
             return;
         }
@@ -573,22 +570,20 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
             if matches!(
                 nes.nes_mapper.state,
                 crate::mapper_state::MapperState::Mapper1(_)
-            ) && unsafe { nes_mapper1_wram_enabled(nes) } == 0
+            ) && nes_mapper1_wram_enabled(nes) == 0
             {
                 return;
             }
             let mapper_sram = (nes).nes_mapper.mapper_sram;
             if let Some(write_sram) = mapper_sram {
-                // SAFETY: mapper setup installs callbacks with valid NES state.
-                unsafe { write_sram.call(nes, address, data) };
+                write_sram.call(nes, address, data);
             }
             nes_write_sram_bus(&mut nes.nes_rom, nes.bus.host, address, data);
             return;
         }
         32768 | 40960 | 49152 | 57344 => {
             if let Some(hook) = nes.nes_mapper.mapper_write {
-                // SAFETY: mapper setup installs this callback before emulation.
-                unsafe { hook.call(nes, address, data) };
+                hook.call(nes, address, data);
             }
         }
         _ => return,

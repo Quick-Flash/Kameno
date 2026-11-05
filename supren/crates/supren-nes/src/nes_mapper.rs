@@ -125,7 +125,7 @@ pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     }
     NES_STREAM_OK
 }
-pub(crate) unsafe fn nes_mapper_write_ignore(_nes: &mut nes, _write_addr: u16, _data: u8) {}
+pub(crate) fn nes_mapper_write_ignore(_nes: &mut nes, _write_addr: u16, _data: u8) {}
 
 /// Set callback and enum fields after a mapper state's byte storage is cleared.
 ///
@@ -163,20 +163,17 @@ pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut nes_mapper_t) {
     unsafe { nes_mapper_initialize_empty_in_place(mapper) };
 }
 
-pub(crate) unsafe fn nes_load_mapper(nes: &mut nes) -> i32 {
-    unsafe {
-        if let Some(deinit) = nes.nes_mapper.mapper_deinit.take() {
-            // SAFETY: active mapper callback belongs to this initialized context.
-            deinit.call(nes);
-        }
-        // SAFETY: prior mapper teardown ran above; reset is in place and preserves
-        // mapper state layout without constructing a large temporary.
-        nes_mapper_reset_in_place(&mut nes.nes_mapper);
-        nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::Ignore);
-        nes.nes_mapper.state.select(nes.nes_rom.mapper_number);
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        init_selected_mapper(nes)
+pub(crate) fn nes_load_mapper(nes: &mut nes) -> i32 {
+    if let Some(deinit) = nes.nes_mapper.mapper_deinit.take() {
+        deinit.call(nes);
     }
+    // SAFETY: prior mapper teardown ran above; reset is in place and preserves
+    // mapper state layout without constructing a large temporary.
+    unsafe { nes_mapper_reset_in_place(&mut nes.nes_mapper) };
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::Ignore);
+    nes.nes_mapper.state.select(nes.nes_rom.mapper_number);
+    nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    init_selected_mapper(nes)
 }
 
 /// The mapper modules, and `init_selected_mapper`, from the mapper table.
@@ -191,16 +188,11 @@ macro_rules! define_mapper_modules {
 
         /// Runs the init function of the ROM's mapper, or returns `NES_ERROR`
         /// for a mapper this build doesn't include.
-        ///
-        /// # Safety
-        /// As for `nes_load_mapper`.
         #[inline(always)]
-        unsafe fn init_selected_mapper(nes: &mut nes) -> i32 {
-            unsafe {
-                match nes.nes_rom.mapper_number {
-                    $($( #[cfg($cfg)] $num => $module::$load(nes), )?)*
-                    _ => NES_ERROR,
-                }
+        fn init_selected_mapper(nes: &mut nes) -> i32 {
+            match nes.nes_rom.mapper_number {
+                $($( #[cfg($cfg)] $num => $module::$load(nes), )?)*
+                _ => NES_ERROR,
             }
         }
     };

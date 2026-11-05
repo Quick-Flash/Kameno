@@ -313,19 +313,17 @@ mod tests {
         rom: &[u8],
         probe: &Rc<RefCell<Probe>>,
     ) -> alloc::boxed::Box<nes::nes<'static>> {
-        unsafe {
-            let mut context = nes::nes_init();
-            assert_eq!(nes_rom::nes_load_rom(&mut *context, rom), nes::NES_OK);
-            nes_cpu::nes_cpu_reset(&mut *context);
-            (*context).nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
-            (*context).nes_ppu.mask =
-                crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
-            (*context).bus = crate::bus::BusCallbacks {
-                host: Some(&PROBE_HOST),
-                ..crate::bus::BusCallbacks::empty()
-            };
-            context
-        }
+        let mut context = nes::nes_init();
+        assert_eq!(nes_rom::nes_load_rom(&mut *context, rom), nes::NES_OK);
+        nes_cpu::nes_cpu_reset(&mut *context);
+        (*context).nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
+        (*context).nes_ppu.mask =
+            crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
+        (*context).bus = crate::bus::BusCallbacks {
+            host: Some(&PROBE_HOST),
+            ..crate::bus::BusCallbacks::empty()
+        };
+        context
     }
 
     fn synthetic_nrom() -> Vec<u8> {
@@ -360,12 +358,10 @@ mod tests {
 
         let (mut first_remainder, mut second_remainder) = (0, 0);
         for _ in 0..3 {
-            unsafe {
-                activate_probe(&first);
-                first_remainder = nes::run_frame(&mut *first_nes, first_remainder);
-                activate_probe(&second);
-                second_remainder = nes::run_frame(&mut *second_nes, second_remainder);
-            }
+            activate_probe(&first);
+            first_remainder = nes::run_frame(&mut *first_nes, first_remainder);
+            activate_probe(&second);
+            second_remainder = nes::run_frame(&mut *second_nes, second_remainder);
         }
 
         for probe in [&first, &second] {
@@ -380,12 +376,10 @@ mod tests {
         assert_eq!(first.borrow().expected_index, 0x15);
         assert_eq!(second.borrow().expected_index, 0x2a);
 
-        unsafe {
-            nes_rom::nes_unload_rom(&mut *first_nes);
-            nes_rom::nes_unload_rom(&mut *second_nes);
-            nes::nes_deinit(first_nes);
-            nes::nes_deinit(second_nes);
-        }
+        nes_rom::nes_unload_rom(&mut *first_nes);
+        nes_rom::nes_unload_rom(&mut *second_nes);
+        nes::nes_deinit(first_nes);
+        nes::nes_deinit(second_nes);
     }
 
     #[test]
@@ -410,14 +404,14 @@ mod tests {
             for frame_index in 0..3 {
                 for line in 0..240 {
                     activate_probe(&stepped_probe);
-                    let complete = unsafe { nes::step_scanline(&mut *stepped_nes, &mut stepper) };
+                    let complete = nes::step_scanline(&mut *stepped_nes, &mut stepper);
                     assert_eq!(complete, line == 239);
                     assert_eq!(stepped_nes.scanline, (line + 1) as u16);
                     std::thread::yield_now();
                 }
 
                 activate_probe(&frame_probe);
-                frame_remainder = unsafe { nes::run_frame(&mut *frame_nes, frame_remainder) };
+                frame_remainder = nes::run_frame(&mut *frame_nes, frame_remainder);
                 assert_eq!(stepper.dot_remainder, frame_remainder);
                 let expected_remainders = match region {
                     Region::Ntsc => [2, 1, 0],
@@ -452,12 +446,10 @@ mod tests {
                 assert!(!probe.bad_line);
             }
 
-            unsafe {
-                nes_rom::nes_unload_rom(&mut *stepped_nes);
-                nes_rom::nes_unload_rom(&mut *frame_nes);
-                nes::nes_deinit(stepped_nes);
-                nes::nes_deinit(frame_nes);
-            }
+            nes_rom::nes_unload_rom(&mut *stepped_nes);
+            nes_rom::nes_unload_rom(&mut *frame_nes);
+            nes::nes_deinit(stepped_nes);
+            nes::nes_deinit(frame_nes);
         }
 
         compare_region(Region::Ntsc);

@@ -40,40 +40,38 @@ pub struct mapper88_register_t {
     pub prg: [u8; 2],
 }
 pub const NES_OK: i32 = 0_i32;
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        *state(&mut nes.nes_mapper.state) = mapper88_register_t {
-            reg_select: 0,
-            chr: [0; 6],
-            prg: [0; 2],
-        };
-        let prg_banks: u16 = (nes.nes_rom.prg_rom_size as i32 * 2_i32) as u16;
-        nes_load_prgrom_8k(0_u8, 0_u16, nes);
-        nes_load_prgrom_8k(1_u8, 0_u16, nes);
-        nes_load_prgrom_8k(2_u8, (prg_banks as i32 - 2_i32) as u8 as u16, nes);
-        nes_load_prgrom_8k(3_u8, (prg_banks as i32 - 1_i32) as u8 as u16, nes);
-        if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
-            nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        } else {
-            nes_load_chrrom_1k(0_u8, 0_u16, nes);
-            nes_load_chrrom_1k(1_u8, 1_u16, nes);
-            nes_load_chrrom_1k(2_u8, 0_u16, nes);
-            nes_load_chrrom_1k(3_u8, 1_u16, nes);
-            let mut i: i32 = 4_i32;
-            while i < 8_i32 {
-                nes_load_chrrom_1k(i as u8, 0x40_u16, nes);
-                i += 1;
-            }
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    *state(&mut nes.nes_mapper.state) = mapper88_register_t {
+        reg_select: 0,
+        chr: [0; 6],
+        prg: [0; 2],
+    };
+    let prg_banks: u16 = (nes.nes_rom.prg_rom_size as i32 * 2_i32) as u16;
+    nes_load_prgrom_8k(0_u8, 0_u16, nes);
+    nes_load_prgrom_8k(1_u8, 0_u16, nes);
+    nes_load_prgrom_8k(2_u8, (prg_banks as i32 - 2_i32) as u8 as u16, nes);
+    nes_load_prgrom_8k(3_u8, (prg_banks as i32 - 1_i32) as u8 as u16, nes);
+    if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    } else {
+        nes_load_chrrom_1k(0_u8, 0_u16, nes);
+        nes_load_chrrom_1k(1_u8, 1_u16, nes);
+        nes_load_chrrom_1k(2_u8, 0_u16, nes);
+        nes_load_chrrom_1k(3_u8, 1_u16, nes);
+        let mut i: i32 = 4_i32;
+        while i < 8_i32 {
+            nes_load_chrrom_1k(i as u8, 0x40_u16, nes);
+            i += 1;
         }
-        let mirror_type = if nes.nes_rom.mirroring_type != 0 {
-            NES_MIRROR_VERTICAL
-        } else {
-            NES_MIRROR_HORIZONTAL
-        };
-        nes_ppu_screen_mirrors(nes, mirror_type);
     }
+    let mirror_type = if nes.nes_rom.mirroring_type != 0 {
+        NES_MIRROR_VERTICAL
+    } else {
+        NES_MIRROR_HORIZONTAL
+    };
+    nes_ppu_screen_mirrors(nes, mirror_type);
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     if address as u32 & 1_u32 != 0 {
         match state_ref(&nes.nes_mapper.state).reg_select as i32 {
             0 => {
@@ -158,7 +156,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         state(&mut nes.nes_mapper.state).reg_select = (data as u32 & 0x7_u32) as u8;
     };
 }
-pub unsafe fn nes_mapper88_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper88_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M88Init);
     nes.nes_mapper.mapper_deinit = None;
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M88Write);

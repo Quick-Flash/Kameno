@@ -30,7 +30,7 @@ pub struct mapper111_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper111_update_banks(nes: &mut nes) {
+fn mapper111_update_banks(nes: &mut nes) {
     let m = *state_ref(&nes.nes_mapper.state);
     let mut prg4: u8 = (m.prg_bank_count as u32).wrapping_div(4_u32) as u8;
     let mut chr4: u8 = (m.chr_bank_count as u32).wrapping_div(4_u32) as u8;
@@ -56,25 +56,21 @@ unsafe fn mapper111_update_banks(nes: &mut nes) {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     };
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        *state(&mut nes.nes_mapper.state) = mapper111_t {
-            reg: 0,
-            prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-            chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
-        };
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    *state(&mut nes.nes_mapper.state) = mapper111_t {
+        reg: 0,
+        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+    };
+    mapper111_update_banks(nes);
+}
+pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+    if address as u32 == 0x5000_u32 {
+        state(&mut nes.nes_mapper.state).reg = data;
         mapper111_update_banks(nes);
     }
 }
-pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        if address as u32 == 0x5000_u32 {
-            state(&mut nes.nes_mapper.state).reg = data;
-            mapper111_update_banks(nes);
-        }
-    }
-}
-pub unsafe fn nes_mapper111_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper111_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M111Init);
     nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M111Apu);
     NES_OK

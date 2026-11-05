@@ -78,10 +78,8 @@ fn chr_bank_offsets(core: &nes::nes<'_>) -> [u32; 8] {
 }
 
 unsafe fn mapper_write(core: &mut nes::nes<'_>, address: u16, value: u8) {
-    unsafe {
-        let write = core.nes_mapper.mapper_write.expect("mapper write callback");
-        write.call(core, address, value);
-    }
+    let write = core.nes_mapper.mapper_write.expect("mapper write callback");
+    write.call(core, address, value);
 }
 
 fn mirror_slots(core: &nes::nes<'_>) -> [usize; 4] {

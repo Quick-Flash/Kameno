@@ -52,7 +52,7 @@ pub struct mapper24_register_t {
 }
 pub const NES_APU_EXP_VRC6: i32 = 1_i32;
 pub const NES_OK: i32 = 0_i32;
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper24_register_t {
         prg16: 0,
         prg8: 0,
@@ -81,64 +81,63 @@ static mut vrc6_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        nes_apu_expansion_write(nes, address, data);
-        let m = state(&mut nes.nes_mapper.state);
-        match address & 0xf000 {
-            32768 => {
-                m.prg16 = data & 0x0f;
-                nes_load_prgrom_16k(0_u8, m.prg16 as u16, nes);
-            }
-            45056 => {
-                if address & 0x3 == 3 {
-                    m.mirror = (data >> 2) & 0x3;
-                    if nes.nes_rom.four_screen == 0 {
-                        let mirror_type = vrc6_mirror_table[m.mirror as usize];
-                        nes_ppu_screen_mirrors(nes, mirror_type);
-                    }
+pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+    nes_apu_expansion_write(nes, address, data);
+    let m = state(&mut nes.nes_mapper.state);
+    match address & 0xf000 {
+        32768 => {
+            m.prg16 = data & 0x0f;
+            nes_load_prgrom_16k(0_u8, m.prg16 as u16, nes);
+        }
+        45056 => {
+            if address & 0x3 == 3 {
+                m.mirror = (data >> 2) & 0x3;
+                if nes.nes_rom.four_screen == 0 {
+                    // SAFETY: table is never written; read-only access.
+                    let mirror_type = unsafe { vrc6_mirror_table }[m.mirror as usize];
+                    nes_ppu_screen_mirrors(nes, mirror_type);
                 }
             }
-            49152 => {
-                if address & 0x3 == 0 {
-                    m.prg8 = data & 0x1f;
-                    nes_load_prgrom_8k(2_u8, m.prg8 as u16, nes);
-                }
+        }
+        49152 => {
+            if address & 0x3 == 0 {
+                m.prg8 = data & 0x1f;
+                nes_load_prgrom_8k(2_u8, m.prg8 as u16, nes);
             }
-            53248 | 57344 => {
-                if nes.nes_rom.chr_rom_size != 0 {
-                    let idx = usize::from(((address >> 12).wrapping_sub(0xd) * 4) | (address & 3));
-                    m.chr[idx] = data;
-                    let chr_banks = nes.nes_rom.chr_rom_size.wrapping_mul(8);
-                    nes_load_chrrom_1k(idx as u8, u16::from(m.chr[idx]) % chr_banks, nes);
-                }
+        }
+        53248 | 57344 => {
+            if nes.nes_rom.chr_rom_size != 0 {
+                let idx = usize::from(((address >> 12).wrapping_sub(0xd) * 4) | (address & 3));
+                m.chr[idx] = data;
+                let chr_banks = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+                nes_load_chrrom_1k(idx as u8, u16::from(m.chr[idx]) % chr_banks, nes);
             }
-            61440 => match address & 0x3 {
-                0 => {
-                    m.irq_latch = data;
-                    nes.nes_cpu.irq_pending = 0_u8;
+        }
+        61440 => match address & 0x3 {
+            0 => {
+                m.irq_latch = data;
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            1 => {
+                m.irq_cycle_accum = 0_u16;
+                m.irq_cycle_mode = data & 0x4;
+                m.irq_enable = data & 0x2;
+                m.irq_enable_ack = data & 1;
+                if data & 0x2 != 0 {
+                    m.irq_counter = m.irq_latch;
                 }
-                1 => {
-                    m.irq_cycle_accum = 0_u16;
-                    m.irq_cycle_mode = data & 0x4;
-                    m.irq_enable = data & 0x2;
-                    m.irq_enable_ack = data & 1;
-                    if data & 0x2 != 0 {
-                        m.irq_counter = m.irq_latch;
-                    }
-                    nes.nes_cpu.irq_pending = 0_u8;
-                }
-                2 => {
-                    nes.nes_cpu.irq_pending = 0_u8;
-                    m.irq_enable = m.irq_enable_ack;
-                }
-                _ => {}
-            },
+                nes.nes_cpu.irq_pending = 0_u8;
+            }
+            2 => {
+                nes.nes_cpu.irq_pending = 0_u8;
+                m.irq_enable = m.irq_enable_ack;
+            }
             _ => {}
-        };
-    }
+        },
+        _ => {}
+    };
 }
-unsafe fn mapper24_irq_tick(nes: &mut nes) {
+fn mapper24_irq_tick(nes: &mut nes) {
     let m = state(&mut nes.nes_mapper.state);
     if m.irq_counter == 0xff {
         m.irq_counter = m.irq_latch;
@@ -147,35 +146,31 @@ unsafe fn mapper24_irq_tick(nes: &mut nes) {
         m.irq_counter = m.irq_counter.wrapping_add(1);
     };
 }
-pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
-    unsafe {
-        if state_ref(&nes.nes_mapper.state).irq_enable == 0 {
-            return;
-        }
-        if state_ref(&nes.nes_mapper.state).irq_cycle_mode != 0 {
-            loop {
-                let fresh0 = cycles;
-                cycles = cycles.wrapping_sub(1);
-                if !(fresh0 != 0) {
-                    break;
-                }
-                mapper24_irq_tick(nes);
+pub(crate) fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
+    if state_ref(&nes.nes_mapper.state).irq_enable == 0 {
+        return;
+    }
+    if state_ref(&nes.nes_mapper.state).irq_cycle_mode != 0 {
+        loop {
+            let fresh0 = cycles;
+            cycles = cycles.wrapping_sub(1);
+            if !(fresh0 != 0) {
+                break;
             }
-            return;
-        }
-        state(&mut nes.nes_mapper.state).irq_cycle_accum = nes
-            .nes_mapper
-            .state
-            .mapper24()
-            .irq_cycle_accum
-            .wrapping_add(cycles.wrapping_mul(3));
-        while state_ref(&nes.nes_mapper.state).irq_cycle_accum >= 341 {
-            state(&mut nes.nes_mapper.state).irq_cycle_accum -= 341;
             mapper24_irq_tick(nes);
         }
+        return;
+    }
+    // SAFETY: this mapper is selected, so its state variant is active (see `state`).
+    state(&mut nes.nes_mapper.state).irq_cycle_accum = unsafe { nes.nes_mapper.state.mapper24() }
+        .irq_cycle_accum
+        .wrapping_add(cycles.wrapping_mul(3));
+    while state_ref(&nes.nes_mapper.state).irq_cycle_accum >= 341 {
+        state(&mut nes.nes_mapper.state).irq_cycle_accum -= 341;
+        mapper24_irq_tick(nes);
     }
 }
-pub unsafe fn nes_mapper24_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper24_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M24Init);
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M24Write);
     nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M24CpuClock);

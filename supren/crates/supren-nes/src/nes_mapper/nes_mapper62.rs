@@ -39,60 +39,52 @@ pub struct mapper62_t {
     pub mode: u16,
 }
 pub const NES_OK: i32 = 0_i32;
-unsafe fn mapper62_sync(nes: &mut nes) {
-    unsafe {
-        let state = *state_ref(&nes.nes_mapper.state);
-        let prg_page: u8 = ((state.mode & 0x3f00) >> 8 | state.mode & 0x40) as u8;
-        let chr_page: u8 = ((state.mode & 0x1f) << 2 | u16::from(state.bank & 0x3)) as u8;
-        if state.mode & 0x20 != 0 {
-            nes_load_prgrom_16k(0_u8, prg_page as u16, nes);
-            nes_load_prgrom_16k(1_u8, prg_page as u16, nes);
-        } else {
-            nes_load_prgrom_16k(0_u8, u16::from(prg_page & 0xfe), nes);
-            nes_load_prgrom_16k(1_u8, u16::from(prg_page & 0xfe).wrapping_add(1), nes);
-        }
-        if nes.nes_rom.chr_rom_size > 0 {
-            nes_load_chrrom_8k(0_u8, chr_page as u16, nes);
-        }
-        if nes.nes_rom.four_screen == 0 {
-            nes_ppu_screen_mirrors(
-                nes,
-                if state.mode & 0x80 != 0 {
-                    NES_MIRROR_HORIZONTAL
-                } else {
-                    NES_MIRROR_VERTICAL
-                },
-            );
-        }
+fn mapper62_sync(nes: &mut nes) {
+    let state = *state_ref(&nes.nes_mapper.state);
+    let prg_page: u8 = ((state.mode & 0x3f00) >> 8 | state.mode & 0x40) as u8;
+    let chr_page: u8 = ((state.mode & 0x1f) << 2 | u16::from(state.bank & 0x3)) as u8;
+    if state.mode & 0x20 != 0 {
+        nes_load_prgrom_16k(0_u8, prg_page as u16, nes);
+        nes_load_prgrom_16k(1_u8, prg_page as u16, nes);
+    } else {
+        nes_load_prgrom_16k(0_u8, u16::from(prg_page & 0xfe), nes);
+        nes_load_prgrom_16k(1_u8, u16::from(prg_page & 0xfe).wrapping_add(1), nes);
+    }
+    if nes.nes_rom.chr_rom_size > 0 {
+        nes_load_chrrom_8k(0_u8, chr_page as u16, nes);
+    }
+    if nes.nes_rom.four_screen == 0 {
+        nes_ppu_screen_mirrors(
+            nes,
+            if state.mode & 0x80 != 0 {
+                NES_MIRROR_HORIZONTAL
+            } else {
+                NES_MIRROR_VERTICAL
+            },
+        );
     }
 }
-pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
-    unsafe {
-        *state(&mut nes.nes_mapper.state) = mapper62_t { bank: 0, mode: 0 };
-        nes_load_prgrom_16k(0_u8, 0_u16, nes);
-        nes_load_prgrom_16k(1_u8, 1_u16, nes);
-        if nes.nes_rom.chr_rom_size > 0 {
-            nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        }
-        if nes.nes_rom.four_screen == 0 {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
-        }
+pub(crate) fn nes_mapper_init(nes: &mut nes) {
+    *state(&mut nes.nes_mapper.state) = mapper62_t { bank: 0, mode: 0 };
+    nes_load_prgrom_16k(0_u8, 0_u16, nes);
+    nes_load_prgrom_16k(1_u8, 1_u16, nes);
+    if nes.nes_rom.chr_rom_size > 0 {
+        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+    }
+    if nes.nes_rom.four_screen == 0 {
+        nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
     }
 }
-pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    unsafe {
-        let m = state(&mut nes.nes_mapper.state);
-        m.mode = (address as u32 & 0x3fff_u32) as u16;
-        m.bank = (data as u32 & 0x3_u32) as u8;
-        mapper62_sync(nes);
-    }
+pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+    let m = state(&mut nes.nes_mapper.state);
+    m.mode = (address as u32 & 0x3fff_u32) as u16;
+    m.bank = (data as u32 & 0x3_u32) as u8;
+    mapper62_sync(nes);
 }
-pub(crate) unsafe fn nes_mapper_state_reapply(nes: &mut nes) {
-    unsafe {
-        mapper62_sync(nes);
-    }
+pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
+    mapper62_sync(nes);
 }
-pub unsafe fn nes_mapper62_init(nes: &mut nes) -> i32 {
+pub fn nes_mapper62_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M62Init);
     nes.nes_mapper.mapper_deinit = None;
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M62Write);
