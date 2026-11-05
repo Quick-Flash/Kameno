@@ -11,27 +11,27 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper76_t {
+fn state(s: &mut MapperState) -> &mut Mapper76 {
     // SAFETY: see above.
     unsafe { s.mapper76() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper76_t {
+fn state_ref(s: &MapperState) -> &Mapper76 {
     // SAFETY: see above.
     unsafe { s.mapper76_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper76_t {
+pub struct Mapper76 {
     pub reg_select: u8,
     pub chr: [u8; 6],
     pub prg: [u8; 2],
 }
 pub const NES_OK: i32 = 0_i32;
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper76_t {
+    *state(&mut nes.mapper.state) = Mapper76 {
         reg_select: 0,
         chr: [0; 6],
         prg: [0; 2],

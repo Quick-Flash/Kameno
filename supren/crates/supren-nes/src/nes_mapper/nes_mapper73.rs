@@ -13,20 +13,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper73_register_t {
+fn state(s: &mut MapperState) -> &mut Mapper73Registers {
     // SAFETY: see above.
     unsafe { s.mapper73() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper73_register_t {
+fn state_ref(s: &MapperState) -> &Mapper73Registers {
     // SAFETY: see above.
     unsafe { s.mapper73_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper73_register_t {
+pub struct Mapper73Registers {
     pub irq_latch: u16,
     pub irq_counter: u16,
     pub irq_enable: u8,
@@ -36,7 +36,7 @@ pub struct mapper73_register_t {
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper73_register_t {
+    *state(&mut nes.mapper.state) = Mapper73Registers {
         irq_latch: 0,
         irq_counter: 0,
         irq_enable: 0,

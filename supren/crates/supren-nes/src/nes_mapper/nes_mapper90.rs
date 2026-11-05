@@ -18,13 +18,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper90_register_t {
+fn state(s: &mut MapperState) -> &mut Mapper90Registers {
     // SAFETY: see above.
     unsafe { s.mapper90() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper90_register_t {
+fn state_ref(s: &MapperState) -> &Mapper90Registers {
     // SAFETY: see above.
     unsafe { s.mapper90_ref() }
 }
@@ -43,7 +43,7 @@ pub const MAPPER90_IRQ_PPU_A12: u32 = 1;
 pub const MAPPER90_IRQ_CPU_CLOCK: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper90_register_t {
+pub struct Mapper90Registers {
     pub prg: [u8; 4],
     pub chr_low: [u8; 8],
     pub chr_high: [u8; 8],
@@ -122,7 +122,7 @@ fn mapper90_update_prg(nes: &mut Machine) {
         _ => {}
     };
 }
-fn mapper90_get_chr_reg(r: &mapper90_register_t, mut index: u8) -> u16 {
+fn mapper90_get_chr_reg(r: &Mapper90Registers, mut index: u8) -> u16 {
     if r.chr_mode >= 2 && r.mirror_chr != 0 {
         if index == 2 {
             index = 0_u8;
@@ -395,7 +395,7 @@ fn mapper90_init_mirroring(nes: &mut Machine) {
     }
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper90_register_t {
+    *state(&mut nes.mapper.state) = Mapper90Registers {
         prg: [0; 4],
         chr_low: [0; 8],
         chr_high: [0; 8],

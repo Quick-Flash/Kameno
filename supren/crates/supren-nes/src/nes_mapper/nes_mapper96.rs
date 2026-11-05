@@ -12,20 +12,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper96_register {
+fn state(s: &mut MapperState) -> &mut Mapper96Registers {
     // SAFETY: see above.
     unsafe { s.mapper96() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper96_register {
+fn state_ref(s: &MapperState) -> &Mapper96Registers {
     // SAFETY: see above.
     unsafe { s.mapper96_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper96_register {
+pub struct Mapper96Registers {
     pub prg_bank: u8,
     pub outer_chr: u8,
     pub inner_chr: u8,
@@ -49,7 +49,7 @@ fn mapper96_update_chr(nes: &mut Machine) {
     }
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper96_register {
+    *state(&mut nes.mapper.state) = Mapper96Registers {
         prg_bank: 0,
         outer_chr: 0,
         inner_chr: 0,
