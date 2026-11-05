@@ -131,7 +131,7 @@ fn mapper209_update_chr(nes: &mut nes) {
                     (m.chr[(i_0 as u32).wrapping_mul(2_u32) as usize] & 0xfe) % m.chr_bank_count;
                 nes_load_chrrom_1k(i_0.wrapping_mul(2), b as u16, nes);
                 nes_load_chrrom_1k(
-                    (i_0 as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
+                    i_0.wrapping_mul(2).wrapping_add(1),
                     (b as u32)
                         .wrapping_add(1_u32)
                         .wrapping_rem(state_ref(&nes.nes_mapper.state).chr_bank_count as u32)

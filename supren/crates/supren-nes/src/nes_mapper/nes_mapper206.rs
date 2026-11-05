@@ -30,9 +30,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         chr: [0; 6],
         prg: [0; 2],
     };
-    let last: u8 = (nes.nes_rom.prg_rom_size as u32)
-        .wrapping_mul(2_u32)
-        .wrapping_sub(1_u32) as u8;
+    let last: u8 = nes.nes_rom.prg_rom_size.wrapping_mul(2).wrapping_sub(1) as u8;
     nes_load_prgrom_8k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(1_u8, 1_u16, nes);
     nes_load_prgrom_8k(2_u8, u16::from(last.wrapping_sub(1)), nes);

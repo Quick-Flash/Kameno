@@ -55,18 +55,15 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         }
         36864 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_latch =
-                (m.irq_latch as u32 & 0xff0f_u32 | ((u16::from(data) & 0xf) << 4) as u32) as u16;
+            m.irq_latch = m.irq_latch & 0xff0f | ((u16::from(data) & 0xf) << 4);
         }
         40960 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_latch =
-                (m.irq_latch as u32 & 0xf0ff_u32 | ((u16::from(data) & 0xf) << 8) as u32) as u16;
+            m.irq_latch = m.irq_latch & 0xf0ff | ((u16::from(data) & 0xf) << 8);
         }
         45056 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_latch =
-                (m.irq_latch as u32 & 0xfff_u32 | ((u16::from(data) & 0xf) << 12) as u32) as u16;
+            m.irq_latch = m.irq_latch & 0xfff | ((u16::from(data) & 0xf) << 12);
         }
         49152 => {
             let m = state(&mut nes.nes_mapper.state);

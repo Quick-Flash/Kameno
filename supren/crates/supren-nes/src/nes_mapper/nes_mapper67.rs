@@ -56,7 +56,7 @@ fn mapper67_load_chr2k(nes: &mut nes, slot: u8, bank: u8) {
         nes,
     );
     nes_load_chrrom_1k(
-        (slot as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
+        slot.wrapping_mul(2).wrapping_add(1),
         (bank as u32)
             .wrapping_mul(2_u32)
             .wrapping_add(1_u32)

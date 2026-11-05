@@ -82,8 +82,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     let bank: u8 = ((address >> 14) & 0x1) as u8;
     m.mirr = ((address >> 13) & 0x1) as u8;
     m.mode = ((address >> 12) & 0x1) as u8;
-    m.chr = (address as u32 & 0x3f_u32 | (bank << 6) as u32) as u8;
-    m.prg = ((address as i32 >> 6_i32) as u32 & 0x3f_u32 | (bank << 6) as u32) as u8;
+    m.chr = (address & 0x3f | u16::from(bank << 6)) as u8;
+    m.prg = ((address >> 6) & 0x3f | u16::from(bank << 6)) as u8;
     mapper255_sync(nes);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {

@@ -59,7 +59,7 @@ fn mapper137_update_banks(nes: &mut nes) {
                 .wrapping_rem(m.chr_bank_count as u32) as u8;
             nes_load_chrrom_1k(i.wrapping_mul(2), b as u16, nes);
             nes_load_chrrom_1k(
-                (i as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
+                i.wrapping_mul(2).wrapping_add(1),
                 (b as u32)
                     .wrapping_add(1_u32)
                     .wrapping_rem(m.chr_bank_count as u32) as u8 as u16,

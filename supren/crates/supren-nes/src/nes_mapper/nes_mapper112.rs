@@ -96,9 +96,11 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 );
                 nes_load_chrrom_1k(
                     1_u8,
-                    (state_ref(&nes.nes_mapper.state).chr[0_usize] as u32)
-                        .wrapping_mul(2_u32)
-                        .wrapping_add(1_u32) as u8 as u16,
+                    u16::from(
+                        state_ref(&nes.nes_mapper.state).chr[0_usize]
+                            .wrapping_mul(2)
+                            .wrapping_add(1),
+                    ),
                     nes,
                 );
             }
@@ -111,9 +113,11 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 );
                 nes_load_chrrom_1k(
                     3_u8,
-                    (state_ref(&nes.nes_mapper.state).chr[1_usize] as u32)
-                        .wrapping_mul(2_u32)
-                        .wrapping_add(1_u32) as u8 as u16,
+                    u16::from(
+                        state_ref(&nes.nes_mapper.state).chr[1_usize]
+                            .wrapping_mul(2)
+                            .wrapping_add(1),
+                    ),
                     nes,
                 );
             }

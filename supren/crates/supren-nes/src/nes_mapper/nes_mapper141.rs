@@ -60,8 +60,8 @@ fn mapper141_update_banks(nes: &mut nes) {
             page %= total_2k;
             nes_load_chrrom_1k(p.wrapping_mul(2), page.wrapping_mul(2), nes);
             nes_load_chrrom_1k(
-                (p as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
-                (page as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u16,
+                p.wrapping_mul(2).wrapping_add(1),
+                page.wrapping_mul(2).wrapping_add(1),
                 nes,
             );
             p = p.wrapping_add(1);

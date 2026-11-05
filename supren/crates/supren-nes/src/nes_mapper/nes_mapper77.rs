@@ -44,7 +44,7 @@ pub const MAPPER77_CHR_PAGE_SIZE: u32 = 0x800_u32;
 fn mapper77_map_chr_ram(nes: &mut nes) {
     let mut page: u8 = 0_u8;
     while page < 3 {
-        let slot: u8 = (page as u32).wrapping_add(1_u32).wrapping_mul(2_u32) as u8;
+        let slot: u8 = page.wrapping_add(1).wrapping_mul(2);
         let offset = u32::from(page) * MAPPER77_CHR_PAGE_SIZE;
         nes.chr_offsets[slot as usize] = offset;
         nes.nes_ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;

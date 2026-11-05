@@ -95,11 +95,11 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
         address = (address | 0x8) & !0x10;
     }
     if (0xa000..=0xdfff).contains(&address) {
-        let idx: u8 = ((address as i32 >> 14_u32) as u32 & 1_u32)
-            .wrapping_mul(2_u32)
-            .wrapping_add((address as i32 >> 12_u32) as u32 & 1_u32)
-            .wrapping_mul(2_u32)
-            .wrapping_add((address as i32 >> 3_u32) as u32 & 1_u32) as u8;
+        let idx: u8 = ((address >> 14) & 1)
+            .wrapping_mul(2)
+            .wrapping_add((address >> 12) & 1)
+            .wrapping_mul(2)
+            .wrapping_add((address >> 3) & 1) as u8;
         state(&mut nes.nes_mapper.state).chr[idx as usize] = data;
         mapper85_set_chr_bank(nes, idx, state_ref(&nes.nes_mapper.state).chr[idx as usize]);
         return;

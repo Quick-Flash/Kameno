@@ -55,11 +55,7 @@ fn mapper162_update_banks(nes: &mut nes) {
         page %= m.prg_page_count;
     }
     nes_load_prgrom_16k(0_u8, page.wrapping_mul(2), nes);
-    nes_load_prgrom_16k(
-        1_u8,
-        (page as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u16,
-        nes,
-    );
+    nes_load_prgrom_16k(1_u8, page.wrapping_mul(2).wrapping_add(1), nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {

@@ -59,7 +59,7 @@ fn mapper235_sync(nes: &mut nes) {
         return;
     }
     let bank: u16 = (m.cmd & 0x300) >> 3 | m.cmd & 0x1f;
-    if bank as i32 >= (nes.nes_rom.prg_rom_size >> 1) as i32 {
+    if bank >= (nes.nes_rom.prg_rom_size >> 1) {
         state(&mut nes.nes_mapper.state).open_bus = 1_u8;
         return;
     }

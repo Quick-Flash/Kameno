@@ -40,9 +40,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         prg: [0; 4],
         chr: [0; 4],
     };
-    let last_prg: u16 = (nes.nes_rom.prg_rom_size as u32)
-        .wrapping_mul(2_u32)
-        .wrapping_sub(1_u32) as u16;
+    let last_prg: u16 = nes.nes_rom.prg_rom_size.wrapping_mul(2).wrapping_sub(1);
     nes_load_prgrom_8k(0_u8, last_prg, nes);
     nes_load_prgrom_8k(1_u8, last_prg, nes);
     nes_load_prgrom_8k(2_u8, last_prg, nes);
@@ -51,11 +49,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         let mut i: u8 = 0_u8;
         while i < 4 {
             nes_load_chrrom_1k(i.wrapping_mul(2), 0_u16, nes);
-            nes_load_chrrom_1k(
-                (i as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
-                1_u16,
-                nes,
-            );
+            nes_load_chrrom_1k(i.wrapping_mul(2).wrapping_add(1), 1_u16, nes);
             i = i.wrapping_add(1);
         }
     } else {
@@ -78,8 +72,8 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
         if nes.nes_rom.chr_rom_size > 0 {
             nes_load_chrrom_1k(slot.wrapping_mul(2), (data as u16).wrapping_mul(2), nes);
             nes_load_chrrom_1k(
-                (slot as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
-                (data as u16 as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u16,
+                slot.wrapping_mul(2).wrapping_add(1),
+                (data as u16).wrapping_mul(2).wrapping_add(1),
                 nes,
             );
         }

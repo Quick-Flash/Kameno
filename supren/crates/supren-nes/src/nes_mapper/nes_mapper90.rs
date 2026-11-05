@@ -186,7 +186,7 @@ fn mapper90_update_chr(nes: &mut nes) {
                 let bank_1 = mapper90_get_chr_reg(state_ref(&nes.nes_mapper.state), i_2 * 2) << 1;
                 nes_load_chrrom_1k(i_2.wrapping_mul(2), bank_1.wrapping_add(0), nes);
                 nes_load_chrrom_1k(
-                    (i_2 as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
+                    i_2.wrapping_mul(2).wrapping_add(1),
                     bank_1.wrapping_add(1),
                     nes,
                 );
@@ -236,8 +236,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         }
         49153 => {
             state(&mut nes.nes_mapper.state).irq_direction = (data >> 6) & 0x3;
-            state(&mut nes.nes_mapper.state).irq_small_prescaler =
-                (if data & 0x4 != 0 { 1_u32 } else { 0_u32 }) as u8;
+            state(&mut nes.nes_mapper.state).irq_small_prescaler = u8::from(data & 0x4 != 0);
             state(&mut nes.nes_mapper.state).irq_source = data & 0x3;
         }
         49154 => {
@@ -275,10 +274,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             }
         }
         53251 | 53255 => {
-            state(&mut nes.nes_mapper.state).mirror_chr =
-                (if data & 0x80 != 0 { 1_u32 } else { 0_u32 }) as u8;
-            state(&mut nes.nes_mapper.state).chr_block_mode =
-                (if data & 0x20 != 0 { 0_u32 } else { 1_u32 }) as u8;
+            state(&mut nes.nes_mapper.state).mirror_chr = u8::from(data & 0x80 != 0);
+            state(&mut nes.nes_mapper.state).chr_block_mode = u8::from(data & 0x20 == 0);
             let m = state(&mut nes.nes_mapper.state);
             m.chr_block = data & 0x1 | (data & 0x18) >> 2;
             m.ex_prg_mode = (data >> 1) & 0x3;
