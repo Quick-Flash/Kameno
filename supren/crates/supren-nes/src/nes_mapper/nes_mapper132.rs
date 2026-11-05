@@ -2,25 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper132 {
-    // SAFETY: see above.
-    unsafe { s.mapper132() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper132 {
-    // SAFETY: see above.
-    unsafe { s.mapper132_ref() }
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -34,10 +17,52 @@ pub struct Mapper132 {
 }
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER132_MASK: u32 = 0x7_u32;
-fn mapper132_update_state(nes: &mut Machine) {
-    let output = state_ref(&nes.mapper.state).output;
-    nes_load_prgrom_32k(0_u8, u16::from((output >> 2) & 1), nes);
-    nes_load_chrrom_8k(0_u8, u16::from(output & 0x3), nes);
+impl Mapper132 {
+    fn update_state(&self, v: &mut MapperView<'_>) {
+        let output = self.output;
+        v.load_prgrom_32k(0_u8, u16::from((output >> 2) & 1));
+        v.load_chrrom_8k(0_u8, u16::from(output & 0x3));
+    }
+}
+impl MapperHooks for Mapper132 {
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        mapper132_txc_write(&mut *self, address, data & 0xf);
+        self.update_state(v);
+    }
+
+    fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        mapper132_txc_write(&mut *self, address, data & 0xf);
+        self.update_state(v);
+    }
+
+    fn read_apu(&mut self, v: &mut MapperView<'_>, address: u16) -> u8 {
+        let m = &*self;
+        let mut value: u8 = 0_u8;
+        if address & 0x103 == 0x100 {
+            value = (m.accumulator as u32 & MAPPER132_MASK
+                | (m.inverter as u32 ^ (if m.invert != 0 { 0xff_u32 } else { 0_u32 })) & 0xf8_u32)
+                as u8;
+            value &= 0xf;
+        }
+        self.update_state(v);
+        value
+    }
+
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper132 {
+            accumulator: 0,
+            inverter: 0,
+            staging: 0,
+            output: 0,
+            increase: 0,
+            invert: 0,
+        };
+        self.update_state(v);
+    }
+
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.update_state(v);
+    }
 }
 fn mapper132_txc_write(m: &mut Mapper132, address: u16, value: u8) {
     if address < 0x8000 {
@@ -68,45 +93,11 @@ fn mapper132_txc_write(m: &mut Mapper132, address: u16, value: u8) {
         m.output = m.accumulator & 0xf | (m.inverter & 0x8) << 1;
     };
 }
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    mapper132_txc_write(state(&mut nes.mapper.state), address, data & 0xf);
-    mapper132_update_state(nes);
-}
-pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
-    mapper132_txc_write(state(&mut nes.mapper.state), address, data & 0xf);
-    mapper132_update_state(nes);
-}
-pub(crate) fn nes_mapper_read_apu(nes: &mut Machine, address: u16) -> u8 {
-    let m = state_ref(&nes.mapper.state);
-    let mut value: u8 = 0_u8;
-    if address & 0x103 == 0x100 {
-        value = (m.accumulator as u32 & MAPPER132_MASK
-            | (m.inverter as u32 ^ (if m.invert != 0 { 0xff_u32 } else { 0_u32 })) & 0xf8_u32)
-            as u8;
-        value &= 0xf;
-    }
-    mapper132_update_state(nes);
-    value
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper132 {
-        accumulator: 0,
-        inverter: 0,
-        staging: 0,
-        output: 0,
-        increase: 0,
-        invert: 0,
-    };
-    mapper132_update_state(nes);
-}
-pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
-    mapper132_update_state(nes);
-}
 pub fn nes_mapper132_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M132Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M132Write);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M132Apu);
-    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M132ReadApu);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M132StateReapply);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
+    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }

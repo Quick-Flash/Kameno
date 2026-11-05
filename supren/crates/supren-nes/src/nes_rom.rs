@@ -150,21 +150,6 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     crc
 }
 
-/// Read one byte of PRG ROM through the host, or `None` past the end of the
-/// PRG ROM.
-#[cfg(feature = "mapper-all")]
-pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::Machine, offset: usize) -> Option<u8> {
-    let total_len = usize::from(nes.rom.prg_rom_size) * 16 * 1024;
-    if offset >= total_len {
-        return None;
-    }
-    Some(
-        nes.bus
-            .host
-            .prg_read(nes.bus.prg_base.wrapping_add(offset as u32)),
-    )
-}
-
 pub(crate) fn nes_rom_apply_mirror_override(nes: &mut Machine) {
     match nes.rom.mirror_override {
         1 => {
