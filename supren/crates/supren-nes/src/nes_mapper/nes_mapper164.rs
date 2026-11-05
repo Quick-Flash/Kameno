@@ -13,13 +13,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut nes_mapper164_t {
+fn state(s: &mut MapperState) -> &mut Mapper164 {
     // SAFETY: see above.
     unsafe { s.mapper164() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &nes_mapper164_t {
+fn state_ref(s: &MapperState) -> &Mapper164 {
     // SAFETY: see above.
     unsafe { s.mapper164_ref() }
 }
@@ -34,7 +34,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_mapper164_t {
+pub struct Mapper164 {
     pub prg_bank: u8,
 }
 pub const NES_OK: i32 = 0_i32;
@@ -47,7 +47,7 @@ fn mapper164_update_prg(nes: &mut Machine) {
     nes_load_prgrom_32k(0_u8, u16::from(prg_bank) % prg_32k_banks, nes);
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = nes_mapper164_t { prg_bank: 0xf };
+    *state(&mut nes.mapper.state) = Mapper164 { prg_bank: 0xf };
     nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
     if nes.rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);

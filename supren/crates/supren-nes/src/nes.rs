@@ -913,7 +913,7 @@ mod host_mmc2_render_tests {
             assert_eq!(crate::nes_mapper::nes_load_mapper(&mut context), 0);
             nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
             nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
-            *context.mapper.state.mapper9() = crate::nes_mapper::nes_mapper9::mapper9_reg_t {
+            *context.mapper.state.mapper9() = crate::nes_mapper::nes_mapper9::Mapper9Registers {
                 prg: 0,
                 creg: [0, 1, 2, 3],
                 latch0: 1,
