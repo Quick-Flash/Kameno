@@ -209,9 +209,7 @@ impl Mapper5 {
 
 impl MapperHooks for Mapper5 {
     fn init(&mut self, v: &mut MapperView<'_>) {
-        // SAFETY: every field is a byte or byte array; byte zero is valid
-        // register state and this type owns no resources.
-        unsafe { core::ptr::write_bytes(self, 0, 1) };
+        // Registers and memory are zero: `MapperState::select` made them.
         self.prg_bank_count = v.rom.prg_rom_size.wrapping_mul(2) as u8;
         let chr_count = v.rom.chr_rom_size.wrapping_mul(8);
         self.chr_bank_count = chr_count.min(u16::from(u8::MAX)) as u8;

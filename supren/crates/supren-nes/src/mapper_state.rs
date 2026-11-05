@@ -5,10 +5,26 @@
 //! The active mapper. Only one mapper runs at a time, so the mapper types
 //! share one enum: the context costs the largest mapper, not the sum of all
 //! of them. Loading a mapper selects its variant (`MapperState::select`), zero
-//! as on power-up; `Machine::mapper_*` dispatch a hook to the active type.
+//! as on power-up, in place (the variants are up to 32 KB); `Machine::mapper_*` dispatch a hook to the active type.
 //! Design: `docs/emulators/nes-mappers.md`.
 
 use crate::mapper_view::{MapperHooks, MapperView};
+
+/// A mapper type whose all-zero bytes are its power-on value.
+///
+/// # Safety
+/// Only integers and arrays of them, no references, enums or `Drop`.
+unsafe trait ZeroValid: Copy {}
+
+/// A mapper's state with every byte zero, as on power-up. The one place the
+/// mapper types are built: they are too large for field-by-field constructors
+/// to be worth 200 of them, and `MapperState::select` writes the result
+/// straight into its variant.
+#[inline(always)]
+fn zeroed<T: ZeroValid>() -> T {
+    // SAFETY: `ZeroValid` promises zero bytes are a valid `T`.
+    unsafe { core::mem::zeroed() }
+}
 
 /// `MapperState`, `select` and one dispatch method per hook, from the mapper
 /// table.
@@ -24,14 +40,18 @@ macro_rules! define_mapper_state {
             $( #[cfg($cfg)] $ty(crate::nes_mapper::$module::$ty), )*
         }
 
+        // SAFETY: every mapper type is `Copy` and holds only integers and
+        // arrays of them, so zero bytes are a valid power-on value.
+        $( #[cfg($cfg)] unsafe impl ZeroValid for crate::nes_mapper::$module::$ty {} )*
+
         impl MapperState {
             /// Selects mapper `number`, all zero as on power-up, or `None` for
             /// a number this build doesn't include. Each arm writes straight
-            /// into `self`, so no state (up to 64 KiB) passes through a
+            /// into `self`, so no state (up to 32 KB) passes through a
             /// temporary.
             pub(crate) fn select(&mut self, number: u16) {
                 match number {
-                    $( #[cfg($cfg)] $num => *self = Self::$ty(unsafe { Self::zeroed() }), )*
+                    $( #[cfg($cfg)] $num => *self = Self::$ty(zeroed()), )*
                     _ => *self = Self::None,
                 }
             }
@@ -198,15 +218,5 @@ impl MapperState {
             Self::Mapper31(state) => &state.prg_buf,
             _ => &[],
         }
-    }
-
-    /// A mapper's state with every byte zero, as on power-up.
-    ///
-    /// # Safety
-    /// `T` is a mapper state: integers and arrays of them only, for which
-    /// zero bytes are a valid value.
-    #[inline(always)]
-    const unsafe fn zeroed<T: Copy>() -> T {
-        unsafe { core::mem::zeroed() }
     }
 }

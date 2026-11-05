@@ -47,13 +47,6 @@ pub struct Mapper176 {
     pub wram: [u8; MAPPER176_WRAM_SIZE as usize],
 }
 
-impl Mapper176 {
-    pub fn reset(&mut self) {
-        // SAFETY: every field is an integer or integer array; byte zero is a
-        // valid register value and this type owns no resources.
-        unsafe { core::ptr::write_bytes(self, 0, 1) };
-    }
-}
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER176_WRAM_SIZE: u32 = 0x8000_u32;
 impl Mapper176 {
@@ -232,8 +225,8 @@ impl MapperHooks for Mapper176 {
         static INIT_VALUES: [u8; 12] = [
             0_u8, 2_u8, 4_u8, 5_u8, 6_u8, 7_u8, 0_u8, 1_u8, 0xfe_u8, 0xff_u8, 0xff_u8, 0xff_u8,
         ];
+        // Registers and memory are zero: `MapperState::select` made them.
         let m = &mut *self;
-        m.reset();
         let mut i: u8 = 0_u8;
         while i < 12 {
             m.mmc3_regs[i as usize] = INIT_VALUES[i as usize];
