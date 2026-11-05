@@ -3,25 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Every NES mapper, listed once. `nes_mapper` declares the modules and the
-//! loader, `hooks` the hook enums and `mapper_state` the state enum, each by
-//! passing its own macro to [`with_mappers`].
+//! loader and `mapper_state` the state enum and its dispatch, each by passing
+//! its own macro to [`with_mappers`].
 //!
-//! An entry is a mapper number, its module and the `cfg` predicate that
-//! gates it, then:
+//! An entry is a mapper number, its module and type (the type owns the
+//! mapper's registers and implements `MapperHooks`; the state enum has one
+//! variant of that name), the `cfg` predicate that gates it, and how
+//! `nes_load_mapper` treats the number:
 //!
-//! - `load [f]`: the module's init function `nes_load_mapper` runs for that
-//!   number (empty for a module that isn't loaded by number);
-//! - `state [Variant(Type) accessor [accessor_ref]]`: its `MapperState`
-//!   variant, state type in the module, and accessors (empty for none; the
-//!   shared accessor is omitted for a mapper that never reads its state);
-//! - `typed [Type]`: the mapper is a type (module `Type`) that owns its
-//!   registers and implements its hooks as methods (`mapper_view`); it has
-//!   its own `MapperState` variant and no `state` accessors or hook list
-//!   (empty for a mapper not yet converted, see `docs/emulators/nes-mappers.md`);
-//! - in braces, each hook a not yet converted mapper installs, as `slot: Variant = function`,
-//!   with the function in the mapper's module. Slots appear in this order:
-//!   `init, deinit, vsync, hsync, state_reapply, write, sram, apu, io_write,
-//!   read_sram, read_apu, cpu_clock, ppu, render_screen`.
+//! - `loads`: loads with nothing to set up beyond the type's `init`;
+//! - `loads_with(f)`: also runs `f(nes) -> i32` from the module, for what is
+//!   not part of the registers (the CPU-clock arming, the PPU tile range, the
+//!   expansion audio chip);
+//! - `unloadable`: in the table but never selectable, so loading it fails.
 //!
 //! Adding a mapper is one entry here.
 
@@ -29,977 +23,202 @@
 macro_rules! with_mappers {
     ($callback:ident) => {
         $callback! {
-            0 => nes_mapper0 if (any(feature = "mapper-all", feature = "mapper0"))
-                load [nes_mapper0_init]
-                state []
-                typed [Mapper0]
-            {},
-            1 => nes_mapper1 if (any(feature = "mapper-all", feature = "mapper1"))
-                load [nes_mapper1_init]
-                state []
-                typed [Mapper1]
-            {},
-            2 => nes_mapper2 if (any(feature = "mapper-all", feature = "mapper2"))
-                load [nes_mapper2_init]
-                state []
-                typed [Mapper2]
-            {},
-            3 => nes_mapper3 if (any(feature = "mapper-all", feature = "mapper3"))
-                load [nes_mapper3_init]
-                state []
-                typed [Mapper3]
-            {},
-            4 => nes_mapper4 if (any(feature = "mapper-all", feature = "mapper4"))
-                load [nes_mapper4_init]
-                state []
-                typed [Mapper4]
-            {},
-            5 => nes_mapper5 if (feature = "mapper-all")
-                load [nes_mapper5_init]
-                state []
-                typed [Mapper5]
-            {},
-            6 => nes_mapper6 if (feature = "mapper-all")
-                load [nes_mapper6_init]
-                state []
-                typed [Mapper6]
-            {},
-            7 => nes_mapper7 if (any(feature = "mapper-all", feature = "mapper7"))
-                load [nes_mapper7_init]
-                state []
-                typed [Mapper7]
-            {},
-            8 => nes_mapper8 if (feature = "mapper-all")
-                load [nes_mapper8_init]
-                state []
-                typed [Mapper8]
-            {},
-            9 => nes_mapper9 if (any(feature = "mapper-all", feature = "mapper9"))
-                load [nes_mapper9_init]
-                state []
-                typed [Mapper9]
-            {},
-            10 => nes_mapper10 if (feature = "mapper-all")
-                load [nes_mapper10_init]
-                state []
-                typed [Mapper10]
-            {},
-            11 => nes_mapper11 if (feature = "mapper-all")
-                load [nes_mapper11_init]
-                state []
-                typed [Mapper11]
-            {},
-            12 => nes_mapper12 if (feature = "mapper-all")
-                load [nes_mapper12_init]
-                state []
-                typed [Mapper12]
-            {},
-            13 => nes_mapper13 if (feature = "mapper-all")
-                load [nes_mapper13_init]
-                state []
-                typed [Mapper13]
-            {},
-            15 => nes_mapper15 if (feature = "mapper-all")
-                load [nes_mapper15_init]
-                state []
-                typed [Mapper15]
-            {},
-            16 => nes_mapper16 if (feature = "mapper-all")
-                load [nes_mapper16_init]
-                state []
-                typed [Mapper16]
-            {},
-            17 => nes_mapper17 if (feature = "mapper-all")
-                load [nes_mapper17_init]
-                state []
-                typed [Mapper17]
-            {},
-            18 => nes_mapper18 if (feature = "mapper-all")
-                load [nes_mapper18_init]
-                state []
-                typed [Mapper18]
-            {},
-            19 => nes_mapper19 if (feature = "mapper-all")
-                load [nes_mapper19_init]
-                state []
-                typed [Mapper19]
-            {},
-            21 => nes_mapper21 if (feature = "mapper-all")
-                load [nes_mapper21_init]
-                state []
-                typed [Mapper21]
-            {},
-            22 => nes_mapper22 if (feature = "mapper-all")
-                load [nes_mapper22_init]
-                state []
-                typed [Mapper22]
-            {},
-            23 => nes_mapper23 if (feature = "mapper-all")
-                load [nes_mapper23_init]
-                state []
-                typed [Mapper23]
-            {},
-            24 => nes_mapper24 if (feature = "mapper-all")
-                load [nes_mapper24_init]
-                state []
-                typed [Mapper24]
-            {},
-            25 => nes_mapper25 if (feature = "mapper-all")
-                load [nes_mapper25_init]
-                state []
-                typed [Mapper25]
-            {},
-            26 => nes_mapper26 if (feature = "mapper-all")
-                load [nes_mapper26_init]
-                state []
-                typed [Mapper26]
-            {},
-            28 => nes_mapper28 if (feature = "mapper-all")
-                load [nes_mapper28_init]
-                state []
-                typed [Mapper28]
-            {},
-            30 => nes_mapper30 if (feature = "mapper-all")
-                load [nes_mapper30_init]
-                state []
-                typed [Mapper30]
-            {},
-            31 => nes_mapper31 if (feature = "mapper-all")
-                load [nes_mapper31_init]
-                state []
-                typed [Mapper31]
-            {},
-            32 => nes_mapper32 if (feature = "mapper-all")
-                load [nes_mapper32_init]
-                state []
-                typed [Mapper32]
-            {},
-            33 => nes_mapper33 if (feature = "mapper-all")
-                load [nes_mapper33_init]
-                state []
-                typed [Mapper33]
-            {},
-            34 => nes_mapper34 if (feature = "mapper-all")
-                load [nes_mapper34_init]
-                state []
-                typed [Mapper34]
-            {},
-            36 => nes_mapper36 if (feature = "mapper-all")
-                load [nes_mapper36_init]
-                state []
-                typed [Mapper36]
-            {},
-            37 => nes_mapper37 if (feature = "mapper-all")
-                load [nes_mapper37_init]
-                state []
-                typed [Mapper37]
-            {},
-            38 => nes_mapper38 if (feature = "mapper-all")
-                load [nes_mapper38_init]
-                state []
-                typed [Mapper38]
-            {},
-            40 => nes_mapper40 if (feature = "mapper-all")
-                load [nes_mapper40_init]
-                state []
-                typed [Mapper40]
-            {},
-            41 => nes_mapper41 if (feature = "mapper-all")
-                load [nes_mapper41_init]
-                state []
-                typed [Mapper41]
-            {},
-            42 => nes_mapper42 if (feature = "mapper-all")
-                load [nes_mapper42_init]
-                state []
-                typed [Mapper42]
-            {},
-            44 => nes_mapper44 if (feature = "mapper-all")
-                load [nes_mapper44_init]
-                state []
-                typed [Mapper44]
-            {},
-            45 => nes_mapper45 if (feature = "mapper-all")
-                load [nes_mapper45_init]
-                state []
-                typed [Mapper45]
-            {},
-            46 => nes_mapper46 if (feature = "mapper-all")
-                load [nes_mapper46_init]
-                state []
-                typed [Mapper46]
-            {},
-            47 => nes_mapper47 if (feature = "mapper-all")
-                load [nes_mapper47_init]
-                state []
-                typed [Mapper47]
-            {},
-            48 => nes_mapper48 if (feature = "mapper-all")
-                load [nes_mapper48_init]
-                state []
-                typed [Mapper48]
-            {},
-            49 => nes_mapper49 if (feature = "mapper-all")
-                load [nes_mapper49_init]
-                state []
-                typed [Mapper49]
-            {},
-            50 => nes_mapper50 if (feature = "mapper-all")
-                load [nes_mapper50_init]
-                state []
-                typed [Mapper50]
-            {},
-            51 => nes_mapper51 if (feature = "mapper-all")
-                load [nes_mapper51_init]
-                state []
-                typed [Mapper51]
-            {},
-            52 => nes_mapper52 if (feature = "mapper-all")
-                load [nes_mapper52_init]
-                state []
-                typed [Mapper52]
-            {},
-            57 => nes_mapper57 if (feature = "mapper-all")
-                load [nes_mapper57_init]
-                state []
-                typed [Mapper57]
-            {},
-            58 => nes_mapper58 if (feature = "mapper-all")
-                load [nes_mapper58_init]
-                state []
-                typed [Mapper58]
-            {},
-            60 => nes_mapper60 if (feature = "mapper-all")
-                load [nes_mapper60_init]
-                state []
-                typed [Mapper60]
-            {},
-            61 => nes_mapper61 if (feature = "mapper-all")
-                load [nes_mapper61_init]
-                state []
-                typed [Mapper61]
-            {},
-            62 => nes_mapper62 if (feature = "mapper-all")
-                load [nes_mapper62_init]
-                state []
-                typed [Mapper62]
-            {},
-            64 => nes_mapper64 if (feature = "mapper-all")
-                load [nes_mapper64_init]
-                state []
-                typed [Mapper64]
-            {},
-            65 => nes_mapper65 if (feature = "mapper-all")
-                load [nes_mapper65_init]
-                state []
-                typed [Mapper65]
-            {},
-            66 => nes_mapper66 if (feature = "mapper-all")
-                load [nes_mapper66_init]
-                state []
-                typed [Mapper66]
-            {},
-            67 => nes_mapper67 if (feature = "mapper-all")
-                load [nes_mapper67_init]
-                state []
-                typed [Mapper67]
-            {},
-            68 => nes_mapper68 if (feature = "mapper-all")
-                load [nes_mapper68_init]
-                state []
-                typed [Mapper68]
-            {},
-            69 => nes_mapper69 if (feature = "mapper-all")
-                load [nes_mapper69_init]
-                state []
-                typed [Mapper69]
-            {},
-            70 => nes_mapper70 if (feature = "mapper-all")
-                load [nes_mapper70_init]
-                state []
-                typed [Mapper70]
-            {},
-            71 => nes_mapper71 if (feature = "mapper-all")
-                load [nes_mapper71_init]
-                state []
-                typed [Mapper71]
-            {},
-            72 => nes_mapper72 if (feature = "mapper-all")
-                load [nes_mapper72_init]
-                state []
-                typed [Mapper72]
-            {},
-            73 => nes_mapper73 if (feature = "mapper-all")
-                load [nes_mapper73_init]
-                state []
-                typed [Mapper73]
-            {},
-            74 => nes_mapper74 if (feature = "mapper-all")
-                load [nes_mapper74_init]
-                state []
-                typed [Mapper74]
-            {},
-            75 => nes_mapper75 if (feature = "mapper-all")
-                load [nes_mapper75_init]
-                state []
-                typed [Mapper75]
-            {},
-            76 => nes_mapper76 if (feature = "mapper-all")
-                load [nes_mapper76_init]
-                state []
-                typed [Mapper76]
-            {},
-            77 => nes_mapper77 if (feature = "mapper-all")
-                load [nes_mapper77_init]
-                state []
-                typed [Mapper77]
-            {},
-            78 => nes_mapper78 if (feature = "mapper-all")
-                load [nes_mapper78_init]
-                state []
-                typed [Mapper78]
-            {},
-            79 => nes_mapper79 if (feature = "mapper-all")
-                load [nes_mapper79_init]
-                state []
-                typed [Mapper79]
-            {},
-            80 => nes_mapper80 if (feature = "mapper-all")
-                load [nes_mapper80_init]
-                state []
-                typed [Mapper80]
-            {},
-            81 => nes_mapper81 if (feature = "mapper-all")
-                load []
-                state []
-                typed [Mapper81]
-            {},
-            82 => nes_mapper82 if (feature = "mapper-all")
-                load [nes_mapper82_init]
-                state []
-                typed [Mapper82]
-            {},
-            83 => nes_mapper83 if (feature = "mapper-all")
-                load [nes_mapper83_init]
-                state []
-                typed [Mapper83]
-            {},
-            85 => nes_mapper85 if (feature = "mapper-all")
-                load [nes_mapper85_init]
-                state []
-                typed [Mapper85]
-            {},
-            86 => nes_mapper86 if (feature = "mapper-all")
-                load [nes_mapper86_init]
-                state []
-                typed [Mapper86]
-            {},
-            87 => nes_mapper87 if (feature = "mapper-all")
-                load [nes_mapper87_init]
-                state []
-                typed [Mapper87]
-            {},
-            88 => nes_mapper88 if (feature = "mapper-all")
-                load [nes_mapper88_init]
-                state []
-                typed [Mapper88]
-            {},
-            89 => nes_mapper89 if (feature = "mapper-all")
-                load [nes_mapper89_init]
-                state []
-                typed [Mapper89]
-            {},
-            90 => nes_mapper90 if (feature = "mapper-all")
-                load [nes_mapper90_init]
-                state []
-                typed [Mapper90]
-            {},
-            91 => nes_mapper91 if (feature = "mapper-all")
-                load [nes_mapper91_init]
-                state []
-                typed [Mapper91]
-            {},
-            92 => nes_mapper92 if (feature = "mapper-all")
-                load [nes_mapper92_init]
-                state []
-                typed [Mapper92]
-            {},
-            93 => nes_mapper93 if (feature = "mapper-all")
-                load [nes_mapper93_init]
-                state []
-                typed [Mapper93]
-            {},
-            94 => nes_mapper94 if (feature = "mapper-all")
-                load [nes_mapper94_init]
-                state []
-                typed [Mapper94]
-            {},
-            95 => nes_mapper95 if (feature = "mapper-all")
-                load [nes_mapper95_init]
-                state []
-                typed [Mapper95]
-            {},
-            96 => nes_mapper96 if (feature = "mapper-all")
-                load [nes_mapper96_init]
-                state []
-                typed [Mapper96]
-            {},
-            97 => nes_mapper97 if (feature = "mapper-all")
-                load [nes_mapper97_init]
-                state []
-                typed [Mapper97]
-            {},
-            99 => nes_mapper99 if (feature = "mapper-all")
-                load [nes_mapper99_init]
-                state []
-                typed [Mapper99]
-            {},
-            101 => nes_mapper101 if (feature = "mapper-all")
-                load [nes_mapper101_init]
-                state []
-                typed [Mapper101]
-            {},
-            104 => nes_mapper104 if (feature = "mapper-all")
-                load [nes_mapper104_init]
-                state []
-                typed [Mapper104]
-            {},
-            105 => nes_mapper105 if (feature = "mapper-all")
-                load [nes_mapper105_init]
-                state []
-                typed [Mapper105]
-            {},
-            107 => nes_mapper107 if (feature = "mapper-all")
-                load [nes_mapper107_init]
-                state []
-                typed [Mapper107]
-            {},
-            111 => nes_mapper111 if (feature = "mapper-all")
-                load [nes_mapper111_init]
-                state []
-                typed [Mapper111]
-            {},
-            112 => nes_mapper112 if (feature = "mapper-all")
-                load [nes_mapper112_init]
-                state []
-                typed [Mapper112]
-            {},
-            113 => nes_mapper113 if (feature = "mapper-all")
-                load [nes_mapper113_init]
-                state []
-                typed [Mapper113]
-            {},
-            114 => nes_mapper114 if (feature = "mapper-all")
-                load [nes_mapper114_init]
-                state []
-                typed [Mapper114]
-            {},
-            115 => nes_mapper115 if (feature = "mapper-all")
-                load [nes_mapper115_init]
-                state []
-                typed [Mapper115]
-            {},
-            116 => nes_mapper116 if (feature = "mapper-all")
-                load [nes_mapper116_init]
-                state []
-                typed [Mapper116]
-            {},
-            117 => nes_mapper117 if (feature = "mapper-all")
-                load [nes_mapper117_init]
-                state []
-                typed [Mapper117]
-            {},
-            118 => nes_mapper118 if (feature = "mapper-all")
-                load [nes_mapper118_init]
-                state []
-                typed [Mapper118]
-            {},
-            119 => nes_mapper119 if (feature = "mapper-all")
-                load [nes_mapper119_init]
-                state []
-                typed [Mapper119]
-            {},
-            121 => nes_mapper121 if (feature = "mapper-all")
-                load [nes_mapper121_init]
-                state []
-                typed [Mapper121]
-            {},
-            132 => nes_mapper132 if (feature = "mapper-all")
-                load [nes_mapper132_init]
-                state []
-                typed [Mapper132]
-            {},
-            133 => nes_mapper133 if (feature = "mapper-all")
-                load [nes_mapper133_init]
-                state []
-                typed [Mapper133]
-            {},
-            136 => nes_mapper136 if (feature = "mapper-all")
-                load [nes_mapper136_init]
-                state []
-                typed [Mapper136]
-            {},
-            137 => nes_mapper137 if (feature = "mapper-all")
-                load [nes_mapper137_init]
-                state []
-                typed [Mapper137]
-            {},
-            138 => nes_mapper138 if (feature = "mapper-all")
-                load [nes_mapper138_init]
-                state []
-                typed [Mapper138]
-            {},
-            139 => nes_mapper139 if (feature = "mapper-all")
-                load [nes_mapper139_init]
-                state []
-                typed [Mapper139]
-            {},
-            140 => nes_mapper140 if (feature = "mapper-all")
-                load [nes_mapper140_init]
-                state []
-                typed [Mapper140]
-            {},
-            141 => nes_mapper141 if (feature = "mapper-all")
-                load [nes_mapper141_init]
-                state []
-                typed [Mapper141]
-            {},
-            142 => nes_mapper142 if (feature = "mapper-all")
-                load [nes_mapper142_init]
-                state []
-                typed [Mapper142]
-            {},
-            143 => nes_mapper143 if (feature = "mapper-all")
-                load [nes_mapper143_init]
-                state []
-                typed [Mapper143]
-            {},
-            144 => nes_mapper144 if (feature = "mapper-all")
-                load [nes_mapper144_init]
-                state []
-                typed [Mapper144]
-            {},
-            145 => nes_mapper145 if (feature = "mapper-all")
-                load [nes_mapper145_init]
-                state []
-                typed [Mapper145]
-            {},
-            146 => nes_mapper146 if (feature = "mapper-all")
-                load [nes_mapper146_init]
-                state []
-                typed [Mapper146]
-            {},
-            147 => nes_mapper147 if (feature = "mapper-all")
-                load [nes_mapper147_init]
-                state []
-                typed [Mapper147]
-            {},
-            148 => nes_mapper148 if (feature = "mapper-all")
-                load [nes_mapper148_init]
-                state []
-                typed [Mapper148]
-            {},
-            149 => nes_mapper149 if (feature = "mapper-all")
-                load [nes_mapper149_init]
-                state []
-                typed [Mapper149]
-            {},
-            150 => nes_mapper150 if (feature = "mapper-all")
-                load [nes_mapper150_init]
-                state []
-                typed [Mapper150]
-            {},
-            151 => nes_mapper151 if (feature = "mapper-all")
-                load [nes_mapper151_init]
-                state []
-                typed [Mapper151]
-            {},
-            152 => nes_mapper152 if (feature = "mapper-all")
-                load [nes_mapper152_init]
-                state []
-                typed [Mapper152]
-            {},
-            153 => nes_mapper153 if (feature = "mapper-all")
-                load [nes_mapper153_init]
-                state []
-                typed [Mapper153]
-            {},
-            154 => nes_mapper154 if (feature = "mapper-all")
-                load [nes_mapper154_init]
-                state []
-                typed [Mapper154]
-            {},
-            155 => nes_mapper155 if (feature = "mapper-all")
-                load [nes_mapper155_init]
-                state []
-                typed [Mapper155]
-            {},
-            158 => nes_mapper158 if (feature = "mapper-all")
-                load [nes_mapper158_init]
-                state []
-                typed [Mapper158]
-            {},
-            159 => nes_mapper159 if (feature = "mapper-all")
-                load [nes_mapper159_init]
-                state []
-                typed [Mapper159]
-            {},
-            162 => nes_mapper162 if (feature = "mapper-all")
-                load [nes_mapper162_init]
-                state []
-                typed [Mapper162]
-            {},
-            163 => nes_mapper163 if (feature = "mapper-all")
-                load [nes_mapper163_init]
-                state []
-                typed [Mapper163]
-            {},
-            164 => nes_mapper164 if (feature = "mapper-all")
-                load [nes_mapper164_init]
-                state []
-                typed [Mapper164]
-            {},
-            165 => nes_mapper165 if (feature = "mapper-all")
-                load [nes_mapper165_init]
-                state []
-                typed [Mapper165]
-            {},
-            166 => nes_mapper166 if (feature = "mapper-all")
-                load [nes_mapper166_init]
-                state []
-                typed [Mapper166]
-            {},
-            167 => nes_mapper167 if (feature = "mapper-all")
-                load [nes_mapper167_init]
-                state []
-                typed [Mapper167]
-            {},
-            171 => nes_mapper171 if (feature = "mapper-all")
-                load [nes_mapper171_init]
-                state []
-                typed [Mapper171]
-            {},
-            172 => nes_mapper172 if (feature = "mapper-all")
-                load [nes_mapper172_init]
-                state []
-                typed [Mapper172]
-            {},
-            173 => nes_mapper173 if (feature = "mapper-all")
-                load [nes_mapper173_init]
-                state []
-                typed [Mapper173]
-            {},
-            175 => nes_mapper175 if (feature = "mapper-all")
-                load [nes_mapper175_init]
-                state []
-                typed [Mapper175]
-            {},
-            176 => nes_mapper176 if (all(feature = "mapper-all", not(target_os = "none")))
-                load [nes_mapper176_init]
-                state []
-                typed [Mapper176]
-            {},
-            177 => nes_mapper177 if (feature = "mapper-all")
-                load [nes_mapper177_init]
-                state []
-                typed [Mapper177]
-            {},
-            178 => nes_mapper178 if (feature = "mapper-all")
-                load [nes_mapper178_init]
-                state []
-                typed [Mapper178]
-            {},
-            179 => nes_mapper179 if (feature = "mapper-all")
-                load [nes_mapper179_init]
-                state []
-                typed [Mapper179]
-            {},
-            180 => nes_mapper180 if (feature = "mapper-all")
-                load [nes_mapper180_init]
-                state []
-                typed [Mapper180]
-            {},
-            184 => nes_mapper184 if (feature = "mapper-all")
-                load [nes_mapper184_init]
-                state []
-                typed [Mapper184]
-            {},
-            185 => nes_mapper185 if (feature = "mapper-all")
-                load [nes_mapper185_init]
-                state []
-                typed [Mapper185]
-            {},
-            187 => nes_mapper187 if (feature = "mapper-all")
-                load [nes_mapper187_init]
-                state []
-                typed [Mapper187]
-            {},
-            188 => nes_mapper188 if (feature = "mapper-all")
-                load [nes_mapper188_init]
-                state []
-                typed [Mapper188]
-            {},
-            189 => nes_mapper189 if (feature = "mapper-all")
-                load [nes_mapper189_init]
-                state []
-                typed [Mapper189]
-            {},
-            190 => nes_mapper190 if (feature = "mapper-all")
-                load [nes_mapper190_init]
-                state []
-                typed [Mapper190]
-            {},
-            191 => nes_mapper191 if (feature = "mapper-all")
-                load [nes_mapper191_init]
-                state []
-                typed [Mapper191]
-            {},
-            192 => nes_mapper192 if (feature = "mapper-all")
-                load [nes_mapper192_init]
-                state []
-                typed [Mapper192]
-            {},
-            193 => nes_mapper193 if (feature = "mapper-all")
-                load [nes_mapper193_init]
-                state []
-                typed [Mapper193]
-            {},
-            194 => nes_mapper194 if (feature = "mapper-all")
-                load [nes_mapper194_init]
-                state []
-                typed [Mapper194]
-            {},
-            195 => nes_mapper195 if (feature = "mapper-all")
-                load [nes_mapper195_init]
-                state []
-                typed [Mapper195]
-            {},
-            196 => nes_mapper196 if (feature = "mapper-all")
-                load [nes_mapper196_init]
-                state []
-                typed [Mapper196]
-            {},
-            197 => nes_mapper197 if (feature = "mapper-all")
-                load [nes_mapper197_init]
-                state []
-                typed [Mapper197]
-            {},
-            198 => nes_mapper198 if (feature = "mapper-all")
-                load [nes_mapper198_init]
-                state []
-                typed [Mapper198]
-            {},
-            199 => nes_mapper199 if (feature = "mapper-all")
-                load [nes_mapper199_init]
-                state []
-                typed [Mapper199]
-            {},
-            200 => nes_mapper200 if (feature = "mapper-all")
-                load [nes_mapper200_init]
-                state []
-                typed [Mapper200]
-            {},
-            201 => nes_mapper201 if (feature = "mapper-all")
-                load [nes_mapper201_init]
-                state []
-                typed [Mapper201]
-            {},
-            202 => nes_mapper202 if (feature = "mapper-all")
-                load [nes_mapper202_init]
-                state []
-                typed [Mapper202]
-            {},
-            203 => nes_mapper203 if (feature = "mapper-all")
-                load [nes_mapper203_init]
-                state []
-                typed [Mapper203]
-            {},
-            204 => nes_mapper204 if (feature = "mapper-all")
-                load [nes_mapper204_init]
-                state []
-                typed [Mapper204]
-            {},
-            205 => nes_mapper205 if (feature = "mapper-all")
-                load [nes_mapper205_init]
-                state []
-                typed [Mapper205]
-            {},
-            206 => nes_mapper206 if (feature = "mapper-all")
-                load [nes_mapper206_init]
-                state []
-                typed [Mapper206]
-            {},
-            207 => nes_mapper207 if (feature = "mapper-all")
-                load [nes_mapper207_init]
-                state []
-                typed [Mapper207]
-            {},
-            208 => nes_mapper208 if (feature = "mapper-all")
-                load [nes_mapper208_init]
-                state []
-                typed [Mapper208]
-            {},
-            209 => nes_mapper209 if (feature = "mapper-all")
-                load [nes_mapper209_init]
-                state []
-                typed [Mapper209]
-            {},
-            210 => nes_mapper210 if (feature = "mapper-all")
-                load [nes_mapper210_init]
-                state []
-                typed [Mapper210]
-            {},
-            211 => nes_mapper211 if (feature = "mapper-all")
-                load [nes_mapper211_init]
-                state []
-                typed [Mapper211]
-            {},
-            212 => nes_mapper212 if (feature = "mapper-all")
-                load [nes_mapper212_init]
-                state []
-                typed [Mapper212]
-            {},
-            215 => nes_mapper215 if (feature = "mapper-all")
-                load [nes_mapper215_init]
-                state []
-                typed [Mapper215]
-            {},
-            221 => nes_mapper221 if (feature = "mapper-all")
-                load [nes_mapper221_init]
-                state []
-                typed [Mapper221]
-            {},
-            225 => nes_mapper225 if (feature = "mapper-all")
-                load [nes_mapper225_init]
-                state []
-                typed [Mapper225]
-            {},
-            226 => nes_mapper226 if (feature = "mapper-all")
-                load [nes_mapper226_init]
-                state []
-                typed [Mapper226]
-            {},
-            227 => nes_mapper227 if (feature = "mapper-all")
-                load [nes_mapper227_init]
-                state []
-                typed [Mapper227]
-            {},
-            228 => nes_mapper228 if (feature = "mapper-all")
-                load [nes_mapper228_init]
-                state []
-                typed [Mapper228]
-            {},
-            229 => nes_mapper229 if (feature = "mapper-all")
-                load [nes_mapper229_init]
-                state []
-                typed [Mapper229]
-            {},
-            230 => nes_mapper230 if (feature = "mapper-all")
-                load [nes_mapper230_init]
-                state []
-                typed [Mapper230]
-            {},
-            231 => nes_mapper231 if (feature = "mapper-all")
-                load [nes_mapper231_init]
-                state []
-                typed [Mapper231]
-            {},
-            232 => nes_mapper232 if (feature = "mapper-all")
-                load [nes_mapper232_init]
-                state []
-                typed [Mapper232]
-            {},
-            233 => nes_mapper233 if (feature = "mapper-all")
-                load [nes_mapper233_init]
-                state []
-                typed [Mapper233]
-            {},
-            234 => nes_mapper234 if (feature = "mapper-all")
-                load [nes_mapper234_init]
-                state []
-                typed [Mapper234]
-            {},
-            235 => nes_mapper235 if (feature = "mapper-all")
-                load [nes_mapper235_init]
-                state []
-                typed [Mapper235]
-            {},
-            240 => nes_mapper240 if (feature = "mapper-all")
-                load [nes_mapper240_init]
-                state []
-                typed [Mapper240]
-            {},
-            241 => nes_mapper241 if (feature = "mapper-all")
-                load [nes_mapper241_init]
-                state []
-                typed [Mapper241]
-            {},
-            242 => nes_mapper242 if (feature = "mapper-all")
-                load [nes_mapper242_init]
-                state []
-                typed [Mapper242]
-            {},
-            243 => nes_mapper243 if (feature = "mapper-all")
-                load [nes_mapper243_init]
-                state []
-                typed [Mapper243]
-            {},
-            244 => nes_mapper244 if (feature = "mapper-all")
-                load [nes_mapper244_init]
-                state []
-                typed [Mapper244]
-            {},
-            245 => nes_mapper245 if (feature = "mapper-all")
-                load [nes_mapper245_init]
-                state []
-                typed [Mapper245]
-            {},
-            246 => nes_mapper246 if (feature = "mapper-all")
-                load [nes_mapper246_init]
-                state []
-                typed [Mapper246]
-            {},
-            247 => nes_mapper247 if (feature = "mapper-all")
-                load [nes_mapper247_init]
-                state []
-                typed [Mapper247]
-            {},
-            249 => nes_mapper249 if (feature = "mapper-all")
-                load [nes_mapper249_init]
-                state []
-                typed [Mapper249]
-            {},
-            250 => nes_mapper250 if (feature = "mapper-all")
-                load [nes_mapper250_init]
-                state []
-                typed [Mapper250]
-            {},
-            251 => nes_mapper251 if (feature = "mapper-all")
-                load [nes_mapper251_init]
-                state []
-                typed [Mapper251]
-            {},
-            252 => nes_mapper252 if (feature = "mapper-all")
-                load [nes_mapper252_init]
-                state []
-                typed [Mapper252]
-            {},
-            253 => nes_mapper253 if (feature = "mapper-all")
-                load [nes_mapper253_init]
-                state []
-                typed [Mapper253]
-            {},
-            254 => nes_mapper254 if (feature = "mapper-all")
-                load [nes_mapper254_init]
-                state []
-                typed [Mapper254]
-            {},
-            255 => nes_mapper255 if (feature = "mapper-all")
-                load [nes_mapper255_init]
-                state []
-                typed [Mapper255]
-            {},
+            0 => nes_mapper0::Mapper0 if (any(feature = "mapper-all", feature = "mapper0")) loads,
+            1 => nes_mapper1::Mapper1 if (any(feature = "mapper-all", feature = "mapper1")) loads,
+            2 => nes_mapper2::Mapper2 if (any(feature = "mapper-all", feature = "mapper2")) loads,
+            3 => nes_mapper3::Mapper3 if (any(feature = "mapper-all", feature = "mapper3")) loads,
+            4 => nes_mapper4::Mapper4 if (any(feature = "mapper-all", feature = "mapper4")) loads_with(nes_mapper4_init),
+            5 => nes_mapper5::Mapper5 if (feature = "mapper-all") loads_with(nes_mapper5_init),
+            6 => nes_mapper6::Mapper6 if (feature = "mapper-all") loads_with(nes_mapper6_init),
+            7 => nes_mapper7::Mapper7 if (any(feature = "mapper-all", feature = "mapper7")) loads,
+            8 => nes_mapper8::Mapper8 if (feature = "mapper-all") loads,
+            9 => nes_mapper9::Mapper9 if (any(feature = "mapper-all", feature = "mapper9")) loads_with(nes_mapper9_init),
+            10 => nes_mapper10::Mapper10 if (feature = "mapper-all") loads_with(nes_mapper10_init),
+            11 => nes_mapper11::Mapper11 if (feature = "mapper-all") loads,
+            12 => nes_mapper12::Mapper12 if (feature = "mapper-all") loads,
+            13 => nes_mapper13::Mapper13 if (feature = "mapper-all") loads,
+            15 => nes_mapper15::Mapper15 if (feature = "mapper-all") loads,
+            16 => nes_mapper16::Mapper16 if (feature = "mapper-all") loads_with(nes_mapper16_init),
+            17 => nes_mapper17::Mapper17 if (feature = "mapper-all") loads_with(nes_mapper17_init),
+            18 => nes_mapper18::Mapper18 if (feature = "mapper-all") loads_with(nes_mapper18_init),
+            19 => nes_mapper19::Mapper19 if (feature = "mapper-all") loads_with(nes_mapper19_init),
+            21 => nes_mapper21::Mapper21 if (feature = "mapper-all") loads_with(nes_mapper21_init),
+            22 => nes_mapper22::Mapper22 if (feature = "mapper-all") loads,
+            23 => nes_mapper23::Mapper23 if (feature = "mapper-all") loads_with(nes_mapper23_init),
+            24 => nes_mapper24::Mapper24 if (feature = "mapper-all") loads_with(nes_mapper24_init),
+            25 => nes_mapper25::Mapper25 if (feature = "mapper-all") loads_with(nes_mapper25_init),
+            26 => nes_mapper26::Mapper26 if (feature = "mapper-all") loads_with(nes_mapper26_init),
+            28 => nes_mapper28::Mapper28 if (feature = "mapper-all") loads,
+            30 => nes_mapper30::Mapper30 if (feature = "mapper-all") loads,
+            31 => nes_mapper31::Mapper31 if (feature = "mapper-all") loads,
+            32 => nes_mapper32::Mapper32 if (feature = "mapper-all") loads,
+            33 => nes_mapper33::Mapper33 if (feature = "mapper-all") loads,
+            34 => nes_mapper34::Mapper34 if (feature = "mapper-all") loads,
+            36 => nes_mapper36::Mapper36 if (feature = "mapper-all") loads,
+            37 => nes_mapper37::Mapper37 if (feature = "mapper-all") loads,
+            38 => nes_mapper38::Mapper38 if (feature = "mapper-all") loads,
+            40 => nes_mapper40::Mapper40 if (feature = "mapper-all") loads_with(nes_mapper40_init),
+            41 => nes_mapper41::Mapper41 if (feature = "mapper-all") loads,
+            42 => nes_mapper42::Mapper42 if (feature = "mapper-all") loads_with(nes_mapper42_init),
+            44 => nes_mapper44::Mapper44 if (feature = "mapper-all") loads,
+            45 => nes_mapper45::Mapper45 if (feature = "mapper-all") loads,
+            46 => nes_mapper46::Mapper46 if (feature = "mapper-all") loads,
+            47 => nes_mapper47::Mapper47 if (feature = "mapper-all") loads,
+            48 => nes_mapper48::Mapper48 if (feature = "mapper-all") loads,
+            49 => nes_mapper49::Mapper49 if (feature = "mapper-all") loads,
+            50 => nes_mapper50::Mapper50 if (feature = "mapper-all") loads,
+            51 => nes_mapper51::Mapper51 if (feature = "mapper-all") loads,
+            52 => nes_mapper52::Mapper52 if (feature = "mapper-all") loads,
+            57 => nes_mapper57::Mapper57 if (feature = "mapper-all") loads,
+            58 => nes_mapper58::Mapper58 if (feature = "mapper-all") loads,
+            60 => nes_mapper60::Mapper60 if (feature = "mapper-all") loads,
+            61 => nes_mapper61::Mapper61 if (feature = "mapper-all") loads,
+            62 => nes_mapper62::Mapper62 if (feature = "mapper-all") loads,
+            64 => nes_mapper64::Mapper64 if (feature = "mapper-all") loads_with(nes_mapper64_init),
+            65 => nes_mapper65::Mapper65 if (feature = "mapper-all") loads_with(nes_mapper65_init),
+            66 => nes_mapper66::Mapper66 if (feature = "mapper-all") loads,
+            67 => nes_mapper67::Mapper67 if (feature = "mapper-all") loads_with(nes_mapper67_init),
+            68 => nes_mapper68::Mapper68 if (feature = "mapper-all") loads,
+            69 => nes_mapper69::Mapper69 if (feature = "mapper-all") loads_with(nes_mapper69_init),
+            70 => nes_mapper70::Mapper70 if (feature = "mapper-all") loads,
+            71 => nes_mapper71::Mapper71 if (feature = "mapper-all") loads,
+            72 => nes_mapper72::Mapper72 if (feature = "mapper-all") loads,
+            73 => nes_mapper73::Mapper73 if (feature = "mapper-all") loads_with(nes_mapper73_init),
+            74 => nes_mapper74::Mapper74 if (feature = "mapper-all") loads,
+            75 => nes_mapper75::Mapper75 if (feature = "mapper-all") loads,
+            76 => nes_mapper76::Mapper76 if (feature = "mapper-all") loads,
+            77 => nes_mapper77::Mapper77 if (feature = "mapper-all") loads,
+            78 => nes_mapper78::Mapper78 if (feature = "mapper-all") loads,
+            79 => nes_mapper79::Mapper79 if (feature = "mapper-all") loads,
+            80 => nes_mapper80::Mapper80 if (feature = "mapper-all") loads,
+            81 => nes_mapper81::Mapper81 if (feature = "mapper-all") unloadable,
+            82 => nes_mapper82::Mapper82 if (feature = "mapper-all") loads,
+            83 => nes_mapper83::Mapper83 if (feature = "mapper-all") loads_with(nes_mapper83_init),
+            85 => nes_mapper85::Mapper85 if (feature = "mapper-all") loads_with(nes_mapper85_init),
+            86 => nes_mapper86::Mapper86 if (feature = "mapper-all") loads,
+            87 => nes_mapper87::Mapper87 if (feature = "mapper-all") loads,
+            88 => nes_mapper88::Mapper88 if (feature = "mapper-all") loads,
+            89 => nes_mapper89::Mapper89 if (feature = "mapper-all") loads,
+            90 => nes_mapper90::Mapper90 if (feature = "mapper-all") loads_with(nes_mapper90_init),
+            91 => nes_mapper91::Mapper91 if (feature = "mapper-all") loads,
+            92 => nes_mapper92::Mapper92 if (feature = "mapper-all") loads,
+            93 => nes_mapper93::Mapper93 if (feature = "mapper-all") loads,
+            94 => nes_mapper94::Mapper94 if (feature = "mapper-all") loads,
+            95 => nes_mapper95::Mapper95 if (feature = "mapper-all") loads_with(nes_mapper95_init),
+            96 => nes_mapper96::Mapper96 if (feature = "mapper-all") loads,
+            97 => nes_mapper97::Mapper97 if (feature = "mapper-all") loads,
+            99 => nes_mapper99::Mapper99 if (feature = "mapper-all") loads,
+            101 => nes_mapper101::Mapper101 if (feature = "mapper-all") loads,
+            104 => nes_mapper104::Mapper104 if (feature = "mapper-all") loads,
+            105 => nes_mapper105::Mapper105 if (feature = "mapper-all") loads_with(nes_mapper105_init),
+            107 => nes_mapper107::Mapper107 if (feature = "mapper-all") loads,
+            111 => nes_mapper111::Mapper111 if (feature = "mapper-all") loads,
+            112 => nes_mapper112::Mapper112 if (feature = "mapper-all") loads,
+            113 => nes_mapper113::Mapper113 if (feature = "mapper-all") loads,
+            114 => nes_mapper114::Mapper114 if (feature = "mapper-all") loads,
+            115 => nes_mapper115::Mapper115 if (feature = "mapper-all") loads,
+            116 => nes_mapper116::Mapper116 if (feature = "mapper-all") loads,
+            117 => nes_mapper117::Mapper117 if (feature = "mapper-all") loads,
+            118 => nes_mapper118::Mapper118 if (feature = "mapper-all") loads,
+            119 => nes_mapper119::Mapper119 if (feature = "mapper-all") loads,
+            121 => nes_mapper121::Mapper121 if (feature = "mapper-all") loads,
+            132 => nes_mapper132::Mapper132 if (feature = "mapper-all") loads,
+            133 => nes_mapper133::Mapper133 if (feature = "mapper-all") loads,
+            136 => nes_mapper136::Mapper136 if (feature = "mapper-all") loads,
+            137 => nes_mapper137::Mapper137 if (feature = "mapper-all") loads,
+            138 => nes_mapper138::Mapper138 if (feature = "mapper-all") loads,
+            139 => nes_mapper139::Mapper139 if (feature = "mapper-all") loads,
+            140 => nes_mapper140::Mapper140 if (feature = "mapper-all") loads,
+            141 => nes_mapper141::Mapper141 if (feature = "mapper-all") loads,
+            142 => nes_mapper142::Mapper142 if (feature = "mapper-all") loads_with(nes_mapper142_init),
+            143 => nes_mapper143::Mapper143 if (feature = "mapper-all") loads,
+            144 => nes_mapper144::Mapper144 if (feature = "mapper-all") loads,
+            145 => nes_mapper145::Mapper145 if (feature = "mapper-all") loads,
+            146 => nes_mapper146::Mapper146 if (feature = "mapper-all") loads,
+            147 => nes_mapper147::Mapper147 if (feature = "mapper-all") loads,
+            148 => nes_mapper148::Mapper148 if (feature = "mapper-all") loads,
+            149 => nes_mapper149::Mapper149 if (feature = "mapper-all") loads,
+            150 => nes_mapper150::Mapper150 if (feature = "mapper-all") loads,
+            151 => nes_mapper151::Mapper151 if (feature = "mapper-all") loads,
+            152 => nes_mapper152::Mapper152 if (feature = "mapper-all") loads,
+            153 => nes_mapper153::Mapper153 if (feature = "mapper-all") loads_with(nes_mapper153_init),
+            154 => nes_mapper154::Mapper154 if (feature = "mapper-all") loads,
+            155 => nes_mapper155::Mapper155 if (feature = "mapper-all") loads,
+            158 => nes_mapper158::Mapper158 if (feature = "mapper-all") loads,
+            159 => nes_mapper159::Mapper159 if (feature = "mapper-all") loads_with(nes_mapper159_init),
+            162 => nes_mapper162::Mapper162 if (feature = "mapper-all") loads,
+            163 => nes_mapper163::Mapper163 if (feature = "mapper-all") loads,
+            164 => nes_mapper164::Mapper164 if (feature = "mapper-all") loads,
+            165 => nes_mapper165::Mapper165 if (feature = "mapper-all") loads_with(nes_mapper165_init),
+            166 => nes_mapper166::Mapper166 if (feature = "mapper-all") loads,
+            167 => nes_mapper167::Mapper167 if (feature = "mapper-all") loads,
+            171 => nes_mapper171::Mapper171 if (feature = "mapper-all") loads,
+            172 => nes_mapper172::Mapper172 if (feature = "mapper-all") loads,
+            173 => nes_mapper173::Mapper173 if (feature = "mapper-all") loads,
+            175 => nes_mapper175::Mapper175 if (feature = "mapper-all") loads,
+            176 => nes_mapper176::Mapper176 if (all(feature = "mapper-all", not(target_os = "none"))) loads_with(nes_mapper176_init),
+            177 => nes_mapper177::Mapper177 if (feature = "mapper-all") loads,
+            178 => nes_mapper178::Mapper178 if (feature = "mapper-all") loads,
+            179 => nes_mapper179::Mapper179 if (feature = "mapper-all") loads,
+            180 => nes_mapper180::Mapper180 if (feature = "mapper-all") loads,
+            184 => nes_mapper184::Mapper184 if (feature = "mapper-all") loads,
+            185 => nes_mapper185::Mapper185 if (feature = "mapper-all") loads,
+            187 => nes_mapper187::Mapper187 if (feature = "mapper-all") loads,
+            188 => nes_mapper188::Mapper188 if (feature = "mapper-all") loads,
+            189 => nes_mapper189::Mapper189 if (feature = "mapper-all") loads,
+            190 => nes_mapper190::Mapper190 if (feature = "mapper-all") loads,
+            191 => nes_mapper191::Mapper191 if (feature = "mapper-all") loads,
+            192 => nes_mapper192::Mapper192 if (feature = "mapper-all") loads,
+            193 => nes_mapper193::Mapper193 if (feature = "mapper-all") loads,
+            194 => nes_mapper194::Mapper194 if (feature = "mapper-all") loads,
+            195 => nes_mapper195::Mapper195 if (feature = "mapper-all") loads,
+            196 => nes_mapper196::Mapper196 if (feature = "mapper-all") loads,
+            197 => nes_mapper197::Mapper197 if (feature = "mapper-all") loads,
+            198 => nes_mapper198::Mapper198 if (feature = "mapper-all") loads,
+            199 => nes_mapper199::Mapper199 if (feature = "mapper-all") loads,
+            200 => nes_mapper200::Mapper200 if (feature = "mapper-all") loads,
+            201 => nes_mapper201::Mapper201 if (feature = "mapper-all") loads,
+            202 => nes_mapper202::Mapper202 if (feature = "mapper-all") loads,
+            203 => nes_mapper203::Mapper203 if (feature = "mapper-all") loads,
+            204 => nes_mapper204::Mapper204 if (feature = "mapper-all") loads,
+            205 => nes_mapper205::Mapper205 if (feature = "mapper-all") loads,
+            206 => nes_mapper206::Mapper206 if (feature = "mapper-all") loads,
+            207 => nes_mapper207::Mapper207 if (feature = "mapper-all") loads,
+            208 => nes_mapper208::Mapper208 if (feature = "mapper-all") loads,
+            209 => nes_mapper209::Mapper209 if (feature = "mapper-all") loads,
+            210 => nes_mapper210::Mapper210 if (feature = "mapper-all") loads_with(nes_mapper210_init),
+            211 => nes_mapper211::Mapper211 if (feature = "mapper-all") loads,
+            212 => nes_mapper212::Mapper212 if (feature = "mapper-all") loads,
+            215 => nes_mapper215::Mapper215 if (feature = "mapper-all") loads,
+            221 => nes_mapper221::Mapper221 if (feature = "mapper-all") loads,
+            225 => nes_mapper225::Mapper225 if (feature = "mapper-all") loads,
+            226 => nes_mapper226::Mapper226 if (feature = "mapper-all") loads,
+            227 => nes_mapper227::Mapper227 if (feature = "mapper-all") loads,
+            228 => nes_mapper228::Mapper228 if (feature = "mapper-all") loads,
+            229 => nes_mapper229::Mapper229 if (feature = "mapper-all") loads,
+            230 => nes_mapper230::Mapper230 if (feature = "mapper-all") loads,
+            231 => nes_mapper231::Mapper231 if (feature = "mapper-all") loads,
+            232 => nes_mapper232::Mapper232 if (feature = "mapper-all") loads,
+            233 => nes_mapper233::Mapper233 if (feature = "mapper-all") loads,
+            234 => nes_mapper234::Mapper234 if (feature = "mapper-all") loads,
+            235 => nes_mapper235::Mapper235 if (feature = "mapper-all") loads,
+            240 => nes_mapper240::Mapper240 if (feature = "mapper-all") loads,
+            241 => nes_mapper241::Mapper241 if (feature = "mapper-all") loads,
+            242 => nes_mapper242::Mapper242 if (feature = "mapper-all") loads,
+            243 => nes_mapper243::Mapper243 if (feature = "mapper-all") loads,
+            244 => nes_mapper244::Mapper244 if (feature = "mapper-all") loads,
+            245 => nes_mapper245::Mapper245 if (feature = "mapper-all") loads,
+            246 => nes_mapper246::Mapper246 if (feature = "mapper-all") loads,
+            247 => nes_mapper247::Mapper247 if (feature = "mapper-all") loads,
+            249 => nes_mapper249::Mapper249 if (feature = "mapper-all") loads,
+            250 => nes_mapper250::Mapper250 if (feature = "mapper-all") loads,
+            251 => nes_mapper251::Mapper251 if (feature = "mapper-all") loads,
+            252 => nes_mapper252::Mapper252 if (feature = "mapper-all") loads_with(nes_mapper252_init),
+            253 => nes_mapper253::Mapper253 if (feature = "mapper-all") loads_with(nes_mapper253_init),
+            254 => nes_mapper254::Mapper254 if (feature = "mapper-all") loads,
+            255 => nes_mapper255::Mapper255 if (feature = "mapper-all") loads,
         }
     };
 }
+
 pub(crate) use with_mappers;

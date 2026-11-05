@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
 
 pub const NES_OK: i32 = 0_i32;
 #[derive(Copy, Clone)]
@@ -24,9 +23,4 @@ impl MapperHooks for Mapper184 {
             v.load_chrrom_4k(1_u8, u16::from((data >> 4) & 0x7));
         }
     }
-}
-pub fn nes_mapper184_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
-    NES_OK
 }

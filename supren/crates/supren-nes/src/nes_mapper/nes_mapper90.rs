@@ -379,11 +379,6 @@ static JY_MIRROR_TABLE: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 pub fn nes_mapper90_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::Typed);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
-    nes.mapper.mapper_hsync = Some(crate::hooks::HsyncHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }

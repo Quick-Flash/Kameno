@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -59,6 +58,8 @@ impl Mapper178 {
     }
 }
 impl MapperHooks for Mapper178 {
+    const READS_SRAM: bool = true;
+
     fn init(&mut self, v: &mut MapperView<'_>) {
         *self = Mapper178 {
             regs: [0; 4],
@@ -87,16 +88,8 @@ impl MapperHooks for Mapper178 {
         m.wram[usize::from(m.regs[3] & 0x3) * 8192 + usize::from(address & 0x1fff)] = data;
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.update(v);
     }
-}
-pub fn nes_mapper178_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
-    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
-    NES_OK
 }

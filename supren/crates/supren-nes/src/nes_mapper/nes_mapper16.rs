@@ -103,6 +103,8 @@ impl Mapper16 {
     }
 }
 impl MapperHooks for Mapper16 {
+    const READS_SRAM: bool = true;
+
     fn init(&mut self, v: &mut MapperView<'_>) {
         let mut chr = [0; 8];
         for (index, bank) in chr.iter_mut().enumerate() {
@@ -256,11 +258,6 @@ fn mapper16_eeprom_write(m: &mut Mapper16, data: u8) {
     m.eeprom_sda = sda;
 }
 pub fn nes_mapper16_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
-    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }

@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -94,11 +93,4 @@ impl MapperHooks for Mapper28 {
         m.regs[reg_sel] = data;
         self.update_banks(v);
     }
-}
-pub fn nes_mapper28_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    NES_OK
 }

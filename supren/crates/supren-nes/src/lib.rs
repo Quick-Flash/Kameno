@@ -10,7 +10,6 @@ extern crate alloc;
 pub mod bench;
 pub mod bus;
 pub mod cartridge;
-pub mod hooks;
 pub mod instance;
 pub mod mapper_state;
 mod mapper_view;

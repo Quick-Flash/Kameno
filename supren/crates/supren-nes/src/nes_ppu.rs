@@ -200,7 +200,7 @@ impl<'a> PpuMemoryBus<'a> {
     fn notify_mapper4_address(&mut self, irq_pending: &mut u8, address: u16) {
         #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
         if let crate::mapper_state::MapperState::Mapper4(state) = &mut self.mapper.state {
-            state.ppu_address(irq_pending, &mut self.mapper.mapper_cpu_clock, address);
+            state.ppu_address(irq_pending, &mut self.mapper.cpu_clock_armed, address);
         }
     }
 

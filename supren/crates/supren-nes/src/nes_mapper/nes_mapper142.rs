@@ -32,6 +32,8 @@ impl Mapper142 {
     }
 }
 impl MapperHooks for Mapper142 {
+    const READS_SRAM: bool = true;
+
     fn init(&mut self, v: &mut MapperView<'_>) {
         let state = &mut *self;
         state.irq_reload = 0;
@@ -123,15 +125,12 @@ impl MapperHooks for Mapper142 {
         };
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.apply(v);
     }
 }
 pub fn nes_mapper142_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }

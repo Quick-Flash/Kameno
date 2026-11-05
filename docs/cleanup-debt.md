@@ -30,6 +30,27 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 13 | ~~New lint suppressions~~ | `supren-games`, `supren-core` | Done (`1ee6eba`, `ee33d4e`); C-port allows go with item 3 | — |
 | 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
 
+## Phase 4 task 8 outcome (2026-11-05)
+
+Every NES mapper is a type that owns its registers and implements its hooks
+as `MapperHooks` methods (design and record: `docs/emulators/nes-mappers.md`).
+Commits `95ec996` (mechanism, MMC1/3/5), 13 batches `Typed NES mappers
+0-18` ... `244-255`, and the last one (hook enums, `Option` slots, accessors
+and per-mapper `state()` helpers gone; dispatch is `#[inline(never)]`
+`Machine::mapper_*` methods; the table has one entry form).
+
+- `unsafe {` in `supren-nes`: 380 → 39; none left in `src/nes_mapper/`.
+- M33 bench against `95ec996`: within -0.43% .. -0.01% on all five cases,
+  digests and states identical; `ramfunc` 27,100 → 26,722 bytes.
+- Firmware `RAM:` 435.27 KB against 435.26 KB (see below); FLASH 6.49 MB;
+  `no-panic` 0 failing, 13 boundaries.
+- Layout hazard found on the way: a hook enum gaining its first variant in the
+  firmware subset grew `Mapper` by 2 bytes and misaligned `nes_draw_data`, so a
+  256-byte copy per scanline fell back to the byte `memcpy` (+3.8% M33
+  instructions). Slots used only by `mapper-all` mappers are absent from the
+  subset. The copy's alignment still depends on `Machine`'s layout.
+- Device check pending (no SWD probe).
+
 ## Phase 1 outcome (2026-11-04)
 
 Phase 1 is done:

@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
 use crate::nes::PrgBank;
 
 #[derive(Copy, Clone)]
@@ -32,6 +31,7 @@ impl Mapper31 {
     }
 }
 impl MapperHooks for Mapper31 {
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         let regs = self.regs;
         for i in 0..8_u8 {
@@ -60,11 +60,4 @@ impl MapperHooks for Mapper31 {
             self.sync_banks(v);
         }
     }
-}
-pub fn nes_mapper31_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    0_i32
 }

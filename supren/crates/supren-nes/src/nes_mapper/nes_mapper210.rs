@@ -79,11 +79,6 @@ impl MapperHooks for Mapper210 {
     }
 }
 pub fn nes_mapper210_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::Typed);
     nes.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

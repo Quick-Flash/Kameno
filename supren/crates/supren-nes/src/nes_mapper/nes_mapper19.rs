@@ -193,6 +193,7 @@ impl MapperHooks for Mapper19 {
         };
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.update_prg(v);
         self.update_chr(v);
@@ -200,12 +201,7 @@ impl MapperHooks for Mapper19 {
     }
 }
 pub fn nes_mapper19_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     nes.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

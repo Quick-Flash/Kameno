@@ -558,19 +558,16 @@ mod mapper_prg_rom_tests {
         core.rom.prg_rom_size = 16;
         core.rom.mapper_number = mapper;
         assert_eq!(nes_load_mapper(&mut core), 0);
-        let init = core.mapper.mapper_init.expect("init hook");
-        init.call(&mut core);
+        core.mapper_init();
         core
     }
 
     fn mapper_write(core: &mut Machine<'_>, address: u16, value: u8) {
-        let write = core.mapper.mapper_write.expect("write hook");
-        write.call(core, address, value);
+        core.mapper_write(address, value);
     }
 
     fn read_sram(core: &mut Machine<'_>, address: u16) -> u8 {
-        let read = core.mapper.mapper_read_sram.expect("read_sram hook");
-        read.call(core, address)
+        core.mapper_read_sram(address).expect("read_sram hook")
     }
 
     #[test]
@@ -586,8 +583,7 @@ mod mapper_prg_rom_tests {
             Some(rom_pattern(63 * 4096 + 7))
         );
         // $5003 selects the page in 4 KiB slot 3 (second half of bank 1).
-        let apu = core.mapper.mapper_apu.expect("apu hook");
-        apu.call(&mut core, 0x5003, 9);
+        core.mapper_apu(0x5003, 9);
         assert_eq!(
             crate::nes_cpu::nes_prg_bank_byte(&core, 1, 0x1000 + 5),
             Some(rom_pattern(9 * 4096 + 5))
@@ -628,11 +624,7 @@ mod mapper_prg_rom_tests {
 
     macro_rules! mapper_numbers {
         ($(
-            $num:literal => $module:ident if ($cfg:meta)
-                load [$($load:ident)?]
-                state [$($state:tt)*]
-                typed [$($typed:tt)*]
-            { $($hooks:tt)* }
+            $num:literal => $module:ident :: $ty:ident if ($cfg:meta) $load:ident $(($setup:ident))?
         ),* $(,)?) => {
             [$( #[cfg($cfg)] $num, )*]
         };
@@ -658,12 +650,8 @@ mod mapper_prg_rom_tests {
                     if nes_load_mapper(&mut core) != 0 {
                         return true;
                     }
-                    if let Some(init) = core.mapper.mapper_init {
-                        init.call(&mut core);
-                    }
-                    if let Some(reapply) = core.mapper.mapper_state_reapply {
-                        reapply.call(&mut core);
-                    }
+                    core.mapper_init();
+                    core.mapper_state_reapply();
                     core.ppu
                         .banks
                         .pattern

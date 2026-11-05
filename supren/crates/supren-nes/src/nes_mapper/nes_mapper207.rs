@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -53,6 +52,8 @@ impl Mapper207 {
     }
 }
 impl MapperHooks for Mapper207 {
+    const READS_SRAM: bool = true;
+
     fn init(&mut self, v: &mut MapperView<'_>) {
         *self = Mapper207 {
             chr: [0; 6],
@@ -119,6 +120,7 @@ impl MapperHooks for Mapper207 {
         v.host.ram_read(mapper207_ram_index(address))
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.update_chr(v);
         self.update_prg(v);
@@ -127,11 +129,4 @@ impl MapperHooks for Mapper207 {
 }
 fn mapper207_ram_index(address: u16) -> u16 {
     0x1f00_u16.wrapping_add(address & 0x7f)
-}
-pub fn nes_mapper207_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
-    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
-    NES_OK
 }

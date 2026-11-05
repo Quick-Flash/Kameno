@@ -185,17 +185,13 @@ impl MapperHooks for Mapper165 {
         };
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.update_banks(v);
     }
 }
 pub fn nes_mapper165_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_hsync = Some(crate::hooks::HsyncHook::Typed);
-    nes.mapper.mapper_ppu = Some(crate::hooks::PpuHook::Typed);
     nes.mapper.mapper_ppu_tile_min = 0xfd_u8;
     nes.mapper.mapper_ppu_tile_max = 0xfe_u8;
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }

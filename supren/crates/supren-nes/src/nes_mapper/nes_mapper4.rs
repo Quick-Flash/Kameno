@@ -97,21 +97,16 @@ impl Mapper4 {
     /// The PPU address bus changed to `address`: clocks the IRQ counter on a
     /// filtered A12 rise and arms or disarms the CPU clock hook that times the
     /// low filter.
-    pub(crate) fn ppu_address(
-        &mut self,
-        irq_pending: &mut u8,
-        cpu_clock: &mut Option<crate::hooks::CpuClockHook>,
-        address: u16,
-    ) {
+    pub(crate) fn ppu_address(&mut self, irq_pending: &mut u8, cpu_clock: &mut bool, address: u16) {
         let high = ((address & 0x1000) != 0) as u8;
         if high != 0 && self.a12_high == 0 && self.a12_low_cycles >= 3 {
             self.clock_irq(irq_pending);
         }
         if high == 0 && self.a12_high != 0 {
             self.a12_low_cycles = 0;
-            *cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
+            *cpu_clock = true;
         } else if high != 0 {
-            *cpu_clock = None;
+            *cpu_clock = false;
         }
         self.a12_high = high;
     }
@@ -210,18 +205,15 @@ impl MapperHooks for Mapper4 {
             if low >= 3 {
                 // No further CPU clocks can change the saturated low filter.
                 // The next A12 falling edge rearms this callback.
-                *v.cpu_clock = None;
+                *v.cpu_clock = false;
             }
         }
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.update_banks(v);
-        *v.cpu_clock = if self.a12_high == 0 && self.a12_low_cycles < 3 {
-            Some(crate::hooks::CpuClockHook::Typed)
-        } else {
-            None
-        };
+        *v.cpu_clock = self.a12_high == 0 && self.a12_low_cycles < 3;
     }
 }
 
@@ -234,11 +226,6 @@ pub(crate) fn nes_mapper4_ppu_address(nes: &mut Machine, address: u16) {
 }
 
 pub fn nes_mapper4_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    nes.mapper.mapper_hsync = Some(crate::hooks::HsyncHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }

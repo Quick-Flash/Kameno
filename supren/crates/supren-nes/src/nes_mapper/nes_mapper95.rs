@@ -65,6 +65,7 @@ impl Mapper95 {
     }
 }
 impl MapperHooks for Mapper95 {
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.sync(v);
     }
@@ -160,12 +161,7 @@ impl MapperHooks for Mapper95 {
     }
 }
 pub fn nes_mapper95_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_ppu = Some(crate::hooks::PpuHook::Typed);
     nes.mapper.mapper_ppu_tile_min = 0_u8;
     nes.mapper.mapper_ppu_tile_max = 0xff_u8;
-    nes.mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::Typed);
     NES_OK
 }

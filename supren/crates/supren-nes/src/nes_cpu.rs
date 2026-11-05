@@ -89,8 +89,8 @@ fn nes_write_joypad(nes: &mut Machine, data: u8) {
     unsafe(link_section = ".nes_ramfunc.cpu.nes_mapper_cpu_tick")
 )]
 fn nes_mapper_cpu_tick(nes: &mut Machine, cycles: u16) {
-    if let (true, Some(hook)) = (cycles != 0, nes.mapper.mapper_cpu_clock) {
-        hook.call(nes, cycles);
+    if cycles != 0 && nes.mapper.cpu_clock_armed {
+        nes.mapper_cpu_clock(cycles);
     }
 }
 #[inline(never)]
@@ -166,8 +166,10 @@ fn nes_read_cpu_inner(nes: &mut Machine, address: u16) -> u8 {
                 return nes_read_joypad(nes, address);
             } else if address < 0x4016 {
                 return nes_read_apu_register(&mut nes.apu, address);
-            } else if let (true, Some(hook)) = (address >= 0x4020, nes.mapper.mapper_read_apu) {
-                return hook.call(nes, address);
+            }
+            #[cfg(feature = "mapper-all")]
+            if address >= 0x4020 {
+                return nes.mapper_read_apu(address);
             }
             0
         }
@@ -178,8 +180,9 @@ fn nes_read_cpu_inner(nes: &mut Machine, address: u16) -> u8 {
             {
                 return 0;
             }
-            if let Some(read_sram) = nes.mapper.mapper_read_sram {
-                return read_sram.call(nes, address);
+            #[cfg(feature = "mapper-all")]
+            if let Some(value) = nes.mapper_read_sram(address) {
+                return value;
             }
             nes_read_sram_bus(nes.bus.host, address)
         }
@@ -375,8 +378,9 @@ fn nes_write_cpu(nes: &mut Machine, address: u16, data: u8) {
             return;
         }
         16384 => {
-            if let (true, Some(hook)) = (address < 0x4018, nes.mapper.mapper_io_write) {
-                hook.call(nes, address, data);
+            #[cfg(feature = "mapper-all")]
+            if address < 0x4018 {
+                nes.mapper_io_write(address, data);
             }
             if address == 0x4016 {
                 nes_write_joypad(nes, data);
@@ -402,8 +406,8 @@ fn nes_write_cpu(nes: &mut Machine, address: u16, data: u8) {
             } else if address < 0x4016 || address == 0x4017 {
                 let frame_rate = nes.timing.frame_rate;
                 nes_write_apu_register(&mut nes.apu, frame_rate, address, data);
-            } else if let (true, Some(hook)) = (address >= 0x4020, nes.mapper.mapper_apu) {
-                hook.call(nes, address, data);
+            } else if address >= 0x4020 {
+                nes.mapper_apu(address, data);
             }
             return;
         }
@@ -414,17 +418,13 @@ fn nes_write_cpu(nes: &mut Machine, address: u16, data: u8) {
             {
                 return;
             }
-            let mapper_sram = (nes).mapper.mapper_sram;
-            if let Some(write_sram) = mapper_sram {
-                write_sram.call(nes, address, data);
-            }
+            #[cfg(feature = "mapper-all")]
+            nes.mapper_sram(address, data);
             nes_write_sram_bus(&mut nes.rom, nes.bus.host, address, data);
             return;
         }
         32768 | 40960 | 49152 | 57344 => {
-            if let Some(hook) = nes.mapper.mapper_write {
-                hook.call(nes, address, data);
-            }
+            nes.mapper_write(address, data);
         }
         _ => return,
     }

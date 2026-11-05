@@ -391,6 +391,7 @@ impl MapperHooks for Mapper5 {
         };
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         self.update_nametables(v);
         self.update_prg(v);
@@ -398,13 +399,6 @@ impl MapperHooks for Mapper5 {
 }
 
 pub fn nes_mapper5_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
-    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::Typed);
-    nes.mapper.mapper_hsync = Some(crate::hooks::HsyncHook::Typed);
-    nes.mapper.mapper_vsync = Some(crate::hooks::VsyncHook::Typed);
-    nes.mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     nes.mapper.mapper_audio = NES_APU_EXP_MMC5 as u8;
     NES_OK
 }

@@ -157,9 +157,6 @@ impl MapperHooks for Mapper252 {
     }
 }
 pub fn nes_mapper252_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }

@@ -10,6 +10,7 @@ pub const NES_STREAM_ERR_SEEK: i32 = -2;
 pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
 pub const NES_STREAM_OK: i32 = 0;
 pub const NES_ERROR: i32 = -(1_i32);
+pub const NES_OK: i32 = 0;
 #[cfg(test)]
 pub(crate) fn nes_load_prgrom_8k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_prgrom_8k(des, src)
@@ -33,74 +34,69 @@ pub(crate) fn nes_load_chrrom_4k(des: u8, src: u16, nes: &mut Machine) -> i32 {
 pub(crate) fn nes_load_chrrom_8k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_chrrom_8k(des, src)
 }
-pub(crate) fn nes_mapper_write_ignore(_nes: &mut Machine, _write_addr: u16, _data: u8) {}
 
-/// Set callback and enum fields after a mapper state's byte storage is cleared.
+/// Set the fields that aren't zero after a mapper's byte storage is cleared:
+/// no mapper selected, and an empty PPU tile range so the PPU hook is never
+/// called until a mapper sets one.
 ///
 /// # Safety
 /// `destination` must point to a valid, exclusively borrowed `Mapper`.
 pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut Mapper) {
     // SAFETY: required by caller; mapper storage is valid and exclusive.
     let mapper = unsafe { &mut *destination };
-    mapper.mapper_init = None;
-    mapper.mapper_deinit = None;
-    mapper.mapper_write = None;
-    mapper.mapper_sram = None;
-    mapper.mapper_read_sram = None;
-    mapper.mapper_apu = None;
-    mapper.mapper_read_apu = None;
-    mapper.mapper_io_write = None;
-    mapper.mapper_cpu_clock = None;
-    mapper.mapper_vsync = None;
-    mapper.mapper_hsync = None;
-    mapper.mapper_ppu = None;
-    mapper.mapper_render_screen = None;
-    mapper.mapper_state_reapply = None;
+    mapper.mapper_ppu_tile_min = u8::MAX;
+    mapper.mapper_ppu_tile_max = 0;
     mapper.state = crate::mapper_state::MapperState::None;
 }
 
-/// Clear mapper registers in place and restore explicit absent callback values.
+/// Clear mapper registers in place and restore the explicit non-zero fields.
 /// Caller must run existing mapper teardown before resetting active state.
 pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut Mapper) {
-    // SAFETY: mapper register aggregates contain only integer fields and arrays;
-    // callback options and battery enum are immediately assigned intentional
-    // valid values by the helper. No mapper register type has Drop semantics.
+    // SAFETY: mapper register aggregates contain only integer fields and
+    // arrays, and no mapper register type has Drop semantics; zero bytes are a
+    // valid `Mapper`, and the helper sets the fields that must not be zero.
     unsafe { core::ptr::write_bytes(mapper, 0, 1) };
-    // SAFETY: cleared mapper fields have valid zero representations according
-    // to the mapper-state inventory above; callback and enum fields are explicit.
+    // SAFETY: `mapper` is valid and exclusively borrowed.
     unsafe { nes_mapper_initialize_empty_in_place(mapper) };
 }
 
 pub(crate) fn nes_load_mapper(nes: &mut Machine) -> i32 {
-    if let Some(deinit) = nes.mapper.mapper_deinit.take() {
-        deinit.call(nes);
-    }
+    #[cfg(any(feature = "mapper-all", test))]
+    nes.mapper_deinit();
     // SAFETY: prior mapper teardown ran above; reset is in place and preserves
     // mapper state layout without constructing a large temporary.
     unsafe { nes_mapper_reset_in_place(&mut nes.mapper) };
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Ignore);
     nes.mapper.state.select(nes.rom.mapper_number);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     init_selected_mapper(nes)
 }
 
+/// What `nes_load_mapper` does for a table entry's load clause.
+macro_rules! load_mapper {
+    ($nes:ident, $module:ident, loads) => {
+        NES_OK
+    };
+    ($nes:ident, $module:ident, loads_with($setup:ident)) => {
+        $module::$setup($nes)
+    };
+    ($nes:ident, $module:ident, unloadable) => {
+        NES_ERROR
+    };
+}
+
 /// The mapper modules, and `init_selected_mapper`, from the mapper table.
 macro_rules! define_mapper_modules {
     ($(
-        $num:literal => $module:ident if ($cfg:meta)
-            load [$($load:ident)?]
-            state [$($state:tt)*]
-            typed [$($typed:tt)*]
-        { $($hooks:tt)* }
+        $num:literal => $module:ident :: $ty:ident if ($cfg:meta) $load:ident $(($setup:ident))?
     ),* $(,)?) => {
         $( #[cfg($cfg)] pub mod $module; )*
 
-        /// Runs the init function of the ROM's mapper, or returns `NES_ERROR`
-        /// for a mapper this build doesn't include.
+        /// Runs the setup of the ROM's mapper, or returns `NES_ERROR` for a
+        /// mapper this build doesn't include.
         #[inline(always)]
         fn init_selected_mapper(nes: &mut Machine) -> i32 {
             match nes.rom.mapper_number {
-                $($( #[cfg($cfg)] $num => $module::$load(nes), )?)*
+                $( #[cfg($cfg)] $num => load_mapper!(nes, $module, $load $(($setup))?), )*
                 _ => NES_ERROR,
             }
         }

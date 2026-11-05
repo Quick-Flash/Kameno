@@ -273,9 +273,8 @@ impl<H: Host> Drop for NesStorage<'_, H> {
 
 impl<H: Host> Drop for Nes<'_, H> {
     fn drop(&mut self) {
-        if let Some(deinit) = self.core.mapper.mapper_deinit.take() {
-            deinit.call(&mut self.core);
-        }
+        #[cfg(any(feature = "mapper-all", test))]
+        self.core.mapper_deinit();
     }
 }
 
@@ -434,9 +433,7 @@ impl<'a, H: Host> Nes<'a, H> {
         match mapper {
             _ => {}
         }
-        if let Some(init) = core.mapper.mapper_init {
-            init.call(core);
-        }
+        core.mapper_init();
         nes_rom::nes_rom_apply_mirror_override(core);
         Self::apply_trainer(context);
         nes_cpu::nes_cpu_reset(core);
@@ -902,10 +899,13 @@ pub(crate) mod tests {
         let mut storage = NesStorage::new();
         storage.initialize(&context).err()
     }
-    static DEINIT_CALLS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        static DEINIT_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
 
-    pub(crate) fn count_mapper_deinit(_core: &mut NesContext<'_>) {
-        DEINIT_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    /// Counts `Machine::mapper_deinit` calls made on this test's thread.
+    pub(crate) fn count_mapper_deinit() {
+        DEINIT_CALLS.with(|calls| calls.set(calls.get() + 1));
     }
     #[test]
     fn selected_mappers_initialize_run_and_drop() {
@@ -936,7 +936,7 @@ pub(crate) mod tests {
                 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
                 if mapper == 4 {
                     let core = &mut vm.core;
-                    core.mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c);
+                    core.mapper_apu(0x5010, 0x8c);
                     let crate::mapper_state::MapperState::Mapper4(state) = &core.mapper.state
                     else {
                         panic!("mapper 4 is not selected");
@@ -1020,7 +1020,6 @@ pub(crate) mod tests {
     fn partial_initialization_unwinds_and_allows_retry() {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        DEINIT_CALLS.store(0, core::sync::atomic::Ordering::Relaxed);
         let rom = image(0, false);
         let drops = Cell::new(0);
         let mut host = TestHost::new(&rom, 0);
@@ -1039,12 +1038,12 @@ pub(crate) mod tests {
         {
             let vm = storage.initialize(&context).unwrap();
             assert_eq!(vm.cartridge().mapper, 0);
-            vm.core.mapper.mapper_deinit = Some(crate::hooks::DeinitHook::TestCount);
         }
+        let deinits_before = DEINIT_CALLS.with(Cell::get);
         storage.deinitialize();
         storage.deinitialize();
         drop(storage);
-        assert_eq!(DEINIT_CALLS.load(core::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(DEINIT_CALLS.with(Cell::get) - deinits_before, 1);
         assert_eq!(drops.get(), 0);
         drop(context);
         assert_eq!(drops.get(), 1);

@@ -49,6 +49,8 @@ impl Mapper69 {
     }
 }
 impl MapperHooks for Mapper69 {
+    const READS_SRAM: bool = true;
+
     fn init(&mut self, v: &mut MapperView<'_>) {
         *self = Mapper69 {
             reg_select: 0,
@@ -159,10 +161,7 @@ impl MapperHooks for Mapper69 {
     }
 }
 pub fn nes_mapper69_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     nes.mapper.mapper_audio = NES_APU_EXP_S5B as u8;
     NES_OK
 }

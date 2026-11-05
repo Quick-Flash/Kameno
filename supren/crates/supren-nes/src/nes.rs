@@ -35,26 +35,17 @@ pub struct Machine<'a> {
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct Mapper {
-    pub mapper_init: Option<crate::hooks::InitHook>,
-    pub mapper_deinit: Option<crate::hooks::DeinitHook>,
-    pub mapper_write: Option<crate::hooks::WriteHook>,
-    pub mapper_sram: Option<crate::hooks::SramHook>,
-    pub mapper_read_sram: Option<crate::hooks::ReadSramHook>,
-    pub mapper_apu: Option<crate::hooks::ApuHook>,
-    pub mapper_read_apu: Option<crate::hooks::ReadApuHook>,
-    pub mapper_io_write: Option<crate::hooks::IoWriteHook>,
-    pub mapper_cpu_clock: Option<crate::hooks::CpuClockHook>,
-    pub mapper_vsync: Option<crate::hooks::VsyncHook>,
-    pub mapper_hsync: Option<crate::hooks::HsyncHook>,
-    pub mapper_ppu: Option<crate::hooks::PpuHook>,
+    /// The tile range that calls the mapper's PPU hook; empty unless the
+    /// mapper sets one.
     pub mapper_ppu_tile_min: u8,
     pub mapper_ppu_tile_max: u8,
-    pub mapper_render_screen: Option<crate::hooks::RenderScreenHook>,
     pub mapper_chr_hi: u8,
+    pub mapper_audio: u8,
+    /// Whether the CPU clocks the mapper (`Machine::mapper_cpu_clock`) after
+    /// each instruction. MMC3 disarms it once its A12 filter has saturated.
+    pub cpu_clock_armed: bool,
     /// The active mapper's registers and memory; only one mapper is live.
     pub state: crate::mapper_state::MapperState,
-    pub mapper_state_reapply: Option<crate::hooks::StateReapplyHook>,
-    pub mapper_audio: u8,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -812,11 +803,8 @@ pub(crate) fn nes_palette_generate(nes: &mut Machine) {
     unsafe(link_section = ".nes_ramfunc.nes.nes_mapper_ppu_tile_fetch")
 )]
 fn nes_mapper_ppu_tile_fetch(nes: &mut Machine, tile: u8, address: u16) {
-    if let Some(hook) = nes.mapper.mapper_ppu
-        && tile >= nes.mapper.mapper_ppu_tile_min
-        && tile <= nes.mapper.mapper_ppu_tile_max
-    {
-        hook.call(nes, address);
+    if tile >= nes.mapper.mapper_ppu_tile_min && tile <= nes.mapper.mapper_ppu_tile_max {
+        nes.mapper_ppu(address);
     }
 }
 #[inline]
@@ -1539,20 +1527,11 @@ mod initialization_tests {
         assert_eq!(core.bus.host.prg_read(0), 0xff);
         assert_eq!(core.bus.prg_base, 0);
         assert_eq!(core.bus.chr_base, 0);
-        assert!(core.mapper.mapper_init.is_none());
-        assert!(core.mapper.mapper_deinit.is_none());
-        assert!(core.mapper.mapper_write.is_none());
-        assert!(core.mapper.mapper_sram.is_none());
-        assert!(core.mapper.mapper_read_sram.is_none());
-        assert!(core.mapper.mapper_apu.is_none());
-        assert!(core.mapper.mapper_read_apu.is_none());
-        assert!(core.mapper.mapper_io_write.is_none());
-        assert!(core.mapper.mapper_cpu_clock.is_none());
-        assert!(core.mapper.mapper_vsync.is_none());
-        assert!(core.mapper.mapper_hsync.is_none());
-        assert!(core.mapper.mapper_ppu.is_none());
-        assert!(core.mapper.mapper_render_screen.is_none());
-        assert!(core.mapper.mapper_state_reapply.is_none());
+        assert!(!core.mapper.cpu_clock_armed);
+        assert!(matches!(
+            core.mapper.state,
+            crate::mapper_state::MapperState::None
+        ));
         assert!(
             core.cpu
                 .prg_banks
@@ -1643,7 +1622,6 @@ fn nes_background_line<const CAPTURE: bool>(
                     attr_y_offset + usize::from(tile_x >> 2),
                 );
                 nes_mapper_ppu_tile_fetch(nes, pattern_id, pattern_address.wrapping_add(8));
-                if nes.mapper.mapper_ppu.is_some() {}
                 high_bit = ((attribute >> (attr_y_shift | (tile_x & 2))) & 3) << 2;
             }
             let (bit0, bit1) = pattern_row.unwrap_or((0, 0));
@@ -1722,7 +1700,6 @@ fn nes_background_line<const CAPTURE: bool>(
                     attr_y_offset + usize::from(tile_x_0 >> 2),
                 );
                 nes_mapper_ppu_tile_fetch(nes, pattern_id_0, pattern_address_0.wrapping_add(8));
-                if nes.mapper.mapper_ppu.is_some() {}
                 high_bit_0 = ((attribute_0 >> (attr_y_shift | (tile_x_0 & 2))) & 3) << 2;
             }
             let (bit0_0, bit1_0) = pattern_row_0.unwrap_or((0, 0));
@@ -2256,9 +2233,8 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
             nes_prepare_sprite_line(nes, nes.scanline, sprites);
         }
         if nes.ppu.mask.show_background() {
-            if let Some(hook) = nes.mapper.mapper_render_screen {
-                hook.call(nes, 1_u8);
-            }
+            #[cfg(feature = "mapper-all")]
+            nes.mapper_render_screen(1_u8);
             if use_line_job {
                 nes_background_line::<true>(nes, nes.scanline, &mut draw_target, job);
             } else {
@@ -2269,9 +2245,8 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
             nes.ppu.bg_opaque.fill(0);
         }
         if nes.ppu.mask.show_sprites() {
-            if let Some(hook) = nes.mapper.mapper_render_screen {
-                hook.call(nes, 0_u8);
-            }
+            #[cfg(feature = "mapper-all")]
+            nes.mapper_render_screen(0_u8);
             if !use_line_job {
                 let ppu = &mut nes.ppu;
                 nes_render_sprite_line(
@@ -2337,9 +2312,7 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
                 (nes.ppu.v.bits() & 0xfbe0) | (nes.ppu.t.bits() & 0x41f),
             );
         }
-        if let Some(hook) = nes.mapper.mapper_hsync {
-            hook.call(nes);
-        }
+        nes.mapper_hsync();
         nes_opcode(
             nes,
             scanline_ticks.wrapping_sub(u16::from(nes.timing.line_split)),
@@ -2369,9 +2342,8 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
     nes.ppu
         .status
         .set(crate::registers::PpuStatus::VBLANK, true);
-    if let Some(hook) = nes.mapper.mapper_vsync {
-        hook.call(nes);
-    }
+    #[cfg(feature = "mapper-all")]
+    nes.mapper_vsync();
     if nes.ppu.control.nmi_enabled() {
         nes.cpu.irq_nmi = 1_u8;
     }
@@ -2396,9 +2368,7 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
     if nes.rom.mapper_number == 4 {
         // MMC3 approximation includes pre-render A12 rise at scanline split.
         nes_opcode(nes, u16::from(nes.timing.line_split));
-        if let Some(hook) = nes.mapper.mapper_hsync {
-            hook.call(nes);
-        }
+        nes.mapper_hsync();
         nes_opcode(
             nes,
             scanline_ticks_2.wrapping_sub(u16::from(nes.timing.line_split)),

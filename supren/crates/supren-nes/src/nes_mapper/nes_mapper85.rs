@@ -167,8 +167,6 @@ static VRC7_MIRROR_TABLE: [u32; 4] = [
 ];
 pub fn nes_mapper85_init(nes: &mut Machine) -> i32 {
     nes.mapper.mapper_audio = NES_APU_EXP_VRC7 as u8;
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }

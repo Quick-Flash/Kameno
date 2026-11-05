@@ -56,6 +56,8 @@ impl Mapper159 {
     }
 }
 impl MapperHooks for Mapper159 {
+    const READS_SRAM: bool = true;
+
     fn init(&mut self, v: &mut MapperView<'_>) {
         *self = Mapper159 {
             chr: [0; 8],
@@ -210,11 +212,6 @@ fn mapper159_eeprom_write(m: &mut Mapper159, data: u8) {
     m.eeprom_sda = sda;
 }
 pub fn nes_mapper159_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
-    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }

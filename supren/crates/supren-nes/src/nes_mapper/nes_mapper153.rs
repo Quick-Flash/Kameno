@@ -138,6 +138,7 @@ impl MapperHooks for Mapper153 {
         };
     }
 
+    #[cfg(test)]
     fn state_reapply(&mut self, v: &mut MapperView<'_>) {
         mapper153_rebuild_prg_bank_select(&mut *self);
         self.update_banks(v);
@@ -153,9 +154,6 @@ fn mapper153_rebuild_prg_bank_select(m: &mut Mapper153) {
     m.prg_bank_select = sel & 0x10;
 }
 pub fn nes_mapper153_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
+    nes.mapper.cpu_clock_armed = true;
     NES_OK
 }
