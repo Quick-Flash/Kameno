@@ -14,6 +14,7 @@ import collections
 import json
 import math
 import random
+import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,9 +38,50 @@ use super::{Course, Maneuver};
 """
 
 
+CORE_F32 = {
+    "PI": math.pi, "FRAC_PI_2": math.pi / 2, "FRAC_PI_4": math.pi / 4,
+    "TAU": math.tau, "E": math.e, "SQRT_2": math.sqrt(2),
+    "FRAC_1_SQRT_2": 1 / math.sqrt(2), "LN_2": math.log(2), "LN_10": math.log(10),
+}
+
+
+def f32(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def shortest(v):
+    # Fewest fixed decimals that parse back to the f32 v; "1.0" for integers.
+    for digits in range(1, 12):
+        text = f"{v:.{digits}f}"
+        if f32(float(text)) == v:
+            return text
+    raise ValueError(v)
+
+
 def number(x):
     x = round(float(x), 7)
-    return repr(0.0 if abs(x) < 1e-7 else x)
+    x = 0.0 if abs(x) < 1e-7 else x
+    v = f32(x)
+    for name, c in CORE_F32.items():
+        if v == f32(c):
+            return f"core::f32::consts::{name}"
+    short = shortest(v)
+    frac = short.split(".")[1]
+    # Clippy approx_constant: 5+ decimals within one unit of a core constant.
+    for c in CORE_F32.values():
+        if len(frac) >= 5 and abs(float(short) - c) < 10 ** -len(frac):
+            bits = f"{struct.unpack('<I', struct.pack('<f', v))[0]:08x}"
+            return f"f32::from_bits(0x{bits[:4]}_{bits[4:]})"
+    # Clippy excessive_precision rewrote literals whose text had more digits
+    # than f32 needs; those are emitted shortest with fraction digits grouped
+    # in threes. Literals it left alone keep the rounded text.
+    text = f"{x:.7f}".rstrip("0")
+    if text.endswith("."):
+        text += "0"
+    if len(frac) < len(text.split(".")[1]):
+        frac = "_".join(frac[i:i + 3] for i in range(0, len(frac), 3))
+        return f"{short.split('.')[0]}.{frac}"
+    return text if f32(float(text)) == v else short
 
 
 def vector(v):
