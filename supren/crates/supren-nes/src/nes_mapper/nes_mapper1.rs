@@ -308,7 +308,7 @@ mod host_chr_window_tests {
     #[test]
     fn host_chr_ram_keeps_both_mmc1_windows_as_offsets() {
         let mut context = nes::nes_init();
-        context.bus.host = Some(&BUS);
+        context.bus.host = &BUS;
 
         nes_mapper_apply_chrbank(&mut context, 0, 1);
         nes_mapper_apply_chrbank(&mut context, 1, 0);

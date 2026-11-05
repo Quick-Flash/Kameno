@@ -178,9 +178,7 @@ pub(crate) fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     {
         return 0_u8;
     }
-    nes.bus
-        .host
-        .map_or(0, |host| host.ram_read(mapper207_ram_index(address)))
+    nes.bus.host.ram_read(mapper207_ram_index(address))
 }
 pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
     mapper207_update_chr(nes);

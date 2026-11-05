@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::{PrgBank, nes};
+#[cfg(any(test, feature = "mapper-all"))]
+use crate::nes::PrgBank;
+use crate::nes::nes;
 use crate::nes_apu::{nes_apu_irq_pending, nes_read_apu_register, nes_write_apu_register};
 
 #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
@@ -21,6 +23,7 @@ pub const NES_VERCTOR_RESET: i32 = 0xfffc_i32;
 pub const NES_VERCTOR_IRQBRK: i32 = 0xfffe_i32;
 pub const NES_PPU_OAM_SIZE: i32 = 0x100_i32;
 
+#[cfg(any(test, feature = "mapper-all"))]
 fn nes_prg_bank_slice_parts<'a>(
     banks: &[PrgBank; 4],
     mapper31: &'a [u8],
@@ -60,20 +63,18 @@ fn nes_read_joypad(nes: &mut nes, address: u16) -> u8 {
 }
 
 #[inline(always)]
-fn nes_read_sram_bus(host: Option<&dyn crate::bus::BusHost>, address: u16) -> u8 {
-    host.map_or(0, |host| host.ram_read(address & 0x1fff))
+fn nes_read_sram_bus(host: &dyn crate::bus::BusHost, address: u16) -> u8 {
+    host.ram_read(address & 0x1fff)
 }
 
 #[inline(always)]
 fn nes_write_sram_bus(
     rom_info: &mut crate::nes::nes_rom_info,
-    host: Option<&dyn crate::bus::BusHost>,
+    host: &dyn crate::bus::BusHost,
     address: u16,
     data: u8,
 ) {
-    if let Some(host) = host {
-        host.ram_write(address & 0x1fff, data);
-    }
+    host.ram_write(address & 0x1fff, data);
     rom_info.sram_dirty = 1;
 }
 #[inline]
@@ -135,13 +136,7 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
         ) {
             return nes_read_prg_special(nes, address);
         }
-        return nes_read_prg_cpu_parts(
-            &mut nes.nes_cpu,
-            &[],
-            nes.bus.host,
-            &nes.prg_offsets,
-            address,
-        );
+        return nes_read_prg_cpu_parts(&mut nes.nes_cpu, nes.bus.host, &nes.prg_offsets, address);
     }
     if address < 0x2000 {
         return nes.cpu_ram[usize::from(address & 0x7ff)];
@@ -202,36 +197,42 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
 #[cold]
 #[inline(never)]
 fn nes_read_prg_special(nes: &mut nes, address: u16) -> u8 {
-    let (mapper31, mapper235): (&[u8], _) = match &mut nes.nes_mapper.state {
-        crate::mapper_state::MapperState::Mapper31(state) => (&state.prg_buf, None),
-        crate::mapper_state::MapperState::Mapper235(state) => (&[], Some(state)),
-        _ => (&[], None),
-    };
-    let Some(mapper235) = mapper235 else {
-        return nes_read_prg_cpu_parts(
-            &mut nes.nes_cpu,
-            mapper31,
-            nes.bus.host,
-            &nes.prg_offsets,
-            address,
-        );
+    let mapper235 = match &mut nes.nes_mapper.state {
+        crate::mapper_state::MapperState::Mapper31(state) => {
+            return state
+                .prg_buf
+                .get(usize::from(address & 0x7fff))
+                .copied()
+                .unwrap_or(0xff);
+        }
+        crate::mapper_state::MapperState::Mapper235(state) => state,
+        _ => {
+            return nes_read_prg_cpu_parts(
+                &mut nes.nes_cpu,
+                nes.bus.host,
+                &nes.prg_offsets,
+                address,
+            );
+        }
     };
     if let Some(value) = crate::nes_mapper::nes_mapper235::nes_mapper_read_prg(mapper235, address) {
         return value;
     }
     let bank = usize::from((address >> 13) & 3);
-    nes_prg_bank_slice_parts(&nes.nes_cpu.prg_banks, mapper31, bank)
-        .and_then(|bytes| bytes.get(usize::from(address & 0x1fff)))
-        .copied()
-        .unwrap_or(0xff)
+    match nes.nes_cpu.prg_banks.get(bank) {
+        Some(PrgBank::Rom(_)) => nes
+            .bus
+            .host
+            .prg_read(nes.prg_offsets[bank] + u32::from(address & 0x1fff)),
+        _ => 0xff,
+    }
 }
 
 /// PRG reads use only CPU fetch state and cartridge/bank bus state.
 #[inline(always)]
 fn nes_read_prg_cpu_parts(
     cpu: &mut crate::nes::nes_cpu,
-    mapper31: &[u8],
-    host: Option<&dyn crate::bus::BusHost>,
+    host: &dyn crate::bus::BusHost,
     prg_offsets: &[u32; 4],
     address: u16,
 ) -> u8 {
@@ -244,26 +245,17 @@ fn nes_read_prg_cpu_parts(
         let crate::nes::nes_cpu {
             fetch_base,
             fetch_bytes,
-            prg_banks,
             ..
         } = cpu;
         return nes_read_prg_prefetch_miss_parts(
             fetch_base,
             fetch_bytes,
-            prg_banks,
-            mapper31,
             host,
             prg_offsets,
             address,
         );
     }
-    if let Some(host) = host {
-        return host.prg_read(prg_offsets[bank] + u32::from(address & 0x1fff));
-    }
-    nes_prg_bank_slice_parts(&cpu.prg_banks, mapper31, bank)
-        .and_then(|bytes| bytes.get(usize::from(address & 0x1fff)))
-        .copied()
-        .unwrap_or(0xff)
+    host.prg_read(prg_offsets[bank] + u32::from(address & 0x1fff))
 }
 
 #[inline(never)]
@@ -274,27 +266,19 @@ fn nes_read_prg_cpu_parts(
 fn nes_read_prg_prefetch_miss_parts(
     fetch_base: &mut u16,
     fetch_bytes: &mut [u8; 16],
-    banks: &[PrgBank; 4],
-    mapper31: &[u8],
-    host: Option<&dyn crate::bus::BusHost>,
+    host: &dyn crate::bus::BusHost,
     prg_offsets: &[u32; 4],
     address: u16,
 ) -> u8 {
     let bank = usize::from((address >> 13) & 3);
-    if let Some(host) = host {
-        let base = address & 0xfff0;
-        let offset = prg_offsets[bank] + u32::from(base & 0x1fff);
-        *fetch_base = 0;
-        if host.prg_prefetch(offset, fetch_bytes) {
-            *fetch_base = base;
-            return fetch_bytes[usize::from(address & 15)];
-        }
-        return host.prg_read(offset + u32::from(address & 15));
+    let base = address & 0xfff0;
+    let offset = prg_offsets[bank] + u32::from(base & 0x1fff);
+    *fetch_base = 0;
+    if host.prg_prefetch(offset, fetch_bytes) {
+        *fetch_base = base;
+        return fetch_bytes[usize::from(address & 15)];
     }
-    nes_prg_bank_slice_parts(banks, mapper31, bank)
-        .and_then(|bytes| bytes.get(usize::from(address & 0x1fff)))
-        .copied()
-        .unwrap_or(0xff)
+    host.prg_read(offset + u32::from(address & 15))
 }
 
 #[cfg_attr(
@@ -322,27 +306,12 @@ fn nes_copy_dma_page_parts(
     cpu_ram: &[u8; 2048],
     oam: &mut crate::registers::Oam,
     oam_address: u8,
-    prg_banks: &[PrgBank; 4],
-    mapper31: &[u8],
     data: u8,
 ) -> bool {
     let source = match data >> 5 {
         0 => {
             let start = usize::from(data & 7) << 8;
             let Some(source) = cpu_ram.get(start..start + 256) else {
-                return false;
-            };
-            let mut page = [0; 256];
-            page.copy_from_slice(source);
-            page
-        }
-        4..=7 => {
-            let bank = usize::from((data >> 4) & 3);
-            let offset = usize::from(data & 0x0f) << 8;
-            let Some(bank) = nes_prg_bank_slice_parts(prg_banks, mapper31, bank) else {
-                return false;
-            };
-            let Some(source) = bank.get(offset..offset + 256) else {
                 return false;
             };
             let mut page = [0; 256];
@@ -364,16 +333,8 @@ fn nes_copy_dma_page_parts(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dma_needs_bus_read")
 )]
-fn nes_dma_needs_bus_read(
-    mapper_prg_read: bool,
-    host: Option<&dyn crate::bus::BusHost>,
-    data: u8,
-) -> bool {
-    let page = data as i32 >> 5_i32;
-    if page >= 4 && mapper_prg_read {
-        return true;
-    }
-    page >= 3 && host.is_some()
+fn nes_dma_needs_bus_read(data: u8) -> bool {
+    data >> 5 >= 3
 }
 #[inline]
 #[cfg_attr(
@@ -438,26 +399,13 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
                 nes_write_joypad(nes, data);
             } else if address as i32 == 0x4014_i32 {
                 let dma_odd_cycle: u8 = (nes.nes_cpu.cycles as u32 & 1_u32) as u8;
-                #[cfg(feature = "mapper-all")]
-                let mapper_prg_read = matches!(
-                    nes.nes_mapper.state,
-                    crate::mapper_state::MapperState::Mapper235(_)
-                );
-                #[cfg(not(feature = "mapper-all"))]
-                let mapper_prg_read = false;
-                let copied_page = if nes_dma_needs_bus_read(mapper_prg_read, nes.bus.host, data) {
+                let copied_page = if nes_dma_needs_bus_read(data) {
                     false
                 } else {
-                    #[cfg(feature = "mapper-all")]
-                    let mapper31 = nes.nes_mapper.state.mapper31_prg_buf();
-                    #[cfg(not(feature = "mapper-all"))]
-                    let mapper31: &[u8] = &[];
                     nes_copy_dma_page_parts(
                         &nes.cpu_ram,
                         &mut nes.nes_ppu.oam,
                         nes.nes_ppu.oam_addr,
-                        &nes.nes_cpu.prg_banks,
-                        mapper31,
                         data,
                     )
                 };
@@ -1547,7 +1495,7 @@ fn nes_cpu_irq_state(cpu: &mut crate::nes::nes_cpu) {
     cpu.irq_pending = 1_u8;
 }
 pub(crate) fn nes_cpu_reset(nes: &mut nes) {
-    nes.nes_cpu.prefetch_enabled = nes.bus.host.is_some_and(|host| host.supports_prefetch());
+    nes.nes_cpu.prefetch_enabled = nes.bus.host.supports_prefetch();
     nes.nes_cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
     nes.nes_cpu.SP = (nes.nes_cpu.SP as i32 - 3_i32) as u8;
     nes_write_cpu(nes, 0x4015_u16, 0_u8);
@@ -1659,11 +1607,11 @@ mod bus_callback_tests {
         ACTIVE_BUS.with(|slot| slot.replace(Some(Rc::clone(bus))));
         nes.nes_cpu.prefetch_enabled = prefetch;
         nes.bus = crate::bus::BusCallbacks {
-            host: Some(if prefetch {
+            host: if prefetch {
                 &BUS_PREFETCH
             } else {
                 &BUS_NO_PREFETCH
-            }),
+            },
             prg_base: 0,
             chr_base: 0,
         };
@@ -2013,14 +1961,7 @@ mod bus_callback_tests {
             *byte = index as u8;
         }
         let mut oam = crate::registers::Oam::default();
-        assert!(nes_copy_dma_page_parts(
-            &cpu_ram,
-            &mut oam,
-            0xfe,
-            &[crate::nes::PrgBank::Unmapped; 4],
-            &[],
-            3,
-        ));
+        assert!(nes_copy_dma_page_parts(&cpu_ram, &mut oam, 0xfe, 3,));
         for index in 0_usize..256 {
             assert_eq!(oam.read(index as u8), (index.wrapping_add(2)) as u8);
         }

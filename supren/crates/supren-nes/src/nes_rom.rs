@@ -151,15 +151,18 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
 }
 
 /// Read one byte of PRG ROM through the host, or `None` past the end of the
-/// PRG ROM or without a host.
+/// PRG ROM.
 #[cfg(feature = "mapper-all")]
 pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u8> {
     let total_len = usize::from(nes.nes_rom.prg_rom_size) * 16 * 1024;
     if offset >= total_len {
         return None;
     }
-    let host = nes.bus.host?;
-    Some(host.prg_read(nes.bus.prg_base.wrapping_add(offset as u32)))
+    Some(
+        nes.bus
+            .host
+            .prg_read(nes.bus.prg_base.wrapping_add(offset as u32)),
+    )
 }
 
 pub(crate) fn nes_rom_apply_mirror_override(nes: &mut nes) {
@@ -569,7 +572,7 @@ mod mapper_prg_rom_tests {
     /// A 256 KiB-PRG core with `mapper` loaded and initialised.
     fn core(mapper: u16) -> alloc::boxed::Box<nes<'static>> {
         let mut core = nes_init();
-        core.bus.host = Some(&HOST);
+        core.bus.host = &HOST;
         core.nes_rom.prg_rom_size = 16;
         core.nes_rom.mapper_number = mapper;
         assert_eq!(nes_load_mapper(&mut core), 0);
@@ -606,6 +609,11 @@ mod mapper_prg_rom_tests {
         assert_eq!(
             crate::nes_cpu::nes_prg_bank_byte(&core, 1, 0x1000 + 5),
             Some(rom_pattern(9 * 4096 + 5))
+        );
+        // The CPU reads $8000-$FFFF from that buffer, not from the host's PRG.
+        assert_eq!(
+            crate::nes_cpu::nes_cpu_dma_read(&mut core, 0xa000 + 0x1005),
+            rom_pattern(9 * 4096 + 5)
         );
     }
 
@@ -659,7 +667,7 @@ mod mapper_prg_rom_tests {
                 // (a zero page count); that is not a pattern-bank finding.
                 let loaded = std::panic::catch_unwind(|| {
                     let mut core = nes_init();
-                    core.bus.host = Some(&HOST);
+                    core.bus.host = &HOST;
                     core.nes_rom.prg_rom_size = 16;
                     core.nes_rom.chr_rom_size = chr_rom_size;
                     core.nes_rom.mapper_number = mapper;

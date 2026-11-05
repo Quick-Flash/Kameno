@@ -320,9 +320,9 @@ fn nes_apu_play(nes: &mut nes) {
     nes.nes_apu.noise.lfsr_acc = noi_acc;
     nes.nes_apu.noise.lfsr = lfsr;
     if seg as i32 == 3_i32 {
-        if let Some(host) = nes.bus.host {
-            host.audio(&nes.nes_apu.sample_buffer[..nes.timing.samples_per_frame as usize]);
-        }
+        nes.bus
+            .host
+            .audio(&nes.nes_apu.sample_buffer[..nes.timing.samples_per_frame as usize]);
     }
 }
 #[inline]
@@ -1608,7 +1608,7 @@ mod frame_counter_audio_tests {
         nes::nes_timing_set_ntsc(&mut core);
         nes_apu_init(&mut *core);
         core.bus = crate::bus::BusCallbacks {
-            host: Some(&AUDIO_COUNTER),
+            host: &AUDIO_COUNTER,
             ..crate::bus::BusCallbacks::empty()
         };
         // An NTSC frame runs four APU steps. Rewriting $4017 between the

@@ -169,10 +169,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     if state_ref(&nes.nes_mapper.state).prg6_ram_en != 0 {
-        return nes
-            .bus
-            .host
-            .map_or(0xff, |host| host.ram_read(address & 0x1fff));
+        return nes.bus.host.ram_read(address & 0x1fff);
     }
     let prg_8k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(2);
     if prg_8k_count != 0 {

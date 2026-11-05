@@ -20,7 +20,7 @@ pub(crate) struct PpuMemoryBus<'a> {
     rom_info: &'a mut crate::nes::nes_rom_info,
     chr_offsets: &'a [u32; 8],
     chr_base: u32,
-    host: Option<&'a dyn crate::bus::BusHost>,
+    host: &'a dyn crate::bus::BusHost,
 }
 
 impl<'a> PpuMemoryBus<'a> {
@@ -31,7 +31,7 @@ impl<'a> PpuMemoryBus<'a> {
         rom_info: &'a mut crate::nes::nes_rom_info,
         chr_offsets: &'a [u32; 8],
         chr_base: u32,
-        host: Option<&'a dyn crate::bus::BusHost>,
+        host: &'a dyn crate::bus::BusHost,
     ) -> Self {
         Self {
             ppu,
@@ -74,9 +74,9 @@ impl<'a> PpuMemoryBus<'a> {
     fn name_bank_read_other(&self, bank: PpuNameBank, offset: usize) -> u8 {
         match bank {
             PpuNameBank::Vram(page) => self.ppu.ppu_vram[usize::from(page)][offset],
-            PpuNameBank::ChrRom(offset_base) => self.host.map_or(0, |host| {
-                host.chr_read(self.chr_base + offset_base + offset as u32)
-            }),
+            PpuNameBank::ChrRom(offset_base) => self
+                .host
+                .chr_read(self.chr_base + offset_base + offset as u32),
             PpuNameBank::Mapper5Exram => {
                 #[cfg(feature = "mapper-all")]
                 {
@@ -137,9 +137,7 @@ impl<'a> PpuMemoryBus<'a> {
         if address < 0x3f00 {
             let next_buffer = if address < 0x2000 {
                 let index = usize::from(address >> 10);
-                self.host.map_or(0, |host| {
-                    host.chr_read(self.chr_offsets[index] + offset as u32)
-                })
+                self.host.chr_read(self.chr_offsets[index] + offset as u32)
             } else {
                 let mirror = if address < 0x3000 {
                     address
@@ -174,9 +172,8 @@ impl<'a> PpuMemoryBus<'a> {
             let index = usize::from(address >> 10);
             let offset = usize::from(address & 0x3ff);
             if index < 8 && self.rom_info.chr_rom_size == 0 {
-                if let Some(host) = self.host {
-                    host.chr_write(self.chr_offsets[index] + offset as u32, data);
-                }
+                self.host
+                    .chr_write(self.chr_offsets[index] + offset as u32, data);
             }
         } else if address < 0x3f00 {
             let mirror = if address < 0x3000 {
@@ -582,7 +579,7 @@ mod host_chr_tests {
         }));
         chr.borrow_mut().bytes[0x123] = 0x9a;
         ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
-        context.bus.host = Some(&BUS);
+        context.bus.host = &BUS;
         context.nes_ppu.buffer = 0x45;
         context.nes_ppu.v = crate::registers::PpuAddress::from_bits(0x0123);
         context.nes_rom.chr_rom_size = 1;

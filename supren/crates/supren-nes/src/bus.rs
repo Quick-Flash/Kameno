@@ -41,10 +41,32 @@ pub trait BusHost {
     fn frame(&self, _core: &mut nes) {}
 }
 
-/// PRG/CHR window origins and optional typed host storage.
+/// Stands in for the host on a core that has none attached yet (the state
+/// `nes_init_in_place` leaves it in, and what the unit tests that build bare
+/// cores run on). PRG reads as open bus, CHR and cartridge RAM as zero;
+/// writes are dropped.
+struct NullHost;
+
+impl BusHost for NullHost {
+    fn prg_read(&self, _offset: u32) -> u8 {
+        0xff
+    }
+    fn ram_read(&self, _offset: u16) -> u8 {
+        0
+    }
+    fn ram_write(&self, _offset: u16, _value: u8) {}
+    fn chr_read(&self, _offset: u32) -> u8 {
+        0
+    }
+    fn chr_write(&self, _offset: u32, _value: u8) {}
+}
+
+static NULL_HOST: NullHost = NullHost;
+
+/// PRG/CHR window origins and typed host storage.
 #[derive(Clone, Copy)]
 pub struct BusCallbacks<'a> {
-    pub host: Option<&'a dyn BusHost>,
+    pub host: &'a dyn BusHost,
     pub prg_base: u32,
     pub chr_base: u32,
 }
@@ -52,7 +74,7 @@ pub struct BusCallbacks<'a> {
 impl<'a> BusCallbacks<'a> {
     pub const fn empty() -> Self {
         Self {
-            host: None,
+            host: &NULL_HOST,
             prg_base: 0,
             chr_base: 0,
         }

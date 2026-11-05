@@ -299,9 +299,16 @@ ROM, and asserts no pattern bank stays off the host. MMC5 extended background
 rows, mapper 19/68 CHR-ROM nametables, and mapper 69/207 cartridge RAM reads
 now go through the host (they read the empty inline copies before).
 `PpuPatternBank` keeps its one `Delegated` variant; removing the enum and the
-`pattern` array means touching ~30 mapper files. Mapper 235's mapped PRG
-still reads 0xff in its special path (its `PrgBank::Rom` slice is never
-available); that wants a host read.
+`pattern` array means touching ~30 mapper files.
+
+**Update 3 (2026-11-04).** `bus.host` is a required `&dyn BusHost`
+("Make the NES bus host required"). A core built by `nes_init()` or
+`nes_init_in_place` runs on a static `NullHost` (PRG open bus, CHR and RAM
+zero, writes dropped) until the real host is attached. The hostless PRG slice
+fallbacks and the DMA PRG-page copy (unreachable with a host) are deleted.
+Two reads that never worked with a host are fixed: mapper 31's CPU reads
+come from its `prg_buf` (they went to the host's PRG at stale offsets), and
+mapper 235's mapped banks read through the host (they returned 0xff).
 
 ## 10. Board quirks that don't work on the device
 

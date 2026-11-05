@@ -31,9 +31,7 @@ pub struct mapper31_state_t {
     pub prg_buf: [u8; 32768],
 }
 fn mapper31_load_4k(nes: &mut nes, slot: u8, page: u8) {
-    let Some(host) = nes.bus.host else {
-        return;
-    };
+    let host = nes.bus.host;
     let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
     let idx = u32::from(page) % prg_4k_count;
     let base = nes.bus.prg_base.wrapping_add(idx.wrapping_mul(4096));

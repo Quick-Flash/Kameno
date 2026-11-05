@@ -383,7 +383,7 @@ impl<'a, H: Host> Nes<'a, H> {
         }
         core.owned_storage = true;
         core.bus = BusCallbacks {
-            host: Some(context),
+            host: context,
             prg_base: info.prg_rom_offset as u32,
             chr_base: if info.chr_rom_bytes == 0 {
                 0

@@ -823,7 +823,7 @@ fn nes_mapper_ppu_tile_fetch(nes: &mut nes, tile: u8, address: u16) {
 )]
 fn nes_capture_host_chr_row(nes: &mut nes, slot: u8, pattern: u8, row: u8) -> Option<(u8, u8)> {
     let core = &*nes;
-    let host = core.bus.host?;
+    let host = core.bus.host;
     let offset = core.chr_offsets[usize::from(slot)] + u32::from(pattern & 0x3f) * 16;
     let bytes = host.chr_read_row(offset + u32::from(row));
     Some((bytes as u8, (bytes >> 8) as u8))
@@ -895,7 +895,7 @@ mod host_mmc2_render_tests {
                 reads: Vec::new(),
             }));
             ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
-            context.bus.host = Some(&BUS);
+            context.bus.host = &BUS;
             context.nes_rom.chr_rom_size = 4;
             nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
             nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
@@ -987,8 +987,10 @@ fn nes_extended_bg_row(nes: &nes, ex_bank: u16, pattern_id: u8, fine_y: u8) -> O
         .wrapping_mul(4096_u32)
         .wrapping_add(u32::from(pattern_id) << 4)
         .wrapping_add(u32::from(fine_y));
-    let host = nes.bus.host?;
-    let bytes = host.chr_read_row(nes.bus.chr_base.wrapping_add(address));
+    let bytes = nes
+        .bus
+        .host
+        .chr_read_row(nes.bus.chr_base.wrapping_add(address));
     Some((bytes as u8, (bytes >> 8) as u8))
 }
 // Each nibble becomes four byte masks, MSB pixel first. Keep hot lookup data
@@ -1527,7 +1529,7 @@ mod initialization_tests {
     #[test]
     fn context_starts_with_explicit_empty_hooks_and_bank_maps() {
         let core = nes_init();
-        assert!(core.bus.host.is_none());
+        assert_eq!(core.bus.host.prg_read(0), 0xff);
         assert_eq!(core.bus.prg_base, 0);
         assert_eq!(core.bus.chr_base, 0);
         assert!(core.nes_mapper.mapper_init.is_none());
@@ -2217,12 +2219,13 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             }; 8],
         };
         let line_mask = nes.nes_ppu.mask.bits();
-        let use_line_job = nes.bus.host.is_some_and(|host| host.supports_line_jobs());
+        let use_line_job = nes.bus.host.supports_line_jobs();
         // The job is built where the host will read it (its queue slot), or
         // here for lines the host builds no slot for.
-        let slot = match nes.bus.host {
-            Some(host) if use_line_job => host.line_job_slot(nes.scanline),
-            _ => None,
+        let slot = if use_line_job {
+            nes.bus.host.line_job_slot(nes.scanline)
+        } else {
+            None
         };
         let mut local_job;
         let job: *mut LineJob = match slot {
@@ -2276,7 +2279,8 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
                 );
             }
         }
-        let deferred = if use_line_job && let Some(host) = nes.bus.host {
+        let deferred = if use_line_job {
+            let host = nes.bus.host;
             let job = &mut *job;
             job.mask = line_mask;
             job.palette_indexes = nes.nes_ppu.palette_indexes;
@@ -2300,9 +2304,8 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
         };
         if !deferred {
             let scanline = nes.scanline;
-            if let Some(host) = nes.bus.host {
-                host.draw_line(nes, scanline, &draw_target, line_mask);
-            }
+            let host = nes.bus.host;
+            host.draw_line(nes, scanline, &draw_target, line_mask);
             nes.nes_draw_data = draw_target;
         }
         nes_opcode(nes, nes.timing.line_split as u16);
@@ -2400,9 +2403,8 @@ fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
         nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(nes.nes_ppu.t.bits());
     }
-    if let Some(host) = nes.bus.host {
-        host.frame(nes);
-    }
+    let host = nes.bus.host;
+    host.frame(nes);
     dot_remainder
 }
 
