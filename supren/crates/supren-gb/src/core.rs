@@ -4,6 +4,7 @@
 
 // C2Rust output from Walnut-CGB; see retained upstream MIT license files.
 use crate::apu::{read_register, write_register};
+pub use crate::cartridge::Cartridge;
 
 /// Audio register access through the APU owned by this core.
 
@@ -338,16 +339,7 @@ pub struct Gb<H> {
     pub cgb: CgbState,
     pub display: DisplayState,
     pub direct: DirectIo,
-    pub mbc: Mbc,
-    pub cart_ram: bool,
-    pub num_rom_banks_mask: u16,
-    pub num_ram_banks: u8,
-    pub selected_rom_bank: u16,
-    pub cart_ram_bank: u8,
-    pub enable_cart_ram: bool,
-    pub cart_mode_select: bool,
-    pub rtc_latched: [u8; 5],
-    pub rtc_real: [u8; 5],
+    pub cart: Cartridge,
     pub hram_io: [IoReg; 256],
     pub apu: crate::apu::Apu,
     pub oam: [u8; 160],
@@ -469,16 +461,7 @@ impl<H: Host> Gb<H> {
         Gb {
             host,
             flags: CoreFlags::default(),
-            mbc: Mbc::default(),
-            cart_ram: false,
-            num_rom_banks_mask: 0,
-            num_ram_banks: 0,
-            selected_rom_bank: 0,
-            cart_ram_bank: 0,
-            enable_cart_ram: false,
-            cart_mode_select: false,
-            rtc_latched: [0; 5],
-            rtc_real: [0; 5],
+            cart: Cartridge::default(),
             cpu_reg: Registers::default(),
             counter: Counters::default(),
             wram: [0; 32768],
@@ -732,7 +715,6 @@ pub struct CoreFlags {
     pub gb_ime: bool,
     pub gb_frame: bool,
     pub lcd_blank: bool,
-    pub cart_is_mbc3: bool,
     /// Set by an undefined opcode: the CPU stops fetching for good while the
     /// rest of the machine keeps running.
     pub cpu_locked: bool,

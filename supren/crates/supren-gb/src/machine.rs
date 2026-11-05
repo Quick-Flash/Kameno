@@ -44,11 +44,11 @@ impl<H: Host> Gb<H> {
     pub fn tick_rtc(&mut self) {}
     pub fn set_rtc(&mut self, time: &Tm) {
         self.counter.quiet_cycles = 0;
-        self.rtc_real[0] = time.tm_sec as u8;
-        self.rtc_real[1] = time.tm_min as u8;
-        self.rtc_real[2] = time.tm_hour as u8;
-        self.rtc_real[3] = (time.tm_yday & 0xff) as u8;
-        self.rtc_real[4] = (time.tm_yday >> 8) as u8;
+        self.cart.rtc_real[0] = time.tm_sec as u8;
+        self.cart.rtc_real[1] = time.tm_min as u8;
+        self.cart.rtc_real[2] = time.tm_hour as u8;
+        self.cart.rtc_real[3] = (time.tm_yday & 0xff) as u8;
+        self.cart.rtc_real[4] = (time.tm_yday >> 8) as u8;
     }
     pub fn reset(&mut self) {
         self.counter.stop_requested = false;
@@ -60,10 +60,7 @@ impl<H: Host> Gb<H> {
         // hwtests/undef_ops: writing IE with VBlank already pending must not
         // dispatch before EI (DMG-08 and CGB-C).
         self.flags.gb_ime = false;
-        self.selected_rom_bank = 1;
-        self.cart_ram_bank = 0;
-        self.enable_cart_ram = false;
-        self.cart_mode_select = false;
+        self.cart.reset();
         if !self.host.has_bootrom() {
             let hdr_chk: u8;
             hdr_chk = u8::from(self.host.rom_read(ROM_HEADER_CHECKSUM_LOC as u32) != 0);
@@ -235,16 +232,16 @@ impl<H: Host> Gb<H> {
         let Some(&ram_banks) = num_ram_banks.get(usize::from(ram_code)) else {
             return GbInitError::CartridgeUnsupported;
         };
-        self.mbc = mbc;
-        self.num_rom_banks_mask = bank_count.wrapping_sub(1);
-        self.cart_ram = cart_ram[usize::from(mbc_value)] != 0;
-        self.num_ram_banks = ram_banks;
-        if !self.cart_ram || self.num_ram_banks == 0 {
-            self.cart_ram = false;
-            self.num_ram_banks = 0;
+        self.cart.mbc = mbc;
+        self.cart.rom_bank_mask = bank_count.wrapping_sub(1);
+        self.cart.has_ram = cart_ram[usize::from(mbc_value)] != 0;
+        self.cart.ram_banks = ram_banks;
+        if !self.cart.has_ram || self.cart.ram_banks == 0 {
+            self.cart.has_ram = false;
+            self.cart.ram_banks = 0;
         }
-        if self.mbc == Mbc::Mbc3 {
-            self.flags.cart_is_mbc3 = self.num_rom_banks_mask > 128 || self.num_ram_banks > 4;
+        if self.cart.mbc == Mbc::Mbc3 {
+            self.cart.is_mbc3 = self.cart.rom_bank_mask > 128 || self.cart.ram_banks > 4;
         }
         self.flags.lcd_blank = false;
         self.reset();

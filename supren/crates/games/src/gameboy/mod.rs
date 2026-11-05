@@ -315,8 +315,8 @@ impl GameBoyLive {
             && let Some(footer) = sector.first_chunk::<RTC_FOOTER>()
         {
             let (real, latched) = rtc_from_footer(footer);
-            gb.rtc_real = real;
-            gb.rtc_latched = latched;
+            gb.cart.rtc_real = real;
+            gb.cart.rtc_latched = latched;
         }
         self.has_rtc = has_rtc;
         gb.host.ram_dirty = false;
@@ -382,7 +382,7 @@ impl GameBoyLive {
                 gb.host.save_lba(ram_len),
                 sector.first_chunk_mut::<RTC_FOOTER>(),
             ) {
-                *footer = rtc_footer(&gb.rtc_real, &gb.rtc_latched);
+                *footer = rtc_footer(&gb.cart.rtc_real, &gb.cart.rtc_latched);
                 saved &= store::write_card(gb.host.store(), lba, &sector);
             }
         }

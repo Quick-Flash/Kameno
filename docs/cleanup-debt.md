@@ -410,3 +410,9 @@ test-harness pins for `cpu_test_bus.rs` and `cpu_vectors.rs` were repinned:
 `c3f75d4`'s APU fix (`c3f75d4^` passes 17/17). The Rust output at `f48c314`
 is recorded in `tools/emulators/nes-rust-baseline.sha256` as the regression
 gate (`docs/emulators/nes.md#running-the-checks`).
+
+Update (2026-11-05): device check pending for phase 4 task 7 (`gb-play-device`
+with Link's Awakening DX and Pokemon Crystal; the SWD probe was not
+connected). The Game Boy `Cartridge` type (`supren-gb/src/cartridge.rs`)
+moved the MBC state out of `Gb`; host gates (snapshot, state bytes, bench
+1.00x, RAM 435.37 KB) pass.

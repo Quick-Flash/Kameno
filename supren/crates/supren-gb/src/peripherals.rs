@@ -93,7 +93,7 @@ impl<H: Host> Gb<H> {
             self.advance_apu(cycles, divider);
             self.host.profile_exit();
         }
-        if self.mbc == Mbc::Mbc3 && self.rtc_real[RTC_DAY_HIGH] & 0x40 == 0 {
+        if self.cart.rtc_running() {
             self.counter.rtc_count += cycles;
         }
         // A pending transfer only counts between its start and its end (the
@@ -159,7 +159,7 @@ impl<H: Host> Gb<H> {
             };
             quiet = quiet.min(end.saturating_sub(c.lcd_count) << self.cgb.double_speed);
         }
-        if self.mbc == Mbc::Mbc3 && self.rtc_real[RTC_DAY_HIGH] & 0x40 == 0 {
+        if self.cart.rtc_running() {
             quiet = quiet.min(DMG_CLOCK_FREQ.saturating_sub(c.rtc_count));
         }
         quiet
@@ -173,44 +173,47 @@ impl<H: Host> Gb<H> {
             self.tick_timer(timer_cycles);
             let dma_cycles = inst_cycles.saturating_sub(self.counter.cpu_bus_cycles);
             self.tick_oam_dma(dma_cycles);
-            if self.mbc == Mbc::Mbc3 && self.rtc_real[RTC_DAY_HIGH] & 0x40 == 0 {
+            if self.cart.rtc_running() {
                 self.counter.rtc_count = self.counter.rtc_count.wrapping_add(inst_cycles);
                 while self.counter.rtc_count >= 4194304 {
                     self.counter.rtc_count = self.counter.rtc_count.wrapping_sub(RTC_CYCLES);
-                    if self.rtc_real[RTC_SEC] == 63 {
-                        self.rtc_real[RTC_SEC] = 0;
+                    if self.cart.rtc_real[RTC_SEC] == 63 {
+                        self.cart.rtc_real[RTC_SEC] = 0;
                     } else {
-                        self.rtc_real[RTC_SEC] = self.rtc_real[RTC_SEC].wrapping_add(1);
-                        if self.rtc_real[RTC_SEC] != 60 {
+                        self.cart.rtc_real[RTC_SEC] = self.cart.rtc_real[RTC_SEC].wrapping_add(1);
+                        if self.cart.rtc_real[RTC_SEC] != 60 {
                             continue;
                         }
-                        self.rtc_real[RTC_SEC] = 0;
-                        if self.rtc_real[RTC_MIN] == 63 {
-                            self.rtc_real[RTC_MIN] = 0;
+                        self.cart.rtc_real[RTC_SEC] = 0;
+                        if self.cart.rtc_real[RTC_MIN] == 63 {
+                            self.cart.rtc_real[RTC_MIN] = 0;
                         } else {
-                            self.rtc_real[RTC_MIN] = self.rtc_real[RTC_MIN].wrapping_add(1);
-                            if self.rtc_real[RTC_MIN] != 60 {
+                            self.cart.rtc_real[RTC_MIN] =
+                                self.cart.rtc_real[RTC_MIN].wrapping_add(1);
+                            if self.cart.rtc_real[RTC_MIN] != 60 {
                                 continue;
                             }
-                            self.rtc_real[RTC_MIN] = 0;
-                            if self.rtc_real[RTC_HOUR] == 31 {
-                                self.rtc_real[RTC_HOUR] = 0;
+                            self.cart.rtc_real[RTC_MIN] = 0;
+                            if self.cart.rtc_real[RTC_HOUR] == 31 {
+                                self.cart.rtc_real[RTC_HOUR] = 0;
                             } else {
-                                self.rtc_real[RTC_HOUR] = self.rtc_real[RTC_HOUR].wrapping_add(1);
-                                if self.rtc_real[RTC_HOUR] != 24 {
+                                self.cart.rtc_real[RTC_HOUR] =
+                                    self.cart.rtc_real[RTC_HOUR].wrapping_add(1);
+                                if self.cart.rtc_real[RTC_HOUR] != 24 {
                                     continue;
                                 }
-                                self.rtc_real[RTC_HOUR] = 0;
-                                self.rtc_real[RTC_DAY_LOW] =
-                                    self.rtc_real[RTC_DAY_LOW].wrapping_add(1);
-                                if self.rtc_real[RTC_DAY_LOW] != 0 {
+                                self.cart.rtc_real[RTC_HOUR] = 0;
+                                self.cart.rtc_real[RTC_DAY_LOW] =
+                                    self.cart.rtc_real[RTC_DAY_LOW].wrapping_add(1);
+                                if self.cart.rtc_real[RTC_DAY_LOW] != 0 {
                                     continue;
                                 }
-                                if self.rtc_real[RTC_DAY_HIGH] & 1 != 0 {
-                                    self.rtc_real[RTC_DAY_HIGH] =
-                                        self.rtc_real[RTC_DAY_HIGH] | 0x80;
+                                if self.cart.rtc_real[RTC_DAY_HIGH] & 1 != 0 {
+                                    self.cart.rtc_real[RTC_DAY_HIGH] =
+                                        self.cart.rtc_real[RTC_DAY_HIGH] | 0x80;
                                 }
-                                self.rtc_real[RTC_DAY_HIGH] = self.rtc_real[RTC_DAY_HIGH] ^ 1;
+                                self.cart.rtc_real[RTC_DAY_HIGH] =
+                                    self.cart.rtc_real[RTC_DAY_HIGH] ^ 1;
                             }
                         }
                     }

@@ -29,7 +29,8 @@ use crate::apu::{
     WaveChannel,
 };
 use crate::core::{
-    CgbState, CoreFlags, Counters, DirectIo, DisplayState, Gb, Host, IoReg, Mbc, Registers,
+    Cartridge, CgbState, CoreFlags, Counters, DirectIo, DisplayState, Gb, Host, IoReg, Mbc,
+    Registers,
 };
 
 const STATE_MAGIC: [u8; 4] = *b"SGBS";
@@ -285,16 +286,7 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
     let Gb {
         host: _,
         flags,
-        mbc,
-        cart_ram,
-        num_rom_banks_mask,
-        num_ram_banks,
-        selected_rom_bank,
-        cart_ram_bank,
-        enable_cart_ram,
-        cart_mode_select,
-        rtc_latched,
-        rtc_real,
+        cart,
         cpu_reg,
         counter,
         wram,
@@ -312,28 +304,34 @@ fn visit_machine<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
         gb_ime,
         gb_frame,
         lcd_blank,
-        cart_is_mbc3,
         cpu_locked,
     } = flags;
-    for value in [
-        gb_halt,
-        gb_ime,
-        gb_frame,
-        lcd_blank,
-        cart_is_mbc3,
-        cpu_locked,
-    ] {
+    let Cartridge {
+        mbc,
+        has_ram,
+        rom_bank_mask,
+        ram_banks,
+        rom_bank_reg,
+        ram_bank_reg,
+        ram_enabled,
+        mode_select,
+        is_mbc3,
+        rtc_latched,
+        rtc_real,
+    } = cart;
+    // The format keeps the MBC3 flag with the core flags.
+    for value in [gb_halt, gb_ime, gb_frame, lcd_blank, is_mbc3, cpu_locked] {
         bool_field(c, value);
     }
 
     mbc_field(c, mbc);
-    bool_field(c, cart_ram);
-    u16_field(c, num_rom_banks_mask);
-    u8_field(c, num_ram_banks);
-    u16_field(c, selected_rom_bank);
-    u8_field(c, cart_ram_bank);
-    bool_field(c, enable_cart_ram);
-    bool_field(c, cart_mode_select);
+    bool_field(c, has_ram);
+    u16_field(c, rom_bank_mask);
+    u8_field(c, ram_banks);
+    u16_field(c, rom_bank_reg);
+    u8_field(c, ram_bank_reg);
+    bool_field(c, ram_enabled);
+    bool_field(c, mode_select);
     c.block(rtc_latched);
     c.block(rtc_real);
 
@@ -615,8 +613,8 @@ impl Kind {
 
 /// Real-time clock state kept with battery saves.
 fn visit_rtc<H, C: Codec>(gb: &mut Gb<H>, c: &mut C) {
-    c.block(&mut gb.rtc_real);
-    c.block(&mut gb.rtc_latched);
+    c.block(&mut gb.cart.rtc_real);
+    c.block(&mut gb.cart.rtc_latched);
     u32_field(c, &mut gb.counter.rtc_count);
 }
 
@@ -635,7 +633,11 @@ impl<H: Host> Gb<H> {
     }
 
     fn cart_ram_len(&mut self) -> u32 {
-        if !self.cart_ram { 0 } else { self.save_size() }
+        if !self.cart.has_ram {
+            0
+        } else {
+            self.save_size()
+        }
     }
 
     /// Streams magic, version, ROM identity, the payload and the checksum.
@@ -846,7 +848,7 @@ mod tests {
         }
         gb.wram[0x123] = seed;
         gb.cpu_reg.a = seed;
-        gb.rtc_real[0] = seed;
+        gb.cart.rtc_real[0] = seed;
         gb.host.ram[0x10] = seed;
     }
 
@@ -935,8 +937,8 @@ mod tests {
             .iter_mut()
             .enumerate()
             .for_each(|(i, b)| *b = i as u8);
-        gb.rtc_real = [1, 2, 3, 4, 5];
-        gb.rtc_latched = [6, 7, 8, 9, 10];
+        gb.cart.rtc_real = [1, 2, 3, 4, 5];
+        gb.cart.rtc_latched = [6, 7, 8, 9, 10];
         gb.counter.rtc_count = 12345;
         let mut battery = Vec::new();
         gb.save_battery(&mut battery).expect("save battery");
@@ -945,8 +947,8 @@ mod tests {
         let mut fresh = machine(b'A');
         fresh.load_battery(&battery).expect("load battery");
         assert_eq!(fresh.host.ram, gb.host.ram);
-        assert_eq!(fresh.rtc_real, [1, 2, 3, 4, 5]);
-        assert_eq!(fresh.rtc_latched, [6, 7, 8, 9, 10]);
+        assert_eq!(fresh.cart.rtc_real, [1, 2, 3, 4, 5]);
+        assert_eq!(fresh.cart.rtc_latched, [6, 7, 8, 9, 10]);
         assert_eq!(fresh.counter.rtc_count, 12345);
     }
 

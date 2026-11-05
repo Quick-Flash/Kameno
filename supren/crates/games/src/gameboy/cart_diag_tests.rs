@@ -227,7 +227,7 @@ fn pc_histogram() {
         gb.flags.gb_frame = false;
         while !gb.flags.gb_frame {
             let bank = if gb.cpu_reg.pc >= 0x4000 && gb.cpu_reg.pc < 0x8000 {
-                gb.selected_rom_bank
+                gb.cart.rom_bank_reg
             } else {
                 0
             };

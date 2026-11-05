@@ -98,7 +98,7 @@ fn compare_vector(
         gb.cgb.dma_size = 0;
         gb.cgb.dma_source = 0;
         gb.cgb.dma_dest = 0;
-        gb.mbc = core::Mbc::RomOnly;
+        gb.cart.mbc = core::Mbc::RomOnly;
         gb.flags.gb_frame = false;
         gb.flags.gb_halt = false;
         gb.flags.gb_ime = false;

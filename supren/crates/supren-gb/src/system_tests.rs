@@ -281,12 +281,12 @@ fn read16_at_ffff_takes_high_byte_from_address_zero() {
 #[test]
 fn read32_in_rtc_bank_repeats_the_selected_register_byte() {
     let mut gb = machine(0, 0, 0);
-    gb.mbc = Mbc::Mbc3;
-    gb.cart_ram = true;
-    gb.enable_cart_ram = true;
-    gb.cart_mode_select = true;
-    gb.cart_ram_bank = 0x08;
-    gb.rtc_latched[0] = 0x2a;
+    gb.cart.mbc = Mbc::Mbc3;
+    gb.cart.has_ram = true;
+    gb.cart.ram_enabled = true;
+    gb.cart.mode_select = true;
+    gb.cart.ram_bank_reg = 0x08;
+    gb.cart.rtc_latched[0] = 0x2a;
     let byte = gb.read(0xa000);
     let word = gb.read32(0xa000);
     assert_eq!(byte, 0x2a);
@@ -296,18 +296,18 @@ fn read32_in_rtc_bank_repeats_the_selected_register_byte() {
 #[test]
 fn rtc_bank_reads_and_writes_stay_inside_the_registers() {
     let mut gb = machine(0, 0, 0);
-    gb.mbc = Mbc::Mbc3;
-    gb.cart_ram = true;
-    gb.enable_cart_ram = true;
-    gb.cart_ram_bank = 0x0c;
-    gb.rtc_latched[4] = 0x41;
+    gb.cart.mbc = Mbc::Mbc3;
+    gb.cart.has_ram = true;
+    gb.cart.ram_enabled = true;
+    gb.cart.ram_bank_reg = 0x0c;
+    gb.cart.rtc_latched[4] = 0x41;
     assert_eq!(gb.read16(0xa000), 0x4141);
     for bank in 0x0d..=0x0f {
-        gb.cart_ram_bank = bank;
+        gb.cart.ram_bank_reg = bank;
         gb.write(0xa000, 0x12);
         assert_eq!(gb.read(0xa000), 0xff);
     }
-    assert_eq!(gb.rtc_real, [0; 5]);
+    assert_eq!(gb.cart.rtc_real, [0; 5]);
 }
 
 impl<H: Host> Gb<H> {
@@ -483,8 +483,8 @@ fn two_instances_own_independent_state() {
     assert_eq!(first.read(0x4000), 5);
     assert_eq!(second.read(0x4000), 7);
     assert_eq!((first.wram[0], second.wram[0]), (0x11, 0x22));
-    assert_eq!(first.mbc, Mbc::Mbc1);
-    assert_eq!(second.mbc, Mbc::Mbc5);
+    assert_eq!(first.cart.mbc, Mbc::Mbc1);
+    assert_eq!(second.cart.mbc, Mbc::Mbc5);
 }
 
 #[test]
