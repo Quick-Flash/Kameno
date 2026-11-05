@@ -118,10 +118,21 @@ impl DebugInfo {
     /// DIE with code is traced through `abstract_origin` / `specification` to
     /// the declaration carrying its file and line. Absent key means no code:
     /// a bare declaration or abstract DIE can outlive code LLVM deleted.
+    #[cfg(test)]
     pub(super) fn code_ranges(&self, marked: &[&Function]) -> Result<CodeRanges, DynError> {
+        Ok(self.code_ranges_with_inlined(marked)?.0)
+    }
+
+    /// `code_ranges`, plus the subset of ranges that come from inlined
+    /// copies (the rest are out-of-line bodies).
+    pub(super) fn code_ranges_with_inlined(
+        &self,
+        marked: &[&Function],
+    ) -> Result<(CodeRanges, CodeRanges), DynError> {
         let mut result = CodeRanges::new();
+        let mut inlined = CodeRanges::new();
         if marked.is_empty() {
-            return Ok(result);
+            return Ok((result, inlined));
         }
         let mut by_line: HashMap<usize, Vec<&Function>> = HashMap::new();
         for function in marked {
@@ -201,6 +212,12 @@ impl DebugInfo {
                             .entry((function.file.clone(), function.line))
                             .or_default()
                             .extend(&ranges);
+                        if entry.tag() == gimli::DW_TAG_inlined_subroutine {
+                            inlined
+                                .entry((function.file.clone(), function.line))
+                                .or_default()
+                                .extend(&ranges);
+                        }
                     }
                 }
             }
@@ -210,7 +227,7 @@ impl DebugInfo {
             let mut seen = HashSet::new();
             ranges.retain(|range| seen.insert(*range));
         }
-        Ok(result)
+        Ok((result, inlined))
     }
 }
 
@@ -444,6 +461,7 @@ mod tests {
             name: name.to_string(),
             owner: None,
             policy: Policy::NoPanic,
+            reason: None,
             checked: true,
         }
     }

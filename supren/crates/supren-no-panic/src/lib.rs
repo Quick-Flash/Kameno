@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Panic-safety policy markers. Both expand to the function unchanged, so
-//! they never affect codegen.
+//! Panic-safety policy markers. `no_panic` and `panic_unproven` expand to the
+//! function unchanged. `panic_boundary` is the one marker that affects
+//! codegen: it adds `#[inline(never)]`.
 //!
 //! - `#[no_panic]`: function must contain no reachable panic in firmware.
 //!   `cargo xtask no-panic` proves this against traps in the built ELF
@@ -11,6 +12,14 @@
 //!   unwrap failure to a trap instruction).
 //! - `#[panic_unproven(reason = "...")]`: function is not yet proven
 //!   panic-free. Documented debt, not permission to crash.
+//! - `#[panic_boundary(reason = "...")]`: function is not proven, but direct
+//!   calls into it do not make a `#[no_panic]` caller fail. For calls into
+//!   code outside the policy that cannot be proven (card I/O, vendored
+//!   emulator cores), not a shortcut for provable code. The prover reports
+//!   every boundary. The prover finds the boundary's body by its out-of-line
+//!   symbol, so the macro forces `#[inline(never)]`: an inlined copy would
+//!   put the boundary's panic sites inside the caller's own address ranges
+//!   and fail the caller anyway (the prover rejects inlined copies).
 //!
 //! Paths marked `checked` in `panic-policy.toml` require one of these on
 //! every function.
@@ -30,8 +39,32 @@ pub fn no_panic(attr: TokenStream, item: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn panic_unproven(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !valid_reason(attr) {
+        return error(
+            r#"expected #[panic_unproven(reason = "non-empty explanation")]"#,
+            item,
+        );
+    }
+    item
+}
+
+#[proc_macro_attribute]
+pub fn panic_boundary(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !valid_reason(attr) {
+        return error(
+            r#"expected #[panic_boundary(reason = "non-empty explanation")]"#,
+            item,
+        );
+    }
+    let mut output: TokenStream = "#[inline(never)]".parse().unwrap();
+    output.extend(item);
+    output
+}
+
+/// `reason = "non-empty string"`.
+fn valid_reason(attr: TokenStream) -> bool {
     let tokens: Vec<TokenTree> = attr.into_iter().collect();
-    let valid = match tokens.as_slice() {
+    match tokens.as_slice() {
         [
             TokenTree::Ident(key),
             TokenTree::Punct(eq),
@@ -44,14 +77,7 @@ pub fn panic_unproven(attr: TokenStream, item: TokenStream) -> TokenStream {
                 && !reason.trim_matches('"').trim().is_empty()
         }
         _ => false,
-    };
-    if !valid {
-        return error(
-            r#"expected #[panic_unproven(reason = "non-empty explanation")]"#,
-            item,
-        );
     }
-    item
 }
 
 /// Keep item so its callers do not cascade into unrelated errors.

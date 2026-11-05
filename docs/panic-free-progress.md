@@ -20,6 +20,24 @@ earlier note says the reverse on the other machine. Not investigated further.
 `llvm-objdump` must be on PATH for the stack report in `cargo xtask build-release`
 (rustup's `llvm-tools` component; it lives under the toolchain's `lib/rustlib/*/bin`).
 
+## Panic boundaries (third marker)
+
+`#[panic_boundary(reason = "...")]` marks a function that is not proven but
+whose direct callers are still proven. It is for calls into code outside the
+panic policy that cannot be proven with reasonable work (card I/O through
+`embedded-fatfs`/`sdspi`, the emulator cores), not a shortcut for provable code.
+Place it on the smallest function that makes the call, so the logic around it
+stays checked. The prover:
+
+- resolves the boundary to its out-of-line symbol (its non-inlined DWARF
+  ranges) and skips direct `bl`/tail-call edges into it, both when propagating
+  "may panic" and when listing a caller's panic sites;
+- leaves indirect calls unverified, so wrap a `dyn` call in a boundary function;
+- errors if DWARF shows an inlined copy (the macro adds `#[inline(never)]`, the
+  one marker that changes codegen);
+- lists every boundary with file:line and reason, counts it in the coverage
+  summary, and warns about boundaries no `#[no_panic]` function calls.
+
 ## Exact-size pixel rows (done, checked 2026-10-07)
 
 - `render-engine/src/raw_pixels.rs`: `STRIP_WIDTH = 240`, `PixelRow = [[u8; 2]; 240]`,

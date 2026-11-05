@@ -6,6 +6,10 @@
 //!
 //! - `fail_*` can panic and MUST be reported.
 //! - `ok_*` cannot panic and MUST be proven.
+//! - `boundary_*` stands for a `#[panic_boundary]` function (this crate cannot
+//!   use the macro, which only adds `#[inline(never)]`, so the attribute is
+//!   written by hand). It really panics, must not be proven or reported as
+//!   failing, and must be listed as a boundary.
 //!
 //! The tests read this file, so add a probe by adding a function with the
 //! right prefix (and a call from `_start` so it reaches the firmware). Every
@@ -296,6 +300,20 @@ fn ok_jump_table(x: u8, y: u8) -> u8 {
     }
 }
 
+// ---- Panic boundary --------------------------------------------------------
+
+/// Stands in for card I/O: panics, and is trusted by its callers.
+#[inline(never)]
+fn boundary_card_io(x: u8) -> u8 {
+    BUF[x as usize]
+}
+
+/// Calls the boundary directly: must be proven even though the boundary panics.
+#[inline(never)]
+fn ok_calls_boundary(x: u8) -> u8 {
+    boundary_card_io(x).wrapping_add(1)
+}
+
 // ---- Entry point: calls every probe with a runtime value --------------------
 
 fn selector() -> u8 {
@@ -308,7 +326,7 @@ pub extern "C" fn _start() -> ! {
     let k = selector();
     let mut sink = 0u32;
     let mut add = |value: u32| sink = black_box(sink.wrapping_add(value));
-    match k % 32 {
+    match k % 34 {
         0 => add(fail_unwrap(k).into()),
         1 => add(fail_expect(k).into()),
         2 => add(fail_explicit_panic(k).into()),
@@ -341,6 +359,8 @@ pub extern "C" fn _start() -> ! {
         29 => add(ok_jump_table(k, k.wrapping_add(1)).into()),
         30 => add(fail_transitive_call(k).into()),
         31 => add(fail_after_inlined_search(k).into()),
+        32 => add(boundary_card_io(k).into()),
+        33 => add(ok_calls_boundary(k).into()),
         _ => {}
     }
     loop {}

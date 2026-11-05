@@ -27,6 +27,7 @@ struct Probe {
     name: String,
     line: usize,
     must_fail: bool,
+    boundary: bool,
 }
 
 /// Probes declared in the fixture source, by name prefix.
@@ -40,9 +41,10 @@ fn probes() -> Vec<Probe> {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_')
                 .collect();
+            let boundary = name.starts_with("boundary_");
             let must_fail = if name.starts_with("fail_") {
                 true
-            } else if name.starts_with("ok_") {
+            } else if name.starts_with("ok_") || boundary {
                 false
             } else {
                 return None;
@@ -51,6 +53,7 @@ fn probes() -> Vec<Probe> {
                 name,
                 line: index + 1,
                 must_fail,
+                boundary,
             })
         })
         .collect()
@@ -80,11 +83,16 @@ fn analyze(elf: &Path) -> ConfigReport {
     let functions: Vec<Function> = probes()
         .into_iter()
         .map(|probe| Function {
+            reason: probe.boundary.then(|| "fixture".to_string()),
             file: SOURCE_PATH.to_string(),
             line: probe.line,
             name: probe.name,
             owner: None,
-            policy: Policy::NoPanic,
+            policy: if probe.boundary {
+                Policy::Boundary
+            } else {
+                Policy::NoPanic
+            },
             checked: true,
         })
         .collect();
@@ -107,7 +115,7 @@ fn assert_expected_verdicts(report: &ConfigReport) {
         .collect();
     let expected_ok: BTreeSet<String> = probes
         .iter()
-        .filter(|probe| !probe.must_fail)
+        .filter(|probe| !probe.must_fail && !probe.boundary)
         .map(|probe| probe.name.clone())
         .collect();
     let failed = names(report.failed.iter().map(|f| f.label.clone()));
@@ -132,6 +140,19 @@ fn assert_expected_verdicts(report: &ConfigReport) {
     assert_eq!(
         proven, expected_ok,
         "proven set differs from the ok_* probes"
+    );
+    // The boundary really panics, yet it is only listed, never proven, and
+    // its caller is proven (checked above) and uses it.
+    let boundaries = names(report.boundaries.iter().cloned());
+    assert_eq!(
+        boundaries,
+        BTreeSet::from(["boundary_card_io".to_string()]),
+        "boundary probes not listed as boundaries"
+    );
+    assert!(
+        report.unused_boundaries.is_empty(),
+        "boundary reported unused: {:?}",
+        report.unused_boundaries
     );
 }
 

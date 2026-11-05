@@ -6,7 +6,15 @@
 //!
 //! Policy: `panic-policy.toml` maps paths to checked/unchecked (longest match
 //! wins). In checked paths every function needs `#[no_panic]` or
-//! `#[panic_unproven(reason = "...")]`; source is parsed with `syn`.
+//! `#[panic_unproven(reason = "...")]` or `#[panic_boundary(reason = "...")]`;
+//! source is parsed with `syn`.
+//!
+//! A panic boundary is not proven, but a direct call into its out-of-line
+//! symbol does not make the caller fail (for calls into code outside the
+//! policy that cannot be proven). The macro forces `#[inline(never)]`; an
+//! inlined copy of a boundary in DWARF is an error. Indirect calls stay
+//! unverified. Boundaries are listed in the report, and one that no
+//! `#[no_panic]` function calls is flagged as unused.
 //!
 //! Proof: release firmware uses `panic = "immediate-abort"`, so every
 //! reachable panic (panic!, unwrap/expect, bounds check, division by zero)
@@ -64,10 +72,11 @@ const SOURCE_ROOTS: &[&str] = &[
 const POLICY_FILE: &str = "panic-policy.toml";
 const TOP_OFFENDERS: usize = 10;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Policy {
     NoPanic,
     Unproven,
+    Boundary,
     Missing,
 }
 
@@ -80,6 +89,8 @@ struct Function {
     owner: Option<String>,
     policy: Policy,
     checked: bool,
+    /// The `reason = "..."` of a `#[panic_boundary]`.
+    reason: Option<String>,
 }
 
 impl Function {
@@ -225,7 +236,8 @@ pub fn no_panic(project_root: &Path) -> Result<(), DynError> {
     if !missing.is_empty() {
         println!(
             "\nFiles in checked paths ({POLICY_FILE}) need one of these on every function:\n    \
-             #[no_panic]\n    #[panic_unproven(reason = \"...\")]"
+             #[no_panic]\n    #[panic_unproven(reason = \"...\")]\n    \
+             #[panic_boundary(reason = \"...\")]"
         );
     }
     if !missing.is_empty() || !scan.errors.is_empty() {
@@ -296,6 +308,8 @@ pub fn no_panic(project_root: &Path) -> Result<(), DynError> {
         }
     }
 
+    print_boundaries(&scan.functions);
+
     let count = |policy| {
         scan.functions
             .iter()
@@ -317,11 +331,33 @@ pub fn no_panic(project_root: &Path) -> Result<(), DynError> {
         percent(count(Policy::NoPanic), scan.functions.len())
     );
     println!("  #[panic_unproven] {:>5}", count(Policy::Unproven));
+    println!("  #[panic_boundary] {:>5}", count(Policy::Boundary));
 
     if failed != 0 {
         return Err(format!("{failed} #[no_panic] function(s) can panic").into());
     }
     Ok(())
+}
+
+/// Boundaries are trusted, not proven: list each with its reason.
+fn print_boundaries(functions: &[Function]) {
+    let boundaries: Vec<&Function> = functions
+        .iter()
+        .filter(|function| function.policy == Policy::Boundary)
+        .collect();
+    if boundaries.is_empty() {
+        return;
+    }
+    println!("\nPanic boundaries (not proven; calls into them are trusted):");
+    for function in boundaries {
+        println!(
+            "  {}  {}:{}\n      {}",
+            function.short_label(),
+            function.file,
+            function.line,
+            function.reason.as_deref().unwrap_or_default()
+        );
+    }
 }
 
 /// One source line that can panic, as seen from one `#[no_panic]` function.
@@ -354,6 +390,10 @@ struct ConfigReport {
     offenders: Vec<(String, usize)>,
     /// Per annotated function: compiled into this firmware with no panic sites.
     clean: Vec<bool>,
+    /// `#[panic_boundary]` functions with an out-of-line body in this firmware.
+    boundaries: Vec<String>,
+    /// Boundaries in this firmware that no `#[no_panic]` function calls.
+    unused_boundaries: Vec<String>,
 }
 
 fn check_config(
@@ -362,10 +402,40 @@ fn check_config(
     annotated: &[&Function],
     project_root: &Path,
 ) -> Result<ConfigReport, DynError> {
-    let sites = panic_sites(elf)?;
     let debug = dwarf::DebugInfo::load(elf)?;
+    let (ranges, inlined) = debug.code_ranges_with_inlined(annotated)?;
+
+    // A boundary is found by the start of its out-of-line body: every range
+    // that is not an inlined copy. The macro forbids inlining, so a copy is
+    // an error.
+    let mut boundary_symbols = HashSet::new();
+    let mut inlined_boundaries = Vec::new();
+    for function in annotated
+        .iter()
+        .filter(|function| function.policy == Policy::Boundary)
+    {
+        let key = (function.file.clone(), function.line);
+        if inlined.contains_key(&key) {
+            inlined_boundaries.push(function.label());
+        }
+        let copies = inlined.get(&key).map_or(&[][..], Vec::as_slice);
+        for range in ranges.get(&key).into_iter().flatten() {
+            if !copies.contains(range) {
+                boundary_symbols.insert(range.0 & !1);
+            }
+        }
+    }
+    if !inlined_boundaries.is_empty() {
+        return Err(format!(
+            "{name}: #[panic_boundary] function(s) were inlined despite #[inline(never)], so \
+             their panic sites lie inside callers: {}",
+            inlined_boundaries.join(", ")
+        )
+        .into());
+    }
+
+    let sites = panic_sites(elf, &boundary_symbols)?;
     let chains = debug.inline_chains(&sites.all());
-    let ranges = debug.code_ranges(annotated)?;
     let all_sites = sites.all();
 
     let mut report = ConfigReport {
@@ -377,7 +447,16 @@ fn check_config(
         failed: Vec::new(),
         offenders: Vec::new(),
         clean: Vec::with_capacity(annotated.len()),
+        boundaries: Vec::new(),
+        unused_boundaries: Vec::new(),
     };
+    let no_panic_ranges: Vec<(u64, u64)> = annotated
+        .iter()
+        .filter(|function| function.policy == Policy::NoPanic)
+        .filter_map(|function| ranges.get(&(function.file.clone(), function.line)))
+        .flatten()
+        .copied()
+        .collect();
     for function in annotated {
         // Match by the function's own DWARF address ranges (every inlined
         // copy and out-of-line body), not by addr2line chains: line tables
@@ -396,6 +475,19 @@ fn check_config(
             .map(|site| (*site, chains.get(site).map_or(&[][..], Vec::as_slice)))
             .collect();
         report.clean.push(hits.is_empty() && in_firmware);
+        if function.policy == Policy::Boundary && in_firmware {
+            report.boundaries.push(function.label());
+            // Used if a trusted call to it lies inside a #[no_panic] function.
+            let used = sites.boundary_calls.iter().any(|(call, callee)| {
+                function_ranges.is_some_and(|own| own.iter().any(|(low, _)| low & !1 == *callee))
+                    && no_panic_ranges
+                        .iter()
+                        .any(|(low, high)| (*low..*high).contains(call))
+            });
+            if !used {
+                report.unused_boundaries.push(function.label());
+            }
+        }
         if function.policy != Policy::NoPanic {
             continue;
         }
@@ -452,6 +544,11 @@ impl ConfigReport {
             self.panic_sites,
             self.calls
         );
+        for label in &self.unused_boundaries {
+            println!(
+                "    warning: unused #[panic_boundary] (no #[no_panic] function calls it): {label}"
+            );
+        }
         if !options.verbose {
             return;
         }
@@ -896,18 +993,39 @@ impl Scanner<'_> {
             })
         };
         let line = sig.ident.span().start().line;
-        let policy = match (has("no_panic"), has("panic_unproven")) {
-            (true, true) => {
-                self.errors.push(format!(
-                    "function `{}` has both #[no_panic] and #[panic_unproven]\n  --> {}:{line}",
-                    sig.ident, self.file
-                ));
-                Policy::NoPanic
-            }
-            (true, false) => Policy::NoPanic,
-            (false, true) => Policy::Unproven,
-            (false, false) => Policy::Missing,
-        };
+        let markers = [
+            (has("no_panic"), Policy::NoPanic),
+            (has("panic_unproven"), Policy::Unproven),
+            (has("panic_boundary"), Policy::Boundary),
+        ];
+        if markers.iter().filter(|(present, _)| *present).count() > 1 {
+            self.errors.push(format!(
+                "function `{}` has more than one of #[no_panic], #[panic_unproven] and \
+                 #[panic_boundary]\n  --> {}:{line}",
+                sig.ident, self.file
+            ));
+        }
+        let policy = markers
+            .iter()
+            .find(|(present, _)| *present)
+            .map_or(Policy::Missing, |(_, policy)| *policy);
+        let reason = attrs
+            .iter()
+            .filter(|attr| {
+                attr.path()
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "panic_boundary")
+            })
+            .find_map(
+                |attr| match attr.parse_args::<syn::MetaNameValue>().ok()?.value {
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(reason),
+                        ..
+                    }) => Some(reason.value()),
+                    _ => None,
+                },
+            );
         self.functions.push(Function {
             file: self.file.to_string(),
             line,
@@ -915,6 +1033,7 @@ impl Scanner<'_> {
             owner,
             policy,
             checked: self.checked,
+            reason,
         });
     }
 }
@@ -1029,6 +1148,9 @@ struct Sites {
     /// Call to a function that may panic, or an unresolvable indirect call,
     /// labelled with callee. Covers panics in non-inlined callees.
     calls: BTreeMap<u64, String>,
+    /// (call address, callee start) of direct calls into a panic boundary.
+    /// They are not panic sites: the boundary is trusted.
+    boundary_calls: Vec<(u64, u64)>,
 }
 
 impl Sites {
@@ -1045,7 +1167,7 @@ impl Sites {
     }
 }
 
-fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
+fn panic_sites(elf: &Path, boundaries: &HashSet<u64>) -> Result<Sites, DynError> {
     let output = Command::new(tool("llvm-objdump"))
         .args(["-d", "--demangle", "--no-show-raw-insn"])
         .arg(elf)
@@ -1100,6 +1222,7 @@ fn panic_sites(elf: &Path) -> Result<Sites, DynError> {
         &text,
         &overlays,
         &thunk_symbols,
+        boundaries,
     ))
 }
 
@@ -1136,13 +1259,14 @@ pub(crate) fn overlay_domain(name: &str) -> Option<u64> {
 
 #[cfg(test)]
 fn disassembly_sites(text: &str) -> Sites {
-    disassembly_sites_with_overlays(text, &[], &HashMap::new())
+    disassembly_sites_with_overlays(text, &[], &HashMap::new(), &HashSet::new())
 }
 
 fn disassembly_sites_with_overlays(
     text: &str,
     overlay_ranges: &[(u64, u64)],
     thunk_symbols: &HashMap<u64, u64>,
+    boundaries: &HashSet<u64>,
 ) -> Sites {
     // Symbols as (start address, name); instructions as (address, mnemonic,
     // operands, symbol index). None separates symbols so fallthrough never
@@ -1381,6 +1505,20 @@ fn disassembly_sites_with_overlays(
         }
     }
 
+    // Direct calls into a panic boundary's out-of-line symbol are trusted:
+    // drop those edges. Indirect calls (callee None) stay in.
+    let mut boundary_calls = Vec::new();
+    edges.retain(|(address, _, callee)| {
+        let target = callee.map(|callee| symbols[callee].0);
+        match target {
+            Some(target) if boundaries.contains(&target) => {
+                boundary_calls.push((*address, target));
+                false
+            }
+            _ => true,
+        }
+    });
+
     // Propagate through call graph until stable. Indirect callees are
     // unknown, so assume they may panic.
     let mut changed = true;
@@ -1405,7 +1543,11 @@ fn disassembly_sites_with_overlays(
         .collect();
     direct.sort_unstable();
     direct.dedup();
-    Sites { direct, calls }
+    Sites {
+        direct,
+        calls,
+        boundary_calls,
+    }
 }
 
 fn is_call(mnemonic: &str) -> bool {
@@ -1611,6 +1753,7 @@ mod tests {
              2000 <clean>:\n2000: blt 0x2008 <clean+0x8>\n2002: bx lr\n2008: bx lr\n",
             &[(0x2000, 0x2010)],
             &HashMap::new(),
+            &HashSet::new(),
         );
         assert!(sites.all().is_empty());
     }
@@ -1623,6 +1766,7 @@ mod tests {
              Disassembly of section .text:\n3000 <common_trap>:\n3000: trap\n",
             &[(0x2000, 0x2010)],
             &HashMap::new(),
+            &HashSet::new(),
         );
         assert!(sites.direct.contains(&tag_address(0x2000, 2)));
         assert!(sites.direct.contains(&0x3000));
@@ -1645,7 +1789,8 @@ mod tests {
             (tag_address(0x2010, 1), 0x1000),
             (tag_address(0x2010, 2), 0x1010),
         ]);
-        let sites = disassembly_sites_with_overlays(text, &[(0x2000, 0x2020)], &targets);
+        let sites =
+            disassembly_sites_with_overlays(text, &[(0x2000, 0x2020)], &targets, &HashSet::new());
         assert!(sites.calls.contains_key(&tag_address(0x2000, 1)));
         assert!(!sites.calls.contains_key(&tag_address(0x2000, 2)));
         assert!(!sites.calls.contains_key(&tag_address(0x2018, 2)));
@@ -1659,11 +1804,77 @@ mod tests {
                      Disassembly of section .nes_code:\n2000 <nes_bad>:\n2000: trap\n";
         let mut targets = HashMap::new();
         targets.insert(0x1000, tag_address(0x2000, 2));
-        let sites = disassembly_sites_with_overlays(thunk, &[(0x2000, 0x2010)], &targets);
+        let sites =
+            disassembly_sites_with_overlays(thunk, &[(0x2000, 0x2010)], &targets, &HashSet::new());
         assert_eq!(sites.direct, [tag_address(0x2000, 2)]);
         assert_eq!(
             sites.calls.get(&0x1008).map(String::as_str),
             Some("calls nes_bad")
+        );
+    }
+
+    fn scan_policies(source: &str) -> (Vec<Policy>, Vec<String>) {
+        let file: syn::File = syn::parse_str(source).unwrap();
+        let (mut functions, mut errors) = (Vec::new(), Vec::new());
+        let mut test_modules = HashSet::new();
+        let mut scanner = Scanner {
+            file: "f.rs",
+            checked: true,
+            module_dir: PathBuf::new(),
+            project_root: Path::new("."),
+            functions: &mut functions,
+            errors: &mut errors,
+            test_modules: &mut test_modules,
+            owners: Vec::new(),
+        };
+        scanner.visit_file(&file);
+        (functions.iter().map(|f| f.policy).collect(), errors)
+    }
+
+    #[test]
+    fn markers_are_exclusive_and_boundary_satisfies_the_rule() {
+        let (policies, errors) = scan_policies(
+            "#[no_panic] fn a() {}
+             #[panic_unproven(reason = \"x\")] fn b() {}
+             #[panic_boundary(reason = \"x\")] fn c() {}
+             fn d() {}",
+        );
+        assert!(errors.is_empty());
+        assert_eq!(
+            policies,
+            [
+                Policy::NoPanic,
+                Policy::Unproven,
+                Policy::Boundary,
+                Policy::Missing
+            ]
+        );
+        for conflict in [
+            "#[no_panic] #[panic_unproven(reason = \"x\")] fn f() {}",
+            "#[no_panic] #[panic_boundary(reason = \"x\")] fn f() {}",
+            "#[panic_unproven(reason = \"x\")] #[panic_boundary(reason = \"x\")] fn f() {}",
+        ] {
+            assert_eq!(scan_policies(conflict).1.len(), 1, "{conflict}");
+        }
+    }
+
+    #[test]
+    fn calls_into_a_boundary_are_trusted_but_indirect_calls_are_not() {
+        let text = "10000000 <boundary>:\n10000000: nop\n10000002: nop\n10000004: udf #254\n\n\
+                    10000008 <direct>:\n10000008: bl 0x10000000 <boundary>\n\n\
+                    1000000c <indirect>:\n1000000c: blx r3\n\n\
+                    10000010 <outer>:\n10000010: bl 0x10000008 <direct>\n";
+        let none = disassembly_sites(text);
+        assert!(none.calls.contains_key(&0x10000008));
+        assert!(none.calls.contains_key(&0x10000010));
+        let boundaries = HashSet::from([0x10000000]);
+        let sites = disassembly_sites_with_overlays(text, &[], &HashMap::new(), &boundaries);
+        assert!(!sites.calls.contains_key(&0x10000008));
+        assert!(!sites.calls.contains_key(&0x10000010));
+        assert_eq!(sites.boundary_calls, [(0x10000008, 0x10000000)]);
+        assert_eq!(
+            sites.calls.get(&0x1000000c).map(String::as_str),
+            Some("indirect call (unverified)")
         );
     }
 
