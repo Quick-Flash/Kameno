@@ -40,7 +40,13 @@ commit `f48c314`:
 | `cargo check -p supren-nes --no-default-features --features mapper0,mapper1,mapper2,mapper3,mapper4,mapper7,mapper9 --all-targets` | no errors or warnings |
 | `cargo xtask build-release` | `RAM:` 435.38 KB or less; `max frame:` 33024 bytes or less; FLASH within ±1% of 6.50 MB; "Session RAM code check" passes |
 | `cargo xtask no-panic` | 0 failing functions; boundary count no higher than 21 |
-| `cargo xtask emulator-accept --console nes --corrected` | as recorded by task 1 (tasks 3–5 only) |
+| `cargo xtask emulator-accept --console nes --corrected` | not runnable: frozen-input guard fails at 15e7cdb (`cpu_test_bus.rs` pin stale since 783911c; see `docs/cleanup-debt.md` item 14). Gate blocked until repinned (tasks 3–5 only) |
+
+Gate note (task 1, 2026-11-04): the NES acceptance check does not run.
+It fails at the frozen-input guard before any trace is compared, because
+`cpu_test_bus.rs` differs from its pin in `tools/emulators/sources.sha256.json`
+(stale since `783911c`). Bisect over `master..HEAD` is not meaningful: the
+command is absent on older commits. Repin is a decision, not part of phase 3.
 
 `pre-commit` takes a while; run it once per task, at the end. While
 working, use the narrower commands.

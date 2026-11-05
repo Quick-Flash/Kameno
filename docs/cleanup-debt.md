@@ -318,3 +318,14 @@ the device: the NES runner and line queue, CHR RAM over 8 KiB (mappers 6,
 `cargo xtask emulator-accept --console nes --corrected` (byte-exact traces)
 was not run because this machine has no `python3`; the edition migration
 and enum conversions are covered only by unit tests until it is.
+
+Update (2026-11-04): the NES corrected acceptance check does not run at 15e7cdb.
+It exits at the frozen-input guard (`tools/emulators/check.py` `verify_sources`):
+`supren/crates/supren-nes/src/cpu_test_bus.rs` no longer matches its pin in
+`tools/emulators/sources.sha256.json`. The pinned hash equals the file as of
+`6eda6da`; `783911c` ("more work towards NES emulator") changed the file without
+repinning. The file is unchanged since `f48c314`, so the mismatch predates phase 3.
+No trace was compared. `git bisect run` over `master..HEAD` is not meaningful:
+it reports `bebc61b` as first bad only because `emulator-accept --corrected` does
+not exist there (exit 2), so no commit reached the trace check. Needs a decision:
+repin the file (after review) or move it out of the frozen list, then rerun.
