@@ -5,7 +5,7 @@
     "release"
   ],
   "inputs": {
-    "tools/emulators/sources.sha256.json": "4ffef50d7eaaeed23f0427021a8872bec3418870d356b7459e7b4cf5b4f00113",
+    "tools/emulators/sources.sha256.json": "4f219dbe2548de2287f2e80b0495f338e9c2a1e2b873bbef5dac3e1d1721fb73",
     "tools/emulators/fixtures.json": "b48c572ec50beede464278f20f28d82cdf689db51183ccb9cc597dae9b6f726f",
     "vendor/emulators/walnut/walnut_cgb.h": "d4af629f597e8f3748d243d3605457dfcd7fbc867bc251a21f5760f63f0a075a",
     "tools/emulators/gb_binary_main.c": "3c83774617e209cd21dde39498aae19019625b7a00dddc2cd2677aa04dd5ab99",
