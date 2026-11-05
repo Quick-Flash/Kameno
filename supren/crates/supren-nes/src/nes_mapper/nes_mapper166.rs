@@ -2,25 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_8k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper166 {
-    // SAFETY: see above.
-    unsafe { s.mapper166() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper166 {
-    // SAFETY: see above.
-    unsafe { s.mapper166_ref() }
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -32,75 +15,73 @@ pub struct Mapper166 {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper166_update_banks(nes: &mut Machine) {
-    let mut i: u8 = 0_u8;
-    while i < 4 {
-        nes_load_prgrom_8k(
-            i,
-            (state_ref(&nes.mapper.state).regs[i as usize] as u32).wrapping_rem(
-                if state_ref(&nes.mapper.state).prg_bank_count > 0 {
-                    state_ref(&nes.mapper.state).prg_bank_count as u32
+impl Mapper166 {
+    fn update_banks(&self, v: &mut MapperView<'_>) {
+        let mut i: u8 = 0_u8;
+        while i < 4 {
+            v.load_prgrom_8k(
+                i,
+                (self.regs[i as usize] as u32).wrapping_rem(if self.prg_bank_count > 0 {
+                    self.prg_bank_count as u32
                 } else {
                     1_u32
-                },
-            ) as u16,
-            nes,
-        );
-        i = i.wrapping_add(1);
-    }
-    if state_ref(&nes.mapper.state).chr_bank_count > 0 {
-        let mut chr8: u8 = state_ref(&nes.mapper.state).chr_bank_count / 8;
-        if chr8 == 0 {
-            chr8 = 1_u8;
+                }) as u16,
+            );
+            i = i.wrapping_add(1);
         }
-        nes_load_chrrom_8k(
-            0_u8,
-            u16::from(state_ref(&nes.mapper.state).accum % chr8),
-            nes,
-        );
+        if self.chr_bank_count > 0 {
+            let mut chr8: u8 = self.chr_bank_count / 8;
+            if chr8 == 0 {
+                chr8 = 1_u8;
+            }
+            v.load_chrrom_8k(0_u8, u16::from(self.accum % chr8));
+        }
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper166 {
-        regs: [0; 4],
-        accum: 0,
-        reg_sel: 0,
-        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,
-    };
-    if state_ref(&nes.mapper.state).chr_bank_count == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+impl MapperHooks for Mapper166 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper166 {
+            regs: [0; 4],
+            accum: 0,
+            reg_sel: 0,
+            prg_bank_count: v.rom.prg_rom_size.wrapping_mul(2) as u8,
+            chr_bank_count: v.rom.chr_rom_size.wrapping_mul(8) as u8,
+        };
+        if self.chr_bank_count == 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        }
+        self.update_banks(v);
     }
-    mapper166_update_banks(nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    match address & 0xe000 {
-        32768 => {
-            let m = state(&mut nes.mapper.state);
-            m.accum = (m.accum << 2) | data & 0x3;
-            m.regs[0_usize] = m.accum & 0x1f;
-            mapper166_update_banks(nes);
-        }
-        40960 => {
-            let m = state(&mut nes.mapper.state);
-            m.accum = (m.accum << 2) | data & 0x3;
-            m.regs[1_usize] = m.accum & 0x1f;
-            mapper166_update_banks(nes);
-        }
-        49152 => {
-            state(&mut nes.mapper.state).regs[2_usize] = data & 0x1f;
-            mapper166_update_banks(nes);
-        }
-        57344 => {
-            state(&mut nes.mapper.state).regs[3_usize] = data & 0x1f;
-            mapper166_update_banks(nes);
-        }
-        _ => {}
-    };
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        match address & 0xe000 {
+            32768 => {
+                let m = &mut *self;
+                m.accum = (m.accum << 2) | data & 0x3;
+                m.regs[0_usize] = m.accum & 0x1f;
+                self.update_banks(v);
+            }
+            40960 => {
+                let m = &mut *self;
+                m.accum = (m.accum << 2) | data & 0x3;
+                m.regs[1_usize] = m.accum & 0x1f;
+                self.update_banks(v);
+            }
+            49152 => {
+                self.regs[2_usize] = data & 0x1f;
+                self.update_banks(v);
+            }
+            57344 => {
+                self.regs[3_usize] = data & 0x1f;
+                self.update_banks(v);
+            }
+            _ => {}
+        };
+    }
 }
 pub fn nes_mapper166_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M166Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M166Write);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }

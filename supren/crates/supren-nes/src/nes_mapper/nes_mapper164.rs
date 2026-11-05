@@ -2,27 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper164 {
-    // SAFETY: see above.
-    unsafe { s.mapper164() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper164 {
-    // SAFETY: see above.
-    unsafe { s.mapper164_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -38,42 +19,47 @@ pub struct Mapper164 {
     pub prg_bank: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper164_update_prg(nes: &mut Machine) {
-    let prg_bank = state_ref(&nes.mapper.state).prg_bank;
-    let mut prg_32k_banks: u16 = nes.rom.prg_rom_size / 2;
-    if prg_32k_banks == 0 {
-        prg_32k_banks = 1_u16;
-    }
-    nes_load_prgrom_32k(0_u8, u16::from(prg_bank) % prg_32k_banks, nes);
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper164 { prg_bank: 0xf };
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-    if nes.rom.chr_rom_size == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    } else {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    }
-    mapper164_update_prg(nes);
-}
-pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
-    match address & 0x7300 {
-        20480 => {
-            let m = state(&mut nes.mapper.state);
-            m.prg_bank = m.prg_bank & 0xf0 | data & 0xf;
-            mapper164_update_prg(nes);
+impl Mapper164 {
+    fn update_prg(&self, v: &mut MapperView<'_>) {
+        let prg_bank = self.prg_bank;
+        let mut prg_32k_banks: u16 = v.rom.prg_rom_size / 2;
+        if prg_32k_banks == 0 {
+            prg_32k_banks = 1_u16;
         }
-        20736 => {
-            let m = state(&mut nes.mapper.state);
-            m.prg_bank = m.prg_bank & 0xf | (data & 0xf) << 4;
-            mapper164_update_prg(nes);
+        v.load_prgrom_32k(0_u8, u16::from(prg_bank) % prg_32k_banks);
+    }
+}
+impl MapperHooks for Mapper164 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper164 { prg_bank: 0xf };
+        v.screen_mirrors(NES_MIRROR_HORIZONTAL);
+        if v.rom.chr_rom_size == 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        } else {
+            v.load_chrrom_8k(0_u8, 0_u16);
         }
-        _ => {}
-    };
+        self.update_prg(v);
+    }
+
+    fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        match address & 0x7300 {
+            20480 => {
+                let m = &mut *self;
+                m.prg_bank = m.prg_bank & 0xf0 | data & 0xf;
+                self.update_prg(v);
+            }
+            20736 => {
+                let m = &mut *self;
+                m.prg_bank = m.prg_bank & 0xf | (data & 0xf) << 4;
+                self.update_prg(v);
+            }
+            _ => {}
+        };
+    }
 }
 pub fn nes_mapper164_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M164Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M164Apu);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
     NES_OK
 }

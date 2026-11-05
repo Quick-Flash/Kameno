@@ -2,25 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_4k, nes_load_chrrom_8k, nes_load_prgrom_32k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper171 {
-    // SAFETY: see above.
-    unsafe { s.mapper171() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper171 {
-    // SAFETY: see above.
-    unsafe { s.mapper171_ref() }
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -28,35 +11,41 @@ pub struct Mapper171 {
     pub chr: [u8; 2],
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper171_apply(nes: &mut Machine) {
-    let chr = state_ref(&nes.mapper.state).chr;
-    nes_load_chrrom_4k(0_u8, chr[0_usize] as u16, nes);
-    nes_load_chrrom_4k(1_u8, chr[1_usize] as u16, nes);
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper171 { chr: [0; 2] };
-    nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper171_apply(nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    if address < 0xf000 {
-        return;
+impl Mapper171 {
+    fn apply(&self, v: &mut MapperView<'_>) {
+        let chr = self.chr;
+        v.load_chrrom_4k(0_u8, chr[0_usize] as u16);
+        v.load_chrrom_4k(1_u8, chr[1_usize] as u16);
     }
-    let m = state(&mut nes.mapper.state);
-    if address & 0xf080 == 0xf000 {
-        m.chr[0_usize] = data;
-    } else {
-        m.chr[1_usize] = data;
-    }
-    mapper171_apply(nes);
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
-    mapper171_apply(nes);
+impl MapperHooks for Mapper171 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper171 { chr: [0; 2] };
+        v.load_prgrom_32k(0_u8, 0_u16);
+        v.load_chrrom_8k(0_u8, 0_u16);
+        self.apply(v);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        if address < 0xf000 {
+            return;
+        }
+        let m = &mut *self;
+        if address & 0xf080 == 0xf000 {
+            m.chr[0_usize] = data;
+        } else {
+            m.chr[1_usize] = data;
+        }
+        self.apply(v);
+    }
+
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.apply(v);
+    }
 }
 pub fn nes_mapper171_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M171Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M171Write);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M171StateReapply);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }

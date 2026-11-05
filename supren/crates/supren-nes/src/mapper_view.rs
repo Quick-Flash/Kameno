@@ -26,6 +26,9 @@ pub(crate) struct MapperView<'a> {
     /// The host's PRG and CHR storage.
     #[cfg(feature = "mapper-all")]
     pub host: &'a dyn BusHost,
+    /// The scanline being emulated.
+    #[cfg(feature = "mapper-all")]
+    pub scanline: u16,
     pub prg_offsets: &'a mut [u32; 4],
     pub chr_offsets: &'a mut [u32; 8],
     pub cpu: &'a mut Cpu,
@@ -64,6 +67,8 @@ impl<'a> Machine<'a> {
             chr_base: self.bus.chr_base,
             #[cfg(feature = "mapper-all")]
             host: self.bus.host,
+            #[cfg(feature = "mapper-all")]
+            scanline: self.scanline,
             prg_offsets: &mut self.prg_offsets,
             chr_offsets: &mut self.chr_offsets,
             cpu: &mut self.cpu,

@@ -2,22 +2,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, nes.rom.prg_rom_size.wrapping_sub(1), nes);
-    if nes.rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper175;
+impl MapperHooks for Mapper175 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, v.rom.prg_rom_size.wrapping_sub(1));
+        if v.rom.chr_rom_size > 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        }
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, _address: u16, data: u8) {
+        v.load_prgrom_16k(0_u8, u16::from(data & 0xf));
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
-    nes_load_prgrom_16k(0_u8, u16::from(data & 0xf), nes);
-}
 pub fn nes_mapper175_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M175Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M175Write);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }
