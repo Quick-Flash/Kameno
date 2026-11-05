@@ -67,22 +67,22 @@ pub struct mapper90_register_t {
 }
 pub const NES_OK: i32 = 0_i32;
 fn mapper90_invert_prg_bits(value: u8) -> u8 {
-    ((value as u32 & 0x1_u32) << 6_i32 | (value as u32 & 0x7e_u32) >> 1_i32) as u8
+    (value & 0x1) << 6 | (value & 0x7e) >> 1
 }
 fn mapper90_update_prg(nes: &mut nes) {
     let ex_prg = state_ref(&nes.nes_mapper.state).ex_prg_mode << 6;
     let mut prg: [u8; 4] = [0; 4];
-    let last: u8 = (if state_ref(&nes.nes_mapper.state).prg_mode as u32 & 0x4_u32 != 0 {
+    let last: u8 = (if state_ref(&nes.nes_mapper.state).prg_mode & 0x4 != 0 {
         state_ref(&nes.nes_mapper.state).prg[3_usize] as u32
     } else {
         0x3f_u32
     }) as u8;
-    if state_ref(&nes.nes_mapper.state).prg_mode as u32 & 0x3_u32 == 0x3_u32 {
+    if state_ref(&nes.nes_mapper.state).prg_mode & 0x3 == 0x3 {
         let m = state_ref(&nes.nes_mapper.state);
-        prg[0_usize] = (mapper90_invert_prg_bits(m.prg[0_usize]) as u32 & 0x3f_u32) as u8;
-        prg[1_usize] = (mapper90_invert_prg_bits(m.prg[1_usize]) as u32 & 0x3f_u32) as u8;
-        prg[2_usize] = (mapper90_invert_prg_bits(m.prg[2_usize]) as u32 & 0x3f_u32) as u8;
-        prg[3_usize] = (mapper90_invert_prg_bits(last) as u32 & 0x3f_u32) as u8;
+        prg[0_usize] = mapper90_invert_prg_bits(m.prg[0_usize]) & 0x3f;
+        prg[1_usize] = mapper90_invert_prg_bits(m.prg[1_usize]) & 0x3f;
+        prg[2_usize] = mapper90_invert_prg_bits(m.prg[2_usize]) & 0x3f;
+        prg[3_usize] = mapper90_invert_prg_bits(last) & 0x3f;
     } else {
         let m = state_ref(&nes.nes_mapper.state);
         prg[0_usize] = m.prg[0_usize];
@@ -90,7 +90,7 @@ fn mapper90_update_prg(nes: &mut nes) {
         prg[2_usize] = m.prg[2_usize];
         prg[3_usize] = last;
     }
-    match state_ref(&nes.nes_mapper.state).prg_mode as u32 & 0x3_u32 {
+    match state_ref(&nes.nes_mapper.state).prg_mode & 0x3 {
         0 => {
             nes_load_prgrom_32k(
                 0_u8,
@@ -124,14 +124,14 @@ fn mapper90_update_prg(nes: &mut nes) {
 }
 fn mapper90_get_chr_reg(r: &mapper90_register_t, mut index: u8) -> u16 {
     if r.chr_mode >= 2 && r.mirror_chr != 0 {
-        if index as u32 == 2_u32 {
+        if index == 2 {
             index = 0_u8;
-        } else if index as u32 == 3_u32 {
+        } else if index == 3 {
             index = 1_u8;
         }
     }
     if r.chr_block_mode != 0 {
-        match r.chr_mode as u32 & 0x3_u32 {
+        match r.chr_mode & 0x3 {
             0 => {
                 return u16::from(r.chr_low[index as usize] & 0x1f) | (u16::from(r.chr_block) << 5);
             }
@@ -149,15 +149,15 @@ fn mapper90_get_chr_reg(r: &mapper90_register_t, mut index: u8) -> u16 {
     u16::from(r.chr_low[index as usize]) | (u16::from(r.chr_high[index as usize]) << 8)
 }
 fn mapper90_update_chr(nes: &mut nes) {
-    if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
+    if nes.nes_rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         return;
     }
-    match state_ref(&nes.nes_mapper.state).chr_mode as u32 & 0x3_u32 {
+    match state_ref(&nes.nes_mapper.state).chr_mode & 0x3 {
         0 => {
             let bank = mapper90_get_chr_reg(state_ref(&nes.nes_mapper.state), 0) << 3;
             let mut i: u8 = 0_u8;
-            while (i as u32) < 8_u32 {
+            while i < 8 {
                 nes_load_chrrom_1k(i, bank.wrapping_add(u16::from(i)), nes);
                 i = i.wrapping_add(1);
             }
@@ -165,15 +165,15 @@ fn mapper90_update_chr(nes: &mut nes) {
         1 => {
             let mut bank_0 = mapper90_get_chr_reg(state_ref(&nes.nes_mapper.state), 0) << 2;
             let mut i_0: u8 = 0_u8;
-            while (i_0 as u32) < 4_u32 {
+            while i_0 < 4 {
                 nes_load_chrrom_1k(i_0, bank_0.wrapping_add(u16::from(i_0)), nes);
                 i_0 = i_0.wrapping_add(1);
             }
             bank_0 = mapper90_get_chr_reg(state_ref(&nes.nes_mapper.state), 4) << 2;
             let mut i_1: u8 = 0_u8;
-            while (i_1 as u32) < 4_u32 {
+            while i_1 < 4 {
                 nes_load_chrrom_1k(
-                    (i_1 as u32).wrapping_add(4_u32) as u8,
+                    i_1.wrapping_add(4),
                     bank_0.wrapping_add(u16::from(i_1)),
                     nes,
                 );
@@ -182,16 +182,12 @@ fn mapper90_update_chr(nes: &mut nes) {
         }
         2 => {
             let mut i_2: u8 = 0_u8;
-            while (i_2 as u32) < 4_u32 {
+            while i_2 < 4 {
                 let bank_1 = mapper90_get_chr_reg(state_ref(&nes.nes_mapper.state), i_2 * 2) << 1;
-                nes_load_chrrom_1k(
-                    (i_2 as u32).wrapping_mul(2_u32) as u8,
-                    (bank_1 as u32).wrapping_add(0_u32) as u16,
-                    nes,
-                );
+                nes_load_chrrom_1k(i_2.wrapping_mul(2), bank_1.wrapping_add(0), nes);
                 nes_load_chrrom_1k(
                     (i_2 as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
-                    (bank_1 as u32).wrapping_add(1_u32) as u16,
+                    bank_1.wrapping_add(1),
                     nes,
                 );
                 i_2 = i_2.wrapping_add(1);
@@ -199,7 +195,7 @@ fn mapper90_update_chr(nes: &mut nes) {
         }
         _ => {
             let mut i_3: u8 = 0_u8;
-            while (i_3 as u32) < 8_u32 {
+            while i_3 < 8 {
                 nes_load_chrrom_1k(
                     i_3,
                     mapper90_get_chr_reg(state_ref(&nes.nes_mapper.state), i_3),
@@ -217,22 +213,21 @@ static jy_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xf007_u32 {
+    match address & 0xf007 {
         32768..=32775 => {
-            state(&mut nes.nes_mapper.state).prg[(address as u32 & 0x3_u32) as usize] =
-                (data as u32 & 0x7f_u32) as u8;
+            state(&mut nes.nes_mapper.state).prg[usize::from(address & 0x3)] = data & 0x7f;
             mapper90_update_prg(nes);
         }
         36864..=36871 => {
-            state(&mut nes.nes_mapper.state).chr_low[(address as u32 & 0x7_u32) as usize] = data;
+            state(&mut nes.nes_mapper.state).chr_low[usize::from(address & 0x7)] = data;
             mapper90_update_chr(nes);
         }
         40960..=40967 => {
-            state(&mut nes.nes_mapper.state).chr_high[(address as u32 & 0x7_u32) as usize] = data;
+            state(&mut nes.nes_mapper.state).chr_high[usize::from(address & 0x7)] = data;
             mapper90_update_chr(nes);
         }
         49152 => {
-            if data as u32 & 0x1_u32 != 0 {
+            if data & 0x1 != 0 {
                 state(&mut nes.nes_mapper.state).irq_enable = 1_u8;
             } else {
                 state(&mut nes.nes_mapper.state).irq_enable = 0_u8;
@@ -241,12 +236,9 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         }
         49153 => {
             state(&mut nes.nes_mapper.state).irq_direction = (data >> 6) & 0x3;
-            state(&mut nes.nes_mapper.state).irq_small_prescaler = (if data as u32 & 0x4_u32 != 0 {
-                1_u32
-            } else {
-                0_u32
-            }) as u8;
-            state(&mut nes.nes_mapper.state).irq_source = (data as u32 & 0x3_u32) as u8;
+            state(&mut nes.nes_mapper.state).irq_small_prescaler =
+                (if data & 0x4 != 0 { 1_u32 } else { 0_u32 }) as u8;
+            state(&mut nes.nes_mapper.state).irq_source = data & 0x3;
         }
         49154 => {
             state(&mut nes.nes_mapper.state).irq_enable = 0_u8;
@@ -268,13 +260,13 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         }
         53248 | 53252 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.prg_mode = (data as u32 & 0x7_u32) as u8;
+            m.prg_mode = data & 0x7;
             m.chr_mode = (data >> 3) & 0x3;
             mapper90_update_prg(nes);
             mapper90_update_chr(nes);
         }
         53249 | 53253 => {
-            state(&mut nes.nes_mapper.state).mirror = (data as u32 & 0x3_u32) as u8;
+            state(&mut nes.nes_mapper.state).mirror = data & 0x3;
             if nes.nes_rom.four_screen == 0 {
                 nes_ppu_screen_mirrors(
                     nes,
@@ -283,18 +275,12 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             }
         }
         53251 | 53255 => {
-            state(&mut nes.nes_mapper.state).mirror_chr = (if data as u32 & 0x80_u32 != 0 {
-                1_u32
-            } else {
-                0_u32
-            }) as u8;
-            state(&mut nes.nes_mapper.state).chr_block_mode = (if data as u32 & 0x20_u32 != 0 {
-                0_u32
-            } else {
-                1_u32
-            }) as u8;
+            state(&mut nes.nes_mapper.state).mirror_chr =
+                (if data & 0x80 != 0 { 1_u32 } else { 0_u32 }) as u8;
+            state(&mut nes.nes_mapper.state).chr_block_mode =
+                (if data & 0x20 != 0 { 0_u32 } else { 1_u32 }) as u8;
             let m = state(&mut nes.nes_mapper.state);
-            m.chr_block = (data as u32 & 0x1_u32 | (data as u32 & 0x18_u32) >> 2_u32) as u8;
+            m.chr_block = data & 0x1 | (data & 0x18) >> 2;
             m.ex_prg_mode = (data >> 1) & 0x3;
             mapper90_update_prg(nes);
             mapper90_update_chr(nes);
@@ -306,7 +292,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
-    match address as u32 & 0xf803_u32 {
+    match address & 0xf803 {
         20480 => 0_u8,
         // SAFETY: this mapper is selected, so its state variant is active (see `state`).
         22528 => unsafe { nes.nes_mapper.state.mapper90_ref() }
@@ -322,7 +308,7 @@ pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     }
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xf803_u32 {
+    match address & 0xf803 {
         22528 => {
             state(&mut nes.nes_mapper.state).multiply_value1 = data;
         }
@@ -343,14 +329,14 @@ fn mapper90_clock_irq(nes: &mut nes) {
     };
     let mut prescaler = state_ref(&nes.nes_mapper.state).irq_prescaler & mask;
     let mut clock_irq: u8 = 0_u8;
-    if state_ref(&nes.nes_mapper.state).irq_direction as u32 == 0x1_u32 {
+    if state_ref(&nes.nes_mapper.state).irq_direction == 0x1 {
         prescaler = prescaler.wrapping_add(1);
         if prescaler & mask == 0 {
             clock_irq = 1_u8;
         }
-    } else if state_ref(&nes.nes_mapper.state).irq_direction as u32 == 0x2_u32 {
+    } else if state_ref(&nes.nes_mapper.state).irq_direction == 0x2 {
         prescaler = prescaler.wrapping_sub(1);
-        if prescaler as u32 == 0_u32 {
+        if prescaler == 0 {
             clock_irq = 1_u8;
         }
     }
@@ -359,14 +345,14 @@ fn mapper90_clock_irq(nes: &mut nes) {
     if clock_irq == 0 {
         return;
     }
-    if state_ref(&nes.nes_mapper.state).irq_direction as u32 == 0x1_u32 {
+    if state_ref(&nes.nes_mapper.state).irq_direction == 0x1 {
         let m = state(&mut nes.nes_mapper.state);
         m.irq_counter = m.irq_counter.wrapping_add(1);
         let m = state_ref(&nes.nes_mapper.state);
         if m.irq_counter == 0 && m.irq_enable != 0 {
             nes_cpu_irq(nes);
         }
-    } else if state_ref(&nes.nes_mapper.state).irq_direction as u32 == 0x2_u32 {
+    } else if state_ref(&nes.nes_mapper.state).irq_direction == 0x2 {
         let m = state(&mut nes.nes_mapper.state);
         m.irq_counter = m.irq_counter.wrapping_sub(1);
         let m = state_ref(&nes.nes_mapper.state);
@@ -394,13 +380,13 @@ pub(crate) fn nes_mapper_hsync(nes: &mut nes) {
     }
     if state_ref(&nes.nes_mapper.state).irq_source == MAPPER90_IRQ_PPU_A12 as u8 {
         let mut i: u8 = 0_u8;
-        while (i as u32) < 8_u32 {
+        while i < 8 {
             mapper90_clock_irq(nes);
             i = i.wrapping_add(1);
         }
     } else if state_ref(&nes.nes_mapper.state).irq_source == MAPPER90_IRQ_PPU_READ as u8 {
         let mut i_0: u8 = 0_u8;
-        while (i_0 as u32) < 170_u32 {
+        while i_0 < 170 {
             mapper90_clock_irq(nes);
             i_0 = i_0.wrapping_add(1);
         }

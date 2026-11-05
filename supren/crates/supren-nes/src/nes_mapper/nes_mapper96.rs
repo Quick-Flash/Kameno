@@ -62,25 +62,25 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     data = (data as i32
         & nes_prg_bank_byte(
             nes,
-            ((address as i32 >> 13_i32) as u32 & 0x3_u32) as usize,
-            (address as u32 & 0x1fff_u32) as usize,
+            usize::from((address >> 13) & 0x3),
+            usize::from(address & 0x1fff),
         )
         .unwrap_or(0xff) as i32) as u8;
-    nes_load_prgrom_32k(0_u8, (data as u32 & 0x3_u32) as u16, nes);
+    nes_load_prgrom_32k(0_u8, u16::from(data & 0x3), nes);
     let m = state(&mut nes.nes_mapper.state);
-    m.prg_bank = (data as u32 & 0x3_u32) as u8;
-    m.outer_chr = (data as u32 & 0x4_u32) as u8;
+    m.prg_bank = data & 0x3;
+    m.outer_chr = data & 0x4;
     mapper96_update_chr(nes);
 }
 pub(crate) fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
-    if mode as u32 != 1_u32 {
+    if mode != 1 {
         return;
     }
     let addr: u16 = nes.nes_ppu.v.bits();
     let changed = {
         let register = state(&mut nes.nes_mapper.state);
-        let changed = if addr as u32 & 0x3000_u32 == 0x2000_u32 {
-            let inner = ((addr as u32 >> 8) & 0x3) as u8;
+        let changed = if addr & 0x3000 == 0x2000 {
+            let inner = ((addr >> 8) & 0x3) as u8;
             if inner != register.inner_chr {
                 register.inner_chr = inner;
                 true

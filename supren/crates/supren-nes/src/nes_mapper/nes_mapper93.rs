@@ -22,7 +22,7 @@ pub(crate) fn mapper93_state_reapply(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, (nes.nes_rom.prg_rom_size as i32 - 1_i32) as u16, nes);
+    nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
 }
@@ -38,10 +38,10 @@ fn mapper93_bus_conflict(nes: &nes, address: u16, mut data: u8) -> u8 {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     data = mapper93_bus_conflict(nes, address, data);
-    nes_load_prgrom_16k(0_u8, ((data as i32 >> 4_i32) as u32 & 0x7_u32) as u16, nes);
+    nes_load_prgrom_16k(0_u8, u16::from((data >> 4) & 0x7), nes);
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 == 0x6000_u32 {
+    if address == 0x6000 {
         nes_load_prgrom_16k(0_u8, data as u16, nes);
     }
 }

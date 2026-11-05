@@ -64,7 +64,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0x7003_u32 {
+    match address & 0x7003 {
         24576 => {
             state(&mut nes.nes_mapper.state).chr[0_usize] = data;
             mapper91_load_chr2(nes, 0_u8, data);
@@ -114,10 +114,10 @@ pub(crate) fn nes_mapper_hsync(nes: &mut nes) {
     if state_ref(&nes.nes_mapper.state).irq_enable == 0 {
         return;
     }
-    if (state_ref(&nes.nes_mapper.state).irq_counter as u32) < 8_u32 {
+    if state_ref(&nes.nes_mapper.state).irq_counter < 8 {
         let m = state(&mut nes.nes_mapper.state);
         m.irq_counter = m.irq_counter.wrapping_add(1);
-        if state_ref(&nes.nes_mapper.state).irq_counter as u32 >= 8_u32 {
+        if state_ref(&nes.nes_mapper.state).irq_counter >= 8 {
             nes_cpu_irq(nes);
         }
     }
