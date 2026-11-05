@@ -100,12 +100,12 @@ impl<H: Host> Gb<H> {
         }
         let mut pixels_prio = [0u8; LINE];
         if self.direct.interlace {
-            if !self.display.interlace_count && i32::from(hram_io_ly) & 1 == 0
-                || self.display.interlace_count && i32::from(hram_io_ly) & 1 == 1
+            if !self.display.interlace_count && hram_io_ly & 1 == 0
+                || self.display.interlace_count && hram_io_ly & 1 == 1
             {
                 if self.lcdc() & LCDC_WINDOW_ENABLE != 0
-                    && i32::from(hram_io_ly) >= i32::from(self.display.window_y)
-                    && (self.wx() as i32) <= 166
+                    && hram_io_ly >= self.display.window_y
+                    && self.wx() <= 166
                 {
                     self.display.window_clear = self.display.window_clear.wrapping_add(1);
                 }
@@ -118,8 +118,8 @@ impl<H: Host> Gb<H> {
             .bg_palette
             .map(|shade| shade | LCD_PALETTE_BG as u8);
         let window_visible = self.lcdc() & LCDC_WINDOW_ENABLE != 0
-            && i32::from(hram_io_ly) >= i32::from(self.display.window_y)
-            && (self.wx() as i32) <= 166;
+            && hram_io_ly >= self.display.window_y
+            && self.wx() <= 166;
         // The window overwrites every column from its left edge, priority
         // included, so the background stops there.
         let background_end = if window_visible {
@@ -310,7 +310,7 @@ impl<H: Host> Gb<H> {
                         0xff
                     })) as u8;
                 let oam_flags: u8 = self.oam[(4 * i32::from(s) + 3) as usize];
-                if !(oam_x_0 == 0 || i32::from(oam_x_0) >= 168) {
+                if !(oam_x_0 == 0 || oam_x_0 >= 168) {
                     py_1 = (i32::from(hram_io_ly) - i32::from(oam_y_0) + 16) as u8;
                     if i32::from(oam_flags) & OBJ_FLIP_Y != 0 {
                         py_1 = ((if self.lcdc() & LCDC_OBJ_SIZE != 0 {
