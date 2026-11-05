@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::mapper_state::MapperState;
@@ -28,44 +28,41 @@ pub struct mapper144_t {
     pub reg: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper144_sync(nes: &mut nes) {
-    let prg_count32: u16 = nes.nes_rom.prg_rom_size >> 1;
+fn mapper144_sync(nes: &mut Machine) {
+    let prg_count32: u16 = nes.rom.prg_rom_size >> 1;
     if prg_count32 > 0 {
         nes_load_prgrom_32k(
             0_u8,
-            u16::from(
-                ((u16::from(state_ref(&nes.nes_mapper.state).reg) & 0xf) % prg_count32) as u8,
-            ),
+            u16::from(((u16::from(state_ref(&nes.mapper.state).reg) & 0xf) % prg_count32) as u8),
             nes,
         );
     }
-    if nes.nes_rom.chr_rom_size > 0 {
-        let chr_count: u16 = nes.nes_rom.chr_rom_size;
+    if nes.rom.chr_rom_size > 0 {
+        let chr_count: u16 = nes.rom.chr_rom_size;
         nes_load_chrrom_8k(
             0_u8,
-            ((((u16::from(state_ref(&nes.nes_mapper.state).reg) >> 4) & 0xf) % chr_count) as u8)
-                as u16,
+            ((((u16::from(state_ref(&nes.mapper.state).reg) >> 4) & 0xf) % chr_count) as u8) as u16,
             nes,
         );
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper144_t { reg: 0 };
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper144_t { reg: 0 };
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    if nes.nes_rom.chr_rom_size > 0 {
+    if nes.rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     if address < 0xc000 {
         return;
     }
-    state(&mut nes.nes_mapper.state).reg = data;
+    state(&mut nes.mapper.state).reg = data;
     mapper144_sync(nes);
 }
-pub fn nes_mapper144_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M144Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M144Write);
+pub fn nes_mapper144_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M144Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M144Write);
     NES_OK
 }

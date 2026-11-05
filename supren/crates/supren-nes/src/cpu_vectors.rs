@@ -14,7 +14,7 @@ use std::{
 };
 
 use crate::cpu_test_bus::{self, BusAccess, FlatBus};
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_cpu::nes_opcode;
 
 const VECTOR_FILE_COUNT: usize = 256;
@@ -269,7 +269,7 @@ fn state_text(state: &State) -> String {
 /// only through the live-B rule.
 fn run_case(
     vector: &Vector,
-    nes: &mut nes,
+    nes: &mut Machine,
     bus: &Rc<RefCell<FlatBus>>,
     listed: &[u16],
     live_b_rule: bool,
@@ -282,18 +282,18 @@ fn run_case(
         }
     }
     let initial = &vector.initial;
-    let cpu = &mut nes.nes_cpu;
-    cpu.PC = initial.pc;
-    cpu.SP = initial.s;
-    cpu.A = initial.a;
-    cpu.X = initial.x;
-    cpu.Y = initial.y;
+    let cpu = &mut nes.cpu;
+    cpu.pc = initial.pc;
+    cpu.sp = initial.s;
+    cpu.a = initial.a;
+    cpu.x = initial.x;
+    cpu.y = initial.y;
     cpu.status = crate::registers::CpuStatus::from_bits(initial.p);
     cpu.cycles = 0;
     cpu.irq_nmi = 0;
     cpu.irq_nmi_delay = 0;
     cpu.irq_pending = 0;
-    nes.nes_apu.irq_line = 0;
+    nes.apu.irq_line = 0;
 
     // One instruction: the loop runs while 1 > cycles, then subtracts 1.
     {
@@ -301,17 +301,17 @@ fn run_case(
         // SAFETY: every CPU access goes to the active flat bus.
         nes_opcode(&mut *nes, 1);
     }
-    let elapsed = usize::from(nes.nes_cpu.cycles.wrapping_add(1));
+    let elapsed = usize::from(nes.cpu.cycles.wrapping_add(1));
 
     let expected = &vector.final_state;
-    let p = nes.nes_cpu.status.bits();
-    let cpu = &nes.nes_cpu;
+    let p = nes.cpu.status.bits();
+    let cpu = &nes.cpu;
     let actual = State {
-        pc: cpu.PC,
-        s: cpu.SP,
-        a: cpu.A,
-        x: cpu.X,
-        y: cpu.Y,
+        pc: cpu.pc,
+        s: cpu.sp,
+        a: cpu.a,
+        x: cpu.x,
+        y: cpu.y,
         p,
         ram: expected
             .ram

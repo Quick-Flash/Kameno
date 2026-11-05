@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_chrrom_8k, nes_load_prgrom_8k};
 
@@ -44,71 +44,70 @@ pub struct mapper32_register_t {
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
-fn mapper32_update_prg(nes: &mut nes) {
+fn mapper32_update_prg(nes: &mut Machine) {
     // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-    let last = unsafe { nes.nes_mapper.state.mapper32_ref() }
+    let last = unsafe { nes.mapper.state.mapper32_ref() }
         .prg_bank_count
         .wrapping_sub(1);
     // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-    let slast = unsafe { nes.nes_mapper.state.mapper32_ref() }
+    let slast = unsafe { nes.mapper.state.mapper32_ref() }
         .prg_bank_count
         .wrapping_sub(2);
-    if state_ref(&nes.nes_mapper.state).prg_mode == 0 {
-        let m = state_ref(&nes.nes_mapper.state);
+    if state_ref(&nes.mapper.state).prg_mode == 0 {
+        let m = state_ref(&nes.mapper.state);
         nes_load_prgrom_8k(0_u8, u16::from(m.prg[0]) % u16::from(m.prg_bank_count), nes);
-        let m = state_ref(&nes.nes_mapper.state);
+        let m = state_ref(&nes.mapper.state);
         nes_load_prgrom_8k(1_u8, u16::from(m.prg[1]) % u16::from(m.prg_bank_count), nes);
         nes_load_prgrom_8k(2_u8, u16::from(slast), nes);
         nes_load_prgrom_8k(3_u8, u16::from(last), nes);
     } else {
         nes_load_prgrom_8k(0_u8, u16::from(slast), nes);
-        let m = state_ref(&nes.nes_mapper.state);
+        let m = state_ref(&nes.mapper.state);
         nes_load_prgrom_8k(1_u8, u16::from(m.prg[1]) % u16::from(m.prg_bank_count), nes);
-        let m = state_ref(&nes.nes_mapper.state);
+        let m = state_ref(&nes.mapper.state);
         nes_load_prgrom_8k(2_u8, u16::from(m.prg[0]) % u16::from(m.prg_bank_count), nes);
         nes_load_prgrom_8k(3_u8, u16::from(last), nes);
     };
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper32_register_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper32_register_t {
         prg: [0; 2],
         chr: [0; 8],
         mirror: 0,
         prg_mode: 0,
         prg_bank_count: 0,
     };
-    state(&mut nes.nes_mapper.state).prg_bank_count =
-        nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
+    state(&mut nes.mapper.state).prg_bank_count = nes.rom.prg_rom_size.wrapping_mul(2) as u8;
     // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-    let last = unsafe { nes.nes_mapper.state.mapper32_ref() }
+    let last = unsafe { nes.mapper.state.mapper32_ref() }
         .prg_bank_count
         .wrapping_sub(1);
     // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-    let slast = unsafe { nes.nes_mapper.state.mapper32_ref() }
+    let slast = unsafe { nes.mapper.state.mapper32_ref() }
         .prg_bank_count
         .wrapping_sub(2);
     nes_load_prgrom_8k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(1_u8, 0_u16, nes);
     nes_load_prgrom_8k(2_u8, u16::from(slast), nes);
     nes_load_prgrom_8k(3_u8, u16::from(last), nes);
-    if nes.nes_rom.chr_rom_size == 0 {
+    if nes.rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     } else {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     match address & 0xf000 {
         32768 => {
-            state(&mut nes.nes_mapper.state).prg[0] = data & 0x1f;
+            state(&mut nes.mapper.state).prg[0] = data & 0x1f;
             mapper32_update_prg(nes);
         }
         36864 => {
-            let m = state(&mut nes.nes_mapper.state);
+            let m = state(&mut nes.mapper.state);
             m.mirror = data & 1;
             m.prg_mode = (data >> 1) & 1;
-            if nes.nes_rom.four_screen == 0 {
-                let mirroring = if state_ref(&nes.nes_mapper.state).mirror != 0 {
+            if nes.rom.four_screen == 0 {
+                let mirroring = if state_ref(&nes.mapper.state).mirror != 0 {
                     NES_MIRROR_HORIZONTAL
                 } else {
                     NES_MIRROR_VERTICAL
@@ -118,17 +117,17 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             mapper32_update_prg(nes);
         }
         40960 => {
-            state(&mut nes.nes_mapper.state).prg[1] = data & 0x1f;
+            state(&mut nes.mapper.state).prg[1] = data & 0x1f;
             mapper32_update_prg(nes);
         }
         45056 => {
             let slot = (address & 0x7) as u8;
-            state(&mut nes.nes_mapper.state).chr[slot as usize] = data;
-            if nes.nes_rom.chr_rom_size != 0 {
-                let chr_banks = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+            state(&mut nes.mapper.state).chr[slot as usize] = data;
+            if nes.rom.chr_rom_size != 0 {
+                let chr_banks = nes.rom.chr_rom_size.wrapping_mul(8);
                 nes_load_chrrom_1k(
                     slot,
-                    u16::from(state_ref(&nes.nes_mapper.state).chr[usize::from(slot)]) % chr_banks,
+                    u16::from(state_ref(&nes.mapper.state).chr[usize::from(slot)]) % chr_banks,
                     nes,
                 );
             }
@@ -136,8 +135,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-pub fn nes_mapper32_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M32Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M32Write);
+pub fn nes_mapper32_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M32Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M32Write);
     NES_OK
 }

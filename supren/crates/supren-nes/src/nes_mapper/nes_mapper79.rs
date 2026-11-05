@@ -2,32 +2,32 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-fn mapper79_write(nes: &mut nes, address: u16, data: u8) {
+fn mapper79_write(nes: &mut Machine, address: u16, data: u8) {
     if address & 0xe100 != 0x4100 {
         return;
     }
     nes_load_prgrom_32k(0_u8, u16::from((data >> 3) & 1), nes);
     nes_load_chrrom_8k(0_u8, u16::from(data & 0x7), nes);
 }
-pub(crate) fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_apu_write(nes: &mut Machine, address: u16, data: u8) {
     if (0x4100..=0x5fff).contains(&address) {
         mapper79_write(nes, address, data);
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     mapper79_write(nes, address, data);
 }
-pub fn nes_mapper79_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M79Init);
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M79ApuWrite);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M79Write);
+pub fn nes_mapper79_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M79Init);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M79ApuWrite);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M79Write);
     NES_OK
 }

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::mapper_state::MapperState;
@@ -33,8 +33,8 @@ pub struct mapper147_t {
     pub invert: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper147_update_state(nes: &mut nes) {
-    let out = state_ref(&nes.nes_mapper.state).output;
+fn mapper147_update_state(nes: &mut Machine) {
+    let out = state_ref(&nes.mapper.state).output;
     nes_load_prgrom_32k(0_u8, u16::from((out & 0x20) >> 4 | out & 0x1), nes);
     nes_load_chrrom_8k(0_u8, u16::from((out & 0x1e) >> 1), nes);
 }
@@ -66,9 +66,9 @@ fn mapper147_txc_write(m: &mut mapper147_t, address: u16, value: u8) {
         m.output = m.accumulator & 0xf | m.inverter & 0xf0;
     };
 }
-fn mapper147_register_write(nes: &mut nes, address: u16, data: u8) {
+fn mapper147_register_write(nes: &mut Machine, address: u16, data: u8) {
     mapper147_txc_write(
-        state(&mut nes.nes_mapper.state),
+        state(&mut nes.mapper.state),
         address,
         (data & 0xfc) >> 2 | (data & 0x3) << 6,
     );
@@ -76,14 +76,14 @@ fn mapper147_register_write(nes: &mut nes, address: u16, data: u8) {
         mapper147_update_state(nes);
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     mapper147_register_write(nes, address, data);
 }
-pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
     mapper147_register_write(nes, address, data);
 }
-pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
-    let m = *state_ref(&nes.nes_mapper.state);
+pub(crate) fn nes_mapper_read_apu(nes: &mut Machine, address: u16) -> u8 {
+    let m = *state_ref(&nes.mapper.state);
     let mut value: u8 = 0_u8;
     if address & 0x103 == 0x100 {
         let v: u8 = (m.accumulator as u32 & 0xf_u32
@@ -94,8 +94,8 @@ pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     mapper147_update_state(nes);
     value
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper147_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper147_t {
         accumulator: 0,
         inverter: 0,
         staging: 0,
@@ -105,14 +105,14 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     };
     mapper147_update_state(nes);
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
     mapper147_update_state(nes);
 }
-pub fn nes_mapper147_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M147Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M147Write);
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M147Apu);
-    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M147ReadApu);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M147StateReapply);
+pub fn nes_mapper147_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M147Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M147Write);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M147Apu);
+    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M147ReadApu);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M147StateReapply);
     NES_OK
 }

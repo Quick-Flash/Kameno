@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_chrrom_8k, nes_load_prgrom_8k};
 
@@ -35,30 +35,22 @@ pub struct mapper95_t {
     pub in_background: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper95_apply_mirror(nes: &mut nes, slot: u8) {
-    let mirror: u8 = state_ref(&nes.nes_mapper.state).mirror_cache[usize::from(slot & 0x7)] & 0x1;
-    if state_ref(&nes.nes_mapper.state).current_mirror == mirror {
+fn mapper95_apply_mirror(nes: &mut Machine, slot: u8) {
+    let mirror: u8 = state_ref(&nes.mapper.state).mirror_cache[usize::from(slot & 0x7)] & 0x1;
+    if state_ref(&nes.mapper.state).current_mirror == mirror {
         return;
     }
-    state(&mut nes.nes_mapper.state).current_mirror = mirror;
+    state(&mut nes.mapper.state).current_mirror = mirror;
     let mut i: u8 = 0_u8;
     while i < 4 {
-        nes.nes_ppu.banks.nametable[i as usize] = crate::nes::PpuNameBank::Vram(mirror);
+        nes.ppu.banks.nametable[i as usize] = crate::nes::PpuNameBank::Vram(mirror);
         i = i.wrapping_add(1);
     }
 }
-fn mapper95_sync(nes: &mut nes) {
-    let prg_count: u16 = nes.nes_rom.prg_rom_size.wrapping_mul(2);
-    nes_load_prgrom_8k(
-        0_u8,
-        state_ref(&nes.nes_mapper.state).prg[0_usize] as u16,
-        nes,
-    );
-    nes_load_prgrom_8k(
-        1_u8,
-        state_ref(&nes.nes_mapper.state).prg[1_usize] as u16,
-        nes,
-    );
+fn mapper95_sync(nes: &mut Machine) {
+    let prg_count: u16 = nes.rom.prg_rom_size.wrapping_mul(2);
+    nes_load_prgrom_8k(0_u8, state_ref(&nes.mapper.state).prg[0_usize] as u16, nes);
+    nes_load_prgrom_8k(1_u8, state_ref(&nes.mapper.state).prg[1_usize] as u16, nes);
     nes_load_prgrom_8k(
         2_u8,
         (if prg_count > 1 {
@@ -77,56 +69,40 @@ fn mapper95_sync(nes: &mut nes) {
         }) as u16,
         nes,
     );
-    mapper95_apply_mirror(nes, state_ref(&nes.nes_mapper.state).last_ppu_slot);
-    if nes.nes_rom.chr_rom_size == 0 {
+    mapper95_apply_mirror(nes, state_ref(&nes.mapper.state).last_ppu_slot);
+    if nes.rom.chr_rom_size == 0 {
         return;
     }
     nes_load_chrrom_1k(
         0_u8,
-        u16::from(state_ref(&nes.nes_mapper.state).chr[0_usize] & 0x1e),
+        u16::from(state_ref(&nes.mapper.state).chr[0_usize] & 0x1e),
         nes,
     );
     nes_load_chrrom_1k(
         1_u8,
-        (u16::from(state_ref(&nes.nes_mapper.state).chr[0_usize]) & 0x1e).wrapping_add(1),
+        (u16::from(state_ref(&nes.mapper.state).chr[0_usize]) & 0x1e).wrapping_add(1),
         nes,
     );
     nes_load_chrrom_1k(
         2_u8,
-        u16::from(state_ref(&nes.nes_mapper.state).chr[1_usize] & 0x1e),
+        u16::from(state_ref(&nes.mapper.state).chr[1_usize] & 0x1e),
         nes,
     );
     nes_load_chrrom_1k(
         3_u8,
-        (u16::from(state_ref(&nes.nes_mapper.state).chr[1_usize]) & 0x1e).wrapping_add(1),
+        (u16::from(state_ref(&nes.mapper.state).chr[1_usize]) & 0x1e).wrapping_add(1),
         nes,
     );
-    nes_load_chrrom_1k(
-        4_u8,
-        state_ref(&nes.nes_mapper.state).chr[2_usize] as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        5_u8,
-        state_ref(&nes.nes_mapper.state).chr[3_usize] as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        6_u8,
-        state_ref(&nes.nes_mapper.state).chr[4_usize] as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        7_u8,
-        state_ref(&nes.nes_mapper.state).chr[5_usize] as u16,
-        nes,
-    );
+    nes_load_chrrom_1k(4_u8, state_ref(&nes.mapper.state).chr[2_usize] as u16, nes);
+    nes_load_chrrom_1k(5_u8, state_ref(&nes.mapper.state).chr[3_usize] as u16, nes);
+    nes_load_chrrom_1k(6_u8, state_ref(&nes.mapper.state).chr[4_usize] as u16, nes);
+    nes_load_chrrom_1k(7_u8, state_ref(&nes.mapper.state).chr[5_usize] as u16, nes);
 }
-pub(crate) fn mapper95_state_reapply(nes: &mut nes) {
+pub(crate) fn mapper95_state_reapply(nes: &mut Machine) {
     mapper95_sync(nes);
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper95_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper95_t {
         reg_select: 0,
         prg: [0; 2],
         chr: [0; 6],
@@ -135,61 +111,61 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         current_mirror: 0xff,
         in_background: 0,
     };
-    if nes.nes_rom.chr_rom_size == 0 {
+    if nes.rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0, 0, nes);
     }
     mapper95_sync(nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     match address & 0xf001 {
         32768 => {
-            state(&mut nes.nes_mapper.state).reg_select = data;
+            state(&mut nes.mapper.state).reg_select = data;
         }
-        32769 => match state_ref(&nes.nes_mapper.state).reg_select & 0x7 {
+        32769 => match state_ref(&nes.mapper.state).reg_select & 0x7 {
             0 => {
-                let m = state(&mut nes.nes_mapper.state);
+                let m = state(&mut nes.mapper.state);
                 m.chr[0_usize] = data & 0x1f;
                 m.mirror_cache[1_usize] = (data >> 5) & 0x1;
                 m.mirror_cache[0_usize] = m.mirror_cache[1_usize];
                 mapper95_sync(nes);
             }
             1 => {
-                let m = state(&mut nes.nes_mapper.state);
+                let m = state(&mut nes.mapper.state);
                 m.chr[1_usize] = data & 0x1f;
                 m.mirror_cache[3_usize] = (data >> 5) & 0x1;
                 m.mirror_cache[2_usize] = m.mirror_cache[3_usize];
                 mapper95_sync(nes);
             }
             2 => {
-                let m = state(&mut nes.nes_mapper.state);
+                let m = state(&mut nes.mapper.state);
                 m.chr[2_usize] = data & 0x1f;
                 m.mirror_cache[4_usize] = (data >> 5) & 0x1;
                 mapper95_sync(nes);
             }
             3 => {
-                let m = state(&mut nes.nes_mapper.state);
+                let m = state(&mut nes.mapper.state);
                 m.chr[3_usize] = data & 0x1f;
                 m.mirror_cache[5_usize] = (data >> 5) & 0x1;
                 mapper95_sync(nes);
             }
             4 => {
-                let m = state(&mut nes.nes_mapper.state);
+                let m = state(&mut nes.mapper.state);
                 m.chr[4_usize] = data & 0x1f;
                 m.mirror_cache[6_usize] = (data >> 5) & 0x1;
                 mapper95_sync(nes);
             }
             5 => {
-                let m = state(&mut nes.nes_mapper.state);
+                let m = state(&mut nes.mapper.state);
                 m.chr[5_usize] = data & 0x1f;
                 m.mirror_cache[7_usize] = (data >> 5) & 0x1;
                 mapper95_sync(nes);
             }
             6 => {
-                state(&mut nes.nes_mapper.state).prg[0_usize] = data;
+                state(&mut nes.mapper.state).prg[0_usize] = data;
                 mapper95_sync(nes);
             }
             7 => {
-                state(&mut nes.nes_mapper.state).prg[1_usize] = data;
+                state(&mut nes.mapper.state).prg[1_usize] = data;
                 mapper95_sync(nes);
             }
             _ => {}
@@ -197,26 +173,26 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-pub(crate) fn nes_mapper_ppu(nes: &mut nes, address: u16) {
-    if state_ref(&nes.nes_mapper.state).in_background == 0 || address >= 0x2000 {
+pub(crate) fn nes_mapper_ppu(nes: &mut Machine, address: u16) {
+    if state_ref(&nes.mapper.state).in_background == 0 || address >= 0x2000 {
         return;
     }
-    state(&mut nes.nes_mapper.state).last_ppu_slot = (address >> 10) as u8;
-    mapper95_apply_mirror(nes, state_ref(&nes.nes_mapper.state).last_ppu_slot);
+    state(&mut nes.mapper.state).last_ppu_slot = (address >> 10) as u8;
+    mapper95_apply_mirror(nes, state_ref(&nes.mapper.state).last_ppu_slot);
 }
-pub(crate) fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
-    state(&mut nes.nes_mapper.state).in_background = (if mode != 0 { 1_u32 } else { 0_u32 }) as u8;
-    if state_ref(&nes.nes_mapper.state).in_background != 0 {
-        mapper95_apply_mirror(nes, state_ref(&nes.nes_mapper.state).last_ppu_slot);
+pub(crate) fn nes_mapper_render_screen(nes: &mut Machine, mode: u8) {
+    state(&mut nes.mapper.state).in_background = (if mode != 0 { 1_u32 } else { 0_u32 }) as u8;
+    if state_ref(&nes.mapper.state).in_background != 0 {
+        mapper95_apply_mirror(nes, state_ref(&nes.mapper.state).last_ppu_slot);
     }
 }
-pub fn nes_mapper95_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M95Init);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M95StateReapply);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M95Write);
-    nes.nes_mapper.mapper_ppu = Some(crate::hooks::PpuHook::M95Ppu);
-    nes.nes_mapper.mapper_ppu_tile_min = 0_u8;
-    nes.nes_mapper.mapper_ppu_tile_max = 0xff_u8;
-    nes.nes_mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::M95RenderScreen);
+pub fn nes_mapper95_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M95Init);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M95StateReapply);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M95Write);
+    nes.mapper.mapper_ppu = Some(crate::hooks::PpuHook::M95Ppu);
+    nes.mapper.mapper_ppu_tile_min = 0_u8;
+    nes.mapper.mapper_ppu_tile_max = 0xff_u8;
+    nes.mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::M95RenderScreen);
     NES_OK
 }

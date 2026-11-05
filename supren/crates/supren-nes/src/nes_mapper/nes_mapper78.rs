@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_cpu::nes_prg_bank_byte;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
@@ -17,19 +17,15 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-fn mapper78_is_holy_diver(nes: &nes) -> bool {
-    nes.nes_rom.rom_crc == 0xba51ac6f_u32
-        || nes.nes_rom.rom_crc == 0x564f7161_u32
-        || nes.nes_rom.rom_crc == 0xe2ab58ba_u32
+fn mapper78_is_holy_diver(nes: &Machine) -> bool {
+    nes.rom.rom_crc == 0xba51ac6f_u32
+        || nes.rom.rom_crc == 0x564f7161_u32
+        || nes.rom.rom_crc == 0xe2ab58ba_u32
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(
-        1_u8,
-        u16::from(nes.nes_rom.prg_rom_size).wrapping_sub(1),
-        nes,
-    );
-    if nes.nes_rom.chr_rom_size > 0 {
+    nes_load_prgrom_16k(1_u8, u16::from(nes.rom.prg_rom_size).wrapping_sub(1), nes);
+    if nes.rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     let mirror_type = if mapper78_is_holy_diver(nes) {
@@ -39,7 +35,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     };
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, mut data: u8) {
     data &= nes_prg_bank_byte(
         nes,
         ((address >> 13) - 4) as usize,
@@ -47,7 +43,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     )
     .unwrap_or(0xff);
     nes_load_prgrom_16k(0_u8, u16::from(data & 0x7), nes);
-    if nes.nes_rom.chr_rom_size > 0 {
+    if nes.rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, u16::from(data >> 4), nes);
     }
     if mapper78_is_holy_diver(nes) {
@@ -70,8 +66,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
         );
     };
 }
-pub fn nes_mapper78_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M78Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M78Write);
+pub fn nes_mapper78_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M78Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M78Write);
     NES_OK
 }

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_chrrom_8k, nes_load_prgrom_8k};
 
 use crate::mapper_state::MapperState;
@@ -24,18 +24,18 @@ pub struct mapper206_t {
     pub prg: [u8; 2],
 }
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper206_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper206_t {
         reg_select: 0,
         chr: [0; 6],
         prg: [0; 2],
     };
-    let last: u8 = nes.nes_rom.prg_rom_size.wrapping_mul(2).wrapping_sub(1) as u8;
+    let last: u8 = nes.rom.prg_rom_size.wrapping_mul(2).wrapping_sub(1) as u8;
     nes_load_prgrom_8k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(1_u8, 1_u16, nes);
     nes_load_prgrom_8k(2_u8, u16::from(last.wrapping_sub(1)), nes);
     nes_load_prgrom_8k(3_u8, last as u16, nes);
-    if nes.nes_rom.chr_rom_size == 0 {
+    if nes.rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     } else {
         let mut i: i32 = 0_i32;
@@ -46,13 +46,13 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     };
 }
 #[inline]
-fn mapper206_load_chr_2k(nes: &mut nes, slot: u8, bank: u8) {
+fn mapper206_load_chr_2k(nes: &mut Machine, slot: u8, bank: u8) {
     let base: u16 = u16::from(bank & 0xfe);
     nes_load_chrrom_1k(slot, base, nes);
     nes_load_chrrom_1k(slot.wrapping_add(1), base.wrapping_add(1), nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
+    let m = state(&mut nes.mapper.state);
     if address & 1 != 0 {
         let bank: u8 = data & 0x3f;
         match m.reg_select {
@@ -94,9 +94,9 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         m.reg_select = data & 0x7;
     };
 }
-pub fn nes_mapper206_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M206Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M206Write);
+pub fn nes_mapper206_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M206Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M206Write);
     NES_OK
 }

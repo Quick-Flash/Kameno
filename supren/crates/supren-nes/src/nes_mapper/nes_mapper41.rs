@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::mapper_state::MapperState;
@@ -31,8 +31,8 @@ pub struct mapper41_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper41_update_banks(nes: &mut nes) {
-    let state = *state_ref(&nes.nes_mapper.state);
+fn mapper41_update_banks(nes: &mut Machine) {
+    let state = *state_ref(&nes.mapper.state);
     let mut prg32: u8 = state.prg_bank_count / 4;
     let mut chr8: u8 = state.chr_bank_count / 8;
     if prg32 == 0 {
@@ -54,31 +54,31 @@ fn mapper41_update_banks(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, prg as u16, nes);
     nes_load_chrrom_8k(0_u8, chr as u16, nes);
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper41_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper41_t {
         outer: 0,
         inner_chr: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
+        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,
     };
     mapper41_update_banks(nes);
 }
-pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_sram(nes: &mut Machine, address: u16, data: u8) {
     if address <= 0x67ff {
-        state(&mut nes.nes_mapper.state).outer = data & 0x7f;
+        state(&mut nes.mapper.state).outer = data & 0x7f;
         mapper41_update_banks(nes);
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    if state_ref(&nes.nes_mapper.state).outer & 0x40 != 0 {
-        state(&mut nes.nes_mapper.state).inner_chr = data & 0x3;
+pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
+    if state_ref(&nes.mapper.state).outer & 0x40 != 0 {
+        state(&mut nes.mapper.state).inner_chr = data & 0x3;
         mapper41_update_banks(nes);
     }
 }
-pub fn nes_mapper41_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M41Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_sram = Some(crate::hooks::SramHook::M41Sram);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M41Write);
+pub fn nes_mapper41_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M41Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::M41Sram);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M41Write);
     NES_OK
 }

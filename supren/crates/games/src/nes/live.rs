@@ -1050,21 +1050,21 @@ mod plugin_bench_tests {
         let host_ref = vm.host();
         let host = host_ref.test_trace();
         let context = vm.context();
-        let cpu = &context.nes_cpu;
+        let cpu = &context.cpu;
         let mut hash = host.digest();
         for value in [
             host.audio_hash,
             host.audio_samples,
             host.frames,
             host.lines,
-            u32::from(cpu.PC),
+            u32::from(cpu.pc),
             u32::from(cpu.cycles),
         ] {
             for byte in value.to_le_bytes() {
                 hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
             }
         }
-        for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, cpu.status.bits()] {
+        for byte in [cpu.a, cpu.x, cpu.y, cpu.sp, cpu.status.bits()] {
             hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
         for &byte in &context.cpu_ram[..256] {

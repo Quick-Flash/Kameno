@@ -4,7 +4,7 @@
 
 //! Flat 64 KiB memory for single-step CPU vectors. Test builds only.
 //!
-//! While a bus is active, `nes_cpu.rs` sends CPU-visible reads/writes here.
+//! While a bus is active, `Cpu.rs` sends CPU-visible reads/writes here.
 //! Direct internal stack accesses use the stack hooks; all zero-page pointer
 //! accesses use the same CPU RAM bus path as ordinary internal RAM.
 

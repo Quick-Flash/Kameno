@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -16,11 +16,11 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
     nes_load_prgrom_32k(0_u8, u16::from(data & 0x1f), nes);
     nes_ppu_screen_mirrors(
         nes,
@@ -31,8 +31,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
         }) as u32,
     );
 }
-pub fn nes_mapper177_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M177Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M177Write);
+pub fn nes_mapper177_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M177Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M177Write);
     NES_OK
 }

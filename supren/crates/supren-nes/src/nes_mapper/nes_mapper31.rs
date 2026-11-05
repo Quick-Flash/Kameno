@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::nes::Machine;
 use crate::nes::PrgBank;
-use crate::nes::nes;
 
 use crate::nes_mapper::nes_load_chrrom_8k;
 
@@ -30,35 +30,35 @@ pub struct mapper31_state_t {
     pub regs: [u8; 8],
     pub prg_buf: [u8; 32768],
 }
-fn mapper31_load_4k(nes: &mut nes, slot: u8, page: u8) {
+fn mapper31_load_4k(nes: &mut Machine, slot: u8, page: u8) {
     let host = nes.bus.host;
-    let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
+    let prg_4k_count = u32::from(nes.rom.prg_rom_size).wrapping_mul(4);
     let idx = u32::from(page) % prg_4k_count;
     let base = nes.bus.prg_base.wrapping_add(idx.wrapping_mul(4096));
     let start = usize::from(slot) * 4096;
-    let m = state(&mut nes.nes_mapper.state);
+    let m = state(&mut nes.mapper.state);
     m.regs[usize::from(slot)] = page;
     for (i, byte) in m.prg_buf[start..start + 4096].iter_mut().enumerate() {
         *byte = host.prg_read(base.wrapping_add(i as u32));
     }
 }
-fn mapper31_sync_banks(nes: &mut nes) {
-    for (bank, source) in nes.nes_cpu.prg_banks.iter_mut().enumerate() {
+fn mapper31_sync_banks(nes: &mut Machine) {
+    for (bank, source) in nes.cpu.prg_banks.iter_mut().enumerate() {
         *source = PrgBank::Mapper31(bank as u8);
     }
 }
-pub(crate) fn mapper31_state_reapply(nes: &mut nes) {
-    let regs = state_ref(&nes.nes_mapper.state).regs;
+pub(crate) fn mapper31_state_reapply(nes: &mut Machine) {
+    let regs = state_ref(&nes.mapper.state).regs;
     for i in 0..8_u8 {
         mapper31_load_4k(nes, i, regs[usize::from(i)]);
     }
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    let m = state(&mut nes.mapper.state);
     m.regs = [0; 8];
     m.prg_buf.fill(0);
-    let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
+    let prg_4k_count = u32::from(nes.rom.prg_rom_size).wrapping_mul(4);
     for i in 0..8_u32 {
         let page = prg_4k_count.wrapping_sub(8).wrapping_add(i) % prg_4k_count;
         mapper31_load_4k(nes, i as u8, page as u8);
@@ -66,18 +66,18 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper31_sync_banks(nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-pub(crate) fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_apu_write(nes: &mut Machine, address: u16, data: u8) {
     if (0x5000..=0x5fff).contains(&address) {
         let slot = (address & 0x7) as u8;
         mapper31_load_4k(nes, slot, data);
         mapper31_sync_banks(nes);
     }
 }
-pub(crate) fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
-pub fn nes_mapper31_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M31Init);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M31StateReapply);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M31Write);
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M31ApuWrite);
+pub(crate) fn nes_mapper_write(_nes: &mut Machine, _address: u16, _data: u8) {}
+pub fn nes_mapper31_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M31Init);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M31StateReapply);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M31Write);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M31ApuWrite);
     0_i32
 }

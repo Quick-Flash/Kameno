@@ -12,16 +12,16 @@ use crate::output::{LineJob, TileRow};
 use alloc::boxed::Box;
 
 #[repr(C)]
-pub struct nes<'a> {
+pub struct Machine<'a> {
     pub nes_quit: u8,
     pub scanline: u16,
-    pub nes_cpu: nes_cpu,
+    pub cpu: Cpu,
     /// Internal CPU RAM exposed through the CPU bus, separate from registers.
     pub cpu_ram: [u8; 2048],
-    pub nes_ppu: nes_ppu,
-    pub timing: nes_timing_t,
-    pub nes_apu: nes_apu,
-    pub nes_mapper: nes_mapper_t,
+    pub ppu: Ppu,
+    pub timing: Timing,
+    pub apu: Apu,
+    pub mapper: Mapper,
     /// Native six-bit palette indices, borrowed directly by line output.
     pub nes_draw_data: [u8; 256],
     pub bus: BusCallbacks<'a>,
@@ -30,11 +30,11 @@ pub struct nes<'a> {
     pub chr_offsets: [u32; 8],
     pub(crate) owned_storage: bool,
     // Cold owned ROM/RAM buffers must not force wide offsets for CPU registers.
-    pub nes_rom: nes_rom_info,
+    pub rom: RomInfo,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_mapper_t {
+pub struct Mapper {
     pub mapper_init: Option<crate::hooks::InitHook>,
     pub mapper_deinit: Option<crate::hooks::DeinitHook>,
     pub mapper_write: Option<crate::hooks::WriteHook>,
@@ -58,12 +58,12 @@ pub struct nes_mapper_t {
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_apu {
-    pub pulse1: pulse_t,
-    pub pulse2: pulse_t,
-    pub triangle: triangle_t,
-    pub noise: noise_t,
-    pub dmc: dmc_t,
+pub struct Apu {
+    pub pulse1: Pulse,
+    pub pulse2: Pulse,
+    pub triangle: Triangle,
+    pub noise: Noise,
+    pub dmc: Dmc,
     pub status: ApuStatus,
     pub frame_counter: ApuFrameCounter,
     pub clock_count: u64,
@@ -73,13 +73,13 @@ pub struct nes_apu {
     /// $4017 every frame would otherwise restart mid-frame and skip handing
     /// the frame's samples to the host.
     pub segment: u8,
-    pub exp_audio: nes_apu_exp_t,
+    pub exp_audio: ApuExp,
     pub sample_buffer: [u8; 882],
     pub sample_index: u16,
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_apu_exp_t {
+pub struct ApuExp {
     pub vrc6_pulse: [Vrc6PulseChannel; 2],
     pub vrc6_saw: Vrc6SawChannel,
     pub vrc6_shift: u8,
@@ -99,13 +99,13 @@ pub struct nes_apu_exp_t {
     pub s5b_timer: [i16; 3],
     pub s5b_step: [u8; 3],
     pub s5b_acc: u32,
-    pub mmc5_square: [nes_apu_mmc5_square_t; 2],
+    pub mmc5_square: [ApuMmc5Square; 2],
     pub mmc5_pcm_output: u8,
     pub mmc5_pcm_read_mode: u8,
     pub mmc5_pcm_irq_enabled: u8,
-    pub vrc7: vrc7_t,
+    pub vrc7: Vrc7,
 }
-impl Default for nes_apu_exp_t {
+impl Default for ApuExp {
     fn default() -> Self {
         Self {
             vrc6_pulse: [Vrc6PulseChannel::default(); 2],
@@ -127,20 +127,20 @@ impl Default for nes_apu_exp_t {
             s5b_timer: [0; 3],
             s5b_step: [0; 3],
             s5b_acc: 0,
-            mmc5_square: [nes_apu_mmc5_square_t::default(); 2],
+            mmc5_square: [ApuMmc5Square::default(); 2],
             mmc5_pcm_output: 0,
             mmc5_pcm_read_mode: 0,
             mmc5_pcm_irq_enabled: 0,
-            vrc7: vrc7_t::default(),
+            vrc7: Vrc7::default(),
         }
     }
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct vrc7_t {
+pub struct Vrc7 {
     pub reg: [u8; 64],
     pub inst_dump: [u8; 8],
-    pub slot: [vrc7_slot_t; 12],
+    pub slot: [Vrc7Slot; 12],
     pub volume: [u8; 6],
     pub key_status: u8,
     pub active: u8,
@@ -149,12 +149,12 @@ pub struct vrc7_t {
     pub eg_acc: u32,
     pub out: i16,
 }
-impl Default for vrc7_t {
+impl Default for Vrc7 {
     fn default() -> Self {
         Self {
             reg: [0; 64],
             inst_dump: [0; 8],
-            slot: [vrc7_slot_t::default(); 12],
+            slot: [Vrc7Slot::default(); 12],
             volume: [0; 6],
             key_status: 0,
             active: 0,
@@ -167,7 +167,7 @@ impl Default for vrc7_t {
 }
 #[derive(Copy, Clone, Default)]
 #[repr(C)]
-pub struct vrc7_slot_t {
+pub struct Vrc7Slot {
     pub phase: u32,
     pub inc: u32,
     pub eg: u16,
@@ -184,7 +184,7 @@ pub struct vrc7_slot_t {
 }
 #[derive(Copy, Clone, Default)]
 #[repr(C)]
-pub struct nes_apu_mmc5_square_t {
+pub struct ApuMmc5Square {
     pub duty: u8,
     pub volume: u8,
     pub constant_volume: u8,
@@ -272,7 +272,7 @@ impl ApuFrameCounter {
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct dmc_t {
+pub struct Dmc {
     pub control0: DmcControl0,
     pub control1: DmcControl1,
     pub sample_address: u8,
@@ -321,7 +321,7 @@ impl DmcControl1 {
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct noise_t {
+pub struct Noise {
     pub control0: NoiseControl0,
     pub control2: NoiseControl2,
     pub control3: NoiseControl3,
@@ -379,7 +379,7 @@ impl NoiseControl3 {
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct triangle_t {
+pub struct Triangle {
     pub control0: TriangleControl0,
     pub timer_low: u8,
     pub control3: TriangleControl3,
@@ -421,7 +421,7 @@ impl TriangleControl3 {
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct pulse_t {
+pub struct Pulse {
     pub control0: PulseControl,
     pub control1: PulseSweepControl,
     pub timer_low: u8,
@@ -498,7 +498,7 @@ impl PulseControl {
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_timing_t {
+pub struct Timing {
     pub line_clocks: u16,
     pub line_split: u8,
     pub remainder_add: u8,
@@ -521,7 +521,7 @@ struct BackgroundTileCacheEntry {
 }
 
 #[repr(C)]
-pub struct nes_ppu {
+pub struct Ppu {
     pub control: crate::registers::PpuControl,
     pub mask: crate::registers::PpuMask,
     pub status: crate::registers::PpuStatus,
@@ -563,7 +563,7 @@ pub enum PpuNameBank {
 
 #[cfg(test)]
 mod ppu_bank_map_tests {
-    use super::{PpuBankMap, nes, nes_cpu, nes_ppu};
+    use super::{Cpu, Machine, Ppu, PpuBankMap};
     use core::mem::{align_of, offset_of, size_of};
 
     #[test]
@@ -572,32 +572,35 @@ mod ppu_bank_map_tests {
         assert_eq!(align_of::<PpuBankMap>(), 4);
         assert_eq!(offset_of!(PpuBankMap, pattern), 0);
         assert_eq!(offset_of!(PpuBankMap, nametable), 8);
-        assert_eq!(size_of::<nes_ppu>(), 6372);
-        assert_eq!(align_of::<nes_ppu>(), 4);
-        assert_eq!(offset_of!(nes_ppu, banks), 12);
+        assert_eq!(size_of::<Ppu>(), 6372);
+        assert_eq!(align_of::<Ppu>(), 4);
+        assert_eq!(offset_of!(Ppu, banks), 12);
     }
 
     #[test]
     fn cpu_ram_is_disjoint_and_adjacent_to_cpu_state() {
-        assert_eq!(size_of::<nes_cpu>(), 76);
-        assert!(offset_of!(nes, nes_cpu) < 32);
+        assert_eq!(size_of::<Cpu>(), 76);
+        assert!(offset_of!(Machine, cpu) < 32);
         assert_eq!(
-            offset_of!(nes, cpu_ram),
-            offset_of!(nes, nes_cpu) + size_of::<nes_cpu>()
+            offset_of!(Machine, cpu_ram),
+            offset_of!(Machine, cpu) + size_of::<Cpu>()
         );
-        assert_eq!(offset_of!(nes, nes_ppu), offset_of!(nes, cpu_ram) + 2048);
+        assert_eq!(
+            offset_of!(Machine, ppu),
+            offset_of!(Machine, cpu_ram) + 2048
+        );
     }
 }
 
 pub use crate::registers::{ControllerButtons, CpuStatus};
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_cpu {
-    pub A: u8,
-    pub X: u8,
-    pub Y: u8,
-    pub SP: u8,
-    pub PC: u16,
+pub struct Cpu {
+    pub a: u8,
+    pub x: u8,
+    pub y: u8,
+    pub sp: u8,
+    pub pc: u16,
     pub status: CpuStatus,
     pub irq_counter: u8,
     pub irq_nmi: u8,
@@ -612,7 +615,7 @@ pub struct nes_cpu {
     pub(crate) fetch_base: u16,
     pub(crate) fetch_bytes: [u8; 16],
     pub prg_banks: [PrgBank; 4],
-    pub joypad: nes_joypad,
+    pub joypad: Joypad,
 }
 
 #[derive(Copy, Clone)]
@@ -624,14 +627,14 @@ pub enum PrgBank {
 }
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_joypad {
+pub struct Joypad {
     pub offset1: u8,
     pub offset2: u8,
     pub mask: u8,
     pub exp_keyboard: u8,
     pub buttons: ControllerButtons,
 }
-impl nes_joypad {
+impl Joypad {
     /// Read the live button state in the original modulo-eight serial order.
     #[inline(always)]
     pub fn read(&mut self, address: u16) -> u8 {
@@ -663,7 +666,7 @@ impl nes_joypad {
     }
 }
 #[repr(C)]
-pub struct nes_rom_info {
+pub struct RomInfo {
     pub prg_rom_size: u16,
     pub chr_rom_size: u16,
     pub prg_rom_offset: u32,
@@ -685,13 +688,13 @@ pub struct nes_rom_info {
 #[derive(Copy, Clone, Default)]
 // Sprite snapshots and enclosing line jobs cross cores as word-aligned copies.
 #[repr(C, align(4))]
-pub struct sprite_line_t {
+pub struct SpriteLine {
     pub sprite_numbers: u8,
-    pub sprite: [sprite_line_entry_t; 8],
+    pub sprite: [SpriteLineEntry; 8],
 }
 #[derive(Copy, Clone, Default)]
 #[repr(C)]
-pub struct sprite_line_entry_t {
+pub struct SpriteLineEntry {
     pub sprite_id: u8,
     pub sprite_info: crate::registers::Sprite,
     pub bit0: u8,
@@ -703,7 +706,7 @@ pub const NES_WIDTH: i32 = 256_i32;
 pub const NES_HEIGHT: i32 = 240_i32;
 pub const NES_OK: i32 = 0_i32;
 
-pub(crate) fn nes_timing_set_pal(nes: &mut nes) {
+pub(crate) fn nes_timing_set_pal(nes: &mut Machine) {
     nes.timing.line_clocks = 106_u16;
     nes.timing.line_split = 80_u8;
     nes.timing.remainder_add = 9_u8;
@@ -714,7 +717,7 @@ pub(crate) fn nes_timing_set_pal(nes: &mut nes) {
     nes.timing.cpu_clock = 1662607_u32;
     nes.timing.samples_per_frame = 882;
 }
-pub(crate) fn nes_timing_set_ntsc(nes: &mut nes) {
+pub(crate) fn nes_timing_set_ntsc(nes: &mut Machine) {
     nes.timing.line_clocks = 113_u16;
     nes.timing.line_split = 85_u8;
     nes.timing.remainder_add = 2_u8;
@@ -726,8 +729,8 @@ pub(crate) fn nes_timing_set_ntsc(nes: &mut nes) {
     nes.timing.samples_per_frame = 735;
 }
 #[cfg(not(target_os = "none"))]
-pub fn nes_init() -> Box<nes<'static>> {
-    let mut allocation = Box::<nes<'static>>::new_uninit();
+pub fn nes_init() -> Box<Machine<'static>> {
+    let mut allocation = Box::<Machine<'static>>::new_uninit();
     // SAFETY: allocation is fresh, aligned, and uninitialized. Initializer
     // writes every field in place before assuming the box initialized.
     unsafe { nes_init_in_place(allocation.as_mut_ptr()) };
@@ -740,7 +743,7 @@ pub fn nes_init() -> Box<nes<'static>> {
 /// # Safety
 /// `destination` must be aligned, writable, and point to uninitialized storage
 /// for one `nes` value. Caller must not overwrite a live context.
-pub(crate) unsafe fn nes_init_in_place(destination: *mut nes<'_>) {
+pub(crate) unsafe fn nes_init_in_place(destination: *mut Machine<'_>) {
     // SAFETY: caller provides a valid writable allocation. This byte clear is
     // an initialization primitive, not a claim that arbitrary zeroed Rust
     // values are valid. Immediately afterward, write non-zero-safe state:
@@ -749,14 +752,14 @@ pub(crate) unsafe fn nes_init_in_place(destination: *mut nes<'_>) {
     // mapper register structs contain only those same fields.
     unsafe { core::ptr::write_bytes(destination, 0, 1) };
     unsafe {
-        core::ptr::addr_of_mut!((*destination).nes_cpu.prg_banks).write([PrgBank::Unmapped; 4]);
-        core::ptr::addr_of_mut!((*destination).nes_ppu.banks).write(PpuBankMap {
+        core::ptr::addr_of_mut!((*destination).cpu.prg_banks).write([PrgBank::Unmapped; 4]);
+        core::ptr::addr_of_mut!((*destination).ppu.banks).write(PpuBankMap {
             pattern: [PpuPatternBank::Delegated; 8],
             nametable: [PpuNameBank::Vram(0); 4],
         });
         core::ptr::addr_of_mut!((*destination).bus).write(BusCallbacks::empty());
         crate::nes_mapper::nes_mapper_initialize_empty_in_place(core::ptr::addr_of_mut!(
-            (*destination).nes_mapper
+            (*destination).mapper
         ));
     }
     // SAFETY: all fields are valid after explicit writes above. Integer and
@@ -764,12 +767,12 @@ pub(crate) unsafe fn nes_init_in_place(destination: *mut nes<'_>) {
     nes_timing_set_ntsc(unsafe { &mut *destination });
 }
 #[cfg(not(target_os = "none"))]
-pub fn nes_deinit(mut nes: Box<nes>) -> i32 {
+pub fn nes_deinit(mut nes: Box<Machine>) -> i32 {
     nes.nes_quit = 1_u8;
     drop(nes);
     NES_OK
 }
-pub(crate) fn nes_palette_generate_state(ppu: &mut nes_ppu) {
+pub(crate) fn nes_palette_generate_state(ppu: &mut Ppu) {
     let palette_indexes = ppu.palette_indexes;
     for (index, palette_index) in palette_indexes.into_iter().enumerate() {
         let color = u32::from(palette_index & 0x3f) * 0x0101_0101;
@@ -800,18 +803,18 @@ pub(crate) fn nes_palette_generate_state(ppu: &mut nes_ppu) {
         ]);
     }
 }
-pub(crate) fn nes_palette_generate(nes: &mut nes) {
-    nes_palette_generate_state(&mut nes.nes_ppu);
+pub(crate) fn nes_palette_generate(nes: &mut Machine) {
+    nes_palette_generate_state(&mut nes.ppu);
 }
 #[inline]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_mapper_ppu_tile_fetch")
 )]
-fn nes_mapper_ppu_tile_fetch(nes: &mut nes, tile: u8, address: u16) {
-    if let Some(hook) = nes.nes_mapper.mapper_ppu
-        && tile >= nes.nes_mapper.mapper_ppu_tile_min
-        && tile <= nes.nes_mapper.mapper_ppu_tile_max
+fn nes_mapper_ppu_tile_fetch(nes: &mut Machine, tile: u8, address: u16) {
+    if let Some(hook) = nes.mapper.mapper_ppu
+        && tile >= nes.mapper.mapper_ppu_tile_min
+        && tile <= nes.mapper.mapper_ppu_tile_max
     {
         hook.call(nes, address);
     }
@@ -821,7 +824,7 @@ fn nes_mapper_ppu_tile_fetch(nes: &mut nes, tile: u8, address: u16) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_capture_host_chr_row")
 )]
-fn nes_capture_host_chr_row(nes: &mut nes, slot: u8, pattern: u8, row: u8) -> Option<(u8, u8)> {
+fn nes_capture_host_chr_row(nes: &mut Machine, slot: u8, pattern: u8, row: u8) -> Option<(u8, u8)> {
     let core = &*nes;
     let host = core.bus.host;
     let offset = core.chr_offsets[usize::from(slot)] + u32::from(pattern & 0x3f) * 16;
@@ -896,21 +899,21 @@ mod host_mmc2_render_tests {
             }));
             ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
             context.bus.host = &BUS;
-            context.nes_rom.chr_rom_size = 4;
+            context.rom.chr_rom_size = 4;
             nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
             nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
-            for bank in &mut (*context).nes_ppu.banks.pattern {
+            for bank in &mut (*context).ppu.banks.pattern {
                 *bank = crate::nes::PpuPatternBank::Delegated;
             }
             nes_ppu::nes_ppu_init(&mut context);
-            context.nes_ppu.ppu_vram[0][0] = 0xfd;
-            context.nes_ppu.ppu_vram[0][1] = 0xfe;
+            context.ppu.ppu_vram[0][0] = 0xfd;
+            context.ppu.ppu_vram[0][1] = 0xfe;
 
-            context.nes_rom.mapper_number = 9;
+            context.rom.mapper_number = 9;
             assert_eq!(crate::nes_mapper::nes_load_mapper(&mut context), 0);
             nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
             nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
-            *context.nes_mapper.state.mapper9() = crate::nes_mapper::nes_mapper9::mapper9_reg_t {
+            *context.mapper.state.mapper9() = crate::nes_mapper::nes_mapper9::mapper9_reg_t {
                 prg: 0,
                 creg: [0, 1, 2, 3],
                 latch0: 1,
@@ -957,7 +960,7 @@ fn nes_draw_background_pixel(
 #[cold]
 #[inline(never)]
 fn nes_extended_bg_tile(
-    nes: &nes,
+    nes: &Machine,
     ex_4k_banks: u16,
     tile_y: u8,
     tile_x: u8,
@@ -967,7 +970,7 @@ fn nes_extended_bg_tile(
     #[cfg(feature = "mapper-all")]
     let ex_offset = usize::from(tile_y) * 32 + usize::from(tile_x);
     #[cfg(feature = "mapper-all")]
-    let ex_byte = match &nes.nes_mapper.state {
+    let ex_byte = match &nes.mapper.state {
         crate::mapper_state::MapperState::Mapper5(state) => state.exram[ex_offset],
         _ => 0,
     };
@@ -977,12 +980,17 @@ fn nes_extended_bg_tile(
         0
     };
     let ex_bank =
-        (u16::from(ex_byte & 0x3f) | (u16::from(nes.nes_mapper.mapper_chr_hi) << 6)) % ex_4k_banks;
+        (u16::from(ex_byte & 0x3f) | (u16::from(nes.mapper.mapper_chr_hi) << 6)) % ex_4k_banks;
     let row = nes_extended_bg_row(nes, ex_bank, pattern_id, dy);
     (row, ((ex_byte >> 6) & 0x3) << 2)
 }
 #[inline]
-fn nes_extended_bg_row(nes: &nes, ex_bank: u16, pattern_id: u8, fine_y: u8) -> Option<(u8, u8)> {
+fn nes_extended_bg_row(
+    nes: &Machine,
+    ex_bank: u16,
+    pattern_id: u8,
+    fine_y: u8,
+) -> Option<(u8, u8)> {
     let address = u32::from(ex_bank)
         .wrapping_mul(4096_u32)
         .wrapping_add(u32::from(pattern_id) << 4)
@@ -1441,12 +1449,12 @@ mod background_tile_tests {
     #[test]
     fn palette_generation_refreshes_masked_mirrored_palette_keys() {
         let mut instance = super::nes_init();
-        for (index, value) in instance.nes_ppu.palette_indexes.iter_mut().enumerate() {
+        for (index, value) in instance.ppu.palette_indexes.iter_mut().enumerate() {
             *value = 0x80 | index as u8;
         }
 
         super::nes_palette_generate(&mut instance);
-        let ppu = &instance.nes_ppu;
+        let ppu = &instance.ppu;
         let colors = &ppu.background_palette;
         for group in 0..4 {
             let base = group * 4;
@@ -1465,9 +1473,9 @@ mod background_tile_tests {
         assert_eq!(colors[0], colors[12]);
 
         let old_key = ppu.background_palette_keys[1];
-        instance.nes_ppu.palette_indexes[6] ^= 1;
+        instance.ppu.palette_indexes[6] ^= 1;
         super::nes_palette_generate(&mut instance);
-        assert_ne!(instance.nes_ppu.background_palette_keys[1], old_key);
+        assert_ne!(instance.ppu.background_palette_keys[1], old_key);
     }
 
     #[test]
@@ -1532,35 +1540,35 @@ mod initialization_tests {
         assert_eq!(core.bus.host.prg_read(0), 0xff);
         assert_eq!(core.bus.prg_base, 0);
         assert_eq!(core.bus.chr_base, 0);
-        assert!(core.nes_mapper.mapper_init.is_none());
-        assert!(core.nes_mapper.mapper_deinit.is_none());
-        assert!(core.nes_mapper.mapper_write.is_none());
-        assert!(core.nes_mapper.mapper_sram.is_none());
-        assert!(core.nes_mapper.mapper_read_sram.is_none());
-        assert!(core.nes_mapper.mapper_apu.is_none());
-        assert!(core.nes_mapper.mapper_read_apu.is_none());
-        assert!(core.nes_mapper.mapper_io_write.is_none());
-        assert!(core.nes_mapper.mapper_cpu_clock.is_none());
-        assert!(core.nes_mapper.mapper_vsync.is_none());
-        assert!(core.nes_mapper.mapper_hsync.is_none());
-        assert!(core.nes_mapper.mapper_ppu.is_none());
-        assert!(core.nes_mapper.mapper_render_screen.is_none());
-        assert!(core.nes_mapper.mapper_state_reapply.is_none());
+        assert!(core.mapper.mapper_init.is_none());
+        assert!(core.mapper.mapper_deinit.is_none());
+        assert!(core.mapper.mapper_write.is_none());
+        assert!(core.mapper.mapper_sram.is_none());
+        assert!(core.mapper.mapper_read_sram.is_none());
+        assert!(core.mapper.mapper_apu.is_none());
+        assert!(core.mapper.mapper_read_apu.is_none());
+        assert!(core.mapper.mapper_io_write.is_none());
+        assert!(core.mapper.mapper_cpu_clock.is_none());
+        assert!(core.mapper.mapper_vsync.is_none());
+        assert!(core.mapper.mapper_hsync.is_none());
+        assert!(core.mapper.mapper_ppu.is_none());
+        assert!(core.mapper.mapper_render_screen.is_none());
+        assert!(core.mapper.mapper_state_reapply.is_none());
         assert!(
-            core.nes_cpu
+            core.cpu
                 .prg_banks
                 .iter()
                 .all(|bank| matches!(bank, PrgBank::Unmapped))
         );
         assert!(
-            core.nes_ppu
+            core.ppu
                 .banks
                 .pattern
                 .iter()
                 .all(|bank| matches!(bank, PpuPatternBank::Delegated))
         );
         assert!(
-            core.nes_ppu
+            core.ppu
                 .banks
                 .nametable
                 .iter()
@@ -1571,7 +1579,7 @@ mod initialization_tests {
 }
 
 #[inline(always)]
-fn nes_render_background_line(nes: &mut nes, scanline: u16, draw_data: &mut [u8; 256]) {
+fn nes_render_background_line(nes: &mut Machine, scanline: u16, draw_data: &mut [u8; 256]) {
     nes_background_line::<false>(nes, scanline, draw_data, core::ptr::null_mut());
 }
 
@@ -1580,7 +1588,7 @@ fn nes_render_background_line(nes: &mut nes, scanline: u16, draw_data: &mut [u8;
     unsafe(link_section = ".nes_ramfunc.nes.nes_background_line")
 )]
 fn nes_background_line<const CAPTURE: bool>(
-    nes: &mut nes,
+    nes: &mut Machine,
     _scanline: u16,
     draw_data: &mut [u8; 256],
     job: *mut LineJob,
@@ -1588,15 +1596,15 @@ fn nes_background_line<const CAPTURE: bool>(
     unsafe {
         let mut captured = 0_usize;
         if CAPTURE {
-            (*job).fine_x = nes.nes_ppu.scroll_latch.fine_x();
+            (*job).fine_x = nes.ppu.scroll_latch.fine_x();
         }
         let mut p: u8 = 0_u8;
-        let mut m = 7 - nes.nes_ppu.scroll_latch.fine_x();
-        let dx = nes.nes_ppu.v.coarse_x();
-        let dy = nes.nes_ppu.v.fine_y();
-        let tile_y = nes.nes_ppu.v.coarse_y();
-        let mut nametable_id = nes.nes_ppu.v.nametable();
-        let bg_base = if nes.nes_ppu.control.background_pattern_high() {
+        let mut m = 7 - nes.ppu.scroll_latch.fine_x();
+        let dx = nes.ppu.v.coarse_x();
+        let dy = nes.ppu.v.fine_y();
+        let tile_y = nes.ppu.v.coarse_y();
+        let mut nametable_id = nes.ppu.v.nametable();
+        let bg_base = if nes.ppu.control.background_pattern_high() {
             4_u8
         } else {
             0_u8
@@ -1605,11 +1613,11 @@ fn nes_background_line<const CAPTURE: bool>(
         let attr_y_offset = 960 + usize::from(tile_y >> 2) * 8;
         let attr_y_shift = (tile_y & 2) << 1;
         #[cfg(feature = "mapper-all")]
-        let exram_enabled = matches!(&nes.nes_mapper.state, crate::mapper_state::MapperState::Mapper5(state) if state.exram_mode == 1);
+        let exram_enabled = matches!(&nes.mapper.state, crate::mapper_state::MapperState::Mapper5(state) if state.exram_mode == 1);
         #[cfg(not(feature = "mapper-all"))]
         let exram_enabled = false;
-        let ex_4k_banks = if exram_enabled && nes.nes_rom.chr_rom_size != 0 {
-            nes.nes_rom.chr_rom_size.wrapping_mul(2)
+        let ex_4k_banks = if exram_enabled && nes.rom.chr_rom_size != 0 {
+            nes.rom.chr_rom_size.wrapping_mul(2)
         } else {
             0_u16
         };
@@ -1636,7 +1644,7 @@ fn nes_background_line<const CAPTURE: bool>(
                     attr_y_offset + usize::from(tile_x >> 2),
                 );
                 nes_mapper_ppu_tile_fetch(nes, pattern_id, pattern_address.wrapping_add(8));
-                if nes.nes_mapper.mapper_ppu.is_some() {}
+                if nes.mapper.mapper_ppu.is_some() {}
                 high_bit = ((attribute >> (attr_y_shift | (tile_x & 2))) & 3) << 2;
             }
             let (bit0, bit1) = pattern_row.unwrap_or((0, 0));
@@ -1649,7 +1657,7 @@ fn nes_background_line<const CAPTURE: bool>(
                 };
                 captured += 1;
             } else if m == 7 {
-                let ppu = &mut nes.nes_ppu;
+                let ppu = &mut nes.ppu;
                 let background_palette = &ppu.background_palette;
                 let show_background_left = ppu.mask.show_background_left();
                 // SAFETY: full tiles end before the final partial tile (p <= 248).
@@ -1670,7 +1678,7 @@ fn nes_background_line<const CAPTURE: bool>(
             } else {
                 loop {
                     let low_bit = ((bit0 >> m) & 1) | (((bit1 >> m) & 1) << 1);
-                    let ppu = &mut nes.nes_ppu;
+                    let ppu = &mut nes.ppu;
                     let background_palette = &ppu.background_palette;
                     let show_background_left = ppu.mask.show_background_left();
                     nes_draw_background_pixel(
@@ -1715,7 +1723,7 @@ fn nes_background_line<const CAPTURE: bool>(
                     attr_y_offset + usize::from(tile_x_0 >> 2),
                 );
                 nes_mapper_ppu_tile_fetch(nes, pattern_id_0, pattern_address_0.wrapping_add(8));
-                if nes.nes_mapper.mapper_ppu.is_some() {}
+                if nes.mapper.mapper_ppu.is_some() {}
                 high_bit_0 = ((attribute_0 >> (attr_y_shift | (tile_x_0 & 2))) & 3) << 2;
             }
             let (bit0_0, bit1_0) = pattern_row_0.unwrap_or((0, 0));
@@ -1729,15 +1737,15 @@ fn nes_background_line<const CAPTURE: bool>(
             }
             let mut skew: u8 = 0_u8;
             if tile_x_0 == dx {
-                if nes.nes_ppu.scroll_latch.fine_x() == 0 {
+                if nes.ppu.scroll_latch.fine_x() == 0 {
                     break;
                 }
-                skew = 8 - nes.nes_ppu.scroll_latch.fine_x();
+                skew = 8 - nes.ppu.scroll_latch.fine_x();
             }
             if CAPTURE {
                 // Pixel generation is deferred; keep the fetch and latch sequence.
             } else if m == 7 && skew == 0 {
-                let ppu = &mut nes.nes_ppu;
+                let ppu = &mut nes.ppu;
                 let background_palette = &ppu.background_palette;
                 let show_background_left = ppu.mask.show_background_left();
                 // SAFETY: skew == 0 selects a complete tile before the final
@@ -1758,7 +1766,7 @@ fn nes_background_line<const CAPTURE: bool>(
             } else {
                 loop {
                     let low_bit_0 = ((bit0_0 >> m) & 1) | (((bit1_0 >> m) & 1) << 1);
-                    let ppu = &mut nes.nes_ppu;
+                    let ppu = &mut nes.ppu;
                     let background_palette = &ppu.background_palette;
                     let show_background_left = ppu.mask.show_background_left();
                     nes_draw_background_pixel(
@@ -1785,8 +1793,8 @@ fn nes_background_line<const CAPTURE: bool>(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_prepare_sprite_line")
 )]
-fn nes_prepare_sprite_line(nes: &mut nes, scanline: u16, sprite_line: &mut sprite_line_t) {
-    let sprite_size = if nes.nes_ppu.control.large_sprites() {
+fn nes_prepare_sprite_line(nes: &mut Machine, scanline: u16, sprite_line: &mut SpriteLine) {
+    let sprite_size = if nes.ppu.control.large_sprites() {
         16_u8
     } else {
         8_u8
@@ -1794,26 +1802,26 @@ fn nes_prepare_sprite_line(nes: &mut nes, scanline: u16, sprite_line: &mut sprit
     sprite_line.sprite_numbers = 0;
     let mut i: u8 = 0_u8;
     while i < 64 {
-        let sprite_info = nes.nes_ppu.oam.sprite(i);
+        let sprite_info = nes.ppu.oam.sprite(i);
         if sprite_info.y < 0xef {
             let sprite_y = sprite_info.y + 1;
             let sprite_top = u16::from(sprite_y);
             let sprite_bottom = sprite_top + u16::from(sprite_size);
             if scanline >= sprite_top && scanline < sprite_bottom {
                 if sprite_line.sprite_numbers == 8 {
-                    nes.nes_ppu
+                    nes.ppu
                         .status
                         .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, true);
                     break;
                 } else {
-                    let large_sprites = nes.nes_ppu.control.large_sprites();
+                    let large_sprites = nes.ppu.control.large_sprites();
                     let spr_base = if large_sprites {
                         if sprite_info.tile.pattern_8x16() {
                             4_u8
                         } else {
                             0_u8
                         }
-                    } else if nes.nes_ppu.control.sprite_pattern_high() {
+                    } else if nes.ppu.control.sprite_pattern_high() {
                         4_u8
                     } else {
                         0_u8
@@ -1863,7 +1871,7 @@ fn nes_prepare_sprite_line(nes: &mut nes, scanline: u16, sprite_line: &mut sprit
     }
 }
 fn nes_render_sprite_line(
-    sprite_line: &sprite_line_t,
+    sprite_line: &SpriteLine,
     sprite_palette: &[u32; 16],
     bg_opaque: &[u8; 256],
     show_sprites_left: bool,
@@ -1940,13 +1948,13 @@ fn nes_render_sprite_line(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.begin_frame")
 )]
-fn begin_frame(nes: &mut nes) {
+fn begin_frame(nes: &mut Machine) {
     nes_palette_generate(nes);
     nes_apu_frame(nes);
-    nes.nes_ppu
+    nes.ppu
         .status
         .set(crate::registers::PpuStatus::SPRITE_ZERO_HIT, false);
-    nes.nes_ppu
+    nes.ppu
         .status
         .set(crate::registers::PpuStatus::SPRITE_OVERFLOW, false);
     nes.scanline = 0_u16;
@@ -2071,13 +2079,13 @@ fn line_job_zero_hit(job: &LineJob, status: &mut crate::registers::PpuStatus) {
 #[cfg(test)]
 mod line_job_tests {
     use super::{
-        LineJob, TileRow, line_job_zero_hit, nes_draw_background_pixel, nes_render_sprite_line,
-        render_line_job, sprite_line_entry_t, sprite_line_t,
+        LineJob, SpriteLine, SpriteLineEntry, TileRow, line_job_zero_hit,
+        nes_draw_background_pixel, nes_render_sprite_line, render_line_job,
     };
     use crate::registers::{PpuMask, PpuStatus, Sprite, SpriteAttributes, SpriteTile};
 
-    fn entry(sprite_id: u8, x: u8, attributes: u8, bit0: u8, bit1: u8) -> sprite_line_entry_t {
-        sprite_line_entry_t {
+    fn entry(sprite_id: u8, x: u8, attributes: u8, bit0: u8, bit1: u8) -> SpriteLineEntry {
+        SpriteLineEntry {
             sprite_id,
             sprite_info: Sprite {
                 y: 0,
@@ -2092,7 +2100,7 @@ mod line_job_tests {
 
     fn job(fine_x: u8, mask: u8) -> LineJob {
         let blank = entry(1, 0, 0, 0, 0);
-        let mut sprites = sprite_line_t {
+        let mut sprites = SpriteLine {
             sprite_numbers: 4,
             sprite: [blank; 8],
         };
@@ -2204,21 +2212,21 @@ mod line_job_tests {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.step_visible_line")
 )]
-fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
+fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
     unsafe {
         // Every indexed path fills whole row. Accepted jobs need no prior pixels.
         let mut draw_target = [0_u8; 256];
         let mut scanline_ticks: u16 = nes.timing.line_clocks;
-        let mut sprite_line: sprite_line_t = sprite_line_t {
+        let mut sprite_line: SpriteLine = SpriteLine {
             sprite_numbers: 0_u8,
-            sprite: [sprite_line_entry_t {
+            sprite: [SpriteLineEntry {
                 sprite_id: 0,
                 sprite_info: crate::registers::Sprite::default(),
                 bit0: 0,
                 bit1: 0,
             }; 8],
         };
-        let line_mask = nes.nes_ppu.mask.bits();
+        let line_mask = nes.ppu.mask.bits();
         let use_line_job = nes.bus.host.supports_line_jobs();
         // The job is built where the host will read it (its queue slot), or
         // here for lines the host builds no slot for.
@@ -2240,7 +2248,7 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
             scanline_ticks = scanline_ticks.wrapping_add(1);
         }
-        if nes.nes_ppu.mask.show_sprites() {
+        if nes.ppu.mask.show_sprites() {
             let sprites = if use_line_job {
                 &mut (*job).sprites
             } else {
@@ -2248,8 +2256,8 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             };
             nes_prepare_sprite_line(nes, nes.scanline, sprites);
         }
-        if nes.nes_ppu.mask.show_background() {
-            if let Some(hook) = nes.nes_mapper.mapper_render_screen {
+        if nes.ppu.mask.show_background() {
+            if let Some(hook) = nes.mapper.mapper_render_screen {
                 hook.call(nes, 1_u8);
             }
             if use_line_job {
@@ -2258,15 +2266,15 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
                 nes_render_background_line(nes, nes.scanline, &mut draw_target);
             }
         } else if !use_line_job {
-            draw_target.fill(nes.nes_ppu.background_palette[0_usize] as u8);
-            nes.nes_ppu.bg_opaque.fill(0);
+            draw_target.fill(nes.ppu.background_palette[0_usize] as u8);
+            nes.ppu.bg_opaque.fill(0);
         }
-        if nes.nes_ppu.mask.show_sprites() {
-            if let Some(hook) = nes.nes_mapper.mapper_render_screen {
+        if nes.ppu.mask.show_sprites() {
+            if let Some(hook) = nes.mapper.mapper_render_screen {
                 hook.call(nes, 0_u8);
             }
             if !use_line_job {
-                let ppu = &mut nes.nes_ppu;
+                let ppu = &mut nes.ppu;
                 nes_render_sprite_line(
                     &sprite_line,
                     &ppu.sprite_palette,
@@ -2283,11 +2291,11 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             let host = nes.bus.host;
             let job = &mut *job;
             job.mask = line_mask;
-            job.palette_indexes = nes.nes_ppu.palette_indexes;
-            if !nes.nes_ppu.mask.show_sprites() {
+            job.palette_indexes = nes.ppu.palette_indexes;
+            if !nes.ppu.mask.show_sprites() {
                 job.sprites.sprite_numbers = 0;
             }
-            line_job_zero_hit(job, &mut nes.nes_ppu.status);
+            line_job_zero_hit(job, &mut nes.ppu.status);
             let scanline = nes.scanline;
             let accepted = if slot.is_some() {
                 host.commit_line_job(scanline);
@@ -2309,29 +2317,28 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
             nes.nes_draw_data = draw_target;
         }
         nes_opcode(nes, u16::from(nes.timing.line_split));
-        if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
-            nes.nes_ppu.oam_addr = 0_u8;
-            if nes.nes_ppu.v.fine_y() < 7 {
-                nes.nes_ppu.v.set_fine_y(nes.nes_ppu.v.fine_y() + 1);
+        if nes.ppu.mask.show_background() || nes.ppu.mask.show_sprites() {
+            nes.ppu.oam_addr = 0_u8;
+            if nes.ppu.v.fine_y() < 7 {
+                nes.ppu.v.set_fine_y(nes.ppu.v.fine_y() + 1);
             } else {
-                nes.nes_ppu.v.set_fine_y(0);
-                let mut y = nes.nes_ppu.v.coarse_y();
+                nes.ppu.v.set_fine_y(0);
+                let mut y = nes.ppu.v.coarse_y();
                 if y == 29 {
                     y = 0_u8;
-                    nes.nes_ppu.v =
-                        crate::registers::PpuAddress::from_bits(nes.nes_ppu.v.bits() ^ 0x800);
+                    nes.ppu.v = crate::registers::PpuAddress::from_bits(nes.ppu.v.bits() ^ 0x800);
                 } else if y == 31 {
                     y = 0_u8;
                 } else {
                     y = y.wrapping_add(1);
                 }
-                nes.nes_ppu.v.set_coarse_y(y);
+                nes.ppu.v.set_coarse_y(y);
             }
-            nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(
-                (nes.nes_ppu.v.bits() & 0xfbe0) | (nes.nes_ppu.t.bits() & 0x41f),
+            nes.ppu.v = crate::registers::PpuAddress::from_bits(
+                (nes.ppu.v.bits() & 0xfbe0) | (nes.ppu.t.bits() & 0x41f),
             );
         }
-        if let Some(hook) = nes.nes_mapper.mapper_hsync {
+        if let Some(hook) = nes.mapper.mapper_hsync {
             hook.call(nes);
         }
         nes_opcode(
@@ -2352,7 +2359,7 @@ fn step_visible_line(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.finish_frame")
 )]
-fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
+fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
     let mut scanline_ticks_0: u16 = nes.timing.line_clocks;
     dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
     if dot_remainder >= nes.timing.remainder_mod {
@@ -2360,14 +2367,14 @@ fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
         scanline_ticks_0 = scanline_ticks_0.wrapping_add(1);
     }
     nes_opcode(nes, scanline_ticks_0);
-    nes.nes_ppu
+    nes.ppu
         .status
         .set(crate::registers::PpuStatus::VBLANK, true);
-    if let Some(hook) = nes.nes_mapper.mapper_vsync {
+    if let Some(hook) = nes.mapper.mapper_vsync {
         hook.call(nes);
     }
-    if nes.nes_ppu.control.nmi_enabled() {
-        nes.nes_cpu.irq_nmi = 1_u8;
+    if nes.ppu.control.nmi_enabled() {
+        nes.cpu.irq_nmi = 1_u8;
     }
     let mut i: u8 = 0_u8;
     while i < nes.timing.vblank_lines {
@@ -2380,17 +2387,17 @@ fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
         nes_opcode(nes, scanline_ticks_1);
         i = i.wrapping_add(1);
     }
-    nes.nes_ppu.status = crate::registers::PpuStatus::from_bits(0_u8);
+    nes.ppu.status = crate::registers::PpuStatus::from_bits(0_u8);
     let mut scanline_ticks_2: u16 = nes.timing.line_clocks;
     dot_remainder = dot_remainder.wrapping_add(nes.timing.remainder_add);
     if dot_remainder >= nes.timing.remainder_mod {
         dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
         scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
     }
-    if nes.nes_rom.mapper_number == 4 {
+    if nes.rom.mapper_number == 4 {
         // MMC3 approximation includes pre-render A12 rise at scanline split.
         nes_opcode(nes, u16::from(nes.timing.line_split));
-        if let Some(hook) = nes.nes_mapper.mapper_hsync {
+        if let Some(hook) = nes.mapper.mapper_hsync {
             hook.call(nes);
         }
         nes_opcode(
@@ -2400,8 +2407,8 @@ fn finish_frame(nes: &mut nes, mut dot_remainder: u8) -> u8 {
     } else {
         nes_opcode(nes, scanline_ticks_2);
     }
-    if nes.nes_ppu.mask.show_background() || nes.nes_ppu.mask.show_sprites() {
-        nes.nes_ppu.v = crate::registers::PpuAddress::from_bits(nes.nes_ppu.t.bits());
+    if nes.ppu.mask.show_background() || nes.ppu.mask.show_sprites() {
+        nes.ppu.v = crate::registers::PpuAddress::from_bits(nes.ppu.t.bits());
     }
     let host = nes.bus.host;
     host.frame(nes);
@@ -2425,17 +2432,11 @@ impl FrameStepper {
 
 #[cfg(test)]
 mod sprite_line_tests {
-    use super::{nes_render_sprite_line, sprite_line_entry_t, sprite_line_t};
+    use super::{SpriteLine, SpriteLineEntry, nes_render_sprite_line};
     use crate::registers::{PpuStatus, SpriteAttributes, SpriteTile};
 
-    fn sprite_entry(
-        sprite_id: u8,
-        x: u8,
-        attributes: u8,
-        bit0: u8,
-        bit1: u8,
-    ) -> sprite_line_entry_t {
-        sprite_line_entry_t {
+    fn sprite_entry(sprite_id: u8, x: u8, attributes: u8, bit0: u8, bit1: u8) -> SpriteLineEntry {
+        SpriteLineEntry {
             sprite_id,
             sprite_info: crate::registers::Sprite {
                 y: 0,
@@ -2451,7 +2452,7 @@ mod sprite_line_tests {
     #[test]
     fn lower_behind_background_sprite_masks_higher_sprite() {
         let blank = sprite_entry(2, 0, 0, 0, 0);
-        let mut line = sprite_line_t {
+        let mut line = SpriteLine {
             sprite_numbers: 2,
             sprite: [blank; 8],
         };
@@ -2501,7 +2502,7 @@ mod sprite_line_tests {
     #[test]
     fn sprite_pixel_order_and_behind_background_are_preserved() {
         let blank = sprite_entry(1, 0, 0, 0, 0);
-        let mut line = sprite_line_t {
+        let mut line = SpriteLine {
             sprite_numbers: 1,
             sprite: [blank; 8],
         };
@@ -2549,7 +2550,7 @@ mod sprite_line_tests {
     #[test]
     fn sprite_zero_hit_respects_left_edge_masks() {
         let blank = sprite_entry(0, 0, 0, 0, 0);
-        let mut line = sprite_line_t {
+        let mut line = SpriteLine {
             sprite_numbers: 1,
             sprite: [blank; 8],
         };
@@ -2591,7 +2592,7 @@ mod sprite_line_tests {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.step_scanline")
 )]
-pub(crate) fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) -> bool {
+pub(crate) fn step_scanline(nes: &mut Machine, stepper: &mut FrameStepper) -> bool {
     if !stepper.in_frame {
         begin_frame(nes);
         stepper.in_frame = true;
@@ -2611,7 +2612,7 @@ pub(crate) fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) -> bool {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.run_frame")
 )]
-pub(crate) fn run_frame(nes: &mut nes, dot_remainder: u8) -> u8 {
+pub(crate) fn run_frame(nes: &mut Machine, dot_remainder: u8) -> u8 {
     let mut stepper = FrameStepper::new(dot_remainder);
     while !step_scanline(nes, &mut stepper) {}
     stepper.dot_remainder
@@ -2619,7 +2620,7 @@ pub(crate) fn run_frame(nes: &mut nes, dot_remainder: u8) -> u8 {
 
 #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.nes.nes_run"))]
 #[cfg(not(target_os = "none"))]
-pub fn nes_run(nes: &mut nes) {
+pub fn nes_run(nes: &mut Machine) {
     nes_cpu_reset(nes);
     let mut dot_remainder: u8 = 0_u8;
     while nes.nes_quit == 0 {

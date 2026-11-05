@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_apu::{nes_apu_expansion_read, nes_apu_expansion_write};
 
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_chrrom_8k, nes_load_prgrom_8k};
@@ -34,8 +34,8 @@ pub struct mapper210_t {
 }
 pub const NES_APU_EXP_N163: i32 = 3_i32;
 pub const NES_OK: i32 = 0_i32;
-fn mapper210_update_banks(nes: &mut nes) {
-    let m = *state_ref(&nes.nes_mapper.state);
+fn mapper210_update_banks(nes: &mut Machine) {
+    let m = *state_ref(&nes.mapper.state);
     let last: u16 = m.prg_bank_count.wrapping_sub(1);
     nes_load_prgrom_8k(0_u8, u16::from(m.prg[0_usize]) % m.prg_bank_count, nes);
     nes_load_prgrom_8k(1_u8, u16::from(m.prg[1_usize]) % m.prg_bank_count, nes);
@@ -49,22 +49,22 @@ fn mapper210_update_banks(nes: &mut nes) {
         }
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    let m = state(&mut nes.mapper.state);
     *m = mapper210_t {
         prg: [0; 3],
         chr: [0; 8],
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2),
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
+        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2),
+        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8),
     };
     if m.chr_bank_count == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     mapper210_update_banks(nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
-    let m = state(&mut nes.nes_mapper.state);
+    let m = state(&mut nes.mapper.state);
     if address < 0xc000 {
         let slot: u8 = ((address & 0x3800) >> 11) as u8;
         m.chr[slot as usize] = data;
@@ -84,18 +84,18 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
     mapper210_update_banks(nes);
 }
-pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
 }
-pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
+pub(crate) fn nes_mapper_read_apu(nes: &mut Machine, address: u16) -> u8 {
     nes_apu_expansion_read(nes, address)
 }
-pub fn nes_mapper210_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M210Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M210Write);
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M210Apu);
-    nes.nes_mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M210ReadApu);
-    nes.nes_mapper.mapper_audio = NES_APU_EXP_N163 as u8;
+pub fn nes_mapper210_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M210Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M210Write);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M210Apu);
+    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M210ReadApu);
+    nes.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

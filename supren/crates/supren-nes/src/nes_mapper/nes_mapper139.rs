@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_8k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -41,8 +41,8 @@ pub struct mapper139_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper139_update_banks(nes: &mut nes) {
-    let m = *state_ref(&nes.nes_mapper.state);
+fn mapper139_update_banks(nes: &mut Machine) {
+    let m = *state_ref(&nes.mapper.state);
     if m.prg_bank_count != 0 {
         let prg = m.regs[5] % m.prg_bank_count;
         let last: u8 = m.prg_bank_count.wrapping_sub(1);
@@ -65,7 +65,7 @@ fn mapper139_update_banks(nes: &mut nes) {
             i = i.wrapping_add(1);
         }
     }
-    if nes.nes_rom.four_screen == 0 {
+    if nes.rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
             (if m.regs[4_usize] & 1 != 0 {
@@ -76,26 +76,26 @@ fn mapper139_update_banks(nes: &mut nes) {
         );
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper139_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper139_t {
         regs: [0; 8],
         reg_sel: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
+        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,
     };
     mapper139_update_banks(nes);
 }
-pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
     if address & 0xff == 0 {
-        state(&mut nes.nes_mapper.state).reg_sel = data & 0x7;
+        state(&mut nes.mapper.state).reg_sel = data & 0x7;
     } else if address & 0xff == 0x1 {
-        let m = state(&mut nes.nes_mapper.state);
+        let m = state(&mut nes.mapper.state);
         m.regs[m.reg_sel as usize] = data;
         mapper139_update_banks(nes);
     }
 }
-pub fn nes_mapper139_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M139Init);
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M139Apu);
+pub fn nes_mapper139_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M139Init);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M139Apu);
     NES_OK
 }

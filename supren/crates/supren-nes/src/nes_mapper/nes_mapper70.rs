@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -38,15 +38,15 @@ pub struct nes_mapper70_t {
     pub mirroring_control: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper70_uses_mirroring_control(nes: &nes) -> u8 {
-    u8::from(nes.nes_rom.prg_rom_size <= 8)
+fn mapper70_uses_mirroring_control(nes: &Machine) -> u8 {
+    u8::from(nes.rom.prg_rom_size <= 8)
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = nes_mapper70_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = nes_mapper70_t {
         mirroring_control: 0,
     };
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, nes.nes_rom.prg_rom_size.wrapping_sub(1), nes);
+    nes_load_prgrom_16k(1_u8, nes.rom.prg_rom_size.wrapping_sub(1), nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     let mirror_type = if mapper70_uses_mirroring_control(nes) != 0 {
         NES_MIRROR_VERTICAL
@@ -55,13 +55,13 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     };
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
     let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
     if mirror_control != 0 {
         if data & 0x80 != 0 {
-            state(&mut nes.nes_mapper.state).mirroring_control = 1_u8;
+            state(&mut nes.mapper.state).mirroring_control = 1_u8;
         }
-        if state_ref(&nes.nes_mapper.state).mirroring_control != 0 {
+        if state_ref(&nes.mapper.state).mirroring_control != 0 {
             nes_ppu_screen_mirrors(
                 nes,
                 if data & 0x80 != 0 {
@@ -79,9 +79,9 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     );
     nes_load_chrrom_8k(0_u8, u16::from(data & 0x0f), nes);
 }
-pub fn nes_mapper70_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M70Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M70Write);
+pub fn nes_mapper70_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M70Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M70Write);
     NES_OK
 }

@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::nes::Machine;
 #[cfg(any(test, feature = "mapper-all"))]
 use crate::nes::PrgBank;
-use crate::nes::nes;
 use crate::nes_apu::{nes_apu_irq_pending, nes_read_apu_register, nes_write_apu_register};
 
 #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
@@ -40,26 +40,26 @@ fn nes_prg_bank_slice_parts<'a>(
 }
 
 #[cfg(any(test, feature = "mapper-all"))]
-pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a nes, bank: usize) -> Option<&'a [u8]> {
+pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a Machine, bank: usize) -> Option<&'a [u8]> {
     #[cfg(feature = "mapper-all")]
-    let mapper31 = nes.nes_mapper.state.mapper31_prg_buf();
+    let mapper31 = nes.mapper.state.mapper31_prg_buf();
     #[cfg(not(feature = "mapper-all"))]
     let mapper31: &[u8] = &[];
-    nes_prg_bank_slice_parts(&nes.nes_cpu.prg_banks, mapper31, bank)
+    nes_prg_bank_slice_parts(&nes.cpu.prg_banks, mapper31, bank)
 }
 
 #[cfg(any(test, feature = "mapper-all"))]
-pub(crate) fn nes_prg_bank_byte(nes: &nes, bank: usize, offset: usize) -> Option<u8> {
+pub(crate) fn nes_prg_bank_byte(nes: &Machine, bank: usize, offset: usize) -> Option<u8> {
     nes_prg_bank_slice(nes, bank)?.get(offset).copied()
 }
 
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_joypad")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_read_joypad")
 )]
-fn nes_read_joypad(nes: &mut nes, address: u16) -> u8 {
-    nes.nes_cpu.joypad.read(address)
+fn nes_read_joypad(nes: &mut Machine, address: u16) -> u8 {
+    nes.cpu.joypad.read(address)
 }
 
 #[inline(always)]
@@ -69,7 +69,7 @@ fn nes_read_sram_bus(host: &dyn crate::bus::BusHost, address: u16) -> u8 {
 
 #[inline(always)]
 fn nes_write_sram_bus(
-    rom_info: &mut crate::nes::nes_rom_info,
+    rom_info: &mut crate::nes::RomInfo,
     host: &dyn crate::bus::BusHost,
     address: u16,
     data: u8,
@@ -80,35 +80,35 @@ fn nes_write_sram_bus(
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_write_joypad")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_write_joypad")
 )]
-fn nes_write_joypad(nes: &mut nes, data: u8) {
-    nes.nes_cpu.joypad.write(data);
+fn nes_write_joypad(nes: &mut Machine, data: u8) {
+    nes.cpu.joypad.write(data);
 }
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_mapper_cpu_tick")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_mapper_cpu_tick")
 )]
-fn nes_mapper_cpu_tick(nes: &mut nes, cycles: u16) {
-    if let (true, Some(hook)) = (cycles != 0, nes.nes_mapper.mapper_cpu_clock) {
+fn nes_mapper_cpu_tick(nes: &mut Machine, cycles: u16) {
+    if let (true, Some(hook)) = (cycles != 0, nes.mapper.mapper_cpu_clock) {
         hook.call(nes, cycles);
     }
 }
 #[inline(never)]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_cpu")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_read_cpu")
 )]
-fn nes_read_cpu(nes: &mut nes, address: u16) -> u8 {
+fn nes_read_cpu(nes: &mut Machine, address: u16) -> u8 {
     #[cfg(test)]
     if crate::cpu_test_bus::active() {
         return nes_read_cpu_inner(nes, address);
     }
     // Cache hits must precede mapped-bus register saves and device decoding.
     // Mapper 235 reads PRG through its own path, which never fills the cache.
-    if address >= 0x8000 && nes.nes_cpu.fetch_base == address & 0xfff0 {
-        return nes.nes_cpu.fetch_bytes[usize::from(address & 15)];
+    if address >= 0x8000 && nes.cpu.fetch_base == address & 0xfff0 {
+        return nes.cpu.fetch_bytes[usize::from(address & 15)];
     }
     if address < 0x2000 {
         return nes.cpu_ram[usize::from(address & 0x07ff)];
@@ -118,9 +118,9 @@ fn nes_read_cpu(nes: &mut nes, address: u16) -> u8 {
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_cpu_inner")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_read_cpu_inner")
 )]
-fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
+fn nes_read_cpu_inner(nes: &mut Machine, address: u16) -> u8 {
     #[cfg(test)]
     if let Some(value) = crate::cpu_test_bus::read(address) {
         return value;
@@ -130,13 +130,13 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
         // arguments it needs, off every other cartridge's read path.
         #[cfg(feature = "mapper-all")]
         if matches!(
-            nes.nes_mapper.state,
+            nes.mapper.state,
             crate::mapper_state::MapperState::Mapper31(_)
                 | crate::mapper_state::MapperState::Mapper235(_)
         ) {
             return nes_read_prg_special(nes, address);
         }
-        return nes_read_prg_cpu_parts(&mut nes.nes_cpu, nes.bus.host, &nes.prg_offsets, address);
+        return nes_read_prg_cpu_parts(&mut nes.cpu, nes.bus.host, &nes.prg_offsets, address);
     }
     if address < 0x2000 {
         return nes.cpu_ram[usize::from(address & 0x7ff)];
@@ -144,31 +144,31 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
     match address & 0xe000 {
         8192 => {
             return match address & 0x7 {
-                2 => nes_read_ppu_status_state(&mut nes.nes_ppu),
-                4 => nes_read_ppu_oam_state(&mut nes.nes_ppu),
+                2 => nes_read_ppu_status_state(&mut nes.ppu),
+                4 => nes_read_ppu_oam_state(&mut nes.ppu),
                 7 => {
-                    let irq_pending = &mut nes.nes_cpu.irq_pending;
+                    let irq_pending = &mut nes.cpu.irq_pending;
                     let host = nes.bus.host;
                     let chr_base = nes.bus.chr_base;
                     let mut bus = PpuMemoryBus::new(
-                        &mut nes.nes_ppu,
-                        &mut nes.nes_mapper,
-                        &mut nes.nes_rom,
+                        &mut nes.ppu,
+                        &mut nes.mapper,
+                        &mut nes.rom,
                         &nes.chr_offsets,
                         chr_base,
                         host,
                     );
                     bus.read_data_register(irq_pending)
                 }
-                _ => nes.nes_ppu.oam_addr,
+                _ => nes.ppu.oam_addr,
             };
         }
         16384 => {
             if address == 0x4016 || address == 0x4017 {
                 return nes_read_joypad(nes, address);
             } else if address < 0x4016 {
-                return nes_read_apu_register(&mut nes.nes_apu, address);
-            } else if let (true, Some(hook)) = (address >= 0x4020, nes.nes_mapper.mapper_read_apu) {
+                return nes_read_apu_register(&mut nes.apu, address);
+            } else if let (true, Some(hook)) = (address >= 0x4020, nes.mapper.mapper_read_apu) {
                 return hook.call(nes, address);
             }
             0
@@ -176,13 +176,13 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
         24576 => {
             #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
             if matches!(
-                nes.nes_mapper.state,
+                nes.mapper.state,
                 crate::mapper_state::MapperState::Mapper1(_)
             ) && nes_mapper1_wram_enabled(nes) == 0
             {
                 return 0;
             }
-            if let Some(read_sram) = nes.nes_mapper.mapper_read_sram {
+            if let Some(read_sram) = nes.mapper.mapper_read_sram {
                 return read_sram.call(nes, address);
             }
             nes_read_sram_bus(nes.bus.host, address)
@@ -196,8 +196,8 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
 #[cfg(feature = "mapper-all")]
 #[cold]
 #[inline(never)]
-fn nes_read_prg_special(nes: &mut nes, address: u16) -> u8 {
-    let mapper235 = match &mut nes.nes_mapper.state {
+fn nes_read_prg_special(nes: &mut Machine, address: u16) -> u8 {
+    let mapper235 = match &mut nes.mapper.state {
         crate::mapper_state::MapperState::Mapper31(state) => {
             return state
                 .prg_buf
@@ -207,19 +207,14 @@ fn nes_read_prg_special(nes: &mut nes, address: u16) -> u8 {
         }
         crate::mapper_state::MapperState::Mapper235(state) => state,
         _ => {
-            return nes_read_prg_cpu_parts(
-                &mut nes.nes_cpu,
-                nes.bus.host,
-                &nes.prg_offsets,
-                address,
-            );
+            return nes_read_prg_cpu_parts(&mut nes.cpu, nes.bus.host, &nes.prg_offsets, address);
         }
     };
     if let Some(value) = crate::nes_mapper::nes_mapper235::nes_mapper_read_prg(mapper235, address) {
         return value;
     }
     let bank = usize::from((address >> 13) & 3);
-    match nes.nes_cpu.prg_banks.get(bank) {
+    match nes.cpu.prg_banks.get(bank) {
         Some(PrgBank::Rom(_)) => nes
             .bus
             .host
@@ -231,7 +226,7 @@ fn nes_read_prg_special(nes: &mut nes, address: u16) -> u8 {
 /// PRG reads use only CPU fetch state and cartridge/bank bus state.
 #[inline(always)]
 fn nes_read_prg_cpu_parts(
-    cpu: &mut crate::nes::nes_cpu,
+    cpu: &mut crate::nes::Cpu,
     host: &dyn crate::bus::BusHost,
     prg_offsets: &[u32; 4],
     address: u16,
@@ -240,9 +235,9 @@ fn nes_read_prg_cpu_parts(
     if cpu.fetch_base == address & 0xfff0 {
         return cpu.fetch_bytes[usize::from(address & 15)];
     }
-    let prefetch_needed = address.wrapping_add(1) == cpu.PC && cpu.prefetch_enabled;
+    let prefetch_needed = address.wrapping_add(1) == cpu.pc && cpu.prefetch_enabled;
     if prefetch_needed {
-        let crate::nes::nes_cpu {
+        let crate::nes::Cpu {
             fetch_base,
             fetch_bytes,
             ..
@@ -261,7 +256,7 @@ fn nes_read_prg_cpu_parts(
 #[inline(never)]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_read_prg_prefetch_miss")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_read_prg_prefetch_miss")
 )]
 fn nes_read_prg_prefetch_miss_parts(
     fetch_base: &mut u16,
@@ -283,23 +278,23 @@ fn nes_read_prg_prefetch_miss_parts(
 
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_dma_read")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_cpu_dma_read")
 )]
-pub(crate) fn nes_cpu_dma_read(nes: &mut nes, address: u16) -> u8 {
+pub(crate) fn nes_cpu_dma_read(nes: &mut Machine, address: u16) -> u8 {
     nes_read_cpu_inner(nes, address)
 }
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_readw_cpu")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_readw_cpu")
 )]
-fn nes_readw_cpu(nes: &mut nes, address: u16) -> u16 {
+fn nes_readw_cpu(nes: &mut Machine, address: u16) -> u16 {
     u16::from(nes_read_cpu(nes, address)) | (nes_read_cpu(nes, address.wrapping_add(1)) as u16) << 8
 }
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_copy_dma_page")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_copy_dma_page")
 )]
 fn nes_copy_dma_page_parts(
     cpu_ram: &[u8; 2048],
@@ -330,7 +325,7 @@ fn nes_copy_dma_page_parts(
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dma_needs_bus_read")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_dma_needs_bus_read")
 )]
 fn nes_dma_needs_bus_read(data: u8) -> bool {
     data >> 5 >= 3
@@ -338,11 +333,11 @@ fn nes_dma_needs_bus_read(data: u8) -> bool {
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_write_cpu")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_write_cpu")
 )]
-fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
+fn nes_write_cpu(nes: &mut Machine, address: u16, data: u8) {
     {
-        let cpu = &mut nes.nes_cpu;
+        let cpu = &mut nes.cpu;
         cpu.write_burst = cpu.write_burst.wrapping_add(1);
     }
     #[cfg(test)]
@@ -356,23 +351,19 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
         }
         8192 => {
             match address & 0x7 {
-                0 => nes_write_ppu_control_state(
-                    &mut nes.nes_ppu,
-                    &mut nes.nes_cpu.irq_nmi_delay,
-                    data,
-                ),
-                1 => nes_write_ppu_mask_state(&mut nes.nes_ppu, data),
-                3 => nes_write_ppu_oam_address_state(&mut nes.nes_ppu, data),
-                4 => nes_write_ppu_oam_data_state(&mut nes.nes_ppu, data),
-                5 => nes_write_ppu_scroll_state(&mut nes.nes_ppu, data),
+                0 => nes_write_ppu_control_state(&mut nes.ppu, &mut nes.cpu.irq_nmi_delay, data),
+                1 => nes_write_ppu_mask_state(&mut nes.ppu, data),
+                3 => nes_write_ppu_oam_address_state(&mut nes.ppu, data),
+                4 => nes_write_ppu_oam_data_state(&mut nes.ppu, data),
+                5 => nes_write_ppu_scroll_state(&mut nes.ppu, data),
                 6 | 7 => {
-                    let irq_pending = &mut nes.nes_cpu.irq_pending;
+                    let irq_pending = &mut nes.cpu.irq_pending;
                     let host = nes.bus.host;
                     let chr_base = nes.bus.chr_base;
                     let mut bus = PpuMemoryBus::new(
-                        &mut nes.nes_ppu,
-                        &mut nes.nes_mapper,
-                        &mut nes.nes_rom,
+                        &mut nes.ppu,
+                        &mut nes.mapper,
+                        &mut nes.rom,
                         &nes.chr_offsets,
                         chr_base,
                         host,
@@ -388,39 +379,34 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
             return;
         }
         16384 => {
-            if let (true, Some(hook)) = (address < 0x4018, nes.nes_mapper.mapper_io_write) {
+            if let (true, Some(hook)) = (address < 0x4018, nes.mapper.mapper_io_write) {
                 hook.call(nes, address, data);
             }
             if address == 0x4016 {
                 nes_write_joypad(nes, data);
             } else if address == 0x4014 {
-                let dma_odd_cycle: u8 = (nes.nes_cpu.cycles & 1) as u8;
+                let dma_odd_cycle: u8 = (nes.cpu.cycles & 1) as u8;
                 let copied_page = if nes_dma_needs_bus_read(data) {
                     false
                 } else {
-                    nes_copy_dma_page_parts(
-                        &nes.cpu_ram,
-                        &mut nes.nes_ppu.oam,
-                        nes.nes_ppu.oam_addr,
-                        data,
-                    )
+                    nes_copy_dma_page_parts(&nes.cpu_ram, &mut nes.ppu.oam, nes.ppu.oam_addr, data)
                 };
                 if !copied_page {
                     let base: u16 = (data as u16) << 8;
                     let mut i: u16 = 0_u16;
                     while i < NES_PPU_OAM_SIZE as u16 {
                         let value = nes_read_cpu(nes, base.wrapping_add(i));
-                        let oam_address = u16::from(nes.nes_ppu.oam_addr).wrapping_add(i) as u8;
-                        nes.nes_ppu.oam.write(oam_address, value);
+                        let oam_address = u16::from(nes.ppu.oam_addr).wrapping_add(i) as u8;
+                        nes.ppu.oam.write(oam_address, value);
                         i = i.wrapping_add(1);
                     }
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(513);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(u16::from(dma_odd_cycle));
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(513);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(u16::from(dma_odd_cycle));
             } else if address < 0x4016 || address == 0x4017 {
                 let frame_rate = nes.timing.frame_rate;
-                nes_write_apu_register(&mut nes.nes_apu, frame_rate, address, data);
-            } else if let (true, Some(hook)) = (address >= 0x4020, nes.nes_mapper.mapper_apu) {
+                nes_write_apu_register(&mut nes.apu, frame_rate, address, data);
+            } else if let (true, Some(hook)) = (address >= 0x4020, nes.mapper.mapper_apu) {
                 hook.call(nes, address, data);
             }
             return;
@@ -429,21 +415,21 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
             #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
             // SAFETY: mapper 1 state exists when mapper number is 1.
             if matches!(
-                nes.nes_mapper.state,
+                nes.mapper.state,
                 crate::mapper_state::MapperState::Mapper1(_)
             ) && nes_mapper1_wram_enabled(nes) == 0
             {
                 return;
             }
-            let mapper_sram = (nes).nes_mapper.mapper_sram;
+            let mapper_sram = (nes).mapper.mapper_sram;
             if let Some(write_sram) = mapper_sram {
                 write_sram.call(nes, address, data);
             }
-            nes_write_sram_bus(&mut nes.nes_rom, nes.bus.host, address, data);
+            nes_write_sram_bus(&mut nes.rom, nes.bus.host, address, data);
             return;
         }
         32768 | 40960 | 49152 | 57344 => {
-            if let Some(hook) = nes.nes_mapper.mapper_write {
+            if let Some(hook) = nes.mapper.mapper_write {
                 hook.call(nes, address, data);
             }
         }
@@ -461,10 +447,10 @@ pub const NES_FLAG_N: i32 = CpuStatus::NEGATIVE as i32;
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_dummy_read")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_dummy_read")
 )]
-fn nes_dummy_read(nes: &mut nes) {
-    let pc = nes.nes_cpu.PC;
+fn nes_dummy_read(nes: &mut Machine) {
+    let pc = nes.cpu.pc;
     nes_read_cpu(nes, pc);
 }
 #[inline(always)]
@@ -474,108 +460,84 @@ fn nes_imm(program_counter: &mut u16) -> u16 {
     address
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rel")
-)]
-fn nes_rel(nes: &mut nes) -> u16 {
-    let fresh10 = nes.nes_cpu.PC;
-    nes.nes_cpu.PC = nes.nes_cpu.PC.wrapping_add(1);
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_rel"))]
+fn nes_rel(nes: &mut Machine) -> u16 {
+    let fresh10 = nes.cpu.pc;
+    nes.cpu.pc = nes.cpu.pc.wrapping_add(1);
     let data: i8 = nes_read_cpu(nes, fresh10) as i8;
-    (nes.nes_cpu.PC as i32 + data as i32) as u16
+    (nes.cpu.pc as i32 + data as i32) as u16
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_abs")
-)]
-fn nes_abs(nes: &mut nes) -> u16 {
-    let fresh7 = nes.nes_cpu.PC;
-    nes.nes_cpu.PC = nes.nes_cpu.PC.wrapping_add(1);
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_abs"))]
+fn nes_abs(nes: &mut Machine) -> u16 {
+    let fresh7 = nes.cpu.pc;
+    nes.cpu.pc = nes.cpu.pc.wrapping_add(1);
     let low_byte: u8 = nes_read_cpu(nes, fresh7);
-    let fresh8 = nes.nes_cpu.PC;
-    nes.nes_cpu.PC = nes.nes_cpu.PC.wrapping_add(1);
+    let fresh8 = nes.cpu.pc;
+    nes.cpu.pc = nes.cpu.pc.wrapping_add(1);
     let high_byte: u16 = u16::from(nes_read_cpu(nes, fresh8)) << 8;
     high_byte | u16::from(low_byte)
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_abx")
-)]
-fn nes_abx(nes: &mut nes) -> u16 {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_abx"))]
+fn nes_abx(nes: &mut Machine) -> u16 {
     let base_address: u16 = nes_abs(nes);
-    let address: u16 = base_address.wrapping_add(u16::from(nes.nes_cpu.X));
+    let address: u16 = base_address.wrapping_add(u16::from(nes.cpu.x));
     if address >> 8 != base_address >> 8 {
-        nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(1);
+        nes.cpu.cycles = nes.cpu.cycles.wrapping_add(1);
     }
     address
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_abx2")
-)]
-fn nes_abx2(nes: &mut nes) -> u16 {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_abx2"))]
+fn nes_abx2(nes: &mut Machine) -> u16 {
     let base_address: u16 = nes_abs(nes);
-    base_address.wrapping_add(u16::from(nes.nes_cpu.X))
+    base_address.wrapping_add(u16::from(nes.cpu.x))
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_aby")
-)]
-fn nes_aby(nes: &mut nes) -> u16 {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_aby"))]
+fn nes_aby(nes: &mut Machine) -> u16 {
     let base_address: u16 = nes_abs(nes);
-    let address: u16 = base_address.wrapping_add(u16::from(nes.nes_cpu.Y));
+    let address: u16 = base_address.wrapping_add(u16::from(nes.cpu.y));
     if address >> 8 != base_address >> 8 {
-        nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(1);
+        nes.cpu.cycles = nes.cpu.cycles.wrapping_add(1);
     }
     address
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_aby2")
-)]
-fn nes_aby2(nes: &mut nes) -> u16 {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_aby2"))]
+fn nes_aby2(nes: &mut Machine) -> u16 {
     let base_address: u16 = nes_abs(nes);
-    base_address.wrapping_add(u16::from(nes.nes_cpu.Y))
+    base_address.wrapping_add(u16::from(nes.cpu.y))
 }
 #[inline]
-fn nes_zp(nes: &mut nes) -> u16 {
-    let address = nes_imm(&mut nes.nes_cpu.PC);
+fn nes_zp(nes: &mut Machine) -> u16 {
+    let address = nes_imm(&mut nes.cpu.pc);
     nes_read_cpu(nes, address) as u16
 }
 #[inline]
-fn nes_zpx(nes: &mut nes) -> u16 {
-    nes_zp(nes).wrapping_add(u16::from(nes.nes_cpu.X)) & 0xff
+fn nes_zpx(nes: &mut Machine) -> u16 {
+    nes_zp(nes).wrapping_add(u16::from(nes.cpu.x)) & 0xff
 }
 #[inline]
-fn nes_zpy(nes: &mut nes) -> u16 {
-    nes_zp(nes).wrapping_add(u16::from(nes.nes_cpu.Y)) & 0xff
+fn nes_zpy(nes: &mut Machine) -> u16 {
+    nes_zp(nes).wrapping_add(u16::from(nes.cpu.y)) & 0xff
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_izx")
-)]
-fn nes_izx(nes: &mut nes) -> u16 {
-    let address = (nes_zp(nes) as u8).wrapping_add(nes.nes_cpu.X);
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_izx"))]
+fn nes_izx(nes: &mut Machine) -> u16 {
+    let address = (nes_zp(nes) as u8).wrapping_add(nes.cpu.x);
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
     nes_read_zero_page_pointer(&mut bus, address)
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_izy")
-)]
-fn nes_izy(nes: &mut nes) -> u16 {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_izy"))]
+fn nes_izy(nes: &mut Machine) -> u16 {
     let pointer = nes_zp(nes) as u8;
-    let cpu = &mut nes.nes_cpu;
-    let y = cpu.Y;
+    let cpu = &mut nes.cpu;
+    let y = cpu.y;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -587,14 +549,11 @@ fn nes_izy(nes: &mut nes) -> u16 {
     address.wrapping_add(u16::from(y))
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_izy2")
-)]
-fn nes_izy2(nes: &mut nes) -> u16 {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_izy2"))]
+fn nes_izy2(nes: &mut Machine) -> u16 {
     let pointer = nes_zp(nes) as u8;
-    let cpu = &mut nes.nes_cpu;
-    let y = cpu.Y;
+    let cpu = &mut nes.cpu;
+    let y = cpu.y;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -602,11 +561,8 @@ fn nes_izy2(nes: &mut nes) -> u16 {
     address.wrapping_add(u16::from(y))
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ind")
-)]
-fn nes_ind(nes: &mut nes) -> u16 {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_ind"))]
+fn nes_ind(nes: &mut Machine) -> u16 {
     let address: u16 = nes_abs(nes);
     u16::from(nes_read_cpu(nes, address))
         | (nes_read_cpu(nes, address & 0xff00 | address.wrapping_add(1) & 0xff) as u16) << 8
@@ -874,23 +830,23 @@ fn nes_push_nmi_state(sp: &mut u8, pc: u16, status: &mut CpuStatus, bus: &mut im
 }
 
 #[inline(always)]
-fn nes_push_irq_state(cpu: &mut crate::nes::nes_cpu, ram: &mut [u8; 2048]) {
-    let high_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
+fn nes_push_irq_state(cpu: &mut crate::nes::Cpu, ram: &mut [u8; 2048]) {
+    let high_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
     #[cfg(test)]
-    crate::cpu_test_bus::write_stack(high_sp, (cpu.PC >> 8) as u8);
-    ram[0x100 + usize::from(high_sp)] = (cpu.PC >> 8) as u8;
+    crate::cpu_test_bus::write_stack(high_sp, (cpu.pc >> 8) as u8);
+    ram[0x100 + usize::from(high_sp)] = (cpu.pc >> 8) as u8;
 
-    let low_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
+    let low_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
     #[cfg(test)]
-    crate::cpu_test_bus::write_stack(low_sp, cpu.PC as u8);
-    ram[0x100 + usize::from(low_sp)] = cpu.PC as u8;
+    crate::cpu_test_bus::write_stack(low_sp, cpu.pc as u8);
+    ram[0x100 + usize::from(low_sp)] = cpu.pc as u8;
 
     cpu.status.set(CpuStatus::UNUSED, true);
     cpu.status.set(CpuStatus::BREAK, false);
-    let status_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
+    let status_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
     #[cfg(test)]
     crate::cpu_test_bus::write_stack(status_sp, cpu.status.bits());
     ram[0x100 + usize::from(status_sp)] = cpu.status.bits();
@@ -914,9 +870,9 @@ fn nes_compare_value(register: u8, status: &mut CpuStatus, operand: u8) {
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rmw_read")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_rmw_read")
 )]
-fn nes_rmw_read(nes: &mut nes, address: u16) -> u8 {
+fn nes_rmw_read(nes: &mut Machine, address: u16) -> u8 {
     let value: u8 = nes_read_cpu(nes, address);
     nes_write_cpu(nes, address, value);
     value
@@ -952,27 +908,28 @@ fn nes_shift_register(register: &mut u8, status: &mut CpuStatus, operation: Shif
 }
 
 #[inline]
-fn nes_shift_memory(nes: &mut nes, address: u16, operation: ShiftOperation) {
+fn nes_shift_memory(nes: &mut Machine, address: u16, operation: ShiftOperation) {
     let value = nes_rmw_read(nes, address);
-    let (result, carry) = nes_shift_value(
-        value,
-        nes.nes_cpu.status.contains(CpuStatus::CARRY),
-        operation,
-    );
-    nes.nes_cpu.status.set(CpuStatus::CARRY, carry);
+    let (result, carry) =
+        nes_shift_value(value, nes.cpu.status.contains(CpuStatus::CARRY), operation);
+    nes.cpu.status.set(CpuStatus::CARRY, carry);
     nes_write_cpu(nes, address, result);
-    nes.nes_cpu.status.update_nz(result);
+    nes.cpu.status.update_nz(result);
 }
 
 #[inline]
-fn nes_rmw_shift_logic(nes: &mut nes, address: u16, shift: ShiftOperation, logic: LogicOperation) {
+fn nes_rmw_shift_logic(
+    nes: &mut Machine,
+    address: u16,
+    shift: ShiftOperation,
+    logic: LogicOperation,
+) {
     let value = nes_rmw_read(nes, address);
-    let (result, carry) =
-        nes_shift_value(value, nes.nes_cpu.status.contains(CpuStatus::CARRY), shift);
-    nes.nes_cpu.status.set(CpuStatus::CARRY, carry);
+    let (result, carry) = nes_shift_value(value, nes.cpu.status.contains(CpuStatus::CARRY), shift);
+    nes.cpu.status.set(CpuStatus::CARRY, carry);
     nes_write_cpu(nes, address, result);
-    let cpu = &mut nes.nes_cpu;
-    nes_logic_value(&mut cpu.A, &mut cpu.status, result, logic);
+    let cpu = &mut nes.cpu;
+    nes_logic_value(&mut cpu.a, &mut cpu.status, result, logic);
 }
 #[derive(Copy, Clone)]
 enum IncrementOperation {
@@ -1019,21 +976,21 @@ enum CpuRegister {
 }
 
 #[inline]
-fn nes_load_value(cpu: &mut crate::nes::nes_cpu, value: u8, register: CpuRegister) {
+fn nes_load_value(cpu: &mut crate::nes::Cpu, value: u8, register: CpuRegister) {
     let destination = match register {
-        CpuRegister::Accumulator => &mut cpu.A,
-        CpuRegister::X => &mut cpu.X,
-        CpuRegister::Y => &mut cpu.Y,
+        CpuRegister::Accumulator => &mut cpu.a,
+        CpuRegister::X => &mut cpu.x,
+        CpuRegister::Y => &mut cpu.y,
     };
     nes_transfer_register(destination, &mut cpu.status, value, true);
 }
 
 #[inline]
-fn nes_store_value(cpu: &crate::nes::nes_cpu, register: CpuRegister) -> u8 {
+fn nes_store_value(cpu: &crate::nes::Cpu, register: CpuRegister) -> u8 {
     let value = match register {
-        CpuRegister::Accumulator => cpu.A,
-        CpuRegister::X => cpu.X,
-        CpuRegister::Y => cpu.Y,
+        CpuRegister::Accumulator => cpu.a,
+        CpuRegister::X => cpu.x,
+        CpuRegister::Y => cpu.y,
     };
     value
 }
@@ -1044,25 +1001,25 @@ fn nes_set_flag(status: &mut CpuStatus, flag: u8, value: bool) {
 }
 
 #[inline]
-fn nes_increment_memory(nes: &mut nes, address: u16, operation: IncrementOperation) {
+fn nes_increment_memory(nes: &mut Machine, address: u16, operation: IncrementOperation) {
     let value = nes_increment_value(nes_rmw_read(nes, address), operation);
     nes_write_cpu(nes, address, value);
-    nes.nes_cpu.status.update_nz(value);
+    nes.cpu.status.update_nz(value);
 }
 
 #[inline]
-fn nes_rmw_rra(nes: &mut nes, address: u16) {
+fn nes_rmw_rra(nes: &mut Machine, address: u16) {
     let value = nes_rmw_read(nes, address);
     let (result, rotate_carry) = nes_shift_value(
         value,
-        nes.nes_cpu.status.contains(CpuStatus::CARRY),
+        nes.cpu.status.contains(CpuStatus::CARRY),
         ShiftOperation::Ror,
     );
-    nes.nes_cpu.status.set(CpuStatus::CARRY, rotate_carry);
+    nes.cpu.status.set(CpuStatus::CARRY, rotate_carry);
     nes_write_cpu(nes, address, result);
-    let cpu = &mut nes.nes_cpu;
+    let cpu = &mut nes.cpu;
     nes_arithmetic_value(
-        &mut cpu.A,
+        &mut cpu.a,
         &mut cpu.status,
         result,
         ArithmeticOperation::Adc,
@@ -1070,33 +1027,30 @@ fn nes_rmw_rra(nes: &mut nes, address: u16) {
 }
 
 #[inline]
-fn nes_rmw_dcp(nes: &mut nes, address: u16) {
+fn nes_rmw_dcp(nes: &mut Machine, address: u16) {
     let result = nes_increment_value(nes_rmw_read(nes, address), IncrementOperation::Decrement);
     nes_write_cpu(nes, address, result);
-    let cpu = &mut nes.nes_cpu;
-    nes_compare_value(cpu.A, &mut cpu.status, result);
+    let cpu = &mut nes.cpu;
+    nes_compare_value(cpu.a, &mut cpu.status, result);
 }
 
 #[inline]
-fn nes_rmw_isc(nes: &mut nes, address: u16) {
+fn nes_rmw_isc(nes: &mut Machine, address: u16) {
     let result = nes_increment_value(nes_rmw_read(nes, address), IncrementOperation::Increment);
     nes_write_cpu(nes, address, result);
-    let cpu = &mut nes.nes_cpu;
+    let cpu = &mut nes.cpu;
     nes_arithmetic_value(
-        &mut cpu.A,
+        &mut cpu.a,
         &mut cpu.status,
         result,
         ArithmeticOperation::Sbc,
     );
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_pla")
-)]
-fn nes_pla(nes: &mut nes, _address: u16) {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_pla"))]
+fn nes_pla(nes: &mut Machine, _address: u16) {
     nes_dummy_read(nes);
-    let cpu = &mut nes.nes_cpu;
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -1104,18 +1058,15 @@ fn nes_pla(nes: &mut nes, _address: u16) {
 }
 
 #[inline]
-fn nes_pla_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
-    cpu.SP = cpu.SP.wrapping_add(1);
-    cpu.A = nes_stack_read(bus, cpu.SP);
-    cpu.status.update_nz(cpu.A);
+fn nes_pla_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus) {
+    cpu.sp = cpu.sp.wrapping_add(1);
+    cpu.a = nes_stack_read(bus, cpu.sp);
+    cpu.status.update_nz(cpu.a);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_pha")
-)]
-fn nes_pha(nes: &mut nes, _address: u16) {
-    let cpu = &mut nes.nes_cpu;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_pha"))]
+fn nes_pha(nes: &mut Machine, _address: u16) {
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -1123,19 +1074,16 @@ fn nes_pha(nes: &mut nes, _address: u16) {
 }
 
 #[inline]
-fn nes_pha_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
-    let stack_pointer = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
-    nes_stack_write(bus, stack_pointer, cpu.A);
+fn nes_pha_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus) {
+    let stack_pointer = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
+    nes_stack_write(bus, stack_pointer, cpu.a);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_plp")
-)]
-fn nes_plp(nes: &mut nes, _address: u16) {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_plp"))]
+fn nes_plp(nes: &mut Machine, _address: u16) {
     nes_dummy_read(nes);
-    let cpu = &mut nes.nes_cpu;
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -1143,19 +1091,16 @@ fn nes_plp(nes: &mut nes, _address: u16) {
 }
 
 #[inline]
-fn nes_plp_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
-    cpu.SP = cpu.SP.wrapping_add(1);
-    cpu.status = CpuStatus::from_bits(nes_stack_read(bus, cpu.SP));
+fn nes_plp_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus) {
+    cpu.sp = cpu.sp.wrapping_add(1);
+    cpu.status = CpuStatus::from_bits(nes_stack_read(bus, cpu.sp));
     cpu.status.set(CpuStatus::UNUSED, true);
     cpu.status.set(CpuStatus::BREAK, false);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_php")
-)]
-fn nes_php(nes: &mut nes, _address: u16) {
-    let cpu = &mut nes.nes_cpu;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_php"))]
+fn nes_php(nes: &mut Machine, _address: u16) {
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -1163,97 +1108,88 @@ fn nes_php(nes: &mut nes, _address: u16) {
 }
 
 #[inline]
-fn nes_php_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
+fn nes_php_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus) {
     cpu.status.set(CpuStatus::UNUSED, true);
     cpu.status.set(CpuStatus::BREAK, true);
-    let stack_pointer = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
+    let stack_pointer = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
     nes_stack_write(bus, stack_pointer, cpu.status.bits());
 }
 #[inline]
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_branch")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_branch")
 )]
-fn nes_branch(nes: &mut nes, address: u16) {
+fn nes_branch(nes: &mut Machine, address: u16) {
     nes_dummy_read(nes);
-    let pc_old: u16 = nes.nes_cpu.PC;
-    nes.nes_cpu.PC = address;
-    nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(1);
-    if (nes.nes_cpu.PC ^ pc_old) >> 8 != 0 {
+    let pc_old: u16 = nes.cpu.pc;
+    nes.cpu.pc = address;
+    nes.cpu.cycles = nes.cpu.cycles.wrapping_add(1);
+    if (nes.cpu.pc ^ pc_old) >> 8 != 0 {
         nes_dummy_read(nes);
-        nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(1);
+        nes.cpu.cycles = nes.cpu.cycles.wrapping_add(1);
     }
 }
 #[inline]
-fn nes_branch_if(nes: &mut nes, address: u16, condition: bool) {
+fn nes_branch_if(nes: &mut Machine, address: u16, condition: bool) {
     if condition {
         nes_branch(nes, address);
     }
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_brk")
-)]
-fn nes_brk(nes: &mut nes, _address: u16) {
-    let cpu = &mut nes.nes_cpu;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_brk"))]
+fn nes_brk(nes: &mut Machine, _address: u16) {
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
     nes_brk_parts(cpu, &mut bus);
     drop(bus);
-    nes.nes_cpu.PC = nes_readw_cpu(nes, NES_VERCTOR_IRQBRK as u16);
+    nes.cpu.pc = nes_readw_cpu(nes, NES_VERCTOR_IRQBRK as u16);
 }
 
 #[inline]
-fn nes_brk_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
-    cpu.PC = cpu.PC.wrapping_add(1);
-    let high_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
-    nes_stack_write(bus, high_sp, (cpu.PC >> 8) as u8);
-    let low_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
-    nes_stack_write(bus, low_sp, cpu.PC as u8);
+fn nes_brk_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus) {
+    cpu.pc = cpu.pc.wrapping_add(1);
+    let high_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
+    nes_stack_write(bus, high_sp, (cpu.pc >> 8) as u8);
+    let low_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
+    nes_stack_write(bus, low_sp, cpu.pc as u8);
     cpu.status.set(CpuStatus::BREAK, true);
-    let status_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
+    let status_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
     nes_stack_write(bus, status_sp, cpu.status.bits());
     cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rti")
-)]
-fn nes_rti(nes: &mut nes, _address: u16) {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_rti"))]
+fn nes_rti(nes: &mut Machine, _address: u16) {
     nes_dummy_read(nes);
-    let cpu = &mut nes.nes_cpu;
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
-    cpu.PC = nes_rti_parts(cpu, &mut bus);
+    cpu.pc = nes_rti_parts(cpu, &mut bus);
 }
 
 #[inline]
-fn nes_rti_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) -> u16 {
-    cpu.SP = cpu.SP.wrapping_add(1);
-    cpu.status = CpuStatus::from_bits(nes_stack_read(bus, cpu.SP));
+fn nes_rti_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus) -> u16 {
+    cpu.sp = cpu.sp.wrapping_add(1);
+    cpu.status = CpuStatus::from_bits(nes_stack_read(bus, cpu.sp));
     cpu.status.set(CpuStatus::UNUSED, true);
-    cpu.SP = cpu.SP.wrapping_add(1);
-    let low = nes_stack_read(bus, cpu.SP);
-    cpu.SP = cpu.SP.wrapping_add(1);
-    let high = nes_stack_read(bus, cpu.SP);
+    cpu.sp = cpu.sp.wrapping_add(1);
+    let low = nes_stack_read(bus, cpu.sp);
+    cpu.sp = cpu.sp.wrapping_add(1);
+    let high = nes_stack_read(bus, cpu.sp);
     (u16::from(high) << 8) | u16::from(low)
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_jsr")
-)]
-fn nes_jsr(nes: &mut nes, address: u16) {
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_jsr"))]
+fn nes_jsr(nes: &mut Machine, address: u16) {
     nes_dummy_read(nes);
-    let cpu = &mut nes.nes_cpu;
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -1261,48 +1197,42 @@ fn nes_jsr(nes: &mut nes, address: u16) {
 }
 
 #[inline]
-fn nes_jsr_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus, address: u16) {
-    let return_address = cpu.PC.wrapping_sub(1);
-    let high_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
+fn nes_jsr_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus, address: u16) {
+    let return_address = cpu.pc.wrapping_sub(1);
+    let high_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
     nes_stack_write(bus, high_sp, (return_address >> 8) as u8);
-    let low_sp = cpu.SP;
-    cpu.SP = cpu.SP.wrapping_sub(1);
+    let low_sp = cpu.sp;
+    cpu.sp = cpu.sp.wrapping_sub(1);
     nes_stack_write(bus, low_sp, return_address as u8);
-    cpu.PC = address;
+    cpu.pc = address;
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rts")
-)]
-fn nes_rts(nes: &mut nes, _address: u16) {
-    let cpu = &mut nes.nes_cpu;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_rts"))]
+fn nes_rts(nes: &mut Machine, _address: u16) {
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
-    cpu.PC = nes_rts_parts(cpu, &mut bus);
+    cpu.pc = nes_rts_parts(cpu, &mut bus);
     drop(bus);
     nes_dummy_read(nes);
     nes_dummy_read(nes);
-    nes.nes_cpu.PC = nes.nes_cpu.PC.wrapping_add(1);
+    nes.cpu.pc = nes.cpu.pc.wrapping_add(1);
 }
 
 #[inline]
-fn nes_rts_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) -> u16 {
-    cpu.SP = cpu.SP.wrapping_add(1);
-    let low = nes_stack_read(bus, cpu.SP);
-    cpu.SP = cpu.SP.wrapping_add(1);
-    let high = nes_stack_read(bus, cpu.SP);
+fn nes_rts_parts(cpu: &mut crate::nes::Cpu, bus: &mut impl CpuBus) -> u16 {
+    cpu.sp = cpu.sp.wrapping_add(1);
+    let low = nes_stack_read(bus, cpu.sp);
+    cpu.sp = cpu.sp.wrapping_add(1);
+    let high = nes_stack_read(bus, cpu.sp);
     (u16::from(high) << 8) | u16::from(low)
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_jmp")
-)]
-fn nes_jmp(nes: &mut nes, address: u16) {
-    nes.nes_cpu.PC = address;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_jmp"))]
+fn nes_jmp(nes: &mut Machine, address: u16) {
+    nes.cpu.pc = address;
 }
 #[inline]
 fn nes_bit_value(accumulator: u8, status: &mut CpuStatus, operand: u8) {
@@ -1312,18 +1242,15 @@ fn nes_bit_value(accumulator: u8, status: &mut CpuStatus, operand: u8) {
 }
 
 #[inline]
-fn nes_bit_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    nes_bit_value(cpu.A, &mut cpu.status, operand);
+fn nes_bit_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    nes_bit_value(cpu.a, &mut cpu.status, operand);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_nop")
-)]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_nop"))]
 fn nes_nop(_address: u16) {}
 #[inline]
-fn nes_sax_value(cpu: &crate::nes::nes_cpu) -> u8 {
-    cpu.A & cpu.X
+fn nes_sax_value(cpu: &crate::nes::Cpu) -> u8 {
+    cpu.a & cpu.x
 }
 #[inline]
 fn nes_lax_value(accumulator: &mut u8, x: &mut u8, status: &mut CpuStatus, operand: u8) {
@@ -1333,53 +1260,49 @@ fn nes_lax_value(accumulator: &mut u8, x: &mut u8, status: &mut CpuStatus, opera
 }
 
 #[inline]
-fn nes_lax_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    nes_lax_value(&mut cpu.A, &mut cpu.X, &mut cpu.status, operand);
+fn nes_lax_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    nes_lax_value(&mut cpu.a, &mut cpu.x, &mut cpu.status, operand);
 }
 #[inline]
-fn nes_anc_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    cpu.A &= operand;
-    cpu.status.update_nz(cpu.A);
-    cpu.status.set(CpuStatus::CARRY, cpu.A & 0x80 != 0);
+fn nes_anc_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    cpu.a &= operand;
+    cpu.status.update_nz(cpu.a);
+    cpu.status.set(CpuStatus::CARRY, cpu.a & 0x80 != 0);
 }
 #[inline]
-fn nes_alr_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    cpu.A &= operand;
-    cpu.status.set(CpuStatus::CARRY, cpu.A & 1 != 0);
-    cpu.A >>= 1;
-    cpu.status.update_nz(cpu.A);
+fn nes_alr_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    cpu.a &= operand;
+    cpu.status.set(CpuStatus::CARRY, cpu.a & 1 != 0);
+    cpu.a >>= 1;
+    cpu.status.update_nz(cpu.a);
 }
 #[inline]
-fn nes_arr_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    cpu.A &= operand;
-    cpu.A = (cpu.A >> 1) | (u8::from(cpu.status.contains(CpuStatus::CARRY)) << 7);
-    cpu.status.update_nz(cpu.A);
-    cpu.status.set(CpuStatus::CARRY, cpu.A & 0x40 != 0);
+fn nes_arr_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    cpu.a &= operand;
+    cpu.a = (cpu.a >> 1) | (u8::from(cpu.status.contains(CpuStatus::CARRY)) << 7);
+    cpu.status.update_nz(cpu.a);
+    cpu.status.set(CpuStatus::CARRY, cpu.a & 0x40 != 0);
     cpu.status
-        .set(CpuStatus::OVERFLOW, ((cpu.A >> 5) ^ (cpu.A >> 6)) & 1 != 0);
+        .set(CpuStatus::OVERFLOW, ((cpu.a >> 5) ^ (cpu.a >> 6)) & 1 != 0);
 }
 #[inline]
-fn nes_xaa_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    cpu.A &= cpu.X & operand;
-    cpu.status.update_nz(cpu.A);
+fn nes_xaa_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    cpu.a &= cpu.x & operand;
+    cpu.status.update_nz(cpu.a);
 }
 #[inline]
-fn nes_axs_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    let data = u16::from(cpu.A & cpu.X).wrapping_sub(u16::from(operand));
-    cpu.X = data as u8;
-    cpu.status.update_nz(cpu.X);
+fn nes_axs_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    let data = u16::from(cpu.a & cpu.x).wrapping_sub(u16::from(operand));
+    cpu.x = data as u8;
+    cpu.status.update_nz(cpu.x);
     cpu.status.set(CpuStatus::CARRY, data & 0x8000 == 0);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_ahx")
-)]
-fn nes_ahx(nes: &mut nes, address: u16) {
-    let base_address: u16 = address.wrapping_sub(u16::from(nes.nes_cpu.Y));
-    let value: u8 = (u16::from(nes.nes_cpu.A)
-        & u16::from(nes.nes_cpu.X)
-        & (base_address >> 8).wrapping_add(1)) as u8;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_ahx"))]
+fn nes_ahx(nes: &mut Machine, address: u16) {
+    let base_address: u16 = address.wrapping_sub(u16::from(nes.cpu.y));
+    let value: u8 =
+        (u16::from(nes.cpu.a) & u16::from(nes.cpu.x) & (base_address >> 8).wrapping_add(1)) as u8;
     if address >> 8 != base_address >> 8 {
         nes_write_cpu(nes, (u16::from(value) << 8) | (address & 0xff), value);
     } else {
@@ -1387,13 +1310,10 @@ fn nes_ahx(nes: &mut nes, address: u16) {
     };
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_shy")
-)]
-fn nes_shy(nes: &mut nes, base_address: u16) {
-    let address: u16 = base_address.wrapping_add(u16::from(nes.nes_cpu.X));
-    let value: u8 = (u16::from(nes.nes_cpu.Y) & (base_address >> 8).wrapping_add(1)) as u8;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_shy"))]
+fn nes_shy(nes: &mut Machine, base_address: u16) {
+    let address: u16 = base_address.wrapping_add(u16::from(nes.cpu.x));
+    let value: u8 = (u16::from(nes.cpu.y) & (base_address >> 8).wrapping_add(1)) as u8;
     if address >> 8 != base_address >> 8 {
         nes_write_cpu(nes, (u16::from(value) << 8) | (address & 0xff), value);
     } else {
@@ -1401,13 +1321,10 @@ fn nes_shy(nes: &mut nes, base_address: u16) {
     };
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_shx")
-)]
-fn nes_shx(nes: &mut nes, base_address: u16) {
-    let address: u16 = base_address.wrapping_add(u16::from(nes.nes_cpu.Y));
-    let value: u8 = (u16::from(nes.nes_cpu.X) & (base_address >> 8).wrapping_add(1)) as u8;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_shx"))]
+fn nes_shx(nes: &mut Machine, base_address: u16) {
+    let address: u16 = base_address.wrapping_add(u16::from(nes.cpu.y));
+    let value: u8 = (u16::from(nes.cpu.x) & (base_address >> 8).wrapping_add(1)) as u8;
     if address >> 8 != base_address >> 8 {
         nes_write_cpu(nes, (u16::from(value) << 8) | (address & 0xff), value);
     } else {
@@ -1415,14 +1332,11 @@ fn nes_shx(nes: &mut nes, base_address: u16) {
     };
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nesas")
-)]
-fn nesas(nes: &mut nes, address: u16) {
-    let base_address: u16 = address.wrapping_sub(u16::from(nes.nes_cpu.Y));
-    nes.nes_cpu.SP = nes.nes_cpu.A & nes.nes_cpu.X;
-    let value: u8 = (u16::from(nes.nes_cpu.SP) & (base_address >> 8).wrapping_add(1)) as u8;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nesas"))]
+fn nesas(nes: &mut Machine, address: u16) {
+    let base_address: u16 = address.wrapping_sub(u16::from(nes.cpu.y));
+    nes.cpu.sp = nes.cpu.a & nes.cpu.x;
+    let value: u8 = (u16::from(nes.cpu.sp) & (base_address >> 8).wrapping_add(1)) as u8;
     if address >> 8 != base_address >> 8 {
         nes_write_cpu(nes, (u16::from(value) << 8) | (address & 0xff), value);
     } else {
@@ -1430,51 +1344,45 @@ fn nesas(nes: &mut nes, address: u16) {
     };
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_las")
-)]
-fn nes_las_cpu(cpu: &mut crate::nes::nes_cpu, operand: u8) {
-    cpu.SP = operand & cpu.SP;
-    cpu.X = cpu.SP;
-    cpu.A = cpu.X;
-    cpu.status.update_nz(cpu.A);
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_las"))]
+fn nes_las_cpu(cpu: &mut crate::nes::Cpu, operand: u8) {
+    cpu.sp = operand & cpu.sp;
+    cpu.x = cpu.sp;
+    cpu.a = cpu.x;
+    cpu.status.update_nz(cpu.a);
 }
 #[inline]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_nmi")
-)]
-fn nes_nmi(nes: &mut nes) {
-    let cpu = &mut nes.nes_cpu;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.cpu.nes_nmi"))]
+fn nes_nmi(nes: &mut Machine) {
+    let cpu = &mut nes.cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
-    nes_push_nmi_state(&mut cpu.SP, cpu.PC, &mut cpu.status, &mut bus);
+    nes_push_nmi_state(&mut cpu.sp, cpu.pc, &mut cpu.status, &mut bus);
     drop(bus);
-    nes.nes_cpu.PC = nes_readw_cpu(nes, NES_VERCTOR_NMI as u16);
-    nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+    nes.cpu.pc = nes_readw_cpu(nes, NES_VERCTOR_NMI as u16);
+    nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
     nes_mapper_cpu_tick(nes, 7_u16);
 }
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_cpu_irq")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_cpu_irq")
 )]
-pub(crate) fn nes_cpu_irq(nes: &mut nes) {
-    nes_cpu_irq_state(&mut nes.nes_cpu);
+pub(crate) fn nes_cpu_irq(nes: &mut Machine) {
+    nes_cpu_irq_state(&mut nes.cpu);
 }
 
 #[inline]
-fn nes_cpu_irq_state(cpu: &mut crate::nes::nes_cpu) {
+fn nes_cpu_irq_state(cpu: &mut crate::nes::Cpu) {
     cpu.irq_pending = 1_u8;
 }
-pub(crate) fn nes_cpu_reset(nes: &mut nes) {
-    nes.nes_cpu.prefetch_enabled = nes.bus.host.supports_prefetch();
-    nes.nes_cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
-    nes.nes_cpu.SP = nes.nes_cpu.SP.wrapping_sub(3);
+pub(crate) fn nes_cpu_reset(nes: &mut Machine) {
+    nes.cpu.prefetch_enabled = nes.bus.host.supports_prefetch();
+    nes.cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
+    nes.cpu.sp = nes.cpu.sp.wrapping_sub(3);
     nes_write_cpu(nes, 0x4015_u16, 0_u8);
-    nes.nes_cpu.PC = nes_readw_cpu(nes, NES_VERCTOR_RESET as u16);
-    nes.nes_cpu.cycles = 7_u16;
+    nes.cpu.pc = nes_readw_cpu(nes, NES_VERCTOR_RESET as u16);
+    nes.cpu.cycles = 7_u16;
 }
 
 #[cfg(test)]
@@ -1577,9 +1485,9 @@ mod bus_callback_tests {
     static BUS_NO_PREFETCH: MockBusHost = MockBusHost { prefetch: false };
     static BUS_PREFETCH: MockBusHost = MockBusHost { prefetch: true };
 
-    fn install_bus(nes: &mut nes::nes<'_>, bus: &Rc<RefCell<MockBus>>, prefetch: bool) {
+    fn install_bus(nes: &mut nes::Machine<'_>, bus: &Rc<RefCell<MockBus>>, prefetch: bool) {
         ACTIVE_BUS.with(|slot| slot.replace(Some(Rc::clone(bus))));
-        nes.nes_cpu.prefetch_enabled = prefetch;
+        nes.cpu.prefetch_enabled = prefetch;
         nes.bus = crate::bus::BusCallbacks {
             host: if prefetch {
                 &BUS_PREFETCH
@@ -1591,7 +1499,7 @@ mod bus_callback_tests {
         };
     }
 
-    fn new_context() -> alloc::boxed::Box<nes::nes<'static>> {
+    fn new_context() -> alloc::boxed::Box<nes::Machine<'static>> {
         nes::nes_init()
     }
 
@@ -1605,8 +1513,8 @@ mod bus_callback_tests {
             memory.initialize(0x8001, 0x42);
             memory.initialize(0x0042, 0x81);
         }
-        nes.nes_cpu.PC = 0x8000;
-        nes.nes_cpu.cycles = 0;
+        nes.cpu.pc = 0x8000;
+        nes.cpu.cycles = 0;
         let _active = crate::cpu_test_bus::activate(&bus);
         // SAFETY: active flat bus handles every CPU-visible access.
         super::nes_opcode(&mut nes, 1);
@@ -1644,9 +1552,9 @@ mod bus_callback_tests {
             ]
         );
         assert_eq!(memory.memory[0x42], 0x02);
-        assert!(nes.nes_cpu.status.contains(CpuStatus::CARRY));
-        assert!(!nes.nes_cpu.status.contains(CpuStatus::NEGATIVE));
-        assert!(!nes.nes_cpu.status.contains(CpuStatus::ZERO));
+        assert!(nes.cpu.status.contains(CpuStatus::CARRY));
+        assert!(!nes.cpu.status.contains(CpuStatus::NEGATIVE));
+        assert!(!nes.cpu.status.contains(CpuStatus::ZERO));
         drop(memory);
         nes::nes_deinit(nes);
     }
@@ -1667,10 +1575,10 @@ mod bus_callback_tests {
                 memory.initialize(0x8001, 0x42);
                 memory.initialize(0x0042, initial);
             }
-            nes.nes_cpu.PC = 0x8000;
-            nes.nes_cpu.cycles = 0;
-            nes.nes_cpu.A = if opcode == 0xc7 { 0x04 } else { 0x01 };
-            nes.nes_cpu.status = CpuStatus::from_bits(if opcode == 0x67 {
+            nes.cpu.pc = 0x8000;
+            nes.cpu.cycles = 0;
+            nes.cpu.a = if opcode == 0xc7 { 0x04 } else { 0x01 };
+            nes.cpu.status = CpuStatus::from_bits(if opcode == 0x67 {
                 CpuStatus::CARRY
             } else {
                 CpuStatus::UNUSED
@@ -1733,19 +1641,19 @@ mod bus_callback_tests {
                 memory.initialize(0x8001, if opcode == 0xb5 { 0xfe } else { 0xff });
                 memory.initialize(0x0001, value);
             }
-            nes.nes_cpu.PC = 0x8000;
-            nes.nes_cpu.cycles = 0;
-            nes.nes_cpu.A = if expected_write { 0 } else { 0x11 };
-            nes.nes_cpu.X = if opcode == 0x96 { value } else { 0 };
-            nes.nes_cpu.Y = 0;
+            nes.cpu.pc = 0x8000;
+            nes.cpu.cycles = 0;
+            nes.cpu.a = if expected_write { 0 } else { 0x11 };
+            nes.cpu.x = if opcode == 0x96 { value } else { 0 };
+            nes.cpu.y = 0;
             match index_register {
-                CpuRegister::X => nes.nes_cpu.X = index,
-                CpuRegister::Y => nes.nes_cpu.Y = index,
+                CpuRegister::X => nes.cpu.x = index,
+                CpuRegister::Y => nes.cpu.y = index,
                 CpuRegister::Accumulator => unreachable!(),
             }
             // STX source differs from its Y index.
             if expected_write {
-                nes.nes_cpu.X = value;
+                nes.cpu.x = value;
             }
             let _active = crate::cpu_test_bus::activate(&bus);
             // SAFETY: active flat bus handles every CPU-visible access.
@@ -1771,10 +1679,10 @@ mod bus_callback_tests {
             });
             assert_eq!(bus.borrow().accesses, expected, "opcode {opcode:#04x}");
             if opcode == 0xb5 {
-                assert_eq!(nes.nes_cpu.A, value);
-                assert!(nes.nes_cpu.status.contains(CpuStatus::NEGATIVE));
+                assert_eq!(nes.cpu.a, value);
+                assert!(nes.cpu.status.contains(CpuStatus::NEGATIVE));
             } else if opcode == 0xb6 {
-                assert_eq!(nes.nes_cpu.X, value);
+                assert_eq!(nes.cpu.x, value);
             }
             nes::nes_deinit(nes);
         }
@@ -1783,16 +1691,16 @@ mod bus_callback_tests {
     #[test]
     fn nmi_state_push_uses_disjoint_order_and_wrapping_stack() {
         let mut cpu = crate::nes::nes_init();
-        cpu.nes_cpu.SP = 0;
-        cpu.nes_cpu.PC = 0x8123;
-        cpu.nes_cpu.status = CpuStatus::from_bits(CpuStatus::BREAK | CpuStatus::CARRY);
+        cpu.cpu.sp = 0;
+        cpu.cpu.pc = 0x8123;
+        cpu.cpu.status = CpuStatus::from_bits(CpuStatus::BREAK | CpuStatus::CARRY);
         let bus = Rc::new(RefCell::new(crate::cpu_test_bus::FlatBus::new()));
         let _active = crate::cpu_test_bus::activate(&bus);
-        let state = &mut cpu.nes_cpu;
+        let state = &mut cpu.cpu;
         let mut memory = CpuRamBus {
             ram: &mut cpu.cpu_ram,
         };
-        super::nes_push_nmi_state(&mut state.SP, state.PC, &mut state.status, &mut memory);
+        super::nes_push_nmi_state(&mut state.sp, state.pc, &mut state.status, &mut memory);
         drop(memory);
         drop(_active);
 
@@ -1817,11 +1725,11 @@ mod bus_callback_tests {
                 },
             ]
         );
-        assert_eq!(cpu.nes_cpu.SP, 0xfd);
-        assert!(cpu.nes_cpu.status.contains(CpuStatus::UNUSED));
-        assert!(!cpu.nes_cpu.status.contains(CpuStatus::BREAK));
-        assert!(cpu.nes_cpu.status.contains(CpuStatus::INTERRUPT_DISABLE));
-        assert!(cpu.nes_cpu.status.contains(CpuStatus::CARRY));
+        assert_eq!(cpu.cpu.sp, 0xfd);
+        assert!(cpu.cpu.status.contains(CpuStatus::UNUSED));
+        assert!(!cpu.cpu.status.contains(CpuStatus::BREAK));
+        assert!(cpu.cpu.status.contains(CpuStatus::INTERRUPT_DISABLE));
+        assert!(cpu.cpu.status.contains(CpuStatus::CARRY));
         drop(memory);
         nes::nes_deinit(cpu);
     }
@@ -1833,23 +1741,23 @@ mod bus_callback_tests {
         assert!(nes_prg_bank_slice(&nes, 4).is_none());
         assert_eq!(nes_prg_bank_byte(&nes, 0, 0), None);
 
-        nes.nes_cpu.prg_banks[0] = crate::nes::PrgBank::Rom(0);
+        nes.cpu.prg_banks[0] = crate::nes::PrgBank::Rom(0);
         assert!(nes_prg_bank_slice(&nes, 0).is_none());
 
         #[cfg(feature = "mapper-all")]
         {
-            nes.nes_mapper.state.select(31);
+            nes.mapper.state.select(31);
             // SAFETY: mapper 31 was just selected.
-            let last_bank = unsafe { &mut nes.nes_mapper.state.mapper31().prg_buf[3 * 0x2000..] };
+            let last_bank = unsafe { &mut nes.mapper.state.mapper31().prg_buf[3 * 0x2000..] };
             last_bank.fill(0x5a);
-            nes.nes_cpu.prg_banks[3] = crate::nes::PrgBank::Mapper31(3);
+            nes.cpu.prg_banks[3] = crate::nes::PrgBank::Mapper31(3);
             let bank = nes_prg_bank_slice(&nes, 3).expect("last Mapper 31 bank");
             assert_eq!(bank.len(), 0x2000);
             assert_eq!(bank[0], 0x5a);
             assert_eq!(nes_prg_bank_byte(&nes, 3, 0x1fff), Some(0x5a));
             assert_eq!(nes_prg_bank_byte(&nes, 3, 0x2000), None);
 
-            nes.nes_cpu.prg_banks[3] = crate::nes::PrgBank::Mapper31(4);
+            nes.cpu.prg_banks[3] = crate::nes::PrgBank::Mapper31(4);
             assert!(nes_prg_bank_slice(&nes, 3).is_none());
         }
 
@@ -1886,12 +1794,12 @@ mod bus_callback_tests {
             ram_writes: Vec::new(),
         }));
         let mut nes = new_context();
-        nes.nes_rom.prg_rom_size = 4;
+        nes.rom.prg_rom_size = 4;
         install_bus(&mut *nes, &bus, false);
 
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
         assert!(matches!(
-            nes.nes_cpu.prg_banks[0],
+            nes.cpu.prg_banks[0],
             crate::nes::PrgBank::Unmapped
         ));
         assert_eq!(nes.prg_offsets[0], 8192);
@@ -1907,20 +1815,20 @@ mod bus_callback_tests {
         assert_eq!(*bus.borrow().prg_reads.last().unwrap(), 16389);
         assert_eq!(*bus.borrow().ram_reads.last().unwrap(), 5);
 
-        nes.nes_cpu.cycles = 0;
+        nes.cpu.cycles = 0;
         nes_write_cpu(&mut *nes, 0x4014, 0x80);
-        assert_eq!(nes.nes_cpu.cycles, 513);
+        assert_eq!(nes.cpu.cycles, 513);
         for index in 0..256 {
-            assert_eq!(nes.nes_ppu.oam.read(index as u8), 0x12);
+            assert_eq!(nes.ppu.oam.read(index as u8), 0x12);
         }
 
         for (index, byte) in bus.borrow_mut().ram.iter_mut().enumerate() {
             *byte = index as u8;
         }
         nes_write_cpu(&mut *nes, 0x4014, 0x60);
-        assert_eq!(nes.nes_cpu.cycles, 1027);
+        assert_eq!(nes.cpu.cycles, 1027);
         for index in 0..256 {
-            assert_eq!(nes.nes_ppu.oam.read(index as u8), index as u8);
+            assert_eq!(nes.ppu.oam.read(index as u8), index as u8);
         }
         assert_eq!(bus.borrow().prg_reads.len(), 2 + 1 + 256);
         assert_eq!(bus.borrow().ram_reads.len(), 1 + 256);
@@ -1947,13 +1855,13 @@ mod bus_callback_tests {
         let bus = prefetch_bus(true);
         let mut nes = new_context();
         install_bus(&mut nes, &bus, true);
-        nes.nes_cpu.prefetch_enabled = false;
+        nes.cpu.prefetch_enabled = false;
         super::nes_cpu_reset(&mut nes);
-        assert!(nes.nes_cpu.prefetch_enabled);
+        assert!(nes.cpu.prefetch_enabled);
         install_bus(&mut nes, &bus, false);
-        nes.nes_cpu.prefetch_enabled = true;
+        nes.cpu.prefetch_enabled = true;
         super::nes_cpu_reset(&mut nes);
-        assert!(!nes.nes_cpu.prefetch_enabled);
+        assert!(!nes.cpu.prefetch_enabled);
         nes::nes_deinit(nes);
     }
 
@@ -1961,7 +1869,7 @@ mod bus_callback_tests {
     fn inline_ram_reads_keep_mirrors_and_vector_bus_override() {
         let mut nes = new_context();
         nes.cpu_ram[7] = 0x42;
-        nes.nes_cpu.fetch_bytes[7] = 0xff;
+        nes.cpu.fetch_bytes[7] = 0xff;
         for address in [7, 0x807, 0x1007, 0x1807] {
             assert_eq!(nes_read_cpu(&mut nes, address), 0x42);
         }
@@ -1979,28 +1887,28 @@ mod bus_callback_tests {
     fn prg_prefetch_hit_skips_callback_and_rom_data_read_keeps_line() {
         let bus = prefetch_bus(true);
         let mut nes = new_context();
-        nes.nes_rom.prg_rom_size = 4;
+        nes.rom.prg_rom_size = 4;
         install_bus(&mut *nes, &bus, true);
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
-        nes.nes_cpu.PC = 0x8001;
+        nes.cpu.pc = 0x8001;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
-        assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
+        assert_eq!(nes.cpu.fetch_base, 0x8000);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert!(bus.borrow().prg_reads.is_empty());
 
-        nes.nes_cpu.PC = 0x8002;
+        nes.cpu.pc = 0x8002;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8001), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert!(bus.borrow().prg_reads.is_empty());
 
-        nes.nes_cpu.PC = 0x9000;
+        nes.cpu.pc = 0x9000;
         assert_eq!(nes_read_cpu(&mut *nes, 0x9000), 0x11);
         assert_eq!(bus.borrow().prg_reads, [12288]);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
-        assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
+        assert_eq!(nes.cpu.fetch_base, 0x8000);
 
-        nes.nes_cpu.PC = 0x8003;
+        nes.cpu.pc = 0x8003;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8002), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert!(bus.borrow().prg_reads.len() == 1);
@@ -2011,32 +1919,32 @@ mod bus_callback_tests {
     fn prg_prefetch_fallback_retries_and_bank_remap_invalidates() {
         let bus = prefetch_bus(false);
         let mut nes = new_context();
-        nes.nes_rom.prg_rom_size = 4;
+        nes.rom.prg_rom_size = 4;
         install_bus(&mut *nes, &bus, true);
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
-        nes.nes_cpu.PC = 0x8001;
+        nes.cpu.pc = 0x8001;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
-        assert_eq!(nes.nes_cpu.fetch_base, 0);
+        assert_eq!(nes.cpu.fetch_base, 0);
         assert_eq!(bus.borrow().prg_prefetches, [8192]);
         assert_eq!(bus.borrow().prg_reads, [8192]);
 
         bus.borrow_mut().allow_prefetch = true;
-        nes.nes_cpu.PC = 0x8001;
+        nes.cpu.pc = 0x8001;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
-        assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
+        assert_eq!(nes.cpu.fetch_base, 0x8000);
         assert_eq!(bus.borrow().prg_prefetches, [8192, 8192]);
         assert_eq!(bus.borrow().prg_reads, [8192]);
 
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
-        assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
-        nes.nes_cpu.PC = 0x8002;
+        assert_eq!(nes.cpu.fetch_base, 0x8000);
+        nes.cpu.pc = 0x8002;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8001), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192, 8192]);
 
         nes_mapper::nes_load_prgrom_8k(0, 2, &mut *nes);
-        assert_eq!(nes.nes_cpu.fetch_base, 0);
-        nes.nes_cpu.PC = 0x8001;
+        assert_eq!(nes.cpu.fetch_base, 0);
+        nes.cpu.pc = 0x8001;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x12);
         assert_eq!(bus.borrow().prg_prefetches, [8192, 8192, 16384]);
         nes::nes_deinit(nes);
@@ -2046,22 +1954,22 @@ mod bus_callback_tests {
     fn failed_prefetch_cannot_keep_stale_valid_tag_after_partial_copy() {
         let bus = prefetch_bus(true);
         let mut nes = new_context();
-        nes.nes_rom.prg_rom_size = 4;
+        nes.rom.prg_rom_size = 4;
         install_bus(&mut *nes, &bus, true);
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
-        nes.nes_cpu.PC = 0x8001;
+        nes.cpu.pc = 0x8001;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
-        assert_eq!(nes.nes_cpu.fetch_base, 0x8000);
+        assert_eq!(nes.cpu.fetch_base, 0x8000);
 
         bus.borrow_mut().allow_prefetch = false;
         bus.borrow_mut().clobber_failed_prefetch = true;
-        nes.nes_cpu.PC = 0x8011;
+        nes.cpu.pc = 0x8011;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8010), 0x11);
-        assert_eq!(nes.nes_cpu.fetch_base, 0);
+        assert_eq!(nes.cpu.fetch_base, 0);
         assert_eq!(bus.borrow().prg_reads, [8192 + 0x10]);
 
-        nes.nes_cpu.PC = 0x9000;
+        nes.cpu.pc = 0x9000;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8000), 0x11);
         assert_eq!(bus.borrow().prg_reads, [8192 + 0x10, 8192]);
         nes::nes_deinit(nes);
@@ -2071,17 +1979,17 @@ mod bus_callback_tests {
     fn prg_prefetch_handles_sector_edge_and_writable_ram_without_cache() {
         let bus = prefetch_bus(true);
         let mut nes = new_context();
-        nes.nes_rom.prg_rom_size = 4;
+        nes.rom.prg_rom_size = 4;
         install_bus(&mut *nes, &bus, true);
         nes_mapper::nes_load_prgrom_8k(0, 1, &mut *nes);
 
-        nes.nes_cpu.PC = 0x81f1;
+        nes.cpu.pc = 0x81f1;
         assert_eq!(nes_read_cpu(&mut *nes, 0x81f0), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192 + 0x1f0]);
-        nes.nes_cpu.PC = 0x8200;
+        nes.cpu.pc = 0x8200;
         assert_eq!(nes_read_cpu(&mut *nes, 0x81ff), 0x11);
         assert_eq!(bus.borrow().prg_prefetches.len(), 1);
-        nes.nes_cpu.PC = 0x8201;
+        nes.cpu.pc = 0x8201;
         assert_eq!(nes_read_cpu(&mut *nes, 0x8200), 0x11);
         assert_eq!(bus.borrow().prg_prefetches, [8192 + 0x1f0, 8192 + 0x200]);
 
@@ -2108,10 +2016,10 @@ mod bus_callback_tests {
             ram_writes: Vec::new(),
         }));
         let mut nes = new_context();
-        nes.nes_rom.mapper_number = 1;
-        nes.nes_mapper.state.select(1);
+        nes.rom.mapper_number = 1;
+        nes.mapper.state.select(1);
         // SAFETY: mapper 1 was just selected.
-        unsafe { nes.nes_mapper.state.mapper1().prg_bank = 0x10 };
+        unsafe { nes.mapper.state.mapper1().prg_bank = 0x10 };
         install_bus(&mut *nes, &bus, false);
 
         assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0);
@@ -2120,48 +2028,48 @@ mod bus_callback_tests {
         assert!(bus.borrow().ram_writes.is_empty());
 
         // SAFETY: mapper 1 is selected.
-        unsafe { nes.nes_mapper.state.mapper1().prg_bank = 0 };
+        unsafe { nes.mapper.state.mapper1().prg_bank = 0 };
         assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0x5a);
         nes_write_cpu(&mut *nes, 0x6001, 0x33);
         assert_eq!(bus.borrow().ram_writes, [(1, 0x33)]);
         assert_eq!(bus.borrow().ram[1], 0x33);
-        assert_eq!(nes.nes_rom.sram_dirty, 1);
+        assert_eq!(nes.rom.sram_dirty, 1);
         nes::nes_deinit(nes);
     }
 }
-pub(crate) fn nes_cpu_init(nes: &mut nes) {
-    nes.nes_cpu.status = CpuStatus::from_bits(0_u8);
-    nes.nes_cpu.Y = nes.nes_cpu.status.bits();
-    nes.nes_cpu.X = nes.nes_cpu.Y;
-    nes.nes_cpu.A = nes.nes_cpu.X;
-    nes.nes_cpu.status = CpuStatus::from_bits(0_u8);
-    nes.nes_cpu.status.set(CpuStatus::UNUSED, true);
-    nes.nes_cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
-    nes.nes_cpu.SP = 0_u8;
+pub(crate) fn nes_cpu_init(nes: &mut Machine) {
+    nes.cpu.status = CpuStatus::from_bits(0_u8);
+    nes.cpu.y = nes.cpu.status.bits();
+    nes.cpu.x = nes.cpu.y;
+    nes.cpu.a = nes.cpu.x;
+    nes.cpu.status = CpuStatus::from_bits(0_u8);
+    nes.cpu.status.set(CpuStatus::UNUSED, true);
+    nes.cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);
+    nes.cpu.sp = 0_u8;
 }
 #[cfg_attr(
     target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_opcode")
+    unsafe(link_section = ".nes_ramfunc.cpu.nes_opcode")
 )]
-pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
-    while ticks > nes.nes_cpu.cycles {
-        let cpu_cycles_before: u16 = nes.nes_cpu.cycles;
-        let mut prev_I = nes.nes_cpu.status.contains(CpuStatus::INTERRUPT_DISABLE);
-        let fresh0 = nes.nes_cpu.PC;
-        nes.nes_cpu.PC = nes.nes_cpu.PC.wrapping_add(1);
-        nes.nes_cpu.opcode = nes_read_cpu(nes, fresh0);
-        nes.nes_cpu.write_burst = 0_u8;
-        match nes.nes_cpu.opcode {
+pub(crate) fn nes_opcode(nes: &mut Machine, ticks: u16) {
+    while ticks > nes.cpu.cycles {
+        let cpu_cycles_before: u16 = nes.cpu.cycles;
+        let mut prev_i = nes.cpu.status.contains(CpuStatus::INTERRUPT_DISABLE);
+        let fresh0 = nes.cpu.pc;
+        nes.cpu.pc = nes.cpu.pc.wrapping_add(1);
+        nes.cpu.opcode = nes_read_cpu(nes, fresh0);
+        nes.cpu.write_burst = 0_u8;
+        match nes.cpu.opcode {
             0 => {
                 nes_brk(nes, 0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             1 => {
                 let address = nes_izx(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Ora);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Ora);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             3 => {
                 {
@@ -2170,47 +2078,47 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Ora;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             4 => {
                 nes_nop(nes_zp(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             5 => {
                 let address = nes_zp(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_logic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     LogicOperation::Ora,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             6 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Asl);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             7 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_rmw_shift_logic_zero_page(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         &mut bus,
                         address,
@@ -2218,54 +2126,50 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         LogicOperation::Ora,
                     )
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             8 => {
                 nes_php(nes, 0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             9 => {
-                let address = nes_imm(&mut nes.nes_cpu.PC);
+                let address = nes_imm(&mut nes.cpu.pc);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Ora);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Ora);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             10 => {
-                nes_shift_register(
-                    &mut nes.nes_cpu.A,
-                    &mut nes.nes_cpu.status,
-                    ShiftOperation::Asl,
-                );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_shift_register(&mut nes.cpu.a, &mut nes.cpu.status, ShiftOperation::Asl);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             11 => {
                 {
-                    let arg0 = nes_imm(&mut nes.nes_cpu.PC);
+                    let arg0 = nes_imm(&mut nes.cpu.pc);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_anc_cpu(&mut nes.nes_cpu, operand)
+                        nes_anc_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             12 => {
                 nes_nop(nes_abs(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             13 => {
                 let address = nes_abs(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Ora);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Ora);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             14 => {
                 {
                     let address = nes_abs(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Asl);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             15 => {
                 {
@@ -2274,22 +2178,22 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Ora;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             16 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = !nes.nes_cpu.status.contains(CpuStatus::NEGATIVE);
+                    let arg1 = !nes.cpu.status.contains(CpuStatus::NEGATIVE);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             17 => {
                 let address = nes_izy(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Ora);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Ora);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             19 => {
                 {
@@ -2298,47 +2202,47 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Ora;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             20 => {
                 nes_nop(nes_zpx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             21 => {
                 let address = nes_zpx(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_logic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     LogicOperation::Ora,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             22 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Asl);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             23 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_rmw_shift_logic_zero_page(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         &mut bus,
                         address,
@@ -2346,22 +2250,22 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         LogicOperation::Ora,
                     )
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             24 => {
-                nes_set_flag(&mut nes.nes_cpu.status, CpuStatus::CARRY, false);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_set_flag(&mut nes.cpu.status, CpuStatus::CARRY, false);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             25 => {
                 let address = nes_aby(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Ora);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Ora);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             26 => {
                 nes_nop(0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             27 => {
                 {
@@ -2370,25 +2274,25 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Ora;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             28 => {
                 nes_nop(nes_abx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             29 => {
                 let address = nes_abx(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Ora);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Ora);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             30 => {
                 {
                     let address = nes_abx2(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Asl);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             31 => {
                 {
@@ -2397,21 +2301,21 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Ora;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             32 => {
                 {
                     let arg0 = nes_abs(nes);
                     nes_jsr(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             33 => {
                 let address = nes_izx(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::And);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::And);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             35 => {
                 {
@@ -2420,53 +2324,53 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::And;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             36 => {
                 {
                     let arg0 = nes_zp(nes);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_bit_cpu(&mut nes.nes_cpu, operand)
+                        nes_bit_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             37 => {
                 let address = nes_zp(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_logic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     LogicOperation::And,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             38 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Rol);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             39 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_rmw_shift_logic_zero_page(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         &mut bus,
                         address,
@@ -2474,60 +2378,56 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         LogicOperation::And,
                     )
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             40 => {
                 nes_plp(nes, 0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             41 => {
-                let address = nes_imm(&mut nes.nes_cpu.PC);
+                let address = nes_imm(&mut nes.cpu.pc);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::And);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::And);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             42 => {
-                nes_shift_register(
-                    &mut nes.nes_cpu.A,
-                    &mut nes.nes_cpu.status,
-                    ShiftOperation::Rol,
-                );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_shift_register(&mut nes.cpu.a, &mut nes.cpu.status, ShiftOperation::Rol);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             43 => {
                 {
-                    let arg0 = nes_imm(&mut nes.nes_cpu.PC);
+                    let arg0 = nes_imm(&mut nes.cpu.pc);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_anc_cpu(&mut nes.nes_cpu, operand)
+                        nes_anc_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             44 => {
                 {
                     let arg0 = nes_abs(nes);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_bit_cpu(&mut nes.nes_cpu, operand)
+                        nes_bit_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             45 => {
                 let address = nes_abs(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::And);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::And);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             46 => {
                 {
                     let address = nes_abs(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Rol);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             47 => {
                 {
@@ -2536,22 +2436,22 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::And;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             48 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = nes.nes_cpu.status.contains(CpuStatus::NEGATIVE);
+                    let arg1 = nes.cpu.status.contains(CpuStatus::NEGATIVE);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             49 => {
                 let address = nes_izy(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::And);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::And);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             51 => {
                 {
@@ -2560,47 +2460,47 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::And;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             52 => {
                 nes_nop(nes_zpx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             53 => {
                 let address = nes_zpx(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_logic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     LogicOperation::And,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             54 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Rol);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             55 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_rmw_shift_logic_zero_page(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         &mut bus,
                         address,
@@ -2608,22 +2508,22 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         LogicOperation::And,
                     )
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             56 => {
-                nes_set_flag(&mut nes.nes_cpu.status, CpuStatus::CARRY, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_set_flag(&mut nes.cpu.status, CpuStatus::CARRY, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             57 => {
                 let address = nes_aby(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::And);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::And);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             58 => {
                 nes_nop(0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             59 => {
                 {
@@ -2632,25 +2532,25 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::And;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             60 => {
                 nes_nop(nes_abx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             61 => {
                 let address = nes_abx(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::And);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::And);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             62 => {
                 {
                     let address = nes_abx2(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Rol);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             63 => {
                 {
@@ -2659,18 +2559,18 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::And;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             64 => {
                 nes_rti(nes, 0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             65 => {
                 let address = nes_izx(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Eor);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Eor);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             67 => {
                 {
@@ -2679,47 +2579,47 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Eor;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             68 => {
                 nes_nop(nes_zp(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             69 => {
                 let address = nes_zp(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_logic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     LogicOperation::Eor,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             70 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Lsr);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             71 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_rmw_shift_logic_zero_page(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         &mut bus,
                         address,
@@ -2727,57 +2627,53 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         LogicOperation::Eor,
                     )
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             72 => {
                 nes_pha(nes, 0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             73 => {
-                let address = nes_imm(&mut nes.nes_cpu.PC);
+                let address = nes_imm(&mut nes.cpu.pc);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Eor);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Eor);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             74 => {
-                nes_shift_register(
-                    &mut nes.nes_cpu.A,
-                    &mut nes.nes_cpu.status,
-                    ShiftOperation::Lsr,
-                );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_shift_register(&mut nes.cpu.a, &mut nes.cpu.status, ShiftOperation::Lsr);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             75 => {
                 {
-                    let arg0 = nes_imm(&mut nes.nes_cpu.PC);
+                    let arg0 = nes_imm(&mut nes.cpu.pc);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_alr_cpu(&mut nes.nes_cpu, operand)
+                        nes_alr_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             76 => {
                 {
                     let arg0 = nes_abs(nes);
                     nes_jmp(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             77 => {
                 let address = nes_abs(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Eor);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Eor);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             78 => {
                 {
                     let address = nes_abs(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Lsr);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             79 => {
                 {
@@ -2786,22 +2682,22 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Eor;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             80 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = !nes.nes_cpu.status.contains(CpuStatus::OVERFLOW);
+                    let arg1 = !nes.cpu.status.contains(CpuStatus::OVERFLOW);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             81 => {
                 let address = nes_izy(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Eor);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Eor);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             83 => {
                 {
@@ -2810,47 +2706,47 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Eor;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             84 => {
                 nes_nop(nes_zpx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             85 => {
                 let address = nes_zpx(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_logic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     LogicOperation::Eor,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             86 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Lsr);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             87 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_rmw_shift_logic_zero_page(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         &mut bus,
                         address,
@@ -2858,22 +2754,22 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         LogicOperation::Eor,
                     )
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             88 => {
-                nes_set_flag(&mut nes.nes_cpu.status, CpuStatus::INTERRUPT_DISABLE, false);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_set_flag(&mut nes.cpu.status, CpuStatus::INTERRUPT_DISABLE, false);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             89 => {
                 let address = nes_aby(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Eor);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Eor);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             90 => {
                 nes_nop(0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             91 => {
                 {
@@ -2882,25 +2778,25 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Eor;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             92 => {
                 nes_nop(nes_abx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             93 => {
                 let address = nes_abx(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_logic_value(&mut cpu.A, &mut cpu.status, value, LogicOperation::Eor);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_logic_value(&mut cpu.a, &mut cpu.status, value, LogicOperation::Eor);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             94 => {
                 {
                     let address = nes_abx2(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Lsr);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             95 => {
                 {
@@ -2909,163 +2805,159 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg2 = LogicOperation::Eor;
                     nes_rmw_shift_logic(nes, arg0, arg1, arg2)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             96 => {
                 nes_rts(nes, 0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             97 => {
                 {
                     let address = nes_izx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Adc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             99 => {
                 {
                     let arg0 = nes_izx(nes);
                     nes_rmw_rra(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             100 => {
                 nes_nop(nes_zp(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             101 => {
                 let address = nes_zp(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_arithmetic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     ArithmeticOperation::Adc,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             102 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Ror);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             103 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
-                    nes_rmw_rra_zero_page(&mut cpu.A, &mut cpu.status, &mut bus, address)
+                    nes_rmw_rra_zero_page(&mut cpu.a, &mut cpu.status, &mut bus, address)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             104 => {
                 nes_pla(nes, 0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             105 => {
-                let address = nes_imm(&mut nes.nes_cpu.PC);
+                let address = nes_imm(&mut nes.cpu.pc);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_arithmetic_value(&mut cpu.A, &mut cpu.status, value, ArithmeticOperation::Adc);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_arithmetic_value(&mut cpu.a, &mut cpu.status, value, ArithmeticOperation::Adc);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             106 => {
-                nes_shift_register(
-                    &mut nes.nes_cpu.A,
-                    &mut nes.nes_cpu.status,
-                    ShiftOperation::Ror,
-                );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_shift_register(&mut nes.cpu.a, &mut nes.cpu.status, ShiftOperation::Ror);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             107 => {
                 {
-                    let arg0 = nes_imm(&mut nes.nes_cpu.PC);
+                    let arg0 = nes_imm(&mut nes.cpu.pc);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_arr_cpu(&mut nes.nes_cpu, operand)
+                        nes_arr_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             108 => {
                 {
                     let arg0 = nes_ind(nes);
                     nes_jmp(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             109 => {
                 let address = nes_abs(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_arithmetic_value(&mut cpu.A, &mut cpu.status, value, ArithmeticOperation::Adc);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_arithmetic_value(&mut cpu.a, &mut cpu.status, value, ArithmeticOperation::Adc);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             110 => {
                 {
                     let address = nes_abs(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Ror);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             111 => {
                 {
                     let arg0 = nes_abs(nes);
                     nes_rmw_rra(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             112 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = nes.nes_cpu.status.contains(CpuStatus::OVERFLOW);
+                    let arg1 = nes.cpu.status.contains(CpuStatus::OVERFLOW);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             113 => {
                 {
                     let address = nes_izy(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Adc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             115 => {
                 {
                     let arg0 = nes_izy2(nes);
                     nes_rmw_rra(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             116 => {
                 nes_nop(nes_zpx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             117 => {
                 {
@@ -3074,417 +2966,417 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Adc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             118 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_shift_zero_page(&mut cpu.status, &mut bus, address, ShiftOperation::Ror);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             119 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
-                    nes_rmw_rra_zero_page(&mut cpu.A, &mut cpu.status, &mut bus, address)
+                    nes_rmw_rra_zero_page(&mut cpu.a, &mut cpu.status, &mut bus, address)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             120 => {
-                nes_set_flag(&mut nes.nes_cpu.status, CpuStatus::INTERRUPT_DISABLE, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_set_flag(&mut nes.cpu.status, CpuStatus::INTERRUPT_DISABLE, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             121 => {
                 {
                     let address = nes_aby(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Adc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             122 => {
                 nes_nop(0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             123 => {
                 {
                     let arg0 = nes_aby2(nes);
                     nes_rmw_rra(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             124 => {
                 nes_nop(nes_abx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             125 => {
                 {
                     let address = nes_abx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Adc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             126 => {
                 {
                     let address = nes_abx2(nes);
                     nes_shift_memory(nes, address, ShiftOperation::Ror);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             127 => {
                 {
                     let arg0 = nes_abx2(nes);
                     nes_rmw_rra(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             128 => {
-                nes_nop(nes_imm(&mut nes.nes_cpu.PC));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_nop(nes_imm(&mut nes.cpu.pc));
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             129 => {
                 {
                     let address = nes_izx(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Accumulator);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Accumulator);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             130 => {
-                nes_nop(nes_imm(&mut nes.nes_cpu.PC));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_nop(nes_imm(&mut nes.cpu.pc));
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             131 => {
                 {
                     let arg0 = nes_izx(nes);
                     {
                         {
-                            let value = nes_sax_value(&nes.nes_cpu);
+                            let value = nes_sax_value(&nes.cpu);
                             nes_write_cpu(nes, arg0, value)
                         }
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             132 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Y);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Y);
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_store_zero_page(value, &mut bus, address);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             133 => {
                 let address = nes_zp(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
-                nes_store_zero_page(cpu.A, &mut bus, address);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes_store_zero_page(cpu.a, &mut bus, address);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             134 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::X);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::X);
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_store_zero_page(value, &mut bus, address);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             135 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let value = nes_sax_value(&nes.nes_cpu);
+                    let value = nes_sax_value(&nes.cpu);
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_store_zero_page(value, &mut bus, address);
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             136 => {
                 nes_increment_register(
-                    &mut nes.nes_cpu.Y,
-                    &mut nes.nes_cpu.status,
+                    &mut nes.cpu.y,
+                    &mut nes.cpu.status,
                     IncrementOperation::Decrement,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             137 => {
-                nes_nop(nes_imm(&mut nes.nes_cpu.PC));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_nop(nes_imm(&mut nes.cpu.pc));
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             138 => {
-                let cpu = &mut nes.nes_cpu;
-                nes_transfer_register(&mut cpu.A, &mut cpu.status, cpu.X, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_transfer_register(&mut cpu.a, &mut cpu.status, cpu.x, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             139 => {
                 {
-                    let arg0 = nes_imm(&mut nes.nes_cpu.PC);
+                    let arg0 = nes_imm(&mut nes.cpu.pc);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_xaa_cpu(&mut nes.nes_cpu, operand)
+                        nes_xaa_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             140 => {
                 {
                     let address = nes_abs(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Y);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Y);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             141 => {
                 {
                     let address = nes_abs(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Accumulator);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Accumulator);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             142 => {
                 {
                     let address = nes_abs(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::X);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::X);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             143 => {
                 {
                     let arg0 = nes_abs(nes);
                     {
                         {
-                            let value = nes_sax_value(&nes.nes_cpu);
+                            let value = nes_sax_value(&nes.cpu);
                             nes_write_cpu(nes, arg0, value)
                         }
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             144 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = !nes.nes_cpu.status.contains(CpuStatus::CARRY);
+                    let arg1 = !nes.cpu.status.contains(CpuStatus::CARRY);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             145 => {
                 {
                     let address = nes_izy2(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Accumulator);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Accumulator);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             147 => {
                 {
                     let arg0 = nes_izy2(nes);
                     nes_ahx(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             148 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Y);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Y);
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_store_zero_page(value, &mut bus, address);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             149 => {
                 {
                     let address = nes_zpx(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Accumulator);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Accumulator);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             150 => {
                 {
                     let address = nes_zpy(nes) as u8;
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::X);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::X);
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_store_zero_page(value, &mut bus, address);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             151 => {
                 {
                     let address = nes_zpy(nes) as u8;
-                    let value = nes_sax_value(&nes.nes_cpu);
+                    let value = nes_sax_value(&nes.cpu);
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     nes_store_zero_page(value, &mut bus, address);
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             152 => {
-                let cpu = &mut nes.nes_cpu;
-                nes_transfer_register(&mut cpu.A, &mut cpu.status, cpu.Y, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_transfer_register(&mut cpu.a, &mut cpu.status, cpu.y, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             153 => {
                 {
                     let address = nes_aby2(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Accumulator);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Accumulator);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             154 => {
-                let cpu = &mut nes.nes_cpu;
-                nes_transfer_register(&mut cpu.SP, &mut cpu.status, cpu.X, false);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_transfer_register(&mut cpu.sp, &mut cpu.status, cpu.x, false);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             155 => {
                 let address = nes_aby2(nes);
                 nesas(nes, address);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             156 => {
                 {
                     let arg0 = nes_abs(nes);
                     nes_shy(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             157 => {
                 {
                     let address = nes_abx2(nes);
-                    let value = nes_store_value(&nes.nes_cpu, CpuRegister::Accumulator);
+                    let value = nes_store_value(&nes.cpu, CpuRegister::Accumulator);
                     nes_write_cpu(nes, address, value);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             158 => {
                 {
                     let arg0 = nes_abs(nes);
                     nes_shx(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             159 => {
                 {
                     let arg0 = nes_aby2(nes);
                     nes_ahx(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             160 => {
                 {
-                    let address = nes_imm(&mut nes.nes_cpu.PC);
+                    let address = nes_imm(&mut nes.cpu.pc);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Y);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Y);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             161 => {
                 {
                     let address = nes_izx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Accumulator);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Accumulator);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             162 => {
                 {
-                    let address = nes_imm(&mut nes.nes_cpu.PC);
+                    let address = nes_imm(&mut nes.cpu.pc);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::X);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::X);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             163 => {
                 {
                     let arg0 = nes_izx(nes);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_lax_cpu(&mut nes.nes_cpu, operand)
+                        nes_lax_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             164 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
                     nes_load_value(cpu, operand, CpuRegister::Y);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             165 => {
                 let address = nes_zp(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
-                let accumulator = &mut cpu.A;
+                let cpu = &mut nes.cpu;
+                let accumulator = &mut cpu.a;
                 let status = &mut cpu.status;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 let operand = bus.read(u16::from(address));
                 nes_load_value_parts(accumulator, status, operand);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             166 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
                     nes_load_value(cpu, operand, CpuRegister::X);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             167 => {
                 {
@@ -3493,97 +3385,97 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    nes_lax_cpu(&mut nes.nes_cpu, operand)
+                    nes_lax_cpu(&mut nes.cpu, operand)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             168 => {
-                let cpu = &mut nes.nes_cpu;
-                nes_transfer_register(&mut cpu.Y, &mut cpu.status, cpu.A, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_transfer_register(&mut cpu.y, &mut cpu.status, cpu.a, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             169 => {
                 {
-                    let address = nes_imm(&mut nes.nes_cpu.PC);
+                    let address = nes_imm(&mut nes.cpu.pc);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Accumulator);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Accumulator);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             170 => {
-                let cpu = &mut nes.nes_cpu;
-                nes_transfer_register(&mut cpu.X, &mut cpu.status, cpu.A, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_transfer_register(&mut cpu.x, &mut cpu.status, cpu.a, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             171 => {
                 {
-                    let arg0 = nes_imm(&mut nes.nes_cpu.PC);
+                    let arg0 = nes_imm(&mut nes.cpu.pc);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_lax_cpu(&mut nes.nes_cpu, operand)
+                        nes_lax_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             172 => {
                 {
                     let address = nes_abs(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Y);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Y);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             173 => {
                 {
                     let address = nes_abs(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Accumulator);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Accumulator);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             174 => {
                 {
                     let address = nes_abs(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::X);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::X);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             175 => {
                 {
                     let arg0 = nes_abs(nes);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_lax_cpu(&mut nes.nes_cpu, operand)
+                        nes_lax_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             176 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = nes.nes_cpu.status.contains(CpuStatus::CARRY);
+                    let arg1 = nes.cpu.status.contains(CpuStatus::CARRY);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             177 => {
                 {
                     let address = nes_izy(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Accumulator);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Accumulator);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             179 => {
                 {
                     let arg0 = nes_izy(nes);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_lax_cpu(&mut nes.nes_cpu, operand)
+                        nes_lax_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             180 => {
                 {
@@ -3592,9 +3484,9 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Y);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Y);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             181 => {
                 {
@@ -3603,9 +3495,9 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Accumulator);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Accumulator);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             182 => {
                 {
@@ -3614,9 +3506,9 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::X);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::X);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             183 => {
                 {
@@ -3625,109 +3517,109 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    nes_lax_cpu(&mut nes.nes_cpu, operand)
+                    nes_lax_cpu(&mut nes.cpu, operand)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             184 => {
-                nes_set_flag(&mut nes.nes_cpu.status, CpuStatus::OVERFLOW, false);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_set_flag(&mut nes.cpu.status, CpuStatus::OVERFLOW, false);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             185 => {
                 {
                     let address = nes_aby(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Accumulator);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Accumulator);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             186 => {
-                let cpu = &mut nes.nes_cpu;
-                nes_transfer_register(&mut cpu.X, &mut cpu.status, cpu.SP, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_transfer_register(&mut cpu.x, &mut cpu.status, cpu.sp, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             187 => {
                 {
                     let arg0 = nes_aby(nes);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_las_cpu(&mut nes.nes_cpu, operand)
+                        nes_las_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             188 => {
                 {
                     let address = nes_abx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Y);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Y);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             189 => {
                 {
                     let address = nes_abx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::Accumulator);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::Accumulator);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             190 => {
                 {
                     let address = nes_aby(nes);
                     let operand = nes_read_cpu(nes, address);
-                    nes_load_value(&mut nes.nes_cpu, operand, CpuRegister::X);
+                    nes_load_value(&mut nes.cpu, operand, CpuRegister::X);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             191 => {
                 {
                     let arg0 = nes_aby(nes);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_lax_cpu(&mut nes.nes_cpu, operand)
+                        nes_lax_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             192 => {
                 {
-                    let address = nes_imm(&mut nes.nes_cpu.PC);
+                    let address = nes_imm(&mut nes.cpu.pc);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Y {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             193 => {
                 {
                     let address = nes_izx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             194 => {
-                nes_nop(nes_imm(&mut nes.nes_cpu.PC));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_nop(nes_imm(&mut nes.cpu.pc));
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             195 => {
                 {
                     let arg0 = nes_izx(nes);
                     nes_rmw_dcp(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             196 => {
                 {
@@ -3736,15 +3628,15 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Y {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             197 => {
                 {
@@ -3753,20 +3645,20 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             198 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
@@ -3777,133 +3669,133 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         IncrementOperation::Decrement,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             199 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
-                    nes_rmw_dcp_zero_page(cpu.A, &mut cpu.status, &mut bus, address)
+                    nes_rmw_dcp_zero_page(cpu.a, &mut cpu.status, &mut bus, address)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             200 => {
                 nes_increment_register(
-                    &mut nes.nes_cpu.Y,
-                    &mut nes.nes_cpu.status,
+                    &mut nes.cpu.y,
+                    &mut nes.cpu.status,
                     IncrementOperation::Increment,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             201 => {
                 {
-                    let address = nes_imm(&mut nes.nes_cpu.PC);
+                    let address = nes_imm(&mut nes.cpu.pc);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             202 => {
                 nes_increment_register(
-                    &mut nes.nes_cpu.X,
-                    &mut nes.nes_cpu.status,
+                    &mut nes.cpu.x,
+                    &mut nes.cpu.status,
                     IncrementOperation::Decrement,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             203 => {
                 {
-                    let arg0 = nes_imm(&mut nes.nes_cpu.PC);
+                    let arg0 = nes_imm(&mut nes.cpu.pc);
                     {
                         let operand = nes_read_cpu(nes, arg0);
-                        nes_axs_cpu(&mut nes.nes_cpu, operand)
+                        nes_axs_cpu(&mut nes.cpu, operand)
                     }
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             204 => {
                 {
                     let address = nes_abs(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Y {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             205 => {
                 {
                     let address = nes_abs(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             206 => {
                 {
                     let address = nes_abs(nes);
                     nes_increment_memory(nes, address, IncrementOperation::Decrement);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             207 => {
                 {
                     let arg0 = nes_abs(nes);
                     nes_rmw_dcp(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             208 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = !nes.nes_cpu.status.contains(CpuStatus::ZERO);
+                    let arg1 = !nes.cpu.status.contains(CpuStatus::ZERO);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             209 => {
                 {
                     let address = nes_izy(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             211 => {
                 {
                     let arg0 = nes_izy2(nes);
                     nes_rmw_dcp(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             212 => {
                 nes_nop(nes_zpx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             213 => {
                 {
@@ -3912,20 +3804,20 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             214 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
@@ -3936,65 +3828,65 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         IncrementOperation::Decrement,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             215 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
-                    nes_rmw_dcp_zero_page(cpu.A, &mut cpu.status, &mut bus, address)
+                    nes_rmw_dcp_zero_page(cpu.a, &mut cpu.status, &mut bus, address)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             216 => {
-                nes_set_flag(&mut nes.nes_cpu.status, CpuStatus::DECIMAL, false);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_set_flag(&mut nes.cpu.status, CpuStatus::DECIMAL, false);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             217 => {
                 {
                     let address = nes_aby(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             218 => {
                 nes_nop(0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             219 => {
                 {
                     let arg0 = nes_aby2(nes);
                     nes_rmw_dcp(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             220 => {
                 nes_nop(nes_abx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             221 => {
                 {
                     let address = nes_abx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::Accumulator {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             222 => {
                 {
@@ -4002,53 +3894,53 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg1 = IncrementOperation::Decrement;
                     nes_increment_memory(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             223 => {
                 {
                     let arg0 = nes_abx2(nes);
                     nes_rmw_dcp(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             224 => {
                 {
-                    let address = nes_imm(&mut nes.nes_cpu.PC);
+                    let address = nes_imm(&mut nes.cpu.pc);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::X {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             225 => {
                 {
                     let address = nes_izx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Sbc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             226 => {
-                nes_nop(nes_imm(&mut nes.nes_cpu.PC));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_nop(nes_imm(&mut nes.cpu.pc));
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             227 => {
                 {
                     let arg0 = nes_izx(nes);
                     nes_rmw_isc(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             228 => {
                 {
@@ -4057,35 +3949,35 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::X {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             229 => {
                 let address = nes_zp(nes) as u8;
-                let cpu = &mut nes.nes_cpu;
+                let cpu = &mut nes.cpu;
                 let mut bus = CpuRamBus {
                     ram: &mut nes.cpu_ram,
                 };
                 nes_arithmetic_zero_page(
-                    &mut cpu.A,
+                    &mut cpu.a,
                     &mut cpu.status,
                     &mut bus,
                     address,
                     ArithmeticOperation::Sbc,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(3);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(3);
             }
             230 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
@@ -4096,112 +3988,112 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         IncrementOperation::Increment,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             231 => {
                 {
                     let address = nes_zp(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
-                    nes_rmw_isc_zero_page(&mut cpu.A, &mut cpu.status, &mut bus, address)
+                    nes_rmw_isc_zero_page(&mut cpu.a, &mut cpu.status, &mut bus, address)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             232 => {
                 nes_increment_register(
-                    &mut nes.nes_cpu.X,
-                    &mut nes.nes_cpu.status,
+                    &mut nes.cpu.x,
+                    &mut nes.cpu.status,
                     IncrementOperation::Increment,
                 );
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             233 => {
-                let address = nes_imm(&mut nes.nes_cpu.PC);
+                let address = nes_imm(&mut nes.cpu.pc);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_arithmetic_value(&mut cpu.A, &mut cpu.status, value, ArithmeticOperation::Sbc);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_arithmetic_value(&mut cpu.a, &mut cpu.status, value, ArithmeticOperation::Sbc);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             234 => {
                 nes_nop(0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             235 => {
-                let address = nes_imm(&mut nes.nes_cpu.PC);
+                let address = nes_imm(&mut nes.cpu.pc);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_arithmetic_value(&mut cpu.A, &mut cpu.status, value, ArithmeticOperation::Sbc);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                let cpu = &mut nes.cpu;
+                nes_arithmetic_value(&mut cpu.a, &mut cpu.status, value, ArithmeticOperation::Sbc);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             236 => {
                 {
                     let address = nes_abs(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let value = match CompareRegister::X {
-                        CompareRegister::Accumulator => cpu.A,
-                        CompareRegister::X => cpu.X,
-                        CompareRegister::Y => cpu.Y,
+                        CompareRegister::Accumulator => cpu.a,
+                        CompareRegister::X => cpu.x,
+                        CompareRegister::Y => cpu.y,
                     };
                     nes_compare_value(value, &mut cpu.status, operand);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             237 => {
                 let address = nes_abs(nes);
                 let value = nes_read_cpu(nes, address);
-                let cpu = &mut nes.nes_cpu;
-                nes_arithmetic_value(&mut cpu.A, &mut cpu.status, value, ArithmeticOperation::Sbc);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                let cpu = &mut nes.cpu;
+                nes_arithmetic_value(&mut cpu.a, &mut cpu.status, value, ArithmeticOperation::Sbc);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             238 => {
                 {
                     let address = nes_abs(nes);
                     nes_increment_memory(nes, address, IncrementOperation::Increment);
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             239 => {
                 {
                     let arg0 = nes_abs(nes);
                     nes_rmw_isc(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             240 => {
                 {
                     let arg0 = nes_rel(nes);
-                    let arg1 = nes.nes_cpu.status.contains(CpuStatus::ZERO);
+                    let arg1 = nes.cpu.status.contains(CpuStatus::ZERO);
                     nes_branch_if(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             241 => {
                 {
                     let address = nes_izy(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Sbc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(5);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(5);
             }
             243 => {
                 {
                     let arg0 = nes_izy2(nes);
                     nes_rmw_isc(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(8);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(8);
             }
             244 => {
                 nes_nop(nes_zpx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             245 => {
                 {
@@ -4210,20 +4102,20 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         ram: &mut nes.cpu_ram,
                     };
                     let operand = bus.read(u16::from(address));
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Sbc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             246 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
@@ -4234,65 +4126,65 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                         IncrementOperation::Increment,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             247 => {
                 {
                     let address = nes_zpx(nes) as u8;
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     let mut bus = CpuRamBus {
                         ram: &mut nes.cpu_ram,
                     };
-                    nes_rmw_isc_zero_page(&mut cpu.A, &mut cpu.status, &mut bus, address)
+                    nes_rmw_isc_zero_page(&mut cpu.a, &mut cpu.status, &mut bus, address)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(6);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(6);
             }
             248 => {
-                nes_set_flag(&mut nes.nes_cpu.status, CpuStatus::DECIMAL, true);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes_set_flag(&mut nes.cpu.status, CpuStatus::DECIMAL, true);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             249 => {
                 {
                     let address = nes_aby(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Sbc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             250 => {
                 nes_nop(0_u16);
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(2);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(2);
             }
             251 => {
                 {
                     let arg0 = nes_aby2(nes);
                     nes_rmw_isc(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             252 => {
                 nes_nop(nes_abx(nes));
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             253 => {
                 {
                     let address = nes_abx(nes);
                     let operand = nes_read_cpu(nes, address);
-                    let cpu = &mut nes.nes_cpu;
+                    let cpu = &mut nes.cpu;
                     nes_arithmetic_value(
-                        &mut cpu.A,
+                        &mut cpu.a,
                         &mut cpu.status,
                         operand,
                         ArithmeticOperation::Sbc,
                     );
                 }
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(4);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(4);
             }
             254 => {
                 {
@@ -4300,42 +4192,40 @@ pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
                     let arg1 = IncrementOperation::Increment;
                     nes_increment_memory(nes, arg0, arg1)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             255 => {
                 {
                     let arg0 = nes_abx2(nes);
                     nes_rmw_isc(nes, arg0)
                 };
-                nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+                nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             }
             2 | 18 | 34 | 50 | 66 | 82 | 98 | 114 | 146 | 178 | 210 | 242 => {}
         }
-        if nes.nes_cpu.opcode == 0x40 {
-            prev_I = nes.nes_cpu.status.contains(CpuStatus::INTERRUPT_DISABLE);
+        if nes.cpu.opcode == 0x40 {
+            prev_i = nes.cpu.status.contains(CpuStatus::INTERRUPT_DISABLE);
         }
         {
-            let arg0 = nes.nes_cpu.cycles.wrapping_sub(cpu_cycles_before);
+            let arg0 = nes.cpu.cycles.wrapping_sub(cpu_cycles_before);
             nes_mapper_cpu_tick(nes, arg0)
         };
-        if nes.nes_cpu.irq_nmi != 0 {
+        if nes.cpu.irq_nmi != 0 {
             nes_nmi(nes);
-            nes.nes_cpu.irq_nmi = 0_u8;
+            nes.cpu.irq_nmi = 0_u8;
         }
-        if nes.nes_cpu.irq_nmi_delay != 0 && {
-            nes.nes_cpu.irq_nmi_delay = nes.nes_cpu.irq_nmi_delay.wrapping_sub(1);
-            nes.nes_cpu.irq_nmi_delay == 0
+        if nes.cpu.irq_nmi_delay != 0 && {
+            nes.cpu.irq_nmi_delay = nes.cpu.irq_nmi_delay.wrapping_sub(1);
+            nes.cpu.irq_nmi_delay == 0
         } {
-            nes.nes_cpu.irq_nmi = 1_u8;
+            nes.cpu.irq_nmi = 1_u8;
         }
-        if !prev_I
-            && (nes.nes_cpu.irq_pending != 0 || nes_apu_irq_pending(&nes.nes_apu) as i32 != 0)
-        {
-            nes_push_irq_state(&mut nes.nes_cpu, &mut nes.cpu_ram);
-            nes.nes_cpu.PC = nes_readw_cpu(nes, NES_VERCTOR_IRQBRK as u16);
-            nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_add(7);
+        if !prev_i && (nes.cpu.irq_pending != 0 || nes_apu_irq_pending(&nes.apu) as i32 != 0) {
+            nes_push_irq_state(&mut nes.cpu, &mut nes.cpu_ram);
+            nes.cpu.pc = nes_readw_cpu(nes, NES_VERCTOR_IRQBRK as u16);
+            nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
             nes_mapper_cpu_tick(nes, 7_u16);
         }
     }
-    nes.nes_cpu.cycles = nes.nes_cpu.cycles.wrapping_sub(ticks);
+    nes.cpu.cycles = nes.cpu.cycles.wrapping_sub(ticks);
 }

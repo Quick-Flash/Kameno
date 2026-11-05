@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_4k, nes_load_chrrom_8k, nes_load_prgrom_8k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -42,8 +42,8 @@ pub struct mapper151_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper151_update_banks(nes: &mut nes) {
-    let m = *state_ref(&nes.nes_mapper.state);
+fn mapper151_update_banks(nes: &mut Machine) {
+    let m = *state_ref(&nes.mapper.state);
     let last: u8 = m.prg_bank_count.wrapping_sub(1);
     nes_load_prgrom_8k(0_u8, u16::from(m.prg[0_usize] % m.prg_bank_count), nes);
     nes_load_prgrom_8k(1_u8, u16::from(m.prg[1_usize] % m.prg_bank_count), nes);
@@ -57,7 +57,7 @@ fn mapper151_update_banks(nes: &mut nes) {
         nes_load_chrrom_4k(0_u8, u16::from(m.chr[0_usize] % c4), nes);
         nes_load_chrrom_4k(1_u8, u16::from(m.chr[1_usize] % c4), nes);
     }
-    if nes.nes_rom.four_screen == 0 {
+    if nes.rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
             (if m.mirror != 0 {
@@ -68,48 +68,48 @@ fn mapper151_update_banks(nes: &mut nes) {
         );
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper151_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper151_t {
         prg: [0; 3],
         chr: [0; 2],
         mirror: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
+        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,
     };
-    if state_ref(&nes.nes_mapper.state).chr_bank_count == 0 {
+    if state_ref(&nes.mapper.state).chr_bank_count == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     mapper151_update_banks(nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     match address & 0xf000 {
         32768 => {
-            let m = state(&mut nes.nes_mapper.state);
+            let m = state(&mut nes.mapper.state);
             m.prg[0_usize] = data & 0xf;
             m.mirror = data & 0x1;
             mapper151_update_banks(nes);
         }
         40960 => {
-            state(&mut nes.nes_mapper.state).prg[1_usize] = data & 0xf;
+            state(&mut nes.mapper.state).prg[1_usize] = data & 0xf;
             mapper151_update_banks(nes);
         }
         49152 => {
-            state(&mut nes.nes_mapper.state).prg[2_usize] = data & 0xf;
+            state(&mut nes.mapper.state).prg[2_usize] = data & 0xf;
             mapper151_update_banks(nes);
         }
         57344 => {
-            state(&mut nes.nes_mapper.state).chr[0_usize] = data & 0xf;
+            state(&mut nes.mapper.state).chr[0_usize] = data & 0xf;
             mapper151_update_banks(nes);
         }
         61440 => {
-            state(&mut nes.nes_mapper.state).chr[1_usize] = data & 0xf;
+            state(&mut nes.mapper.state).chr[1_usize] = data & 0xf;
             mapper151_update_banks(nes);
         }
         _ => {}
     };
 }
-pub fn nes_mapper151_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M151Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M151Write);
+pub fn nes_mapper151_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M151Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M151Write);
     NES_OK
 }

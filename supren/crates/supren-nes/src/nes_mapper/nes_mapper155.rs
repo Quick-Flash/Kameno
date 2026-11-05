@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{
     nes_load_chrrom_4k, nes_load_chrrom_8k, nes_load_prgrom_16k, nes_load_prgrom_32k,
 };
@@ -47,8 +47,8 @@ pub struct mapper155_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper155_apply(nes: &mut nes) {
-    let m = *state_ref(&nes.nes_mapper.state);
+fn mapper155_apply(nes: &mut Machine) {
+    let m = *state_ref(&nes.mapper.state);
     let mirror: u8 = m.control & 0x3;
     match mirror {
         0 => {
@@ -111,24 +111,24 @@ fn mapper155_apply(nes: &mut nes) {
         }
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper155_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper155_t {
         shift_reg: 0,
         shift_count: 0,
         control: 0xc,
         chr0: 0,
         chr1: 0,
         prg: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
+        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,
     };
-    if state_ref(&nes.nes_mapper.state).chr_bank_count == 0 {
+    if state_ref(&nes.mapper.state).chr_bank_count == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     mapper155_apply(nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
+    let m = state(&mut nes.mapper.state);
     if data & 0x80 != 0 {
         m.shift_reg = 0_u8;
         m.shift_count = 0_u8;
@@ -161,8 +161,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
     mapper155_apply(nes);
 }
-pub fn nes_mapper155_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M155Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M155Write);
+pub fn nes_mapper155_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M155Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M155Write);
     NES_OK
 }

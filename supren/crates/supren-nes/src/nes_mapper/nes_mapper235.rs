@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k, nes_load_prgrom_32k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -42,9 +42,9 @@ pub struct mapper235_t {
     pub last_data: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper235_sync(nes: &mut nes) {
-    let m = *state_ref(&nes.nes_mapper.state);
-    let prg_16k_pages: u16 = nes.nes_rom.prg_rom_size;
+fn mapper235_sync(nes: &mut Machine) {
+    let m = *state_ref(&nes.mapper.state);
+    let prg_16k_pages: u16 = nes.rom.prg_rom_size;
     if m.unrom != 0 {
         nes_load_prgrom_16k(
             0_u8,
@@ -52,18 +52,18 @@ fn mapper235_sync(nes: &mut nes) {
             nes,
         );
         nes_load_prgrom_16k(1_u8, prg_16k_pages.wrapping_sub(1) & 0xf8 | 0x7, nes);
-        if nes.nes_rom.four_screen == 0 {
+        if nes.rom.four_screen == 0 {
             nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
         }
-        state(&mut nes.nes_mapper.state).open_bus = 0_u8;
+        state(&mut nes.mapper.state).open_bus = 0_u8;
         return;
     }
     let bank: u16 = (m.cmd & 0x300) >> 3 | m.cmd & 0x1f;
-    if bank >= (nes.nes_rom.prg_rom_size >> 1) {
-        state(&mut nes.nes_mapper.state).open_bus = 1_u8;
+    if bank >= (nes.rom.prg_rom_size >> 1) {
+        state(&mut nes.mapper.state).open_bus = 1_u8;
         return;
     }
-    state(&mut nes.nes_mapper.state).open_bus = 0_u8;
+    state(&mut nes.mapper.state).open_bus = 0_u8;
     if m.cmd & 0x800 != 0 {
         let page: u16 = (bank << 1) | (m.cmd >> 12) & 0x1;
         nes_load_prgrom_16k(0_u8, page, nes);
@@ -71,7 +71,7 @@ fn mapper235_sync(nes: &mut nes) {
     } else {
         nes_load_prgrom_32k(0_u8, bank, nes);
     }
-    if nes.nes_rom.four_screen == 0 {
+    if nes.rom.four_screen == 0 {
         if m.cmd & 0x400 != 0 {
             nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
         } else {
@@ -95,8 +95,8 @@ pub(crate) fn nes_mapper_read_prg(mapper: &mut mapper235_t, _address: u16) -> Op
     }
     None
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper235_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper235_t {
         cmd: 0,
         unrom_data: 0,
         unrom: 0,
@@ -106,20 +106,20 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     mapper235_sync(nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
+    let m = state(&mut nes.mapper.state);
     m.cmd = address;
     m.unrom_data = data;
     m.last_data = data;
     mapper235_sync(nes);
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
     mapper235_sync(nes);
 }
-pub fn nes_mapper235_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M235Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M235Write);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M235StateReapply);
+pub fn nes_mapper235_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M235Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M235Write);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M235StateReapply);
     NES_OK
 }
 

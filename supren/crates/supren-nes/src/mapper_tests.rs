@@ -63,27 +63,29 @@ fn with_mapper<R>(mapper: u8, test: impl FnOnce(&mut Nes<'_, PatternHost>) -> R)
     result
 }
 
-unsafe fn core_mut<'vm, 'host, H: Host>(nes: &'vm mut Nes<'host, H>) -> &'vm mut nes::nes<'host> {
+unsafe fn core_mut<'vm, 'host, H: Host>(
+    nes: &'vm mut Nes<'host, H>,
+) -> &'vm mut nes::Machine<'host> {
     &mut nes.core
 }
 
 // Mapper tables below assert logical bank positions. Runtime tables include
 // the host's file-header base so byte callbacks need no repeated addition.
-fn prg_bank_offsets(core: &nes::nes<'_>) -> [u32; 4] {
+fn prg_bank_offsets(core: &nes::Machine<'_>) -> [u32; 4] {
     core.prg_offsets.map(|offset| offset - core.bus.prg_base)
 }
 
-fn chr_bank_offsets(core: &nes::nes<'_>) -> [u32; 8] {
+fn chr_bank_offsets(core: &nes::Machine<'_>) -> [u32; 8] {
     core.chr_offsets.map(|offset| offset - core.bus.chr_base)
 }
 
-unsafe fn mapper_write(core: &mut nes::nes<'_>, address: u16, value: u8) {
-    let write = core.nes_mapper.mapper_write.expect("mapper write callback");
+unsafe fn mapper_write(core: &mut nes::Machine<'_>, address: u16, value: u8) {
+    let write = core.mapper.mapper_write.expect("mapper write callback");
     write.call(core, address, value);
 }
 
-fn mirror_slots(core: &nes::nes<'_>) -> [usize; 4] {
-    let names = core.nes_ppu.banks.nametable;
+fn mirror_slots(core: &nes::Machine<'_>) -> [usize; 4] {
+    let names = core.ppu.banks.nametable;
     core::array::from_fn(|i| match names[i] {
         crate::nes::PpuNameBank::Vram(page) => usize::from(page),
         _ => usize::MAX,
@@ -97,7 +99,7 @@ fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
         let prg_base = core.bus.prg_base;
         let chr_base = core.bus.chr_base;
 
-        core.nes_rom.prg_rom_size = 16;
+        core.rom.prg_rom_size = 16;
         assert_eq!(
             nes_mapper::nes_load_prgrom_8k(3, 31, core),
             nes_mapper::NES_STREAM_OK
@@ -117,14 +119,14 @@ fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
             [28 * 8192, 29 * 8192, 30 * 8192, 31 * 8192]
         );
 
-        core.nes_rom.prg_rom_size = 0;
+        core.rom.prg_rom_size = 0;
         assert_eq!(
             nes_mapper::nes_load_prgrom_8k(0, 7, core),
             nes_mapper::NES_STREAM_OK
         );
         assert_eq!(core.prg_offsets[0] - prg_base, 0);
 
-        core.nes_rom.chr_rom_size = 32;
+        core.rom.chr_rom_size = 32;
         assert_eq!(
             nes_mapper::nes_load_chrrom_1k(7, 255, core),
             nes_mapper::NES_STREAM_OK
@@ -162,15 +164,15 @@ fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
         );
 
         let previous_offsets = core.chr_offsets;
-        let previous_banks = core.nes_ppu.banks.pattern;
+        let previous_banks = core.ppu.banks.pattern;
         assert_eq!(
             nes_mapper::nes_load_chrrom_4k(2, 0, core),
             nes_mapper::NES_STREAM_ERR_READ
         );
         assert_eq!(core.chr_offsets, previous_offsets);
-        assert!(core.nes_ppu.banks.pattern == previous_banks);
+        assert!(core.ppu.banks.pattern == previous_banks);
 
-        core.nes_rom.chr_rom_size = 0;
+        core.rom.chr_rom_size = 0;
         assert_eq!(
             nes_mapper::nes_load_chrrom_1k(7, 99, core),
             nes_mapper::NES_STREAM_OK
@@ -195,7 +197,7 @@ fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
     });
 }
 
-unsafe fn write_mmc1(core: &mut nes::nes<'_>, address: u16, value: u8) {
+unsafe fn write_mmc1(core: &mut nes::Machine<'_>, address: u16, value: u8) {
     unsafe {
         for bit in 0..5 {
             mapper_write(core, address, (value >> bit) & 1);
@@ -368,30 +370,30 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
         mapper_write(core, 0xe001, 0);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x1000);
-        assert_eq!(core.nes_mapper.state.mapper4_ref().irq_counter, 1);
+        assert_eq!(core.mapper.state.mapper4_ref().irq_counter, 1);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
-        assert_eq!(core.nes_mapper.state.mapper4_ref().a12_low_cycles, 0);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        core.nes_mapper.mapper_cpu_clock.unwrap().call(core, 1);
-        assert_eq!(core.nes_mapper.state.mapper4_ref().a12_low_cycles, 1);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        core.nes_mapper.mapper_cpu_clock.unwrap().call(core, 1);
-        assert_eq!(core.nes_mapper.state.mapper4_ref().a12_low_cycles, 2);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        core.nes_mapper.mapper_cpu_clock.unwrap().call(core, 1);
-        assert_eq!(core.nes_mapper.state.mapper4_ref().a12_low_cycles, 3);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_none());
-        core.nes_mapper.mapper_state_reapply.unwrap().call(core);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_none());
+        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 0);
+        assert!(core.mapper.mapper_cpu_clock.is_some());
+        core.mapper.mapper_cpu_clock.unwrap().call(core, 1);
+        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 1);
+        assert!(core.mapper.mapper_cpu_clock.is_some());
+        core.mapper.mapper_cpu_clock.unwrap().call(core, 1);
+        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 2);
+        assert!(core.mapper.mapper_cpu_clock.is_some());
+        core.mapper.mapper_cpu_clock.unwrap().call(core, 1);
+        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 3);
+        assert!(core.mapper.mapper_cpu_clock.is_none());
+        core.mapper.mapper_state_reapply.unwrap().call(core);
+        assert!(core.mapper.mapper_cpu_clock.is_none());
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x1000);
-        assert_eq!(core.nes_mapper.state.mapper4_ref().irq_counter, 0);
-        assert_eq!(core.nes_cpu.irq_pending, 1);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_none());
+        assert_eq!(core.mapper.state.mapper4_ref().irq_counter, 0);
+        assert_eq!(core.cpu.irq_pending, 1);
+        assert!(core.mapper.mapper_cpu_clock.is_none());
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
-        assert_eq!(core.nes_mapper.state.mapper4_ref().a12_low_cycles, 0);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_some());
-        core.nes_mapper.mapper_state_reapply.unwrap().call(core);
-        assert!(core.nes_mapper.mapper_cpu_clock.is_some());
+        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 0);
+        assert!(core.mapper.mapper_cpu_clock.is_some());
+        core.mapper.mapper_state_reapply.unwrap().call(core);
+        assert!(core.mapper.mapper_cpu_clock.is_some());
     });
 }
 
@@ -443,7 +445,7 @@ fn mmc2_registers_select_latch_banks_and_mirroring() {
                 6 * 4096 + 3 * 1024
             ]
         );
-        let ppu_access = core.nes_mapper.mapper_ppu.unwrap();
+        let ppu_access = core.mapper.mapper_ppu.unwrap();
         // MMC2 low-table switches occur at exact FD8/FE8 addresses.
         ppu_access.call(core, 0x0fd9);
         ppu_access.call(core, 0x0fdf);

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_apu::nes_apu_expansion_write;
 
 use crate::nes_cpu::nes_cpu_irq;
@@ -52,8 +52,8 @@ pub struct mapper24_register_t {
 }
 pub const NES_APU_EXP_VRC6: i32 = 1_i32;
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper24_register_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper24_register_t {
         prg16: 0,
         prg8: 0,
         chr: [0; 8],
@@ -65,25 +65,25 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_cycle_mode: 0,
         irq_cycle_accum: 0,
     };
-    let prg_banks = nes.nes_rom.prg_rom_size.wrapping_mul(2);
+    let prg_banks = nes.rom.prg_rom_size.wrapping_mul(2);
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(2_u8, 0_u16, nes);
     nes_load_prgrom_8k(3_u8, prg_banks.wrapping_sub(1), nes);
-    if nes.nes_rom.chr_rom_size != 0 {
+    if nes.rom.chr_rom_size != 0 {
         for i in 0..8_u8 {
             nes_load_chrrom_1k(i, 0_u16, nes);
         }
     }
 }
-static vrc6_mirror_table: [u32; 4] = [
+static VRC6_MIRROR_TABLE: [u32; 4] = [
     NES_MIRROR_VERTICAL,
     NES_MIRROR_HORIZONTAL,
     NES_MIRROR_ONE_SCREEN0,
     NES_MIRROR_ONE_SCREEN1,
 ];
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
     nes_apu_expansion_write(nes, address, data);
-    let m = state(&mut nes.nes_mapper.state);
+    let m = state(&mut nes.mapper.state);
     match address & 0xf000 {
         32768 => {
             m.prg16 = data & 0x0f;
@@ -92,8 +92,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         45056 => {
             if address & 0x3 == 3 {
                 m.mirror = (data >> 2) & 0x3;
-                if nes.nes_rom.four_screen == 0 {
-                    let mirror_type = vrc6_mirror_table[m.mirror as usize];
+                if nes.rom.four_screen == 0 {
+                    let mirror_type = VRC6_MIRROR_TABLE[m.mirror as usize];
                     nes_ppu_screen_mirrors(nes, mirror_type);
                 }
             }
@@ -105,17 +105,17 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             }
         }
         53248 | 57344 => {
-            if nes.nes_rom.chr_rom_size != 0 {
+            if nes.rom.chr_rom_size != 0 {
                 let idx = usize::from(((address >> 12).wrapping_sub(0xd) * 4) | (address & 3));
                 m.chr[idx] = data;
-                let chr_banks = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+                let chr_banks = nes.rom.chr_rom_size.wrapping_mul(8);
                 nes_load_chrrom_1k(idx as u8, u16::from(m.chr[idx]) % chr_banks, nes);
             }
         }
         61440 => match address & 0x3 {
             0 => {
                 m.irq_latch = data;
-                nes.nes_cpu.irq_pending = 0_u8;
+                nes.cpu.irq_pending = 0_u8;
             }
             1 => {
                 m.irq_cycle_accum = 0_u16;
@@ -125,10 +125,10 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 if data & 0x2 != 0 {
                     m.irq_counter = m.irq_latch;
                 }
-                nes.nes_cpu.irq_pending = 0_u8;
+                nes.cpu.irq_pending = 0_u8;
             }
             2 => {
-                nes.nes_cpu.irq_pending = 0_u8;
+                nes.cpu.irq_pending = 0_u8;
                 m.irq_enable = m.irq_enable_ack;
             }
             _ => {}
@@ -136,8 +136,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         _ => {}
     };
 }
-fn mapper24_irq_tick(nes: &mut nes) {
-    let m = state(&mut nes.nes_mapper.state);
+fn mapper24_irq_tick(nes: &mut Machine) {
+    let m = state(&mut nes.mapper.state);
     if m.irq_counter == 0xff {
         m.irq_counter = m.irq_latch;
         nes_cpu_irq(nes);
@@ -145,11 +145,11 @@ fn mapper24_irq_tick(nes: &mut nes) {
         m.irq_counter = m.irq_counter.wrapping_add(1);
     };
 }
-pub(crate) fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
-    if state_ref(&nes.nes_mapper.state).irq_enable == 0 {
+pub(crate) fn nes_mapper_cpu_clock(nes: &mut Machine, mut cycles: u16) {
+    if state_ref(&nes.mapper.state).irq_enable == 0 {
         return;
     }
-    if state_ref(&nes.nes_mapper.state).irq_cycle_mode != 0 {
+    if state_ref(&nes.mapper.state).irq_cycle_mode != 0 {
         loop {
             let fresh0 = cycles;
             cycles = cycles.wrapping_sub(1);
@@ -161,18 +161,18 @@ pub(crate) fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
         return;
     }
     // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-    state(&mut nes.nes_mapper.state).irq_cycle_accum = unsafe { nes.nes_mapper.state.mapper24() }
+    state(&mut nes.mapper.state).irq_cycle_accum = unsafe { nes.mapper.state.mapper24() }
         .irq_cycle_accum
         .wrapping_add(cycles.wrapping_mul(3));
-    while state_ref(&nes.nes_mapper.state).irq_cycle_accum >= 341 {
-        state(&mut nes.nes_mapper.state).irq_cycle_accum -= 341;
+    while state_ref(&nes.mapper.state).irq_cycle_accum >= 341 {
+        state(&mut nes.mapper.state).irq_cycle_accum -= 341;
         mapper24_irq_tick(nes);
     }
 }
-pub fn nes_mapper24_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M24Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M24Write);
-    nes.nes_mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M24CpuClock);
-    nes.nes_mapper.mapper_audio = NES_APU_EXP_VRC6 as u8;
+pub fn nes_mapper24_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M24Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M24Write);
+    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M24CpuClock);
+    nes.mapper.mapper_audio = NES_APU_EXP_VRC6 as u8;
     NES_OK
 }

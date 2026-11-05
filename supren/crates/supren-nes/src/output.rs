@@ -24,7 +24,7 @@ pub struct LineJob {
     pub(crate) background: [TileRow; 33],
     pub(crate) fine_x: u8,
     pub mask: u8,
-    pub(crate) sprites: crate::nes::sprite_line_t,
+    pub(crate) sprites: crate::nes::SpriteLine,
 }
 
 impl LineJob {
@@ -45,7 +45,7 @@ impl Default for LineJob {
             fine_x: 0,
             mask: 0,
             palette_indexes: [0; 32],
-            sprites: crate::nes::sprite_line_t::default(),
+            sprites: crate::nes::SpriteLine::default(),
         }
     }
 }
@@ -301,8 +301,8 @@ mod tests {
 
     fn prime(instance: &mut Nes<'_, ProbeHost>, probe: &Rc<RefCell<Probe>>) {
         let (core, _) = instance.core_and_stepper_mut();
-        core.nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
-        core.nes_ppu.mask = crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
+        core.ppu.palette_indexes[0] = probe.borrow().expected_index;
+        core.ppu.mask = crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
     }
 
     fn synthetic_nrom() -> Vec<u8> {
@@ -394,9 +394,9 @@ mod tests {
                     Region::Pal => [8, 0, 8],
                 };
                 assert_eq!(stepper_remainder, expected_remainders[frame_index]);
-                let stepped_cpu = &stepped_nes.context().nes_cpu;
-                let frame_cpu = &frame_nes.context().nes_cpu;
-                assert_eq!(stepped_cpu.PC, frame_cpu.PC);
+                let stepped_cpu = &stepped_nes.context().cpu;
+                let frame_cpu = &frame_nes.context().cpu;
+                assert_eq!(stepped_cpu.pc, frame_cpu.pc);
                 assert_eq!(stepped_cpu.cycles, frame_cpu.cycles);
                 assert_eq!(stepped_nes.context().cpu_ram, frame_nes.context().cpu_ram);
                 assert!(!stepped_nes.core_and_stepper_mut().1.in_frame);

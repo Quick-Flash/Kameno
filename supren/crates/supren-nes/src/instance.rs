@@ -6,7 +6,7 @@
 use crate::{
     bus::{BusCallbacks, BusHost},
     cartridge::{self, CartridgeInfo, Region},
-    nes::{self, FrameStepper, nes as NesContext},
+    nes::{self, FrameStepper, Machine as NesContext},
     nes_apu, nes_cpu, nes_mapper, nes_ppu, nes_rom,
 };
 use core::{cell::RefCell, mem::MaybeUninit};
@@ -273,7 +273,7 @@ impl<H: Host> Drop for NesStorage<'_, H> {
 
 impl<H: Host> Drop for Nes<'_, H> {
     fn drop(&mut self) {
-        if let Some(deinit) = self.core.nes_mapper.mapper_deinit.take() {
+        if let Some(deinit) = self.core.mapper.mapper_deinit.take() {
             deinit.call(&mut self.core);
         }
     }
@@ -391,12 +391,12 @@ impl<'a, H: Host> Nes<'a, H> {
                 info.chr_rom_offset as u32
             },
         };
-        core.nes_rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
-        core.nes_rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
-        core.nes_rom.mapper_number = info.mapper;
-        core.nes_rom.mirroring_type = u8::from(info.mirroring == cartridge::Mirroring::Vertical);
-        core.nes_rom.four_screen = u8::from(info.four_screen);
-        core.nes_rom.save_ram = u8::from(info.battery);
+        core.rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
+        core.rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
+        core.rom.mapper_number = info.mapper;
+        core.rom.mirroring_type = u8::from(info.mirroring == cartridge::Mirroring::Vertical);
+        core.rom.four_screen = u8::from(info.four_screen);
+        core.rom.save_ram = u8::from(info.battery);
         nes_cpu::nes_cpu_init(core);
         // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
         let mut crc = 0xffff_ffff;
@@ -410,7 +410,7 @@ impl<'a, H: Host> Nes<'a, H> {
             }
         }
         nes_rom::nes_romdb_apply(core, crc ^ 0xffff_ffff);
-        let mapper = core.nes_rom.mapper_number;
+        let mapper = core.rom.mapper_number;
         let mut info = info;
         info.mapper = mapper;
         info.region = if core.timing.frame_rate == 50 {
@@ -434,7 +434,7 @@ impl<'a, H: Host> Nes<'a, H> {
         match mapper {
             _ => {}
         }
-        if let Some(init) = core.nes_mapper.mapper_init {
+        if let Some(init) = core.mapper.mapper_init {
             init.call(core);
         }
         nes_rom::nes_rom_apply_mirror_override(core);
@@ -464,7 +464,7 @@ impl<'a, H: Host> Nes<'a, H> {
         unsafe(link_section = ".nes_ramfunc.instance.set_buttons")
     )]
     pub fn set_buttons(&mut self, buttons: u16) {
-        self.core.nes_cpu.joypad.buttons = crate::registers::ControllerButtons::from_bits(buttons);
+        self.core.cpu.joypad.buttons = crate::registers::ControllerButtons::from_bits(buttons);
     }
     /// Read-only trace access to the emulator core.
     #[cfg_attr(
@@ -755,8 +755,8 @@ pub(crate) mod tests {
             for frame in 0..6 {
                 // Bench ROM initializes uniform colors, which hide missing tiles.
                 let palette = core::array::from_fn(|index| (index as u8 * 3 + 1) & 63);
-                indexed.core.nes_ppu.palette_indexes = palette;
-                jobs.core.nes_ppu.palette_indexes = palette;
+                indexed.core.ppu.palette_indexes = palette;
+                jobs.core.ppu.palette_indexes = palette;
                 indexed.run_frame();
                 jobs.run_frame();
                 assert_eq!(
@@ -771,10 +771,10 @@ pub(crate) mod tests {
                 }
                 assert_eq!(jobs.host().0.lines, indexed.host().lines);
                 assert_eq!(jobs.host().0.audio_hash, indexed.host().audio_hash);
-                assert_eq!(jobs.context().nes_cpu.PC, indexed.context().nes_cpu.PC);
+                assert_eq!(jobs.context().cpu.pc, indexed.context().cpu.pc);
                 assert_eq!(
-                    jobs.context().nes_ppu.status.bits(),
-                    indexed.context().nes_ppu.status.bits()
+                    jobs.context().ppu.status.bits(),
+                    indexed.context().ppu.status.bits()
                 );
             }
         }
@@ -923,7 +923,7 @@ pub(crate) mod tests {
                 let vm = slot.initialize(&context).unwrap();
                 assert!(
                     vm.context()
-                        .nes_ppu
+                        .ppu
                         .banks
                         .pattern
                         .iter()
@@ -936,9 +936,9 @@ pub(crate) mod tests {
                 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
                 if mapper == 4 {
                     let core = &mut vm.core;
-                    core.nes_mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c);
+                    core.mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c);
                     // SAFETY: mapper 4 is loaded.
-                    let state = unsafe { core.nes_mapper.state.mapper4_ref() };
+                    let state = unsafe { core.mapper.state.mapper4_ref() };
                     assert_eq!(state.prot_ram_enabled, 1);
                 }
             }
@@ -999,7 +999,7 @@ pub(crate) mod tests {
         {
             let vm = storage.initialize(&context).unwrap();
             vm.set_buttons(0xffff);
-            assert_eq!(vm.context().nes_cpu.joypad.buttons.bits(), 0xffff);
+            assert_eq!(vm.context().cpu.joypad.buttons.bits(), 0xffff);
         }
         assert_eq!(
             storage.initialize(&context).err(),
@@ -1007,7 +1007,7 @@ pub(crate) mod tests {
         );
         {
             let vm = storage.reinitialize(&context).unwrap();
-            assert_eq!(vm.context().nes_cpu.joypad.buttons.bits(), 0);
+            assert_eq!(vm.context().cpu.joypad.buttons.bits(), 0);
         }
         storage.deinitialize();
         storage.deinitialize();
@@ -1037,7 +1037,7 @@ pub(crate) mod tests {
         {
             let vm = storage.initialize(&context).unwrap();
             assert_eq!(vm.cartridge().mapper, 0);
-            vm.core.nes_mapper.mapper_deinit = Some(crate::hooks::DeinitHook::TestCount);
+            vm.core.mapper.mapper_deinit = Some(crate::hooks::DeinitHook::TestCount);
         }
         storage.deinitialize();
         storage.deinitialize();
@@ -1264,7 +1264,7 @@ pub(crate) mod tests {
         {
             let vm = slot.initialize(&context).unwrap();
             assert_eq!(vm.cartridge().region, Region::Pal);
-            let initial_cycles = vm.context().nes_cpu.cycles as usize;
+            let initial_cycles = vm.context().cpu.cycles as usize;
             vm.host_mut().rom_reads = 0;
             for _ in 0..10 {
                 vm.run_frame();
@@ -1273,7 +1273,7 @@ pub(crate) mod tests {
             // Hardware PAL budget: 10 * 312 * 341 / (16/5) = 332475 cycles.
             assert_eq!(
                 vm.host().rom_reads + initial_cycles,
-                332475 + vm.context().nes_cpu.cycles as usize
+                332475 + vm.context().cpu.cycles as usize
             );
             assert_eq!(vm.host().lines, 2400);
             assert_eq!(vm.host().audio, 8820);

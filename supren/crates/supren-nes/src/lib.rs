@@ -3,10 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 #![cfg_attr(not(test), no_std)]
-// The C port's names (`nes`, `mapper4_register_t`, ...) are kept as they were.
-#![allow(non_camel_case_types)]
-#![allow(non_snake_case)]
-#![allow(non_upper_case_globals)]
 
 #[cfg(not(target_os = "none"))]
 extern crate alloc;

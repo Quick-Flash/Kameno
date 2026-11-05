@@ -457,10 +457,10 @@ mod tests {
         ControllerButtons, CpuStatus, Oam, PpuAddress, PpuControl, PpuMask, PpuStatus, ScrollLatch,
         Sprite, SpriteAttributes, SpriteTile,
     };
-    use crate::nes::nes_joypad;
+    use crate::nes::Joypad;
 
-    fn joypad(bits: u16) -> nes_joypad {
-        nes_joypad {
+    fn joypad(bits: u16) -> Joypad {
+        Joypad {
             offset1: 0,
             offset2: 0,
             mask: 7,
@@ -718,15 +718,15 @@ mod tests {
         assert_eq!(core::mem::align_of::<CpuStatus>(), 1);
         assert_eq!(core::mem::size_of::<ControllerButtons>(), 2);
         assert_eq!(core::mem::align_of::<ControllerButtons>(), 2);
-        assert_eq!(core::mem::size_of::<nes_joypad>(), 6);
-        assert_eq!(core::mem::align_of::<nes_joypad>(), 2);
-        assert_eq!(core::mem::offset_of!(crate::nes::nes_cpu, status), 6);
+        assert_eq!(core::mem::size_of::<Joypad>(), 6);
+        assert_eq!(core::mem::align_of::<Joypad>(), 2);
+        assert_eq!(core::mem::offset_of!(crate::nes::Cpu, status), 6);
         // Fixed-width bank enums replace pointers; host and ARM share this layout.
         // Includes the 16-byte fetch line/tag, four banks, and controller state.
         assert_eq!(core::mem::size_of::<crate::nes::PrgBank>(), 8);
         assert_eq!(core::mem::align_of::<crate::nes::PrgBank>(), 4);
-        assert_eq!(core::mem::offset_of!(crate::nes::nes_cpu, prg_banks), 36);
-        assert_eq!(core::mem::size_of::<crate::nes::nes_cpu>(), 76);
-        assert_eq!(core::mem::align_of::<crate::nes::nes_cpu>(), 4);
+        assert_eq!(core::mem::offset_of!(crate::nes::Cpu, prg_banks), 36);
+        assert_eq!(core::mem::size_of::<crate::nes::Cpu>(), 76);
+        assert_eq!(core::mem::align_of::<crate::nes::Cpu>(), 4);
     }
 }

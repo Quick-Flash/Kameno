@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::mapper_state::MapperState;
@@ -30,8 +30,8 @@ pub struct mapper111_t {
     pub chr_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper111_update_banks(nes: &mut nes) {
-    let m = *state_ref(&nes.nes_mapper.state);
+fn mapper111_update_banks(nes: &mut Machine) {
+    let m = *state_ref(&nes.mapper.state);
     let mut prg4: u8 = m.prg_bank_count / 4;
     let mut chr4: u8 = m.chr_bank_count / 4;
     if prg4 == 0 {
@@ -52,22 +52,22 @@ fn mapper111_update_banks(nes: &mut nes) {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     };
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper111_t {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper111_t {
         reg: 0,
-        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
+        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,
     };
     mapper111_update_banks(nes);
 }
-pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
     if address == 0x5000 {
-        state(&mut nes.nes_mapper.state).reg = data;
+        state(&mut nes.mapper.state).reg = data;
         mapper111_update_banks(nes);
     }
 }
-pub fn nes_mapper111_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M111Init);
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M111Apu);
+pub fn nes_mapper111_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M111Init);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M111Apu);
     NES_OK
 }

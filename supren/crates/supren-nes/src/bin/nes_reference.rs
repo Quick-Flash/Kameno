@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::io::{self, Write};
-use supren_nes::nes::nes;
+use supren_nes::nes::Machine;
 
 #[cfg(any(target_pointer_width = "32", target_os = "windows"))]
 const LEGACY_ULONG_MAX: u64 = u32::MAX as u64;
@@ -139,7 +139,7 @@ fn next_buttons(frame: u32) -> u16 {
         .map(|index| config.input_masks[index].1)
         .unwrap_or(0)
 }
-fn emit_frame(state: &mut RunnerState, nes: &nes) {
+fn emit_frame(state: &mut RunnerState, nes: &Machine) {
     let config = RUNNER_CONFIG.get().expect("runner config initialized");
     state.frames = state.frames.wrapping_add(1);
     let current_frame = state.frames;
@@ -181,13 +181,13 @@ fn emit_frame(state: &mut RunnerState, nes: &nes) {
         out,
         "{} {:04x} {:02x} {:02x} {:02x} {:02x} {:02x} {} {:016x} {:016x} {:016x}",
         current_frame,
-        nes.nes_cpu.PC,
-        nes.nes_cpu.A,
-        nes.nes_cpu.X,
-        nes.nes_cpu.Y,
-        nes.nes_cpu.status.bits(),
-        nes.nes_cpu.SP,
-        nes.nes_cpu.cycles,
+        nes.cpu.pc,
+        nes.cpu.a,
+        nes.cpu.x,
+        nes.cpu.y,
+        nes.cpu.status.bits(),
+        nes.cpu.sp,
+        nes.cpu.cycles,
         memory,
         hash,
         state.pcm_hash,
@@ -221,7 +221,7 @@ fn json_numbers(values: &[u32]) -> String {
         .join(",")
 }
 
-fn report_stats(state: &RunnerState, core: &nes, rom_stats: Option<&RomPageStats>) {
+fn report_stats(state: &RunnerState, core: &Machine, rom_stats: Option<&RomPageStats>) {
     if RUNNER_CONFIG
         .get()
         .expect("runner config initialized")
@@ -437,7 +437,7 @@ unsafe fn run_rom(args: &[String]) -> i32 {
     if args.len() == 2 && args[1] == "--sizes" {
         println!(
             "nes={} framebuffer={}",
-            core::mem::size_of::<nes>(),
+            core::mem::size_of::<Machine>(),
             core::mem::size_of::<[u8; 256]>(),
         );
         return 0;

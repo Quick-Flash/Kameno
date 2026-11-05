@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_8k};
 
 use crate::mapper_state::MapperState;
@@ -29,35 +29,35 @@ pub struct mapper50_t {
     pub prg_bank_count: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper50_update_banks(nes: &mut nes) {
-    let state = *state_ref(&nes.nes_mapper.state);
+fn mapper50_update_banks(nes: &mut Machine) {
+    let state = *state_ref(&nes.mapper.state);
     let last: u8 = state.prg_bank_count.wrapping_sub(1);
     nes_load_prgrom_8k(0_u8, u16::from(state.prg_bank % state.prg_bank_count), nes);
     nes_load_prgrom_8k(1_u8, u16::from(8 % state.prg_bank_count), nes);
     nes_load_prgrom_8k(2_u8, u16::from(9 % state.prg_bank_count), nes);
     nes_load_prgrom_8k(3_u8, last as u16, nes);
-    if nes.nes_rom.chr_rom_size == 0 {
+    if nes.rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    let mut prg_bank_count = nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    let mut prg_bank_count = nes.rom.prg_rom_size.wrapping_mul(2) as u8;
     if prg_bank_count == 0 {
         prg_bank_count = 1_u8;
     }
-    *state(&mut nes.nes_mapper.state) = mapper50_t {
+    *state(&mut nes.mapper.state) = mapper50_t {
         prg_bank: 0,
         prg_bank_count,
     };
     mapper50_update_banks(nes);
 }
-pub(crate) fn nes_mapper_apu(nes: &mut nes, _address: u16, data: u8) {
-    state(&mut nes.nes_mapper.state).prg_bank = (data & 0x8) >> 3 | (data & 0x20) >> 4;
+pub(crate) fn nes_mapper_apu(nes: &mut Machine, _address: u16, data: u8) {
+    state(&mut nes.mapper.state).prg_bank = (data & 0x8) >> 3 | (data & 0x20) >> 4;
     mapper50_update_banks(nes);
 }
-pub fn nes_mapper50_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M50Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M50Apu);
+pub fn nes_mapper50_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M50Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M50Apu);
     NES_OK
 }

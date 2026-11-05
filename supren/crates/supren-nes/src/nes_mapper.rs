@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
-use crate::nes::nes_mapper_t;
+use crate::nes::Machine;
+use crate::nes::Mapper;
 
 pub const NES_STREAM_ERR_READ: i32 = -3;
 pub const NES_STREAM_ERR_SEEK: i32 = -2;
@@ -11,26 +11,26 @@ pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
 pub const NES_STREAM_OK: i32 = 0;
 pub const NES_ERROR: i32 = -(1_i32);
 #[inline]
-fn nes_prgrom_8k_wrap(nes: &mut nes, mut src: u16) -> u16 {
-    let total_8k = nes.nes_rom.prg_rom_size.wrapping_mul(2);
+fn nes_prgrom_8k_wrap(nes: &mut Machine, mut src: u16) -> u16 {
+    let total_8k = nes.rom.prg_rom_size.wrapping_mul(2);
     if total_8k == 0 {
         return 0_u16;
     }
     src %= total_8k;
     src
 }
-pub(crate) fn nes_load_prgrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
+pub(crate) fn nes_load_prgrom_8k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
     src = nes_prgrom_8k_wrap(nes, src);
     let offset = 8192_u32 * u32::from(src);
     let mapped = nes.bus.prg_base + offset;
     if nes.prg_offsets[usize::from(des)] != mapped {
-        nes.nes_cpu.fetch_base = 0;
+        nes.cpu.fetch_base = 0;
     }
     nes.prg_offsets[usize::from(des)] = mapped;
-    nes.nes_cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Unmapped;
+    nes.cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Unmapped;
     NES_STREAM_OK
 }
-pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut nes) -> i32 {
+pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes_load_prgrom_8k(des.wrapping_mul(2), src.wrapping_mul(2), nes);
     nes_load_prgrom_8k(
         des.wrapping_mul(2).wrapping_add(1),
@@ -39,7 +39,7 @@ pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut nes) -> i32 {
     );
     NES_STREAM_OK
 }
-pub(crate) fn nes_load_prgrom_32k(_des: u8, src: u16, nes: &mut nes) -> i32 {
+pub(crate) fn nes_load_prgrom_32k(_des: u8, src: u16, nes: &mut Machine) -> i32 {
     let mut i: u8 = 0_u8;
     while i < 4 {
         nes_load_prgrom_8k(i, src.wrapping_mul(4).wrapping_add(u16::from(i)), nes);
@@ -47,9 +47,9 @@ pub(crate) fn nes_load_prgrom_32k(_des: u8, src: u16, nes: &mut nes) -> i32 {
     }
     NES_STREAM_OK
 }
-pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
-    if nes.nes_rom.chr_rom_size != 0 {
-        let total_1k = nes.nes_rom.chr_rom_size.wrapping_mul(8);
+pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
+    if nes.rom.chr_rom_size != 0 {
+        let total_1k = nes.rom.chr_rom_size.wrapping_mul(8);
         if src >= total_1k {
             src %= total_1k;
         }
@@ -58,15 +58,15 @@ pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     }
     let offset = 1024_u32 * u32::from(src);
     nes.chr_offsets[usize::from(des)] = nes.bus.chr_base + offset;
-    nes.nes_ppu.banks.pattern[usize::from(des)] = crate::nes::PpuPatternBank::Delegated;
+    nes.ppu.banks.pattern[usize::from(des)] = crate::nes::PpuPatternBank::Delegated;
     NES_STREAM_OK
 }
-pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
+pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
     if des >= 2 {
         return NES_STREAM_ERR_READ;
     }
-    if nes.nes_rom.chr_rom_size != 0 {
-        let total_4k = nes.nes_rom.chr_rom_size.wrapping_mul(2);
+    if nes.rom.chr_rom_size != 0 {
+        let total_4k = nes.rom.chr_rom_size.wrapping_mul(2);
         if total_4k == 0 {
             return NES_STREAM_ERR_READ;
         }
@@ -85,17 +85,16 @@ pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
         // adding bounds checks to this hot mapping loop.
         unsafe {
             *nes.chr_offsets.get_unchecked_mut(slot) = nes.bus.chr_base + offset;
-            *nes.nes_ppu.banks.pattern.get_unchecked_mut(slot) =
-                crate::nes::PpuPatternBank::Delegated;
+            *nes.ppu.banks.pattern.get_unchecked_mut(slot) = crate::nes::PpuPatternBank::Delegated;
         }
         i = i.wrapping_add(1);
     }
     NES_STREAM_OK
 }
-pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
-    if nes.nes_rom.chr_rom_size != 0 {
-        if src >= nes.nes_rom.chr_rom_size {
-            src %= nes.nes_rom.chr_rom_size;
+pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
+    if nes.rom.chr_rom_size != 0 {
+        if src >= nes.rom.chr_rom_size {
+            src %= nes.rom.chr_rom_size;
         }
     } else {
         src = u16::from(des);
@@ -105,18 +104,18 @@ pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
         let slot = usize::from(des) + i;
         let offset = (u32::from(src) * 8 + i as u32) * 1024;
         nes.chr_offsets[slot] = nes.bus.chr_base + offset;
-        nes.nes_ppu.banks.pattern[slot] = crate::nes::PpuPatternBank::Delegated;
+        nes.ppu.banks.pattern[slot] = crate::nes::PpuPatternBank::Delegated;
         i = i.wrapping_add(1);
     }
     NES_STREAM_OK
 }
-pub(crate) fn nes_mapper_write_ignore(_nes: &mut nes, _write_addr: u16, _data: u8) {}
+pub(crate) fn nes_mapper_write_ignore(_nes: &mut Machine, _write_addr: u16, _data: u8) {}
 
 /// Set callback and enum fields after a mapper state's byte storage is cleared.
 ///
 /// # Safety
-/// `destination` must point to a valid, exclusively borrowed `nes_mapper_t`.
-pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut nes_mapper_t) {
+/// `destination` must point to a valid, exclusively borrowed `Mapper`.
+pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut Mapper) {
     // SAFETY: required by caller; mapper storage is valid and exclusive.
     let mapper = unsafe { &mut *destination };
     mapper.mapper_init = None;
@@ -138,7 +137,7 @@ pub(crate) unsafe fn nes_mapper_initialize_empty_in_place(destination: *mut nes_
 
 /// Clear mapper registers in place and restore explicit absent callback values.
 /// Caller must run existing mapper teardown before resetting active state.
-pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut nes_mapper_t) {
+pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut Mapper) {
     // SAFETY: mapper register aggregates contain only integer fields and arrays;
     // callback options and battery enum are immediately assigned intentional
     // valid values by the helper. No mapper register type has Drop semantics.
@@ -148,15 +147,15 @@ pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut nes_mapper_t) {
     unsafe { nes_mapper_initialize_empty_in_place(mapper) };
 }
 
-pub(crate) fn nes_load_mapper(nes: &mut nes) -> i32 {
-    if let Some(deinit) = nes.nes_mapper.mapper_deinit.take() {
+pub(crate) fn nes_load_mapper(nes: &mut Machine) -> i32 {
+    if let Some(deinit) = nes.mapper.mapper_deinit.take() {
         deinit.call(nes);
     }
     // SAFETY: prior mapper teardown ran above; reset is in place and preserves
     // mapper state layout without constructing a large temporary.
-    unsafe { nes_mapper_reset_in_place(&mut nes.nes_mapper) };
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::Ignore);
-    nes.nes_mapper.state.select(nes.nes_rom.mapper_number);
+    unsafe { nes_mapper_reset_in_place(&mut nes.mapper) };
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Ignore);
+    nes.mapper.state.select(nes.rom.mapper_number);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     init_selected_mapper(nes)
 }
@@ -174,8 +173,8 @@ macro_rules! define_mapper_modules {
         /// Runs the init function of the ROM's mapper, or returns `NES_ERROR`
         /// for a mapper this build doesn't include.
         #[inline(always)]
-        fn init_selected_mapper(nes: &mut nes) -> i32 {
-            match nes.nes_rom.mapper_number {
+        fn init_selected_mapper(nes: &mut Machine) -> i32 {
+            match nes.rom.mapper_number {
                 $($( #[cfg($cfg)] $num => $module::$load(nes), )?)*
                 _ => NES_ERROR,
             }

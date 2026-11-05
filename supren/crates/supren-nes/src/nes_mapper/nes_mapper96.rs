@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_cpu::nes_prg_bank_byte;
 use crate::nes_mapper::nes_load_prgrom_32k;
 
@@ -34,11 +34,11 @@ pub struct mapper96_register {
 pub const NES_STATE_ERR_IO: i32 = -(3_i32);
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER96_CHR_RAM_SIZE: i32 = 0x8000_i32;
-fn mapper96_update_chr(nes: &mut nes) {
-    let register = state_ref(&nes.nes_mapper.state);
+fn mapper96_update_chr(nes: &mut Machine) {
+    let register = state_ref(&nes.mapper.state);
     let page0 = usize::from((register.outer_chr | register.inner_chr) & 0x7);
     let page1 = usize::from((register.outer_chr | 0x3) & 0x7);
-    nes.nes_ppu
+    nes.ppu
         .banks
         .pattern
         .fill(crate::nes::PpuPatternBank::Delegated);
@@ -48,8 +48,8 @@ fn mapper96_update_chr(nes: &mut nes) {
         nes.chr_offsets[index + 4] = (page1 * 4096 + page_offset) as u32;
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper96_register {
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper96_register {
         prg_bank: 0,
         outer_chr: 0,
         inner_chr: 0,
@@ -58,7 +58,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     mapper96_update_chr(nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, mut data: u8) {
     data = (data as i32
         & nes_prg_bank_byte(
             nes,
@@ -67,18 +67,18 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
         )
         .unwrap_or(0xff) as i32) as u8;
     nes_load_prgrom_32k(0_u8, u16::from(data & 0x3), nes);
-    let m = state(&mut nes.nes_mapper.state);
+    let m = state(&mut nes.mapper.state);
     m.prg_bank = data & 0x3;
     m.outer_chr = data & 0x4;
     mapper96_update_chr(nes);
 }
-pub(crate) fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
+pub(crate) fn nes_mapper_render_screen(nes: &mut Machine, mode: u8) {
     if mode != 1 {
         return;
     }
-    let addr: u16 = nes.nes_ppu.v.bits();
+    let addr: u16 = nes.ppu.v.bits();
     let changed = {
-        let register = state(&mut nes.nes_mapper.state);
+        let register = state(&mut nes.mapper.state);
         let changed = if addr & 0x3000 == 0x2000 {
             let inner = ((addr >> 8) & 0x3) as u8;
             if inner != register.inner_chr {
@@ -97,14 +97,14 @@ pub(crate) fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
         mapper96_update_chr(nes);
     }
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
     mapper96_update_chr(nes);
 }
 
-pub fn nes_mapper96_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M96Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M96Write);
-    nes.nes_mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::M96RenderScreen);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M96StateReapply);
+pub fn nes_mapper96_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M96Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M96Write);
+    nes.mapper.mapper_render_screen = Some(crate::hooks::RenderScreenHook::M96RenderScreen);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M96StateReapply);
     NES_OK
 }

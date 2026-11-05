@@ -404,16 +404,16 @@ fn run_inner<const PREFETCH: bool, const LINE_JOBS: bool>(
     result
 }
 
-fn state_checksum(context: &supren_nes::nes::nes) -> u64 {
+fn state_checksum(context: &supren_nes::nes::Machine) -> u64 {
     let mut hash = FNV_OFFSET;
-    let cpu = &context.nes_cpu;
+    let cpu = &context.cpu;
     for byte in [
-        cpu.A,
-        cpu.X,
-        cpu.Y,
-        cpu.SP,
-        cpu.PC as u8,
-        (cpu.PC >> 8) as u8,
+        cpu.a,
+        cpu.x,
+        cpu.y,
+        cpu.sp,
+        cpu.pc as u8,
+        (cpu.pc >> 8) as u8,
         cpu.status.bits(),
         cpu.irq_counter,
         cpu.irq_nmi,
@@ -429,7 +429,7 @@ fn state_checksum(context: &supren_nes::nes::nes) -> u64 {
     for &byte in &context.cpu_ram {
         ReplayHost::<false, false>::hash(&mut hash, byte);
     }
-    let ppu = &context.nes_ppu;
+    let ppu = &context.ppu;
     for byte in [
         ppu.control.bits(),
         ppu.mask.bits(),

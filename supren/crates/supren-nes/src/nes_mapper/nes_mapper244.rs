@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::mapper_state::MapperState;
@@ -45,19 +45,19 @@ const MAPPER244_CHR_PERM: [[u8; 8]; 8] = [
     [7_u8, 6_u8, 5_u8, 4_u8, 3_u8, 2_u8, 1_u8, 0_u8],
     [7_u8, 6_u8, 5_u8, 4_u8, 3_u8, 2_u8, 1_u8, 0_u8],
 ];
-fn nes_mapper_apply(nes: &mut nes) {
-    let state = *state_ref(&nes.nes_mapper.state);
+fn nes_mapper_apply(nes: &mut Machine) {
+    let state = *state_ref(&nes.mapper.state);
     nes_load_prgrom_32k(0_u8, state.prg as u16, nes);
-    if nes.nes_rom.chr_rom_size > 0 {
+    if nes.rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, state.chr as u16, nes);
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper244_state_t { prg: 0, chr: 0 };
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper244_state_t { prg: 0, chr: 0 };
     nes_mapper_apply(nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
+    let m = state(&mut nes.mapper.state);
     if data & 0x8 != 0 {
         m.chr = MAPPER244_CHR_PERM[usize::from((data >> 4) & 0x7)][usize::from(data & 0x7)];
     } else {
@@ -65,12 +65,12 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     }
     nes_mapper_apply(nes);
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
     nes_mapper_apply(nes);
 }
-pub fn nes_mapper244_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M244Init);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M244Write);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M244StateReapply);
+pub fn nes_mapper244_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M244Init);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M244Write);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M244StateReapply);
     NES_OK
 }

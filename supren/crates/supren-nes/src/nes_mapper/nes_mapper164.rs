@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -38,42 +38,42 @@ pub struct nes_mapper164_t {
     pub prg_bank: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper164_update_prg(nes: &mut nes) {
-    let prg_bank = state_ref(&nes.nes_mapper.state).prg_bank;
-    let mut prg_32k_banks: u16 = nes.nes_rom.prg_rom_size / 2;
+fn mapper164_update_prg(nes: &mut Machine) {
+    let prg_bank = state_ref(&nes.mapper.state).prg_bank;
+    let mut prg_32k_banks: u16 = nes.rom.prg_rom_size / 2;
     if prg_32k_banks == 0 {
         prg_32k_banks = 1_u16;
     }
     nes_load_prgrom_32k(0_u8, u16::from(prg_bank) % prg_32k_banks, nes);
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = nes_mapper164_t { prg_bank: 0xf };
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = nes_mapper164_t { prg_bank: 0xf };
     nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
-    if nes.nes_rom.chr_rom_size == 0 {
+    if nes.rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     } else {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     mapper164_update_prg(nes);
 }
-pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
+pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
     match address & 0x7300 {
         20480 => {
-            let m = state(&mut nes.nes_mapper.state);
+            let m = state(&mut nes.mapper.state);
             m.prg_bank = m.prg_bank & 0xf0 | data & 0xf;
             mapper164_update_prg(nes);
         }
         20736 => {
-            let m = state(&mut nes.nes_mapper.state);
+            let m = state(&mut nes.mapper.state);
             m.prg_bank = m.prg_bank & 0xf | (data & 0xf) << 4;
             mapper164_update_prg(nes);
         }
         _ => {}
     };
 }
-pub fn nes_mapper164_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M164Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_apu = Some(crate::hooks::ApuHook::M164Apu);
+pub fn nes_mapper164_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M164Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M164Apu);
     NES_OK
 }

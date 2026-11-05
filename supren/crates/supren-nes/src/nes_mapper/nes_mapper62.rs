@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
@@ -39,8 +39,8 @@ pub struct mapper62_t {
     pub mode: u16,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper62_sync(nes: &mut nes) {
-    let state = *state_ref(&nes.nes_mapper.state);
+fn mapper62_sync(nes: &mut Machine) {
+    let state = *state_ref(&nes.mapper.state);
     let prg_page: u8 = ((state.mode & 0x3f00) >> 8 | state.mode & 0x40) as u8;
     let chr_page: u8 = ((state.mode & 0x1f) << 2 | u16::from(state.bank & 0x3)) as u8;
     if state.mode & 0x20 != 0 {
@@ -50,10 +50,10 @@ fn mapper62_sync(nes: &mut nes) {
         nes_load_prgrom_16k(0_u8, u16::from(prg_page & 0xfe), nes);
         nes_load_prgrom_16k(1_u8, u16::from(prg_page & 0xfe).wrapping_add(1), nes);
     }
-    if nes.nes_rom.chr_rom_size > 0 {
+    if nes.rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, chr_page as u16, nes);
     }
-    if nes.nes_rom.four_screen == 0 {
+    if nes.rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
             if state.mode & 0x80 != 0 {
@@ -64,30 +64,30 @@ fn mapper62_sync(nes: &mut nes) {
         );
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper62_t { bank: 0, mode: 0 };
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper62_t { bank: 0, mode: 0 };
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(1_u8, 1_u16, nes);
-    if nes.nes_rom.chr_rom_size > 0 {
+    if nes.rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
-    if nes.nes_rom.four_screen == 0 {
+    if nes.rom.four_screen == 0 {
         nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
+    let m = state(&mut nes.mapper.state);
     m.mode = address & 0x3fff;
     m.bank = data & 0x3;
     mapper62_sync(nes);
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut nes) {
+pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
     mapper62_sync(nes);
 }
-pub fn nes_mapper62_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M62Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M62Write);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M62StateReapply);
+pub fn nes_mapper62_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M62Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M62Write);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M62StateReapply);
     NES_OK
 }

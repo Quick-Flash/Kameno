@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes::nes_timing_set_pal;
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 pub const NES_STREAM_ERR_READ: i32 = -3;
@@ -11,16 +11,16 @@ pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
 pub const NES_STREAM_OK: i32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_header_ines {
+pub struct HeaderInes {
     pub identification: [u8; 4],
     pub prg_rom_size: u8,
     pub chr_rom_size: u8,
-    pub c2rust_unnamed: C2RustUnnamed_55,
-    pub c2rust_unnamed_0: C2RustUnnamed_54,
+    pub c2rust_unnamed: InesFlags6,
+    pub c2rust_unnamed_0: InesFlags7,
     pub prg_ram_size: u8,
-    pub c2rust_unnamed_1: C2RustUnnamed_53,
-    pub c2rust_unnamed_2: C2RustUnnamed_52,
-    pub Reserved: [u8; 5],
+    pub c2rust_unnamed_1: InesFlags9,
+    pub c2rust_unnamed_2: InesFlags10,
+    pub reserved: [u8; 5],
 }
 macro_rules! byte_register {
     ($name:ident { $($getter:ident: $shift:literal, $mask:literal;)* }) => {
@@ -39,19 +39,19 @@ macro_rules! byte_register {
     };
 }
 
-byte_register!(C2RustUnnamed_52 {
+byte_register!(InesFlags10 {
     tv_system_ex: 0, 0x03;
     prg_rom: 4, 0x01;
     board_conflicts: 5, 0x01;
 });
-byte_register!(C2RustUnnamed_53 { tv_system: 0, 0x01; });
-byte_register!(C2RustUnnamed_54 {
+byte_register!(InesFlags9 { tv_system: 0, 0x01; });
+byte_register!(InesFlags7 {
     unisystem: 0, 0x01;
     playchoice_10: 1, 0x01;
     identifier: 2, 0x03;
     mapper_number_h: 4, 0x0f;
 });
-byte_register!(C2RustUnnamed_55 {
+byte_register!(InesFlags6 {
     mirroring: 0, 0x01;
     save: 1, 0x01;
     trainer: 2, 0x01;
@@ -60,50 +60,50 @@ byte_register!(C2RustUnnamed_55 {
 });
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_header_nes2_t {
+pub struct HeaderNes2 {
     pub identification: [u8; 4],
     pub prg_rom_size_l: u8,
     pub chr_rom_size_l: u8,
-    pub c2rust_unnamed: C2RustUnnamed_65,
-    pub c2rust_unnamed_0: C2RustUnnamed_64,
-    pub c2rust_unnamed_1: C2RustUnnamed_63,
-    pub c2rust_unnamed_2: C2RustUnnamed_62,
-    pub c2rust_unnamed_3: C2RustUnnamed_61,
-    pub c2rust_unnamed_4: C2RustUnnamed_60,
-    pub c2rust_unnamed_5: C2RustUnnamed_59,
-    pub c2rust_unnamed_6: C2RustUnnamed_58,
-    pub c2rust_unnamed_7: C2RustUnnamed_57,
-    pub c2rust_unnamed_8: C2RustUnnamed_56,
+    pub c2rust_unnamed: Nes2Flags6,
+    pub c2rust_unnamed_0: Nes2Flags7,
+    pub c2rust_unnamed_1: Nes2Mapper8,
+    pub c2rust_unnamed_2: Nes2RomSizeMsb,
+    pub c2rust_unnamed_3: Nes2PrgRamSize,
+    pub c2rust_unnamed_4: Nes2ChrRamSize,
+    pub c2rust_unnamed_5: Nes2Timing,
+    pub c2rust_unnamed_6: Nes2SystemType,
+    pub c2rust_unnamed_7: Nes2MiscRoms,
+    pub c2rust_unnamed_8: Nes2ExpansionDevice,
 }
-byte_register!(C2RustUnnamed_56 { expansion_device: 0, 0x3f; });
-byte_register!(C2RustUnnamed_57 { miscellaneous_number: 0, 0x03; });
-byte_register!(C2RustUnnamed_58 {
+byte_register!(Nes2ExpansionDevice { expansion_device: 0, 0x3f; });
+byte_register!(Nes2MiscRoms { miscellaneous_number: 0, 0x03; });
+byte_register!(Nes2SystemType {
     ppu_type: 0, 0x0f;
     hardware_type: 4, 0x0f;
 });
-byte_register!(C2RustUnnamed_59 { timing_mode: 0, 0x03; });
-byte_register!(C2RustUnnamed_60 {
+byte_register!(Nes2Timing { timing_mode: 0, 0x03; });
+byte_register!(Nes2ChrRamSize {
     chr_ram_size_m: 0, 0x0f;
     chr_nvram_size_m: 4, 0x0f;
 });
-byte_register!(C2RustUnnamed_61 {
+byte_register!(Nes2PrgRamSize {
     prg_ram_size_m: 0, 0x0f;
     eeprom_size_m: 4, 0x0f;
 });
-byte_register!(C2RustUnnamed_62 {
+byte_register!(Nes2RomSizeMsb {
     prg_rom_size_m: 0, 0x0f;
     chr_rom_size_m: 4, 0x0f;
 });
-byte_register!(C2RustUnnamed_63 {
+byte_register!(Nes2Mapper8 {
     mapper_number_h: 0, 0x0f;
     submapper: 4, 0x0f;
 });
-byte_register!(C2RustUnnamed_64 {
+byte_register!(Nes2Flags7 {
     console_type: 0, 0x03;
     identifier: 2, 0x03;
     mapper_number_m: 4, 0x0f;
 });
-byte_register!(C2RustUnnamed_65 {
+byte_register!(Nes2Flags6 {
     mirroring: 0, 0x01;
     save: 1, 0x01;
     trainer: 2, 0x01;
@@ -120,7 +120,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct nes_romdb_entry_t {
+pub struct RomdbEntry {
     pub crc32: u32,
     pub mapper: u16,
     pub vrc4d: u8,
@@ -153,8 +153,8 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
 /// Read one byte of PRG ROM through the host, or `None` past the end of the
 /// PRG ROM.
 #[cfg(feature = "mapper-all")]
-pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u8> {
-    let total_len = usize::from(nes.nes_rom.prg_rom_size) * 16 * 1024;
+pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::Machine, offset: usize) -> Option<u8> {
+    let total_len = usize::from(nes.rom.prg_rom_size) * 16 * 1024;
     if offset >= total_len {
         return None;
     }
@@ -165,8 +165,8 @@ pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u
     )
 }
 
-pub(crate) fn nes_rom_apply_mirror_override(nes: &mut nes) {
-    match nes.nes_rom.mirror_override {
+pub(crate) fn nes_rom_apply_mirror_override(nes: &mut Machine) {
+    match nes.rom.mirror_override {
         1 => {
             nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
         }
@@ -182,8 +182,8 @@ pub(crate) fn nes_rom_apply_mirror_override(nes: &mut nes) {
         _ => {}
     };
 }
-static romdb: [nes_romdb_entry_t; 37] = [
-    nes_romdb_entry_t {
+static ROMDB: [RomdbEntry; 37] = [
+    RomdbEntry {
         crc32: 0x3f15d20d_u32,
         mapper: 153_u16,
         vrc4d: 0_u8,
@@ -192,7 +192,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xf141525_u32,
         mapper: 33_u16,
         vrc4d: 0_u8,
@@ -201,7 +201,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xba481dd8_u32,
         mapper: 0_u16,
         vrc4d: 0_u8,
@@ -210,7 +210,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x4a9b9dc0_u32,
         mapper: 0_u16,
         vrc4d: 0_u8,
@@ -219,7 +219,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x73298c87_u32,
         mapper: 37_u16,
         vrc4d: 0_u8,
@@ -228,7 +228,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x5caa3e61_u32,
         mapper: 144_u16,
         vrc4d: 0_u8,
@@ -237,7 +237,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xc247cc80_u32,
         mapper: 210_u16,
         vrc4d: 0_u8,
@@ -246,7 +246,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x62dde924_u32,
         mapper: 199_u16,
         vrc4d: 0_u8,
@@ -255,7 +255,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x9247c38d_u32,
         mapper: 119_u16,
         vrc4d: 0_u8,
@@ -264,7 +264,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x91b4b1d7_u32,
         mapper: 66_u16,
         vrc4d: 0_u8,
@@ -273,7 +273,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xa713dd30_u32,
         mapper: 69_u16,
         vrc4d: 0_u8,
@@ -282,7 +282,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x2c33161d_u32,
         mapper: 1_u16,
         vrc4d: 0_u8,
@@ -291,7 +291,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 1_u8,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x69759626_u32,
         mapper: 0_u16,
         vrc4d: 0_u8,
@@ -300,7 +300,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 1_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xdbdd55d_u32,
         mapper: 25_u16,
         vrc4d: 1_u8,
@@ -309,7 +309,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xddcfb058_u32,
         mapper: 121_u16,
         vrc4d: 0_u8,
@@ -318,7 +318,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xb1d03104_u32,
         mapper: 11_u16,
         vrc4d: 0_u8,
@@ -327,7 +327,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0,
         prg_ram: 0,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x1357944_u32,
         mapper: 99_u16,
         vrc4d: 0_u8,
@@ -336,7 +336,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x2019fe65_u32,
         mapper: 67_u16,
         vrc4d: 0_u8,
@@ -345,7 +345,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x9ae2baa0_u32,
         mapper: 99_u16,
         vrc4d: 0_u8,
@@ -354,7 +354,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x52c501d0_u32,
         mapper: 206_u16,
         vrc4d: 0_u8,
@@ -363,7 +363,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x12012cd9_u32,
         mapper: 206_u16,
         vrc4d: 0_u8,
@@ -372,7 +372,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xc9ee15a7_u32,
         mapper: 3_u16,
         vrc4d: 0_u8,
@@ -381,7 +381,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x283ad224_u32,
         mapper: 32_u16,
         vrc4d: 0_u8,
@@ -390,7 +390,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x6175b9a0_u32,
         mapper: 235_u16,
         vrc4d: 0_u8,
@@ -399,7 +399,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x4962c024_u32,
         mapper: 242_u16,
         vrc4d: 0_u8,
@@ -408,7 +408,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xc5e5c5b2_u32,
         mapper: 115_u16,
         vrc4d: 0_u8,
@@ -417,7 +417,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x6e149729_u32,
         mapper: 189_u16,
         vrc4d: 0_u8,
@@ -426,7 +426,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x54d98b79_u32,
         mapper: 241_u16,
         vrc4d: 0_u8,
@@ -435,7 +435,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x6bc65d7e_u32,
         mapper: 140_u16,
         vrc4d: 0_u8,
@@ -444,7 +444,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x44c20420_u32,
         mapper: 176_u16,
         vrc4d: 0_u8,
@@ -453,7 +453,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x2c41438_u32,
         mapper: 176_u16,
         vrc4d: 0_u8,
@@ -462,7 +462,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xd98db53_u32,
         mapper: 114_u16,
         vrc4d: 0_u8,
@@ -471,7 +471,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xfb2b6b10_u32,
         mapper: 241_u16,
         vrc4d: 0_u8,
@@ -480,7 +480,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0xb5e83c9a_u32,
         mapper: 177_u16,
         vrc4d: 0_u8,
@@ -489,7 +489,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x7eb2c12_u32,
         mapper: 208_u16,
         vrc4d: 0_u8,
@@ -498,7 +498,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x48239b42_u32,
         mapper: 4_u16,
         vrc4d: 0_u8,
@@ -507,7 +507,7 @@ static romdb: [nes_romdb_entry_t; 37] = [
         mmc1_strict: 0_u8,
         prg_ram: 0_u8,
     },
-    nes_romdb_entry_t {
+    RomdbEntry {
         crc32: 0x8599d7a1_u32,
         mapper: 198_u16,
         vrc4d: 0_u8,
@@ -517,21 +517,21 @@ static romdb: [nes_romdb_entry_t; 37] = [
         prg_ram: 0_u8,
     },
 ];
-pub(crate) fn nes_romdb_apply(nes: &mut nes, crc: u32) {
-    nes.nes_rom.rom_crc = crc;
+pub(crate) fn nes_romdb_apply(nes: &mut Machine, crc: u32) {
+    nes.rom.rom_crc = crc;
     let mut i: usize = 0_usize;
-    while i < ::core::mem::size_of::<[nes_romdb_entry_t; 37]>()
-        .wrapping_div(::core::mem::size_of::<nes_romdb_entry_t>())
+    while i < ::core::mem::size_of::<[RomdbEntry; 37]>()
+        .wrapping_div(::core::mem::size_of::<RomdbEntry>())
     {
-        if romdb[i].crc32 == crc {
-            if romdb[i].pal != 0 {
+        if ROMDB[i].crc32 == crc {
+            if ROMDB[i].pal != 0 {
                 nes_timing_set_pal(nes);
             }
-            nes.nes_rom.mapper_number = romdb[i].mapper;
-            nes.nes_rom.vrc4d = romdb[i].vrc4d;
-            nes.nes_rom.mirror_override = romdb[i].mirror;
-            nes.nes_rom.mmc1_strict = romdb[i].mmc1_strict;
-            nes.nes_rom.prg_ram = romdb[i].prg_ram;
+            nes.rom.mapper_number = ROMDB[i].mapper;
+            nes.rom.vrc4d = ROMDB[i].vrc4d;
+            nes.rom.mirror_override = ROMDB[i].mirror;
+            nes.rom.mmc1_strict = ROMDB[i].mmc1_strict;
+            nes.rom.prg_ram = ROMDB[i].prg_ram;
             return;
         }
         i = i.wrapping_add(1);
@@ -541,7 +541,7 @@ pub(crate) fn nes_romdb_apply(nes: &mut nes, crc: u32) {
 #[cfg(all(test, feature = "mapper-all"))]
 mod mapper_prg_rom_tests {
     use crate::bus::BusHost;
-    use crate::nes::{nes, nes_init};
+    use crate::nes::{Machine, nes_init};
     use crate::nes_mapper::nes_load_mapper;
 
     /// Host whose PRG ROM byte at offset `o` is `(o >> 12) + 1`.
@@ -567,24 +567,24 @@ mod mapper_prg_rom_tests {
     static HOST: RomHost = RomHost;
 
     /// A 256 KiB-PRG core with `mapper` loaded and initialised.
-    fn core(mapper: u16) -> alloc::boxed::Box<nes<'static>> {
+    fn core(mapper: u16) -> alloc::boxed::Box<Machine<'static>> {
         let mut core = nes_init();
         core.bus.host = &HOST;
-        core.nes_rom.prg_rom_size = 16;
-        core.nes_rom.mapper_number = mapper;
+        core.rom.prg_rom_size = 16;
+        core.rom.mapper_number = mapper;
         assert_eq!(nes_load_mapper(&mut core), 0);
-        let init = core.nes_mapper.mapper_init.expect("init hook");
+        let init = core.mapper.mapper_init.expect("init hook");
         init.call(&mut core);
         core
     }
 
-    fn mapper_write(core: &mut nes<'_>, address: u16, value: u8) {
-        let write = core.nes_mapper.mapper_write.expect("write hook");
+    fn mapper_write(core: &mut Machine<'_>, address: u16, value: u8) {
+        let write = core.mapper.mapper_write.expect("write hook");
         write.call(core, address, value);
     }
 
-    fn read_sram(core: &mut nes<'_>, address: u16) -> u8 {
-        let read = core.nes_mapper.mapper_read_sram.expect("read_sram hook");
+    fn read_sram(core: &mut Machine<'_>, address: u16) -> u8 {
+        let read = core.mapper.mapper_read_sram.expect("read_sram hook");
         read.call(core, address)
     }
 
@@ -601,7 +601,7 @@ mod mapper_prg_rom_tests {
             Some(rom_pattern(63 * 4096 + 7))
         );
         // $5003 selects the page in 4 KiB slot 3 (second half of bank 1).
-        let apu = core.nes_mapper.mapper_apu.expect("apu hook");
+        let apu = core.mapper.mapper_apu.expect("apu hook");
         apu.call(&mut core, 0x5003, 9);
         assert_eq!(
             crate::nes_cpu::nes_prg_bank_byte(&core, 1, 0x1000 + 5),
@@ -665,20 +665,20 @@ mod mapper_prg_rom_tests {
                 let loaded = std::panic::catch_unwind(|| {
                     let mut core = nes_init();
                     core.bus.host = &HOST;
-                    core.nes_rom.prg_rom_size = 16;
-                    core.nes_rom.chr_rom_size = chr_rom_size;
-                    core.nes_rom.mapper_number = mapper;
+                    core.rom.prg_rom_size = 16;
+                    core.rom.chr_rom_size = chr_rom_size;
+                    core.rom.mapper_number = mapper;
                     // Table entries without a `load` function aren't loadable.
                     if nes_load_mapper(&mut core) != 0 {
                         return true;
                     }
-                    if let Some(init) = core.nes_mapper.mapper_init {
+                    if let Some(init) = core.mapper.mapper_init {
                         init.call(&mut core);
                     }
-                    if let Some(reapply) = core.nes_mapper.mapper_state_reapply {
+                    if let Some(reapply) = core.mapper.mapper_state_reapply {
                         reapply.call(&mut core);
                     }
-                    core.nes_ppu
+                    core.ppu
                         .banks
                         .pattern
                         .iter()

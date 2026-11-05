@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_cpu::nes_prg_bank_byte;
 
 use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_32k};
@@ -41,46 +41,46 @@ pub struct nes_mapper77_t {
 }
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER77_CHR_PAGE_SIZE: u32 = 0x800_u32;
-fn mapper77_map_chr_ram(nes: &mut nes) {
+fn mapper77_map_chr_ram(nes: &mut Machine) {
     let mut page: u8 = 0_u8;
     while page < 3 {
         let slot: u8 = page.wrapping_add(1).wrapping_mul(2);
         let offset = u32::from(page) * MAPPER77_CHR_PAGE_SIZE;
         nes.chr_offsets[slot as usize] = offset;
-        nes.nes_ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;
+        nes.ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;
         nes.chr_offsets[(slot + 1) as usize] = offset + 0x400;
-        nes.nes_ppu.banks.pattern[(slot + 1) as usize] = crate::nes::PpuPatternBank::Delegated;
+        nes.ppu.banks.pattern[(slot + 1) as usize] = crate::nes::PpuPatternBank::Delegated;
         page = page.wrapping_add(1);
     }
 }
-fn mapper77_sync(nes: &mut nes) {
+fn mapper77_sync(nes: &mut Machine) {
     nes_load_prgrom_32k(
         0_u8,
-        u16::from(state_ref(&nes.nes_mapper.state).latch & 0xf),
+        u16::from(state_ref(&nes.mapper.state).latch & 0xf),
         nes,
     );
-    if nes.nes_rom.chr_rom_size > 0 {
-        let chr_bank: u16 = u16::from(state_ref(&nes.nes_mapper.state).latch >> 4).wrapping_mul(2);
+    if nes.rom.chr_rom_size > 0 {
+        let chr_bank: u16 = u16::from(state_ref(&nes.mapper.state).latch >> 4).wrapping_mul(2);
         nes_load_chrrom_1k(0_u8, chr_bank, nes);
         nes_load_chrrom_1k(1_u8, chr_bank.wrapping_add(1), nes);
     } else {
         nes.chr_offsets[0] = 0;
-        nes.nes_ppu.banks.pattern[0] = crate::nes::PpuPatternBank::Delegated;
+        nes.ppu.banks.pattern[0] = crate::nes::PpuPatternBank::Delegated;
         nes.chr_offsets[1] = 0x400;
-        nes.nes_ppu.banks.pattern[1] = crate::nes::PpuPatternBank::Delegated;
+        nes.ppu.banks.pattern[1] = crate::nes::PpuPatternBank::Delegated;
     }
     mapper77_map_chr_ram(nes);
 }
-pub(crate) fn mapper77_state_reapply(nes: &mut nes) {
+pub(crate) fn mapper77_state_reapply(nes: &mut Machine) {
     mapper77_sync(nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = nes_mapper77_t { latch: 0 };
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = nes_mapper77_t { latch: 0 };
     mapper77_sync(nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, mut data: u8) {
     if let Some(byte) = nes_prg_bank_byte(
         nes,
         ((address >> 13) - 4) as usize,
@@ -88,12 +88,12 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8) {
     ) {
         data &= byte;
     }
-    state(&mut nes.nes_mapper.state).latch = data;
+    state(&mut nes.mapper.state).latch = data;
     mapper77_sync(nes);
 }
-pub fn nes_mapper77_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M77Init);
-    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M77StateReapply);
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M77Write);
+pub fn nes_mapper77_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M77Init);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M77StateReapply);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M77Write);
     NES_OK
 }

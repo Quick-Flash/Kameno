@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::{nes::nes, output::LineJob};
+use crate::{nes::Machine, output::LineJob};
 
 /// Typed host storage borrowed by one NES core. Implementations can use
 /// interior mutability for synchronous bus and output operations.
@@ -35,10 +35,10 @@ pub trait BusHost {
     }
     /// The job built in the slot from [`BusHost::line_job_slot`] is done.
     fn commit_line_job(&self, _y: u16) {}
-    fn draw_line(&self, _core: &nes, _y: u16, _indices: &[u8; 256], _mask: u8) {}
+    fn draw_line(&self, _core: &Machine, _y: u16, _indices: &[u8; 256], _mask: u8) {}
     fn audio(&self, _samples: &[u8]) {}
     /// End of each frame, with the core: a runner can read it or stop it.
-    fn frame(&self, _core: &mut nes) {}
+    fn frame(&self, _core: &mut Machine) {}
 }
 
 /// Stands in for the host on a core that has none attached yet (the state

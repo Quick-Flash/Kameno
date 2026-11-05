@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::nes;
+use crate::nes::Machine;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::mapper_state::MapperState;
@@ -29,21 +29,21 @@ pub struct mapper232_reg_t {
     pub inner: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper232_update(nes: &mut nes) {
-    let m = state_ref(&nes.nes_mapper.state);
+fn mapper232_update(nes: &mut Machine) {
+    let m = state_ref(&nes.mapper.state);
     let base: u8 = m.outer << 2;
     let inner: u8 = base | m.inner & 0x3;
     let last: u8 = base | 0x3;
     nes_load_prgrom_16k(0_u8, inner as u16, nes);
     nes_load_prgrom_16k(1_u8, last as u16, nes);
 }
-pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = mapper232_reg_t { outer: 3, inner: 0 };
+pub(crate) fn nes_mapper_init(nes: &mut Machine) {
+    *state(&mut nes.mapper.state) = mapper232_reg_t { outer: 3, inner: 0 };
     mapper232_update(nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
-pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    let m = state(&mut nes.nes_mapper.state);
+pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
+    let m = state(&mut nes.mapper.state);
     if address < 0xc000 {
         m.outer = (data >> 3) & 0x3;
     } else {
@@ -51,9 +51,9 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     }
     mapper232_update(nes);
 }
-pub fn nes_mapper232_init(nes: &mut nes) -> i32 {
-    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M232Init);
-    nes.nes_mapper.mapper_deinit = None;
-    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M232Write);
+pub fn nes_mapper232_init(nes: &mut Machine) -> i32 {
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M232Init);
+    nes.mapper.mapper_deinit = None;
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M232Write);
     NES_OK
 }

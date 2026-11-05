@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Mapper hooks as enums instead of function pointers: each slot of
-//! `nes_mapper_t` names the function a mapper's `init` installed, and
+//! `Mapper` names the function a mapper's `init` installed, and
 //! `call` dispatches to it directly, so the panic prover can follow the
 //! call. Variants are gated like their mapper modules.
 //!
 //! The variants come from the mapper table in `mappers`: a mapper that
 //! installs a new function needs a hook there.
 
-use crate::nes::nes;
+use crate::nes::Machine;
 
 /// One hook enum and its `call`, which matches each variant to its function.
 macro_rules! hook_enum {
@@ -71,94 +71,94 @@ macro_rules! define_hooks {
         }
     ),* $(,)?) => {
         hook_enum! {
-            /// What `nes_mapper_t::mapper_init` runs.
+            /// What `Mapper::mapper_init` runs.
             enum InitHook;
-            fn (nes: &mut nes) => (nes);
+            fn (nes: &mut Machine) => (nes);
             $($( #[cfg($cfg)] $init_v => crate::nes_mapper::$module::$init_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_deinit` runs.
+            /// What `Mapper::mapper_deinit` runs.
             enum DeinitHook;
-            fn (nes: &mut nes) => (nes);
+            fn (nes: &mut Machine) => (nes);
             // Counts teardown calls in `instance` tests.
             #[cfg(test)]
             TestCount => crate::instance::tests::count_mapper_deinit,
             $($( #[cfg($cfg)] $deinit_v => crate::nes_mapper::$module::$deinit_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_vsync` runs.
+            /// What `Mapper::mapper_vsync` runs.
             enum VsyncHook;
-            fn (nes: &mut nes) => (nes);
+            fn (nes: &mut Machine) => (nes);
             $($( #[cfg($cfg)] $vsync_v => crate::nes_mapper::$module::$vsync_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_hsync` runs.
+            /// What `Mapper::mapper_hsync` runs.
             enum HsyncHook;
-            fn (nes: &mut nes) => (nes);
+            fn (nes: &mut Machine) => (nes);
             $($( #[cfg($cfg)] $hsync_v => crate::nes_mapper::$module::$hsync_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_state_reapply` runs.
+            /// What `Mapper::mapper_state_reapply` runs.
             enum StateReapplyHook;
-            fn (nes: &mut nes) => (nes);
+            fn (nes: &mut Machine) => (nes);
             $($( #[cfg($cfg)] $state_reapply_v => crate::nes_mapper::$module::$state_reapply_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_write` runs.
+            /// What `Mapper::mapper_write` runs.
             enum WriteHook;
-            fn (nes: &mut nes, address: u16, data: u8) => (nes, address, data);
+            fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
             Ignore => crate::nes_mapper::nes_mapper_write_ignore,
             $($( #[cfg($cfg)] $write_v => crate::nes_mapper::$module::$write_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_sram` runs.
+            /// What `Mapper::mapper_sram` runs.
             enum SramHook;
-            fn (nes: &mut nes, address: u16, data: u8) => (nes, address, data);
+            fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
             $($( #[cfg($cfg)] $sram_v => crate::nes_mapper::$module::$sram_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_apu` runs.
+            /// What `Mapper::mapper_apu` runs.
             enum ApuHook;
-            fn (nes: &mut nes, address: u16, data: u8) => (nes, address, data);
+            fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
             $($( #[cfg($cfg)] $apu_v => crate::nes_mapper::$module::$apu_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_io_write` runs.
+            /// What `Mapper::mapper_io_write` runs.
             enum IoWriteHook;
-            fn (nes: &mut nes, address: u16, data: u8) => (nes, address, data);
+            fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
             $($( #[cfg($cfg)] $io_write_v => crate::nes_mapper::$module::$io_write_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_read_sram` runs.
+            /// What `Mapper::mapper_read_sram` runs.
             enum ReadSramHook;
-            fn (nes: &mut nes, address: u16) -> u8 => (nes, address);
+            fn (nes: &mut Machine, address: u16) -> u8 => (nes, address);
             $($( #[cfg($cfg)] $read_sram_v => crate::nes_mapper::$module::$read_sram_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_read_apu` runs.
+            /// What `Mapper::mapper_read_apu` runs.
             enum ReadApuHook;
-            fn (nes: &mut nes, address: u16) -> u8 => (nes, address);
+            fn (nes: &mut Machine, address: u16) -> u8 => (nes, address);
             $($( #[cfg($cfg)] $read_apu_v => crate::nes_mapper::$module::$read_apu_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_cpu_clock` runs.
+            /// What `Mapper::mapper_cpu_clock` runs.
             enum CpuClockHook;
-            fn (nes: &mut nes, address: u16) => (nes, address);
+            fn (nes: &mut Machine, address: u16) => (nes, address);
             $($( #[cfg($cfg)] $cpu_clock_v => crate::nes_mapper::$module::$cpu_clock_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_ppu` runs.
+            /// What `Mapper::mapper_ppu` runs.
             enum PpuHook;
             // Runs on every tile fetch for boards that watch the PPU bus (MMC2/MMC4,
             // MMC3's A12); small enough for the NES RAM image.
             #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.hooks.ppu"))]
-            fn (nes: &mut nes, address: u16) => (nes, address);
+            fn (nes: &mut Machine, address: u16) => (nes, address);
             $($( #[cfg($cfg)] $ppu_v => crate::nes_mapper::$module::$ppu_f, )?)*
         }
         hook_enum! {
-            /// What `nes_mapper_t::mapper_render_screen` runs.
+            /// What `Mapper::mapper_render_screen` runs.
             enum RenderScreenHook;
-            fn (nes: &mut nes, line: u8) => (nes, line);
+            fn (nes: &mut Machine, line: u8) => (nes, line);
             $($( #[cfg($cfg)] $render_screen_v => crate::nes_mapper::$module::$render_screen_f, )?)*
         }
     };

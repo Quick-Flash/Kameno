@@ -144,21 +144,21 @@ impl Host for BenchHost {
 pub fn state_digest(vm: &crate::Nes<'_, BenchHost>) -> u32 {
     let host = vm.host();
     let context = vm.context();
-    let cpu = &context.nes_cpu;
+    let cpu = &context.cpu;
     let mut hash = host.digest();
     for value in [
         host.audio_hash,
         host.audio_samples,
         host.frames,
         host.lines,
-        u32::from(cpu.PC),
+        u32::from(cpu.pc),
         u32::from(cpu.cycles),
     ] {
         for byte in value.to_le_bytes() {
             hash = fnv_byte(hash, byte);
         }
     }
-    for byte in [cpu.A, cpu.X, cpu.Y, cpu.SP, cpu.status.bits()] {
+    for byte in [cpu.a, cpu.x, cpu.y, cpu.sp, cpu.status.bits()] {
         hash = fnv_byte(hash, byte);
     }
     for &byte in &context.cpu_ram[..256] {
@@ -318,28 +318,28 @@ mod tests {
         let audio_samples = vm.host().audio_samples;
         let core = vm.context();
         let snapshot = CoreSnapshot {
-            boot_progressed: core.nes_ppu.mask.bits() & 0x18 == 0x18
-                && (0x80c0..=0x80c8).contains(&core.nes_cpu.PC),
+            boot_progressed: core.ppu.mask.bits() & 0x18 == 0x18
+                && (0x80c0..=0x80c8).contains(&core.cpu.pc),
             sprite_poll_progressed: core.cpu_ram[0] != 0,
             sprite_oam_initialized: core.cpu_ram[0x200..0x204] == [16, 1, 0, 8]
                 && core.cpu_ram[0x220..0x224] == [40, 1, 0, 8]
-                && core.nes_ppu.oam.bytes()[..4] == [16, 1, 0, 8]
-                && core.nes_ppu.oam.bytes()[28..32] == [16, 1, 0, 218]
-                && core.nes_ppu.oam.bytes()[32..36] == [40, 1, 0, 8]
-                && core.nes_ppu.oam.bytes()[252..256] == [184, 1, 0, 218],
-            apu_channels_progressed: core.nes_apu.status.0 & 0x1f == 0x1f
-                && core.nes_apu.pulse1.length_counter > 0
-                && core.nes_apu.pulse2.length_counter > 0
-                && core.nes_apu.triangle.length_counter > 0
-                && core.nes_apu.noise.length_counter > 0
-                && core.nes_apu.triangle.linear_counter > 0
-                && core.nes_apu.pulse1.phase_acc != 0
-                && core.nes_apu.pulse2.phase_acc != 0
-                && core.nes_apu.triangle.phase_acc != 0
-                && core.nes_apu.noise.lfsr != 1
-                && core.nes_apu.dmc.control0.0 & 0x40 == 0x40
-                && core.nes_apu.dmc.cur_address > 0xc000
-                && core.nes_apu.dmc.bytes_remaining > 0,
+                && core.ppu.oam.bytes()[..4] == [16, 1, 0, 8]
+                && core.ppu.oam.bytes()[28..32] == [16, 1, 0, 218]
+                && core.ppu.oam.bytes()[32..36] == [40, 1, 0, 8]
+                && core.ppu.oam.bytes()[252..256] == [184, 1, 0, 218],
+            apu_channels_progressed: core.apu.status.0 & 0x1f == 0x1f
+                && core.apu.pulse1.length_counter > 0
+                && core.apu.pulse2.length_counter > 0
+                && core.apu.triangle.length_counter > 0
+                && core.apu.noise.length_counter > 0
+                && core.apu.triangle.linear_counter > 0
+                && core.apu.pulse1.phase_acc != 0
+                && core.apu.pulse2.phase_acc != 0
+                && core.apu.triangle.phase_acc != 0
+                && core.apu.noise.lfsr != 1
+                && core.apu.dmc.control0.0 & 0x40 == 0x40
+                && core.apu.dmc.cur_address > 0xc000
+                && core.apu.dmc.bytes_remaining > 0,
         };
         let _ = vm;
         unsafe { slot.assume_init_drop() };
