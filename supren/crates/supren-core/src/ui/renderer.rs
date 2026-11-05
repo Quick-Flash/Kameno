@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use embassy_time::Instant;
-use supren_no_panic::{no_panic, panic_unproven};
+use supren_no_panic::no_panic;
 use supren_protocol::entity::{DataType, SettingDescriptor};
 use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
@@ -787,9 +787,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     }
 
     /// Opens `game` as if picked from the games page (USB `StartGame`).
-    #[panic_unproven(
-        reason = "entering the Game Boy reaches supren-gb, which is not yet under the panic policy"
-    )]
+    #[no_panic]
     pub fn start_game(&mut self, game: supren_games::GameId) {
         self.buffer_page_kind = None;
         self.screen_session

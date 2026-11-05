@@ -572,7 +572,7 @@ impl GamePlugin for NesLive {
     }
 
     #[inline(never)]
-    #[panic_unproven(reason = "calls the firmware's card service through rom_store")]
+    #[no_panic]
     unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
         // SAFETY: the caller provides aligned, writable storage for Self that
         // stays put for the session's life; `init_empty` initializes every

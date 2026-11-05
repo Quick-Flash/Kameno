@@ -589,7 +589,7 @@ impl GamePlugin for GameBoyLive {
         }
     }
 
-    #[panic_unproven(reason = "calls into supren-gb, which is not yet under the panic policy")]
+    #[no_panic]
     unsafe fn init_session(destination: *mut Self, _ctx: SessionContext, _data: &GameData<Self>) {
         let store = store::rom_store();
         // SAFETY: the caller provides aligned, writable storage for Self.
