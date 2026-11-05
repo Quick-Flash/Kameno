@@ -26,6 +26,22 @@ pub(crate) struct MapperLinks<'a> {
     pub scanline: u16,
 }
 
+impl MapperLinks<'_> {
+    /// The same links, lent for one call.
+    #[cfg(any(feature = "mapper-all", test))]
+    #[inline(always)]
+    pub(crate) fn reborrow(&mut self) -> MapperLinks<'_> {
+        MapperLinks {
+            irq: &mut *self.irq,
+            ppu: &mut *self.ppu,
+            #[cfg(feature = "mapper-all")]
+            apu: &mut *self.apu,
+            #[cfg(feature = "mapper-all")]
+            scanline: self.scanline,
+        }
+    }
+}
+
 /// Everything a mapper hook can touch besides its own registers: the loaded
 /// ROM's description, the PRG/CHR bank tables, the CPU's IRQ line and the PPU
 /// and APU.
@@ -321,7 +337,14 @@ impl<'a> Machine<'a> {
         cart.mapper_read_sram(links, address)
     }
 
+    /// Selects and sets up the ROM's mapper.
+    pub(crate) fn load_mapper(&mut self) -> i32 {
+        let (cart, links) = self.mapper_links();
+        crate::nes_mapper::nes_load_mapper(cart, links)
+    }
+
     /// The active mapper's registers and a view of the rest.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mapper_parts<'b>(&'b mut self) -> (&'b mut MapperState, MapperView<'b>) {
         let (cart, links) = self.mapper_links();

@@ -7,7 +7,7 @@ use crate::{
     bus::{BusCallbacks, BusHost},
     cartridge::{self, CartridgeInfo, Region},
     nes::{self, FrameStepper, Machine as NesContext},
-    nes_apu, nes_cpu, nes_mapper, nes_ppu, nes_rom,
+    nes_apu, nes_cpu, nes_ppu, nes_rom,
 };
 use core::{cell::RefCell, mem::MaybeUninit};
 
@@ -376,9 +376,9 @@ impl<'a, H: Host> Nes<'a, H> {
         let context = slot.context;
         let core = &mut slot.core;
         let info = context.info.get().expect("cartridge info initialized");
-        nes::nes_timing_set_ntsc(core);
+        nes::nes_timing_set_ntsc(&mut core.timing);
         if info.region == Region::Pal {
-            nes::nes_timing_set_pal(core);
+            nes::nes_timing_set_pal(&mut core.timing);
         }
         core.cart.owned_storage = true;
         core.cart.bus = BusCallbacks {
@@ -408,7 +408,7 @@ impl<'a, H: Host> Nes<'a, H> {
                 crc = nes_rom::nes_crc32_update(crc, &[byte]);
             }
         }
-        nes_rom::nes_romdb_apply(core, crc ^ 0xffff_ffff);
+        nes_rom::nes_romdb_apply(&mut core.cart.rom, &mut core.timing, crc ^ 0xffff_ffff);
         let mapper = core.cart.rom.mapper_number;
         let mut info = info;
         info.mapper = mapper;
@@ -426,15 +426,15 @@ impl<'a, H: Host> Nes<'a, H> {
             return Err(InitError::UnsupportedBoard);
         }
         nes_apu::nes_apu_init(&mut core.apu, core.timing.frame_rate);
-        nes_ppu::nes_ppu_init(core);
-        if nes_mapper::nes_load_mapper(core) != 0 {
+        nes_ppu::nes_ppu_init(&mut core.ppu, &core.cart.rom);
+        if core.load_mapper() != 0 {
             return Err(InitError::UnsupportedMapper(mapper));
         }
         match mapper {
             _ => {}
         }
         core.mapper_init();
-        nes_rom::nes_rom_apply_mirror_override(core);
+        nes_rom::nes_rom_apply_mirror_override(&core.cart.rom, &mut core.ppu);
         Self::apply_trainer(context);
         core.reset_cpu();
         Ok(())

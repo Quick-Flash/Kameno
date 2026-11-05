@@ -64,6 +64,7 @@ Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
 | cartridge | 4,730,291 | 5,442,660 | 4,785,172 | 6,272,463 | 5,059,075 | 26,910 |
 | cpu bus | 4,744,693 | 5,465,072 | 4,799,964 | 6,276,601 | 5,079,014 | 27,946 |
 | apu | 4,494,122 | 5,160,824 | 4,559,654 | 5,995,188 | 4,894,004 | 28,038 |
+| setup | 4,494,122 | 5,160,824 | 4,559,654 | 5,995,188 | 4,894,004 | 28,038 |
 
 - **cartridge**: `Cartridge` (PRG window with the fetch cache, CHR offsets,
   `write_burst`, host bases, `Mapper`, `RomInfo`) and `Interrupts` leave `Cpu`
@@ -89,6 +90,11 @@ Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
   other addresses, and the unit test of a DMC read at $6005 went with it.
   The split borrows let the compiler keep the APU state out of memory:
   -5% instructions on every case.
+- **setup**: the 35 mapper `*_init` functions take `&mut Mapper` (they only
+  set the tile range, audio chip and CPU-clock flag); `nes_load_mapper` takes
+  `(&mut Cartridge, MapperLinks)`; `nes_timing_set_*`, `nes_romdb_apply`,
+  `nes_ppu_init` and `nes_rom_apply_mirror_override` take the parts they set.
+  Not in the hot image: counts and `ramfunc` unchanged.
 
 ## Phase 1 outcome (2026-11-04)
 

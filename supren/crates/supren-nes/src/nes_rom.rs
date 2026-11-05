@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::Machine;
 use crate::nes::nes_timing_set_pal;
-use crate::nes_ppu::nes_ppu_screen_mirrors;
+use crate::nes::{Ppu, RomInfo, Timing};
+use crate::nes_ppu::nes_ppu_screen_mirrors_parts;
 pub const NES_STREAM_ERR_READ: i32 = -3;
 pub const NES_STREAM_ERR_SEEK: i32 = -2;
 pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
@@ -150,19 +150,19 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     crc
 }
 
-pub(crate) fn nes_rom_apply_mirror_override(nes: &mut Machine) {
-    match nes.cart.rom.mirror_override {
+pub(crate) fn nes_rom_apply_mirror_override(rom: &RomInfo, ppu: &mut Ppu) {
+    match rom.mirror_override {
         1 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_VERTICAL);
         }
         2 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_HORIZONTAL);
         }
         3 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_ONE_SCREEN0);
         }
         4 => {
-            nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_ONE_SCREEN1);
         }
         _ => {}
     };
@@ -502,21 +502,21 @@ static ROMDB: [RomdbEntry; 37] = [
         prg_ram: 0_u8,
     },
 ];
-pub(crate) fn nes_romdb_apply(nes: &mut Machine, crc: u32) {
-    nes.cart.rom.rom_crc = crc;
+pub(crate) fn nes_romdb_apply(rom: &mut RomInfo, timing: &mut Timing, crc: u32) {
+    rom.rom_crc = crc;
     let mut i: usize = 0_usize;
     while i < ::core::mem::size_of::<[RomdbEntry; 37]>()
         .wrapping_div(::core::mem::size_of::<RomdbEntry>())
     {
         if ROMDB[i].crc32 == crc {
             if ROMDB[i].pal != 0 {
-                nes_timing_set_pal(nes);
+                nes_timing_set_pal(timing);
             }
-            nes.cart.rom.mapper_number = ROMDB[i].mapper;
-            nes.cart.rom.vrc4d = ROMDB[i].vrc4d;
-            nes.cart.rom.mirror_override = ROMDB[i].mirror;
-            nes.cart.rom.mmc1_strict = ROMDB[i].mmc1_strict;
-            nes.cart.rom.prg_ram = ROMDB[i].prg_ram;
+            rom.mapper_number = ROMDB[i].mapper;
+            rom.vrc4d = ROMDB[i].vrc4d;
+            rom.mirror_override = ROMDB[i].mirror;
+            rom.mmc1_strict = ROMDB[i].mmc1_strict;
+            rom.prg_ram = ROMDB[i].prg_ram;
             return;
         }
         i = i.wrapping_add(1);
@@ -527,7 +527,6 @@ pub(crate) fn nes_romdb_apply(nes: &mut Machine, crc: u32) {
 mod mapper_prg_rom_tests {
     use crate::bus::BusHost;
     use crate::nes::{Machine, nes_init};
-    use crate::nes_mapper::nes_load_mapper;
 
     /// Host whose PRG ROM byte at offset `o` is `(o >> 12) + 1`.
     struct RomHost;
@@ -557,7 +556,7 @@ mod mapper_prg_rom_tests {
         core.cart.bus.host = &HOST;
         core.cart.rom.prg_rom_size = 16;
         core.cart.rom.mapper_number = mapper;
-        assert_eq!(nes_load_mapper(&mut core), 0);
+        assert_eq!(core.load_mapper(), 0);
         core.mapper_init();
         core
     }
@@ -647,7 +646,7 @@ mod mapper_prg_rom_tests {
                     core.cart.rom.chr_rom_size = chr_rom_size;
                     core.cart.rom.mapper_number = mapper;
                     // Table entries without a `load` function aren't loadable.
-                    if nes_load_mapper(&mut core) != 0 {
+                    if core.load_mapper() != 0 {
                         return true;
                     }
                     core.mapper_init();

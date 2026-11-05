@@ -372,8 +372,8 @@ mod tests {
             prime(stepped_nes, &stepped_probe);
             prime(frame_nes, &frame_probe);
             if region == Region::Pal {
-                nes::nes_timing_set_pal(stepped_nes.core_and_stepper_mut().0);
-                nes::nes_timing_set_pal(frame_nes.core_and_stepper_mut().0);
+                nes::nes_timing_set_pal(&mut stepped_nes.core_and_stepper_mut().0.timing);
+                nes::nes_timing_set_pal(&mut frame_nes.core_and_stepper_mut().0.timing);
             }
 
             let mut frame_remainder = 0;

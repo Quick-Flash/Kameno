@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
+use crate::nes::Mapper;
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -78,7 +78,7 @@ impl MapperHooks for Mapper210 {
         v.expansion_read(address)
     }
 }
-pub fn nes_mapper210_init(nes: &mut Machine) -> i32 {
-    nes.cart.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
+pub fn nes_mapper210_init(mapper: &mut Mapper) -> i32 {
+    mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

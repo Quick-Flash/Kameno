@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
+use crate::nes::Mapper;
 use crate::nes_apu::{nes_apu_expansion_read_state, nes_apu_expansion_write_state};
 
 /// MMC5: its registers, EXRAM and fill nametable.
@@ -398,7 +398,7 @@ impl MapperHooks for Mapper5 {
     }
 }
 
-pub fn nes_mapper5_init(nes: &mut Machine) -> i32 {
-    nes.cart.mapper.mapper_audio = NES_APU_EXP_MMC5 as u8;
+pub fn nes_mapper5_init(mapper: &mut Mapper) -> i32 {
+    mapper.mapper_audio = NES_APU_EXP_MMC5 as u8;
     NES_OK
 }

@@ -2,8 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::MapperLinks;
+#[cfg(test)]
 use crate::nes::Machine;
-use crate::nes::Mapper;
+use crate::nes::{Cartridge, Mapper};
 
 pub const NES_STREAM_ERR_READ: i32 = -3;
 pub const NES_STREAM_ERR_SEEK: i32 = -2;
@@ -31,6 +33,7 @@ pub(crate) fn nes_load_chrrom_1k(des: u8, src: u16, nes: &mut Machine) -> i32 {
 pub(crate) fn nes_load_chrrom_4k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_chrrom_4k(des, src)
 }
+#[cfg(test)]
 pub(crate) fn nes_load_chrrom_8k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_chrrom_8k(des, src)
 }
@@ -60,26 +63,30 @@ pub(crate) unsafe fn nes_mapper_reset_in_place(mapper: &mut Mapper) {
     unsafe { nes_mapper_initialize_empty_in_place(mapper) };
 }
 
-pub(crate) fn nes_load_mapper(nes: &mut Machine) -> i32 {
+pub(crate) fn nes_load_mapper(cart: &mut Cartridge, links: MapperLinks<'_>) -> i32 {
     #[cfg(any(feature = "mapper-all", test))]
-    nes.mapper_deinit();
+    let links = {
+        let mut links = links;
+        cart.mapper_deinit(links.reborrow());
+        links
+    };
     // SAFETY: prior mapper teardown ran above; reset is in place and preserves
     // mapper state layout without constructing a large temporary.
-    unsafe { nes_mapper_reset_in_place(&mut nes.cart.mapper) };
-    nes.cart.mapper.state.select(nes.cart.rom.mapper_number);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    init_selected_mapper(nes)
+    unsafe { nes_mapper_reset_in_place(&mut cart.mapper) };
+    cart.mapper.state.select(cart.rom.mapper_number);
+    cart.mapper_parts(links).1.load_chrrom_8k(0_u8, 0_u16);
+    init_selected_mapper(cart.rom.mapper_number, &mut cart.mapper)
 }
 
 /// What `nes_load_mapper` does for a table entry's load clause.
 macro_rules! load_mapper {
-    ($nes:ident, $module:ident, loads) => {
+    ($mapper:ident, $module:ident, loads) => {
         NES_OK
     };
-    ($nes:ident, $module:ident, loads_with($setup:ident)) => {
-        $module::$setup($nes)
+    ($mapper:ident, $module:ident, loads_with($setup:ident)) => {
+        $module::$setup($mapper)
     };
-    ($nes:ident, $module:ident, unloadable) => {
+    ($mapper:ident, $module:ident, unloadable) => {
         NES_ERROR
     };
 }
@@ -94,9 +101,9 @@ macro_rules! define_mapper_modules {
         /// Runs the setup of the ROM's mapper, or returns `NES_ERROR` for a
         /// mapper this build doesn't include.
         #[inline(always)]
-        fn init_selected_mapper(nes: &mut Machine) -> i32 {
-            match nes.cart.rom.mapper_number {
-                $( #[cfg($cfg)] $num => load_mapper!(nes, $module, $load $(($setup))?), )*
+        fn init_selected_mapper(mapper_number: u16, mapper: &mut Mapper) -> i32 {
+            match mapper_number {
+                $( #[cfg($cfg)] $num => load_mapper!(mapper, $module, $load $(($setup))?), )*
                 _ => NES_ERROR,
             }
         }

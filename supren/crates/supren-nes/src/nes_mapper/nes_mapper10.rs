@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
+use crate::nes::Mapper;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -111,8 +111,8 @@ impl MapperHooks for Mapper10 {
         }
     }
 }
-pub fn nes_mapper10_init(nes: &mut Machine) -> i32 {
-    nes.cart.mapper.mapper_ppu_tile_min = 0xfd_u8;
-    nes.cart.mapper.mapper_ppu_tile_max = 0xfe_u8;
+pub fn nes_mapper10_init(mapper: &mut Mapper) -> i32 {
+    mapper.mapper_ppu_tile_min = 0xfd_u8;
+    mapper.mapper_ppu_tile_max = 0xfe_u8;
     NES_OK
 }

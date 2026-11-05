@@ -468,13 +468,6 @@ static NES_MIRROR_TABLE: [[u8; 4]; 6] = [
     [1_u8, 1_u8, 1_u8, 1_u8],
     [0_u8, 0_u8, 0_u8, 1_u8],
 ];
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.ppu.nes_ppu_screen_mirrors")
-)]
-pub(crate) fn nes_ppu_screen_mirrors(nes: &mut Machine, mirror_type: u32) {
-    nes_ppu_screen_mirrors_parts(&nes.cart.rom, &mut nes.ppu, mirror_type);
-}
 pub(crate) fn nes_ppu_screen_mirrors_parts(
     rom: &crate::nes::RomInfo,
     ppu: &mut crate::nes::Ppu,
@@ -497,8 +490,8 @@ pub(crate) fn nes_ppu_screen_mirrors_parts(
         nametables[index] = PpuNameBank::Vram(mirror);
     }
 }
-pub(crate) fn nes_ppu_init(nes: &mut Machine) {
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
+pub(crate) fn nes_ppu_init(ppu: &mut crate::nes::Ppu, rom: &crate::nes::RomInfo) {
+    nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_AUTO);
 }
 
 #[cfg(test)]
@@ -596,7 +589,7 @@ mod host_chr_tests {
         assert_eq!(chr.borrow().writes, 1);
         assert_eq!(chr.borrow().bytes[0x123], 0x31);
 
-        nes_ppu_init(&mut context);
+        nes_ppu_init(&mut context.ppu, &context.cart.rom);
         context.ppu.v = crate::registers::PpuAddress::from_bits(0x2000);
         nes_write_ppu_memory(&mut context, 0xa7);
         assert_eq!(context.ppu.ppu_vram[0][0], 0xa7);

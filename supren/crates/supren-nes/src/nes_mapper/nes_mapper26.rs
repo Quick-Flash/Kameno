@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::mapper_view::{MapperHooks, MapperView};
-use crate::nes::Machine;
+use crate::nes::Mapper;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -155,8 +155,8 @@ static VRC6B_MIRROR_TABLE: [u32; 4] = [
 fn vrc6b_normalize(addr: u16) -> u16 {
     (addr & 0xfffc) | ((addr & 1) << 1) | ((addr >> 1) & 1)
 }
-pub fn nes_mapper26_init(nes: &mut Machine) -> i32 {
-    nes.cart.mapper.cpu_clock_armed = true;
-    nes.cart.mapper.mapper_audio = NES_APU_EXP_VRC6 as u8;
+pub fn nes_mapper26_init(mapper: &mut Mapper) -> i32 {
+    mapper.cpu_clock_armed = true;
+    mapper.mapper_audio = NES_APU_EXP_VRC6 as u8;
     NES_OK
 }

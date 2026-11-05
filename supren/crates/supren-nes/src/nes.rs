@@ -714,27 +714,27 @@ pub const NES_WIDTH: i32 = 256_i32;
 pub const NES_HEIGHT: i32 = 240_i32;
 pub const NES_OK: i32 = 0_i32;
 
-pub(crate) fn nes_timing_set_pal(nes: &mut Machine) {
-    nes.timing.line_clocks = 106_u16;
-    nes.timing.line_split = 80_u8;
-    nes.timing.remainder_add = 9_u8;
-    nes.timing.remainder_mod = 16_u8;
-    nes.timing.vblank_lines = 70_u8;
-    nes.timing.frame_rate = 50_u8;
-    nes.timing.apu_frame_divisor = 78_u8;
-    nes.timing.cpu_clock = 1662607_u32;
-    nes.timing.samples_per_frame = 882;
+pub(crate) fn nes_timing_set_pal(timing: &mut Timing) {
+    timing.line_clocks = 106_u16;
+    timing.line_split = 80_u8;
+    timing.remainder_add = 9_u8;
+    timing.remainder_mod = 16_u8;
+    timing.vblank_lines = 70_u8;
+    timing.frame_rate = 50_u8;
+    timing.apu_frame_divisor = 78_u8;
+    timing.cpu_clock = 1662607_u32;
+    timing.samples_per_frame = 882;
 }
-pub(crate) fn nes_timing_set_ntsc(nes: &mut Machine) {
-    nes.timing.line_clocks = 113_u16;
-    nes.timing.line_split = 85_u8;
-    nes.timing.remainder_add = 2_u8;
-    nes.timing.remainder_mod = 3_u8;
-    nes.timing.vblank_lines = 20_u8;
-    nes.timing.frame_rate = 60_u8;
-    nes.timing.apu_frame_divisor = 66_u8;
-    nes.timing.cpu_clock = 1789773_u32;
-    nes.timing.samples_per_frame = 735;
+pub(crate) fn nes_timing_set_ntsc(timing: &mut Timing) {
+    timing.line_clocks = 113_u16;
+    timing.line_split = 85_u8;
+    timing.remainder_add = 2_u8;
+    timing.remainder_mod = 3_u8;
+    timing.vblank_lines = 20_u8;
+    timing.frame_rate = 60_u8;
+    timing.apu_frame_divisor = 66_u8;
+    timing.cpu_clock = 1789773_u32;
+    timing.samples_per_frame = 735;
 }
 #[cfg(not(target_os = "none"))]
 pub fn nes_init() -> Box<Machine<'static>> {
@@ -772,7 +772,7 @@ pub(crate) unsafe fn nes_init_in_place(destination: *mut Machine<'_>) {
     }
     // SAFETY: all fields are valid after explicit writes above. Integer and
     // array fields received zero bytes; every enum, owner, and callback was set.
-    nes_timing_set_ntsc(unsafe { &mut *destination });
+    nes_timing_set_ntsc(unsafe { &mut (*destination).timing });
 }
 #[cfg(not(target_os = "none"))]
 pub fn nes_deinit(mut nes: Box<Machine>) -> i32 {
@@ -909,12 +909,12 @@ mod host_mmc2_render_tests {
         for bank in &mut (*context).ppu.banks.pattern {
             *bank = crate::nes::PpuPatternBank::Delegated;
         }
-        nes_ppu::nes_ppu_init(&mut context);
+        nes_ppu::nes_ppu_init(&mut context.ppu, &context.cart.rom);
         context.ppu.ppu_vram[0][0] = 0xfd;
         context.ppu.ppu_vram[0][1] = 0xfe;
 
         context.cart.rom.mapper_number = 9;
-        assert_eq!(crate::nes_mapper::nes_load_mapper(&mut context), 0);
+        assert_eq!(context.load_mapper(), 0);
         nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
         nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
         context.cart.mapper.state =
