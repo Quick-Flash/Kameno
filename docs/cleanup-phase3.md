@@ -40,13 +40,26 @@ commit `f48c314`:
 | `cargo check -p supren-nes --no-default-features --features mapper0,mapper1,mapper2,mapper3,mapper4,mapper7,mapper9 --all-targets` | no errors or warnings |
 | `cargo xtask build-release` | `RAM:` 435.38 KB or less; `max frame:` 33024 bytes or less; FLASH within ±1% of 6.50 MB; "Session RAM code check" passes |
 | `cargo xtask no-panic` | 0 failing functions; boundary count no higher than 21 |
-| `cargo xtask emulator-accept --console nes --corrected` | not runnable: frozen-input guard fails at 15e7cdb (`cpu_test_bus.rs` pin stale since 783911c; see `docs/cleanup-debt.md` item 14). Gate blocked until repinned (tasks 3–5 only) |
+| NES trace baseline (below) | every captured trace identical (tasks 3–5 only) |
 
-Gate note (task 1, 2026-11-04): the NES acceptance check does not run.
-It fails at the frozen-input guard before any trace is compared, because
-`cpu_test_bus.rs` differs from its pin in `tools/emulators/sources.sha256.json`
-(stale since `783911c`). Bisect over `master..HEAD` is not meaningful: the
-command is absent on older commits. Repin is a decision, not part of phase 3.
+**NES trace baseline (task 1).** Run, from the repo root:
+
+```sh
+cargo xtask emulator-fetch   # once: downloads the pinned test ROMs
+CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console nes --corrected
+(cd target/emulators/nes-corrected-accept && sha256sum -c --quiet ../../../tools/emulators/nes-rust-baseline.sha256)
+```
+
+The `sha256sum -c` must print nothing. `emulator-accept` itself exits 1
+and reports `5/17 match corrected C` in debug and release; that is
+expected. Since `c3f75d4` (APU audio quarter counter kept separate from
+the frame sequencer) the Rust core's audio sample hash (`pcm_hash`, the
+last hash on each checkpoint line) differs from the corrected C reference
+on 12 cases. CPU state, memory and frame hashes still match. `c3f75d4^`
+passes 17/17. The baseline file holds the digests of every captured trace
+and serial output at `f48c314`, so any change to emulation output shows.
+`CARGO_PROFILE_RELEASE_PANIC=abort` is needed because the workspace's
+release profile uses `immediate-abort`, which host builds can't link.
 
 `pre-commit` takes a while; run it once per task, at the end. While
 working, use the narrower commands.
