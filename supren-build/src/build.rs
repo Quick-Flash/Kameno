@@ -983,6 +983,20 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
 pub fn fmt(project_root: &Path) -> Result<(), DynError> {
     println!("▶ Running cargo fmt...");
     run_command("cargo", ["fmt"], project_root, &[])?;
+    // supren-nes declares its mapper modules inside a macro (`mappers.rs`),
+    // where `cargo fmt` doesn't follow them, so format those files directly.
+    let mapper_dir = project_root.join("supren/crates/supren-nes/src/nes_mapper");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&mapper_dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    let mut args = vec!["--edition".into(), "2024".into()];
+    args.extend(files.into_iter().map(std::ffi::OsString::from));
+    run_command("rustfmt", args, project_root, &[])?;
     Ok(())
 }
 

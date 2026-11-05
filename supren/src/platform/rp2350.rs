@@ -62,7 +62,9 @@ compile_error!("static-local-wake is not validated with stack-startup");
 #[unsafe(link_section = ".data.ramfunc")]
 pub extern "Rust" fn __embassy_static_local_worker() -> u8 {
     let ipsr: u32;
-    unsafe { core::arch::asm!("mrs {}, ipsr", out(reg) ipsr, options(nomem, nostack, preserves_flags)) };
+    unsafe {
+        core::arch::asm!("mrs {}, ipsr", out(reg) ipsr, options(nomem, nostack, preserves_flags))
+    };
     let core = embassy_rp::pac::SIO.cpuid().read() as u8 & 1;
     core | (u8::from(ipsr & 0x1ff != 0) << 7)
 }

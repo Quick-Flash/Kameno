@@ -261,9 +261,15 @@ fn record_cycle(core: usize, polls: Option<u32>) {
     let (Some(cycles), Some(empty)) = (WAKE_CYCLES.get(core), EMPTY_CYCLES.get(core)) else {
         return;
     };
-    cycles.store(cycles.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+    cycles.store(
+        cycles.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
     if polls == 0 {
-        empty.store(empty.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+        empty.store(
+            empty.load(Ordering::Relaxed).wrapping_add(1),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -271,12 +277,16 @@ fn record_cycle(core: usize, polls: Option<u32>) {
 #[cfg(feature = "diagnostics")]
 #[supren_no_panic::no_panic]
 pub fn wake_cycles_for_core(core: u8) -> (u32, u32) {
-    let (Some(cycles), Some(empty)) =
-        (WAKE_CYCLES.get(core as usize), EMPTY_CYCLES.get(core as usize))
-    else {
+    let (Some(cycles), Some(empty)) = (
+        WAKE_CYCLES.get(core as usize),
+        EMPTY_CYCLES.get(core as usize),
+    ) else {
         return (0, 0);
     };
-    (cycles.load(Ordering::Relaxed), empty.load(Ordering::Relaxed))
+    (
+        cycles.load(Ordering::Relaxed),
+        empty.load(Ordering::Relaxed),
+    )
 }
 
 #[cfg(target_os = "none")]

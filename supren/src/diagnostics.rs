@@ -118,4 +118,3 @@ fn log_local_wake(seq: u32) {
         delta(3, n1)
     );
 }
-
