@@ -27,7 +27,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
 | 10 | Board quirks that don't work on device | Mappers 31, 176 | Route through the host | M |
 | 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
-| 12 | `no-panic` still fails (2 functions) | Game Boy and NES sessions | Static `RomStore`, or card I/O off the display task | M–L |
+| 12 | `no-panic` still fails (2 functions) | Game Boy and NES sessions | `#[panic_boundary]` (phase 2 task 5) | S–M |
 | 13 | New lint suppressions | `supren-games` (5 left) | Interior-mutable consts done (`1ee6eba`); rest see below | S |
 | 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
 
@@ -249,10 +249,12 @@ card through `&'static dyn RomStore` from session code (listing, opening,
 saving, `acquire`). The NES's `start_named` and `refresh_list` are
 `#[panic_unproven]` with `unwrap()`s on the lent scratch.
 
-**Fix options.** Make the store static (generic over `S: RomStore` from the
-display task down to `SectorCache`, or a single firmware store type), or
-move card I/O into a card task that sessions message, as the runners did
-for emulation.
+**Fix.** A static store wouldn't help: the firmware's store runs
+`embedded-fatfs` and `sdspi`, which the prover can't verify, so the call
+graph would still reach panic sites. Moving card I/O to the SD task would
+work, but costs a cross-task job system for menu-time I/O. Decided
+(2026-11-04): a narrow `#[panic_boundary(reason)]` marker in the prover,
+on the calls into card and core code (`docs/cleanup-phase2.md` task 5).
 
 ## 13. New lint suppressions
 

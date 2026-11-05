@@ -1,7 +1,7 @@
 # Cleanup phase 2: task specs
 
 Phase 2 of `docs/cleanup-debt.md`. Tasks 1–3 are small and mechanical;
-tasks 4 and 5 change structure. The goal of the phase is a green
+task 4 changes structure and task 5 extends the panic prover. The goal of the phase is a green
 `cargo xtask pre-commit`, which today fails only on no-panic (item 12).
 Each task is written so a model or person without the history can do it.
 Do the tasks in order; each is one commit.
@@ -186,78 +186,91 @@ tables, RAM, pool, queue) are still handed out once in `start_named`;
 `unwrap()` remains in `live.rs` outside tests, and the gates pass. On the
 device (or noted as not yet checked): start a ROM, leave, start another.
 
-## Task 5: take SD card I/O off the display task
+## Task 5: a panic boundary for the emulator sessions
 
 **Problem** (`docs/cleanup-debt.md` item 12). `no-panic` fails
-`UiRenderer::update` and `UiRenderer::handle_input` because the Game Boy
-and NES sessions call the SD card from `tick`/`handle_input`: listing,
-opening a ROM, reading its header, starting the core (which reads through
-the sector cache), battery and save writes, and `acquire`. Every such call
-is an indirect call through `&'static dyn RomStore` into the firmware's
-`gb_card::Store`, which runs `embedded-fatfs` and `sdspi` under
-`block_on`. That code is outside the panic policy and has panic sites, so
-**making the store static or generic would not fix this**: the call graph
-from `UiRenderer` would still reach unprovable code. The fix is to take
-those calls out of the display task's call graph. It also stops a card
-read from stalling the display.
+`UiRenderer::update` and `UiRenderer::handle_input`. From
+`GamesHost::tick`/`handle_input` they reach the Game Boy and NES
+sessions, which call the SD card through `&'static dyn RomStore` (the
+firmware's `gb_card::Store`: `embedded-fatfs` and `sdspi` under
+`block_on`) and start the emulator cores (`supren-gb`, `supren-nes`). That
+code is outside the panic policy and has panic sites. A static store would
+still reach it. Moving card I/O to the SD task was considered and
+rejected: it costs a cross-task job system and a busy gate on the session
+to fix two proofs, while card I/O happens only at menu time.
 
-**Design.** Run the session's card work on the SD card task, which already
-owns the card and lends it to the session (`gb_card::lend`, polling every
-5 ms while lent).
+**Decision.** Give the prover a narrow, documented trust boundary. A
+function marked `#[panic_boundary(reason = "...")]` is not proven, but
+calls *into* it don't make the caller fail. The callers' own bodies, and
+everything else they call, stay proven. Boundaries are reported
+separately, so the debt stays visible.
 
-1. **Card jobs** (`games/src/gameboy/store.rs`, `#[no_panic]`): a single
-   job slot. A session posts a job, an `unsafe fn(*mut ())` plus a
-   context pointer (the session, which doesn't move), with
-   `post_card_job`; `card_job_busy()` says whether it has finished. Atomics
-   only, no wakers: waking is an indirect call, which the prover can't
-   follow.
-2. **Running jobs** (firmware, `tasks/gb_card.rs`): `lend`'s loop runs a
-   pending job each time round, then marks it done. Job functions are the
-   current session code (`refresh_list`, `start_named`, battery writes,
-   `board_chr_ram`, the Game Boy equivalents). They stay
-   `#[panic_unproven]`, but nothing on the display task calls them; they
-   are reached only through the job's function pointer.
-3. **`acquire` without the firmware.** `RomStore::acquire` is an indirect
-   call too, and it signals `LEND_REQUEST`. Move the ticket logic
-   (`TICKET`, `LENT`, `CARD_WANTED`) into `store.rs` as direct
-   `#[no_panic]` functions. The session only sets atomics. The firmware's
-   display task, after each `UiRenderer` call (outside the panic policy),
-   checks a "card wanted" flag and signals `LEND_REQUEST`. Remove
-   `acquire` from the trait.
-4. **The busy gate** (`games/src/host.rs`). While a job runs on the SD
-   task, it mutates the session, so the display task must not touch it.
-   `GamesHost::tick`, `handle_input` and the draw paths check
-   `card_job_busy()` and skip the session. The session sets its phase to a
-   loading message, and bumps its stamp, *before* posting, so the last
-   drawn frame says what is happening. Check that skipping the session's
-   draw keeps the previous frame on screen. If `UiRenderer` needs fresh
-   strips every frame, have `GamesHost` draw a fixed message instead.
-5. **Sessions** (`nes/live.rs`, `gameboy/mod.rs`, `gameboy/cart.rs`):
-   every path from `tick`/`handle_input` that reaches `RomStore` becomes
-   "set phase, post job, return". The next `tick` after the job finishes
-   moves to the next phase (list shown, game playing, error message).
-   `leave()`'s battery save is a job too. Leaving waits for it, and the
-   exit happens on the tick after it completes.
+**Changes.**
 
-The emulator runners' cache misses already run on the emulator task and
-are unaffected.
+1. **Macro** (`supren/crates/supren-no-panic/src/lib.rs`): add
+   `panic_boundary`, validating `reason` like `panic_unproven`. Unlike the
+   other two markers it changes codegen: it emits the function with
+   `#[inline(never)]` added. Inlined, the boundary's body and its traps
+   would land inside the caller's DWARF ranges and fail the caller anyway.
+   Say so in the module docs.
+2. **Scanner** (`supren-build/src/no_panic.rs`, `Scanner::record`): a third
+   `Policy::Boundary`. Having more than one of the three attributes is an
+   error, as `no_panic` + `panic_unproven` is today. Boundaries satisfy the
+   "every function in a checked path has a marker" rule.
+3. **Propagation** (the loop after "Propagate through call graph until
+   stable"): resolve each boundary function to its ELF symbol(s), the same
+   way `#[no_panic]` functions are matched to DWARF. Ignore call edges
+   whose callee is a boundary symbol, both when propagating `may_panic`
+   and when listing a caller's panic sites. Only direct calls (`bl`) to the
+   boundary's out-of-line symbol are trusted; an indirect call stays
+   unverified.
+4. **Checks the prover enforces:**
+   - a boundary function with an inlined copy (a DWARF inlined
+     subroutine) is an error naming it, since `#[inline(never)]` should
+     prevent that;
+   - a boundary that no `#[no_panic]` function calls is reported as
+     unused, so stale boundaries get removed.
+5. **Report:** a "panic boundaries" section listing each boundary with
+   file:line and reason, and its count in the coverage summary next to
+   `#[panic_unproven]`.
+6. **Tests.**
+   - `supren-build/tests/fixtures/panic_fixture`: add a
+     `boundary_card_io` that panics, marked `#[panic_boundary]`, and an
+     `ok_calls_boundary` that calls it and must be proven. Call both from
+     `_start`, then run `cargo xtask regen-panic-fixture`.
+   - `fixture_tests.rs`: assert `ok_calls_boundary` is proven and the
+     boundary is listed as one.
+   - A scanner unit test for the attribute conflicts.
+7. **Use it** in `supren/crates/games/src`. Place boundaries as deep as
+   possible, on the functions that actually go into card or core code, so
+   the session logic above them stays proven. Candidates are the
+   `#[panic_unproven]` functions reached from the sessions'
+   `tick`/`handle_input` (`rg 'panic_unproven\(reason' nes/live.rs
+   nes/battery.rs gameboy/mod.rs gameboy/cart.rs`): `refresh_list`,
+   `start_named`, the battery-save and leave paths, `board_chr_ram`, and
+   the Game Boy equivalents. Where a function mixes session logic with one
+   card call, prefer splitting the call into a small boundary function
+   (for example `fn list_roms(store, roms) -> Option<usize>`) over marking
+   the whole function. Calls to `RomStore::acquire` are indirect, so wrap
+   them in a boundary as well. Iterate with `cargo xtask no-panic`: each
+   failing site it prints names the next call to put behind a boundary or
+   prove.
+8. **Docs:** the panic-policy paragraph in `AGENTS.md` and
+   `docs/panic-free-progress.md` describe the third marker and when it is
+   acceptable: calls into code outside the policy that can't be proven,
+   not as a shortcut for provable code.
 
-**Find every path.** Start from the `#[panic_unproven]` functions whose
-reason names `RomStore`, the SD card or the card service
-(`rg 'panic_unproven\(reason = ".*(RomStore|SD card|card service)' supren/crates/games`).
-Each must end up reachable only from a job function or the runner, not
-from `tick`/`handle_input`. `cargo xtask no-panic` is the check: it must
-report no failing functions.
+**Don't.** Don't mark `UiRenderer`, `GamesHost` or session `draw` paths as
+boundaries. Don't change the runners. Don't use a boundary where the
+callee could be proven with reasonable work.
 
-**Don't.** Don't add an async runtime dependency to `supren-games`, and
-don't make the session poll the card from the display task. Don't change
-the runner. Don't change `RomStore`'s other methods.
-
-**Done when.** `cargo xtask no-panic` reports 0 failing functions,
-`cargo xtask pre-commit` passes, and the gates pass. Device check (or
-noted as not yet checked): list and start a Game Boy ROM and a NES ROM,
-save and leave each, music resumes afterwards. Mark items 7 and 12 done in
-`docs/cleanup-debt.md`.
+**Done when.** `cargo xtask no-panic` reports 0 failing functions and
+lists every boundary with its reason; `cargo xtask pre-commit` passes; the
+gates pass, including `cargo test -p supren-build` with the new fixture
+cases. Report the number of boundaries. In `docs/cleanup-debt.md`, mark
+item 12 done and record the boundaries as the remaining debt. Removing
+them belongs to item 6/7-style work, or to card I/O on its own task if
+that is ever wanted for its own sake.
 
 ## After phase 2
 
