@@ -18,13 +18,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper176_t {
+fn state(s: &mut MapperState) -> &mut Mapper176 {
     // SAFETY: see above.
     unsafe { s.mapper176() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper176_t {
+fn state_ref(s: &MapperState) -> &Mapper176 {
     // SAFETY: see above.
     unsafe { s.mapper176_ref() }
 }
@@ -39,7 +39,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper176_t {
+pub struct Mapper176 {
     pub mmc3_regs: [u8; 12],
     pub prg_banking_mode: u8,
     pub outer_chr_bank_size: u8,
@@ -71,7 +71,7 @@ pub struct mapper176_t {
     pub wram: [u8; MAPPER176_WRAM_SIZE as usize],
 }
 
-impl mapper176_t {
+impl Mapper176 {
     pub fn reset(&mut self) {
         // SAFETY: every field is an integer or integer array; byte zero is a
         // valid register value and this type owns no resources.

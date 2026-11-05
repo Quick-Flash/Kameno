@@ -15,13 +15,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper194_t {
+fn state(s: &mut MapperState) -> &mut Mapper194 {
     // SAFETY: see above.
     unsafe { s.mapper194() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper194_t {
+fn state_ref(s: &MapperState) -> &Mapper194 {
     // SAFETY: see above.
     unsafe { s.mapper194_ref() }
 }
@@ -36,7 +36,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper194_t {
+pub struct Mapper194 {
     pub bank_select: u8,
     pub bank_values: [u8; 8],
     pub mirroring: u8,
@@ -189,7 +189,7 @@ fn mapper194_update_banks(nes: &mut Machine) {
     };
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper194_t {
+    *state(&mut nes.mapper.state) = Mapper194 {
         bank_select: 0,
         bank_values: [0, 0, 0, 0, 0, 0, 0, 1],
         mirroring: 0,

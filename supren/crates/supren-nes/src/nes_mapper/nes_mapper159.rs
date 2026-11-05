@@ -15,13 +15,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper159_t {
+fn state(s: &mut MapperState) -> &mut Mapper159 {
     // SAFETY: see above.
     unsafe { s.mapper159() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper159_t {
+fn state_ref(s: &MapperState) -> &Mapper159 {
     // SAFETY: see above.
     unsafe { s.mapper159_ref() }
 }
@@ -36,7 +36,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper159_t {
+pub struct Mapper159 {
     pub chr: [u8; 8],
     pub prg: u8,
     pub irq_enable: u8,
@@ -75,7 +75,7 @@ fn mapper159_update_banks(nes: &mut Machine) {
     }
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper159_t {
+    *state(&mut nes.mapper.state) = Mapper159 {
         chr: [0; 8],
         prg: 0,
         irq_enable: 0,
@@ -98,13 +98,13 @@ pub(crate) fn nes_mapper_init(nes: &mut Machine) {
     mapper159_update_banks(nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
 }
-fn mapper159_eeprom_start(m: &mut mapper159_t) {
+fn mapper159_eeprom_start(m: &mut Mapper159) {
     m.eeprom_state = MAPPER159_EEPROM_ADDRESS as u8;
     m.eeprom_word = 0_u8;
     m.eeprom_shift = 0_u8;
     m.eeprom_bit_count = 0_u8;
 }
-fn mapper159_eeprom_write(m: &mut mapper159_t, data: u8) {
+fn mapper159_eeprom_write(m: &mut Mapper159, data: u8) {
     let scl = (data >> 5) & 1;
     let sda = (data >> 6) & 1;
     if m.eeprom_scl != 0 && scl != 0 {
