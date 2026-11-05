@@ -55,8 +55,8 @@ fn mapper111_update_banks(nes: &mut nes) {
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper111_t {
         reg: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
     };
     mapper111_update_banks(nes);
 }

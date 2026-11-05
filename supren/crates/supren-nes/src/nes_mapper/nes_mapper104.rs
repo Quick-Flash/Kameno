@@ -41,7 +41,7 @@ fn mapper104_update_banks(nes: &mut nes) {
     let bank1: u8 = (base | 0x3) % prg16;
     nes_load_prgrom_16k(0_u8, bank0 as u16, nes);
     nes_load_prgrom_16k(1_u8, bank1 as u16, nes);
-    if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
+    if nes.nes_rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
@@ -49,7 +49,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper104_t {
         outer: 0,
         inner: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
+        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
     };
     mapper104_update_banks(nes);
 }

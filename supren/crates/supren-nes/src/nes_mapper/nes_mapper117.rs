@@ -71,8 +71,8 @@ fn mapper117_update_chr(nes: &mut nes) {
     }
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    let prg_bank_count = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2) as u16;
-    let chr_bank_count = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8) as u16;
+    let prg_bank_count = nes.nes_rom.prg_rom_size.wrapping_mul(2);
+    let chr_bank_count = nes.nes_rom.chr_rom_size.wrapping_mul(8);
     let state = state(&mut nes.nes_mapper.state);
     *state = mapper117_t {
         prg: [0; 4],
@@ -92,7 +92,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
             slot = slot.wrapping_add(1);
         }
     }
-    if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
+    if nes.nes_rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     mapper117_update_prg(nes);
@@ -110,7 +110,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         return;
     }
     if (0xc000..=0xe000).contains(&address) {
-        match address as u32 & 0xe003_u32 {
+        match address & 0xe003 {
             49153 => {
                 state(&mut nes.nes_mapper.state).irq_reload_value = data;
             }

@@ -218,9 +218,9 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         chr_bank_count: 0,
     };
     state(&mut nes.nes_mapper.state).prg_bank_count =
-        (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
+        nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
     state(&mut nes.nes_mapper.state).chr_bank_count =
-        (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8;
+        nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8;
     state(&mut nes.nes_mapper.state).mode = 1_u8;
     mapper116_update_mmc3(nes);
 }
@@ -229,7 +229,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         state(&mut nes.nes_mapper.state).mode = (data >> 5) & 0x3;
     }
     if state_ref(&nes.nes_mapper.state).mode == 1 {
-        match address as u32 & 0xe001_u32 {
+        match address & 0xe001 {
             32768 => {
                 state(&mut nes.nes_mapper.state).bank_select = data;
                 mapper116_update_mmc3(nes);

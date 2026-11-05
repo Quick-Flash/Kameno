@@ -66,7 +66,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     };
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xe000_u32 {
+    match address & 0xe000 {
         32768 => {
             state(&mut nes.nes_mapper.state).reg_select = data & 0x7;
         }

@@ -244,7 +244,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper115_update_banks(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xe001_u32 {
+    match address & 0xe001 {
         32768 => {
             state(&mut nes.nes_mapper.state).bank_select = data;
             mapper115_update_banks(nes);

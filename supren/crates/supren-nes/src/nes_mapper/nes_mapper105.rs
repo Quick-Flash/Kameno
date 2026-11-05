@@ -109,7 +109,7 @@ fn mapper105_update_banks(nes: &mut nes) {
         );
     }
     if nes.nes_rom.four_screen == 0 {
-        match state_ref(&nes.nes_mapper.state).regs[0_usize] as u32 & 0x3_u32 {
+        match state_ref(&nes.nes_mapper.state).regs[0_usize] & 0x3 {
             0 => {
                 nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
             }

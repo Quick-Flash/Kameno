@@ -225,7 +225,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         mapper114_update_banks(nes);
         return;
     }
-    match address as u32 & 0xe001_u32 {
+    match address & 0xe001 {
         32769 => {
             state(&mut nes.nes_mapper.state).mirroring = data & 0x1;
             if nes.nes_rom.four_screen == 0 {
@@ -241,8 +241,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
         }
         40960 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.bank_select =
-                (data as u32 & 0xc0_u32 | mapper114_security[usize::from(data & 0x7)] as u32) as u8;
+            m.bank_select = data & 0xc0 | mapper114_security[usize::from(data & 0x7)];
             m.ex_regs[1_usize] = 1_u8;
             mapper114_update_banks(nes);
         }
