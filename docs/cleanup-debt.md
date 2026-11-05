@@ -22,13 +22,13 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 4 | ~~Mapper identity in two places~~ | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Done (`2818a86`): match on `MapperState` | — |
 | 5 | Two copies of the runner | `gameboy/runner.rs`, `nes/runner.rs` | One generic runner | M |
 | 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
-| 7 | ~~`NesLive` juggles 11 `Option` borrows~~ | `nes/live.rs` | Done: one owned storage value | — |
+| 7 | ~~`NesLive` juggles 11 `Option` borrows~~ | `nes/live.rs` | Done (`374d61d`): one owned storage value | — |
 | 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
 | 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
-| 10 | Board quirks that don't work on device | Mappers 31, 176 | Kept out of the firmware until routed through the host | M |
+| 10 | ~~Board quirks that don't work on device~~ | Mappers 31, 176 | Done (`f6bce79`): kept out of the firmware until routed through the host | — |
 | 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
-| 12 | ~~`no-panic` still fails (2 functions)~~ | Game Boy and NES sessions | Done: 21 `#[panic_boundary]` functions (remaining debt) | — |
-| 13 | New lint suppressions | `supren-games` (5 left) | Interior-mutable consts done (`1ee6eba`); rest see below | S |
+| 12 | ~~`no-panic` still fails (2 functions)~~ | Game Boy and NES sessions | Done (`6791c03`, `8801701`): 21 `#[panic_boundary]` functions (remaining debt) | — |
+| 13 | ~~New lint suppressions~~ | `supren-games`, `supren-core` | Done (`1ee6eba`, `ee33d4e`); C-port allows go with item 3 | — |
 | 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
 
 ## Phase 1 outcome (2026-11-04)
@@ -42,6 +42,16 @@ Phase 1 (`docs/cleanup-phase1.md`) is done:
 - Task 2 `6408cd8`: no mapper module calls an accessor outside its two
   helpers; `unsafe {` blocks in `supren-nes`: 877 (817 after task 1).
 - Task 3 `2818a86`, task 4 `1ee6eba`, task 5 `78dd7cb` (fixture names).
+
+## Phase 2 outcome (2026-11-04)
+
+Phase 2 (`docs/cleanup-phase2.md`) is done; `cargo xtask pre-commit`
+passes. Lint allows removed (`ee33d4e`), three functions promoted to
+`#[no_panic]` (`52261b7`), mappers 31 and 176 kept off the firmware
+(`f6bce79`), `NesLive` storage owned (`374d61d`), and the prover's
+`#[panic_boundary]` (`6791c03`) placed on 21 card and core calls
+(`8801701`). Not yet checked on the device: NES start/leave/start again,
+and Game Boy and NES list/start/save/leave.
 
 ## 1. Generated code maintained by hand
 
