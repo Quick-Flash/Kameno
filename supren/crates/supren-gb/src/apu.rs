@@ -113,11 +113,11 @@ fn set_channel_enabled(apu: &mut Apu, i: u8, enable: bool) {
     // A trigger cannot enable a channel whose DAC is off (Blargg sound
     // 02-len ctr, subtests 13–15).
     apu.channels[usize::from(i)].enabled = enable && apu.channels[usize::from(i)].powered;
-    val = (apu.audio_mem[(0xff26 - AUDIO_ADDR_COMPENSATION) as usize] as i32 & 0x80
-        | i32::from(apu.channels[3].enabled) << 3
-        | i32::from(apu.channels[2].enabled) << 2
-        | i32::from(apu.channels[1].enabled) << 1
-        | i32::from(apu.channels[0].enabled) << 0) as u8;
+    val = apu.audio_mem[(0xff26 - AUDIO_ADDR_COMPENSATION) as usize] & 0x80
+        | u8::from(apu.channels[3].enabled) << 3
+        | u8::from(apu.channels[2].enabled) << 2
+        | u8::from(apu.channels[1].enabled) << 1
+        | u8::from(apu.channels[0].enabled) << 0;
     apu.audio_mem[(0xff26 - AUDIO_ADDR_COMPENSATION) as usize] = val;
 }
 fn update_env(apu: &mut Apu, idx: usize) {
@@ -253,7 +253,7 @@ fn update_square(apu: &mut Apu, samples: &mut [i16], ch2: bool) {
             let mut sample: i32 = 0;
             while update_freq(apu, idx, &mut pos) {
                 apu.channels[idx].square.duty_counter =
-                    (i32::from(apu.channels[idx].square.duty_counter) + 1 & 7) as u8;
+                    apu.channels[idx].square.duty_counter.wrapping_add(1) & 7;
                 sample = (sample as u32).wrapping_add(
                     pos.wrapping_sub(prev_pos)
                         .wrapping_div(apu.channels[idx].freq_inc)
@@ -322,7 +322,7 @@ fn wave_sample(apu: &mut Apu, pos: u32, volume: u32) -> u8 {
     if pos & 1 != 0 {
         sample = sample & 0xf;
     } else {
-        sample = (i32::from(sample) >> 4) as u8;
+        sample = sample >> 4;
     }
     return (if volume != 0 {
         i32::from(sample) >> volume.wrapping_sub(1)
@@ -408,10 +408,8 @@ fn update_noise(apu: &mut Apu, samples: &mut [i16]) {
             let mut prev_pos: u32 = 0;
             let mut sample: i32 = 0;
             while update_freq(apu, idx, &mut pos) {
-                apu.channels[idx].noise.lfsr_reg = (i32::from(apu.channels[idx].noise.lfsr_reg)
-                    << 1
-                    | (apu.channels[idx].val >= VOL_INIT_MAX / MAX_CHAN_VOLUME) as i32)
-                    as u16;
+                apu.channels[idx].noise.lfsr_reg = apu.channels[idx].noise.lfsr_reg << 1
+                    | u16::from(apu.channels[idx].val >= VOL_INIT_MAX / MAX_CHAN_VOLUME);
                 if apu.channels[idx].noise.lfsr_wide {
                     apu.channels[idx].val = if i32::from(apu.channels[idx].noise.lfsr_reg) >> 14 & 1
                         ^ i32::from(apu.channels[idx].noise.lfsr_reg) >> 13 & 1
@@ -485,7 +483,7 @@ fn trigger_channel(apu: &mut Apu, i: u8) {
     if i == 0 {
         let val_0: u8 = apu.audio_mem[(0xff10 - AUDIO_ADDR_COMPENSATION) as usize];
         apu.channels[idx].sweep.freq = apu.channels[idx].freq;
-        apu.channels[idx].sweep.rate = (i32::from(val_0) >> 4 & 0x7) as u8;
+        apu.channels[idx].sweep.rate = val_0 >> 4 & 0x7;
         apu.channels[idx].sweep.down = val_0 & 0x8 != 0;
         apu.channels[idx].sweep.shift = val_0 & 0x7;
         apu.channels[idx].sweep.counter = if apu.channels[idx].sweep.rate == 0 {
@@ -527,8 +525,8 @@ pub fn read_register(apu: &mut Apu, addr: u16) -> u8 {
         0xff, 0, 0, 0xbf, 0, 0, 0x70, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
-    return (apu.audio_mem[(i32::from(addr) - AUDIO_ADDR_COMPENSATION) as usize] as i32
-        | ORTAB[(i32::from(addr) - AUDIO_ADDR_COMPENSATION) as usize] as i32) as u8;
+    return apu.audio_mem[(i32::from(addr) - AUDIO_ADDR_COMPENSATION) as usize]
+        | ORTAB[(i32::from(addr) - AUDIO_ADDR_COMPENSATION) as usize];
 }
 pub fn write_register(apu: &mut Apu, addr: u16, val: u8) {
     let i: u8;
@@ -593,13 +591,13 @@ pub fn write_register(apu: &mut Apu, addr: u16, val: u8) {
             current_block_52 = 5891011138178424807;
         }
         65298 | 65303 | 65313 => {
-            apu.channels[usize::from(i)].volume_init = (i32::from(val) >> 4) as u8;
+            apu.channels[usize::from(i)].volume_init = val >> 4;
             apu.channels[usize::from(i)].powered = i32::from(val) >> 3 != 0;
             if !apu.channels[usize::from(i)].powered {
                 set_channel_enabled(apu, i, false);
             }
             if apu.channels[usize::from(i)].powered && apu.channels[usize::from(i)].enabled {
-                if apu.channels[usize::from(i)].env.step as i32 == 0
+                if apu.channels[usize::from(i)].env.step == 0
                     && apu.channels[usize::from(i)].env.inc != 0
                 {
                     if i32::from(val) & 0x8 != 0 {
@@ -611,7 +609,7 @@ pub fn write_register(apu: &mut Apu, addr: u16, val: u8) {
                     }
                 } else {
                     apu.channels[usize::from(i)].volume =
-                        (16 - apu.channels[usize::from(i)].volume as i32) as u8;
+                        16u8.wrapping_sub(apu.channels[usize::from(i)].volume);
                 }
                 apu.channels[usize::from(i)].volume = apu.channels[usize::from(i)].volume & 0xf;
                 apu.channels[usize::from(i)].env.step = val & 0x7;
@@ -619,14 +617,14 @@ pub fn write_register(apu: &mut Apu, addr: u16, val: u8) {
             current_block_52 = 5891011138178424807;
         }
         65308 => {
-            apu.channels[usize::from(i)].volume_init = (i32::from(val) >> 5 & 0x3) as u8;
+            apu.channels[usize::from(i)].volume_init = val >> 5 & 0x3;
             apu.channels[usize::from(i)].volume = apu.channels[usize::from(i)].volume_init;
             current_block_52 = 5891011138178424807;
         }
         65297 | 65302 | 65312 => {
             let duty_lookup: [u8; 4] = [0x10, 0x30, 0x3c, 0xcf];
             apu.channels[usize::from(i)].len.counter = 64 - u32::from(val & 0x3f);
-            apu.channels[usize::from(i)].square.duty = duty_lookup[(i32::from(val) >> 6) as usize];
+            apu.channels[usize::from(i)].square.duty = duty_lookup[usize::from(val >> 6)];
             current_block_52 = 5891011138178424807;
         }
         65307 => {
@@ -635,8 +633,7 @@ pub fn write_register(apu: &mut Apu, addr: u16, val: u8) {
         }
         65299 | 65304 | 65309 => {
             apu.channels[usize::from(i)].freq = apu.channels[usize::from(i)].freq & 0xff00;
-            apu.channels[usize::from(i)].freq =
-                (apu.channels[usize::from(i)].freq as i32 | i32::from(val)) as u16;
+            apu.channels[usize::from(i)].freq = apu.channels[usize::from(i)].freq | u16::from(val);
             current_block_52 = 5891011138178424807;
         }
         65306 => {
@@ -650,14 +647,14 @@ pub fn write_register(apu: &mut Apu, addr: u16, val: u8) {
         65300 | 65305 | 65310 => {
             apu.channels[usize::from(i)].freq = apu.channels[usize::from(i)].freq & 0xff;
             apu.channels[usize::from(i)].freq =
-                (apu.channels[usize::from(i)].freq as i32 | (i32::from(val) & 0x7) << 8) as u16;
+                apu.channels[usize::from(i)].freq | u16::from(val & 0x7) << 8;
             current_block_52 = 9196619179599823550;
         }
         65315 => {
             current_block_52 = 9196619179599823550;
         }
         65314 => {
-            apu.channels[3].freq = (i32::from(val) >> 4) as u16;
+            apu.channels[3].freq = u16::from(val >> 4);
             apu.channels[3].noise.lfsr_wide = i32::from(val) & 0x8 == 0;
             apu.channels[3].noise.lfsr_div = val & 0x7;
             current_block_52 = 5891011138178424807;
@@ -703,12 +700,8 @@ pub fn reset(apu: &mut Apu) {
         0xff, 0xff, 0, 0, 0x3f, 0x77, 0xf3, 0xf1,
     ];
     let mut i: u8 = 0;
-    while usize::from(i) < ::core::mem::size_of::<[u8; 23]>() as usize {
-        write_register(
-            apu,
-            (0xff10 + i32::from(i)) as u16,
-            regs_init[usize::from(i)],
-        );
+    while usize::from(i) < ::core::mem::size_of::<[u8; 23]>() {
+        write_register(apu, 0xff10 + u16::from(i), regs_init[usize::from(i)]);
         i = i.wrapping_add(1);
     }
     let wave_init: [u8; 16] = [
@@ -716,12 +709,8 @@ pub fn reset(apu: &mut Apu) {
         0x48,
     ];
     let mut i_0: u8 = 0;
-    while usize::from(i_0) < ::core::mem::size_of::<[u8; 16]>() as usize {
-        write_register(
-            apu,
-            (0xff30 + i32::from(i_0)) as u16,
-            wave_init[usize::from(i_0)],
-        );
+    while usize::from(i_0) < ::core::mem::size_of::<[u8; 16]>() {
+        write_register(apu, 0xff30 + u16::from(i_0), wave_init[usize::from(i_0)]);
         i_0 = i_0.wrapping_add(1);
     }
 }
