@@ -937,8 +937,10 @@ pub(crate) mod tests {
                 if mapper == 4 {
                     let core = &mut vm.core;
                     core.mapper.mapper_apu.unwrap().call(core, 0x5010, 0x8c);
-                    // SAFETY: mapper 4 is loaded.
-                    let state = unsafe { core.mapper.state.mapper4_ref() };
+                    let crate::mapper_state::MapperState::Mapper4(state) = &core.mapper.state
+                    else {
+                        panic!("mapper 4 is not selected");
+                    };
                     assert_eq!(state.prot_ram_enabled, 1);
                 }
             }

@@ -13,6 +13,7 @@ pub mod cartridge;
 pub mod hooks;
 pub mod instance;
 pub mod mapper_state;
+mod mapper_view;
 mod mappers;
 pub use instance::{BatteryError, Host, InitError, Nes, NesStorage};
 #[cfg(test)]

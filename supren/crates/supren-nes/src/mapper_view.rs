@@ -1,0 +1,211 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! What a mapper type sees of the machine. A mapper that is a type owns its
+//! registers and implements [`MapperHooks`]; each hook gets `&mut self` plus a
+//! [`MapperView`] over everything else it may touch. Design:
+//! `docs/emulators/nes-mappers.md`.
+
+use crate::hooks::CpuClockHook;
+use crate::mapper_state::MapperState;
+#[cfg(feature = "mapper-all")]
+use crate::nes::Apu;
+use crate::nes::{Cpu, Machine, Mapper, Ppu, PpuPatternBank, PrgBank, RomInfo};
+use crate::nes_mapper::NES_STREAM_ERR_READ;
+
+/// Everything a mapper hook can touch besides its own registers: the loaded
+/// ROM's description, the PRG/CHR bank tables, and the CPU, PPU and APU.
+pub(crate) struct MapperView<'a> {
+    pub rom: &'a RomInfo,
+    /// Start of PRG and CHR storage on the bus.
+    pub prg_base: u32,
+    pub chr_base: u32,
+    pub prg_offsets: &'a mut [u32; 4],
+    pub chr_offsets: &'a mut [u32; 8],
+    pub cpu: &'a mut Cpu,
+    pub ppu: &'a mut Ppu,
+    // The boards that use these (expansion audio, MMC5's CHR high bits) are
+    // not in the firmware's mapper subset.
+    #[cfg(feature = "mapper-all")]
+    pub apu: &'a mut Apu,
+    /// `Mapper::mapper_chr_hi`.
+    #[cfg(feature = "mapper-all")]
+    pub chr_hi: &'a mut u8,
+    /// `Mapper::mapper_audio`.
+    #[cfg(feature = "mapper-all")]
+    pub audio: &'a mut u8,
+    /// The CPU clock slot; a mapper arms and disarms it as it needs clocks.
+    pub cpu_clock: &'a mut Option<CpuClockHook>,
+}
+
+impl<'a> Machine<'a> {
+    /// Splits the machine into the active mapper's registers and a view of the
+    /// rest, so a hook can borrow both.
+    #[inline(always)]
+    pub(crate) fn mapper_parts<'b>(&'b mut self) -> (&'b mut MapperState, MapperView<'b>) {
+        let Mapper {
+            state,
+            mapper_cpu_clock,
+            #[cfg(feature = "mapper-all")]
+            mapper_chr_hi,
+            #[cfg(feature = "mapper-all")]
+            mapper_audio,
+            ..
+        } = &mut self.mapper;
+        let view = MapperView {
+            rom: &self.rom,
+            prg_base: self.bus.prg_base,
+            chr_base: self.bus.chr_base,
+            prg_offsets: &mut self.prg_offsets,
+            chr_offsets: &mut self.chr_offsets,
+            cpu: &mut self.cpu,
+            ppu: &mut self.ppu,
+            #[cfg(feature = "mapper-all")]
+            apu: &mut self.apu,
+            #[cfg(feature = "mapper-all")]
+            chr_hi: mapper_chr_hi,
+            #[cfg(feature = "mapper-all")]
+            audio: mapper_audio,
+            cpu_clock: mapper_cpu_clock,
+        };
+        (state, view)
+    }
+}
+
+impl MapperView<'_> {
+    #[inline]
+    fn prgrom_8k_wrap(&self, mut src: u16) -> u16 {
+        let total_8k = self.rom.prg_rom_size.wrapping_mul(2);
+        if total_8k == 0 {
+            return 0_u16;
+        }
+        src %= total_8k;
+        src
+    }
+
+    pub(crate) fn load_prgrom_8k(&mut self, des: u8, mut src: u16) -> i32 {
+        src = self.prgrom_8k_wrap(src);
+        let offset = 8192_u32 * u32::from(src);
+        let mapped = self.prg_base + offset;
+        if self.prg_offsets[usize::from(des)] != mapped {
+            self.cpu.fetch_base = 0;
+        }
+        self.prg_offsets[usize::from(des)] = mapped;
+        self.cpu.prg_banks[usize::from(des)] = PrgBank::Unmapped;
+        crate::nes_mapper::NES_STREAM_OK
+    }
+
+    pub(crate) fn load_prgrom_16k(&mut self, des: u8, src: u16) -> i32 {
+        self.load_prgrom_8k(des.wrapping_mul(2), src.wrapping_mul(2));
+        self.load_prgrom_8k(
+            des.wrapping_mul(2).wrapping_add(1),
+            src.wrapping_mul(2).wrapping_add(1),
+        );
+        crate::nes_mapper::NES_STREAM_OK
+    }
+
+    pub(crate) fn load_prgrom_32k(&mut self, _des: u8, src: u16) -> i32 {
+        let mut i: u8 = 0_u8;
+        while i < 4 {
+            self.load_prgrom_8k(i, src.wrapping_mul(4).wrapping_add(u16::from(i)));
+            i = i.wrapping_add(1);
+        }
+        crate::nes_mapper::NES_STREAM_OK
+    }
+
+    pub(crate) fn load_chrrom_1k(&mut self, des: u8, mut src: u16) -> i32 {
+        if self.rom.chr_rom_size != 0 {
+            let total_1k = self.rom.chr_rom_size.wrapping_mul(8);
+            if src >= total_1k {
+                src %= total_1k;
+            }
+        } else {
+            src = u16::from(des);
+        }
+        let offset = 1024_u32 * u32::from(src);
+        self.chr_offsets[usize::from(des)] = self.chr_base + offset;
+        self.ppu.banks.pattern[usize::from(des)] = PpuPatternBank::Delegated;
+        crate::nes_mapper::NES_STREAM_OK
+    }
+
+    pub(crate) fn load_chrrom_4k(&mut self, des: u8, mut src: u16) -> i32 {
+        if des >= 2 {
+            return NES_STREAM_ERR_READ;
+        }
+        if self.rom.chr_rom_size != 0 {
+            let total_4k = self.rom.chr_rom_size.wrapping_mul(2);
+            if total_4k == 0 {
+                return NES_STREAM_ERR_READ;
+            }
+            if src >= total_4k {
+                src %= total_4k;
+            }
+        } else {
+            src = u16::from(des);
+        }
+        let mut i: usize = 0_usize;
+        while i < 4_usize {
+            let slot = usize::from(des) * 4 + i;
+            let offset = (u32::from(src) * 4 + i as u32) * 1024;
+            // SAFETY: `des < 2` and `i < 4`, so `slot` is in both eight-entry
+            // arrays. Keep guard behavior for invalid mapper requests without
+            // adding bounds checks to this hot mapping loop.
+            unsafe {
+                *self.chr_offsets.get_unchecked_mut(slot) = self.chr_base + offset;
+                *self.ppu.banks.pattern.get_unchecked_mut(slot) = PpuPatternBank::Delegated;
+            }
+            i = i.wrapping_add(1);
+        }
+        crate::nes_mapper::NES_STREAM_OK
+    }
+
+    pub(crate) fn load_chrrom_8k(&mut self, des: u8, mut src: u16) -> i32 {
+        if self.rom.chr_rom_size != 0 {
+            if src >= self.rom.chr_rom_size {
+                src %= self.rom.chr_rom_size;
+            }
+        } else {
+            src = u16::from(des);
+        }
+        let mut i: usize = 0_usize;
+        while i < 8_usize {
+            let slot = usize::from(des) + i;
+            let offset = (u32::from(src) * 8 + i as u32) * 1024;
+            self.chr_offsets[slot] = self.chr_base + offset;
+            self.ppu.banks.pattern[slot] = PpuPatternBank::Delegated;
+            i = i.wrapping_add(1);
+        }
+        crate::nes_mapper::NES_STREAM_OK
+    }
+
+    /// Sets the nametable mirroring (`NES_MIRROR_*`).
+    #[inline]
+    pub(crate) fn screen_mirrors(&mut self, mirror_type: u32) {
+        crate::nes_ppu::nes_ppu_screen_mirrors_parts(self.rom, self.ppu, mirror_type);
+    }
+
+    /// Raises the CPU's IRQ line.
+    #[cfg(feature = "mapper-all")]
+    #[inline]
+    pub(crate) fn irq(&mut self) {
+        self.cpu.irq_pending = 1_u8;
+    }
+}
+
+/// The hooks a mapper type can implement; a slot a mapper doesn't use keeps
+/// its no-op default. Dispatch is the generated enum (`MapperState`), never
+/// `dyn`.
+pub(crate) trait MapperHooks {
+    fn init(&mut self, _v: &mut MapperView<'_>) {}
+    fn vsync(&mut self, _v: &mut MapperView<'_>) {}
+    fn hsync(&mut self, _v: &mut MapperView<'_>) {}
+    fn state_reapply(&mut self, _v: &mut MapperView<'_>) {}
+    fn write(&mut self, _v: &mut MapperView<'_>, _address: u16, _data: u8) {}
+    fn apu(&mut self, _v: &mut MapperView<'_>, _address: u16, _data: u8) {}
+    fn read_apu(&mut self, _v: &mut MapperView<'_>, _address: u16) -> u8 {
+        0
+    }
+    fn cpu_clock(&mut self, _v: &mut MapperView<'_>, _cycles: u16) {}
+    fn render_screen(&mut self, _v: &mut MapperView<'_>, _mode: u8) {}
+}

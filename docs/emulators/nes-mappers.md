@@ -164,9 +164,9 @@ The enum has the same variants as today, each carrying the same bytes, so
 `size_of::<MapperState>()` is unchanged: 32,816 bytes in the default build
 (`mapper-all`; largest variant is the state of a 32 KiB mapper), `Mapper`
 32,836, `Machine` 43,616. A converted type may not grow its register struct
-(a test records the three sizes at the commit that converts the first mappers;
-`Mapper4` contains the 2 KiB protection RAM, `Mapper5` its 2 KiB of EXRAM and
-fill nametable, as today). Firmware RAM is bounded by the same figure plus the
+(`Mapper4` keeps its 2 KiB protection RAM, `Mapper5` its 2 KiB of EXRAM and
+fill nametable). Each batch re-measures the three sizes with a throwaway test
+(`size_of::<MapperState>()`, `Mapper`, `Machine`) and reports them. Firmware RAM is bounded by the same figure plus the
 unchanged `Machine`, and `cargo xtask build-release` must report `RAM:` no
 higher than the baseline.
 
@@ -240,3 +240,21 @@ once, so every batch is one green commit.
 - `Typed` hooks add one `match` on the state discriminant inside `call`, where
   today's `match` is on the hook variant: same arm count per slot, so no code
   size change is expected, which the `ramfunc` size in the bench confirms.
+
+## Stage 1 as built
+
+Mechanism plus mappers 4, 1 and 5 (`mapper_view.rs`, `typed [..]` table
+clause, `Typed` hook variants for `init, vsync, hsync, state_reapply, write,
+apu, read_apu, cpu_clock, render_screen`).
+
+- `MapperView` fields `apu`, `chr_hi` and `audio` exist only under
+  `mapper-all` (only mapper 5 reads them so far); the firmware's mapper subset
+  builds without them. `MapperView::irq` and the `nes_cpu_irq` RAM function
+  are `mapper-all` too: MMC3 now sets `irq_pending` through the view.
+- `MapperState` size is unchanged (32,816 bytes; `Mapper` 32,836; `Machine`
+  43,616). `ramfunc` grows 27,060 to 27,216 bytes; firmware `RAM:` stays at
+  435.26 KB.
+- M33 bench (mapper 0 cartridges): digests and states identical; instructions
+  per frame 3.3% lower (4,377,490 / 4,984,792 / 4,413,866 against 4,527,529 /
+  5,135,280 / 4,563,905). The bench does not run mappers 1, 4 or 5, so their
+  own cost is not measured yet.

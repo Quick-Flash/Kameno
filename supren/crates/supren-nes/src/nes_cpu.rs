@@ -8,8 +8,6 @@ use crate::nes::PrgBank;
 use crate::nes_apu::{nes_apu_irq_pending, nes_read_apu_register, nes_write_apu_register};
 
 #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-use crate::nes_mapper::nes_mapper1::nes_mapper1_wram_enabled;
-
 use crate::nes_ppu::{
     PpuMemoryBus, nes_read_ppu_oam_state, nes_read_ppu_status_state, nes_write_ppu_control_state,
     nes_write_ppu_mask_state, nes_write_ppu_oam_address_state, nes_write_ppu_oam_data_state,
@@ -175,10 +173,8 @@ fn nes_read_cpu_inner(nes: &mut Machine, address: u16) -> u8 {
         }
         24576 => {
             #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-            if matches!(
-                nes.mapper.state,
-                crate::mapper_state::MapperState::Mapper1(_)
-            ) && nes_mapper1_wram_enabled(nes) == 0
+            if let crate::mapper_state::MapperState::Mapper1(mapper) = &nes.mapper.state
+                && !mapper.wram_enabled(&nes.rom)
             {
                 return 0;
             }
@@ -413,11 +409,8 @@ fn nes_write_cpu(nes: &mut Machine, address: u16, data: u8) {
         }
         24576 => {
             #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
-            // SAFETY: mapper 1 state exists when mapper number is 1.
-            if matches!(
-                nes.mapper.state,
-                crate::mapper_state::MapperState::Mapper1(_)
-            ) && nes_mapper1_wram_enabled(nes) == 0
+            if let crate::mapper_state::MapperState::Mapper1(mapper) = &nes.mapper.state
+                && !mapper.wram_enabled(&nes.rom)
             {
                 return;
             }
@@ -1364,6 +1357,7 @@ fn nes_nmi(nes: &mut Machine) {
     nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
     nes_mapper_cpu_tick(nes, 7_u16);
 }
+#[cfg(feature = "mapper-all")]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.cpu.nes_cpu_irq")
@@ -1372,6 +1366,7 @@ pub(crate) fn nes_cpu_irq(nes: &mut Machine) {
     nes_cpu_irq_state(&mut nes.cpu);
 }
 
+#[cfg(feature = "mapper-all")]
 #[inline]
 fn nes_cpu_irq_state(cpu: &mut crate::nes::Cpu) {
     cpu.irq_pending = 1_u8;
@@ -2018,8 +2013,9 @@ mod bus_callback_tests {
         let mut nes = new_context();
         nes.rom.mapper_number = 1;
         nes.mapper.state.select(1);
-        // SAFETY: mapper 1 was just selected.
-        unsafe { nes.mapper.state.mapper1().prg_bank = 0x10 };
+        if let crate::mapper_state::MapperState::Mapper1(mapper) = &mut nes.mapper.state {
+            mapper.prg_bank = 0x10;
+        }
         install_bus(&mut *nes, &bus, false);
 
         assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0);
@@ -2027,8 +2023,9 @@ mod bus_callback_tests {
         assert!(bus.borrow().ram_reads.is_empty());
         assert!(bus.borrow().ram_writes.is_empty());
 
-        // SAFETY: mapper 1 is selected.
-        unsafe { nes.mapper.state.mapper1().prg_bank = 0 };
+        if let crate::mapper_state::MapperState::Mapper1(mapper) = &mut nes.mapper.state {
+            mapper.prg_bank = 0;
+        }
         assert_eq!(nes_read_cpu(&mut *nes, 0x6000), 0x5a);
         nes_write_cpu(&mut *nes, 0x6001, 0x33);
         assert_eq!(bus.borrow().ram_writes, [(1, 0x33)]);

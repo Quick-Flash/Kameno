@@ -200,12 +200,7 @@ impl<'a> PpuMemoryBus<'a> {
     fn notify_mapper4_address(&mut self, irq_pending: &mut u8, address: u16) {
         #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
         if let crate::mapper_state::MapperState::Mapper4(state) = &mut self.mapper.state {
-            crate::nes_mapper::nes_mapper4::nes_mapper4_ppu_address_state(
-                state,
-                irq_pending,
-                &mut self.mapper.mapper_cpu_clock,
-                address,
-            );
+            state.ppu_address(irq_pending, &mut self.mapper.mapper_cpu_clock, address);
         }
     }
 
@@ -477,11 +472,18 @@ static NES_MIRROR_TABLE: [[u8; 4]; 6] = [
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.ppu.nes_ppu_screen_mirrors")
 )]
-pub(crate) fn nes_ppu_screen_mirrors(nes: &mut Machine, mut mirror_type: u32) {
+pub(crate) fn nes_ppu_screen_mirrors(nes: &mut Machine, mirror_type: u32) {
+    nes_ppu_screen_mirrors_parts(&nes.rom, &mut nes.ppu, mirror_type);
+}
+pub(crate) fn nes_ppu_screen_mirrors_parts(
+    rom: &crate::nes::RomInfo,
+    ppu: &mut crate::nes::Ppu,
+    mut mirror_type: u32,
+) {
     if mirror_type == NES_MIRROR_AUTO {
-        if nes.rom.four_screen != 0 {
+        if rom.four_screen != 0 {
             mirror_type = NES_MIRROR_FOUR_SCREEN;
-        } else if nes.rom.mirroring_type != 0 {
+        } else if rom.mirroring_type != 0 {
             mirror_type = NES_MIRROR_VERTICAL;
         } else {
             mirror_type = NES_MIRROR_HORIZONTAL;
@@ -490,7 +492,7 @@ pub(crate) fn nes_ppu_screen_mirrors(nes: &mut Machine, mut mirror_type: u32) {
     let Some(mirrors) = NES_MIRROR_TABLE.get(mirror_type as usize) else {
         return;
     };
-    let nametables = &mut nes.ppu.banks.nametable;
+    let nametables = &mut ppu.banks.nametable;
     for (index, mirror) in mirrors.iter().copied().enumerate() {
         nametables[index] = PpuNameBank::Vram(mirror);
     }

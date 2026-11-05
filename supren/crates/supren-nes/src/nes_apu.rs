@@ -1342,7 +1342,12 @@ pub(crate) fn nes_apu_expansion_write(nes: &mut Machine, address: u16, data: u8)
 }
 
 #[cfg(feature = "mapper-all")]
-fn nes_apu_expansion_write_state(mapper_audio: u8, a: &mut ApuExp, address: u16, data: u8) {
+pub(crate) fn nes_apu_expansion_write_state(
+    mapper_audio: u8,
+    a: &mut ApuExp,
+    address: u16,
+    data: u8,
+) {
     match mapper_audio as i32 {
         NES_APU_EXP_VRC6 => match address & 0xf003 {
             36864..=36866 => {
@@ -1429,7 +1434,7 @@ pub(crate) fn nes_apu_expansion_read(nes: &mut Machine, address: u16) -> u8 {
 }
 
 #[cfg(feature = "mapper-all")]
-fn nes_apu_expansion_read_state(mapper_audio: u8, a: &mut ApuExp, address: u16) -> u8 {
+pub(crate) fn nes_apu_expansion_read_state(mapper_audio: u8, a: &mut ApuExp, address: u16) -> u8 {
     if mapper_audio as i32 == NES_APU_EXP_N163 && address & 0xf800 == 0x4800 {
         let value: u8 = a.n163_ram[usize::from(a.n163_ram_position & 0x7f)];
         if a.n163_auto_increment != 0 {

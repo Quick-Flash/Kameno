@@ -10,104 +10,24 @@ pub const NES_STREAM_ERR_SEEK: i32 = -2;
 pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
 pub const NES_STREAM_OK: i32 = 0;
 pub const NES_ERROR: i32 = -(1_i32);
-#[inline]
-fn nes_prgrom_8k_wrap(nes: &mut Machine, mut src: u16) -> u16 {
-    let total_8k = nes.rom.prg_rom_size.wrapping_mul(2);
-    if total_8k == 0 {
-        return 0_u16;
-    }
-    src %= total_8k;
-    src
-}
-pub(crate) fn nes_load_prgrom_8k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
-    src = nes_prgrom_8k_wrap(nes, src);
-    let offset = 8192_u32 * u32::from(src);
-    let mapped = nes.bus.prg_base + offset;
-    if nes.prg_offsets[usize::from(des)] != mapped {
-        nes.cpu.fetch_base = 0;
-    }
-    nes.prg_offsets[usize::from(des)] = mapped;
-    nes.cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Unmapped;
-    NES_STREAM_OK
+pub(crate) fn nes_load_prgrom_8k(des: u8, src: u16, nes: &mut Machine) -> i32 {
+    nes.mapper_parts().1.load_prgrom_8k(des, src)
 }
 pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut Machine) -> i32 {
-    nes_load_prgrom_8k(des.wrapping_mul(2), src.wrapping_mul(2), nes);
-    nes_load_prgrom_8k(
-        des.wrapping_mul(2).wrapping_add(1),
-        src.wrapping_mul(2).wrapping_add(1),
-        nes,
-    );
-    NES_STREAM_OK
+    nes.mapper_parts().1.load_prgrom_16k(des, src)
 }
-pub(crate) fn nes_load_prgrom_32k(_des: u8, src: u16, nes: &mut Machine) -> i32 {
-    let mut i: u8 = 0_u8;
-    while i < 4 {
-        nes_load_prgrom_8k(i, src.wrapping_mul(4).wrapping_add(u16::from(i)), nes);
-        i = i.wrapping_add(1);
-    }
-    NES_STREAM_OK
+pub(crate) fn nes_load_prgrom_32k(des: u8, src: u16, nes: &mut Machine) -> i32 {
+    nes.mapper_parts().1.load_prgrom_32k(des, src)
 }
-pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
-    if nes.rom.chr_rom_size != 0 {
-        let total_1k = nes.rom.chr_rom_size.wrapping_mul(8);
-        if src >= total_1k {
-            src %= total_1k;
-        }
-    } else {
-        src = u16::from(des);
-    }
-    let offset = 1024_u32 * u32::from(src);
-    nes.chr_offsets[usize::from(des)] = nes.bus.chr_base + offset;
-    nes.ppu.banks.pattern[usize::from(des)] = crate::nes::PpuPatternBank::Delegated;
-    NES_STREAM_OK
+#[cfg(any(feature = "mapper-all", test))]
+pub(crate) fn nes_load_chrrom_1k(des: u8, src: u16, nes: &mut Machine) -> i32 {
+    nes.mapper_parts().1.load_chrrom_1k(des, src)
 }
-pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
-    if des >= 2 {
-        return NES_STREAM_ERR_READ;
-    }
-    if nes.rom.chr_rom_size != 0 {
-        let total_4k = nes.rom.chr_rom_size.wrapping_mul(2);
-        if total_4k == 0 {
-            return NES_STREAM_ERR_READ;
-        }
-        if src >= total_4k {
-            src %= total_4k;
-        }
-    } else {
-        src = u16::from(des);
-    }
-    let mut i: usize = 0_usize;
-    while i < 4_usize {
-        let slot = usize::from(des) * 4 + i;
-        let offset = (u32::from(src) * 4 + i as u32) * 1024;
-        // SAFETY: `des < 2` and `i < 4`, so `slot` is in both eight-entry
-        // arrays. Keep guard behavior for invalid mapper requests without
-        // adding bounds checks to this hot mapping loop.
-        unsafe {
-            *nes.chr_offsets.get_unchecked_mut(slot) = nes.bus.chr_base + offset;
-            *nes.ppu.banks.pattern.get_unchecked_mut(slot) = crate::nes::PpuPatternBank::Delegated;
-        }
-        i = i.wrapping_add(1);
-    }
-    NES_STREAM_OK
+pub(crate) fn nes_load_chrrom_4k(des: u8, src: u16, nes: &mut Machine) -> i32 {
+    nes.mapper_parts().1.load_chrrom_4k(des, src)
 }
-pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut Machine) -> i32 {
-    if nes.rom.chr_rom_size != 0 {
-        if src >= nes.rom.chr_rom_size {
-            src %= nes.rom.chr_rom_size;
-        }
-    } else {
-        src = u16::from(des);
-    }
-    let mut i: usize = 0_usize;
-    while i < 8_usize {
-        let slot = usize::from(des) + i;
-        let offset = (u32::from(src) * 8 + i as u32) * 1024;
-        nes.chr_offsets[slot] = nes.bus.chr_base + offset;
-        nes.ppu.banks.pattern[slot] = crate::nes::PpuPatternBank::Delegated;
-        i = i.wrapping_add(1);
-    }
-    NES_STREAM_OK
+pub(crate) fn nes_load_chrrom_8k(des: u8, src: u16, nes: &mut Machine) -> i32 {
+    nes.mapper_parts().1.load_chrrom_8k(des, src)
 }
 pub(crate) fn nes_mapper_write_ignore(_nes: &mut Machine, _write_addr: u16, _data: u8) {}
 
@@ -166,6 +86,7 @@ macro_rules! define_mapper_modules {
         $num:literal => $module:ident if ($cfg:meta)
             load [$($load:ident)?]
             state [$($state:tt)*]
+            typed [$($typed:tt)*]
         { $($hooks:tt)* }
     ),* $(,)?) => {
         $( #[cfg($cfg)] pub mod $module; )*

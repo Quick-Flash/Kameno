@@ -646,6 +646,7 @@ mod mapper_prg_rom_tests {
             $num:literal => $module:ident if ($cfg:meta)
                 load [$($load:ident)?]
                 state [$($state:tt)*]
+                typed [$($typed:tt)*]
             { $($hooks:tt)* }
         ),* $(,)?) => {
             [$( #[cfg($cfg)] $num, )*]

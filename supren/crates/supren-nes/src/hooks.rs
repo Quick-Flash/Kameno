@@ -53,6 +53,7 @@ macro_rules! define_hooks {
         $num:literal => $module:ident if ($cfg:meta)
             load [$($load:ident)?]
             state [$($state:tt)*]
+            typed [$($typed:tt)*]
         {
             $( init: $init_v:ident = $init_f:ident, )?
             $( deinit: $deinit_v:ident = $deinit_f:ident, )?
@@ -74,6 +75,8 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_init` runs.
             enum InitHook;
             fn (nes: &mut Machine) => (nes);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_init,
             $($( #[cfg($cfg)] $init_v => crate::nes_mapper::$module::$init_f, )?)*
         }
         hook_enum! {
@@ -89,18 +92,24 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_vsync` runs.
             enum VsyncHook;
             fn (nes: &mut Machine) => (nes);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_vsync,
             $($( #[cfg($cfg)] $vsync_v => crate::nes_mapper::$module::$vsync_f, )?)*
         }
         hook_enum! {
             /// What `Mapper::mapper_hsync` runs.
             enum HsyncHook;
             fn (nes: &mut Machine) => (nes);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_hsync,
             $($( #[cfg($cfg)] $hsync_v => crate::nes_mapper::$module::$hsync_f, )?)*
         }
         hook_enum! {
             /// What `Mapper::mapper_state_reapply` runs.
             enum StateReapplyHook;
             fn (nes: &mut Machine) => (nes);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_state_reapply,
             $($( #[cfg($cfg)] $state_reapply_v => crate::nes_mapper::$module::$state_reapply_f, )?)*
         }
         hook_enum! {
@@ -108,6 +117,8 @@ macro_rules! define_hooks {
             enum WriteHook;
             fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
             Ignore => crate::nes_mapper::nes_mapper_write_ignore,
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_write,
             $($( #[cfg($cfg)] $write_v => crate::nes_mapper::$module::$write_f, )?)*
         }
         hook_enum! {
@@ -120,6 +131,8 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_apu` runs.
             enum ApuHook;
             fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_apu,
             $($( #[cfg($cfg)] $apu_v => crate::nes_mapper::$module::$apu_f, )?)*
         }
         hook_enum! {
@@ -138,12 +151,16 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_read_apu` runs.
             enum ReadApuHook;
             fn (nes: &mut Machine, address: u16) -> u8 => (nes, address);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_read_apu,
             $($( #[cfg($cfg)] $read_apu_v => crate::nes_mapper::$module::$read_apu_f, )?)*
         }
         hook_enum! {
             /// What `Mapper::mapper_cpu_clock` runs.
             enum CpuClockHook;
             fn (nes: &mut Machine, address: u16) => (nes, address);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_cpu_clock,
             $($( #[cfg($cfg)] $cpu_clock_v => crate::nes_mapper::$module::$cpu_clock_f, )?)*
         }
         hook_enum! {
@@ -159,6 +176,8 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_render_screen` runs.
             enum RenderScreenHook;
             fn (nes: &mut Machine, line: u8) => (nes, line);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_render_screen,
             $($( #[cfg($cfg)] $render_screen_v => crate::nes_mapper::$module::$render_screen_f, )?)*
         }
     };

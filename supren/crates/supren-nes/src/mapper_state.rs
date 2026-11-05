@@ -11,12 +11,17 @@
 //! another mapper is selected is undefined behavior, which debug builds
 //! catch.
 
-/// `MapperState`, `select` and the accessors, from the mapper table.
+use crate::mapper_view::{MapperHooks, MapperView};
+use crate::nes::Machine;
+
+/// `MapperState`, `select`, the typed mappers' hook methods and the
+/// accessors of the others, from the mapper table.
 macro_rules! define_mapper_state {
     ($(
         $num:literal => $module:ident if ($cfg:meta)
             load [$($load:ident)?]
             state [$($variant:ident($state:ident) $accessor:ident $($accessor_ref:ident)?)?]
+            typed [$($typed:ident)?]
         { $($hooks:tt)* }
     ),* $(,)?) => {
         /// One variant per mapper that keeps state, gated like its module.
@@ -25,6 +30,7 @@ macro_rules! define_mapper_state {
             /// No mapper selected, or one without state.
             None,
             $($( #[cfg($cfg)] $variant(crate::nes_mapper::$module::$state), )?)*
+            $($( #[cfg($cfg)] $typed(crate::nes_mapper::$module::$typed), )?)*
         }
 
         impl MapperState {
@@ -34,7 +40,108 @@ macro_rules! define_mapper_state {
             pub(crate) fn select(&mut self, number: u16) {
                 match number {
                     $($( #[cfg($cfg)] $num => *self = Self::$variant(unsafe { Self::zeroed() }), )?)*
+                    $($( #[cfg($cfg)] $num => *self = Self::$typed(unsafe { Self::zeroed() }), )?)*
                     _ => *self = Self::None,
+                }
+            }
+
+
+            /// Runs the `init` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn init(&mut self, view: &mut MapperView<'_>) {
+                let _ = (&view);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::init(mapper, view), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `vsync` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn vsync(&mut self, view: &mut MapperView<'_>) {
+                let _ = (&view);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::vsync(mapper, view), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `hsync` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn hsync(&mut self, view: &mut MapperView<'_>) {
+                let _ = (&view);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::hsync(mapper, view), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `state_reapply` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn state_reapply(&mut self, view: &mut MapperView<'_>) {
+                let _ = (&view);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::state_reapply(mapper, view), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `write` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn write(&mut self, view: &mut MapperView<'_>, address: u16, data: u8) {
+                let _ = (&view, address, data);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::write(mapper, view, address, data), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `apu` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn apu(&mut self, view: &mut MapperView<'_>, address: u16, data: u8) {
+                let _ = (&view, address, data);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::apu(mapper, view, address, data), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `read_apu` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn read_apu(&mut self, view: &mut MapperView<'_>, address: u16) -> u8 {
+                let _ = (&view, address);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::read_apu(mapper, view, address), )?)*
+                    _ => 0,
+                }
+            }
+
+            /// Runs the `cpu_clock` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn cpu_clock(&mut self, view: &mut MapperView<'_>, cycles: u16) {
+                let _ = (&view, cycles);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::cpu_clock(mapper, view, cycles), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `render_screen` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn render_screen(&mut self, view: &mut MapperView<'_>, mode: u8) {
+                let _ = (&view, mode);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::render_screen(mapper, view, mode), )?)*
+                    _ => {},
                 }
             }
 
@@ -94,4 +201,62 @@ impl MapperState {
     const unsafe fn zeroed<T: Copy>() -> T {
         unsafe { core::mem::zeroed() }
     }
+}
+
+// The bodies of the hook enums' `Typed` variants: split the machine, then run
+// the hook method of the active typed mapper. The hook enum's out-of-line
+// `call` is the dispatch point; these inline into it.
+
+#[inline]
+pub(crate) fn typed_init(nes: &mut Machine) {
+    let (state, mut view) = nes.mapper_parts();
+    state.init(&mut view);
+}
+
+#[inline]
+pub(crate) fn typed_vsync(nes: &mut Machine) {
+    let (state, mut view) = nes.mapper_parts();
+    state.vsync(&mut view);
+}
+
+#[inline]
+pub(crate) fn typed_hsync(nes: &mut Machine) {
+    let (state, mut view) = nes.mapper_parts();
+    state.hsync(&mut view);
+}
+
+#[inline]
+pub(crate) fn typed_state_reapply(nes: &mut Machine) {
+    let (state, mut view) = nes.mapper_parts();
+    state.state_reapply(&mut view);
+}
+
+#[inline]
+pub(crate) fn typed_write(nes: &mut Machine, address: u16, data: u8) {
+    let (state, mut view) = nes.mapper_parts();
+    state.write(&mut view, address, data);
+}
+
+#[inline]
+pub(crate) fn typed_apu(nes: &mut Machine, address: u16, data: u8) {
+    let (state, mut view) = nes.mapper_parts();
+    state.apu(&mut view, address, data);
+}
+
+#[inline]
+pub(crate) fn typed_read_apu(nes: &mut Machine, address: u16) -> u8 {
+    let (state, mut view) = nes.mapper_parts();
+    state.read_apu(&mut view, address)
+}
+
+#[inline]
+pub(crate) fn typed_cpu_clock(nes: &mut Machine, cycles: u16) {
+    let (state, mut view) = nes.mapper_parts();
+    state.cpu_clock(&mut view, cycles);
+}
+
+#[inline]
+pub(crate) fn typed_render_screen(nes: &mut Machine, mode: u8) {
+    let (state, mut view) = nes.mapper_parts();
+    state.render_screen(&mut view, mode);
 }

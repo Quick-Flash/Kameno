@@ -79,6 +79,13 @@ fn chr_bank_offsets(core: &nes::Machine<'_>) -> [u32; 8] {
     core.chr_offsets.map(|offset| offset - core.bus.chr_base)
 }
 
+fn mapper4<'a>(core: &'a nes::Machine<'_>) -> &'a crate::nes_mapper::nes_mapper4::Mapper4 {
+    match &core.mapper.state {
+        crate::mapper_state::MapperState::Mapper4(mapper) => mapper,
+        _ => panic!("mapper 4 is not selected"),
+    }
+}
+
 unsafe fn mapper_write(core: &mut nes::Machine<'_>, address: u16, value: u8) {
     let write = core.mapper.mapper_write.expect("mapper write callback");
     write.call(core, address, value);
@@ -370,27 +377,27 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
         mapper_write(core, 0xe001, 0);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x1000);
-        assert_eq!(core.mapper.state.mapper4_ref().irq_counter, 1);
+        assert_eq!(mapper4(core).irq_counter, 1);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
-        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 0);
+        assert_eq!(mapper4(core).a12_low_cycles, 0);
         assert!(core.mapper.mapper_cpu_clock.is_some());
         core.mapper.mapper_cpu_clock.unwrap().call(core, 1);
-        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 1);
+        assert_eq!(mapper4(core).a12_low_cycles, 1);
         assert!(core.mapper.mapper_cpu_clock.is_some());
         core.mapper.mapper_cpu_clock.unwrap().call(core, 1);
-        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 2);
+        assert_eq!(mapper4(core).a12_low_cycles, 2);
         assert!(core.mapper.mapper_cpu_clock.is_some());
         core.mapper.mapper_cpu_clock.unwrap().call(core, 1);
-        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 3);
+        assert_eq!(mapper4(core).a12_low_cycles, 3);
         assert!(core.mapper.mapper_cpu_clock.is_none());
         core.mapper.mapper_state_reapply.unwrap().call(core);
         assert!(core.mapper.mapper_cpu_clock.is_none());
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x1000);
-        assert_eq!(core.mapper.state.mapper4_ref().irq_counter, 0);
+        assert_eq!(mapper4(core).irq_counter, 0);
         assert_eq!(core.cpu.irq_pending, 1);
         assert!(core.mapper.mapper_cpu_clock.is_none());
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
-        assert_eq!(core.mapper.state.mapper4_ref().a12_low_cycles, 0);
+        assert_eq!(mapper4(core).a12_low_cycles, 0);
         assert!(core.mapper.mapper_cpu_clock.is_some());
         core.mapper.mapper_state_reapply.unwrap().call(core);
         assert!(core.mapper.mapper_cpu_clock.is_some());
