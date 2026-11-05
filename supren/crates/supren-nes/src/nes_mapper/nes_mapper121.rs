@@ -15,13 +15,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper121_t {
+fn state(s: &mut MapperState) -> &mut Mapper121 {
     // SAFETY: see above.
     unsafe { s.mapper121() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper121_t {
+fn state_ref(s: &MapperState) -> &Mapper121 {
     // SAFETY: see above.
     unsafe { s.mapper121_ref() }
 }
@@ -36,7 +36,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper121_t {
+pub struct Mapper121 {
     pub bank_select: u8,
     pub bank_values: [u8; 8],
     pub mirroring: u8,
@@ -58,7 +58,7 @@ fn mapper121_reverse5(v: u8) -> u8 {
         | (v & 0x10) >> 3
         | (v & 0x20) >> 5
 }
-fn mapper121_sync(m: &mut mapper121_t) {
+fn mapper121_sync(m: &mut Mapper121) {
     match m.exp[5_usize] & 0x3f {
         32 | 41 | 43 | 60 | 63 => {
             m.exp[7_usize] = 1_u8;
@@ -152,7 +152,7 @@ fn mapper121_update_banks(nes: &mut Machine) {
     }
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper121_t {
+    *state(&mut nes.mapper.state) = Mapper121 {
         bank_select: 0,
         bank_values: [0; 8],
         mirroring: 0,

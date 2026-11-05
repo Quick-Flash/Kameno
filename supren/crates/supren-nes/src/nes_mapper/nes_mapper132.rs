@@ -11,20 +11,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper132_t {
+fn state(s: &mut MapperState) -> &mut Mapper132 {
     // SAFETY: see above.
     unsafe { s.mapper132() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper132_t {
+fn state_ref(s: &MapperState) -> &Mapper132 {
     // SAFETY: see above.
     unsafe { s.mapper132_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper132_t {
+pub struct Mapper132 {
     pub accumulator: u8,
     pub inverter: u8,
     pub staging: u8,
@@ -39,7 +39,7 @@ fn mapper132_update_state(nes: &mut Machine) {
     nes_load_prgrom_32k(0_u8, u16::from((output >> 2) & 1), nes);
     nes_load_chrrom_8k(0_u8, u16::from(output & 0x3), nes);
 }
-fn mapper132_txc_write(m: &mut mapper132_t, address: u16, value: u8) {
+fn mapper132_txc_write(m: &mut Mapper132, address: u16, value: u8) {
     if address < 0x8000 {
         match address & 0xe103 {
             16640 => {
@@ -89,7 +89,7 @@ pub(crate) fn nes_mapper_read_apu(nes: &mut Machine, address: u16) -> u8 {
     value
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper132_t {
+    *state(&mut nes.mapper.state) = Mapper132 {
         accumulator: 0,
         inverter: 0,
         staging: 0,
