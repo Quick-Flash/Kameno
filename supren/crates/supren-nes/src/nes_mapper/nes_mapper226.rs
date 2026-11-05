@@ -13,13 +13,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper226_reg_t {
+fn state(s: &mut MapperState) -> &mut Mapper226Registers {
     // SAFETY: see above.
     unsafe { s.mapper226() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper226_reg_t {
+fn state_ref(s: &MapperState) -> &Mapper226Registers {
     // SAFETY: see above.
     unsafe { s.mapper226_ref() }
 }
@@ -34,12 +34,12 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper226_reg_t {
+pub struct Mapper226Registers {
     pub reg0: u8,
     pub reg1: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper226_prg_page(state: mapper226_reg_t) -> u16 {
+fn mapper226_prg_page(state: Mapper226Registers) -> u16 {
     u16::from(state.reg0 & 0x1f)
         | (u16::from(state.reg0 & 0x80) >> 2)
         | (u16::from(state.reg1 & 1) << 6)
@@ -65,7 +65,7 @@ fn mapper226_update_prg(nes: &mut Machine) {
     };
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper226_reg_t { reg0: 0, reg1: 0 };
+    *state(&mut nes.mapper.state) = Mapper226Registers { reg0: 0, reg1: 0 };
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(1_u8, 1_u16, nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);

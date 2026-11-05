@@ -11,20 +11,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper207_register_t {
+fn state(s: &mut MapperState) -> &mut Mapper207Registers {
     // SAFETY: see above.
     unsafe { s.mapper207() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper207_register_t {
+fn state_ref(s: &MapperState) -> &Mapper207Registers {
     // SAFETY: see above.
     unsafe { s.mapper207_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper207_register_t {
+pub struct Mapper207Registers {
     pub chr: [u8; 6],
     pub prg: [u8; 3],
     pub ram_permission: u8,
@@ -77,7 +77,7 @@ fn mapper207_update_nt(nes: &mut Machine) {
     ppu.banks.nametable[3] = crate::nes::PpuNameBank::Vram(lower_page as u8);
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper207_register_t {
+    *state(&mut nes.mapper.state) = Mapper207Registers {
         chr: [0; 6],
         prg: [0, 1, 2],
         ram_permission: 0,
