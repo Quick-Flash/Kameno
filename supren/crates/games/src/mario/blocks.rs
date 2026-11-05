@@ -1746,24 +1746,22 @@ impl Blocks {
                     actor.set_timer2(actor.timer2().wrapping_add(1));
                     actor.set_timer3(actor.timer3().wrapping_add(1));
                 }
-                13 => {
-                    if actor.age == 1 {
-                        self.sound(13, 3)?;
-                    }
+                13 if actor.age == 1 => {
+                    self.sound(13, 3)?;
                 }
                 14 if (camera + 64 * ONE - actor.x).abs() < 68 * ONE
-                    && (actor.x - player.x).abs() > 12 * ONE =>
+                    && (actor.x - player.x).abs() > 12 * ONE
+                    && actor.age > 150
+                    && self.rng.random(ONE as u32) < ONE as u32 / 100 =>
                 {
-                    if actor.age > 150 && self.rng.random(ONE as u32) < ONE as u32 / 100 {
-                        actor.age = 0;
-                        self.spawn(13, actor.x, actor.y + ONE)?;
-                        self.actors.newest_mut().ok_or(BlockError::MissingActor)?.dx =
-                            if player.x < actor.x {
-                                -decimal(8, 10)
-                            } else {
-                                decimal(8, 10)
-                            };
-                    }
+                    actor.age = 0;
+                    self.spawn(13, actor.x, actor.y + ONE)?;
+                    self.actors.newest_mut().ok_or(BlockError::MissingActor)?.dx =
+                        if player.x < actor.x {
+                            -decimal(8, 10)
+                        } else {
+                            decimal(8, 10)
+                        };
                 }
                 15 if self.frenzy => {
                     actor.x = player.x;
@@ -1892,10 +1890,8 @@ impl Blocks {
                             * i32::from(actor.yv());
                     }
                 }
-                44 => {
-                    if actor.y < 14 * ONE {
-                        actor.set_countdown(0);
-                    }
+                44 if actor.y < 14 * ONE => {
+                    actor.set_countdown(0);
                 }
                 31 => actor.sprite = 151 + (frame / 4 % 4) as u8,
                 39 => {

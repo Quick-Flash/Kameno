@@ -63,7 +63,7 @@ impl ActorStore {
         if self.order.is_full()
             || (actor.id == 45 && self.debris.is_full())
             || (actor.id != 45
-                && !(actor.id == 41 && !self.explosions.is_full())
+                && (actor.id != 41 || self.explosions.is_full())
                 && self.regular.is_full())
         {
             return Err(actor);

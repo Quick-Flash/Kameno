@@ -25,7 +25,11 @@ fn push_name(out: &mut String<40>, bytes: &[u8], max_chars: usize, scroll: bool)
     };
     let name = s.trim_end_matches('\0');
     // Every track is a WAV: the extension says nothing.
-    let name = match name.len().checked_sub(4).and_then(|i| name.get(i..).map(|e| (i, e))) {
+    let name = match name
+        .len()
+        .checked_sub(4)
+        .and_then(|i| name.get(i..).map(|e| (i, e)))
+    {
         Some((i, ext)) if ext.eq_ignore_ascii_case(".wav") => name.get(..i).unwrap_or(name),
         _ => name,
     };

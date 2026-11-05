@@ -541,9 +541,9 @@ fn draw_boom(game: &HotWaxGame, screen: &mut HotWaxScreen, x: f32, y: f32, stt: 
         &game.colors.llit[2]
     } else if ti < 0.5 {
         &game.colors.lit
-    } else if ti < 0.55 || ti >= 0.95 {
+    } else if !(0.55..0.95).contains(&ti) {
         &game.colors.ddrk[0] // NORM
-    } else if ti < 0.6 || ti >= 0.8 {
+    } else if !(0.6..0.8).contains(&ti) {
         &game.colors.drk
     } else {
         &game.colors.ddrk[2]

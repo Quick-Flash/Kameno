@@ -12,8 +12,8 @@ use supren_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN};
 
 use crate::ui::ListFolder;
 use crate::ui::display::RawPixelBytes;
-use crate::ui::pages::{common, games};
 use crate::ui::pages::widgets::{self, Window};
+use crate::ui::pages::{common, games};
 use crate::ui::text;
 use crate::ui::text::PutText as _;
 use crate::ui::theme::theme;
@@ -90,7 +90,7 @@ impl RomPage<'_> {
 
     #[no_panic]
     pub fn right(&self, i: usize) -> Option<usize> {
-        (i % 2 == 0 && i + 1 < self.count).then_some(i + 1)
+        (i.is_multiple_of(2) && i + 1 < self.count).then_some(i + 1)
     }
 
     /// File name of ROM `k`.
@@ -249,7 +249,11 @@ mod tests {
         assert_eq!(page.right(4), None);
         assert_eq!(page.left(3), Some(2));
         assert_eq!(page.above(5), Move::Focus(4));
-        let last = RomPage { start: 0, total: 5, ..page };
+        let last = RomPage {
+            start: 0,
+            total: 5,
+            ..page
+        };
         assert_eq!(last.below(4), Move::Focus(5));
         assert_eq!(last.above(0), Move::Focus(5));
     }

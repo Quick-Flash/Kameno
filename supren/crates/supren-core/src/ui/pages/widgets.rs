@@ -221,28 +221,6 @@ pub(super) fn list_header<D: RawPixelBytes>(
     text(display, cache, win, Font::Bold, 31, 12, title, ink);
 }
 
-/// [`header`] with `extra` right-aligned in small muted text.
-#[no_panic]
-pub(super) fn header_extra<D: RawPixelBytes>(
-    display: &mut D,
-    cache: &GlyphCache,
-    win: Window,
-    title: &str,
-    extra: &str,
-) {
-    header(display, cache, win, title);
-    text_right(
-        display,
-        cache,
-        win,
-        Font::Small,
-        223,
-        14,
-        extra,
-        theme().muted,
-    );
-}
-
 /// Button hints along the bottom edge, `right` right-aligned.
 #[no_panic]
 pub(super) fn footer<D: RawPixelBytes>(
@@ -328,7 +306,9 @@ pub(super) fn scroll_text(s: &str, max: usize) -> &str {
     SCROLLED.store(true, Ordering::Relaxed);
     let over = n - max;
     let step = SCROLL_STEP.load(Ordering::Relaxed) as usize;
-    let off = (step % (over + 8)).saturating_sub(4).min(over);
+    // `over + 8` as a `NonZero`, so the remainder needs no zero check.
+    let period = core::num::NonZeroUsize::MIN.saturating_add(over + 7);
+    let off = (step % period).saturating_sub(4).min(over);
     let start = s.char_indices().nth(off).map_or(s.len(), |(i, _)| i);
     let rest = s.get(start..).unwrap_or("");
     let end = rest.char_indices().nth(max).map_or(rest.len(), |(i, _)| i);

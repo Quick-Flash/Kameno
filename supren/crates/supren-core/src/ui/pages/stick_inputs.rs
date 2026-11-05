@@ -431,7 +431,7 @@ fn blend_pixel(row: &mut PixelRow, x: usize, alpha: u32, target: u16) {
         let from = (value >> shift) & 15;
         let to = (target >> shift) & 15;
         // Signed step toward `to`, scaled by alpha/256.
-        ((from as i32) + (((to as i32) - (from as i32)) * alpha as i32 >> 8)) as u32
+        ((from as i32) + ((((to as i32) - (from as i32)) * alpha as i32) >> 8)) as u32
     };
     let (r, g, b) = (mix(8), mix(4), mix(0));
     supren_render::raw_pixels::write_rgb444(row, x, ((r << 8) | (g << 4) | b) as u16);

@@ -204,10 +204,14 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 MenuAction::None
             }
         }
-        MenuState::Menu | MenuState::Games | MenuState::RomList if physical_left == ButtonAction::Pressed => {
+        MenuState::Menu | MenuState::Games | MenuState::RomList
+            if physical_left == ButtonAction::Pressed =>
+        {
             MenuAction::FocusLeft
         }
-        MenuState::Menu | MenuState::Games | MenuState::RomList if physical_right == ButtonAction::Pressed => {
+        MenuState::Menu | MenuState::Games | MenuState::RomList
+            if physical_right == ButtonAction::Pressed =>
+        {
             MenuAction::FocusRight
         }
         MenuState::Menu => menu_selection_state(menu, ui_controls),

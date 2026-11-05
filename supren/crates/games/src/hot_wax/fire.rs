@@ -619,7 +619,7 @@ impl LightMask {
 #[inline(never)]
 #[no_panic]
 fn add_line(tbl: &mut LightMask, tbl2: &mut LightMask, y: f32, xa: f32, xb: f32, p: i32) {
-    if y < 0.0 || y >= 128.0 {
+    if !(0.0..128.0).contains(&y) {
         return;
     }
     let row = p8_flr_i(y);

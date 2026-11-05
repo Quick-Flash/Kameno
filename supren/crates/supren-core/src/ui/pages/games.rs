@@ -132,7 +132,7 @@ pub fn left(i: usize) -> Option<usize> {
 pub fn right(i: usize) -> Option<usize> {
     match i {
         GAME_BOY => Some(NES),
-        _ if i >= TILES_FIRST && i + 1 < BACK && (i - TILES_FIRST) % 2 == 0 => Some(i + 1),
+        _ if i >= TILES_FIRST && i + 1 < BACK && (i - TILES_FIRST).is_multiple_of(2) => Some(i + 1),
         _ => None,
     }
 }
@@ -190,12 +190,43 @@ pub fn render_strip<D>(
         let focused = selected == i;
         item_box(display, win, x, CONSOLES_Y, 110, CONSOLE_H, focused);
         let (_, ink, _) = widgets::row_ink(focused);
-        let sub = if focused && widgets::pressed() { ink } else { t.muted };
+        let sub = if focused && widgets::pressed() {
+            ink
+        } else {
+            t.muted
+        };
         let y = CONSOLES_Y;
         widgets::rect(display, win, x + 7, y + 7, 30, 30, t.radius - 2, tint);
-        widgets::text(display, glyph_cache, win, Font::Bold, x + 18, y + 14, letter, t.canvas);
-        widgets::text(display, glyph_cache, win, Font::Body, x + 43, y + 6, name, ink);
-        widgets::text(display, glyph_cache, win, Font::Small, x + 43, y + 25, folder, sub);
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Bold,
+            x + 18,
+            y + 14,
+            letter,
+            t.canvas,
+        );
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Body,
+            x + 43,
+            y + 6,
+            name,
+            ink,
+        );
+        widgets::text(
+            display,
+            glyph_cache,
+            win,
+            Font::Small,
+            x + 43,
+            y + 25,
+            folder,
+            sub,
+        );
     }
 
     // The other games, two to a row, scrolling with the focus.

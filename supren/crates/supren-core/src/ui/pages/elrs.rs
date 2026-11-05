@@ -737,37 +737,37 @@ pub fn render_config<D: RawPixelBytes>(
         }
         index += 1;
     }
-    if let Some(notice) = notice(menu, link) {
-        if let Some((y, h, top)) = row(index) {
-            if index == selected {
-                widgets::list_focus(display, win, y, h);
-            }
-            let mut line = Line::new();
-            let color = match notice {
-                Notice::Searching => {
-                    line.put("Searching for module");
-                    t.muted
-                }
-                Notice::Armed => {
-                    line.put("Disarm to configure");
-                    t.bad
-                }
-                Notice::Failed => {
-                    line.put("Request failed; reopen");
-                    t.warn
-                }
-                Notice::Loading { done, total } => {
-                    line.put("Loading ")
-                        .put_u32(u32::from(done))
-                        .put("/")
-                        .put_u32(u32::from(total));
-                    t.muted
-                }
-            };
-            let (font, ink, _) = widgets::row_ink(index == selected);
-            let color = if index == selected { ink } else { color };
-            widgets::text(display, glyph_cache, win, font, 17, top, &line, color);
+    if let Some(notice) = notice(menu, link)
+        && let Some((y, h, top)) = row(index)
+    {
+        if index == selected {
+            widgets::list_focus(display, win, y, h);
         }
+        let mut line = Line::new();
+        let color = match notice {
+            Notice::Searching => {
+                line.put("Searching for module");
+                t.muted
+            }
+            Notice::Armed => {
+                line.put("Disarm to configure");
+                t.bad
+            }
+            Notice::Failed => {
+                line.put("Request failed; reopen");
+                t.warn
+            }
+            Notice::Loading { done, total } => {
+                line.put("Loading ")
+                    .put_u32(u32::from(done))
+                    .put("/")
+                    .put_u32(u32::from(total));
+                t.muted
+            }
+        };
+        let (font, ink, _) = widgets::row_ink(index == selected);
+        let color = if index == selected { ink } else { color };
+        widgets::text(display, glyph_cache, win, font, 17, top, &line, color);
     }
     if edit.is_some() {
         widgets::footer(display, glyph_cache, win, "<> adjust", "Center: save");

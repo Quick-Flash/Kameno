@@ -1322,7 +1322,7 @@ impl CryomancerGame {
                 self.long_shot = true;
             }
             self.queue_sfx(3);
-            if !(self.object_is_ice && !was_fixed) {
+            if !self.object_is_ice || was_fixed {
                 self.set_tile(
                     x as usize,
                     y as usize,

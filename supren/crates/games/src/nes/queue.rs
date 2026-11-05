@@ -201,7 +201,7 @@ impl LineQueue {
     #[no_panic]
     pub(crate) fn peek(&self) -> Option<&QueuedLine> {
         if !wait(READ_WAIT_US, &self.reader_gave_up, false, || {
-            self.len() != 0
+            !self.is_empty()
         }) {
             return None;
         }
@@ -214,7 +214,7 @@ impl LineQueue {
     /// Display: releases the line [`LineQueue::peek`] returned.
     #[no_panic]
     pub(crate) fn pop(&self) {
-        if self.len() != 0 {
+        if !self.is_empty() {
             self.popped.fetch_add(1, SeqCst);
         }
     }

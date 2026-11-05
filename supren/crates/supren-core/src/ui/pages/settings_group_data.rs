@@ -471,7 +471,7 @@ pub(super) fn fill_pct(desc: &SettingDescriptor, bytes: &[u8]) -> Option<u32> {
         ),
         _ => return None,
     };
-    if !(max > min) {
+    if max.partial_cmp(&min) != Some(core::cmp::Ordering::Greater) {
         return None;
     }
     let pct = (v - min) / (max - min) * 100.0;

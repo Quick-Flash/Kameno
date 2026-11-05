@@ -273,7 +273,7 @@ impl Drone {
         // throttle, with its own coefficient along the up axis.
         let speed = supren_math::sqrt(dot(self.velocity, self.velocity));
         let previous = self.position;
-        for axis in 0..3 {
+        for (axis, side) in sideways.into_iter().enumerate() {
             let gravity = if axis == 1 { GRAVITY } else { 0.0 };
             let along_up = self.up[axis] * inflow;
             let drag = air
@@ -281,7 +281,7 @@ impl Drone {
                 * (tuning.drag_xy * (self.velocity[axis] - along_up)
                     + tuning.drag_z * along_up
                     + forward_drag * self.forward[axis] * along_forward)
-                + prop_side_drag * sideways[axis];
+                + prop_side_drag * side;
             let acceleration = self.up[axis] * axial - gravity - drag;
             // Semi-implicit Euler: new velocity moves the position.
             self.velocity[axis] += acceleration * STEP_S;
