@@ -394,9 +394,9 @@ impl<'a, H: Host> Nes<'a, H> {
         core.nes_rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
         core.nes_rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
         core.nes_rom.mapper_number = info.mapper;
-        core.nes_rom.mirroring_type = (info.mirroring == cartridge::Mirroring::Vertical) as u8;
-        core.nes_rom.four_screen = info.four_screen as u8;
-        core.nes_rom.save_ram = info.battery as u8;
+        core.nes_rom.mirroring_type = u8::from(info.mirroring == cartridge::Mirroring::Vertical);
+        core.nes_rom.four_screen = u8::from(info.four_screen);
+        core.nes_rom.save_ram = u8::from(info.battery);
         nes_cpu::nes_cpu_init(core);
         // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
         let mut crc = 0xffff_ffff;
@@ -872,7 +872,7 @@ pub(crate) mod tests {
         let mut rom = vec![0; 16 + 32768 + if chr_ram { 0 } else { 8192 }];
         rom[..4].copy_from_slice(b"NES\x1a");
         rom[4] = 2;
-        rom[5] = (!chr_ram) as u8;
+        rom[5] = u8::from(!chr_ram);
         rom[6] = (mapper as u8 & 15) << 4;
         rom[7] = mapper as u8 & 0xf0;
         rom[16..19].copy_from_slice(&[0x4c, 0, 0x80]);
