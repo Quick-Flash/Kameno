@@ -153,7 +153,7 @@ impl<'a> PpuMemoryBus<'a> {
             let mirror = address.wrapping_sub(0x1000);
             let slot = usize::from((mirror >> 10) - 8);
             let next_buffer = self.name_bank_read(slot, usize::from(mirror & 0x3ff));
-            let mut raw = address as usize & 0x1f;
+            let mut raw = usize::from(address & 0x1f);
             if raw & 0x3 == 0 {
                 raw &= 0xf;
             }
