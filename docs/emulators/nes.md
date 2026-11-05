@@ -4,10 +4,12 @@
 
 # NES work cards
 
-**N1 diagnosis ready; library import blocked.** Keep PeakRacing provisional.
+**N1/N2 diagnoses done; the import and corrections that followed are in
+[nes-corrections.md](nes-corrections.md) and [nes-suites.md](nes-suites.md).**
 Read [host contract](README.md) first. Source defects must not become hidden
-exceptions in Rust acceptance. End-to-end card sequence (N1 → device) with
-model routing: [nes-port-plan.md](nes-port-plan.md).
+exceptions in Rust acceptance. The sections below up to "N3" record the
+original card text; "Running the checks" and "Speed on the device" at the end
+are current.
 
 ## Frozen evidence
 
@@ -159,3 +161,107 @@ expectations. Then create `supren/crates/supren-nes` and thin `nes_reference`
 binary, preserve core CPU/PPU/APU and mapper behavior, and run
 `cargo xtask emulator-accept --console nes` in debug/release. No source-choice,
 license, mapper scope, or hardware accuracy decision belongs to unattended port.
+
+## Running the checks
+
+**Trace baseline** (regression gate for any `supren-nes` change; behavior must
+not change):
+
+```sh
+cargo xtask emulator-fetch   # once: downloads the pinned test ROMs
+CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console nes --corrected
+(cd target/emulators/nes-corrected-accept && sha256sum -c --quiet ../../../tools/emulators/nes-rust-baseline.sha256)
+```
+
+`sha256sum` must print nothing. `emulator-accept` itself exits 1 with
+`5/17 match corrected C`; that is expected. Since `c3f75d4` (APU audio quarter
+counter kept apart from the frame sequencer) the Rust audio sample hash
+(`pcm_hash`) differs from corrected C on 12 cases; CPU state, memory and frame
+hashes still match, and `c3f75d4^` passes 17/17. The baseline file holds the
+digests of every trace and serial output at `f48c314`. The override is needed
+because the workspace release profile uses `immediate-abort`, which host
+builds can't link. The run only exercises mappers 0, 1, 2, 3, 4, 7 and 9, so
+mapper changes also need `cargo test -p supren-nes` (mapper tests plus the
+mapper 31/51/69/142 host tests) and
+`cargo check -p supren-nes --no-default-features --features mapper0,mapper1,mapper2,mapper3,mapper4,mapper7,mapper9 --all-targets`
+(the firmware's mapper subset).
+
+**Cortex-M33 cost.** `cargo xtask nes-m33-bench` (needs the Python `capstone`
+module) reports instructions per frame for the background, sprite and APU
+benchmark cartridges ([nes-benchmarks.md](nes-benchmarks.md)) on the M33.
+
+**On the radio.** `cargo xtask nes-upload <files>` copies ROMs to `/NES`.
+`cargo xtask nes-play-device '<rom>[#profile][#input]' [seconds]` flashes the
+diagnostics probe build, starts the ROM and prints `nes-play` lines (frames,
+`core` ms per frame, deadline misses, queue waits, stale rows, SD reads);
+`#profile` adds PC samples, `#input` plays scripted buttons. `--dry-run` only
+builds. Measure with input and on heavy games (Punch-Out!!, Kirby, SMB3), not
+attract mode.
+
+## Speed on the device
+
+After rebasing onto upstream `14792a4` the NES fell to 42-47 fps; fixing that
+brought it back to 60 fps. `core` is emulator time per frame (budget 16.6 ms).
+
+| Build | Punch-Out!! | SMB3 |
+| --- | --- | --- |
+| upstream `14792a4` | 13.6-14.2 ms | 12.9-13.0 ms |
+| rebased, hot code in XIP flash | 42-44 fps, 22.3-23.3 ms | 47 fps, ~20.8 ms |
+| hooks out of line, hot code in SRAM | 60 fps, 15.4-15.8 ms | 14.1-14.2 ms |
+| final (below) | 14.0 ms | 13.0 ms |
+
+Game Boy on the same build: Link's Awakening DX 59 fps, 4.9-5.3 ms.
+
+What mattered, in order:
+
+1. **Hot code in SRAM (about 6 ms).** 91% of samples were in NES code running
+   from XIP flash; the hot set is far larger than the 16 KB XIP cache. See
+   [ram-code.md](../ram-code.md). The NES image is kept to the per-instruction
+   and per-scanline code (27 KB, under the Game Boy's 29.5 KB) so the shared
+   region doesn't grow; APU, mapper bodies and setup run from flash.
+2. **Hook dispatch out of line.** The mapper hook `call` methods must stay
+   `#[inline(never)]`. Inlined, each hook site carries a `match` over every
+   mapper: `nes_opcode` grew from 13.5 to 28.1 KB and `nes_write_cpu` from 0.9
+   to 6.9 KB, and the hot set no longer fit.
+3. **`step_scanline` stays `#[inline(never)]`.** Otherwise it is inlined into
+   `supren_games::nes::runner::step`, which lives in flash, and its link
+   section is ignored.
+4. **Keep the all-mapper build off the hot paths.** Firmware compiles every
+   mapper; code only `mapper-all` needs (mapper 31/235 PRG reads, MMC5
+   extended attributes, non-VRAM nametables, host-less CHR) is `#[cold]` and
+   out of line (about 1 ms per frame).
+5. **Line jobs.** The core captures each visible line's tiles, palette and
+   sprites straight into its `LineQueue` slot and the display's core composes
+   them (about 6 ms per frame off the emulator core). The runner steps line by
+   line and returns when the queue is full instead of spinning.
+6. **Flash hot spots.** The ROM cache slow paths (`read_rom_slow`,
+   `read_rom_row_slow`, shared with the Game Boy) are resident
+   `.data.ramfunc`; `mapper4_update_banks` and `PpuHook::call` are in the NES
+   image. `SectorCache` keeps a separate CHR row page so CPU and pattern reads
+   don't evict each other.
+
+Remaining gap to upstream is 1.5-2 ms per frame, spread across flash-resident
+code (hook `call` dispatchers, mapper bodies, APU). Moving the dispatchers of
+the hooks a ROM uses into the NES image is the next step if more is needed.
+The GB symbolizer in `gb_play_device.rs` resolves through DWARF and can't tell
+overlapping images apart, so GB profiles may name NES or drone functions.
+
+## Frame pacing: the rolling-picture bug
+
+With the runner on its own 60.1 Hz timer and the display on its own clock,
+real play rolled the picture, though scripted runs were bit-exact. Replaying a
+recorded session on the host showed game state never diverged. After an SD
+stall the runner ran frames back to back to catch up, got ahead of the
+display, filled the 64-line queue, timed out and dropped the rest of each
+frame for about 10 s. The fix (`nes/runner.rs`, `nes/live.rs`):
+
+- **The display paces the runner.** It asks for the next frame when it
+  receives the current frame's last line, so the emulator runs while the
+  display sends the frame to the panel but can't get ahead. `prepare_draw`
+  restarts the runner if that line never came. The runner polls the request
+  every 250 us while playing, because waking the emulator task from the
+  display's `#[no_panic]` path isn't provable. Asking at the start of each
+  display frame instead serialized the emulator with the panel flush and ran
+  at 51 fps.
+- **`draw_raw` moves on to a newer frame** at the queue head instead of
+  blocking on it.

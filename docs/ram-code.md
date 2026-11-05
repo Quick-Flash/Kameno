@@ -64,3 +64,17 @@ The check can't see flash code calling into an image while a different image
 is loaded. The rule above (only the declaring games call it) covers that.
 When adding an image, list its flash callers from the probe ELF's
 disassembly and confirm each belongs to a declaring game.
+
+### Lessons
+
+- Move hot code that exceeds the 16 KB XIP cache into an image; for the NES
+  that was worth about 6 ms per frame ([speed notes](emulators/nes.md#speed-on-the-device)).
+- Keep dispatch calls (the NES mapper hook `call` methods) `#[inline(never)]`.
+  Inlined, each call site carries a `match` over every mapper, `nes_opcode`
+  doubled in size and the hot set no longer fit.
+- Keep `#[inline(never)]` on image functions that a flash-resident caller
+  would otherwise inline (`step_scanline`); an inlined body takes the caller's
+  link section.
+- The region is as large as the largest image, so trimming the NES image to
+  27 KB (release RAM 453 to 431 KB) cost only 0.5-0.8 ms per frame.
+- The panic prover's overlay domains are the list `no_panic::OVERLAY_SECTIONS`.
