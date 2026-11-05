@@ -453,12 +453,12 @@ impl<H: Host> Gb<H> {
         };
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, carry);
-        self.cpu_reg.set_flag(FLAG_Z, (result == 0) as u8);
+        self.cpu_reg.set_flag(FLAG_Z, u8::from(result == 0));
         result
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn cb_bit(&mut self, b: u8, val: u8) {
-        self.cpu_reg.set_flag(FLAG_Z, ((val >> b) & 1 == 0) as u8);
+        self.cpu_reg.set_flag(FLAG_Z, u8::from((val >> b) & 1 == 0));
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg.set_flag(FLAG_H, 1);
     }
@@ -596,14 +596,14 @@ impl<H: Host> Gb<H> {
     fn jr(&mut self) {
         let offset = self.fetch_pc() as i8;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
-        self.cpu_reg.pc = (i32::from(self.cpu_reg.pc) + i32::from(offset)) as u16;
+        self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add_signed(i16::from(offset));
     }
     #[inline(always)]
     fn jr_cc(&mut self, opcode: u8) -> bool {
         let offset = self.fetch_pc() as i8;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
         if self.cond_met(opcode) {
-            self.cpu_reg.pc = (i32::from(self.cpu_reg.pc) + i32::from(offset)) as u16;
+            self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add_signed(i16::from(offset));
             true
         } else {
             false
@@ -699,20 +699,20 @@ impl<H: Host> Gb<H> {
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg.set_flag(
             FLAG_H,
-            ((u32::from(hl) ^ u32::from(value) ^ temp) & 0x1000 != 0) as u8,
+            u8::from((u32::from(hl) ^ u32::from(value) ^ temp) & 0x1000 != 0),
         );
         self.cpu_reg
-            .set_flag(FLAG_C, (temp & 0xffff0000 != 0) as u8);
-        self.cpu_reg.hl = (temp & 0xffff) as u16;
+            .set_flag(FLAG_C, u8::from(temp & 0xffff0000 != 0));
+        self.cpu_reg.hl = temp as u16;
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn add_hl_hl(&mut self) {
         self.cpu_reg
-            .set_flag(FLAG_C, (i32::from(self.cpu_reg.hl) & 0x8000 > 0) as u8);
-        self.cpu_reg.hl = (i32::from(self.cpu_reg.hl) << 1) as u16;
+            .set_flag(FLAG_C, u8::from(self.cpu_reg.hl & 0x8000 != 0));
+        self.cpu_reg.hl = self.cpu_reg.hl << 1;
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg
-            .set_flag(FLAG_H, (i32::from(self.cpu_reg.hl) & 0x1000 > 0) as u8);
+            .set_flag(FLAG_H, u8::from(self.cpu_reg.hl & 0x1000 != 0));
     }
     #[inline(always)]
     fn ld_rr_ind_a(&mut self, opcode: u8) {
@@ -748,7 +748,7 @@ impl<H: Host> Gb<H> {
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn rlca(&mut self) {
-        self.cpu_reg.a = (i32::from(self.cpu_reg.a) << 1 | i32::from(self.cpu_reg.a) >> 7) as u8;
+        self.cpu_reg.a = self.cpu_reg.a.rotate_left(1);
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, self.cpu_reg.a & 0x1);
     }
@@ -756,21 +756,19 @@ impl<H: Host> Gb<H> {
     fn rrca(&mut self) {
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, self.cpu_reg.a & 0x1);
-        self.cpu_reg.a = (i32::from(self.cpu_reg.a) >> 1 | i32::from(self.cpu_reg.a) << 7) as u8;
+        self.cpu_reg.a = self.cpu_reg.a.rotate_right(1);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn rla(&mut self) {
         let old = self.cpu_reg.a;
-        self.cpu_reg.a = (i32::from(self.cpu_reg.a) << 1 | self.cpu_reg.flag(FLAG_C) as i32) as u8;
+        self.cpu_reg.a = self.cpu_reg.a << 1 | self.cpu_reg.flag(FLAG_C);
         self.cpu_reg.f = 0;
-        self.cpu_reg
-            .set_flag(FLAG_C, (i32::from(old) >> 7 & 0x1) as u8);
+        self.cpu_reg.set_flag(FLAG_C, old >> 7 & 0x1);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn rra(&mut self) {
         let old = self.cpu_reg.a;
-        self.cpu_reg.a =
-            (i32::from(self.cpu_reg.a) >> 1 | (self.cpu_reg.flag(FLAG_C) as i32) << 7) as u8;
+        self.cpu_reg.a = self.cpu_reg.a >> 1 | self.cpu_reg.flag(FLAG_C) << 7;
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(FLAG_C, old & 0x1);
     }
@@ -796,12 +794,12 @@ impl<H: Host> Gb<H> {
             self.cpu_reg.set_flag(FLAG_C, 1);
         }
         self.cpu_reg.a = a as u8;
-        self.cpu_reg.set_flag(FLAG_Z, (self.cpu_reg.a == 0) as u8);
+        self.cpu_reg.set_flag(FLAG_Z, u8::from(self.cpu_reg.a == 0));
         self.cpu_reg.set_flag(FLAG_H, 0);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn cpl(&mut self) {
-        self.cpu_reg.a = !i32::from(self.cpu_reg.a) as u8;
+        self.cpu_reg.a = !self.cpu_reg.a;
         self.cpu_reg.set_flag(FLAG_N, 1);
         self.cpu_reg.set_flag(FLAG_H, 1);
     }
@@ -815,20 +813,18 @@ impl<H: Host> Gb<H> {
     fn ccf(&mut self) {
         self.cpu_reg.set_flag(FLAG_N, 0);
         self.cpu_reg.set_flag(FLAG_H, 0);
-        self.cpu_reg
-            .set_flag(FLAG_C, !(self.cpu_reg.flag(FLAG_C) as i32) as u8);
+        self.cpu_reg.set_flag(FLAG_C, !self.cpu_reg.flag(FLAG_C));
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_nn_sp(&mut self) {
         let (lo, hi) = self.read_imm16();
-        let address = i32::from(lo) | i32::from(hi) << 8;
-        let address = address as u16;
+        let address = u16::from(hi) << 8 | u16::from(lo);
         self.write(u32::from(address), self.cpu_reg.p());
-        self.write(address.wrapping_add(1) as u32, self.cpu_reg.s());
+        self.write(u32::from(address.wrapping_add(1)), self.cpu_reg.s());
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ldh_n_a(&mut self) {
-        let addr = 0xff00 | self.fetch_pc() as u16;
+        let addr = 0xff00 | u16::from(self.fetch_pc());
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
         self.write(u32::from(addr), self.cpu_reg.a);
     }
@@ -836,28 +832,25 @@ impl<H: Host> Gb<H> {
     fn ldh_a_n(&mut self) {
         let v = self.fetch_pc();
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
-        self.cpu_reg.a = self.read((0xff00 | i32::from(v)) as u16);
+        self.cpu_reg.a = self.read(0xff00 | u16::from(v));
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_c_a(&mut self) {
-        self.write(
-            (0xff00 | i32::from(self.cpu_reg.c())) as u32,
-            self.cpu_reg.a,
-        );
+        self.write(0xff00 | u32::from(self.cpu_reg.c()), self.cpu_reg.a);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_a_c(&mut self) {
-        self.cpu_reg.a = self.read((0xff00 | i32::from(self.cpu_reg.c())) as u16);
+        self.cpu_reg.a = self.read(0xff00 | u16::from(self.cpu_reg.c()));
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_nn_a(&mut self) {
         let (lo, hi) = self.read_imm16();
-        self.write((i32::from(lo) | i32::from(hi) << 8) as u32, self.cpu_reg.a);
+        self.write(u32::from(hi) << 8 | u32::from(lo), self.cpu_reg.a);
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_a_nn(&mut self) {
         let (lo, hi) = self.read_imm16();
-        self.cpu_reg.a = self.read((i32::from(lo) | i32::from(hi) << 8) as u16);
+        self.cpu_reg.a = self.read(u16::from(hi) << 8 | u16::from(lo));
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn add_sp_e(&mut self) {
@@ -866,27 +859,27 @@ impl<H: Host> Gb<H> {
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(
             FLAG_H,
-            ((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf) as u8,
+            u8::from((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf),
         );
         self.cpu_reg.set_flag(
             FLAG_C,
-            ((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff) as u8,
+            u8::from((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff),
         );
-        self.cpu_reg.sp = (i32::from(self.cpu_reg.sp) + i32::from(offset)) as u16;
+        self.cpu_reg.sp = self.cpu_reg.sp.wrapping_add_signed(i16::from(offset));
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn ld_hl_sp_e(&mut self) {
         let offset = self.fetch_pc() as i8;
         self.cpu_reg.pc = self.cpu_reg.pc.wrapping_add(1);
-        self.cpu_reg.hl = (i32::from(self.cpu_reg.sp) + i32::from(offset)) as u16;
+        self.cpu_reg.hl = self.cpu_reg.sp.wrapping_add_signed(i16::from(offset));
         self.cpu_reg.f = 0;
         self.cpu_reg.set_flag(
             FLAG_H,
-            ((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf) as u8,
+            u8::from((i32::from(self.cpu_reg.sp) & 0xf) + (i32::from(offset) & 0xf) > 0xf),
         );
         self.cpu_reg.set_flag(
             FLAG_C,
-            ((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff) as u8,
+            u8::from((i32::from(self.cpu_reg.sp) & 0xff) + (i32::from(offset) & 0xff) > 0xff),
         );
     }
     #[inline(always)]
@@ -899,10 +892,10 @@ impl<H: Host> Gb<H> {
         };
         self.cpu_reg.set_flag(
             FLAG_H,
-            ((value & 0xf) == if decrement { 0xf } else { 0 }) as u8,
+            u8::from((value & 0xf) == if decrement { 0xf } else { 0 }),
         );
         self.cpu_reg.set_flag(FLAG_N, u8::from(decrement));
-        self.cpu_reg.set_flag(FLAG_Z, (value == 0) as u8);
+        self.cpu_reg.set_flag(FLAG_Z, u8::from(value == 0));
         self.r8_write(index, value);
     }
     #[inline(always)]
@@ -912,37 +905,35 @@ impl<H: Host> Gb<H> {
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn set_arith_flags(&mut self, a: u8, value: u8, temp: u16, subtract: u8) {
-        self.cpu_reg
-            .set_flag(FLAG_C, (i32::from(temp) & 0xff00 != 0) as u8);
+        self.cpu_reg.set_flag(FLAG_C, u8::from(temp & 0xff00 != 0));
         self.cpu_reg.set_flag(
             FLAG_H,
-            ((i32::from(a) ^ i32::from(value) ^ i32::from(temp)) & 0x10 > 0) as u8,
+            u8::from((u16::from(a) ^ u16::from(value) ^ temp) & 0x10 != 0),
         );
         self.cpu_reg.set_flag(FLAG_N, subtract);
-        self.cpu_reg
-            .set_flag(FLAG_Z, (i32::from(temp) & 0xff == 0) as u8);
+        self.cpu_reg.set_flag(FLAG_Z, u8::from(temp & 0xff == 0));
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn alu_add(&mut self, value: u8, carry: u8) {
         let a = self.cpu_reg.a;
-        let temp = (i32::from(a) + i32::from(value) + i32::from(carry)) as u16;
+        let temp = u16::from(a) + u16::from(value) + u16::from(carry);
         self.set_arith_flags(a, value, temp, 0);
-        self.cpu_reg.a = (temp & 0xff) as u8;
+        self.cpu_reg.a = temp as u8;
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn alu_sub(&mut self, value: u8, carry: u8, store: bool) {
         let a = self.cpu_reg.a;
-        let temp = (i32::from(a) - (i32::from(value) + i32::from(carry))) as u16;
+        let temp = u16::from(a).wrapping_sub(u16::from(value) + u16::from(carry));
         self.set_arith_flags(a, value, temp, 1);
         if store {
-            self.cpu_reg.a = (temp & 0xff) as u8;
+            self.cpu_reg.a = temp as u8;
         }
     }
     #[cfg_attr(target_os = "none", unsafe(link_section = ".gb_ramfunc"))]
     fn alu_logic(&mut self, result: u8, half: u8) {
         self.cpu_reg.a = result;
         self.cpu_reg.f = 0;
-        self.cpu_reg.set_flag(FLAG_Z, (result == 0) as u8);
+        self.cpu_reg.set_flag(FLAG_Z, u8::from(result == 0));
         self.cpu_reg.set_flag(FLAG_H, half);
     }
     #[inline(always)]
@@ -965,7 +956,7 @@ impl<H: Host> Gb<H> {
     #[inline(always)]
     fn execute<const OP: u8>(&mut self, interrupt_cycles: u32) -> u32 {
         let opcode = OP;
-        let mut inst_cycles = CYCLES[usize::from(OP)][0] as u32 + interrupt_cycles;
+        let mut inst_cycles = u32::from(CYCLES[usize::from(OP)][0]) + interrupt_cycles;
         match i32::from(opcode) {
             1 | 17 | 33 | 49 => self.ld_rr_nn((opcode >> 4) & 3),
             2 | 18 | 34 | 50 => self.ld_rr_ind_a(opcode),
@@ -999,7 +990,7 @@ impl<H: Host> Gb<H> {
             31 => self.rra(),
             32 | 40 | 48 | 56 => {
                 if self.jr_cc(opcode) {
-                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                    inst_cycles = u32::from(CYCLES[usize::from(opcode)][1]) + interrupt_cycles;
                 }
             }
             39 => self.daa(),
@@ -1020,7 +1011,7 @@ impl<H: Host> Gb<H> {
             }
             192 | 200 | 208 | 216 => {
                 if self.ret_cc(opcode) {
-                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                    inst_cycles = u32::from(CYCLES[usize::from(opcode)][1]) + interrupt_cycles;
                 }
             }
             193 | 209 | 225 | 241 => {
@@ -1029,7 +1020,7 @@ impl<H: Host> Gb<H> {
             }
             194 | 202 | 210 | 218 => {
                 if self.jp_cc(opcode) {
-                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                    inst_cycles = u32::from(CYCLES[usize::from(opcode)][1]) + interrupt_cycles;
                 }
             }
             195 => {
@@ -1038,7 +1029,7 @@ impl<H: Host> Gb<H> {
             }
             196 | 204 | 212 | 220 => {
                 if self.call_cc(opcode) {
-                    inst_cycles = CYCLES[usize::from(opcode)][1] as u32 + interrupt_cycles;
+                    inst_cycles = u32::from(CYCLES[usize::from(opcode)][1]) + interrupt_cycles;
                 }
             }
             197 | 213 | 229 | 245 => {
@@ -1053,7 +1044,7 @@ impl<H: Host> Gb<H> {
             199 | 207 | 215 | 223 | 231 | 239 | 247 | 255 => self.rst(opcode & 0x38),
             201 => self.ret(),
             203 => {
-                inst_cycles = self.execute_cb() as u32;
+                inst_cycles = u32::from(self.execute_cb());
             }
             205 => self.call_nn(),
             217 => {
