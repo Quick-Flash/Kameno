@@ -72,10 +72,10 @@ fn machine(cgb: u8, speed: u8, armed: u8) -> std::boxed::Box<Gb<StopRom>> {
 fn machine_with<H: Host>(host: H, cgb: u8, speed: u8, armed: u8) -> std::boxed::Box<Gb<H>> {
     let mut gb = std::boxed::Box::new(Gb::new(host));
     gb.cpu_reg.pc = 0x100;
-    gb.hram_io[IO_BOOT as usize] = IoReg(1);
-    gb.hram_io[IO_JOYP as usize] = IoReg(0x3f);
+    gb.hram_io[IO_BOOT] = IoReg(1);
+    gb.hram_io[IO_JOYP] = IoReg(0x3f);
     gb.direct.joypad = 0xff;
-    gb.hram_io[IO_DIV as usize] = IoReg(0xab);
+    gb.hram_io[IO_DIV] = IoReg(0xab);
     gb.counter.div_count = 0xe0;
     gb.cgb.cgb_mode = cgb != 0;
     gb.cgb.double_speed = speed;
@@ -133,15 +133,12 @@ fn stopped_frame_call_returns_without_fabricating_a_frame() {
 #[test]
 fn selected_button_wakes_and_allows_stop_reentry() {
     let mut gb = machine(0, 0, 0);
-    gb.hram_io[IO_JOYP as usize] = IoReg(0x1f);
+    gb.hram_io[IO_JOYP] = IoReg(0x1f);
     gb.step();
     gb.direct.joypad = 0xfe;
     assert_eq!(gb.step(), Step::Executed);
     assert_eq!(gb.cpu_reg.a, 0x99);
-    assert_eq!(
-        gb.hram_io[IO_IF as usize].0 & Interrupt::Joypad.mask() as u8,
-        0x10
-    );
+    assert_eq!(gb.hram_io[IO_IF].0 & Interrupt::Joypad.mask(), 0x10);
     gb.direct.joypad = 0xff;
     gb.step();
     assert_eq!({ gb.cpu_reg.pc }, 0x106);
@@ -152,11 +149,11 @@ fn selected_button_wakes_and_allows_stop_reentry() {
 #[test]
 fn unselected_input_and_nonjoypad_irq_do_not_wake_stop() {
     let mut gb = machine(0, 0, 0);
-    gb.hram_io[IO_JOYP as usize] = IoReg(0x1f);
+    gb.hram_io[IO_JOYP] = IoReg(0x1f);
     gb.step();
     gb.direct.joypad = 0xef; // Right, with only buttons selected.
-    gb.hram_io[IO_IE as usize] = IoReg(Interrupt::VBlank.mask());
-    gb.hram_io[IO_IF as usize] = IoReg(Interrupt::VBlank.mask());
+    gb.hram_io[IO_IE] = IoReg(Interrupt::VBlank.mask());
+    gb.hram_io[IO_IF] = IoReg(Interrupt::VBlank.mask());
     assert_eq!(gb.step(), Step::Stopped);
     assert_eq!(gb.cpu_reg.a, 0);
     assert_eq!(gb.divider(), 0);
@@ -166,7 +163,7 @@ fn unselected_input_and_nonjoypad_irq_do_not_wake_stop() {
 fn either_selected_input_group_can_wake_stop() {
     for (select, physical) in [(0x0f, 0xfe), (0x0f, 0xef), (0x2f, 0xef)] {
         let mut gb = machine(0, 0, 0);
-        gb.hram_io[IO_JOYP as usize] = IoReg(select);
+        gb.hram_io[IO_JOYP] = IoReg(select);
         gb.step();
         gb.direct.joypad = physical;
         assert_eq!(gb.step(), Step::Executed);
@@ -177,7 +174,7 @@ fn either_selected_input_group_can_wake_stop() {
 #[test]
 fn held_button_enters_halt_and_suppresses_armed_switch() {
     let mut gb = machine(1, 0, 1);
-    gb.hram_io[IO_JOYP as usize] = IoReg(0x1e);
+    gb.hram_io[IO_JOYP] = IoReg(0x1e);
     gb.direct.joypad = 0xfe;
     gb.step();
     assert_eq!(gb.cgb.double_speed, 0);
@@ -185,8 +182,8 @@ fn held_button_enters_halt_and_suppresses_armed_switch() {
     assert_eq!(gb.divider(), 0xabe4);
     assert_eq!(gb.step(), Step::Advanced);
     assert_eq!(gb.cpu_reg.a, 0);
-    gb.hram_io[IO_IE as usize] = IoReg(Interrupt::VBlank.mask());
-    gb.hram_io[IO_IF as usize] = IoReg(Interrupt::VBlank.mask());
+    gb.hram_io[IO_IE] = IoReg(Interrupt::VBlank.mask());
+    gb.hram_io[IO_IF] = IoReg(Interrupt::VBlank.mask());
     assert_eq!(gb.step(), Step::Executed);
     assert_eq!(gb.cpu_reg.a, 0x99);
 }
@@ -194,8 +191,8 @@ fn held_button_enters_halt_and_suppresses_armed_switch() {
 #[test]
 fn pending_interrupt_uses_one_byte_stop_without_input_wake() {
     let mut gb = machine(0, 0, 0);
-    gb.hram_io[IO_IE as usize] = IoReg(Interrupt::VBlank.mask());
-    gb.hram_io[IO_IF as usize] = IoReg(Interrupt::VBlank.mask());
+    gb.hram_io[IO_IE] = IoReg(Interrupt::VBlank.mask());
+    gb.hram_io[IO_IF] = IoReg(Interrupt::VBlank.mask());
     gb.step();
     assert_eq!({ gb.cpu_reg.pc }, 0x101);
     assert_eq!(gb.divider(), 0);
@@ -213,8 +210,8 @@ fn speed_switch_wait_advances_devices_without_retiring_opcodes() {
         assert!(gb.counter.speed_switch_remaining < before);
         assert_eq!({ gb.cpu_reg.pc }, 0x102);
         assert_eq!(gb.cpu_reg.a, 0);
-        gb.hram_io[IO_IE as usize] = IoReg(Interrupt::VBlank.mask());
-        gb.hram_io[IO_IF as usize] = IoReg(Interrupt::VBlank.mask());
+        gb.hram_io[IO_IE] = IoReg(Interrupt::VBlank.mask());
+        gb.hram_io[IO_IF] = IoReg(Interrupt::VBlank.mask());
         assert_eq!(gb.step(), Step::Executed);
         assert_eq!(gb.cpu_reg.a, 0x99);
         assert_eq!(gb.counter.speed_switch_remaining, 0);
@@ -238,17 +235,17 @@ fn nop_clock_domains_follow_cpu_speed() {
     for speed in [0, 1] {
         let mut gb = machine(1, speed, 0);
         gb.cpu_reg.pc = 0x200;
-        gb.hram_io[IO_DIV as usize] = IoReg(0);
+        gb.hram_io[IO_DIV] = IoReg(0);
         gb.counter.div_count = 0;
-        gb.hram_io[IO_LCDC as usize] = IoReg(LCDC_ENABLE);
-        gb.hram_io[IO_STAT as usize] = IoReg(IO_STAT_MODE_OAM_SCAN);
-        gb.hram_io[IO_TAC as usize] = IoReg(0x05);
+        gb.hram_io[IO_LCDC] = IoReg(LCDC_ENABLE);
+        gb.hram_io[IO_STAT] = IoReg(IO_STAT_MODE_OAM_SCAN);
+        gb.hram_io[IO_TAC] = IoReg(0x05);
         gb.flags.lcd_blank = true;
         for _ in 0..64 {
             gb.step();
         }
         assert_eq!(gb.divider(), 256);
-        assert_eq!(gb.hram_io[IO_TIMA as usize].0, 16);
+        assert_eq!(gb.hram_io[IO_TIMA].0, 16);
         assert_eq!(gb.counter.lcd_count, 256 >> speed);
     }
 }
@@ -315,7 +312,7 @@ fn rtc_bank_reads_and_writes_stay_inside_the_registers() {
 
 impl<H: Host> Gb<H> {
     fn divider(&mut self) -> u32 {
-        u32::from(self.hram_io[IO_DIV as usize].0) * 256 + self.counter.div_count as u32
+        u32::from(self.hram_io[IO_DIV].0) * 256 + self.counter.div_count as u32
     }
 }
 
