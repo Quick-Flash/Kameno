@@ -153,16 +153,16 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
 pub(crate) fn nes_rom_apply_mirror_override(rom: &RomInfo, ppu: &mut Ppu) {
     match rom.mirror_override {
         1 => {
-            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_VERTICAL);
+            nes_ppu_screen_mirrors_parts(rom, &mut ppu.banks, NES_MIRROR_VERTICAL);
         }
         2 => {
-            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_HORIZONTAL);
+            nes_ppu_screen_mirrors_parts(rom, &mut ppu.banks, NES_MIRROR_HORIZONTAL);
         }
         3 => {
-            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_ONE_SCREEN0);
+            nes_ppu_screen_mirrors_parts(rom, &mut ppu.banks, NES_MIRROR_ONE_SCREEN0);
         }
         4 => {
-            nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_ONE_SCREEN1);
+            nes_ppu_screen_mirrors_parts(rom, &mut ppu.banks, NES_MIRROR_ONE_SCREEN1);
         }
         _ => {}
     };

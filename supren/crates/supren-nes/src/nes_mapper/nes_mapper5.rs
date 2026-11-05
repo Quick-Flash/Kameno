@@ -240,7 +240,7 @@ impl MapperHooks for Mapper5 {
 
     fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
         if address <= 0x5015 {
-            nes_apu_expansion_write_state(*v.audio, &mut v.apu.exp_audio, address, data);
+            nes_apu_expansion_write_state(*v.audio, v.exp_audio, address, data);
         }
         if (0x5c00..=0x5fff).contains(&address) {
             if self.exram_mode <= 2 {
@@ -324,7 +324,7 @@ impl MapperHooks for Mapper5 {
 
     fn read_apu(&mut self, v: &mut MapperView<'_>, address: u16) -> u8 {
         if address == 0x5010 || address == 0x5015 {
-            return nes_apu_expansion_read_state(*v.audio, &mut v.apu.exp_audio, address);
+            return nes_apu_expansion_read_state(*v.audio, v.exp_audio, address);
         }
         if (0x5c00..=0x5fff).contains(&address) {
             return self.exram[usize::from(address & 0x03ff)];

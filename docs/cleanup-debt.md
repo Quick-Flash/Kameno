@@ -65,6 +65,7 @@ Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
 | cpu bus | 4,744,693 | 5,465,072 | 4,799,964 | 6,276,601 | 5,079,014 | 27,946 |
 | apu | 4,494,122 | 5,160,824 | 4,559,654 | 5,995,188 | 4,894,004 | 28,038 |
 | setup | 4,494,122 | 5,160,824 | 4,559,654 | 5,995,188 | 4,894,004 | 28,038 |
+| ppu | 4,518,547 | 5,184,810 | 4,584,079 | 6,027,331 | 4,925,313 | 28,042 |
 
 - **cartridge**: `Cartridge` (PRG window with the fetch cache, CHR offsets,
   `write_burst`, host bases, `Mapper`, `RomInfo`) and `Interrupts` leave `Cpu`
@@ -95,6 +96,14 @@ Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
   `(&mut Cartridge, MapperLinks)`; `nes_timing_set_*`, `nes_romdb_apply`,
   `nes_ppu_init` and `nes_rom_apply_mirror_override` take the parts they set.
   Not in the hot image: counts and `ramfunc` unchanged.
+- **ppu**: the tile and sprite fetch code takes `(&mut Ppu, &mut PpuBus)`;
+  `PpuBus` is the cartridge plus the IRQ line and expansion audio a mapper
+  hook may touch, and `Machine::ppu_bus` splits them. `MapperView` no longer
+  holds a `Ppu` or `Apu`: `PpuLink` is the bank maps (mutable), the mask and
+  the address register (shared), and `exp_audio` is the expansion chip.
+  `BusHost::draw_line` and `frame` lost their unused machine argument.
+  Narrowing the view cost +1.2% over the plain bus split, still below the
+  task 8 numbers.
 
 ## Phase 1 outcome (2026-11-04)
 

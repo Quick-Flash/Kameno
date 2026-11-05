@@ -11,16 +11,30 @@
 use crate::bus::BusHost;
 use crate::mapper_state::MapperState;
 #[cfg(feature = "mapper-all")]
-use crate::nes::Apu;
-use crate::nes::{Cartridge, Interrupts, Machine, Mapper, Ppu, PpuPatternBank, PrgBank, RomInfo};
+use crate::nes::ApuExp;
+use crate::nes::{
+    Cartridge, Interrupts, Machine, Mapper, Ppu, PpuBankMap, PpuPatternBank, PrgBank, RomInfo,
+};
 use crate::nes_mapper::NES_STREAM_ERR_READ;
+#[cfg(feature = "mapper-all")]
+use crate::registers::PpuAddress;
+use crate::registers::PpuMask;
+
+/// The part of the PPU a mapper hook sees: its CHR and nametable bank maps,
+/// and its mask and address registers, which a hook only reads.
+pub(crate) struct PpuLink<'a> {
+    pub banks: &'a mut PpuBankMap,
+    pub mask: &'a PpuMask,
+    #[cfg(feature = "mapper-all")]
+    pub v: &'a PpuAddress,
+}
 
 /// What a mapper hook can reach outside the cartridge.
 pub(crate) struct MapperLinks<'a> {
     pub irq: &'a mut Interrupts,
     pub ppu: &'a mut Ppu,
     #[cfg(feature = "mapper-all")]
-    pub apu: &'a mut Apu,
+    pub exp_audio: &'a mut ApuExp,
     /// The scanline being emulated.
     #[cfg(feature = "mapper-all")]
     pub scanline: u16,
@@ -35,7 +49,7 @@ impl MapperLinks<'_> {
             irq: &mut *self.irq,
             ppu: &mut *self.ppu,
             #[cfg(feature = "mapper-all")]
-            apu: &mut *self.apu,
+            exp_audio: &mut *self.exp_audio,
             #[cfg(feature = "mapper-all")]
             scanline: self.scanline,
         }
@@ -66,11 +80,11 @@ pub(crate) struct MapperView<'a> {
     pub fetch_base: &'a mut u16,
     /// CPU writes since the current instruction began.
     pub write_burst: u8,
-    pub ppu: &'a mut Ppu,
+    pub ppu: PpuLink<'a>,
     // The boards that use these (expansion audio, MMC5's CHR high bits) are
     // not in the firmware's mapper subset.
     #[cfg(feature = "mapper-all")]
-    pub apu: &'a mut Apu,
+    pub exp_audio: &'a mut ApuExp,
     /// `Mapper::mapper_chr_hi`.
     #[cfg(feature = "mapper-all")]
     pub chr_hi: &'a mut u8,
@@ -113,9 +127,14 @@ impl<'a> Cartridge<'a> {
             prg_banks: &mut self.prg_banks,
             fetch_base: &mut self.fetch_base,
             write_burst: self.write_burst,
-            ppu: links.ppu,
+            ppu: PpuLink {
+                banks: &mut links.ppu.banks,
+                mask: &links.ppu.mask,
+                #[cfg(feature = "mapper-all")]
+                v: &links.ppu.v,
+            },
             #[cfg(feature = "mapper-all")]
-            apu: links.apu,
+            exp_audio: links.exp_audio,
             #[cfg(feature = "mapper-all")]
             chr_hi: mapper_chr_hi,
             #[cfg(feature = "mapper-all")]
@@ -268,7 +287,7 @@ impl<'a> Machine<'a> {
                 irq: &mut self.irq,
                 ppu: &mut self.ppu,
                 #[cfg(feature = "mapper-all")]
-                apu: &mut self.apu,
+                exp_audio: &mut self.apu.exp_audio,
                 #[cfg(feature = "mapper-all")]
                 scanline: self.scanline,
             },
@@ -358,7 +377,7 @@ impl<'a> Machine<'a> {
         cart.mapper_deinit(links)
     }
 
-    #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.hooks.ppu"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mapper_ppu(&mut self, address: u16) {
         let (cart, links) = self.mapper_links();
@@ -475,19 +494,14 @@ impl MapperView<'_> {
     /// Sets the nametable mirroring (`NES_MIRROR_*`).
     #[inline]
     pub(crate) fn screen_mirrors(&mut self, mirror_type: u32) {
-        crate::nes_ppu::nes_ppu_screen_mirrors_parts(self.rom, self.ppu, mirror_type);
+        crate::nes_ppu::nes_ppu_screen_mirrors_parts(self.rom, self.ppu.banks, mirror_type);
     }
 
     /// Writes the expansion audio chip the board carries.
     #[cfg(feature = "mapper-all")]
     #[inline]
     pub(crate) fn expansion_write(&mut self, address: u16, data: u8) {
-        crate::nes_apu::nes_apu_expansion_write_state(
-            *self.audio,
-            &mut self.apu.exp_audio,
-            address,
-            data,
-        );
+        crate::nes_apu::nes_apu_expansion_write_state(*self.audio, self.exp_audio, address, data);
     }
 
     /// One byte of PRG ROM through the host, or `None` past the end of the
@@ -517,7 +531,7 @@ impl MapperView<'_> {
     #[cfg(feature = "mapper-all")]
     #[inline]
     pub(crate) fn expansion_read(&mut self, address: u16) -> u8 {
-        crate::nes_apu::nes_apu_expansion_read_state(*self.audio, &mut self.apu.exp_audio, address)
+        crate::nes_apu::nes_apu_expansion_read_state(*self.audio, self.exp_audio, address)
     }
 
     /// Raises the CPU's IRQ line.

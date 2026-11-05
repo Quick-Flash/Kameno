@@ -198,7 +198,7 @@ impl<H: Host> BusHost for HostContext<H> {
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.host_draw_line")
     )]
-    fn draw_line(&self, _core: &NesContext<'_>, y: u16, indices: &[u8; 256], mask: u8) {
+    fn draw_line(&self, y: u16, indices: &[u8; 256], mask: u8) {
         self.host.borrow_mut().draw_line(y, indices, mask)
     }
     #[cfg_attr(

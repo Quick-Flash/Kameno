@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::io::{self, Write};
-use supren_nes::nes::Machine;
+use supren_nes::nes::{Machine, Timing};
 
 #[cfg(any(target_pointer_width = "32", target_os = "windows"))]
 const LEGACY_ULONG_MAX: u64 = u32::MAX as u64;
@@ -221,13 +221,12 @@ fn json_numbers(values: &[u32]) -> String {
         .join(",")
 }
 
-fn report_stats(state: &RunnerState, core: &Machine, rom_stats: Option<&RomPageStats>) {
+fn report_stats(state: &RunnerState, timing: &Timing, rom_stats: Option<&RomPageStats>) {
     if RUNNER_CONFIG
         .get()
         .expect("runner config initialized")
         .stats
     {
-        let timing = &core.timing;
         let rom_fields = rom_stats
             .map(|stats| format!(
                 ",\"rom_page_size_bytes\":512,\"rom_page_reads_per_frame\":[{}],\"rom_unique_pages_per_frame\":[{}],\"rom_rolling_60_frame_unique_pages\":[{}]",
@@ -418,7 +417,7 @@ fn run_owned(rom: &[u8]) -> Result<i32, supren_nes::InitError> {
         }
         report_stats(
             &vm.host().output,
-            vm.context(),
+            &vm.context().timing,
             vm.host().rom_stats.as_ref(),
         );
         let failed = vm.host().output.raw_write_failed;

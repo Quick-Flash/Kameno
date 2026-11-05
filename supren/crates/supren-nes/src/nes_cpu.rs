@@ -82,7 +82,7 @@ impl<'h> CpuBus<'_, 'h> {
                 irq: &mut *self.irq,
                 ppu: &mut *self.ppu,
                 #[cfg(feature = "mapper-all")]
-                apu: &mut *self.apu,
+                exp_audio: &mut self.apu.exp_audio,
                 #[cfg(feature = "mapper-all")]
                 scanline: self.scanline,
             },

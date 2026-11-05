@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use crate::nes::{Machine, PpuNameBank};
+use crate::mapper_view::MapperLinks;
+use crate::nes::{Cartridge, Interrupts, Machine, Ppu, PpuNameBank};
 #[cfg(all(test, any(feature = "mapper-all", feature = "mapper4")))]
 use crate::nes_mapper::nes_mapper4::nes_mapper4_ppu_address;
 pub const NES_MIRROR_AUTO: u32 = 7;
@@ -43,20 +44,17 @@ impl<'a> PpuMemoryBus<'a> {
         }
     }
 
-    pub(crate) fn from_nes<'b, 'rom>(nes: &'b mut Machine<'rom>) -> PpuMemoryBus<'b>
-    where
-        'rom: 'b,
-    {
-        let host = nes.cart.bus.host;
-        let chr_base = nes.cart.bus.chr_base;
-        PpuMemoryBus::<'b>::new(
-            &mut nes.ppu,
-            &mut nes.cart.mapper,
-            &mut nes.cart.rom,
-            &nes.cart.chr_offsets,
-            chr_base,
-            host,
-        )
+    /// The PPU's memory over the cartridge's CHR window and mapper.
+    #[inline(always)]
+    pub(crate) fn from_parts(ppu: &'a mut Ppu, cart: &'a mut Cartridge<'_>) -> Self {
+        let Cartridge {
+            mapper,
+            rom,
+            chr_offsets,
+            bus,
+            ..
+        } = cart;
+        PpuMemoryBus::new(ppu, mapper, rom, chr_offsets, bus.chr_base, bus.host)
     }
 
     #[inline]
@@ -252,8 +250,54 @@ impl<'a> PpuMemoryBus<'a> {
     }
 }
 
+/// What the PPU reaches outside itself while it renders: the cartridge's CHR
+/// and mapper, and the interrupt line and APU a mapper hook may touch.
+pub(crate) struct PpuBus<'a, 'h> {
+    pub cart: &'a mut Cartridge<'h>,
+    pub irq: &'a mut Interrupts,
+    #[cfg(feature = "mapper-all")]
+    pub exp_audio: &'a mut crate::nes::ApuExp,
+    #[cfg(feature = "mapper-all")]
+    pub scanline: u16,
+}
+
+impl<'a> Machine<'a> {
+    /// Splits the machine into the PPU and what it reaches while rendering.
+    #[inline(always)]
+    pub(crate) fn ppu_bus(&mut self) -> (&mut Ppu, PpuBus<'_, 'a>) {
+        let bus = PpuBus {
+            cart: &mut self.cart,
+            irq: &mut self.irq,
+            #[cfg(feature = "mapper-all")]
+            exp_audio: &mut self.apu.exp_audio,
+            #[cfg(feature = "mapper-all")]
+            scanline: self.scanline,
+        };
+        (&mut self.ppu, bus)
+    }
+}
+
+impl PpuBus<'_, '_> {
+    /// Runs the mapper's `ppu` hook for a tile or sprite pattern fetch.
+    #[inline(always)]
+    pub(crate) fn mapper_ppu(&mut self, ppu: &mut Ppu, address: u16) {
+        self.cart.mapper_ppu(
+            MapperLinks {
+                irq: &mut *self.irq,
+                ppu,
+                #[cfg(feature = "mapper-all")]
+                exp_audio: &mut *self.exp_audio,
+                #[cfg(feature = "mapper-all")]
+                scanline: self.scanline,
+            },
+            address,
+        );
+    }
+}
+
+#[cfg(test)]
 fn ppu_memory_bus<'b>(nes: &'b mut Machine<'_>) -> PpuMemoryBus<'b> {
-    PpuMemoryBus::from_nes(nes)
+    PpuMemoryBus::from_parts(&mut nes.ppu, &mut nes.cart)
 }
 
 #[cfg(test)]
@@ -325,8 +369,13 @@ pub(crate) fn nes_read_ppu_register_state(ppu: &mut crate::nes::Ppu, address: u1
 }
 
 #[inline]
-pub(crate) fn name_bank_read(nes: &mut Machine<'_>, slot: usize, offset: usize) -> u8 {
-    ppu_memory_bus(nes).name_bank_read(slot, offset)
+pub(crate) fn name_bank_read(
+    ppu: &mut Ppu,
+    cart: &mut Cartridge<'_>,
+    slot: usize,
+    offset: usize,
+) -> u8 {
+    PpuMemoryBus::from_parts(ppu, cart).name_bank_read(slot, offset)
 }
 
 #[inline(always)]
@@ -470,7 +519,7 @@ static NES_MIRROR_TABLE: [[u8; 4]; 6] = [
 ];
 pub(crate) fn nes_ppu_screen_mirrors_parts(
     rom: &crate::nes::RomInfo,
-    ppu: &mut crate::nes::Ppu,
+    banks: &mut crate::nes::PpuBankMap,
     mut mirror_type: u32,
 ) {
     if mirror_type == NES_MIRROR_AUTO {
@@ -485,13 +534,13 @@ pub(crate) fn nes_ppu_screen_mirrors_parts(
     let Some(mirrors) = NES_MIRROR_TABLE.get(mirror_type as usize) else {
         return;
     };
-    let nametables = &mut ppu.banks.nametable;
+    let nametables = &mut banks.nametable;
     for (index, mirror) in mirrors.iter().copied().enumerate() {
         nametables[index] = PpuNameBank::Vram(mirror);
     }
 }
 pub(crate) fn nes_ppu_init(ppu: &mut crate::nes::Ppu, rom: &crate::nes::RomInfo) {
-    nes_ppu_screen_mirrors_parts(rom, ppu, NES_MIRROR_AUTO);
+    nes_ppu_screen_mirrors_parts(rom, &mut ppu.banks, NES_MIRROR_AUTO);
 }
 
 #[cfg(test)]
