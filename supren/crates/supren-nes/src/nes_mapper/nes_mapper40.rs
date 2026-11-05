@@ -2,27 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_cpu::nes_cpu_irq;
-
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_8k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper40 {
-    // SAFETY: see above.
-    unsafe { s.mapper40() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper40 {
-    // SAFETY: see above.
-    unsafe { s.mapper40_ref() }
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -33,71 +14,73 @@ pub struct Mapper40 {
     pub irq_counter: u16,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper40_update_banks(nes: &mut Machine) {
-    let state = *state_ref(&nes.mapper.state);
-    let last: u8 = state.prg_bank_count.wrapping_sub(1);
-    let slast: u8 = state.prg_bank_count.wrapping_sub(2);
-    nes_load_prgrom_8k(0_u8, (state.prg_bank % state.prg_bank_count) as u16, nes);
-    nes_load_prgrom_8k(
-        1_u8,
-        (state.prg_bank as u32)
-            .wrapping_add(1_u32)
-            .wrapping_rem(state.prg_bank_count as u32) as u8 as u16,
-        nes,
-    );
-    nes_load_prgrom_8k(2_u8, slast as u16, nes);
-    nes_load_prgrom_8k(3_u8, last as u16, nes);
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper40 {
-        prg_bank: 0,
-        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
-        irq_enable: 0,
-        irq_counter: 0,
-    };
-    mapper40_update_banks(nes);
-    if nes.rom.chr_rom_size == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+impl Mapper40 {
+    fn update_banks(&self, v: &mut MapperView<'_>) {
+        let state = *self;
+        let last: u8 = state.prg_bank_count.wrapping_sub(1);
+        let slast: u8 = state.prg_bank_count.wrapping_sub(2);
+        v.load_prgrom_8k(0_u8, (state.prg_bank % state.prg_bank_count) as u16);
+        v.load_prgrom_8k(
+            1_u8,
+            (state.prg_bank as u32)
+                .wrapping_add(1_u32)
+                .wrapping_rem(state.prg_bank_count as u32) as u8 as u16,
+        );
+        v.load_prgrom_8k(2_u8, slast as u16);
+        v.load_prgrom_8k(3_u8, last as u16);
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    match address & 0xe000 {
-        32768 => {
-            let m = state(&mut nes.mapper.state);
-            m.irq_enable = 0_u8;
-            m.irq_counter = 0_u16;
-            nes.cpu.irq_pending = 0_u8;
+impl MapperHooks for Mapper40 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper40 {
+            prg_bank: 0,
+            prg_bank_count: v.rom.prg_rom_size.wrapping_mul(2) as u8,
+            irq_enable: 0,
+            irq_counter: 0,
+        };
+        self.update_banks(v);
+        if v.rom.chr_rom_size == 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
         }
-        40960 => {
-            let m = state(&mut nes.mapper.state);
-            m.irq_enable = 1_u8;
-            m.irq_counter = 0_u16;
-        }
-        49152 => {
-            state(&mut nes.mapper.state).prg_bank = data & 0x7;
-            mapper40_update_banks(nes);
-        }
-        _ => {}
-    };
-}
-pub(crate) fn nes_mapper_cpu_clock(nes: &mut Machine, cycles: u16) {
-    if state_ref(&nes.mapper.state).irq_enable == 0 {
-        return;
     }
-    // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-    state(&mut nes.mapper.state).irq_counter = unsafe { nes.mapper.state.mapper40() }
-        .irq_counter
-        .wrapping_add(cycles);
-    if state_ref(&nes.mapper.state).irq_counter >= 4096 {
-        let m = state(&mut nes.mapper.state);
-        m.irq_counter = m.irq_counter.wrapping_sub(4096);
-        nes_cpu_irq(nes);
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        match address & 0xe000 {
+            32768 => {
+                let m = &mut *self;
+                m.irq_enable = 0_u8;
+                m.irq_counter = 0_u16;
+                v.cpu.irq_pending = 0_u8;
+            }
+            40960 => {
+                let m = &mut *self;
+                m.irq_enable = 1_u8;
+                m.irq_counter = 0_u16;
+            }
+            49152 => {
+                self.prg_bank = data & 0x7;
+                self.update_banks(v);
+            }
+            _ => {}
+        };
+    }
+
+    fn cpu_clock(&mut self, v: &mut MapperView<'_>, cycles: u16) {
+        if self.irq_enable == 0 {
+            return;
+        }
+        self.irq_counter = self.irq_counter.wrapping_add(cycles);
+        if self.irq_counter >= 4096 {
+            let m = &mut *self;
+            m.irq_counter = m.irq_counter.wrapping_sub(4096);
+            v.irq();
+        }
     }
 }
 pub fn nes_mapper40_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M40Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M40Write);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M40CpuClock);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
     NES_OK
 }

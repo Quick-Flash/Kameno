@@ -204,6 +204,20 @@ impl MapperView<'_> {
         );
     }
 
+    /// One byte of PRG ROM through the host, or `None` past the end of the
+    /// PRG ROM.
+    #[cfg(feature = "mapper-all")]
+    pub(crate) fn prg_rom_byte(&self, offset: usize) -> Option<u8> {
+        let total_len = usize::from(self.rom.prg_rom_size) * 16 * 1024;
+        if offset >= total_len {
+            return None;
+        }
+        Some(
+            self.host
+                .prg_read(self.prg_base.wrapping_add(offset as u32)),
+        )
+    }
+
     /// Raises the CPU's IRQ line.
     #[cfg(feature = "mapper-all")]
     #[inline]

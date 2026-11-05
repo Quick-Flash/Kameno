@@ -2,28 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k, nes_load_prgrom_32k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-use crate::nes_rom::nes_prg_rom_byte;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper51 {
-    // SAFETY: see above.
-    unsafe { s.mapper51() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper51 {
-    // SAFETY: see above.
-    unsafe { s.mapper51_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -41,79 +21,79 @@ pub struct Mapper51 {
     pub window_page: u16,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper51_apply(nes: &mut Machine) {
-    if state_ref(&nes.mapper.state).mode & 0x1 != 0 {
-        nes_load_prgrom_32k(0_u8, state_ref(&nes.mapper.state).bank as u16, nes);
-        let m = state(&mut nes.mapper.state);
-        m.window_page = 0x23 | ((m.bank as u16) << 2);
-    } else {
-        let m = state_ref(&nes.mapper.state);
-        nes_load_prgrom_16k(0_u8, (m.bank as u16) << 1 | u16::from(m.mode) >> 1, nes);
-        nes_load_prgrom_16k(
-            1_u8,
-            ((state_ref(&nes.mapper.state).bank as u16) << 1) | 0x7,
-            nes,
-        );
-        let m = state(&mut nes.mapper.state);
-        m.window_page = 0x2f | ((m.bank as u16) << 2);
-    }
-    nes_ppu_screen_mirrors(
-        nes,
-        (if state_ref(&nes.mapper.state).mode == 0x3 {
-            NES_MIRROR_HORIZONTAL as i32
+impl Mapper51 {
+    fn apply(&mut self, v: &mut MapperView<'_>) {
+        if self.mode & 0x1 != 0 {
+            v.load_prgrom_32k(0_u8, self.bank as u16);
+            let m = &mut *self;
+            m.window_page = 0x23 | ((m.bank as u16) << 2);
         } else {
-            NES_MIRROR_VERTICAL as i32
-        }) as u32,
-    );
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper51 {
-        bank: 0,
-        mode: 1,
-        window_page: 0,
-    };
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper51_apply(nes);
-}
-fn mapper51_write_register(nes: &mut Machine, address: u16, data: u8) {
-    if address < 0x8000 {
-        state(&mut nes.mapper.state).mode = (data >> 3) & 0x2 | (data >> 1) & 0x1;
-    } else if (0xc000..=0xdfff).contains(&address) {
-        let m = state(&mut nes.mapper.state);
-        m.bank = data & 0xf;
-        m.mode = (data >> 3) & 0x2 | m.mode & 0x1;
-    } else {
-        state(&mut nes.mapper.state).bank = data & 0xf;
+            let m = &*self;
+            v.load_prgrom_16k(0_u8, (m.bank as u16) << 1 | u16::from(m.mode) >> 1);
+            v.load_prgrom_16k(1_u8, ((self.bank as u16) << 1) | 0x7);
+            let m = &mut *self;
+            m.window_page = 0x2f | ((m.bank as u16) << 2);
+        }
+        v.screen_mirrors(
+            (if self.mode == 0x3 {
+                NES_MIRROR_HORIZONTAL as i32
+            } else {
+                NES_MIRROR_VERTICAL as i32
+            }) as u32,
+        );
     }
-    mapper51_apply(nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    mapper51_write_register(nes, address, data);
-}
-pub(crate) fn nes_mapper_sram(nes: &mut Machine, address: u16, data: u8) {
-    mapper51_write_register(nes, address, data);
-}
-pub(crate) fn nes_mapper_read_sram(nes: &mut Machine, address: u16) -> u8 {
-    let offset: u16 = address & 0x1fff;
-    let total_8k: u16 = nes.rom.prg_rom_size.wrapping_mul(2);
-    let mut page: u16 = state_ref(&nes.mapper.state).window_page;
-    if total_8k != 0 && page >= total_8k {
-        page %= total_8k;
+    fn write_register(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        if address < 0x8000 {
+            self.mode = (data >> 3) & 0x2 | (data >> 1) & 0x1;
+        } else if (0xc000..=0xdfff).contains(&address) {
+            let m = &mut *self;
+            m.bank = data & 0xf;
+            m.mode = (data >> 3) & 0x2 | m.mode & 0x1;
+        } else {
+            self.bank = data & 0xf;
+        }
+        self.apply(v);
     }
-    nes_prg_rom_byte(
-        nes,
-        (usize::from(page) * 8192).wrapping_add(usize::from(offset)),
-    )
-    .unwrap_or(0)
 }
-pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
-    mapper51_apply(nes);
+impl MapperHooks for Mapper51 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper51 {
+            bank: 0,
+            mode: 1,
+            window_page: 0,
+        };
+        v.load_chrrom_8k(0_u8, 0_u16);
+        self.apply(v);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        self.write_register(v, address, data);
+    }
+
+    fn sram(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        self.write_register(v, address, data);
+    }
+
+    fn read_sram(&mut self, v: &mut MapperView<'_>, address: u16) -> u8 {
+        let offset: u16 = address & 0x1fff;
+        let total_8k: u16 = v.rom.prg_rom_size.wrapping_mul(2);
+        let mut page: u16 = self.window_page;
+        if total_8k != 0 && page >= total_8k {
+            page %= total_8k;
+        }
+        v.prg_rom_byte((usize::from(page) * 8192).wrapping_add(usize::from(offset)))
+            .unwrap_or(0)
+    }
+
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.apply(v);
+    }
 }
 pub fn nes_mapper51_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M51Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M51Write);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::M51Sram);
-    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::M51ReadSram);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M51StateReapply);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
+    nes.mapper.mapper_read_sram = Some(crate::hooks::ReadSramHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }

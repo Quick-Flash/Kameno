@@ -2,10 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k, nes_load_prgrom_32k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -16,44 +14,50 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, 1_u16, nes);
-    if nes.rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    }
-}
-fn nes_mapper_apply(nes: &mut Machine, address: u16) {
-    let prg_bank: u8 = (address & 0x7) as u8;
-    if address & 0x40 != 0 {
-        nes_load_prgrom_16k(0_u8, prg_bank as u16, nes);
-        nes_load_prgrom_16k(1_u8, prg_bank as u16, nes);
-    } else {
-        nes_load_prgrom_32k(0_u8, u16::from((prg_bank & 0x6) >> 1), nes);
-    }
-    if nes.rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, (address >> 3) & 0x7, nes);
-    }
-    if nes.rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(
-            nes,
-            if address & 0x80 != 0 {
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper58;
+impl Mapper58 {
+    fn nes_mapper_apply(&self, v: &mut MapperView<'_>, address: u16) {
+        let prg_bank: u8 = (address & 0x7) as u8;
+        if address & 0x40 != 0 {
+            v.load_prgrom_16k(0_u8, prg_bank as u16);
+            v.load_prgrom_16k(1_u8, prg_bank as u16);
+        } else {
+            v.load_prgrom_32k(0_u8, u16::from((prg_bank & 0x6) >> 1));
+        }
+        if v.rom.chr_rom_size > 0 {
+            v.load_chrrom_8k(0_u8, (address >> 3) & 0x7);
+        }
+        if v.rom.four_screen == 0 {
+            v.screen_mirrors(if address & 0x80 != 0 {
                 NES_MIRROR_HORIZONTAL
             } else {
                 NES_MIRROR_VERTICAL
-            },
-        );
+            });
+        }
     }
 }
-pub(crate) fn nes_mapper_sram(nes: &mut Machine, address: u16, _data: u8) {
-    nes_mapper_apply(nes, address);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, _data: u8) {
-    nes_mapper_apply(nes, address);
+impl MapperHooks for Mapper58 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, 1_u16);
+        if v.rom.chr_rom_size > 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        }
+    }
+
+    fn sram(&mut self, v: &mut MapperView<'_>, address: u16, _data: u8) {
+        self.nes_mapper_apply(v, address);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, _data: u8) {
+        self.nes_mapper_apply(v, address);
+    }
 }
 pub fn nes_mapper58_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M58Init);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::M58Sram);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M58Write);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }

@@ -2,29 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_cpu::nes_cpu_irq;
-
-use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_chrrom_8k, nes_load_prgrom_8k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper49 {
-    // SAFETY: see above.
-    unsafe { s.mapper49() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper49 {
-    // SAFETY: see above.
-    unsafe { s.mapper49_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -49,266 +28,194 @@ pub struct Mapper49 {
     pub outer: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper49_update_banks(nes: &mut Machine) {
-    let m = state_ref(&nes.mapper.state);
-    let prg_mode: u8 = (m.bank_select >> 6) & 1;
-    let chr_mode: u8 = (m.bank_select >> 7) & 1;
-    let outer_chr: u8 = (m.outer >> 6) & 0x3;
-    let outer_prg: u8 = (m.outer >> 4) & 0x3;
-    let mmc3_mode: u8 = m.outer & 0x1;
-    let mut prg_off: u8 = outer_prg.wrapping_mul(16);
-    let mut chr_off: u8 = outer_chr.wrapping_mul(32);
-    if prg_off >= state_ref(&nes.mapper.state).prg_bank_count {
-        prg_off = 0_u8;
-    }
-    if chr_off >= state_ref(&nes.mapper.state).chr_bank_count {
-        chr_off = 0_u8;
-    }
-    if mmc3_mode == 0 {
-        nes_load_prgrom_8k(0_u8, u16::from(prg_off.wrapping_add(12)), nes);
-        nes_load_prgrom_8k(1_u8, u16::from(prg_off.wrapping_add(13)), nes);
-        nes_load_prgrom_8k(2_u8, u16::from(prg_off.wrapping_add(14)), nes);
-        nes_load_prgrom_8k(3_u8, u16::from(prg_off.wrapping_add(15)), nes);
-    } else {
-        let last: u8 = prg_off.wrapping_add(15);
-        let slast: u8 = prg_off.wrapping_add(14);
-        if prg_mode == 0 {
-            nes_load_prgrom_8k(
-                0_u8,
-                u16::from(
-                    prg_off.wrapping_add(state_ref(&nes.mapper.state).bank_values[6_usize] % 16),
-                ),
-                nes,
-            );
-            nes_load_prgrom_8k(
-                1_u8,
-                u16::from(
-                    prg_off.wrapping_add(state_ref(&nes.mapper.state).bank_values[7_usize] % 16),
-                ),
-                nes,
-            );
-            nes_load_prgrom_8k(2_u8, slast as u16, nes);
-            nes_load_prgrom_8k(3_u8, last as u16, nes);
+impl Mapper49 {
+    fn update_banks(&self, v: &mut MapperView<'_>) {
+        let m = &*self;
+        let prg_mode: u8 = (m.bank_select >> 6) & 1;
+        let chr_mode: u8 = (m.bank_select >> 7) & 1;
+        let outer_chr: u8 = (m.outer >> 6) & 0x3;
+        let outer_prg: u8 = (m.outer >> 4) & 0x3;
+        let mmc3_mode: u8 = m.outer & 0x1;
+        let mut prg_off: u8 = outer_prg.wrapping_mul(16);
+        let mut chr_off: u8 = outer_chr.wrapping_mul(32);
+        if prg_off >= self.prg_bank_count {
+            prg_off = 0_u8;
+        }
+        if chr_off >= self.chr_bank_count {
+            chr_off = 0_u8;
+        }
+        if mmc3_mode == 0 {
+            v.load_prgrom_8k(0_u8, u16::from(prg_off.wrapping_add(12)));
+            v.load_prgrom_8k(1_u8, u16::from(prg_off.wrapping_add(13)));
+            v.load_prgrom_8k(2_u8, u16::from(prg_off.wrapping_add(14)));
+            v.load_prgrom_8k(3_u8, u16::from(prg_off.wrapping_add(15)));
         } else {
-            nes_load_prgrom_8k(0_u8, slast as u16, nes);
-            nes_load_prgrom_8k(
+            let last: u8 = prg_off.wrapping_add(15);
+            let slast: u8 = prg_off.wrapping_add(14);
+            if prg_mode == 0 {
+                v.load_prgrom_8k(
+                    0_u8,
+                    u16::from(prg_off.wrapping_add(self.bank_values[6_usize] % 16)),
+                );
+                v.load_prgrom_8k(
+                    1_u8,
+                    u16::from(prg_off.wrapping_add(self.bank_values[7_usize] % 16)),
+                );
+                v.load_prgrom_8k(2_u8, slast as u16);
+                v.load_prgrom_8k(3_u8, last as u16);
+            } else {
+                v.load_prgrom_8k(0_u8, slast as u16);
+                v.load_prgrom_8k(
+                    1_u8,
+                    u16::from(prg_off.wrapping_add(self.bank_values[7_usize] % 16)),
+                );
+                v.load_prgrom_8k(
+                    2_u8,
+                    u16::from(prg_off.wrapping_add(self.bank_values[6_usize] % 16)),
+                );
+                v.load_prgrom_8k(3_u8, last as u16);
+            }
+        }
+        if self.chr_bank_count == 0 {
+            return;
+        }
+        let cs: u8 = 32_u8;
+        if chr_mode == 0 {
+            v.load_chrrom_1k(
+                0_u8,
+                u16::from(chr_off.wrapping_add((self.bank_values[0_usize] & 0xfe) % cs)),
+            );
+            v.load_chrrom_1k(
                 1_u8,
-                u16::from(
-                    prg_off.wrapping_add(state_ref(&nes.mapper.state).bank_values[7_usize] % 16),
-                ),
-                nes,
+                u16::from(chr_off.wrapping_add((self.bank_values[0_usize] | 0x1) % cs)),
             );
-            nes_load_prgrom_8k(
+            v.load_chrrom_1k(
                 2_u8,
-                u16::from(
-                    prg_off.wrapping_add(state_ref(&nes.mapper.state).bank_values[6_usize] % 16),
-                ),
-                nes,
+                u16::from(chr_off.wrapping_add((self.bank_values[1_usize] & 0xfe) % cs)),
             );
-            nes_load_prgrom_8k(3_u8, last as u16, nes);
-        }
+            v.load_chrrom_1k(
+                3_u8,
+                u16::from(chr_off.wrapping_add((self.bank_values[1_usize] | 0x1) % cs)),
+            );
+            v.load_chrrom_1k(4_u8, (chr_off + self.bank_values[2] % cs) as u16);
+            v.load_chrrom_1k(5_u8, (chr_off + self.bank_values[3] % cs) as u16);
+            v.load_chrrom_1k(6_u8, (chr_off + self.bank_values[4] % cs) as u16);
+            v.load_chrrom_1k(7_u8, (chr_off + self.bank_values[5] % cs) as u16);
+        } else {
+            v.load_chrrom_1k(0_u8, (chr_off + self.bank_values[2] % cs) as u16);
+            v.load_chrrom_1k(1_u8, (chr_off + self.bank_values[3] % cs) as u16);
+            v.load_chrrom_1k(2_u8, (chr_off + self.bank_values[4] % cs) as u16);
+            v.load_chrrom_1k(3_u8, (chr_off + self.bank_values[5] % cs) as u16);
+            v.load_chrrom_1k(
+                4_u8,
+                u16::from(chr_off.wrapping_add((self.bank_values[0_usize] & 0xfe) % cs)),
+            );
+            v.load_chrrom_1k(
+                5_u8,
+                u16::from(chr_off.wrapping_add((self.bank_values[0_usize] | 0x1) % cs)),
+            );
+            v.load_chrrom_1k(
+                6_u8,
+                u16::from(chr_off.wrapping_add((self.bank_values[1_usize] & 0xfe) % cs)),
+            );
+            v.load_chrrom_1k(
+                7_u8,
+                u16::from(chr_off.wrapping_add((self.bank_values[1_usize] | 0x1) % cs)),
+            );
+        };
     }
-    if state_ref(&nes.mapper.state).chr_bank_count == 0 {
-        return;
-    }
-    let cs: u8 = 32_u8;
-    if chr_mode == 0 {
-        nes_load_chrrom_1k(
-            0_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[0_usize] & 0xfe) % cs),
-            ),
-            nes,
-        );
-        nes_load_chrrom_1k(
-            1_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[0_usize] | 0x1) % cs),
-            ),
-            nes,
-        );
-        nes_load_chrrom_1k(
-            2_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[1_usize] & 0xfe) % cs),
-            ),
-            nes,
-        );
-        nes_load_chrrom_1k(
-            3_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[1_usize] | 0x1) % cs),
-            ),
-            nes,
-        );
-        nes_load_chrrom_1k(
-            4_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[2] % cs) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            5_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[3] % cs) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            6_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[4] % cs) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            7_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[5] % cs) as u16,
-            nes,
-        );
-    } else {
-        nes_load_chrrom_1k(
-            0_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[2] % cs) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            1_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[3] % cs) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            2_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[4] % cs) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            3_u8,
-            (chr_off + state_ref(&nes.mapper.state).bank_values[5] % cs) as u16,
-            nes,
-        );
-        nes_load_chrrom_1k(
-            4_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[0_usize] & 0xfe) % cs),
-            ),
-            nes,
-        );
-        nes_load_chrrom_1k(
-            5_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[0_usize] | 0x1) % cs),
-            ),
-            nes,
-        );
-        nes_load_chrrom_1k(
-            6_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[1_usize] & 0xfe) % cs),
-            ),
-            nes,
-        );
-        nes_load_chrrom_1k(
-            7_u8,
-            u16::from(
-                chr_off
-                    .wrapping_add((state_ref(&nes.mapper.state).bank_values[1_usize] | 0x1) % cs),
-            ),
-            nes,
-        );
-    };
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper49 {
-        bank_select: 0,
-        bank_values: [0; 8],
-        mirroring: 0,
-        irq_latch: 0,
-        irq_counter: 0,
-        irq_reload: 0,
-        irq_enabled: 0,
-        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,
-        outer: 0,
-    };
-    let m = state(&mut nes.mapper.state);
-    m.bank_values[6] = 0;
-    m.bank_values[7] = 1;
-    if nes.rom.chr_rom_size == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
+impl MapperHooks for Mapper49 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper49 {
+            bank_select: 0,
+            bank_values: [0; 8],
+            mirroring: 0,
+            irq_latch: 0,
+            irq_counter: 0,
+            irq_reload: 0,
+            irq_enabled: 0,
+            prg_bank_count: v.rom.prg_rom_size.wrapping_mul(2) as u8,
+            chr_bank_count: v.rom.chr_rom_size.wrapping_mul(8) as u8,
+            outer: 0,
+        };
+        let m = &mut *self;
+        m.bank_values[6] = 0;
+        m.bank_values[7] = 1;
+        if v.rom.chr_rom_size == 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        }
+        self.update_banks(v);
     }
-    mapper49_update_banks(nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    match address & 0xe001 {
-        32768 => {
-            state(&mut nes.mapper.state).bank_select = data;
-            mapper49_update_banks(nes);
-        }
-        32769 => {
-            let m = state(&mut nes.mapper.state);
-            let reg: u8 = m.bank_select & 0x7;
-            m.bank_values[reg as usize] = data;
-            mapper49_update_banks(nes);
-        }
-        40960 => {
-            state(&mut nes.mapper.state).mirroring = data & 1;
-            if nes.rom.four_screen == 0 {
-                nes_ppu_screen_mirrors(
-                    nes,
-                    if state_ref(&nes.mapper.state).mirroring != 0 {
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        match address & 0xe001 {
+            32768 => {
+                self.bank_select = data;
+                self.update_banks(v);
+            }
+            32769 => {
+                let m = &mut *self;
+                let reg: u8 = m.bank_select & 0x7;
+                m.bank_values[reg as usize] = data;
+                self.update_banks(v);
+            }
+            40960 => {
+                self.mirroring = data & 1;
+                if v.rom.four_screen == 0 {
+                    v.screen_mirrors(if self.mirroring != 0 {
                         NES_MIRROR_HORIZONTAL
                     } else {
                         NES_MIRROR_VERTICAL
-                    },
-                );
+                    });
+                }
             }
-        }
-        49152 => {
-            state(&mut nes.mapper.state).irq_latch = data;
-        }
-        49153 => {
-            state(&mut nes.mapper.state).irq_reload = 1_u8;
-        }
-        57344 => {
-            state(&mut nes.mapper.state).irq_enabled = 0_u8;
-            nes.cpu.irq_pending = 0_u8;
-        }
-        57345 => {
-            state(&mut nes.mapper.state).irq_enabled = 1_u8;
-        }
-        40961 | _ => {}
-    };
-}
-pub(crate) fn nes_mapper_sram(nes: &mut Machine, _address: u16, data: u8) {
-    state(&mut nes.mapper.state).outer = data;
-    mapper49_update_banks(nes);
-}
-pub(crate) fn nes_mapper_hsync(nes: &mut Machine) {
-    if !nes.ppu.mask.show_background() && !nes.ppu.mask.show_sprites() {
-        return;
+            49152 => {
+                self.irq_latch = data;
+            }
+            49153 => {
+                self.irq_reload = 1_u8;
+            }
+            57344 => {
+                self.irq_enabled = 0_u8;
+                v.cpu.irq_pending = 0_u8;
+            }
+            57345 => {
+                self.irq_enabled = 1_u8;
+            }
+            40961 | _ => {}
+        };
     }
-    let m = state_ref(&nes.mapper.state);
-    if m.irq_counter == 0 || m.irq_reload != 0 {
-        let m = state(&mut nes.mapper.state);
-        m.irq_counter = m.irq_latch;
-    } else {
-        let m = state(&mut nes.mapper.state);
-        m.irq_counter = m.irq_counter.wrapping_sub(1);
+
+    fn sram(&mut self, v: &mut MapperView<'_>, _address: u16, data: u8) {
+        self.outer = data;
+        self.update_banks(v);
     }
-    let m = state_ref(&nes.mapper.state);
-    if m.irq_counter == 0 && m.irq_enabled != 0 {
-        nes_cpu_irq(nes);
+
+    fn hsync(&mut self, v: &mut MapperView<'_>) {
+        if !v.ppu.mask.show_background() && !v.ppu.mask.show_sprites() {
+            return;
+        }
+        let m = &*self;
+        if m.irq_counter == 0 || m.irq_reload != 0 {
+            let m = &mut *self;
+            m.irq_counter = m.irq_latch;
+        } else {
+            let m = &mut *self;
+            m.irq_counter = m.irq_counter.wrapping_sub(1);
+        }
+        let m = &*self;
+        if m.irq_counter == 0 && m.irq_enabled != 0 {
+            v.irq();
+        }
+        self.irq_reload = 0_u8;
     }
-    state(&mut nes.mapper.state).irq_reload = 0_u8;
 }
 pub fn nes_mapper49_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M49Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M49Write);
-    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::M49Sram);
-    nes.mapper.mapper_hsync = Some(crate::hooks::HsyncHook::M49Hsync);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_sram = Some(crate::hooks::SramHook::Typed);
+    nes.mapper.mapper_hsync = Some(crate::hooks::HsyncHook::Typed);
     NES_OK
 }
