@@ -107,12 +107,12 @@ impl MapperHooks for Mapper83 {
                 if address & 1 == 0 {
                     let m = &mut *self;
                     m.irq_counter = m.irq_counter & 0xff00 | data as u16;
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 } else {
                     let m = &mut *self;
                     m.irq_counter = (m.irq_counter & 0xff) | (u16::from(data) << 8);
                     self.irq_enabled = (if self.ctrl & 0x80 != 0 { 1_u32 } else { 0_u32 }) as u8;
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 }
             } else {
                 let sub: u16 = offset.wrapping_sub(0x300);
@@ -152,7 +152,7 @@ impl MapperHooks for Mapper83 {
                 let m = &mut *self;
                 m.irq_counter = 0_u16;
                 m.irq_enabled = 0_u8;
-                v.cpu.irq_pending = 1_u8;
+                *v.irq_pending = 1_u8;
             } else {
                 self.irq_counter -= cycles;
             }
@@ -162,7 +162,7 @@ impl MapperHooks for Mapper83 {
                 let m = &mut *self;
                 m.irq_counter = 0_u16;
                 m.irq_enabled = 0_u8;
-                v.cpu.irq_pending = 1_u8;
+                *v.irq_pending = 1_u8;
             } else {
                 self.irq_counter = next as u16;
             }
@@ -170,6 +170,6 @@ impl MapperHooks for Mapper83 {
     }
 }
 pub fn nes_mapper83_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

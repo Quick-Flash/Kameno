@@ -380,8 +380,8 @@ impl<'a, H: Host> Nes<'a, H> {
         if info.region == Region::Pal {
             nes::nes_timing_set_pal(core);
         }
-        core.owned_storage = true;
-        core.bus = BusCallbacks {
+        core.cart.owned_storage = true;
+        core.cart.bus = BusCallbacks {
             host: context,
             prg_base: info.prg_rom_offset as u32,
             chr_base: if info.chr_rom_bytes == 0 {
@@ -390,12 +390,12 @@ impl<'a, H: Host> Nes<'a, H> {
                 info.chr_rom_offset as u32
             },
         };
-        core.rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
-        core.rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
-        core.rom.mapper_number = info.mapper;
-        core.rom.mirroring_type = u8::from(info.mirroring == cartridge::Mirroring::Vertical);
-        core.rom.four_screen = u8::from(info.four_screen);
-        core.rom.save_ram = u8::from(info.battery);
+        core.cart.rom.prg_rom_size = (info.prg_rom_bytes / 16384) as u16;
+        core.cart.rom.chr_rom_size = (info.chr_rom_bytes / 8192) as u16;
+        core.cart.rom.mapper_number = info.mapper;
+        core.cart.rom.mirroring_type = u8::from(info.mirroring == cartridge::Mirroring::Vertical);
+        core.cart.rom.four_screen = u8::from(info.four_screen);
+        core.cart.rom.save_ram = u8::from(info.battery);
         nes_cpu::nes_cpu_init(core);
         // Same PRG-then-CHR CRC as legacy lookup, fetched through paged Host.
         let mut crc = 0xffff_ffff;
@@ -409,7 +409,7 @@ impl<'a, H: Host> Nes<'a, H> {
             }
         }
         nes_rom::nes_romdb_apply(core, crc ^ 0xffff_ffff);
-        let mapper = core.rom.mapper_number;
+        let mapper = core.cart.rom.mapper_number;
         let mut info = info;
         info.mapper = mapper;
         info.region = if core.timing.frame_rate == 50 {
@@ -461,7 +461,7 @@ impl<'a, H: Host> Nes<'a, H> {
         unsafe(link_section = ".nes_ramfunc.instance.set_buttons")
     )]
     pub fn set_buttons(&mut self, buttons: u16) {
-        self.core.cpu.joypad.buttons = crate::registers::ControllerButtons::from_bits(buttons);
+        self.core.joypad.buttons = crate::registers::ControllerButtons::from_bits(buttons);
     }
     /// Read-only trace access to the emulator core.
     #[cfg_attr(
@@ -937,7 +937,7 @@ pub(crate) mod tests {
                 if mapper == 4 {
                     let core = &mut vm.core;
                     core.mapper_apu(0x5010, 0x8c);
-                    let crate::mapper_state::MapperState::Mapper4(state) = &core.mapper.state
+                    let crate::mapper_state::MapperState::Mapper4(state) = &core.cart.mapper.state
                     else {
                         panic!("mapper 4 is not selected");
                     };
@@ -1001,7 +1001,7 @@ pub(crate) mod tests {
         {
             let vm = storage.initialize(&context).unwrap();
             vm.set_buttons(0xffff);
-            assert_eq!(vm.context().cpu.joypad.buttons.bits(), 0xffff);
+            assert_eq!(vm.context().joypad.buttons.bits(), 0xffff);
         }
         assert_eq!(
             storage.initialize(&context).err(),
@@ -1009,7 +1009,7 @@ pub(crate) mod tests {
         );
         {
             let vm = storage.reinitialize(&context).unwrap();
-            assert_eq!(vm.context().cpu.joypad.buttons.bits(), 0);
+            assert_eq!(vm.context().joypad.buttons.bits(), 0);
         }
         storage.deinitialize();
         storage.deinitialize();

@@ -83,7 +83,7 @@ impl Mapper16 {
             },
             10 => {
                 self.irq_enable = data & 1;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 let m = &mut *self;
                 m.irq_counter = m.irq_latch;
             }
@@ -258,6 +258,6 @@ fn mapper16_eeprom_write(m: &mut Mapper16, data: u8) {
     m.eeprom_sda = sda;
 }
 pub fn nes_mapper16_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

@@ -415,12 +415,12 @@ fn state_checksum(context: &supren_nes::nes::Machine) -> u64 {
         cpu.pc as u8,
         (cpu.pc >> 8) as u8,
         cpu.status.bits(),
-        cpu.irq_counter,
-        cpu.irq_nmi,
-        cpu.irq_nmi_delay,
-        cpu.irq_pending,
+        context.irq.counter,
+        context.irq.nmi,
+        context.irq.nmi_delay,
+        context.irq.pending,
         cpu.opcode,
-        cpu.write_burst,
+        context.cart.write_burst,
         cpu.cycles as u8,
         (cpu.cycles >> 8) as u8,
     ] {
@@ -446,7 +446,12 @@ fn state_checksum(context: &supren_nes::nes::Machine) -> u64 {
     for &byte in ppu.oam.bytes() {
         ReplayHost::<false, false>::hash(&mut hash, byte);
     }
-    for offset in context.prg_offsets.into_iter().chain(context.chr_offsets) {
+    for offset in context
+        .cart
+        .prg_offsets
+        .into_iter()
+        .chain(context.cart.chr_offsets)
+    {
         for byte in offset.to_le_bytes() {
             ReplayHost::<false, false>::hash(&mut hash, byte);
         }

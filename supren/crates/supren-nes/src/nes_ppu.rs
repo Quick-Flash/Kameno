@@ -47,13 +47,13 @@ impl<'a> PpuMemoryBus<'a> {
     where
         'rom: 'b,
     {
-        let host = nes.bus.host;
-        let chr_base = nes.bus.chr_base;
+        let host = nes.cart.bus.host;
+        let chr_base = nes.cart.bus.chr_base;
         PpuMemoryBus::<'b>::new(
             &mut nes.ppu,
-            &mut nes.mapper,
-            &mut nes.rom,
-            &nes.chr_offsets,
+            &mut nes.cart.mapper,
+            &mut nes.cart.rom,
+            &nes.cart.chr_offsets,
             chr_base,
             host,
         )
@@ -293,7 +293,7 @@ pub(crate) fn nes_read_ppu_register(nes: &mut Machine, address: u16) -> u8 {
     };
     #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
     if matches!(
-        nes.mapper.state,
+        nes.cart.mapper.state,
         crate::mapper_state::MapperState::Mapper4(_)
     ) {
         nes_mapper4_ppu_address(nes, mapper_address);
@@ -398,7 +398,7 @@ pub(crate) fn nes_write_ppu_register_state(
 
 #[cfg(test)]
 pub(crate) fn nes_write_ppu_register(nes: &mut Machine, address: u16, data: u8) {
-    if nes_write_ppu_register_state(&mut nes.ppu, &mut nes.cpu.irq_nmi_delay, address, data) {
+    if nes_write_ppu_register_state(&mut nes.ppu, &mut nes.irq.nmi_delay, address, data) {
         return;
     }
     nes_write_ppu_register_mapped(nes, address, data);
@@ -431,7 +431,7 @@ pub(crate) fn nes_write_ppu_register_mapped(nes: &mut Machine, address: u16, dat
             #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
             if mapper_update
                 && matches!(
-                    nes.mapper.state,
+                    nes.cart.mapper.state,
                     crate::mapper_state::MapperState::Mapper4(_)
                 )
             {
@@ -450,7 +450,7 @@ pub(crate) fn nes_write_ppu_register_mapped(nes: &mut Machine, address: u16, dat
             let mapper_address = ppu.v.bits();
             #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
             if matches!(
-                nes.mapper.state,
+                nes.cart.mapper.state,
                 crate::mapper_state::MapperState::Mapper4(_)
             ) {
                 nes_mapper4_ppu_address(nes, mapper_address);
@@ -473,7 +473,7 @@ static NES_MIRROR_TABLE: [[u8; 4]; 6] = [
     unsafe(link_section = ".nes_ramfunc.ppu.nes_ppu_screen_mirrors")
 )]
 pub(crate) fn nes_ppu_screen_mirrors(nes: &mut Machine, mirror_type: u32) {
-    nes_ppu_screen_mirrors_parts(&nes.rom, &mut nes.ppu, mirror_type);
+    nes_ppu_screen_mirrors_parts(&nes.cart.rom, &mut nes.ppu, mirror_type);
 }
 pub(crate) fn nes_ppu_screen_mirrors_parts(
     rom: &crate::nes::RomInfo,
@@ -576,10 +576,10 @@ mod host_chr_tests {
         }));
         chr.borrow_mut().bytes[0x123] = 0x9a;
         ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
-        context.bus.host = &BUS;
+        context.cart.bus.host = &BUS;
         context.ppu.buffer = 0x45;
         context.ppu.v = crate::registers::PpuAddress::from_bits(0x0123);
-        context.rom.chr_rom_size = 1;
+        context.cart.rom.chr_rom_size = 1;
         // Install delegated CHR banks through the same loader as mapper setup.
         assert_eq!(
             crate::nes_mapper::nes_load_chrrom_8k(0, 0, &mut context),
@@ -591,7 +591,7 @@ mod host_chr_tests {
         nes_write_ppu_memory(&mut context, 0x31);
         assert_eq!(chr.borrow().writes, 0);
 
-        context.rom.chr_rom_size = 0;
+        context.cart.rom.chr_rom_size = 0;
         nes_write_ppu_memory(&mut context, 0x31);
         assert_eq!(chr.borrow().writes, 1);
         assert_eq!(chr.borrow().bytes[0x123], 0x31);
@@ -635,15 +635,15 @@ mod host_chr_tests {
         assert!(!context.ppu.scroll_latch.second_write());
 
         context.ppu.status = crate::registers::PpuStatus::from_bits(0x80);
-        context.cpu.irq_nmi_delay = 0;
+        context.irq.nmi_delay = 0;
         nes_write_ppu_register(&mut context, 0x2000, 0x80);
-        assert_eq!(context.cpu.irq_nmi_delay, 1);
-        context.cpu.irq_nmi_delay = 0;
+        assert_eq!(context.irq.nmi_delay, 1);
+        context.irq.nmi_delay = 0;
         nes_write_ppu_register(&mut context, 0x2000, 0x80);
-        assert_eq!(context.cpu.irq_nmi_delay, 0);
+        assert_eq!(context.irq.nmi_delay, 0);
         nes_write_ppu_register(&mut context, 0x2000, 0);
         nes_write_ppu_register(&mut context, 0x2000, 0x80);
-        assert_eq!(context.cpu.irq_nmi_delay, 1);
+        assert_eq!(context.irq.nmi_delay, 1);
 
         context.ppu.control = crate::registers::PpuControl::from_bits(0);
         context.ppu.v = crate::registers::PpuAddress::from_bits(0xffff);

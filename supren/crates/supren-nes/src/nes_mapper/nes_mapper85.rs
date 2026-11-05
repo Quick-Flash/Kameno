@@ -124,10 +124,10 @@ impl MapperHooks for Mapper85 {
                     let m = &mut *self;
                     m.irq_counter = m.irq_latch as u16;
                 }
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             61448 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 let m = &mut *self;
                 m.irq_enable = m.irq_enable_ack;
             }
@@ -166,7 +166,7 @@ static VRC7_MIRROR_TABLE: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 pub fn nes_mapper85_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_audio = NES_APU_EXP_VRC7 as u8;
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.mapper_audio = NES_APU_EXP_VRC7 as u8;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

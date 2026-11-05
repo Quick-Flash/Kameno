@@ -189,7 +189,7 @@ impl MapperHooks for Mapper1 {
     }
     fn write(&mut self, v: &mut MapperView<'_>, write_addr: u16, data: u8) {
         let strict: u8 = v.rom.mmc1_strict;
-        if !(data & 0x80 == 0 && v.cpu.write_burst > 1) {
+        if !(data & 0x80 == 0 && v.write_burst > 1) {
             if data & 0x80 != 0 {
                 self.shift = if strict != 0 { 0 } else { 0x10 };
                 self.shift_count = 0_u8;
@@ -260,19 +260,19 @@ mod host_chr_window_tests {
     #[test]
     fn host_chr_ram_keeps_both_mmc1_windows_as_offsets() {
         let mut context = nes::nes_init();
-        context.bus.host = &BUS;
+        context.cart.bus.host = &BUS;
 
         let (_, mut view) = context.mapper_parts();
         Mapper1::apply_chrbank(&mut view, 0, 1);
         Mapper1::apply_chrbank(&mut view, 1, 0);
 
         for index in 0..4 {
-            assert_eq!(context.chr_offsets[index], 4096 + index as u32 * 1024);
+            assert_eq!(context.cart.chr_offsets[index], 4096 + index as u32 * 1024);
             assert!(context.ppu.banks.pattern[index] == crate::nes::PpuPatternBank::Delegated);
         }
         for index in 0..4 {
             let slot = index + 4;
-            assert_eq!(context.chr_offsets[slot], index as u32 * 1024);
+            assert_eq!(context.cart.chr_offsets[slot], index as u32 * 1024);
             assert!(context.ppu.banks.pattern[slot] == crate::nes::PpuPatternBank::Delegated);
         }
 

@@ -70,10 +70,10 @@ impl MapperHooks for Mapper142 {
                 if m.irq_control & 0x2 != 0 {
                     m.irq_counter = m.irq_reload;
                 }
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             53248 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             57344 => {
                 self.selected = (data & 0x7).wrapping_sub(1);
@@ -131,6 +131,6 @@ impl MapperHooks for Mapper142 {
     }
 }
 pub fn nes_mapper142_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

@@ -16,20 +16,38 @@ pub struct Machine<'a> {
     pub nes_quit: u8,
     pub scanline: u16,
     pub cpu: Cpu,
+    pub irq: Interrupts,
     /// Internal CPU RAM exposed through the CPU bus, separate from registers.
     pub cpu_ram: [u8; 2048],
+    pub joypad: Joypad,
     pub ppu: Ppu,
     pub timing: Timing,
     pub apu: Apu,
-    pub mapper: Mapper,
     /// Native six-bit palette indices, borrowed directly by line output.
     pub nes_draw_data: [u8; 256],
-    pub bus: BusCallbacks<'a>,
+    pub cart: Cartridge<'a>,
+}
+
+/// The cartridge: its PRG window (bank tables and the instruction fetch
+/// cache), the mapper and the host that holds the ROM and RAM.
+#[repr(C)]
+pub struct Cartridge<'a> {
     /// Mapped byte offsets, including the bus's PRG/CHR storage bases.
     pub prg_offsets: [u32; 4],
     pub chr_offsets: [u32; 8],
+    pub prg_banks: [PrgBank; 4],
+    // Base zero is invalid: only immutable $8000..$ffff ROM is cached.
+    pub(crate) fetch_base: u16,
+    pub(crate) fetch_bytes: [u8; 16],
+    // Host capability is stable until reset.
+    pub(crate) prefetch_enabled: bool,
+    /// CPU writes since the current instruction began (MMC1 ignores the second
+    /// of two consecutive writes).
+    pub write_burst: u8,
     pub(crate) owned_storage: bool,
-    // Cold owned ROM/RAM buffers must not force wide offsets for CPU registers.
+    pub bus: BusCallbacks<'a>,
+    pub mapper: Mapper,
+    // Cold owned ROM/RAM buffers must not force wide offsets for hot fields.
     pub rom: RomInfo,
 }
 #[derive(Copy, Clone)]
@@ -554,7 +572,7 @@ pub enum PpuNameBank {
 
 #[cfg(test)]
 mod ppu_bank_map_tests {
-    use super::{Cpu, Machine, Ppu, PpuBankMap};
+    use super::{Cpu, Interrupts, Machine, Ppu, PpuBankMap};
     use core::mem::{align_of, offset_of, size_of};
 
     #[test]
@@ -570,14 +588,19 @@ mod ppu_bank_map_tests {
 
     #[test]
     fn cpu_ram_is_disjoint_and_adjacent_to_cpu_state() {
-        assert_eq!(size_of::<Cpu>(), 76);
+        assert_eq!(size_of::<Cpu>(), 10);
+        assert_eq!(size_of::<Interrupts>(), 4);
         assert!(offset_of!(Machine, cpu) < 32);
         assert_eq!(
-            offset_of!(Machine, cpu_ram),
+            offset_of!(Machine, irq),
             offset_of!(Machine, cpu) + size_of::<Cpu>()
         );
         assert_eq!(
-            offset_of!(Machine, ppu),
+            offset_of!(Machine, cpu_ram),
+            offset_of!(Machine, irq) + size_of::<Interrupts>()
+        );
+        assert_eq!(
+            offset_of!(Machine, joypad),
             offset_of!(Machine, cpu_ram) + 2048
         );
     }
@@ -593,20 +616,18 @@ pub struct Cpu {
     pub sp: u8,
     pub pc: u16,
     pub status: CpuStatus,
-    pub irq_counter: u8,
-    pub irq_nmi: u8,
-    pub irq_nmi_delay: u8,
-    pub irq_pending: u8,
     pub opcode: u8,
-    pub write_burst: u8,
-    // Host capability is stable until reset; uses existing padding byte.
-    pub(crate) prefetch_enabled: bool,
     pub cycles: u16,
-    // Base zero is invalid: only immutable $8000..$ffff ROM is cached.
-    pub(crate) fetch_base: u16,
-    pub(crate) fetch_bytes: [u8; 16],
-    pub prg_banks: [PrgBank; 4],
-    pub joypad: Joypad,
+}
+
+/// Interrupt lines shared by the CPU, PPU, APU and mapper.
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Interrupts {
+    pub counter: u8,
+    pub nmi: u8,
+    pub nmi_delay: u8,
+    pub pending: u8,
 }
 
 #[derive(Copy, Clone)]
@@ -743,14 +764,14 @@ pub(crate) unsafe fn nes_init_in_place(destination: *mut Machine<'_>) {
     // mapper register structs contain only those same fields.
     unsafe { core::ptr::write_bytes(destination, 0, 1) };
     unsafe {
-        core::ptr::addr_of_mut!((*destination).cpu.prg_banks).write([PrgBank::Unmapped; 4]);
+        core::ptr::addr_of_mut!((*destination).cart.prg_banks).write([PrgBank::Unmapped; 4]);
         core::ptr::addr_of_mut!((*destination).ppu.banks).write(PpuBankMap {
             pattern: [PpuPatternBank::Delegated; 8],
             nametable: [PpuNameBank::Vram(0); 4],
         });
-        core::ptr::addr_of_mut!((*destination).bus).write(BusCallbacks::empty());
+        core::ptr::addr_of_mut!((*destination).cart.bus).write(BusCallbacks::empty());
         crate::nes_mapper::nes_mapper_initialize_empty_in_place(core::ptr::addr_of_mut!(
-            (*destination).mapper
+            (*destination).cart.mapper
         ));
     }
     // SAFETY: all fields are valid after explicit writes above. Integer and
@@ -803,7 +824,7 @@ pub(crate) fn nes_palette_generate(nes: &mut Machine) {
     unsafe(link_section = ".nes_ramfunc.nes.nes_mapper_ppu_tile_fetch")
 )]
 fn nes_mapper_ppu_tile_fetch(nes: &mut Machine, tile: u8, address: u16) {
-    if tile >= nes.mapper.mapper_ppu_tile_min && tile <= nes.mapper.mapper_ppu_tile_max {
+    if tile >= nes.cart.mapper.mapper_ppu_tile_min && tile <= nes.cart.mapper.mapper_ppu_tile_max {
         nes.mapper_ppu(address);
     }
 }
@@ -814,8 +835,8 @@ fn nes_mapper_ppu_tile_fetch(nes: &mut Machine, tile: u8, address: u16) {
 )]
 fn nes_capture_host_chr_row(nes: &mut Machine, slot: u8, pattern: u8, row: u8) -> Option<(u8, u8)> {
     let core = &*nes;
-    let host = core.bus.host;
-    let offset = core.chr_offsets[usize::from(slot)] + u32::from(pattern & 0x3f) * 16;
+    let host = core.cart.bus.host;
+    let offset = core.cart.chr_offsets[usize::from(slot)] + u32::from(pattern & 0x3f) * 16;
     let bytes = host.chr_read_row(offset + u32::from(row));
     Some((bytes as u8, (bytes >> 8) as u8))
 }
@@ -885,8 +906,8 @@ mod host_mmc2_render_tests {
             reads: Vec::new(),
         }));
         ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
-        context.bus.host = &BUS;
-        context.rom.chr_rom_size = 4;
+        context.cart.bus.host = &BUS;
+        context.cart.rom.chr_rom_size = 4;
         nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
         nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
         for bank in &mut (*context).ppu.banks.pattern {
@@ -896,11 +917,11 @@ mod host_mmc2_render_tests {
         context.ppu.ppu_vram[0][0] = 0xfd;
         context.ppu.ppu_vram[0][1] = 0xfe;
 
-        context.rom.mapper_number = 9;
+        context.cart.rom.mapper_number = 9;
         assert_eq!(crate::nes_mapper::nes_load_mapper(&mut context), 0);
         nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
         nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
-        context.mapper.state =
+        context.cart.mapper.state =
             crate::mapper_state::MapperState::Mapper9(crate::nes_mapper::nes_mapper9::Mapper9 {
                 prg: 0,
                 creg: [0, 1, 2, 3],
@@ -957,7 +978,7 @@ fn nes_extended_bg_tile(
     #[cfg(feature = "mapper-all")]
     let ex_offset = usize::from(tile_y) * 32 + usize::from(tile_x);
     #[cfg(feature = "mapper-all")]
-    let ex_byte = match &nes.mapper.state {
+    let ex_byte = match &nes.cart.mapper.state {
         crate::mapper_state::MapperState::Mapper5(state) => state.exram[ex_offset],
         _ => 0,
     };
@@ -967,7 +988,7 @@ fn nes_extended_bg_tile(
         0
     };
     let ex_bank =
-        (u16::from(ex_byte & 0x3f) | (u16::from(nes.mapper.mapper_chr_hi) << 6)) % ex_4k_banks;
+        (u16::from(ex_byte & 0x3f) | (u16::from(nes.cart.mapper.mapper_chr_hi) << 6)) % ex_4k_banks;
     let row = nes_extended_bg_row(nes, ex_bank, pattern_id, dy);
     (row, ((ex_byte >> 6) & 0x3) << 2)
 }
@@ -983,9 +1004,10 @@ fn nes_extended_bg_row(
         .wrapping_add(u32::from(pattern_id) << 4)
         .wrapping_add(u32::from(fine_y));
     let bytes = nes
+        .cart
         .bus
         .host
-        .chr_read_row(nes.bus.chr_base.wrapping_add(address));
+        .chr_read_row(nes.cart.bus.chr_base.wrapping_add(address));
     Some((bytes as u8, (bytes >> 8) as u8))
 }
 // Each nibble becomes four byte masks, MSB pixel first. Keep hot lookup data
@@ -1524,16 +1546,16 @@ mod initialization_tests {
     #[test]
     fn context_starts_with_explicit_empty_hooks_and_bank_maps() {
         let core = nes_init();
-        assert_eq!(core.bus.host.prg_read(0), 0xff);
-        assert_eq!(core.bus.prg_base, 0);
-        assert_eq!(core.bus.chr_base, 0);
-        assert!(!core.mapper.cpu_clock_armed);
+        assert_eq!(core.cart.bus.host.prg_read(0), 0xff);
+        assert_eq!(core.cart.bus.prg_base, 0);
+        assert_eq!(core.cart.bus.chr_base, 0);
+        assert!(!core.cart.mapper.cpu_clock_armed);
         assert!(matches!(
-            core.mapper.state,
+            core.cart.mapper.state,
             crate::mapper_state::MapperState::None
         ));
         assert!(
-            core.cpu
+            core.cart
                 .prg_banks
                 .iter()
                 .all(|bank| matches!(bank, PrgBank::Unmapped))
@@ -1591,11 +1613,11 @@ fn nes_background_line<const CAPTURE: bool>(
         let attr_y_offset = 960 + usize::from(tile_y >> 2) * 8;
         let attr_y_shift = (tile_y & 2) << 1;
         #[cfg(feature = "mapper-all")]
-        let exram_enabled = matches!(&nes.mapper.state, crate::mapper_state::MapperState::Mapper5(state) if state.exram_mode == 1);
+        let exram_enabled = matches!(&nes.cart.mapper.state, crate::mapper_state::MapperState::Mapper5(state) if state.exram_mode == 1);
         #[cfg(not(feature = "mapper-all"))]
         let exram_enabled = false;
-        let ex_4k_banks = if exram_enabled && nes.rom.chr_rom_size != 0 {
-            nes.rom.chr_rom_size.wrapping_mul(2)
+        let ex_4k_banks = if exram_enabled && nes.cart.rom.chr_rom_size != 0 {
+            nes.cart.rom.chr_rom_size.wrapping_mul(2)
         } else {
             0_u16
         };
@@ -2203,11 +2225,11 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
             }; 8],
         };
         let line_mask = nes.ppu.mask.bits();
-        let use_line_job = nes.bus.host.supports_line_jobs();
+        let use_line_job = nes.cart.bus.host.supports_line_jobs();
         // The job is built where the host will read it (its queue slot), or
         // here for lines the host builds no slot for.
         let slot = if use_line_job {
-            nes.bus.host.line_job_slot(nes.scanline)
+            nes.cart.bus.host.line_job_slot(nes.scanline)
         } else {
             None
         };
@@ -2262,7 +2284,7 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
             }
         }
         let deferred = if use_line_job {
-            let host = nes.bus.host;
+            let host = nes.cart.bus.host;
             let job = &mut *job;
             job.mask = line_mask;
             job.palette_indexes = nes.ppu.palette_indexes;
@@ -2286,7 +2308,7 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
         };
         if !deferred {
             let scanline = nes.scanline;
-            let host = nes.bus.host;
+            let host = nes.cart.bus.host;
             host.draw_line(nes, scanline, &draw_target, line_mask);
             nes.nes_draw_data = draw_target;
         }
@@ -2345,7 +2367,7 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
     #[cfg(feature = "mapper-all")]
     nes.mapper_vsync();
     if nes.ppu.control.nmi_enabled() {
-        nes.cpu.irq_nmi = 1_u8;
+        nes.irq.nmi = 1_u8;
     }
     let mut i: u8 = 0_u8;
     while i < nes.timing.vblank_lines {
@@ -2365,7 +2387,7 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
         dot_remainder = dot_remainder.wrapping_sub(nes.timing.remainder_mod);
         scanline_ticks_2 = scanline_ticks_2.wrapping_add(1);
     }
-    if nes.rom.mapper_number == 4 {
+    if nes.cart.rom.mapper_number == 4 {
         // MMC3 approximation includes pre-render A12 rise at scanline split.
         nes_opcode(nes, u16::from(nes.timing.line_split));
         nes.mapper_hsync();
@@ -2379,7 +2401,7 @@ fn finish_frame(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
     if nes.ppu.mask.show_background() || nes.ppu.mask.show_sprites() {
         nes.ppu.v = crate::registers::PpuAddress::from_bits(nes.ppu.t.bits());
     }
-    let host = nes.bus.host;
+    let host = nes.cart.bus.host;
     host.frame(nes);
     dot_remainder
 }

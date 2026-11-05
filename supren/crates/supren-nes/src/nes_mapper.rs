@@ -65,8 +65,8 @@ pub(crate) fn nes_load_mapper(nes: &mut Machine) -> i32 {
     nes.mapper_deinit();
     // SAFETY: prior mapper teardown ran above; reset is in place and preserves
     // mapper state layout without constructing a large temporary.
-    unsafe { nes_mapper_reset_in_place(&mut nes.mapper) };
-    nes.mapper.state.select(nes.rom.mapper_number);
+    unsafe { nes_mapper_reset_in_place(&mut nes.cart.mapper) };
+    nes.cart.mapper.state.select(nes.cart.rom.mapper_number);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
     init_selected_mapper(nes)
 }
@@ -95,7 +95,7 @@ macro_rules! define_mapper_modules {
         /// mapper this build doesn't include.
         #[inline(always)]
         fn init_selected_mapper(nes: &mut Machine) -> i32 {
-            match nes.rom.mapper_number {
+            match nes.cart.rom.mapper_number {
                 $( #[cfg($cfg)] $num => load_mapper!(nes, $module, $load $(($setup))?), )*
                 _ => NES_ERROR,
             }

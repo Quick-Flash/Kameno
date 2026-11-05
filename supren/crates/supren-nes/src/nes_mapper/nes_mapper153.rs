@@ -104,7 +104,7 @@ impl MapperHooks for Mapper153 {
                 let m = &mut *self;
                 m.irq_enabled = data & 0x1;
                 m.irq_counter = m.irq_reload;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             11 => {
                 let m = &mut *self;
@@ -154,6 +154,6 @@ fn mapper153_rebuild_prg_bank_select(m: &mut Mapper153) {
     m.prg_bank_select = sel & 0x10;
 }
 pub fn nes_mapper153_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

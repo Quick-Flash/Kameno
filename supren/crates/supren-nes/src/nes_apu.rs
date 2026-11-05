@@ -309,7 +309,8 @@ fn nes_apu_play(nes: &mut Machine) {
     nes.apu.noise.lfsr_acc = noi_acc;
     nes.apu.noise.lfsr = lfsr;
     if seg == 3 {
-        nes.bus
+        nes.cart
+            .bus
             .host
             .audio(&nes.apu.sample_buffer[..nes.timing.samples_per_frame as usize]);
     }
@@ -317,7 +318,7 @@ fn nes_apu_play(nes: &mut Machine) {
 #[inline]
 fn nes_apu_render_expansion(nes: &mut Machine) {
     let apu = &mut nes.apu;
-    let mapper_audio = nes.mapper.mapper_audio;
+    let mapper_audio = nes.cart.mapper.mapper_audio;
     let seg: u16 = u16::from(apu.segment & 3);
     let sample_start: u16 = (seg as i32 * nes.timing.samples_per_frame as i32 / 4_i32) as u16;
     let sample_end: u16 =
@@ -1563,7 +1564,7 @@ mod frame_counter_audio_tests {
         let mut core = nes::nes_init();
         nes::nes_timing_set_ntsc(&mut core);
         nes_apu_init(&mut *core);
-        core.bus = crate::bus::BusCallbacks {
+        core.cart.bus = crate::bus::BusCallbacks {
             host: &AUDIO_COUNTER,
             ..crate::bus::BusCallbacks::empty()
         };

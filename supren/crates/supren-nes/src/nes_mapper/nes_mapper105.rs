@@ -39,7 +39,7 @@ impl Mapper105 {
             let m = &mut *self;
             m.irq_enabled = 0_u8;
             m.irq_counter = 0_u32;
-            v.cpu.irq_pending = 0_u8;
+            *v.irq_pending = 0_u8;
         } else {
             self.irq_enabled = 1_u8;
         }
@@ -132,6 +132,6 @@ impl MapperHooks for Mapper105 {
     }
 }
 pub fn nes_mapper105_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

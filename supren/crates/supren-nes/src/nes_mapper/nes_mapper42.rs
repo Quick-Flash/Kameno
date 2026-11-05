@@ -67,7 +67,7 @@ impl MapperHooks for Mapper42 {
                 m.irq_counter = 0_u16;
             } else {
                 self.irq_enable = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
         }
     }
@@ -85,6 +85,6 @@ impl MapperHooks for Mapper42 {
     }
 }
 pub fn nes_mapper42_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

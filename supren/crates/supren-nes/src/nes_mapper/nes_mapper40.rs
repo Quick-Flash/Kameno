@@ -50,7 +50,7 @@ impl MapperHooks for Mapper40 {
                 let m = &mut *self;
                 m.irq_enable = 0_u8;
                 m.irq_counter = 0_u16;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             40960 => {
                 let m = &mut *self;
@@ -78,6 +78,6 @@ impl MapperHooks for Mapper40 {
     }
 }
 pub fn nes_mapper40_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

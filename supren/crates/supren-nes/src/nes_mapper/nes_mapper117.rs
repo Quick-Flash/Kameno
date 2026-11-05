@@ -96,7 +96,7 @@ impl MapperHooks for Mapper117 {
                     self.irq_reload_value = data;
                 }
                 49154 => {
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 }
                 49155 => {
                     let m = &mut *self;
@@ -105,7 +105,7 @@ impl MapperHooks for Mapper117 {
                 }
                 57344 => {
                     self.irq_enabled = data & 0x1;
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 }
                 _ => {}
             }

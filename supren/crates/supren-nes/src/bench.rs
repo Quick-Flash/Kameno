@@ -532,7 +532,7 @@ mod tests {
                     1 => (0xc000..0xc200).contains(&core.cpu.pc),
                     _ => (0xe000..0xe200).contains(&core.cpu.pc),
                 },
-            mapper_number: core.rom.mapper_number,
+            mapper_number: core.cart.rom.mapper_number,
             zero_page: [core.cpu_ram[0], core.cpu_ram[1], core.cpu_ram[2]],
             sprite_poll_progressed: core.cpu_ram[0] != 0,
             sprite_oam_initialized: core.cpu_ram[0x200..0x204] == [16, 1, 0, 8]

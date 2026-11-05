@@ -87,18 +87,18 @@ impl MapperHooks for Mapper17 {
             }
             17665 => {
                 self.irq_enable = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             17666 => {
                 let m = &mut *self;
                 m.irq_count = m.irq_count & 0xff00 | u32::from(data);
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             17667 => {
                 let m = &mut *self;
                 m.irq_count = m.irq_count & 0xff | (u32::from(data) << 8);
                 m.irq_enable = 1_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             17668 => {
                 self.prg[0_usize] = data;
@@ -155,6 +155,6 @@ impl MapperHooks for Mapper17 {
     }
 }
 pub fn nes_mapper17_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

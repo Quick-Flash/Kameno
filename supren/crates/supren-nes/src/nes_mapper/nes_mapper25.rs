@@ -146,15 +146,15 @@ impl MapperHooks for Mapper25 {
                 self.write_chr(v, reg, data);
             }
             61440 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 m.irq_latch = (m.irq_latch & 0xf0) | (data & 0x0f);
             }
             61441 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 m.irq_latch = (m.irq_latch & 0x0f) | ((data & 0x0f) << 4);
             }
             61442 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 m.irq_cycle_accum = 0_u16;
                 m.irq_counter = m.irq_latch;
                 m.irq_cycle_mode = data & 0x4;
@@ -162,7 +162,7 @@ impl MapperHooks for Mapper25 {
                 m.irq_enable_ack = data & 1;
             }
             61443 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 m.irq_enable = m.irq_enable_ack;
             }
             _ => {}
@@ -204,6 +204,6 @@ static VRC4D_MIRROR_TABLE: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 pub fn nes_mapper25_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

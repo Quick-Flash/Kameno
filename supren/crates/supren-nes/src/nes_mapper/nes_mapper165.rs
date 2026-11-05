@@ -148,7 +148,7 @@ impl MapperHooks for Mapper165 {
             }
             57344 => {
                 self.irq_enabled = 0;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             57345 => {
                 self.irq_enabled = 1;
@@ -191,7 +191,7 @@ impl MapperHooks for Mapper165 {
     }
 }
 pub fn nes_mapper165_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_ppu_tile_min = 0xfd_u8;
-    nes.mapper.mapper_ppu_tile_max = 0xfe_u8;
+    nes.cart.mapper.mapper_ppu_tile_min = 0xfd_u8;
+    nes.cart.mapper.mapper_ppu_tile_max = 0xfe_u8;
     NES_OK
 }

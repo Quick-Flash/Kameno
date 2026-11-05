@@ -99,7 +99,7 @@ impl MapperHooks for Mapper24 {
             61440 => match address & 0x3 {
                 0 => {
                     m.irq_latch = data;
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 }
                 1 => {
                     m.irq_cycle_accum = 0_u16;
@@ -109,10 +109,10 @@ impl MapperHooks for Mapper24 {
                     if data & 0x2 != 0 {
                         m.irq_counter = m.irq_latch;
                     }
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 }
                 2 => {
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                     m.irq_enable = m.irq_enable_ack;
                 }
                 _ => {}
@@ -150,7 +150,7 @@ static VRC6_MIRROR_TABLE: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 pub fn nes_mapper24_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
-    nes.mapper.mapper_audio = NES_APU_EXP_VRC6 as u8;
+    nes.cart.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.mapper_audio = NES_APU_EXP_VRC6 as u8;
     NES_OK
 }

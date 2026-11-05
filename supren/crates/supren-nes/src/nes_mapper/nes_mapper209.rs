@@ -160,7 +160,7 @@ impl MapperHooks for Mapper209 {
                     if m.irq_enable != 0 {
                         m.irq_counter = m.irq_latch;
                     } else {
-                        v.cpu.irq_pending = 0_u8;
+                        *v.irq_pending = 0_u8;
                     }
                 }
                 1 => {
@@ -168,7 +168,7 @@ impl MapperHooks for Mapper209 {
                 }
                 3 => {
                     m.irq_enable = 0_u8;
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 }
                 2 | _ => {}
             },

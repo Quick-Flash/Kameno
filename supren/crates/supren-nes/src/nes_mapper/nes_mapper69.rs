@@ -120,7 +120,7 @@ impl MapperHooks for Mapper69 {
                 let m = &mut *self;
                 m.irq_timer_en = (data >> 7) & 1;
                 m.irq_counter_en = data & 1;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             14 => {
                 let m = &mut *self;
@@ -161,7 +161,7 @@ impl MapperHooks for Mapper69 {
     }
 }
 pub fn nes_mapper69_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
-    nes.mapper.mapper_audio = NES_APU_EXP_S5B as u8;
+    nes.cart.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.mapper_audio = NES_APU_EXP_S5B as u8;
     NES_OK
 }

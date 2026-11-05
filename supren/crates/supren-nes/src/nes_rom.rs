@@ -151,7 +151,7 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
 }
 
 pub(crate) fn nes_rom_apply_mirror_override(nes: &mut Machine) {
-    match nes.rom.mirror_override {
+    match nes.cart.rom.mirror_override {
         1 => {
             nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
         }
@@ -503,7 +503,7 @@ static ROMDB: [RomdbEntry; 37] = [
     },
 ];
 pub(crate) fn nes_romdb_apply(nes: &mut Machine, crc: u32) {
-    nes.rom.rom_crc = crc;
+    nes.cart.rom.rom_crc = crc;
     let mut i: usize = 0_usize;
     while i < ::core::mem::size_of::<[RomdbEntry; 37]>()
         .wrapping_div(::core::mem::size_of::<RomdbEntry>())
@@ -512,11 +512,11 @@ pub(crate) fn nes_romdb_apply(nes: &mut Machine, crc: u32) {
             if ROMDB[i].pal != 0 {
                 nes_timing_set_pal(nes);
             }
-            nes.rom.mapper_number = ROMDB[i].mapper;
-            nes.rom.vrc4d = ROMDB[i].vrc4d;
-            nes.rom.mirror_override = ROMDB[i].mirror;
-            nes.rom.mmc1_strict = ROMDB[i].mmc1_strict;
-            nes.rom.prg_ram = ROMDB[i].prg_ram;
+            nes.cart.rom.mapper_number = ROMDB[i].mapper;
+            nes.cart.rom.vrc4d = ROMDB[i].vrc4d;
+            nes.cart.rom.mirror_override = ROMDB[i].mirror;
+            nes.cart.rom.mmc1_strict = ROMDB[i].mmc1_strict;
+            nes.cart.rom.prg_ram = ROMDB[i].prg_ram;
             return;
         }
         i = i.wrapping_add(1);
@@ -554,9 +554,9 @@ mod mapper_prg_rom_tests {
     /// A 256 KiB-PRG core with `mapper` loaded and initialised.
     fn core(mapper: u16) -> alloc::boxed::Box<Machine<'static>> {
         let mut core = nes_init();
-        core.bus.host = &HOST;
-        core.rom.prg_rom_size = 16;
-        core.rom.mapper_number = mapper;
+        core.cart.bus.host = &HOST;
+        core.cart.rom.prg_rom_size = 16;
+        core.cart.rom.mapper_number = mapper;
         assert_eq!(nes_load_mapper(&mut core), 0);
         core.mapper_init();
         core
@@ -642,10 +642,10 @@ mod mapper_prg_rom_tests {
                 // (a zero page count); that is not a pattern-bank finding.
                 let loaded = std::panic::catch_unwind(|| {
                     let mut core = nes_init();
-                    core.bus.host = &HOST;
-                    core.rom.prg_rom_size = 16;
-                    core.rom.chr_rom_size = chr_rom_size;
-                    core.rom.mapper_number = mapper;
+                    core.cart.bus.host = &HOST;
+                    core.cart.rom.prg_rom_size = 16;
+                    core.cart.rom.chr_rom_size = chr_rom_size;
+                    core.cart.rom.mapper_number = mapper;
                     // Table entries without a `load` function aren't loadable.
                     if nes_load_mapper(&mut core) != 0 {
                         return true;

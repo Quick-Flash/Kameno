@@ -44,7 +44,7 @@ impl Mapper18 {
     }
     fn reload_irq(&mut self, v: &mut MapperView<'_>) {
         let m = &mut *self;
-        v.cpu.irq_pending = 0_u8;
+        *v.irq_pending = 0_u8;
         m.irq_counter = m.irq_latch;
     }
 }
@@ -110,7 +110,7 @@ impl MapperHooks for Mapper18 {
                     self.reload_irq(v);
                 }
                 1 => {
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                     if data & 0x8 != 0 {
                         m.irq_mask = 0xf_u16;
                     } else if data & 0x4 != 0 {
@@ -161,6 +161,6 @@ impl MapperHooks for Mapper18 {
     }
 }
 pub fn nes_mapper18_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

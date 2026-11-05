@@ -89,7 +89,7 @@ impl MapperHooks for Mapper67 {
                 let m = &mut *self;
                 m.irq_enable = (data >> 4) & 1;
                 m.irq_latch = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             59392 => match data & 3 {
                 0 => {
@@ -126,6 +126,6 @@ impl MapperHooks for Mapper67 {
     }
 }
 pub fn nes_mapper67_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

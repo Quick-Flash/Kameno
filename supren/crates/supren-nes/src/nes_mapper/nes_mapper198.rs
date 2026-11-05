@@ -193,7 +193,7 @@ impl MapperHooks for Mapper198 {
             }
             57344 => {
                 m.irq_enabled = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             57345 => {
                 m.irq_enabled = 1_u8;

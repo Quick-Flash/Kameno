@@ -63,7 +63,7 @@ impl MapperHooks for Mapper73 {
             53248 => {
                 let m = &mut *self;
                 m.irq_enable = m.irq_enable_after_ack;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 if self.irq_enable_after_ack != 0 {
                     let m = &mut *self;
                     m.irq_counter = m.irq_latch;
@@ -102,6 +102,6 @@ impl MapperHooks for Mapper73 {
     }
 }
 pub fn nes_mapper73_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

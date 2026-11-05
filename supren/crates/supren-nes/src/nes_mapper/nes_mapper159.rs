@@ -113,7 +113,7 @@ impl MapperHooks for Mapper159 {
                 let m = &mut *self;
                 m.irq_enable = data & 0x1;
                 m.irq_counter = m.irq_latch;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             11 => {
                 let m = &mut *self;
@@ -212,6 +212,6 @@ fn mapper159_eeprom_write(m: &mut Mapper159, data: u8) {
     m.eeprom_sda = sda;
 }
 pub fn nes_mapper159_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

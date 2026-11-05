@@ -103,18 +103,18 @@ impl MapperHooks for Mapper6 {
             }
             17665 => {
                 self.irq_enabled = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             17666 => {
                 let m = &mut *self;
                 m.irq_counter = m.irq_counter & 0xff00 | u16::from(data);
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             17667 => {
                 let m = &mut *self;
                 m.irq_counter = m.irq_counter & 0x00ff | (u16::from(data) << 8);
                 m.irq_enabled = 1_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             _ => {}
         };
@@ -134,6 +134,6 @@ impl MapperHooks for Mapper6 {
     }
 }
 pub fn nes_mapper6_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     0_i32
 }

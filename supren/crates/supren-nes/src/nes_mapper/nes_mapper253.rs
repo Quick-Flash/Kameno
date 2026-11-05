@@ -117,15 +117,15 @@ impl MapperHooks for Mapper253 {
                 self.sync(v);
             }
             61440 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 m.irq_latch = m.irq_latch & 0xf0 | data & 0xf;
             }
             61444 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 m.irq_latch = m.irq_latch & 0xf | (data & 0xf) << 4;
             }
             61448 => {
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
                 m.irq_clock = 0_u32;
                 m.irq_counter = m.irq_latch as u16;
                 m.irq_enable = (if data & 2 != 0 { 1_u32 } else { 0_u32 }) as u8;
@@ -154,6 +154,6 @@ impl MapperHooks for Mapper253 {
     }
 }
 pub fn nes_mapper253_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

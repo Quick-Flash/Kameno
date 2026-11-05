@@ -51,6 +51,27 @@ and per-mapper `state()` helpers gone; dispatch is `#[inline(never)]`
   subset. The copy's alignment still depends on `Machine`'s layout.
 - Device check pending (no SWD probe).
 
+## Phase 4 task 9 slices (2026-11-05)
+
+`Machine` is split into components that are borrowed on their own. Each slice
+is a commit `NES components: <slice>`; M33 bench in instructions per frame
+(`bg / spr / apu / mmc1 / mmc3`), digests and states identical every time.
+Task 8 final for reference: 4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
+5,101,134, `ramfunc` 26,722 bytes.
+
+| Slice | bg | spr | apu | mmc1 | mmc3 | ramfunc |
+| ----- | -: | --: | --: | ---: | ---: | ------: |
+| cartridge | 4,730,291 | 5,442,660 | 4,785,172 | 6,272,463 | 5,059,075 | 26,910 |
+
+- **cartridge**: `Cartridge` (PRG window with the fetch cache, CHR offsets,
+  `write_burst`, host bases, `Mapper`, `RomInfo`) and `Interrupts` leave `Cpu`
+  and `Machine`; `Joypad` is its own `Machine` field. `Cpu` is registers only
+  (10 bytes). `MapperView` lost its `cpu: &mut Cpu` for `irq_pending`,
+  `prg_banks`, `fetch_base` and `write_burst`; the `mapper_*` dispatch methods
+  are on `Cartridge` and take `MapperLinks` (IRQ line, PPU, and APU and
+  scanline in the all-mapper build). `Machine::mapper_*` are one-line wrappers
+  for the system glue.
+
 ## Phase 1 outcome (2026-11-04)
 
 Phase 1 is done:

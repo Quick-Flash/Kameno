@@ -79,6 +79,6 @@ impl MapperHooks for Mapper210 {
     }
 }
 pub fn nes_mapper210_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
+    nes.cart.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

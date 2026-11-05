@@ -12,11 +12,23 @@ use crate::bus::BusHost;
 use crate::mapper_state::MapperState;
 #[cfg(feature = "mapper-all")]
 use crate::nes::Apu;
-use crate::nes::{Cpu, Machine, Mapper, Ppu, PpuPatternBank, PrgBank, RomInfo};
+use crate::nes::{Cartridge, Interrupts, Machine, Mapper, Ppu, PpuPatternBank, PrgBank, RomInfo};
 use crate::nes_mapper::NES_STREAM_ERR_READ;
 
+/// What a mapper hook can reach outside the cartridge.
+pub(crate) struct MapperLinks<'a> {
+    pub irq: &'a mut Interrupts,
+    pub ppu: &'a mut Ppu,
+    #[cfg(feature = "mapper-all")]
+    pub apu: &'a mut Apu,
+    /// The scanline being emulated.
+    #[cfg(feature = "mapper-all")]
+    pub scanline: u16,
+}
+
 /// Everything a mapper hook can touch besides its own registers: the loaded
-/// ROM's description, the PRG/CHR bank tables, and the CPU, PPU and APU.
+/// ROM's description, the PRG/CHR bank tables, the CPU's IRQ line and the PPU
+/// and APU.
 pub(crate) struct MapperView<'a> {
     pub rom: &'a RomInfo,
     /// Start of PRG and CHR storage on the bus.
@@ -30,7 +42,14 @@ pub(crate) struct MapperView<'a> {
     pub scanline: u16,
     pub prg_offsets: &'a mut [u32; 4],
     pub chr_offsets: &'a mut [u32; 8],
-    pub cpu: &'a mut Cpu,
+    /// The CPU's IRQ line (`Interrupts::pending`).
+    pub irq_pending: &'a mut u8,
+    /// The PRG window's bank kinds; `fetch_base` is the CPU's instruction
+    /// fetch cache, which a bank change invalidates.
+    pub prg_banks: &'a mut [PrgBank; 4],
+    pub fetch_base: &'a mut u16,
+    /// CPU writes since the current instruction began.
+    pub write_burst: u8,
     pub ppu: &'a mut Ppu,
     // The boards that use these (expansion audio, MMC5's CHR high bits) are
     // not in the firmware's mapper subset.
@@ -47,11 +66,14 @@ pub(crate) struct MapperView<'a> {
     pub cpu_clock: &'a mut bool,
 }
 
-impl<'a> Machine<'a> {
-    /// Splits the machine into the active mapper's registers and a view of the
-    /// rest, so a hook can borrow both.
+impl<'a> Cartridge<'a> {
+    /// Splits the cartridge into the active mapper's registers and a view of
+    /// the rest, so a hook can borrow both.
     #[inline(always)]
-    pub(crate) fn mapper_parts<'b>(&'b mut self) -> (&'b mut MapperState, MapperView<'b>) {
+    pub(crate) fn mapper_parts<'b>(
+        &'b mut self,
+        links: MapperLinks<'b>,
+    ) -> (&'b mut MapperState, MapperView<'b>) {
         let Mapper {
             state,
             cpu_clock_armed,
@@ -68,13 +90,16 @@ impl<'a> Machine<'a> {
             #[cfg(feature = "mapper-all")]
             host: self.bus.host,
             #[cfg(feature = "mapper-all")]
-            scanline: self.scanline,
+            scanline: links.scanline,
             prg_offsets: &mut self.prg_offsets,
             chr_offsets: &mut self.chr_offsets,
-            cpu: &mut self.cpu,
-            ppu: &mut self.ppu,
+            irq_pending: &mut links.irq.pending,
+            prg_banks: &mut self.prg_banks,
+            fetch_base: &mut self.fetch_base,
+            write_burst: self.write_burst,
+            ppu: links.ppu,
             #[cfg(feature = "mapper-all")]
-            apu: &mut self.apu,
+            apu: links.apu,
             #[cfg(feature = "mapper-all")]
             chr_hi: mapper_chr_hi,
             #[cfg(feature = "mapper-all")]
@@ -85,12 +110,12 @@ impl<'a> Machine<'a> {
     }
 }
 
-impl Machine<'_> {
+impl Cartridge<'_> {
     /// Runs the active mapper's `init` hook. Kept out of line: inlined, each
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[inline(never)]
-    pub(crate) fn mapper_init(&mut self) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_init(&mut self, links: MapperLinks<'_>) {
+        let (state, mut view) = self.mapper_parts(links);
         state.init(&mut view)
     }
 
@@ -98,16 +123,16 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(feature = "mapper-all")]
     #[inline(never)]
-    pub(crate) fn mapper_vsync(&mut self) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_vsync(&mut self, links: MapperLinks<'_>) {
+        let (state, mut view) = self.mapper_parts(links);
         state.vsync(&mut view)
     }
 
     /// Runs the active mapper's `hsync` hook. Kept out of line: inlined, each
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[inline(never)]
-    pub(crate) fn mapper_hsync(&mut self) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_hsync(&mut self, links: MapperLinks<'_>) {
+        let (state, mut view) = self.mapper_parts(links);
         state.hsync(&mut view)
     }
 
@@ -115,24 +140,24 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(test)]
     #[inline(never)]
-    pub(crate) fn mapper_state_reapply(&mut self) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_state_reapply(&mut self, links: MapperLinks<'_>) {
+        let (state, mut view) = self.mapper_parts(links);
         state.state_reapply(&mut view)
     }
 
     /// Runs the active mapper's `write` hook. Kept out of line: inlined, each
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[inline(never)]
-    pub(crate) fn mapper_write(&mut self, address: u16, data: u8) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_write(&mut self, links: MapperLinks<'_>, address: u16, data: u8) {
+        let (state, mut view) = self.mapper_parts(links);
         state.write(&mut view, address, data)
     }
 
     /// Runs the active mapper's `apu` hook. Kept out of line: inlined, each
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[inline(never)]
-    pub(crate) fn mapper_apu(&mut self, address: u16, data: u8) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_apu(&mut self, links: MapperLinks<'_>, address: u16, data: u8) {
+        let (state, mut view) = self.mapper_parts(links);
         state.apu(&mut view, address, data)
     }
 
@@ -140,16 +165,16 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(feature = "mapper-all")]
     #[inline(never)]
-    pub(crate) fn mapper_read_apu(&mut self, address: u16) -> u8 {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_read_apu(&mut self, links: MapperLinks<'_>, address: u16) -> u8 {
+        let (state, mut view) = self.mapper_parts(links);
         state.read_apu(&mut view, address)
     }
 
     /// Runs the active mapper's `cpu_clock` hook. Kept out of line: inlined, each
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[inline(never)]
-    pub(crate) fn mapper_cpu_clock(&mut self, cycles: u16) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_cpu_clock(&mut self, links: MapperLinks<'_>, cycles: u16) {
+        let (state, mut view) = self.mapper_parts(links);
         state.cpu_clock(&mut view, cycles)
     }
 
@@ -157,8 +182,8 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(feature = "mapper-all")]
     #[inline(never)]
-    pub(crate) fn mapper_render_screen(&mut self, mode: u8) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_render_screen(&mut self, links: MapperLinks<'_>, mode: u8) {
+        let (state, mut view) = self.mapper_parts(links);
         state.render_screen(&mut view, mode)
     }
 
@@ -166,12 +191,14 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(any(feature = "mapper-all", test))]
     #[inline(never)]
-    pub(crate) fn mapper_deinit(&mut self) {
+    pub(crate) fn mapper_deinit(&mut self, links: MapperLinks<'_>) {
         #[cfg(test)]
         crate::instance::tests::count_mapper_deinit();
+        #[cfg(not(feature = "mapper-all"))]
+        let _ = links;
         #[cfg(feature = "mapper-all")]
         {
-            let (state, mut view) = self.mapper_parts();
+            let (state, mut view) = self.mapper_parts(links);
             state.deinit(&mut view)
         }
     }
@@ -180,8 +207,8 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(feature = "mapper-all")]
     #[inline(never)]
-    pub(crate) fn mapper_io_write(&mut self, address: u16, data: u8) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_io_write(&mut self, links: MapperLinks<'_>, address: u16, data: u8) {
+        let (state, mut view) = self.mapper_parts(links);
         state.io_write(&mut view, address, data)
     }
 
@@ -189,8 +216,8 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(feature = "mapper-all")]
     #[inline(never)]
-    pub(crate) fn mapper_sram(&mut self, address: u16, data: u8) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_sram(&mut self, links: MapperLinks<'_>, address: u16, data: u8) {
+        let (state, mut view) = self.mapper_parts(links);
         state.sram(&mut view, address, data)
     }
 
@@ -198,8 +225,8 @@ impl Machine<'_> {
     /// hook site would carry a `match` over every mapper (`docs/ram-code.md`).
     #[cfg(feature = "mapper-all")]
     #[inline(never)]
-    pub(crate) fn mapper_read_sram(&mut self, address: u16) -> Option<u8> {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_read_sram(&mut self, links: MapperLinks<'_>, address: u16) -> Option<u8> {
+        let (state, mut view) = self.mapper_parts(links);
         state.read_sram(&mut view, address)
     }
 
@@ -209,9 +236,127 @@ impl Machine<'_> {
     // MMC3's A12); small enough for the NES RAM image.
     #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.hooks.ppu"))]
     #[inline(never)]
-    pub(crate) fn mapper_ppu(&mut self, address: u16) {
-        let (state, mut view) = self.mapper_parts();
+    pub(crate) fn mapper_ppu(&mut self, links: MapperLinks<'_>, address: u16) {
+        let (state, mut view) = self.mapper_parts(links);
         state.ppu(&mut view, address)
+    }
+}
+
+impl<'a> Machine<'a> {
+    /// The cartridge and the rest of the machine its mapper hooks reach.
+    #[inline(always)]
+    fn mapper_links<'b>(&'b mut self) -> (&'b mut Cartridge<'a>, MapperLinks<'b>) {
+        (
+            &mut self.cart,
+            MapperLinks {
+                irq: &mut self.irq,
+                ppu: &mut self.ppu,
+                #[cfg(feature = "mapper-all")]
+                apu: &mut self.apu,
+                #[cfg(feature = "mapper-all")]
+                scanline: self.scanline,
+            },
+        )
+    }
+
+    #[inline(always)]
+    pub(crate) fn mapper_init(&mut self) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_init(links)
+    }
+
+    #[cfg(feature = "mapper-all")]
+    #[inline(always)]
+    pub(crate) fn mapper_vsync(&mut self) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_vsync(links)
+    }
+
+    #[inline(always)]
+    pub(crate) fn mapper_hsync(&mut self) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_hsync(links)
+    }
+
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) fn mapper_state_reapply(&mut self) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_state_reapply(links)
+    }
+
+    #[inline(always)]
+    pub(crate) fn mapper_write(&mut self, address: u16, data: u8) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_write(links, address, data)
+    }
+
+    #[inline(always)]
+    pub(crate) fn mapper_apu(&mut self, address: u16, data: u8) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_apu(links, address, data)
+    }
+
+    #[cfg(feature = "mapper-all")]
+    #[inline(always)]
+    pub(crate) fn mapper_read_apu(&mut self, address: u16) -> u8 {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_read_apu(links, address)
+    }
+
+    #[inline(always)]
+    pub(crate) fn mapper_cpu_clock(&mut self, cycles: u16) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_cpu_clock(links, cycles)
+    }
+
+    #[cfg(feature = "mapper-all")]
+    #[inline(always)]
+    pub(crate) fn mapper_render_screen(&mut self, mode: u8) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_render_screen(links, mode)
+    }
+
+    /// The active mapper's registers and a view of the rest.
+    #[inline(always)]
+    pub(crate) fn mapper_parts<'b>(&'b mut self) -> (&'b mut MapperState, MapperView<'b>) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_parts(links)
+    }
+
+    #[cfg(any(feature = "mapper-all", test))]
+    #[inline(always)]
+    pub(crate) fn mapper_deinit(&mut self) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_deinit(links)
+    }
+
+    #[cfg(feature = "mapper-all")]
+    #[inline(always)]
+    pub(crate) fn mapper_io_write(&mut self, address: u16, data: u8) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_io_write(links, address, data)
+    }
+
+    #[cfg(feature = "mapper-all")]
+    #[inline(always)]
+    pub(crate) fn mapper_sram(&mut self, address: u16, data: u8) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_sram(links, address, data)
+    }
+
+    #[cfg(feature = "mapper-all")]
+    #[inline(always)]
+    pub(crate) fn mapper_read_sram(&mut self, address: u16) -> Option<u8> {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_read_sram(links, address)
+    }
+
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.hooks.ppu"))]
+    #[inline(always)]
+    pub(crate) fn mapper_ppu(&mut self, address: u16) {
+        let (cart, links) = self.mapper_links();
+        cart.mapper_ppu(links, address)
     }
 }
 
@@ -231,10 +376,10 @@ impl MapperView<'_> {
         let offset = 8192_u32 * u32::from(src);
         let mapped = self.prg_base + offset;
         if self.prg_offsets[usize::from(des)] != mapped {
-            self.cpu.fetch_base = 0;
+            *self.fetch_base = 0;
         }
         self.prg_offsets[usize::from(des)] = mapped;
-        self.cpu.prg_banks[usize::from(des)] = PrgBank::Unmapped;
+        self.prg_banks[usize::from(des)] = PrgBank::Unmapped;
         crate::nes_mapper::NES_STREAM_OK
     }
 
@@ -357,7 +502,7 @@ impl MapperView<'_> {
     /// `None` when that window is not a readable ROM or buffer bank.
     #[cfg(feature = "mapper-all")]
     pub(crate) fn prg_bank_byte(&self, bank: usize, offset: usize) -> Option<u8> {
-        crate::nes_cpu::nes_prg_bank_slice_parts(&self.cpu.prg_banks, &[], bank)?
+        crate::nes_cpu::nes_prg_bank_slice_parts(&self.prg_banks, &[], bank)?
             .get(offset)
             .copied()
     }
@@ -373,7 +518,7 @@ impl MapperView<'_> {
     #[cfg(feature = "mapper-all")]
     #[inline]
     pub(crate) fn irq(&mut self) {
-        self.cpu.irq_pending = 1_u8;
+        *self.irq_pending = 1_u8;
     }
 }
 

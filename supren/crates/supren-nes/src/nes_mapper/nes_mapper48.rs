@@ -150,7 +150,7 @@ impl MapperHooks for Mapper48 {
             49154 => {
                 let m = &mut *self;
                 m.irq_counter = m.irq_latch;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             49155 => {
                 self.irq_enabled = 1_u8;

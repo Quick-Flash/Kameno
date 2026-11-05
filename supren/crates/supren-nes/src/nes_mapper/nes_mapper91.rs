@@ -73,11 +73,11 @@ impl MapperHooks for Mapper91 {
                 let m = &mut *self;
                 m.irq_enable = 0_u8;
                 m.irq_counter = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             28675 => {
                 self.irq_enable = 1_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             _ => {}
         };

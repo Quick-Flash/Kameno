@@ -725,8 +725,8 @@ mod tests {
         // Includes the 16-byte fetch line/tag, four banks, and controller state.
         assert_eq!(core::mem::size_of::<crate::nes::PrgBank>(), 8);
         assert_eq!(core::mem::align_of::<crate::nes::PrgBank>(), 4);
-        assert_eq!(core::mem::offset_of!(crate::nes::Cpu, prg_banks), 36);
-        assert_eq!(core::mem::size_of::<crate::nes::Cpu>(), 76);
-        assert_eq!(core::mem::align_of::<crate::nes::Cpu>(), 4);
+        assert_eq!(core::mem::offset_of!(crate::nes::Cartridge, prg_banks), 48);
+        assert_eq!(core::mem::size_of::<crate::nes::Cpu>(), 10);
+        assert_eq!(core::mem::align_of::<crate::nes::Cpu>(), 2);
     }
 }

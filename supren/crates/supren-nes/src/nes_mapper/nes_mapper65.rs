@@ -74,7 +74,7 @@ impl MapperHooks for Mapper65 {
             }
             36867 => {
                 self.irq_enable = (if data & 0x80 != 0 { 1_u32 } else { 0_u32 }) as u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             36868 => {
                 let m = &mut *self;
@@ -114,6 +114,6 @@ impl MapperHooks for Mapper65 {
     }
 }
 pub fn nes_mapper65_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

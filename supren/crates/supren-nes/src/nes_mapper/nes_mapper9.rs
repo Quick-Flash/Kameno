@@ -113,7 +113,7 @@ impl MapperHooks for Mapper9 {
     }
 }
 pub fn nes_mapper9_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_ppu_tile_min = 0xfd_u8;
-    nes.mapper.mapper_ppu_tile_max = 0xfe_u8;
+    nes.cart.mapper.mapper_ppu_tile_min = 0xfd_u8;
+    nes.cart.mapper.mapper_ppu_tile_max = 0xfe_u8;
     NES_OK
 }

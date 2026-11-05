@@ -72,15 +72,19 @@ unsafe fn core_mut<'vm, 'host, H: Host>(
 // Mapper tables below assert logical bank positions. Runtime tables include
 // the host's file-header base so byte callbacks need no repeated addition.
 fn prg_bank_offsets(core: &nes::Machine<'_>) -> [u32; 4] {
-    core.prg_offsets.map(|offset| offset - core.bus.prg_base)
+    core.cart
+        .prg_offsets
+        .map(|offset| offset - core.cart.bus.prg_base)
 }
 
 fn chr_bank_offsets(core: &nes::Machine<'_>) -> [u32; 8] {
-    core.chr_offsets.map(|offset| offset - core.bus.chr_base)
+    core.cart
+        .chr_offsets
+        .map(|offset| offset - core.cart.bus.chr_base)
 }
 
 fn mapper4<'a>(core: &'a nes::Machine<'_>) -> &'a crate::nes_mapper::nes_mapper4::Mapper4 {
-    match &core.mapper.state {
+    match &core.cart.mapper.state {
         crate::mapper_state::MapperState::Mapper4(mapper) => mapper,
         _ => panic!("mapper 4 is not selected"),
     }
@@ -102,15 +106,15 @@ fn mirror_slots(core: &nes::Machine<'_>) -> [usize; 4] {
 fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
     with_mapper(0, |nes| unsafe {
         let core = core_mut(nes);
-        let prg_base = core.bus.prg_base;
-        let chr_base = core.bus.chr_base;
+        let prg_base = core.cart.bus.prg_base;
+        let chr_base = core.cart.bus.chr_base;
 
-        core.rom.prg_rom_size = 16;
+        core.cart.rom.prg_rom_size = 16;
         assert_eq!(
             nes_mapper::nes_load_prgrom_8k(3, 31, core),
             nes_mapper::NES_STREAM_OK
         );
-        assert_eq!(core.prg_offsets[3] - prg_base, 31 * 8192);
+        assert_eq!(core.cart.prg_offsets[3] - prg_base, 31 * 8192);
         assert_eq!(
             nes_mapper::nes_load_prgrom_16k(1, 15, core),
             nes_mapper::NES_STREAM_OK
@@ -125,19 +129,19 @@ fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
             [28 * 8192, 29 * 8192, 30 * 8192, 31 * 8192]
         );
 
-        core.rom.prg_rom_size = 0;
+        core.cart.rom.prg_rom_size = 0;
         assert_eq!(
             nes_mapper::nes_load_prgrom_8k(0, 7, core),
             nes_mapper::NES_STREAM_OK
         );
-        assert_eq!(core.prg_offsets[0] - prg_base, 0);
+        assert_eq!(core.cart.prg_offsets[0] - prg_base, 0);
 
-        core.rom.chr_rom_size = 32;
+        core.cart.rom.chr_rom_size = 32;
         assert_eq!(
             nes_mapper::nes_load_chrrom_1k(7, 255, core),
             nes_mapper::NES_STREAM_OK
         );
-        assert_eq!(core.chr_offsets[7] - chr_base, 255 * 1024);
+        assert_eq!(core.cart.chr_offsets[7] - chr_base, 255 * 1024);
         assert_eq!(
             nes_mapper::nes_load_chrrom_4k(1, 63, core),
             nes_mapper::NES_STREAM_OK
@@ -169,21 +173,21 @@ fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
             ]
         );
 
-        let previous_offsets = core.chr_offsets;
+        let previous_offsets = core.cart.chr_offsets;
         let previous_banks = core.ppu.banks.pattern;
         assert_eq!(
             nes_mapper::nes_load_chrrom_4k(2, 0, core),
             nes_mapper::NES_STREAM_ERR_READ
         );
-        assert_eq!(core.chr_offsets, previous_offsets);
+        assert_eq!(core.cart.chr_offsets, previous_offsets);
         assert!(core.ppu.banks.pattern == previous_banks);
 
-        core.rom.chr_rom_size = 0;
+        core.cart.rom.chr_rom_size = 0;
         assert_eq!(
             nes_mapper::nes_load_chrrom_1k(7, 99, core),
             nes_mapper::NES_STREAM_OK
         );
-        assert_eq!(core.chr_offsets[7] - chr_base, 7 * 1024);
+        assert_eq!(core.cart.chr_offsets[7] - chr_base, 7 * 1024);
         assert_eq!(
             nes_mapper::nes_load_chrrom_4k(1, 99, core),
             nes_mapper::NES_STREAM_OK
@@ -379,27 +383,27 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
         assert_eq!(mapper4(core).irq_counter, 1);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
         assert_eq!(mapper4(core).a12_low_cycles, 0);
-        assert!(core.mapper.cpu_clock_armed);
+        assert!(core.cart.mapper.cpu_clock_armed);
         core.mapper_cpu_clock(1);
         assert_eq!(mapper4(core).a12_low_cycles, 1);
-        assert!(core.mapper.cpu_clock_armed);
+        assert!(core.cart.mapper.cpu_clock_armed);
         core.mapper_cpu_clock(1);
         assert_eq!(mapper4(core).a12_low_cycles, 2);
-        assert!(core.mapper.cpu_clock_armed);
+        assert!(core.cart.mapper.cpu_clock_armed);
         core.mapper_cpu_clock(1);
         assert_eq!(mapper4(core).a12_low_cycles, 3);
-        assert!(!core.mapper.cpu_clock_armed);
+        assert!(!core.cart.mapper.cpu_clock_armed);
         core.mapper_state_reapply();
-        assert!(!core.mapper.cpu_clock_armed);
+        assert!(!core.cart.mapper.cpu_clock_armed);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x1000);
         assert_eq!(mapper4(core).irq_counter, 0);
-        assert_eq!(core.cpu.irq_pending, 1);
-        assert!(!core.mapper.cpu_clock_armed);
+        assert_eq!(core.irq.pending, 1);
+        assert!(!core.cart.mapper.cpu_clock_armed);
         nes_mapper::nes_mapper4::nes_mapper4_ppu_address(core, 0x0000);
         assert_eq!(mapper4(core).a12_low_cycles, 0);
-        assert!(core.mapper.cpu_clock_armed);
+        assert!(core.cart.mapper.cpu_clock_armed);
         core.mapper_state_reapply();
-        assert!(core.mapper.cpu_clock_armed);
+        assert!(core.cart.mapper.cpu_clock_armed);
     });
 }
 

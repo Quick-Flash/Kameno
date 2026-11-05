@@ -25,7 +25,7 @@ impl Mapper31 {
         }
     }
     fn sync_banks(&self, v: &mut MapperView<'_>) {
-        for (bank, source) in v.cpu.prg_banks.iter_mut().enumerate() {
+        for (bank, source) in v.prg_banks.iter_mut().enumerate() {
             *source = PrgBank::Mapper31(bank as u8);
         }
     }

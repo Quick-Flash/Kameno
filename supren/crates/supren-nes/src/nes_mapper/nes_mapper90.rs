@@ -205,7 +205,7 @@ impl MapperHooks for Mapper90 {
                     self.irq_enable = 1_u8;
                 } else {
                     self.irq_enable = 0_u8;
-                    v.cpu.irq_pending = 0_u8;
+                    *v.irq_pending = 0_u8;
                 }
             }
             49153 => {
@@ -215,7 +215,7 @@ impl MapperHooks for Mapper90 {
             }
             49154 => {
                 self.irq_enable = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             49155 => {
                 self.irq_enable = 1_u8;
@@ -379,6 +379,6 @@ static JY_MIRROR_TABLE: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 pub fn nes_mapper90_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

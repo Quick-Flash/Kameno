@@ -339,7 +339,7 @@ impl MapperHooks for Mapper5 {
                     result |= 0x40;
                 }
                 self.irq_pending = 0;
-                v.cpu.irq_pending = 0;
+                *v.irq_pending = 0;
                 return result;
             }
             20997 => {
@@ -399,6 +399,6 @@ impl MapperHooks for Mapper5 {
 }
 
 pub fn nes_mapper5_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_audio = NES_APU_EXP_MMC5 as u8;
+    nes.cart.mapper.mapper_audio = NES_APU_EXP_MMC5 as u8;
     NES_OK
 }

@@ -131,13 +131,13 @@ impl MapperHooks for Mapper252 {
                     if m.irq_enable != 0 {
                         m.irq_counter = m.irq_latch;
                     } else {
-                        v.cpu.irq_pending = 0_u8;
+                        *v.irq_pending = 0_u8;
                     }
                 }
             }
             61440 => {
                 m.irq_enable = data & 0x1;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             _ => {}
         };
@@ -157,6 +157,6 @@ impl MapperHooks for Mapper252 {
     }
 }
 pub fn nes_mapper252_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

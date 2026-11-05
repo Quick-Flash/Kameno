@@ -382,7 +382,7 @@ impl MapperHooks for Mapper176 {
             }
             57344 => {
                 self.irq_enabled = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             57345 => {
                 self.irq_enabled = 1_u8;
@@ -433,6 +433,6 @@ fn mapper176_wram_bank(wram_config_enabled: u8, wram_bank_select: u8) -> u8 {
     }
 }
 pub fn nes_mapper176_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

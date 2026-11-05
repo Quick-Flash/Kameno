@@ -290,9 +290,9 @@ fn run_case(
     cpu.y = initial.y;
     cpu.status = crate::registers::CpuStatus::from_bits(initial.p);
     cpu.cycles = 0;
-    cpu.irq_nmi = 0;
-    cpu.irq_nmi_delay = 0;
-    cpu.irq_pending = 0;
+    nes.irq.nmi = 0;
+    nes.irq.nmi_delay = 0;
+    nes.irq.pending = 0;
     nes.apu.irq_line = 0;
 
     // One instruction: the loop runs while 1 > cycles, then subtracts 1.

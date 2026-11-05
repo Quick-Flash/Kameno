@@ -181,7 +181,7 @@ impl MapperHooks for Mapper4 {
             }
             57344 => {
                 self.irq_enabled = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             57345 => {
                 self.irq_enabled = 1_u8;
@@ -194,7 +194,7 @@ impl MapperHooks for Mapper4 {
         if !v.ppu.mask.show_background() && !v.ppu.mask.show_sprites() {
             return;
         }
-        self.clock_irq(&mut v.cpu.irq_pending);
+        self.clock_irq(&mut v.irq_pending);
     }
 
     fn cpu_clock(&mut self, v: &mut MapperView<'_>, cycles: u16) {
@@ -221,11 +221,11 @@ impl MapperHooks for Mapper4 {
 pub(crate) fn nes_mapper4_ppu_address(nes: &mut Machine, address: u16) {
     let (state, v) = nes.mapper_parts();
     if let crate::mapper_state::MapperState::Mapper4(m) = state {
-        m.ppu_address(&mut v.cpu.irq_pending, v.cpu_clock, address);
+        m.ppu_address(v.irq_pending, v.cpu_clock, address);
     }
 }
 
 pub fn nes_mapper4_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }

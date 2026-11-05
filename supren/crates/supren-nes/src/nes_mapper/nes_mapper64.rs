@@ -143,7 +143,7 @@ impl MapperHooks for Mapper64 {
             }
             57344 => {
                 self.irq_enable = 0_u8;
-                v.cpu.irq_pending = 0_u8;
+                *v.irq_pending = 0_u8;
             }
             57345 => {
                 self.irq_enable = 1_u8;
@@ -187,6 +187,6 @@ impl MapperHooks for Mapper64 {
     }
 }
 pub fn nes_mapper64_init(nes: &mut Machine) -> i32 {
-    nes.mapper.cpu_clock_armed = true;
+    nes.cart.mapper.cpu_clock_armed = true;
     NES_OK
 }
