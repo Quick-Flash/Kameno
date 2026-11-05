@@ -40,11 +40,11 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper171_apply(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0xf000_u32 {
+    if address < 0xf000 {
         return;
     }
     let m = state(&mut nes.nes_mapper.state);
-    if address as u32 & 0xf080_u32 == 0xf000_u32 {
+    if address & 0xf080 == 0xf000 {
         m.chr[0_usize] = data;
     } else {
         m.chr[1_usize] = data;

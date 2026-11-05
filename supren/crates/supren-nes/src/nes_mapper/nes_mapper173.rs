@@ -33,39 +33,31 @@ pub struct mapper173_t {
 pub const NES_OK: i32 = 0_i32;
 fn mapper173_update_banks(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
-    let mut prg32: u8 = (state.prg_bank_count as u32).wrapping_div(4_u32) as u8;
-    let mut chr8: u8 = (state.chr_bank_count as u32).wrapping_div(8_u32) as u8;
-    if prg32 as u32 == 0_u32 {
+    let mut prg32: u8 = state.prg_bank_count / 4;
+    let mut chr8: u8 = state.chr_bank_count / 8;
+    if prg32 == 0 {
         prg32 = 1_u8;
     }
-    if chr8 as u32 == 0_u32 {
+    if chr8 == 0 {
         chr8 = 1_u8;
     }
-    nes_load_prgrom_32k(
-        0_u8,
-        ((state.regs[1_usize] as i32 >> 2_u32) % prg32 as i32) as u16,
-        nes,
-    );
-    nes_load_chrrom_8k(
-        0_u8,
-        ((state.regs[0_usize] as i32 >> 2_u32) % chr8 as i32) as u8 as u16,
-        nes,
-    );
+    nes_load_prgrom_32k(0_u8, u16::from((state.regs[1_usize] >> 2) % prg32), nes);
+    nes_load_chrrom_8k(0_u8, u16::from((state.regs[0_usize] >> 2) % chr8), nes);
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper173_t {
         regs: [0; 4],
         reg_sel: 0,
-        prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
-        chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
+        prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
+        chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8) as u8,
     };
     mapper173_update_banks(nes);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0xff_u32 == 0_u32 {
-        state(&mut nes.nes_mapper.state).reg_sel = (data as u32 & 0x3_u32) as u8;
-    } else if address as u32 & 0xff_u32 == 0x1_u32 {
-        let d: u8 = (data as i32 >> 1_u32 | (data as i32) << 7_u32) as u8;
+    if address & 0xff == 0 {
+        state(&mut nes.nes_mapper.state).reg_sel = data & 0x3;
+    } else if address & 0xff == 0x1 {
+        let d: u8 = data.rotate_right(1);
         let m = state(&mut nes.nes_mapper.state);
         let reg_sel = m.reg_sel;
         m.regs[reg_sel as usize] = d;
@@ -74,7 +66,7 @@ pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, _address: u16) -> u8 {
     let d: u8 = state_ref(&nes.nes_mapper.state).regs[0_usize];
-    ((d as i32) << 1_u32 | d as i32 >> 7_u32) as u8
+    d.rotate_left(1)
 }
 pub fn nes_mapper173_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M173Init);

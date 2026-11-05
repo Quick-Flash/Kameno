@@ -33,30 +33,28 @@ pub const NES_OK: i32 = 0_i32;
 fn mapper162_update_banks(nes: &mut nes) {
     let mut page: u16;
     let m = state_ref(&nes.nes_mapper.state);
-    match m.regs[3_usize] as u32 & 0x5_u32 {
+    match m.regs[3_usize] & 0x5 {
         0 => {
-            page = (m.regs[0_usize] as u32 & 0xc_u32
-                | m.regs[1_usize] as u32 & 0x2_u32
-                | (m.regs[2_usize] as u32 & 0xf_u32) << 4_i32) as u16;
+            page = u16::from(m.regs[0_usize]) & 0xc
+                | u16::from(m.regs[1_usize]) & 0x2
+                | (u16::from(m.regs[2_usize]) & 0xf) << 4;
         }
         1 => {
-            page = (m.regs[0_usize] as u32 & 0xc_u32 | (m.regs[2_usize] as u32 & 0xf_u32) << 4_i32)
-                as u16;
+            page = u16::from(m.regs[0_usize]) & 0xc | (u16::from(m.regs[2_usize]) & 0xf) << 4;
         }
         4 => {
-            page = (m.regs[0_usize] as u32 & 0xe_u32
-                | (m.regs[1_usize] as i32 >> 1_i32) as u32 & 0x1_u32
-                | (m.regs[2_usize] as u32 & 0xf_u32) << 4_i32) as u16;
+            page = u16::from(m.regs[0_usize]) & 0xe
+                | (u16::from(m.regs[1_usize]) >> 1) & 0x1
+                | (u16::from(m.regs[2_usize]) & 0xf) << 4;
         }
         _ => {
-            page = (m.regs[0_usize] as u32 & 0xf_u32 | (m.regs[2_usize] as u32 & 0xf_u32) << 4_i32)
-                as u16;
+            page = u16::from(m.regs[0_usize]) & 0xf | (u16::from(m.regs[2_usize]) & 0xf) << 4;
         }
     }
-    if m.prg_page_count as u32 != 0_u32 {
-        page = (page as i32 % m.prg_page_count as i32) as u16;
+    if m.prg_page_count != 0 {
+        page %= m.prg_page_count;
     }
-    nes_load_prgrom_16k(0_u8, (page as u32).wrapping_mul(2_u32) as u16, nes);
+    nes_load_prgrom_16k(0_u8, page.wrapping_mul(2), nes);
     nes_load_prgrom_16k(
         1_u8,
         (page as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u16,
@@ -70,8 +68,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         prg_page_count: 0,
         chr_page_count: 0,
     };
-    state(&mut nes.nes_mapper.state).prg_page_count =
-        (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
+    state(&mut nes.nes_mapper.state).prg_page_count = nes.nes_rom.prg_rom_size / 2;
     state(&mut nes.nes_mapper.state).chr_page_count = nes.nes_rom.chr_rom_size;
     let m = state(&mut nes.nes_mapper.state);
     m.regs[0_usize] = 3_u8;
@@ -81,8 +78,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper162_update_banks(nes);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    state(&mut nes.nes_mapper.state).regs[((address as i32 >> 8_i32) as u32 & 0x3_u32) as usize] =
-        data;
+    state(&mut nes.nes_mapper.state).regs[usize::from((address >> 8) & 0x3)] = data;
     mapper162_update_banks(nes);
 }
 pub fn nes_mapper162_init(nes: &mut nes) -> i32 {

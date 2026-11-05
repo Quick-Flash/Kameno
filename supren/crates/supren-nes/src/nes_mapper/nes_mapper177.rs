@@ -21,10 +21,10 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    nes_load_prgrom_32k(0_u8, (data as i32 & 0x1f_i32) as u16, nes);
+    nes_load_prgrom_32k(0_u8, u16::from(data & 0x1f), nes);
     nes_ppu_screen_mirrors(
         nes,
-        (if data as i32 & 0x20_i32 != 0 {
+        (if data & 0x20 != 0 {
             NES_MIRROR_HORIZONTAL as i32
         } else {
             NES_MIRROR_VERTICAL as i32

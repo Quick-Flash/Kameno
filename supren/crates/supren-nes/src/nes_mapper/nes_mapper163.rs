@@ -43,17 +43,16 @@ pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
 fn mapper163_sync_prg(nes: &mut nes) {
     let m = state_ref(&nes.nes_mapper.state);
-    let prg: u8 =
-        (m.reg[0_usize] as u32 & 0xf_u32 | (m.reg[2_usize] as u32 & 0xf_u32) << 4_u32) as u8;
-    let mut prg_count: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
-    if prg_count as u32 == 0_u32 {
+    let prg: u8 = m.reg[0_usize] & 0xf | (m.reg[2_usize] & 0xf) << 4;
+    let mut prg_count: u16 = nes.nes_rom.prg_rom_size / 2;
+    if prg_count == 0 {
         prg_count = 1_u16;
     }
-    nes_load_prgrom_32k(0_u8, (prg as u16 as i32 % prg_count as i32) as u16, nes);
+    nes_load_prgrom_32k(0_u8, prg as u16 % prg_count, nes);
 }
 fn mapper163_select_chr_page(nes: &mut nes, des: u8, bank: u8) {
     let mut i: u8 = 0_u8;
-    while (i as u32) < 4_u32 {
+    while i < 4 {
         let slot = (des as u32).wrapping_mul(4_u32).wrapping_add(i as u32) as usize;
         nes.chr_offsets[slot] = (u32::from(bank) * 4096) + u32::from(i) * 1024;
         nes.nes_ppu.banks.pattern[slot] = crate::nes::PpuPatternBank::Delegated;
@@ -65,7 +64,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         reg: [0; 5],
         toggle: 1,
     };
-    if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_4k(0_u8, 0_u16, nes);
         nes_load_chrrom_4k(1_u8, 0_u16, nes);
     } else {
@@ -76,30 +75,30 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if (address as u32) < 0x5000_u32 {
+    if address < 0x5000 {
         return;
     }
     let m = state(&mut nes.nes_mapper.state);
-    if address as u32 == 0x5101_u32 {
-        if m.reg[4_usize] as u32 != 0_u32 && data as u32 == 0_u32 {
-            m.toggle = (m.toggle as u32 ^ 1_u32) as u8;
+    if address == 0x5101 {
+        if m.reg[4_usize] != 0 && data == 0 {
+            m.toggle ^= 1;
         }
         m.reg[4_usize] = data;
         return;
     }
-    if address as u32 == 0x5100_u32 && data as u32 == 6_u32 {
-        let mut prg_count: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
-        if prg_count as u32 == 0_u32 {
+    if address == 0x5100 && data == 6 {
+        let mut prg_count: u16 = nes.nes_rom.prg_rom_size / 2;
+        if prg_count == 0 {
             prg_count = 1_u16;
         }
-        nes_load_prgrom_32k(0_u8, (3_u32).wrapping_rem(prg_count as u32) as u16, nes);
+        nes_load_prgrom_32k(0_u8, 3 % prg_count, nes);
         return;
     }
-    match address as u32 & 0x7300_u32 {
+    match address & 0x7300 {
         20480 => {
             state(&mut nes.nes_mapper.state).reg[0_usize] = data;
-            if data as u32 & 0x80_u32 == 0 && (nes.scanline as u32) < 128_u32 {
-                if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+            if data & 0x80 == 0 && nes.scanline < 128 {
+                if nes.nes_rom.chr_rom_size > 0 {
                     nes_load_chrrom_4k(0_u8, 0_u16, nes);
                     nes_load_chrrom_4k(1_u8, 1_u16, nes);
                 } else {
@@ -111,13 +110,12 @@ pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
         }
         20736 => {
             state(&mut nes.nes_mapper.state).reg[1_usize] = data;
-            if data as u32 == 6_u32 {
-                let mut prg_count_0: u16 =
-                    (nes.nes_rom.prg_rom_size as u32).wrapping_div(2_u32) as u16;
-                if prg_count_0 as u32 == 0_u32 {
+            if data == 6 {
+                let mut prg_count_0: u16 = nes.nes_rom.prg_rom_size / 2;
+                if prg_count_0 == 0 {
                     prg_count_0 = 1_u16;
                 }
-                nes_load_prgrom_32k(0_u8, (3_u32).wrapping_rem(prg_count_0 as u32) as u16, nes);
+                nes_load_prgrom_32k(0_u8, 3 % prg_count_0, nes);
             }
         }
         20992 => {
@@ -132,14 +130,11 @@ pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     let m = state_ref(&nes.nes_mapper.state);
-    match address as u32 & 0x7700_u32 {
-        20736 => {
-            ((m.reg[3_usize] as i32 | m.reg[1_usize] as i32 | m.reg[0_usize] as i32) as u32
-                | m.reg[2_usize] as u32 ^ 0xff_u32) as u8
-        }
+    match address & 0x7700 {
+        20736 => (m.reg[3_usize] | m.reg[1_usize] | m.reg[0_usize]) | m.reg[2_usize] ^ 0xff,
         21760 => {
-            (if m.toggle as i32 != 0 {
-                (m.reg[3_usize] as i32 | m.reg[0_usize] as i32) as u8 as u32
+            (if m.toggle != 0 {
+                (m.reg[3_usize] | m.reg[0_usize]) as u32
             } else {
                 0_u32
             }) as u8
@@ -148,19 +143,19 @@ pub(crate) fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     }
 }
 pub(crate) fn nes_mapper_hsync(nes: &mut nes) {
-    if state_ref(&nes.nes_mapper.state).reg[0_usize] as u32 & 0x80_u32 == 0 {
+    if state_ref(&nes.nes_mapper.state).reg[0_usize] & 0x80 == 0 {
         return;
     }
-    if nes.scanline as u32 == 127_u32 {
-        if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+    if nes.scanline == 127 {
+        if nes.nes_rom.chr_rom_size > 0 {
             nes_load_chrrom_4k(0_u8, 1_u16, nes);
             nes_load_chrrom_4k(1_u8, 1_u16, nes);
         } else {
             mapper163_select_chr_page(nes, 0_u8, 1_u8);
             mapper163_select_chr_page(nes, 1_u8, 1_u8);
         }
-    } else if nes.scanline as u32 == 239_u32 {
-        if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+    } else if nes.scanline == 239 {
+        if nes.nes_rom.chr_rom_size > 0 {
             nes_load_chrrom_4k(0_u8, 0_u16, nes);
             nes_load_chrrom_4k(1_u8, 0_u16, nes);
         } else {
