@@ -40,14 +40,13 @@ pub struct mapper231_register_t {
 pub const NES_OK: i32 = 0_i32;
 fn mapper231_update(nes: &mut nes) {
     let address = state_ref(&nes.nes_mapper.state).last_addr;
-    let prg_bank: u8 =
-        ((address as i32 >> 5_i32) as u32 & 0x1_u32 | address as u32 & 0x1e_u32) as u8;
-    nes_load_prgrom_16k(0_u8, (prg_bank as u32 & 0x1e_u32) as u16, nes);
+    let prg_bank: u8 = ((address >> 5) & 0x1 | address & 0x1e) as u8;
+    nes_load_prgrom_16k(0_u8, u16::from(prg_bank & 0x1e), nes);
     nes_load_prgrom_16k(1_u8, prg_bank as u16, nes);
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if address as u32 & 0x80_u32 != 0 {
+            (if address & 0x80 != 0 {
                 NES_MIRROR_HORIZONTAL as i32
             } else {
                 NES_MIRROR_VERTICAL as i32

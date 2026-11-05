@@ -44,28 +44,28 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     state(&mut nes.nes_mapper.state).contra_mode = 1_u8;
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(1_u8, 7_u16, nes);
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
     }
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     if state_ref(&nes.nes_mapper.state).contra_mode != 0 {
-        nes_load_prgrom_16k(0_u8, (data as u32 & 0x7_u32) as u16, nes);
+        nes_load_prgrom_16k(0_u8, u16::from(data & 0x7), nes);
         return;
     }
-    if data as u32 & 0x20_u32 != 0 {
-        let bank: u16 = (data as u32 & 0x1f_u32).wrapping_add(8_u32) as u16;
+    if data & 0x20 != 0 {
+        let bank: u16 = (u16::from(data) & 0x1f).wrapping_add(8);
         nes_load_prgrom_16k(0_u8, bank, nes);
         nes_load_prgrom_16k(1_u8, bank, nes);
     } else {
-        let bank_0: u16 = (data as u32 & 0x1e_u32).wrapping_add(8_u32) as u16;
+        let bank_0: u16 = (u16::from(data) & 0x1e).wrapping_add(8);
         nes_load_prgrom_16k(0_u8, bank_0, nes);
-        nes_load_prgrom_16k(1_u8, (bank_0 as u32).wrapping_add(1_u32) as u16, nes);
+        nes_load_prgrom_16k(1_u8, bank_0.wrapping_add(1), nes);
     }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if data as u32 & 0x40_u32 != 0 {
+            (if data & 0x40 != 0 {
                 NES_MIRROR_VERTICAL as i32
             } else {
                 NES_MIRROR_HORIZONTAL as i32

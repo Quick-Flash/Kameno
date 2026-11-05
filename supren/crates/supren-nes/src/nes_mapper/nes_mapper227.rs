@@ -17,14 +17,13 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
 fn nes_mapper_apply(nes: &mut nes, addr: u16) {
-    let prg_bank: u16 =
-        ((addr as i32 >> 2_i32) as u32 & 0x1f_u32 | (addr as u32 & 0x100_u32) >> 3_i32) as u16;
-    let s_flag: u8 = (addr as u32 & 0x1_u32) as u8;
-    let l_flag: u8 = ((addr as i32 >> 9_i32) as u32 & 0x1_u32) as u8;
-    let prg_mode: u8 = ((addr as i32 >> 7_i32) as u32 & 0x1_u32) as u8;
+    let prg_bank: u16 = (addr >> 2) & 0x1f | (addr & 0x100) >> 3;
+    let s_flag: u8 = (addr & 0x1) as u8;
+    let l_flag: u8 = ((addr >> 9) & 0x1) as u8;
+    let prg_mode: u8 = ((addr >> 7) & 0x1) as u8;
     if prg_mode != 0 {
         if s_flag != 0 {
-            nes_load_prgrom_32k(0_u8, ((prg_bank as u32 & 0xfe_u32) >> 1_i32) as u16, nes);
+            nes_load_prgrom_32k(0_u8, (prg_bank & 0xfe) >> 1, nes);
         } else {
             nes_load_prgrom_16k(0_u8, prg_bank, nes);
             nes_load_prgrom_16k(1_u8, prg_bank, nes);
@@ -32,7 +31,7 @@ fn nes_mapper_apply(nes: &mut nes, addr: u16) {
     } else {
         nes_load_prgrom_16k(
             0_u8,
-            (if s_flag as i32 != 0 {
+            (if s_flag != 0 {
                 prg_bank as u32 & 0x3e_u32
             } else {
                 prg_bank as u32
@@ -41,7 +40,7 @@ fn nes_mapper_apply(nes: &mut nes, addr: u16) {
         );
         nes_load_prgrom_16k(
             1_u8,
-            (if l_flag as i32 != 0 {
+            (if l_flag != 0 {
                 prg_bank as u32 | 0x7_u32
             } else {
                 prg_bank as u32 & 0x38_u32
@@ -49,10 +48,10 @@ fn nes_mapper_apply(nes: &mut nes, addr: u16) {
             nes,
         );
     }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if addr as u32 & 0x2_u32 != 0 {
+            (if addr & 0x2 != 0 {
                 NES_MIRROR_HORIZONTAL as i32
             } else {
                 NES_MIRROR_VERTICAL as i32

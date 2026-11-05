@@ -40,20 +40,20 @@ pub struct mapper229_register_t {
 pub const NES_OK: i32 = 0_i32;
 fn mapper229_update(nes: &mut nes) {
     let address = state_ref(&nes.nes_mapper.state).last_addr;
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
-        nes_load_chrrom_8k(0_u8, (address as u32 & 0xff_u32) as u16, nes);
+    if nes.nes_rom.chr_rom_size > 0 {
+        nes_load_chrrom_8k(0_u8, address & 0xff, nes);
     }
-    if address as u32 & 0x1e_u32 == 0_u32 {
+    if address & 0x1e == 0 {
         nes_load_prgrom_32k(0_u8, 0_u16, nes);
     } else {
-        let bank: u16 = (address as u32 & 0x1f_u32) as u16;
+        let bank: u16 = address & 0x1f;
         nes_load_prgrom_16k(0_u8, bank, nes);
         nes_load_prgrom_16k(1_u8, bank, nes);
     }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if address as u32 & 0x20_u32 != 0 {
+            (if address & 0x20 != 0 {
                 NES_MIRROR_HORIZONTAL as i32
             } else {
                 NES_MIRROR_VERTICAL as i32
@@ -63,7 +63,7 @@ fn mapper229_update(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = mapper229_register_t { last_addr: 0x8000 };
-    if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
+    if nes.nes_rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
     mapper229_update(nes);

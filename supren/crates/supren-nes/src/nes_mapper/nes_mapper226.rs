@@ -46,14 +46,14 @@ fn mapper226_prg_page(state: mapper226_reg_t) -> u16 {
 }
 fn mapper226_update_prg(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
-    let total: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
+    let total: u16 = nes.nes_rom.prg_rom_size.wrapping_mul(2);
     let page: u16 = mapper226_prg_page(state);
-    if state.reg0 as u32 & 0x20_u32 != 0 {
-        let bank: u16 = (page as i32 % total as i32) as u16;
+    if state.reg0 & 0x20 != 0 {
+        let bank: u16 = page % total;
         nes_load_prgrom_16k(0_u8, bank, nes);
         nes_load_prgrom_16k(1_u8, bank, nes);
     } else {
-        let bank_0: u16 = (page as u32 & 0xfe_u32).wrapping_rem(total as u32) as u16;
+        let bank_0: u16 = (page & 0xfe) % total;
         nes_load_prgrom_16k(0_u8, bank_0, nes);
         nes_load_prgrom_16k(
             1_u8,
@@ -72,16 +72,16 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    if address as u32 & 0x1_u32 != 0 {
+    if address & 0x1 != 0 {
         m.reg1 = data;
     } else {
         m.reg0 = data;
     }
     mapper226_update_prg(nes);
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if state_ref(&nes.nes_mapper.state).reg0 as u32 & 0x40_u32 != 0 {
+            (if state_ref(&nes.nes_mapper.state).reg0 & 0x40 != 0 {
                 NES_MIRROR_VERTICAL as i32
             } else {
                 NES_MIRROR_HORIZONTAL as i32
