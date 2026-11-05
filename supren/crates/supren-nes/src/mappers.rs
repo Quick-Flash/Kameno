@@ -722,150 +722,78 @@ macro_rules! with_mappers {
             184 => nes_mapper184 if (feature = "mapper-all")
                 load [nes_mapper184_init]
                 state []
-                typed []
-            {
-                init: M184Init = nes_mapper_init,
-                sram: M184Sram = nes_mapper_sram,
-            },
+                typed [Mapper184]
+            {},
             185 => nes_mapper185 if (feature = "mapper-all")
                 load [nes_mapper185_init]
                 state []
-                typed []
-            {
-                init: M185Init = nes_mapper_init,
-                write: M185Write = nes_mapper_write,
-            },
+                typed [Mapper185]
+            {},
             187 => nes_mapper187 if (feature = "mapper-all")
                 load [nes_mapper187_init]
-                state [Mapper187(Mapper187) mapper187 mapper187_ref]
-                typed []
-            {
-                init: M187Init = nes_mapper_init,
-                hsync: M187Hsync = nes_mapper_hsync,
-                state_reapply: M187StateReapply = mapper187_state_reapply,
-                write: M187Write = nes_mapper_write,
-                sram: M187Sram = nes_mapper_sram,
-                apu: M187Apu = nes_mapper_apu,
-                read_sram: M187ReadSram = nes_mapper_read_sram,
-                read_apu: M187ReadApu = nes_mapper_read_apu,
-            },
+                state []
+                typed [Mapper187]
+            {},
             188 => nes_mapper188 if (feature = "mapper-all")
                 load [nes_mapper188_init]
                 state []
-                typed []
-            {
-                init: M188Init = nes_mapper_init,
-                write: M188Write = nes_mapper_write,
-            },
+                typed [Mapper188]
+            {},
             189 => nes_mapper189 if (feature = "mapper-all")
                 load [nes_mapper189_init]
-                state [Mapper189(Mapper189) mapper189 mapper189_ref]
-                typed []
-            {
-                init: M189Init = nes_mapper_init,
-                hsync: M189Hsync = nes_mapper_hsync,
-                write: M189Write = nes_mapper_write,
-                sram: M189Sram = nes_mapper_sram,
-                apu: M189Apu = nes_mapper_apu,
-            },
+                state []
+                typed [Mapper189]
+            {},
             190 => nes_mapper190 if (feature = "mapper-all")
                 load [nes_mapper190_init]
                 state []
-                typed []
-            {
-                init: M190Init = nes_mapper_init,
-                write: M190Write = nes_mapper_write,
-            },
+                typed [Mapper190]
+            {},
             191 => nes_mapper191 if (feature = "mapper-all")
                 load [nes_mapper191_init]
-                state [Mapper191(Mapper191) mapper191 mapper191_ref]
-                typed []
-            {
-                init: M191Init = nes_mapper_init,
-                hsync: M191Hsync = nes_mapper_hsync,
-                state_reapply: M191StateReapply = mapper191_state_reapply,
-                write: M191Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper191]
+            {},
             192 => nes_mapper192 if (feature = "mapper-all")
                 load [nes_mapper192_init]
-                state [Mapper192(Mapper192) mapper192 mapper192_ref]
-                typed []
-            {
-                init: M192Init = nes_mapper_init,
-                hsync: M192Hsync = nes_mapper_hsync,
-                state_reapply: M192StateReapply = mapper192_state_reapply,
-                write: M192Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper192]
+            {},
             193 => nes_mapper193 if (feature = "mapper-all")
                 load [nes_mapper193_init]
                 state []
-                typed []
-            {
-                init: M193Init = nes_mapper_init,
-                write: M193Write = nes_mapper_write,
-                sram: M193Sram = nes_mapper_sram,
-            },
+                typed [Mapper193]
+            {},
             194 => nes_mapper194 if (feature = "mapper-all")
                 load [nes_mapper194_init]
-                state [Mapper194(Mapper194) mapper194 mapper194_ref]
-                typed []
-            {
-                init: M194Init = nes_mapper_init,
-                hsync: M194Hsync = nes_mapper_hsync,
-                write: M194Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper194]
+            {},
             195 => nes_mapper195 if (feature = "mapper-all")
                 load [nes_mapper195_init]
-                state [Mapper195(Mapper195) mapper195 mapper195_ref]
-                typed []
-            {
-                init: M195Init = nes_mapper_init,
-                hsync: M195Hsync = nes_mapper_hsync,
-                state_reapply: M195StateReapply = mapper195_state_reapply,
-                write: M195Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper195]
+            {},
             196 => nes_mapper196 if (feature = "mapper-all")
                 load [nes_mapper196_init]
-                state [Mapper196(Mapper196) mapper196 mapper196_ref]
-                typed []
-            {
-                init: M196Init = nes_mapper_init,
-                hsync: M196Hsync = nes_mapper_hsync,
-                write: M196Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper196]
+            {},
             197 => nes_mapper197 if (feature = "mapper-all")
                 load [nes_mapper197_init]
-                state [Mapper197(Mapper197) mapper197 mapper197_ref]
-                typed []
-            {
-                init: M197Init = nes_mapper_init,
-                hsync: M197Hsync = nes_mapper_hsync,
-                write: M197Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper197]
+            {},
             198 => nes_mapper198 if (feature = "mapper-all")
                 load [nes_mapper198_init]
-                state [Mapper198(Mapper198) mapper198 mapper198_ref]
-                typed []
-            {
-                init: M198Init = nes_mapper_init,
-                hsync: M198Hsync = nes_mapper_hsync,
-                state_reapply: M198StateReapply = nes_mapper_state_reapply,
-                write: M198Write = nes_mapper_write,
-                sram: M198Sram = nes_mapper_sram,
-                apu: M198Apu = nes_mapper_apu,
-                read_sram: M198ReadSram = nes_mapper_read_sram,
-                read_apu: M198ReadApu = nes_mapper_read_apu,
-            },
+                state []
+                typed [Mapper198]
+            {},
             199 => nes_mapper199 if (feature = "mapper-all")
                 load [nes_mapper199_init]
-                state [Mapper199(Mapper199) mapper199 mapper199_ref]
-                typed []
-            {
-                init: M199Init = nes_mapper_init,
-                hsync: M199Hsync = nes_mapper_hsync,
-                state_reapply: M199StateReapply = nes_mapper_state_reapply,
-                write: M199Write = nes_mapper_write,
-            },
+                state []
+                typed [Mapper199]
+            {},
             200 => nes_mapper200 if (feature = "mapper-all")
                 load [nes_mapper200_init]
                 state []

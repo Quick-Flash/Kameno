@@ -26,7 +26,7 @@ pub(crate) fn nes_load_prgrom_32k(des: u8, src: u16, nes: &mut Machine) -> i32 {
 pub(crate) fn nes_load_chrrom_1k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_chrrom_1k(des, src)
 }
-#[cfg(any(feature = "mapper-all", test))]
+#[cfg(test)]
 pub(crate) fn nes_load_chrrom_4k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_chrrom_4k(des, src)
 }
