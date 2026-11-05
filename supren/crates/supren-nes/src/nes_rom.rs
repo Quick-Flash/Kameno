@@ -590,7 +590,7 @@ mod mapper_prg_rom_tests {
         );
         // The CPU reads $8000-$FFFF from that buffer, not from the host's PRG.
         assert_eq!(
-            crate::nes_cpu::nes_cpu_dma_read(&mut core, 0xa000 + 0x1005),
+            crate::nes_cpu::nes_cpu_dma_read(&mut core.cart, core.cpu.pc, 0xa000 + 0x1005),
             rom_pattern(9 * 4096 + 5)
         );
     }

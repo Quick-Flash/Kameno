@@ -425,7 +425,7 @@ impl<'a, H: Host> Nes<'a, H> {
         if mapper == 9 && info.prg_rom_bytes < 32768 {
             return Err(InitError::UnsupportedBoard);
         }
-        nes_apu::nes_apu_init(core);
+        nes_apu::nes_apu_init(&mut core.apu, core.timing.frame_rate);
         nes_ppu::nes_ppu_init(core);
         if nes_mapper::nes_load_mapper(core) != 0 {
             return Err(InitError::UnsupportedMapper(mapper));

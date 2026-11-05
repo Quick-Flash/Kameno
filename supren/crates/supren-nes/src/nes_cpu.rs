@@ -239,17 +239,7 @@ fn nes_read_cpu_inner(cpu: &Cpu, bus: &mut CpuBus, address: u16) -> u8 {
         return value;
     }
     if address >= 0x8000 {
-        // Mappers 31 and 235 read PRG their own way; keep that, and the
-        // arguments it needs, off every other cartridge's read path.
-        #[cfg(feature = "mapper-all")]
-        if matches!(
-            bus.cart.mapper.state,
-            crate::mapper_state::MapperState::Mapper31(_)
-                | crate::mapper_state::MapperState::Mapper235(_)
-        ) {
-            return nes_read_prg_special(cpu, bus, address);
-        }
-        return nes_read_prg_cpu_parts(&mut bus.cart, cpu.pc, address);
+        return nes_read_prg(cpu.pc, bus.cart, address);
     }
     if address < 0x2000 {
         return bus.ram[usize::from(address & 0x7ff)];
@@ -305,13 +295,30 @@ fn nes_read_cpu_inner(cpu: &Cpu, bus: &mut CpuBus, address: u16) -> u8 {
     }
 }
 
+/// A PRG read ($8000-$ffff): the cartridge's PRG window, or the board's own
+/// way for mappers 31 and 235. `pc` only steers instruction prefetch.
+#[inline(always)]
+fn nes_read_prg(pc: u16, cart: &mut Cartridge, address: u16) -> u8 {
+    // Mappers 31 and 235 read PRG their own way; keep that, and the
+    // arguments it needs, off every other cartridge's read path.
+    #[cfg(feature = "mapper-all")]
+    if matches!(
+        cart.mapper.state,
+        crate::mapper_state::MapperState::Mapper31(_)
+            | crate::mapper_state::MapperState::Mapper235(_)
+    ) {
+        return nes_read_prg_special(pc, cart, address);
+    }
+    nes_read_prg_cpu_parts(cart, pc, address)
+}
+
 /// PRG reads for mappers 31 (PRG from its own buffer) and 235 (open bus in
 /// unmapped banks, no fetch cache).
 #[cfg(feature = "mapper-all")]
 #[cold]
 #[inline(never)]
-fn nes_read_prg_special(cpu: &Cpu, bus: &mut CpuBus, address: u16) -> u8 {
-    let mapper235 = match &mut bus.cart.mapper.state {
+fn nes_read_prg_special(pc: u16, cart: &mut Cartridge, address: u16) -> u8 {
+    let mapper235 = match &mut cart.mapper.state {
         crate::mapper_state::MapperState::Mapper31(state) => {
             return state
                 .prg_buf
@@ -321,19 +328,18 @@ fn nes_read_prg_special(cpu: &Cpu, bus: &mut CpuBus, address: u16) -> u8 {
         }
         crate::mapper_state::MapperState::Mapper235(state) => state,
         _ => {
-            return nes_read_prg_cpu_parts(&mut bus.cart, cpu.pc, address);
+            return nes_read_prg_cpu_parts(cart, pc, address);
         }
     };
     if let Some(value) = crate::nes_mapper::nes_mapper235::nes_mapper_read_prg(mapper235, address) {
         return value;
     }
     let bank = usize::from((address >> 13) & 3);
-    match bus.cart.prg_banks.get(bank) {
-        Some(PrgBank::Rom(_)) => bus
-            .cart
+    match cart.prg_banks.get(bank) {
+        Some(PrgBank::Rom(_)) => cart
             .bus
             .host
-            .prg_read(bus.cart.prg_offsets[bank] + u32::from(address & 0x1fff)),
+            .prg_read(cart.prg_offsets[bank] + u32::from(address & 0x1fff)),
         _ => 0xff,
     }
 }
@@ -392,9 +398,13 @@ fn nes_read_prg_prefetch_miss_parts(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.cpu.nes_cpu_dma_read")
 )]
-pub(crate) fn nes_cpu_dma_read(nes: &mut Machine, address: u16) -> u8 {
-    let (cpu, mut bus) = nes.cpu_bus();
-    nes_read_cpu_inner(cpu, &mut bus, address)
+pub(crate) fn nes_cpu_dma_read(cart: &mut Cartridge, pc: u16, address: u16) -> u8 {
+    // The DMC only fetches from $8000-$ffff.
+    #[cfg(test)]
+    if let Some(value) = crate::cpu_test_bus::read(address) {
+        return value;
+    }
+    nes_read_prg(pc, cart, address)
 }
 #[inline]
 #[cfg_attr(
@@ -1449,8 +1459,7 @@ pub(crate) fn nes_cpu_reset(cpu: &mut Cpu, bus: &mut CpuBus) {
 #[cfg(test)]
 mod bus_callback_tests {
     use super::{
-        CpuRamBus, CpuRegister, nes_copy_dma_page_parts, nes_cpu_dma_read, nes_prg_bank_byte,
-        nes_prg_bank_slice,
+        CpuRamBus, CpuRegister, nes_copy_dma_page_parts, nes_prg_bank_byte, nes_prg_bank_slice,
     };
     use crate::nes::Machine;
 
@@ -1462,6 +1471,11 @@ mod bus_callback_tests {
     fn nes_read_cpu_inner(nes: &mut Machine, address: u16) -> u8 {
         let (cpu, mut bus) = nes.cpu_bus();
         super::nes_read_cpu_inner(cpu, &mut bus, address)
+    }
+
+    fn nes_cpu_dma_read(nes: &mut Machine, address: u16) -> u8 {
+        let pc = nes.cpu.pc;
+        super::nes_cpu_dma_read(&mut nes.cart, pc, address)
     }
 
     fn nes_write_cpu(nes: &mut Machine, address: u16, data: u8) {
@@ -1888,9 +1902,7 @@ mod bus_callback_tests {
         assert_eq!(bus.borrow().prg_reads, [8192, 16384]);
 
         assert_eq!(nes_cpu_dma_read(&mut *nes, 0x8005), 0x12);
-        assert_eq!(nes_cpu_dma_read(&mut *nes, 0x6005), 0);
         assert_eq!(*bus.borrow().prg_reads.last().unwrap(), 16389);
-        assert_eq!(*bus.borrow().ram_reads.last().unwrap(), 5);
 
         nes.cpu.cycles = 0;
         nes_write_cpu(&mut *nes, 0x4014, 0x80);
@@ -1908,7 +1920,7 @@ mod bus_callback_tests {
             assert_eq!(nes.ppu.oam.read(index as u8), index as u8);
         }
         assert_eq!(bus.borrow().prg_reads.len(), 2 + 1 + 256);
-        assert_eq!(bus.borrow().ram_reads.len(), 1 + 256);
+        assert_eq!(bus.borrow().ram_reads.len(), 256);
         nes::nes_deinit(nes);
     }
 

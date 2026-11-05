@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::bus::BusCallbacks;
-use crate::nes_apu::nes_apu_frame;
 use crate::output::{LineJob, TileRow};
 #[cfg(not(target_os = "none"))]
 use alloc::boxed::Box;
@@ -1945,7 +1944,7 @@ fn nes_render_sprite_line(
 )]
 fn begin_frame(nes: &mut Machine) {
     nes_palette_generate(nes);
-    nes_apu_frame(nes);
+    nes.step_apu();
     nes.ppu
         .status
         .set(crate::registers::PpuStatus::SPRITE_ZERO_HIT, false);
@@ -2336,7 +2335,7 @@ fn step_visible_line(nes: &mut Machine, mut dot_remainder: u8) -> u8 {
         if nes.scanline % u16::from(nes.timing.apu_frame_divisor)
             == u16::from(nes.timing.apu_frame_divisor.wrapping_sub(1))
         {
-            nes_apu_frame(nes);
+            nes.step_apu();
         }
         nes.scanline = nes.scanline.wrapping_add(1);
         dot_remainder
