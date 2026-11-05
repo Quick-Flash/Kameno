@@ -2,27 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_apu::{nes_apu_expansion_read, nes_apu_expansion_write};
-
-use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_chrrom_8k, nes_load_prgrom_8k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper210 {
-    // SAFETY: see above.
-    unsafe { s.mapper210() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper210 {
-    // SAFETY: see above.
-    unsafe { s.mapper210_ref() }
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -34,68 +15,75 @@ pub struct Mapper210 {
 }
 pub const NES_APU_EXP_N163: i32 = 3_i32;
 pub const NES_OK: i32 = 0_i32;
-fn mapper210_update_banks(nes: &mut Machine) {
-    let m = *state_ref(&nes.mapper.state);
-    let last: u16 = m.prg_bank_count.wrapping_sub(1);
-    nes_load_prgrom_8k(0_u8, u16::from(m.prg[0_usize]) % m.prg_bank_count, nes);
-    nes_load_prgrom_8k(1_u8, u16::from(m.prg[1_usize]) % m.prg_bank_count, nes);
-    nes_load_prgrom_8k(2_u8, u16::from(m.prg[2_usize]) % m.prg_bank_count, nes);
-    nes_load_prgrom_8k(3_u8, last, nes);
-    if m.chr_bank_count > 0 {
-        let mut i: u8 = 0_u8;
-        while i < 8 {
-            nes_load_chrrom_1k(i, u16::from(m.chr[i as usize]) % m.chr_bank_count, nes);
-            i = i.wrapping_add(1);
+impl Mapper210 {
+    fn update_banks(&self, v: &mut MapperView<'_>) {
+        let m = *self;
+        let last: u16 = m.prg_bank_count.wrapping_sub(1);
+        v.load_prgrom_8k(0_u8, u16::from(m.prg[0_usize]) % m.prg_bank_count);
+        v.load_prgrom_8k(1_u8, u16::from(m.prg[1_usize]) % m.prg_bank_count);
+        v.load_prgrom_8k(2_u8, u16::from(m.prg[2_usize]) % m.prg_bank_count);
+        v.load_prgrom_8k(3_u8, last);
+        if m.chr_bank_count > 0 {
+            let mut i: u8 = 0_u8;
+            while i < 8 {
+                v.load_chrrom_1k(i, u16::from(m.chr[i as usize]) % m.chr_bank_count);
+                i = i.wrapping_add(1);
+            }
         }
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    let m = state(&mut nes.mapper.state);
-    *m = Mapper210 {
-        prg: [0; 3],
-        chr: [0; 8],
-        prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2),
-        chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8),
-    };
-    if m.chr_bank_count == 0 {
-        nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    }
-    mapper210_update_banks(nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    nes_apu_expansion_write(nes, address, data);
-    let m = state(&mut nes.mapper.state);
-    if address < 0xc000 {
-        let slot: u8 = ((address & 0x3800) >> 11) as u8;
-        m.chr[slot as usize] = data;
-    } else {
-        match address & 0xf800 {
-            57344 => {
-                m.prg[0_usize] = data & 0x3f;
-            }
-            59392 => {
-                m.prg[1_usize] = data & 0x3f;
-            }
-            61440 => {
-                m.prg[2_usize] = data & 0x3f;
-            }
-            _ => return,
+impl MapperHooks for Mapper210 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        let m = &mut *self;
+        *m = Mapper210 {
+            prg: [0; 3],
+            chr: [0; 8],
+            prg_bank_count: v.rom.prg_rom_size.wrapping_mul(2),
+            chr_bank_count: v.rom.chr_rom_size.wrapping_mul(8),
+        };
+        if m.chr_bank_count == 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
         }
+        self.update_banks(v);
     }
-    mapper210_update_banks(nes);
-}
-pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
-    nes_apu_expansion_write(nes, address, data);
-}
-pub(crate) fn nes_mapper_read_apu(nes: &mut Machine, address: u16) -> u8 {
-    nes_apu_expansion_read(nes, address)
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        v.expansion_write(address, data);
+        let m = &mut *self;
+        if address < 0xc000 {
+            let slot: u8 = ((address & 0x3800) >> 11) as u8;
+            m.chr[slot as usize] = data;
+        } else {
+            match address & 0xf800 {
+                57344 => {
+                    m.prg[0_usize] = data & 0x3f;
+                }
+                59392 => {
+                    m.prg[1_usize] = data & 0x3f;
+                }
+                61440 => {
+                    m.prg[2_usize] = data & 0x3f;
+                }
+                _ => return,
+            }
+        }
+        self.update_banks(v);
+    }
+
+    fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        v.expansion_write(address, data);
+    }
+
+    fn read_apu(&mut self, v: &mut MapperView<'_>, address: u16) -> u8 {
+        v.expansion_read(address)
+    }
 }
 pub fn nes_mapper210_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M210Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M210Write);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M210Apu);
-    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M210ReadApu);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
+    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::Typed);
     nes.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

@@ -232,6 +232,13 @@ impl MapperView<'_> {
             .copied()
     }
 
+    /// Reads the expansion audio chip the board carries.
+    #[cfg(feature = "mapper-all")]
+    #[inline]
+    pub(crate) fn expansion_read(&mut self, address: u16) -> u8 {
+        crate::nes_apu::nes_apu_expansion_read_state(*self.audio, &mut self.apu.exp_audio, address)
+    }
+
     /// Raises the CPU's IRQ line.
     #[cfg(feature = "mapper-all")]
     #[inline]

@@ -1332,16 +1332,6 @@ fn nes_exp_vrc7_render(v: &mut Vrc7, buffer: &mut [u8], start: u16, count: u16, 
     }
 }
 #[cfg(feature = "mapper-all")]
-pub(crate) fn nes_apu_expansion_write(nes: &mut Machine, address: u16, data: u8) {
-    nes_apu_expansion_write_state(
-        nes.mapper.mapper_audio,
-        &mut nes.apu.exp_audio,
-        address,
-        data,
-    );
-}
-
-#[cfg(feature = "mapper-all")]
 pub(crate) fn nes_apu_expansion_write_state(
     mapper_audio: u8,
     a: &mut ApuExp,
@@ -1428,11 +1418,6 @@ pub(crate) fn nes_apu_expansion_write_state(
         _ => {}
     };
 }
-#[cfg(feature = "mapper-all")]
-pub(crate) fn nes_apu_expansion_read(nes: &mut Machine, address: u16) -> u8 {
-    nes_apu_expansion_read_state(nes.mapper.mapper_audio, &mut nes.apu.exp_audio, address)
-}
-
 #[cfg(feature = "mapper-all")]
 pub(crate) fn nes_apu_expansion_read_state(mapper_audio: u8, a: &mut ApuExp, address: u16) -> u8 {
     if mapper_audio as i32 == NES_APU_EXP_N163 && address & 0xf800 == 0x4800 {
