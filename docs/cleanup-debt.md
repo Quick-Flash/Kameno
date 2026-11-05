@@ -16,10 +16,10 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 
 | # | Problem | Where | Fix | Effort |
 | - | ------- | ----- | --- | ------ |
-| 1 | ~~~8,000 lines of generated code maintained by hand~~ | `supren-nes`: `hooks.rs`, `mapper_state.rs` | Done: `mappers.rs` table | — |
-| 2 | 3,547 long, `unsafe` state accessor calls | All 139 mapper modules | One short accessor per mapper | M |
-| 3 | `unsafe` blocks 76 → 1,241 | Most of `supren-nes` | Narrow the edition-migration wrapping | L |
-| 4 | Mapper identity in two places | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Match on `MapperState`, not `mapper_number` | S |
+| 1 | ~~About 8,000 lines of generated code maintained by hand~~ | `supren-nes`: `hooks.rs`, `mapper_state.rs` | Done (`d12ffab`): `mappers.rs` table | — |
+| 2 | ~~3,547 long, `unsafe` state accessor calls~~ | All 139 mapper modules | Done (`6408cd8`): `state()`/`state_ref()` per mapper | — |
+| 3 | `unsafe` blocks 76 → 1,241 (877 after phase 1) | Most of `supren-nes` | Narrow the edition-migration wrapping | L |
+| 4 | ~~Mapper identity in two places~~ | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Done (`2818a86`): match on `MapperState` | — |
 | 5 | Two copies of the runner | `gameboy/runner.rs`, `nes/runner.rs` | One generic runner | M |
 | 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
 | 7 | `NesLive` juggles 11 `Option` borrows | `nes/live.rs` | One owned storage value | M |
@@ -28,8 +28,20 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 10 | Board quirks that don't work on device | Mappers 31, 176 | Route through the host | M |
 | 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
 | 12 | `no-panic` still fails (2 functions) | Game Boy and NES sessions | Static `RomStore`, or card I/O off the display task | M–L |
-| 13 | New lint suppressions | `supren-games` (7) | Refactor where cheap | S |
+| 13 | New lint suppressions | `supren-games` (5 left) | Interior-mutable consts done (`1ee6eba`); rest see below | S |
 | 14 | Not verified on device | NES runner, CHR RAM, Celeste | Device test pass | S |
+
+## Phase 1 outcome (2026-11-04)
+
+Phase 1 (`docs/cleanup-phase1.md`) is done:
+
+- Task 1 `d12ffab`: `hooks.rs` 3,401 → 171 lines, `mapper_state.rs`
+  4,570 → 148, `nes_mapper.rs` 1,536 → 208, plus the 1,606-line
+  `mappers.rs` table. `cargo fmt` doesn't follow modules declared in a
+  macro, so `xtask fmt` formats `src/nes_mapper/*.rs` directly (`3dc4048`).
+- Task 2 `6408cd8`: no mapper module calls an accessor outside its two
+  helpers; `unsafe {` blocks in `supren-nes`: 877 (817 after task 1).
+- Task 3 `2818a86`, task 4 `1ee6eba`, task 5 `78dd7cb` (fixture names).
 
 ## 1. Generated code maintained by hand
 
