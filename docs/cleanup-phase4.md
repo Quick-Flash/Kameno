@@ -73,12 +73,12 @@ Every task must pass all of these before its commit. Baselines as of
 | Command | Must show |
 | ------- | --------- |
 | `cargo xtask pre-commit` | passes |
-| `cargo test -p supren-nes` | count recorded by task 1, 0 failed |
-| `cargo test -p supren-gb --lib` and `--lib --release` | count recorded by task 1, 0 failed |
+| `cargo test -p supren-nes` | 93 passed, 1 ignored (lib); 1 passed (second target); 0 failed |
+| `cargo test -p supren-gb --lib` and `--lib --release` | 73 passed, 2 ignored in each; 0 failed |
 | `cargo test -p supren-games` | 1814 passed, 19 ignored |
 | mapper-subset `cargo check` (`docs/emulators/nes.md#running-the-checks`) | no errors or warnings |
-| `cargo xtask build-release` | `RAM:` no higher than task 1's; FLASH within ±1%; "Session RAM code check" passes |
-| `cargo xtask no-panic` | 0 failing; boundaries no more than 13 |
+| `cargo xtask build-release` | `RAM:` 435.38 KB (85.03%); FLASH 6.49 MB (81.10%); "Session RAM code check" passes |
+| `cargo xtask no-panic` | 0 failing (shipping and diagnostics); 13 boundaries |
 | NES trace baseline | identical (below) |
 | GB snapshot | identical (below) |
 
@@ -109,6 +109,33 @@ sprites and APU on the Cortex-M33. These tasks must not raise them more
 than 1%. They also need a device run (`cargo xtask nes-play-device` and
 `gb-play-device`, with the SWD probe) showing no fps loss, or the commit
 says the device check is pending.
+
+**Task 1 results** (run at `0bae2d0`, which adds only docs over `2762718`).
+`cargo xtask pre-commit` passes. Build-release also reports one frame over
+the 8 KB stack goal (`1010e660`, 33,024 bytes, not a gate). No-panic is 3693
+proven and 0 failing in shipping, 3714 proven and 0 failing in diagnostics.
+NES trace baseline is identical (`sha256sum -c` silent; `emulator-accept`
+5/17 match corrected C, as expected). GB `before` snapshot is in
+`target/emulators/gb-cleanup/before/` (16 traces, SHA-256 of the sorted
+per-file hashes `09745b7e56eb…`).
+
+GB suites:
+
+- SM83 vectors: 500,000 pass, debug and release (after `sm83.py fetch`).
+- Mooneye: 25/25.
+- STOP/CGB: 11/11 per profile, after `gb-stop-cgb.py fetch` (13 sources).
+- Corrections: **not passing at HEAD.** `gb-corrections.py` refuses to run:
+  `tools/emulators/corrections/gb-timing.json` pins
+  `tools/emulators/sources.sha256.json` as `dc3c8d6f…`, but the file hashes to
+  `4ffef50d…` and is unmodified from `ee42f4d`. Needs a user decision on the
+  ledger; not edited here.
+- State round trip: 328/328 match (41 ROMs x 4 points x 2 profiles).
+- Bench (`before` and `after` both the release runner): total 8.43 s vs 8.41 s,
+  1.00x. Gate `after >= 0.95x` met.
+
+M33: `cargo xtask nes-m33-bench` **not runnable**. Python `capstone` is missing
+and the `target/emulators/unicorn-venv` is absent (needs `unicorn==2.1.2` and
+`capstone==5.0.3`). Tasks 7–10 can't be accepted until it is installed.
 
 ## Task 1: record the baselines
 
