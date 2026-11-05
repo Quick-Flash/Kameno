@@ -5,11 +5,12 @@
 // C2Rust output from Walnut-CGB; see retained upstream MIT license files.
 use crate::apu::{read_register, write_register};
 pub use crate::cartridge::Cartridge;
+use core::mem::MaybeUninit;
+use core::ptr::addr_of_mut;
 
 /// Audio register access through the APU owned by this core.
 
-/// Cartridge memory-bank controller. `RomOnly` is the zero value, which
-/// [`Gb::init_in_place`] relies on.
+/// Cartridge memory-bank controller. `RomOnly` is the default.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Mbc {
@@ -211,22 +212,34 @@ impl ProfileZone {
 impl<H: Host> Gb<H> {
     /// Builds the same machine as [`Gb::new`] directly in `slot`, so the
     /// ~50 KB value never passes through the stack (firmware task stacks are
-    /// smaller than the machine).
+    /// smaller than the machine). Any previous value in `slot` is overwritten
+    /// without being dropped.
     ///
-    /// # Safety
-    ///
-    /// `slot` must be valid for writes and aligned for `Gb<H>`. Any previous
-    /// value is overwritten without being dropped. On return the value is
-    /// fully initialized.
-    pub unsafe fn init_in_place(slot: *mut Self, host: H) {
-        // SAFETY: the caller guarantees `slot` is writable and aligned. Every
-        // field except `host` is integers, bools, arrays of those, or `Mbc`
-        // (`repr(u8)` with zero = `RomOnly`), so all-zero bytes are a valid
-        // value and equal `Gb::new`'s defaults. `host` is then written
-        // without reading or dropping the zeroed bytes.
+    /// Each field is built from its default and written in place, memories
+    /// included (`[0; N]` is a memset into the field). Keep the field list in
+    /// step with [`Gb::new`]; `in_place_init_matches_new` compares their saved
+    /// states.
+    pub fn init_in_place(slot: &mut MaybeUninit<Self>, host: H) -> &mut Self {
+        let this = slot.as_mut_ptr();
+        // SAFETY: `this` is valid, aligned and exclusively borrowed through
+        // `slot`. `addr_of_mut!` projects without forming references to
+        // uninitialized fields, and every field is written exactly once below
+        // before the reference to the whole value is made.
         unsafe {
-            core::ptr::write_bytes(slot, 0, 1);
-            core::ptr::addr_of_mut!((*slot).host).write(host);
+            addr_of_mut!((*this).flags).write(CoreFlags::default());
+            addr_of_mut!((*this).cpu_reg).write(Registers::default());
+            addr_of_mut!((*this).counter).write(Counters::default());
+            addr_of_mut!((*this).cgb).write(CgbState::default());
+            addr_of_mut!((*this).display).write(DisplayState::default());
+            addr_of_mut!((*this).direct).write(DirectIo::default());
+            addr_of_mut!((*this).cart).write(Cartridge::default());
+            addr_of_mut!((*this).io).write(Io::new());
+            addr_of_mut!((*this).apu).write(crate::apu::Apu::default());
+            addr_of_mut!((*this).oam).write([0; 160]);
+            addr_of_mut!((*this).vram).write([0; 16384]);
+            addr_of_mut!((*this).wram).write([0; 32768]);
+            addr_of_mut!((*this).host).write(host);
+            &mut *this
         }
     }
 
@@ -236,7 +249,7 @@ impl<H: Host> Gb<H> {
         // which neither reads nor drops the old bytes and cannot fail.
         unsafe {
             let host = core::ptr::read(&self.host);
-            Self::init_in_place(self, host);
+            Self::init_in_place(&mut *(self as *mut Self).cast::<MaybeUninit<Self>>(), host);
         }
     }
 

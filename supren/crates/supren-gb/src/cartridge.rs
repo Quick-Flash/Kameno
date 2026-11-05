@@ -10,8 +10,7 @@ use crate::core::*;
 /// Memory-bank controller state of the inserted cartridge. The ROM bytes and
 /// cartridge RAM stay with the host.
 ///
-/// `repr(C)` and all-zero valid (`Mbc::RomOnly` is zero), which
-/// [`Gb::init_in_place`] relies on.
+/// `repr(C)`; the default is the powered-off cartridge.
 #[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Cartridge {

@@ -217,7 +217,7 @@ impl Machine {
             storage.write_bytes(0, 1);
             let scratch = &mut *core::ptr::addr_of_mut!((*storage).scratch);
             let pool = &mut *core::ptr::addr_of_mut!((*storage).pool);
-            let gb = core::ptr::addr_of_mut!((*this).gb).cast::<Gb<CartHost>>();
+            let gb = &mut *core::ptr::addr_of_mut!((*this).gb);
             Gb::init_in_place(gb, CartHost::new(scratch, pool, store));
             core::ptr::addr_of_mut!((*this).present).write(true);
         }

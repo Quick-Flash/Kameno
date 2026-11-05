@@ -401,8 +401,7 @@ mod tests {
     fn in_place_init_matches_new() {
         let mut boxed = Box::new(Gb::new(CASES[0].host()));
         let mut slot = Box::<Gb<BenchRom>>::new_uninit();
-        // SAFETY: the box provides an aligned, writable slot for one Gb.
-        unsafe { Gb::init_in_place(slot.as_mut_ptr(), CASES[0].host()) };
+        Gb::init_in_place(&mut slot, CASES[0].host());
         // SAFETY: init_in_place fully initialized the value.
         let mut in_place = unsafe { slot.assume_init() };
         for gb in [&mut boxed, &mut in_place] {
