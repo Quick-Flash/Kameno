@@ -1742,9 +1742,9 @@ mod bus_callback_tests {
         #[cfg(feature = "mapper-all")]
         {
             nes.mapper.state.select(31);
-            // SAFETY: mapper 31 was just selected.
-            let last_bank = unsafe { &mut nes.mapper.state.mapper31().prg_buf[3 * 0x2000..] };
-            last_bank.fill(0x5a);
+            if let crate::mapper_state::MapperState::Mapper31(mapper) = &mut nes.mapper.state {
+                mapper.prg_buf[3 * 0x2000..].fill(0x5a);
+            }
             nes.cpu.prg_banks[3] = crate::nes::PrgBank::Mapper31(3);
             let bank = nes_prg_bank_slice(&nes, 3).expect("last Mapper 31 bank");
             assert_eq!(bank.len(), 0x2000);

@@ -2,82 +2,69 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
 use crate::nes::PrgBank;
 
-use crate::nes_mapper::nes_load_chrrom_8k;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper31State {
-    // SAFETY: see above.
-    unsafe { s.mapper31() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper31State {
-    // SAFETY: see above.
-    unsafe { s.mapper31_ref() }
-}
-
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct Mapper31State {
+pub struct Mapper31 {
     pub regs: [u8; 8],
     pub prg_buf: [u8; 32768],
 }
-fn mapper31_load_4k(nes: &mut Machine, slot: u8, page: u8) {
-    let host = nes.bus.host;
-    let prg_4k_count = u32::from(nes.rom.prg_rom_size).wrapping_mul(4);
-    let idx = u32::from(page) % prg_4k_count;
-    let base = nes.bus.prg_base.wrapping_add(idx.wrapping_mul(4096));
-    let start = usize::from(slot) * 4096;
-    let m = state(&mut nes.mapper.state);
-    m.regs[usize::from(slot)] = page;
-    for (i, byte) in m.prg_buf[start..start + 4096].iter_mut().enumerate() {
-        *byte = host.prg_read(base.wrapping_add(i as u32));
+impl Mapper31 {
+    fn load_4k(&mut self, v: &mut MapperView<'_>, slot: u8, page: u8) {
+        let host = v.host;
+        let prg_4k_count = u32::from(v.rom.prg_rom_size).wrapping_mul(4);
+        let idx = u32::from(page) % prg_4k_count;
+        let base = v.prg_base.wrapping_add(idx.wrapping_mul(4096));
+        let start = usize::from(slot) * 4096;
+        let m = &mut *self;
+        m.regs[usize::from(slot)] = page;
+        for (i, byte) in m.prg_buf[start..start + 4096].iter_mut().enumerate() {
+            *byte = host.prg_read(base.wrapping_add(i as u32));
+        }
+    }
+    fn sync_banks(&self, v: &mut MapperView<'_>) {
+        for (bank, source) in v.cpu.prg_banks.iter_mut().enumerate() {
+            *source = PrgBank::Mapper31(bank as u8);
+        }
     }
 }
-fn mapper31_sync_banks(nes: &mut Machine) {
-    for (bank, source) in nes.cpu.prg_banks.iter_mut().enumerate() {
-        *source = PrgBank::Mapper31(bank as u8);
+impl MapperHooks for Mapper31 {
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        let regs = self.regs;
+        for i in 0..8_u8 {
+            self.load_4k(v, i, regs[usize::from(i)]);
+        }
+        v.load_chrrom_8k(0_u8, 0_u16);
+    }
+
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        let m = &mut *self;
+        m.regs = [0; 8];
+        m.prg_buf.fill(0);
+        let prg_4k_count = u32::from(v.rom.prg_rom_size).wrapping_mul(4);
+        for i in 0..8_u32 {
+            let page = prg_4k_count.wrapping_sub(8).wrapping_add(i) % prg_4k_count;
+            self.load_4k(v, i as u8, page as u8);
+        }
+        self.sync_banks(v);
+        v.load_chrrom_8k(0_u8, 0_u16);
+    }
+
+    fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        if (0x5000..=0x5fff).contains(&address) {
+            let slot = (address & 0x7) as u8;
+            self.load_4k(v, slot, data);
+            self.sync_banks(v);
+        }
     }
 }
-pub(crate) fn mapper31_state_reapply(nes: &mut Machine) {
-    let regs = state_ref(&nes.mapper.state).regs;
-    for i in 0..8_u8 {
-        mapper31_load_4k(nes, i, regs[usize::from(i)]);
-    }
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    let m = state(&mut nes.mapper.state);
-    m.regs = [0; 8];
-    m.prg_buf.fill(0);
-    let prg_4k_count = u32::from(nes.rom.prg_rom_size).wrapping_mul(4);
-    for i in 0..8_u32 {
-        let page = prg_4k_count.wrapping_sub(8).wrapping_add(i) % prg_4k_count;
-        mapper31_load_4k(nes, i as u8, page as u8);
-    }
-    mapper31_sync_banks(nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-}
-pub(crate) fn nes_mapper_apu_write(nes: &mut Machine, address: u16, data: u8) {
-    if (0x5000..=0x5fff).contains(&address) {
-        let slot = (address & 0x7) as u8;
-        mapper31_load_4k(nes, slot, data);
-        mapper31_sync_banks(nes);
-    }
-}
-pub(crate) fn nes_mapper_write(_nes: &mut Machine, _address: u16, _data: u8) {}
 pub fn nes_mapper31_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M31Init);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M31StateReapply);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M31Write);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M31ApuWrite);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
     0_i32
 }

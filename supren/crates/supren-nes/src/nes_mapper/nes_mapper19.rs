@@ -2,29 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_apu::nes_apu_expansion_write;
-
-use crate::nes_cpu::nes_cpu_irq;
-
-use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_8k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper19 {
-    // SAFETY: see above.
-    unsafe { s.mapper19() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper19 {
-    // SAFETY: see above.
-    unsafe { s.mapper19_ref() }
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -41,199 +20,192 @@ pub struct Mapper19 {
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_APU_EXP_N163: i32 = 3_i32;
 pub const NES_OK: i32 = 0_i32;
-fn mapper19_update_prg(nes: &mut Machine) {
-    let prg_count = nes.rom.prg_rom_size.wrapping_mul(2) as u8;
-    nes_load_prgrom_8k(
-        0_u8,
-        u16::from(state_ref(&nes.mapper.state).prg[0] % prg_count),
-        nes,
-    );
-    nes_load_prgrom_8k(
-        1_u8,
-        u16::from(state_ref(&nes.mapper.state).prg[1] % prg_count),
-        nes,
-    );
-    nes_load_prgrom_8k(
-        2_u8,
-        u16::from(state_ref(&nes.mapper.state).prg[2] % prg_count),
-        nes,
-    );
-    nes_load_prgrom_8k(3_u8, u16::from(prg_count.wrapping_sub(1)), nes);
-}
-fn mapper19_load_chr_bank(nes: &mut Machine, slot: u8, bank: u8) {
-    let chr_count: u16 = nes.rom.chr_rom_size.wrapping_mul(8);
-    if bank >= 0xe0
-        && (state_ref(&nes.mapper.state).chr_ram_enable >> (slot >> 2)) & 1 == 0
-        && (chr_count == 0 || u16::from(bank) >= chr_count)
-    {
-        nes.chr_offsets[slot as usize] = u32::from(bank & 1) * 1024;
-        nes.ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;
-    } else if chr_count > 0 {
-        nes_load_chrrom_1k(slot, u16::from(bank) % chr_count, nes);
+impl Mapper19 {
+    fn update_prg(&self, v: &mut MapperView<'_>) {
+        let prg_count = v.rom.prg_rom_size.wrapping_mul(2) as u8;
+        v.load_prgrom_8k(0_u8, u16::from(self.prg[0] % prg_count));
+        v.load_prgrom_8k(1_u8, u16::from(self.prg[1] % prg_count));
+        v.load_prgrom_8k(2_u8, u16::from(self.prg[2] % prg_count));
+        v.load_prgrom_8k(3_u8, u16::from(prg_count.wrapping_sub(1)));
     }
-}
-fn mapper19_update_chr(nes: &mut Machine) {
-    let mut i: u8 = 0_u8;
-    while i < 8 {
-        mapper19_load_chr_bank(nes, i, state_ref(&nes.mapper.state).chr[i as usize]);
-        i = i.wrapping_add(1);
-    }
-}
-fn mapper19_load_nt_bank(nes: &mut Machine, slot: u8, bank: u8) {
-    if bank >= 0xe0 || nes.rom.chr_rom_size == 0 {
-        nes.ppu.banks.nametable[slot as usize] = crate::nes::PpuNameBank::Vram(bank & 1);
-    } else {
-        let chr_count: u16 = nes.rom.chr_rom_size.wrapping_mul(8);
-        let offset = u32::from(u16::from(bank) % chr_count) * 1024;
-        nes.ppu.banks.nametable[slot as usize] = crate::nes::PpuNameBank::ChrRom(offset);
-    }
-}
-fn mapper19_update_nt(nes: &mut Machine) {
-    let mut i: u8 = 0_u8;
-    while i < 4 {
-        mapper19_load_nt_bank(nes, i, state_ref(&nes.mapper.state).nta[i as usize]);
-        i = i.wrapping_add(1);
-    }
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    let m = state(&mut nes.mapper.state);
-    *m = Mapper19 {
-        prg: [0; 3],
-        chr: [0; 8],
-        nta: [0; 4],
-        chr_ram_enable: 0,
-        sound_addr: 0,
-        iram: [0; 128],
-        irq_enable: 0,
-        irq_counter: 0,
-    };
-    m.prg[0_usize] = 0_u8;
-    m.prg[1_usize] = 1_u8;
-    m.prg[2_usize] = 2_u8;
-    let mut i = 0_u8;
-    while i < 8 {
-        m.chr[usize::from(i)] = i;
-        i += 1;
-    }
-    if nes.rom.mirroring_type != 0 {
-        m.nta[0_usize] = 0xe0_u8;
-        m.nta[1_usize] = 0xe1_u8;
-        m.nta[2_usize] = 0xe0_u8;
-        m.nta[3_usize] = 0xe1_u8;
-    } else {
-        m.nta[0_usize] = 0xe0_u8;
-        m.nta[1_usize] = 0xe0_u8;
-        m.nta[2_usize] = 0xe1_u8;
-        m.nta[3_usize] = 0xe1_u8;
-    }
-    mapper19_update_prg(nes);
-    mapper19_update_chr(nes);
-    mapper19_update_nt(nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    let reg = address & 0xf800;
-    nes_apu_expansion_write(nes, address, data);
-    if (0x8000..=0xb800).contains(&reg) {
-        let slot = ((reg - 0x8000) >> 11) as u8;
-        state(&mut nes.mapper.state).chr[slot as usize] = data;
-        mapper19_load_chr_bank(nes, slot, data);
-        return;
-    }
-    let m = state(&mut nes.mapper.state);
-    match reg {
-        49152 | 51200 | 53248 | 55296 => {
-            let slot_0 = ((reg - 0xc000) >> 11) as u8;
-            m.nta[slot_0 as usize] = data;
-            mapper19_load_nt_bank(nes, slot_0, data);
+    fn load_chr_bank(&self, v: &mut MapperView<'_>, slot: u8, bank: u8) {
+        let chr_count: u16 = v.rom.chr_rom_size.wrapping_mul(8);
+        if bank >= 0xe0
+            && (self.chr_ram_enable >> (slot >> 2)) & 1 == 0
+            && (chr_count == 0 || u16::from(bank) >= chr_count)
+        {
+            v.chr_offsets[slot as usize] = u32::from(bank & 1) * 1024;
+            v.ppu.banks.pattern[slot as usize] = crate::nes::PpuPatternBank::Delegated;
+        } else if chr_count > 0 {
+            v.load_chrrom_1k(slot, u16::from(bank) % chr_count);
         }
-        57344 => {
-            m.prg[0_usize] = data & 0x3f;
-            mapper19_update_prg(nes);
+    }
+    fn update_chr(&self, v: &mut MapperView<'_>) {
+        let mut i: u8 = 0_u8;
+        while i < 8 {
+            self.load_chr_bank(v, i, self.chr[i as usize]);
+            i = i.wrapping_add(1);
         }
-        59392 => {
-            m.prg[1_usize] = data & 0x3f;
-            m.chr_ram_enable = data >> 6;
-            mapper19_update_prg(nes);
-            mapper19_update_chr(nes);
+    }
+    fn load_nt_bank(&self, v: &mut MapperView<'_>, slot: u8, bank: u8) {
+        if bank >= 0xe0 || v.rom.chr_rom_size == 0 {
+            v.ppu.banks.nametable[slot as usize] = crate::nes::PpuNameBank::Vram(bank & 1);
+        } else {
+            let chr_count: u16 = v.rom.chr_rom_size.wrapping_mul(8);
+            let offset = u32::from(u16::from(bank) % chr_count) * 1024;
+            v.ppu.banks.nametable[slot as usize] = crate::nes::PpuNameBank::ChrRom(offset);
         }
-        61440 => {
-            m.prg[2_usize] = data & 0x3f;
-            mapper19_update_prg(nes);
+    }
+    fn update_nt(&self, v: &mut MapperView<'_>) {
+        let mut i: u8 = 0_u8;
+        while i < 4 {
+            self.load_nt_bank(v, i, self.nta[i as usize]);
+            i = i.wrapping_add(1);
         }
-        63488 => {
-            m.sound_addr = data;
-        }
-        _ => {}
-    };
+    }
 }
-pub(crate) fn nes_mapper_apu(nes: &mut Machine, address: u16, data: u8) {
-    nes_apu_expansion_write(nes, address, data);
-    match address & 0xf800 {
-        18432 => {
-            let m = state(&mut nes.mapper.state);
-            m.iram[usize::from(m.sound_addr & 0x7f)] = data;
-            if m.sound_addr & 0x80 != 0 {
-                m.sound_addr = m.sound_addr & 0x80 | m.sound_addr.wrapping_add(1) & 0x7f;
+impl MapperHooks for Mapper19 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        let m = &mut *self;
+        *m = Mapper19 {
+            prg: [0; 3],
+            chr: [0; 8],
+            nta: [0; 4],
+            chr_ram_enable: 0,
+            sound_addr: 0,
+            iram: [0; 128],
+            irq_enable: 0,
+            irq_counter: 0,
+        };
+        m.prg[0_usize] = 0_u8;
+        m.prg[1_usize] = 1_u8;
+        m.prg[2_usize] = 2_u8;
+        let mut i = 0_u8;
+        while i < 8 {
+            m.chr[usize::from(i)] = i;
+            i += 1;
+        }
+        if v.rom.mirroring_type != 0 {
+            m.nta[0_usize] = 0xe0_u8;
+            m.nta[1_usize] = 0xe1_u8;
+            m.nta[2_usize] = 0xe0_u8;
+            m.nta[3_usize] = 0xe1_u8;
+        } else {
+            m.nta[0_usize] = 0xe0_u8;
+            m.nta[1_usize] = 0xe0_u8;
+            m.nta[2_usize] = 0xe1_u8;
+            m.nta[3_usize] = 0xe1_u8;
+        }
+        self.update_prg(v);
+        self.update_chr(v);
+        self.update_nt(v);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        let reg = address & 0xf800;
+        v.expansion_write(address, data);
+        if (0x8000..=0xb800).contains(&reg) {
+            let slot = ((reg - 0x8000) >> 11) as u8;
+            self.chr[slot as usize] = data;
+            self.load_chr_bank(v, slot, data);
+            return;
+        }
+        let m = &mut *self;
+        match reg {
+            49152 | 51200 | 53248 | 55296 => {
+                let slot_0 = ((reg - 0xc000) >> 11) as u8;
+                m.nta[slot_0 as usize] = data;
+                self.load_nt_bank(v, slot_0, data);
             }
-        }
-        20480 => {
-            let m = state(&mut nes.mapper.state);
-            m.irq_counter = (m.irq_counter & 0x7f00) | u16::from(data);
-            nes.cpu.irq_pending = 0_u8;
-        }
-        22528 => {
-            let m = state(&mut nes.mapper.state);
-            m.irq_counter = (m.irq_counter & 0x00ff) | (u16::from(data & 0x7f) << 8);
-            m.irq_enable = data & 0x80;
-            nes.cpu.irq_pending = 0_u8;
-        }
-        _ => {}
-    };
-}
-pub(crate) fn nes_mapper_read_apu(nes: &mut Machine, address: u16) -> u8 {
-    let m = state(&mut nes.mapper.state);
-    match address & 0xf800 {
-        18432 => {
-            let data: u8 = m.iram[usize::from(m.sound_addr & 0x7f)];
-            if m.sound_addr & 0x80 != 0 {
-                m.sound_addr = m.sound_addr & 0x80 | m.sound_addr.wrapping_add(1) & 0x7f;
+            57344 => {
+                m.prg[0_usize] = data & 0x3f;
+                self.update_prg(v);
             }
-            data
+            59392 => {
+                m.prg[1_usize] = data & 0x3f;
+                m.chr_ram_enable = data >> 6;
+                self.update_prg(v);
+                self.update_chr(v);
+            }
+            61440 => {
+                m.prg[2_usize] = data & 0x3f;
+                self.update_prg(v);
+            }
+            63488 => {
+                m.sound_addr = data;
+            }
+            _ => {}
+        };
+    }
+
+    fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        v.expansion_write(address, data);
+        match address & 0xf800 {
+            18432 => {
+                let m = &mut *self;
+                m.iram[usize::from(m.sound_addr & 0x7f)] = data;
+                if m.sound_addr & 0x80 != 0 {
+                    m.sound_addr = m.sound_addr & 0x80 | m.sound_addr.wrapping_add(1) & 0x7f;
+                }
+            }
+            20480 => {
+                let m = &mut *self;
+                m.irq_counter = (m.irq_counter & 0x7f00) | u16::from(data);
+                v.cpu.irq_pending = 0_u8;
+            }
+            22528 => {
+                let m = &mut *self;
+                m.irq_counter = (m.irq_counter & 0x00ff) | (u16::from(data & 0x7f) << 8);
+                m.irq_enable = data & 0x80;
+                v.cpu.irq_pending = 0_u8;
+            }
+            _ => {}
+        };
+    }
+
+    fn read_apu(&mut self, _v: &mut MapperView<'_>, address: u16) -> u8 {
+        let m = &mut *self;
+        match address & 0xf800 {
+            18432 => {
+                let data: u8 = m.iram[usize::from(m.sound_addr & 0x7f)];
+                if m.sound_addr & 0x80 != 0 {
+                    m.sound_addr = m.sound_addr & 0x80 | m.sound_addr.wrapping_add(1) & 0x7f;
+                }
+                data
+            }
+            20480 => m.irq_counter as u8,
+            22528 => (m.irq_counter >> 8) as u8 | m.irq_enable,
+            _ => 0_u8,
         }
-        20480 => m.irq_counter as u8,
-        22528 => (m.irq_counter >> 8) as u8 | m.irq_enable,
-        _ => 0_u8,
     }
-}
-pub(crate) fn nes_mapper_cpu_clock(nes: &mut Machine, cycles: u16) {
-    if state_ref(&nes.mapper.state).irq_enable == 0 {
-        return;
+
+    fn cpu_clock(&mut self, v: &mut MapperView<'_>, cycles: u16) {
+        if self.irq_enable == 0 {
+            return;
+        }
+        if 0x7fff_u16 - (self.irq_counter & 0x7fff) <= cycles {
+            let m = &mut *self;
+            m.irq_counter = 0x7fff_u16;
+            m.irq_enable = 0_u8;
+            v.irq();
+        } else {
+            self.irq_counter = self.irq_counter.wrapping_add(cycles) & 0x7fff;
+        };
     }
-    if 0x7fff_u16 - (state_ref(&nes.mapper.state).irq_counter & 0x7fff) <= cycles {
-        let m = state(&mut nes.mapper.state);
-        m.irq_counter = 0x7fff_u16;
-        m.irq_enable = 0_u8;
-        nes_cpu_irq(nes);
-    } else {
-        // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-        state(&mut nes.mapper.state).irq_counter = unsafe { nes.mapper.state.mapper19() }
-            .irq_counter
-            .wrapping_add(cycles)
-            & 0x7fff;
-    };
-}
-pub(crate) fn mapper19_state_reapply(nes: &mut Machine) {
-    mapper19_update_prg(nes);
-    mapper19_update_chr(nes);
-    mapper19_update_nt(nes);
+
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.update_prg(v);
+        self.update_chr(v);
+        self.update_nt(v);
+    }
 }
 pub fn nes_mapper19_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M19Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M19Write);
-    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::M19Apu);
-    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::M19ReadApu);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M19CpuClock);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M19StateReapply);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_apu = Some(crate::hooks::ApuHook::Typed);
+    nes.mapper.mapper_read_apu = Some(crate::hooks::ReadApuHook::Typed);
+    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     nes.mapper.mapper_audio = NES_APU_EXP_N163 as u8;
     NES_OK
 }

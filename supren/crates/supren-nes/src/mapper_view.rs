@@ -7,6 +7,8 @@
 //! [`MapperView`] over everything else it may touch. Design:
 //! `docs/emulators/nes-mappers.md`.
 
+#[cfg(feature = "mapper-all")]
+use crate::bus::BusHost;
 use crate::hooks::CpuClockHook;
 use crate::mapper_state::MapperState;
 #[cfg(feature = "mapper-all")]
@@ -21,6 +23,9 @@ pub(crate) struct MapperView<'a> {
     /// Start of PRG and CHR storage on the bus.
     pub prg_base: u32,
     pub chr_base: u32,
+    /// The host's PRG and CHR storage.
+    #[cfg(feature = "mapper-all")]
+    pub host: &'a dyn BusHost,
     pub prg_offsets: &'a mut [u32; 4],
     pub chr_offsets: &'a mut [u32; 8],
     pub cpu: &'a mut Cpu,
@@ -57,6 +62,8 @@ impl<'a> Machine<'a> {
             rom: &self.rom,
             prg_base: self.bus.prg_base,
             chr_base: self.bus.chr_base,
+            #[cfg(feature = "mapper-all")]
+            host: self.bus.host,
             prg_offsets: &mut self.prg_offsets,
             chr_offsets: &mut self.chr_offsets,
             cpu: &mut self.cpu,
@@ -183,6 +190,18 @@ impl MapperView<'_> {
     #[inline]
     pub(crate) fn screen_mirrors(&mut self, mirror_type: u32) {
         crate::nes_ppu::nes_ppu_screen_mirrors_parts(self.rom, self.ppu, mirror_type);
+    }
+
+    /// Writes the expansion audio chip the board carries.
+    #[cfg(feature = "mapper-all")]
+    #[inline]
+    pub(crate) fn expansion_write(&mut self, address: u16, data: u8) {
+        crate::nes_apu::nes_apu_expansion_write_state(
+            *self.audio,
+            &mut self.apu.exp_audio,
+            address,
+            data,
+        );
     }
 
     /// Raises the CPU's IRQ line.
