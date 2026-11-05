@@ -37,8 +37,7 @@ impl<H: Host> Gb<H> {
             return 0x200;
         }
         if usize::from(ram_size_code)
-            >= (::core::mem::size_of::<[u32; 6]>() as usize)
-                .wrapping_div(::core::mem::size_of::<u32>() as usize)
+            >= ::core::mem::size_of::<[u32; 6]>().wrapping_div(::core::mem::size_of::<u32>())
         {
             return 0;
         }
