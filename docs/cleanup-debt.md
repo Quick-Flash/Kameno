@@ -25,7 +25,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 7 | `NesLive` juggles 11 `Option` borrows | `nes/live.rs` | One owned storage value | M |
 | 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
 | 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
-| 10 | Board quirks that don't work on device | Mappers 31, 176 | Route through the host | M |
+| 10 | Board quirks that don't work on device | Mappers 31, 176 | Kept out of the firmware until routed through the host | M |
 | 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
 | 12 | `no-panic` still fails (2 functions) | Game Boy and NES sessions | `#[panic_boundary]` (phase 2 task 5) | S–M |
 | 13 | New lint suppressions | `supren-games` (5 left) | Interior-mutable consts done (`1ee6eba`); rest see below | S |
@@ -221,8 +221,10 @@ host-less branches. That also shrinks `MapperState`.
 - **Mapper 176** maps CHR into its 32 KiB WRAM through
   `MapperState::chr_ram()`, which the host path never consults.
 
-**Fix.** Route both through the host like other cartridge memory, or keep
-them out of the firmware until they are.
+**Fix.** Both are kept out of the firmware until they are routed through
+the host like other cartridge memory: their entries in `mappers.rs` require
+`not(target_os = "none")`, so the device's loader reports an unsupported
+mapper. Host tests still cover both.
 
 ## 11. Dead prover overlay support
 

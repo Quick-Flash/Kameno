@@ -52,9 +52,9 @@ pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a nes, bank: usize) -> Option<&'a [u
     let image = nes.loaded_rom();
     #[cfg(target_os = "none")]
     let image: &[u8] = &[];
-    #[cfg(feature = "mapper-all")]
+    #[cfg(all(feature = "mapper-all", not(target_os = "none")))]
     let mapper31 = nes.nes_mapper.state.mapper31_prg_buf();
-    #[cfg(not(feature = "mapper-all"))]
+    #[cfg(not(all(feature = "mapper-all", not(target_os = "none"))))]
     let mapper31: &[u8] = &[];
     nes_prg_bank_slice_parts(&nes.nes_cpu.prg_banks, mapper31, image, &nes.nes_rom, bank)
 }
@@ -151,11 +151,18 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
     if address >= 0x8000 {
         // Mappers 31 and 235 read PRG their own way; keep that, and the
         // arguments it needs, off every other cartridge's read path.
-        #[cfg(feature = "mapper-all")]
+        #[cfg(all(feature = "mapper-all", not(target_os = "none")))]
         if matches!(
             nes.nes_mapper.state,
             crate::mapper_state::MapperState::Mapper31(_)
                 | crate::mapper_state::MapperState::Mapper235(_)
+        ) {
+            return nes_read_prg_special(nes, address);
+        }
+        #[cfg(all(feature = "mapper-all", target_os = "none"))]
+        if matches!(
+            nes.nes_mapper.state,
+            crate::mapper_state::MapperState::Mapper235(_)
         ) {
             return nes_read_prg_special(nes, address);
         }
@@ -243,6 +250,7 @@ fn nes_read_prg_special(nes: &mut nes, address: u16) -> u8 {
     #[cfg(target_os = "none")]
     let rom_image: &[u8] = &[];
     let (mapper31, mapper235): (&[u8], _) = match &mut nes.nes_mapper.state {
+        #[cfg(not(target_os = "none"))]
         crate::mapper_state::MapperState::Mapper31(state) => (&state.prg_buf, None),
         crate::mapper_state::MapperState::Mapper235(state) => (&[], Some(state)),
         _ => (&[], None),
@@ -513,9 +521,9 @@ fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
                 let copied_page = if nes_dma_needs_bus_read(mapper_prg_read, nes.bus.host, data) {
                     false
                 } else {
-                    #[cfg(feature = "mapper-all")]
+                    #[cfg(all(feature = "mapper-all", not(target_os = "none")))]
                     let mapper31 = nes.nes_mapper.state.mapper31_prg_buf();
-                    #[cfg(not(feature = "mapper-all"))]
+                    #[cfg(not(all(feature = "mapper-all", not(target_os = "none"))))]
                     let mapper31: &[u8] = &[];
                     #[cfg(not(target_os = "none"))]
                     let rom_image = nes.rom_image.as_deref().unwrap_or(&[]);

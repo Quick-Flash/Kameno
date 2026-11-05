@@ -75,7 +75,7 @@ crate::mappers::with_mappers!(define_mapper_state);
 
 impl MapperState {
     /// Mapper 31's PRG buffer; empty while another mapper is selected.
-    #[cfg(feature = "mapper-all")]
+    #[cfg(all(feature = "mapper-all", not(target_os = "none")))]
     pub(crate) fn mapper31_prg_buf(&self) -> &[u8] {
         match self {
             Self::Mapper31(state) => &state.prg_buf,
@@ -100,6 +100,7 @@ impl MapperState {
             Self::Mapper199(state) => Some(&state.chr_ram),
             Self::Mapper96(state) => Some(&state.chr_ram),
             Self::Mapper119(state) => Some(&state.chr_ram),
+            #[cfg(not(target_os = "none"))]
             Self::Mapper176(state) => Some(&state.wram),
             Self::Mapper191(state) => Some(&state.chr_ram),
             Self::Mapper77(state) => Some(&state.chr_ram),
@@ -127,6 +128,7 @@ impl MapperState {
             Self::Mapper199(state) => Some(&mut state.chr_ram),
             Self::Mapper96(state) => Some(&mut state.chr_ram),
             Self::Mapper119(state) => Some(&mut state.chr_ram),
+            #[cfg(not(target_os = "none"))]
             Self::Mapper176(state) => Some(&mut state.wram),
             Self::Mapper191(state) => Some(&mut state.chr_ram),
             Self::Mapper77(state) => Some(&mut state.chr_ram),
