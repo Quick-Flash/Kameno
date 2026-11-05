@@ -15,20 +15,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper5_register_t {
+fn state(s: &mut MapperState) -> &mut Mapper5Registers {
     // SAFETY: see above.
     unsafe { s.mapper5() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper5_register_t {
+fn state_ref(s: &MapperState) -> &Mapper5Registers {
     // SAFETY: see above.
     unsafe { s.mapper5_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper5_register_t {
+pub struct Mapper5Registers {
     pub prg_mode: u8,
     pub chr_mode: u8,
     pub prg_ram_protect1: u8,
@@ -56,7 +56,7 @@ pub struct mapper5_register_t {
     pub fill_nt: [u8; 1024],
 }
 
-impl mapper5_register_t {
+impl Mapper5Registers {
     pub fn reset(&mut self) {
         // SAFETY: every field is a byte or byte array; byte zero is valid
         // register state and this type owns no resources.
@@ -66,7 +66,7 @@ impl mapper5_register_t {
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_APU_EXP_MMC5: i32 = 4_i32;
 pub const NES_OK: i32 = 0_i32;
-fn mapper5_update_fill_nt(mapper_reg: &mut mapper5_register_t) {
+fn mapper5_update_fill_nt(mapper_reg: &mut Mapper5Registers) {
     let fill_tile = mapper_reg.fill_tile;
     let attr = mapper_reg.fill_attr & 3;
     let attr = attr | (attr << 2) | (attr << 4) | (attr << 6);

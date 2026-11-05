@@ -15,13 +15,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper4_register_t {
+fn state(s: &mut MapperState) -> &mut Mapper4Registers {
     // SAFETY: see above.
     unsafe { s.mapper4() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper4_register_t {
+fn state_ref(s: &MapperState) -> &Mapper4Registers {
     // SAFETY: see above.
     unsafe { s.mapper4_ref() }
 }
@@ -36,7 +36,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper4_register_t {
+pub struct Mapper4Registers {
     pub bank_select: u8,
     pub bank_values: [u8; 8],
     pub mirroring: u8,
@@ -183,7 +183,7 @@ fn mapper4_update_banks(nes: &mut Machine) {
     }
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper4_register_t {
+    *state(&mut nes.mapper.state) = Mapper4Registers {
         bank_select: 0,
         bank_values: [0; 8],
         mirroring: 0,
@@ -298,7 +298,7 @@ pub(crate) fn nes_mapper4_cpu_clock(nes: &mut Machine, cycles: u16) {
     }
 }
 pub(crate) fn nes_mapper4_ppu_address_state(
-    state: &mut mapper4_register_t,
+    state: &mut Mapper4Registers,
     irq_pending: &mut u8,
     mapper_cpu_clock: &mut Option<crate::hooks::CpuClockHook>,
     address: u16,
@@ -326,7 +326,7 @@ pub(crate) fn nes_mapper4_ppu_address(nes: &mut Machine, address: u16) {
     );
 }
 
-fn mapper4_clock_irq_state(state: &mut mapper4_register_t, irq_pending: &mut u8) {
+fn mapper4_clock_irq_state(state: &mut Mapper4Registers, irq_pending: &mut u8) {
     if state.irq_counter == 0 || state.irq_reload != 0 {
         state.irq_counter = state.irq_latch;
         state.irq_reload = 0;

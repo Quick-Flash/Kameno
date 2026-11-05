@@ -15,13 +15,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper45_t {
+fn state(s: &mut MapperState) -> &mut Mapper45 {
     // SAFETY: see above.
     unsafe { s.mapper45() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper45_t {
+fn state_ref(s: &MapperState) -> &Mapper45 {
     // SAFETY: see above.
     unsafe { s.mapper45_ref() }
 }
@@ -36,7 +36,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper45_t {
+pub struct Mapper45 {
     pub bank_select: u8,
     pub bank_values: [u8; 8],
     pub mirroring: u8,
@@ -53,7 +53,7 @@ pub struct mapper45_t {
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
 #[inline]
-fn mapper45_prg_bank(m: &mapper45_t, bank: u16) -> u16 {
+fn mapper45_prg_bank(m: &Mapper45, bank: u16) -> u16 {
     let mask: u16 = 0x3f ^ (u16::from(m.regs[3]) & 0x3f);
     let page: u16 = (bank & mask) | u16::from(m.regs[1]);
     if m.prg_bank_count != 0 {
@@ -63,7 +63,7 @@ fn mapper45_prg_bank(m: &mapper45_t, bank: u16) -> u16 {
     }
 }
 #[inline]
-fn mapper45_chr_bank(m: &mapper45_t, bank: u16) -> u16 {
+fn mapper45_chr_bank(m: &Mapper45, bank: u16) -> u16 {
     let chr_mask_bits: u8 = m.regs[2] & 0xf;
     let chr_mask: u16 = if chr_mask_bits < 8 {
         0
@@ -77,7 +77,7 @@ fn mapper45_chr_bank(m: &mapper45_t, bank: u16) -> u16 {
         0
     }
 }
-fn mapper45_load_chrrom_1k(nes: &mut Machine, m: &mapper45_t, slot: u8, bank: u16) {
+fn mapper45_load_chrrom_1k(nes: &mut Machine, m: &Mapper45, slot: u8, bank: u16) {
     nes_load_chrrom_1k(slot, mapper45_chr_bank(m, bank), nes);
 }
 fn mapper45_update_banks(nes: &mut Machine) {
@@ -135,7 +135,7 @@ fn mapper45_update_banks(nes: &mut Machine) {
     };
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper45_t {
+    *state(&mut nes.mapper.state) = Mapper45 {
         bank_select: 0,
         bank_values: [0; 8],
         mirroring: 0,
