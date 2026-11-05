@@ -124,6 +124,83 @@ Final numbers against task 8 (4,783,939 / 5,495,134 / 4,840,749 / 6,315,498 /
 28,042 bytes (under the Game Boy's 29.5 KB the shared overlay is sized by),
 firmware `RAM:` 435.27 KB. Device check pending (no SWD probe).
 
+## Phase 4 outcome (2026-11-05)
+
+Phase 4 (`docs/cleanup-phase4.md`) turned the two emulator cores from C ports
+into ordinary Rust: 82 commits from `fdd6dcc` to `565bb8a`, behavior frozen
+(the NES trace baseline, the GB snapshot and the M33 digests and states never
+changed).
+
+| | `supren-nes` | `supren-gb` |
+| - | - | - |
+| Lines | 44,755 → 37,836 | 8,770 → 8,546 |
+| `unsafe {` blocks | 379 → 29 | 5 → 4 |
+| `static mut` | 19 → 0 | 0 |
+| C type names (`*_t`) | 301 → 0 | 0 |
+| `as` casts and `wrapping_*` | 8,077 → 3,562 (mappers 6,180 → 2,362) | 705 → 497 |
+| Crate-level allows | 3 → 0 | 0 |
+
+The cast row counts `\bas <type>` plus `wrapping_` in the source, measured the
+same way at `2762718` and now (the phase 4 spec's 8,023 and 668 used a
+slightly different count). Of the 29 remaining `unsafe {` blocks in
+`supren-nes`, 17 are in tests and tools (`mapper_tests` 10, `nes_reference` 5,
+`bench` 2), 6 in `instance.rs` (`Nes::init_in_place` and `NesStorage`), 4 in
+`nes.rs` (`Machine::init`, the test-only `boxed`, and two in the line drawing), one in
+`mapper_view.rs` and one in `mapper_state.rs` (the zero fill). The 4 in
+`supren-gb` are `Gb::init_in_place`, `reinit`, the bench test and the SM83
+test bus.
+
+Commits per task:
+
+| Task | Commits |
+| ---- | ------: |
+| Spec and doc folding | 4 (`fdd6dcc`..`0bae2d0`) |
+| 1 baselines | 2 (`443211b`, `7ea1d9d`) |
+| 2 `static mut` tables | 1 (`7160e9a`) |
+| 3 promotion casts in mappers | 15 (`d678ed7`..`c8506ef`) |
+| 4 promotion casts in the core | 6 (`967f98b`..`253bd8f`) |
+| 5 Rust names | 12 (`cd9e43f`..`ef9d80d`: core, ten mapper batches, repin) |
+| 6 GB small cleanups | 12 (`4e8514f`..`624442e`) |
+| M33 baseline record | 1 (`ece58cb`) |
+| 7 GB cartridge and I/O registers | 2 (`fffa8ae`, `f3b9c85`) |
+| 8 mapper types | 17 (`b2b9776`..`0b89a93`) |
+| 9 NES components | 6 (`529cfba`..`5e43926`) |
+| 10 construction without `zeroed` | 4 (`f65099d`..`565bb8a`) plus this record |
+
+**Task 10.** `Machine::init(&mut MaybeUninit<Machine>)` builds the machine from
+the components' `Default`s field by field (one function, one `unsafe` block,
+`#[inline(never)]` so no `Ppu` or `Cartridge` temporary lands in a caller's
+frame); `nes_init`, `nes_deinit`, `nes_init_in_place`,
+`nes_mapper_reset_in_place` and `nes_mapper_initialize_empty_in_place` are gone
+(`Machine::boxed` is the test constructor). `MapperState::select` zero-fills
+the selected variant in place through one generic `zeroed::<T: ZeroValid>()`,
+where `ZeroValid` is a private unsafe marker implemented once for every mapper
+type by the mapper table; no 32 KB temporary appears (firmware max frame is
+32,768 bytes, same as before). Mapper 5 and 176 `init` no longer clear
+themselves (`select` just did). `Gb::init_in_place` is a safe function over
+`&mut MaybeUninit<Gb<H>>` that writes every field from its default.
+`zeroed()` / `write_bytes` construction in `supren-nes` and `supren-gb`: 7
+sites → the one function in `mapper_state.rs`. Dead C-API leftovers removed: `nes_run`, the `nes_quit`
+field, `NES_FLAG_*`, the C header structs and flag registers in `nes_rom.rs`,
+unused size and stream constants. The note in "Phase 4 task 9 slices" listing
+`nes_init_in_place`, `nes_deinit`, `nes_run` among the glue is out of date.
+
+Final M33 bench (instructions per frame, digests and states identical):
+bg 4,518,066, spr 5,183,664, apu 4,583,598, mmc1 6,026,850, mmc3 4,924,167;
+`ramfunc` 28,026 bytes. Firmware `RAM:` 435.27 KB, `no-panic` 0 failing with
+13 boundaries, max stack frame 32,768 bytes.
+
+Pending:
+
+- **Device checks for tasks 7 to 10.** No SWD probe was available:
+  `cargo xtask nes-play-device` and `gb-play-device` (Link's Awakening DX,
+  Pokémon Crystal, Punch-Out!!, SMB3) must show no fps loss.
+- **8-byte `.bss` padding.** Firmware `RAM:` reads 435.27 KB against 435.26 KB
+  before task 8's last commit: alignment padding from a reordering of unrelated
+  statics, not from the NES code. It goes away or moves with any layout change.
+- Not in this phase: accuracy work and putting `supren-nes` and `supren-gb`
+  under the panic policy (phase 5).
+
 ## Phase 1 outcome (2026-11-04)
 
 Phase 1 is done:
