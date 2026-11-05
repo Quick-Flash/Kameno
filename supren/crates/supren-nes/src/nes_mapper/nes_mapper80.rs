@@ -46,24 +46,20 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         prg: [0; 3],
         mirror: 0,
     };
-    let prg_banks: u8 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
+    let prg_banks: u8 = nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
     nes_load_prgrom_8k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(1_u8, 0_u16, nes);
     nes_load_prgrom_8k(2_u8, 0_u16, nes);
-    nes_load_prgrom_8k(
-        3_u8,
-        (prg_banks as u32).wrapping_sub(1_u32) as u8 as u16,
-        nes,
-    );
-    if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
+    nes_load_prgrom_8k(3_u8, u16::from(prg_banks.wrapping_sub(1)), nes);
+    if nes.nes_rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    match address as i32 {
+    match address {
         32496 => {
-            state(&mut nes.nes_mapper.state).chr[0_usize] = (data as u32 & 0x7f_u32) as u8;
-            if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            state(&mut nes.nes_mapper.state).chr[0_usize] = data & 0x7f;
+            if nes.nes_rom.chr_rom_size > 0 {
                 nes_load_chrrom_1k(
                     0_u8,
                     state_ref(&nes.nes_mapper.state).chr[0_usize] as u16,
@@ -71,15 +67,14 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
                 );
                 nes_load_chrrom_1k(
                     1_u8,
-                    (state_ref(&nes.nes_mapper.state).chr[0_usize] as u32).wrapping_add(1_u32) as u8
-                        as u16,
+                    u16::from(state_ref(&nes.nes_mapper.state).chr[0_usize].wrapping_add(1)),
                     nes,
                 );
             }
         }
         32497 => {
-            state(&mut nes.nes_mapper.state).chr[1_usize] = (data as u32 & 0x7f_u32) as u8;
-            if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            state(&mut nes.nes_mapper.state).chr[1_usize] = data & 0x7f;
+            if nes.nes_rom.chr_rom_size > 0 {
                 nes_load_chrrom_1k(
                     2_u8,
                     state_ref(&nes.nes_mapper.state).chr[1_usize] as u16,
@@ -87,15 +82,14 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
                 );
                 nes_load_chrrom_1k(
                     3_u8,
-                    (state_ref(&nes.nes_mapper.state).chr[1_usize] as u32).wrapping_add(1_u32) as u8
-                        as u16,
+                    u16::from(state_ref(&nes.nes_mapper.state).chr[1_usize].wrapping_add(1)),
                     nes,
                 );
             }
         }
         32498 => {
             state(&mut nes.nes_mapper.state).chr[2_usize] = data;
-            if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            if nes.nes_rom.chr_rom_size > 0 {
                 nes_load_chrrom_1k(
                     4_u8,
                     state_ref(&nes.nes_mapper.state).chr[2_usize] as u16,
@@ -105,7 +99,7 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
         }
         32499 => {
             state(&mut nes.nes_mapper.state).chr[3_usize] = data;
-            if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            if nes.nes_rom.chr_rom_size > 0 {
                 nes_load_chrrom_1k(
                     5_u8,
                     state_ref(&nes.nes_mapper.state).chr[3_usize] as u16,
@@ -115,7 +109,7 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
         }
         32500 => {
             state(&mut nes.nes_mapper.state).chr[4_usize] = data;
-            if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            if nes.nes_rom.chr_rom_size > 0 {
                 nes_load_chrrom_1k(
                     6_u8,
                     state_ref(&nes.nes_mapper.state).chr[4_usize] as u16,
@@ -125,7 +119,7 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
         }
         32501 => {
             state(&mut nes.nes_mapper.state).chr[5_usize] = data;
-            if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+            if nes.nes_rom.chr_rom_size > 0 {
                 nes_load_chrrom_1k(
                     7_u8,
                     state_ref(&nes.nes_mapper.state).chr[5_usize] as u16,
@@ -134,11 +128,11 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
             }
         }
         32502 | 32503 => {
-            state(&mut nes.nes_mapper.state).mirror = (data as u32 & 0x1_u32) as u8;
-            if nes.nes_rom.four_screen as i32 == 0_i32 {
+            state(&mut nes.nes_mapper.state).mirror = data & 0x1;
+            if nes.nes_rom.four_screen == 0 {
                 nes_ppu_screen_mirrors(
                     nes,
-                    (if state_ref(&nes.nes_mapper.state).mirror as i32 != 0 {
+                    (if state_ref(&nes.nes_mapper.state).mirror != 0 {
                         NES_MIRROR_VERTICAL as i32
                     } else {
                         NES_MIRROR_HORIZONTAL as i32
@@ -147,7 +141,7 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
             }
         }
         32506 | 32507 => {
-            state(&mut nes.nes_mapper.state).prg[0_usize] = (data as u32 & 0x3f_u32) as u8;
+            state(&mut nes.nes_mapper.state).prg[0_usize] = data & 0x3f;
             nes_load_prgrom_8k(
                 0_u8,
                 state_ref(&nes.nes_mapper.state).prg[0_usize] as u16,
@@ -155,7 +149,7 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
             );
         }
         32508 | 32509 => {
-            state(&mut nes.nes_mapper.state).prg[1_usize] = (data as u32 & 0x3f_u32) as u8;
+            state(&mut nes.nes_mapper.state).prg[1_usize] = data & 0x3f;
             nes_load_prgrom_8k(
                 1_u8,
                 state_ref(&nes.nes_mapper.state).prg[1_usize] as u16,
@@ -163,7 +157,7 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
             );
         }
         32510 | 32511 => {
-            state(&mut nes.nes_mapper.state).prg[2_usize] = (data as u32 & 0x3f_u32) as u8;
+            state(&mut nes.nes_mapper.state).prg[2_usize] = data & 0x3f;
             nes_load_prgrom_8k(
                 2_u8,
                 state_ref(&nes.nes_mapper.state).prg[2_usize] as u16,

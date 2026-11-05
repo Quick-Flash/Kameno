@@ -48,35 +48,31 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0, 0, nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xf000_u32 {
+    match address & 0xf000 {
         32768 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_latch =
-                (m.irq_latch as u32 & 0xfff0_u32 | (data as u32 & 0xf_u32) as u16 as u32) as u16;
+            m.irq_latch = m.irq_latch & 0xfff0 | u16::from(data & 0xf);
         }
         36864 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_latch = (m.irq_latch as u32 & 0xff0f_u32
-                | ((data as u32 & 0xf_u32) << 4_i32) as u16 as u32)
-                as u16;
+            m.irq_latch =
+                (m.irq_latch as u32 & 0xff0f_u32 | ((u16::from(data) & 0xf) << 4) as u32) as u16;
         }
         40960 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_latch = (m.irq_latch as u32 & 0xf0ff_u32
-                | ((data as u32 & 0xf_u32) << 8_i32) as u16 as u32)
-                as u16;
+            m.irq_latch =
+                (m.irq_latch as u32 & 0xf0ff_u32 | ((u16::from(data) & 0xf) << 8) as u32) as u16;
         }
         45056 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_latch = (m.irq_latch as u32 & 0xfff_u32
-                | ((data as u32 & 0xf_u32) << 12_i32) as u16 as u32)
-                as u16;
+            m.irq_latch =
+                (m.irq_latch as u32 & 0xfff_u32 | ((u16::from(data) & 0xf) << 12) as u32) as u16;
         }
         49152 => {
             let m = state(&mut nes.nes_mapper.state);
-            m.irq_enable_after_ack = (data as u32 & 0x1_u32) as u8;
+            m.irq_enable_after_ack = data & 0x1;
             m.irq_mode = (data >> 2) & 1;
-            if data as u32 & 0x2_u32 != 0 {
+            if data & 0x2 != 0 {
                 let m = state(&mut nes.nes_mapper.state);
                 m.irq_enable = 1_u8;
                 m.irq_counter = m.irq_latch;
@@ -94,7 +90,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             }
         }
         61440 => {
-            nes_load_prgrom_16k(0_u8, (data as u32 & 0xf_u32) as u16, nes);
+            nes_load_prgrom_16k(0_u8, u16::from(data & 0xf), nes);
         }
         _ => {}
     };

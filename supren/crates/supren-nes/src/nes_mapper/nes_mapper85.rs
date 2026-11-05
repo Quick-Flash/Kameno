@@ -53,7 +53,7 @@ pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_APU_EXP_VRC7: i32 = 5_i32;
 pub const NES_OK: i32 = 0_i32;
 fn mapper85_set_chr_bank(nes: &mut nes, slot: u8, bank: u8) {
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_1k(slot, bank as u16, nes);
     } else {
         nes.chr_offsets[slot as usize] = u32::from(bank & 7) * 1024;
@@ -91,10 +91,10 @@ static vrc7_mirror_table: [u32; 4] = [
     NES_MIRROR_ONE_SCREEN1,
 ];
 pub(crate) fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
-    if address as u32 & 0x10_u32 != 0 && address as u32 & 0xf010_u32 != 0x9010_u32 {
-        address = ((address as u32 | 0x8_u32) & !(0x10_u32)) as u16;
+    if address & 0x10 != 0 && address & 0xf010 != 0x9010 {
+        address = (address | 0x8) & !0x10;
     }
-    if address as u32 >= 0xa000_u32 && address as u32 <= 0xdfff_u32 {
+    if (0xa000..=0xdfff).contains(&address) {
         let idx: u8 = ((address as i32 >> 14_u32) as u32 & 1_u32)
             .wrapping_mul(2_u32)
             .wrapping_add((address as i32 >> 12_u32) as u32 & 1_u32)
@@ -104,7 +104,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
         mapper85_set_chr_bank(nes, idx, state_ref(&nes.nes_mapper.state).chr[idx as usize]);
         return;
     }
-    match address as u32 & 0xf038_u32 {
+    match address & 0xf038 {
         32768 => {
             state(&mut nes.nes_mapper.state).prg[0_usize] = data;
             nes_load_prgrom_8k(
@@ -134,8 +134,8 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
         }
         57344 => {
             nes_apu_expansion_write(nes, address, data);
-            state(&mut nes.nes_mapper.state).mirror = (data as u32 & 0x3_u32) as u8;
-            if nes.nes_rom.four_screen as i32 == 0_i32 {
+            state(&mut nes.nes_mapper.state).mirror = data & 0x3;
+            if nes.nes_rom.four_screen == 0 {
                 nes_ppu_screen_mirrors(
                     nes,
                     vrc7_mirror_table[state_ref(&nes.nes_mapper.state).mirror as usize],
@@ -148,10 +148,10 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
         61440 => {
             let m = state(&mut nes.nes_mapper.state);
             m.irq_cycle_accum = 0_u16;
-            m.irq_cycle_mode = (data as u32 & 0x4_u32) as u8;
-            m.irq_enable = (data as u32 & 0x2_u32) as u8;
-            m.irq_enable_ack = (data as u32 & 0x1_u32) as u8;
-            if data as u32 & 0x2_u32 != 0 {
+            m.irq_cycle_mode = data & 0x4;
+            m.irq_enable = data & 0x2;
+            m.irq_enable_ack = data & 0x1;
+            if data & 0x2 != 0 {
                 let m = state(&mut nes.nes_mapper.state);
                 m.irq_counter = m.irq_latch as u16;
             }
@@ -168,7 +168,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8) {
 fn mapper85_irq_tick(nes: &mut nes) {
     let m = state(&mut nes.nes_mapper.state);
     m.irq_counter = m.irq_counter.wrapping_add(1);
-    if state_ref(&nes.nes_mapper.state).irq_counter as u32 & 0x100_u32 != 0 {
+    if state_ref(&nes.nes_mapper.state).irq_counter & 0x100 != 0 {
         let m = state(&mut nes.nes_mapper.state);
         m.irq_counter = m.irq_latch as u16;
         nes_cpu_irq(nes);
@@ -190,11 +190,10 @@ pub(crate) fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
         return;
     }
     let m = state(&mut nes.nes_mapper.state);
-    m.irq_cycle_accum =
-        (m.irq_cycle_accum as u32).wrapping_add((cycles as u32).wrapping_mul(3_u32)) as u16;
-    while state_ref(&nes.nes_mapper.state).irq_cycle_accum as u32 >= 341_u32 {
+    m.irq_cycle_accum = m.irq_cycle_accum.wrapping_add(cycles.wrapping_mul(3));
+    while state_ref(&nes.nes_mapper.state).irq_cycle_accum >= 341 {
         let m = state(&mut nes.nes_mapper.state);
-        m.irq_cycle_accum = (m.irq_cycle_accum as u32).wrapping_sub(341_u32) as u16;
+        m.irq_cycle_accum = m.irq_cycle_accum.wrapping_sub(341);
         mapper85_irq_tick(nes);
     }
 }

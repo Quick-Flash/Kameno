@@ -47,11 +47,11 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         chr_lo: [0; 2],
         chr_hi: [0; 2],
     };
-    let prg_banks: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
+    let prg_banks: u16 = nes.nes_rom.prg_rom_size.wrapping_mul(2);
     nes_load_prgrom_8k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(1_u8, 0_u16, nes);
     nes_load_prgrom_8k(2_u8, 0_u16, nes);
-    nes_load_prgrom_8k(3_u8, (prg_banks as u32).wrapping_sub(1_u32) as u16, nes);
+    nes_load_prgrom_8k(3_u8, prg_banks.wrapping_sub(1), nes);
     if nes.nes_rom.chr_rom_size == 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     } else {
@@ -66,7 +66,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_ppu_screen_mirrors(nes, mirror_type);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    match address as u32 & 0xf000_u32 {
+    match address & 0xf000 {
         32768 => {
             state(&mut nes.nes_mapper.state).prg[0] = data & 0xf;
             nes_load_prgrom_8k(

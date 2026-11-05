@@ -43,7 +43,7 @@ pub const NES_OK: i32 = 0_i32;
 pub const MAPPER77_CHR_PAGE_SIZE: u32 = 0x800_u32;
 fn mapper77_map_chr_ram(nes: &mut nes) {
     let mut page: u8 = 0_u8;
-    while (page as u32) < 3_u32 {
+    while page < 3 {
         let slot: u8 = (page as u32).wrapping_add(1_u32).wrapping_mul(2_u32) as u8;
         let offset = u32::from(page) * MAPPER77_CHR_PAGE_SIZE;
         nes.chr_offsets[slot as usize] = offset;
@@ -56,13 +56,13 @@ fn mapper77_map_chr_ram(nes: &mut nes) {
 fn mapper77_sync(nes: &mut nes) {
     nes_load_prgrom_32k(
         0_u8,
-        (state_ref(&nes.nes_mapper.state).latch as u32 & 0xf_u32) as u16,
+        u16::from(state_ref(&nes.nes_mapper.state).latch & 0xf),
         nes,
     );
-    if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         let chr_bank: u16 = u16::from(state_ref(&nes.nes_mapper.state).latch >> 4).wrapping_mul(2);
         nes_load_chrrom_1k(0_u8, chr_bank, nes);
-        nes_load_chrrom_1k(1_u8, (chr_bank as u32).wrapping_add(1_u32) as u16, nes);
+        nes_load_chrrom_1k(1_u8, chr_bank.wrapping_add(1), nes);
     } else {
         nes.chr_offsets[0] = 0;
         nes.nes_ppu.banks.pattern[0] = crate::nes::PpuPatternBank::Delegated;

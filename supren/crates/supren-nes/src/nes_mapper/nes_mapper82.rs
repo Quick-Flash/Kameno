@@ -42,10 +42,10 @@ pub struct mapper82_register {
 pub const NES_OK: i32 = 0_i32;
 fn mapper82_update_chr(nes: &mut nes) {
     let r = *state_ref(&nes.nes_mapper.state);
-    if nes.nes_rom.chr_rom_size as i32 == 0_i32 {
+    if nes.nes_rom.chr_rom_size == 0 {
         return;
     }
-    if r.chr_mode as i32 == 0_i32 {
+    if r.chr_mode == 0 {
         nes_load_chrrom_1k(0_u8, (r.chr[0_usize] as u32 & 0xfe_u32) as u8 as u16, nes);
         nes_load_chrrom_1k(
             1_u8,
@@ -87,30 +87,25 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         ram_permission: [0; 3],
         chr_mode: 0,
     };
-    let prg_banks: u8 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8;
+    let prg_banks: u8 = nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8;
     nes_load_prgrom_8k(0_u8, 0_u16, nes);
     nes_load_prgrom_8k(1_u8, 0_u16, nes);
     nes_load_prgrom_8k(2_u8, 0_u16, nes);
-    nes_load_prgrom_8k(
-        3_u8,
-        (prg_banks as u32).wrapping_sub(1_u32) as u8 as u16,
-        nes,
-    );
+    nes_load_prgrom_8k(3_u8, u16::from(prg_banks.wrapping_sub(1)), nes);
     mapper82_update_chr(nes);
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    match address as i32 {
+    match address {
         32496..=32501 => {
-            state(&mut nes.nes_mapper.state).chr[(address as u32 & 0x7_u32) as usize] = data;
+            state(&mut nes.nes_mapper.state).chr[usize::from(address & 0x7)] = data;
             mapper82_update_chr(nes);
         }
         32502 => {
-            state(&mut nes.nes_mapper.state).chr_mode =
-                ((data as i32 >> 1_i32) as u32 & 0x1_u32) as u8;
-            if nes.nes_rom.four_screen as i32 == 0_i32 {
+            state(&mut nes.nes_mapper.state).chr_mode = (data >> 1) & 0x1;
+            if nes.nes_rom.four_screen == 0 {
                 nes_ppu_screen_mirrors(
                     nes,
-                    (if data as u32 & 0x1_u32 != 0 {
+                    (if data & 0x1 != 0 {
                         NES_MIRROR_VERTICAL as i32
                     } else {
                         NES_MIRROR_HORIZONTAL as i32
@@ -124,13 +119,13 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
                 [((address as u32).wrapping_sub(0x7ef7_u32) & 0x3_u32) as usize] = data;
         }
         32506 => {
-            nes_load_prgrom_8k(0_u8, (data as i32 >> 2_i32) as u16, nes);
+            nes_load_prgrom_8k(0_u8, u16::from(data >> 2), nes);
         }
         32507 => {
-            nes_load_prgrom_8k(1_u8, (data as i32 >> 2_i32) as u16, nes);
+            nes_load_prgrom_8k(1_u8, u16::from(data >> 2), nes);
         }
         32508 => {
-            nes_load_prgrom_8k(2_u8, (data as i32 >> 2_i32) as u16, nes);
+            nes_load_prgrom_8k(2_u8, u16::from(data >> 2), nes);
         }
         _ => {}
     };

@@ -11,14 +11,14 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 fn mapper79_write(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 & 0xe100_u32 != 0x4100_u32 {
+    if address & 0xe100 != 0x4100 {
         return;
     }
     nes_load_prgrom_32k(0_u8, u16::from((data >> 3) & 1), nes);
-    nes_load_chrrom_8k(0_u8, (data as u32 & 0x7_u32) as u16, nes);
+    nes_load_chrrom_8k(0_u8, u16::from(data & 0x7), nes);
 }
 pub(crate) fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 >= 0x4100_u32 && address as u32 <= 0x5fff_u32 {
+    if (0x4100..=0x5fff).contains(&address) {
         mapper79_write(nes, address, data);
     }
 }
