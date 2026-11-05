@@ -70,7 +70,7 @@ pub(super) fn host() -> NesHost {
         std::boxed::Box::leak(std::boxed::Box::new([0; PRG_RAM_BYTES])),
         std::boxed::Box::leak(std::boxed::Box::new([0; CHR_RAM_BYTES])),
         std::boxed::Box::leak(std::boxed::Box::new([0; AUDIO_SAMPLES_MAX])),
-        std::boxed::Box::leak(std::boxed::Box::new(AudioRing::EMPTY)),
+        std::boxed::Box::leak(std::boxed::Box::new(AudioRing::empty())),
         std::boxed::Box::leak(std::boxed::Box::new(LineQueue::EMPTY)),
     )
 }

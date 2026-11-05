@@ -37,9 +37,11 @@ pub struct AudioRing(UnsafeCell<[u32; CAPACITY]>);
 unsafe impl Sync for AudioRing {}
 
 impl AudioRing {
-    // A template for initializing fresh rings; never shared itself.
-    #[allow(clippy::declare_interior_mutable_const)]
-    pub const EMPTY: Self = AudioRing(UnsafeCell::new([0; CAPACITY]));
+    /// A fresh, empty ring.
+    #[no_panic]
+    pub const fn empty() -> Self {
+        AudioRing(UnsafeCell::new([0; CAPACITY]))
+    }
 }
 
 /// Frames written and read since the stream started; the ring holds
@@ -354,7 +356,7 @@ mod tests {
         };
         let total_frames = (BENCH_SECONDS as u64 * frame_rate_millihz).div_ceil(1000);
         let ring: &'static AudioRing =
-            std::boxed::Box::leak(std::boxed::Box::new(AudioRing::EMPTY));
+            std::boxed::Box::leak(std::boxed::Box::new(AudioRing::empty()));
         start(ring);
 
         let context = HostContext::new(ToneHost::new(region));
@@ -455,7 +457,7 @@ mod tests {
     fn voice_waits_for_the_target_then_plays_the_stream() {
         let _audio_guard = TEST_AUDIO_LOCK.lock().unwrap();
         let ring: &'static AudioRing =
-            std::boxed::Box::leak(std::boxed::Box::new(AudioRing::EMPTY));
+            std::boxed::Box::leak(std::boxed::Box::new(AudioRing::empty()));
         start(ring);
         let mut voice = GbVoice::new();
         let mut words = [0u32; 64];

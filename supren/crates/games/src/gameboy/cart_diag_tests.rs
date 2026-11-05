@@ -108,7 +108,7 @@ fn miss_bursts() {
         lba: 0,
         sectors: sectors as u32,
     };
-    let scratch: &'static mut GbScratch = Box::leak(Box::new(GbScratch::ZERO));
+    let scratch: &'static mut GbScratch = Box::leak(Box::new(GbScratch::zero()));
     let pool: &'static mut [u8] = Box::leak(std::vec![0u8; TEST_POOL + std::env::var("EXTRA").map_or(0, |v| v.parse::<usize>().unwrap())].into_boxed_slice());
     let mut gb = Box::new(Gb::new(CartHost::new(scratch, pool, store)));
     gb.host.load(layout, RomName::EMPTY).unwrap();
@@ -169,7 +169,7 @@ fn host_speed_through_the_page_cache() {
         lba: 0,
         sectors: sectors as u32,
     };
-    let scratch: &'static mut GbScratch = Box::leak(Box::new(GbScratch::ZERO));
+    let scratch: &'static mut GbScratch = Box::leak(Box::new(GbScratch::zero()));
     let pool: &'static mut [u8] = Box::leak(std::vec![0u8; TEST_POOL].into_boxed_slice());
     let mut gb = Box::new(Gb::new(CartHost::new(scratch, pool, store)));
     gb.host.load(layout, RomName::EMPTY).unwrap();

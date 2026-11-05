@@ -58,7 +58,7 @@ impl NesScratch {
         prg_ram: [0; PRG_RAM_BYTES],
         chr_ram: [0; CHR_RAM_BYTES],
         audio_samples: [0; AUDIO_SAMPLES_MAX],
-        audio: AudioRing::EMPTY,
+        audio: AudioRing::empty(),
         profiler: diag::Samples::EMPTY,
         roms: [RomName::EMPTY; LIST_MAX],
         queue: LineQueue::EMPTY,
@@ -77,7 +77,7 @@ impl NesScratch {
         self.prg_ram.fill(0);
         self.chr_ram.fill(0);
         self.audio_samples.fill(0);
-        self.audio = AudioRing::EMPTY;
+        self.audio = AudioRing::empty();
         self.profiler = diag::Samples::EMPTY;
         self.roms.fill(RomName::EMPTY);
         self.queue.clear();

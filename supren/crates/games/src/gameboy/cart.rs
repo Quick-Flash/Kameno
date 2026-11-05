@@ -129,20 +129,22 @@ pub struct FrameBytes {
 }
 
 impl GbScratch {
-    // A template for initializing fresh scratch; never shared itself.
-    #[allow(clippy::declare_interior_mutable_const)]
-    pub const ZERO: Self = GbScratch {
-        frame: Frame(UnsafeCell::new(FrameBytes {
-            pixels: [[0; ROW_BYTES]; HEIGHT],
-            palettes: [[0; 64]; 2],
-            cgb: 0,
-        })),
-        audio: super::audio::AudioRing::EMPTY,
-        tables: CartTables {
-            cache: cache::CacheTables::ZERO,
-            rom: RomName::EMPTY,
-        },
-    };
+    /// Fresh scratch, all zero.
+    #[no_panic]
+    pub const fn zero() -> Self {
+        GbScratch {
+            frame: Frame(UnsafeCell::new(FrameBytes {
+                pixels: [[0; ROW_BYTES]; HEIGHT],
+                palettes: [[0; 64]; 2],
+                cgb: 0,
+            })),
+            audio: super::audio::AudioRing::empty(),
+            tables: CartTables {
+                cache: cache::CacheTables::ZERO,
+                rom: RomName::EMPTY,
+            },
+        }
+    }
 }
 
 /// Packs 160 palette indices (0..64) into a frame row.
@@ -621,7 +623,7 @@ mod tests {
             lba: 16,
             sectors: (sectors - half) as u32,
         };
-        let scratch: &'static mut GbScratch = Box::leak(Box::new(GbScratch::ZERO));
+        let scratch: &'static mut GbScratch = Box::leak(Box::new(GbScratch::zero()));
         let pool: &'static mut [u8] = Box::leak(std::vec![0u8; TEST_POOL].into_boxed_slice());
         let mut cached = Box::new(Gb::new(CartHost::new(scratch, pool, store)));
         cached.host.load(layout, RomName::EMPTY).unwrap();
