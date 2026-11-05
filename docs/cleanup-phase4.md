@@ -124,11 +124,12 @@ GB suites:
 - SM83 vectors: 500,000 pass, debug and release (after `sm83.py fetch`).
 - Mooneye: 25/25.
 - STOP/CGB: 11/11 per profile, after `gb-stop-cgb.py fetch` (13 sources).
-- Corrections: **not passing at HEAD.** `gb-corrections.py` refuses to run:
-  `tools/emulators/corrections/gb-timing.json` pins
-  `tools/emulators/sources.sha256.json` as `dc3c8d6f…`, but the file hashes to
-  `4ffef50d…` and is unmodified from `ee42f4d`. Needs a user decision on the
-  ledger; not edited here.
+- Corrections: 16/16 debug + 16/16 release. The ledger
+  (`tools/emulators/corrections/gb-timing.json`) pinned the whole of
+  `tools/emulators/sources.sha256.json`, which went stale when the NES work
+  started adding its own entries (from `6881fce`); every GB entry is
+  unchanged since the ledger was written (`6b1c7c9`), so the pin was
+  updated.
 - State round trip: 328/328 match (41 ROMs x 4 points x 2 profiles).
 - Bench (`before` and `after` both the release runner): total 8.43 s vs 8.41 s,
   1.00x. Gate `after >= 0.95x` met.
