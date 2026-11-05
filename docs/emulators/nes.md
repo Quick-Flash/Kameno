@@ -187,8 +187,8 @@ mapper 31/51/69/142 host tests) and
 (the firmware's mapper subset).
 
 **Cortex-M33 cost.** `cargo xtask nes-m33-bench` (needs the Python `capstone`
-module) reports instructions per frame for the background, sprite and APU
-benchmark cartridges ([nes-benchmarks.md](nes-benchmarks.md)) on the M33.
+module) reports instructions per frame for the background, sprite, APU, MMC1 and
+MMC3 benchmark cartridges ([nes-benchmarks.md](nes-benchmarks.md)) on the M33.
 
 **On the radio.** `cargo xtask nes-upload <files>` copies ROMs to `/NES`.
 `cargo xtask nes-play-device '<rom>[#profile][#input]' [seconds]` flashes the

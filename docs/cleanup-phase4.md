@@ -150,6 +150,24 @@ nes-m33-bench`:
 `ramfunc` 27,060 bytes. Digests and states must stay identical; instruction
 counts may not rise more than 1%.
 
+Mapper cases (added after Task 8 stage 1; `nes-busy-mmc1` serially writes all
+four MMC1 registers from a busy loop, `nes-busy-mmc3` writes bank
+select/data each frame and takes a scanline IRQ every 8 lines with
+background and sprites on). Measured with the same bench at `b2b9776` (before
+stage 1, bench cases copied in) and at `95ec996` (after stage 1). The
+existing cases are shown too because the table above predates tasks 7-8:
+
+| Case | `b2b9776` | `95ec996` | Change | digest / state |
+| ---- | --------: | --------: | -----: | -------------- |
+| `nes-busy-bg` | 4,941,095 | 4,784,794 | -3.16% | `6acbfa65` / `14f877f2` |
+| `nes-busy-spr` | 5,652,740 | 5,495,990 | -2.77% | `6acbfa65` / `c1c82a7c` |
+| `nes-busy-apu` | 4,997,773 | 4,841,472 | -3.13% | `6acbfa65` / `78f35010` |
+| `nes-busy-mmc1` | 6,449,033 | 6,340,744 | -1.68% | `b2a1be91` / `b43bdb0e` |
+| `nes-busy-mmc3` | 5,240,718 | 5,123,054 | -2.25% | `265a47e5` / `559f9fb4` |
+
+Digests and states are identical before and after stage 1. Tasks that touch a
+mapper hook compare against the `95ec996` column.
+
 ## Task 1: record the baselines
 
 Run every gate at `2762718` (or at the latest commit, if task 1 runs

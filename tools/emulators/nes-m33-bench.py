@@ -31,7 +31,13 @@ RAM_BASE = 0x20000000
 RAM_SIZE = 0x00082000
 RAMFUNC_START = 0x20000000
 RAMFUNC_LIMIT = 0x20070000
-CASE_IDS = {"nes-busy-bg": 0, "nes-busy-spr": 1, "nes-busy-apu": 2}
+CASE_IDS = {
+    "nes-busy-bg": 0,
+    "nes-busy-spr": 1,
+    "nes-busy-apu": 2,
+    "nes-busy-mmc1": 3,
+    "nes-busy-mmc3": 4,
+}
 HOST_DIGEST = re.compile(rb"digest=([0-9a-fA-F]{8}) state=([0-9a-fA-F]{8})\s*")
 
 

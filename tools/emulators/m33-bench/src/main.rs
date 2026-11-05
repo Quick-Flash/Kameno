@@ -114,6 +114,8 @@ fn case_from_id(id: u32) -> Option<BenchCase> {
         0 => Some(BenchCase::BusyBg),
         1 => Some(BenchCase::BusySpr),
         2 => Some(BenchCase::BusyApu),
+        3 => Some(BenchCase::BusyMmc1),
+        4 => Some(BenchCase::BusyMmc3),
         _ => None,
     }
 }
