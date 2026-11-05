@@ -48,7 +48,7 @@ const MAPPER244_CHR_PERM: [[u8; 8]; 8] = [
 fn nes_mapper_apply(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
     nes_load_prgrom_32k(0_u8, state.prg as u16, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, state.chr as u16, nes);
     }
 }
@@ -58,12 +58,10 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    if data as u32 & 0x8_u32 != 0 {
-        m.chr = MAPPER244_CHR_PERM[((data as i32 >> 4_i32) as u32 & 0x7_u32) as usize]
-            [(data as u32 & 0x7_u32) as usize];
+    if data & 0x8 != 0 {
+        m.chr = MAPPER244_CHR_PERM[usize::from((data >> 4) & 0x7)][usize::from(data & 0x7)];
     } else {
-        m.prg = MAPPER244_PRG_PERM[((data as i32 >> 4_i32) as u32 & 0x3_u32) as usize]
-            [(data as u32 & 0x3_u32) as usize];
+        m.prg = MAPPER244_PRG_PERM[usize::from((data >> 4) & 0x3)][usize::from(data & 0x3)];
     }
     nes_mapper_apply(nes);
 }

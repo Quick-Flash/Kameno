@@ -11,9 +11,9 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }
 pub(crate) fn nes_mapper_apu_write(nes: &mut nes, address: u16, data: u8) {
-    if address as i32 >= 0x4020_i32 && address as i32 <= 0x5fff_i32 {
-        nes_load_prgrom_32k(0_u8, (data as i32 >> 4_i32 & 0xf_i32) as u16, nes);
-        nes_load_chrrom_8k(0_u8, (data as i32 & 0xf_i32) as u16, nes);
+    if (0x4020..=0x5fff).contains(&address) {
+        nes_load_prgrom_32k(0_u8, u16::from(data >> 4 & 0xf), nes);
+        nes_load_chrrom_8k(0_u8, u16::from(data & 0xf), nes);
     }
 }
 pub fn nes_mapper240_init(nes: &mut nes) -> i32 {

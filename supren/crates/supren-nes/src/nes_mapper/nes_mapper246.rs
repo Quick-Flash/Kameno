@@ -47,10 +47,10 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_8k(1_u8, last_prg, nes);
     nes_load_prgrom_8k(2_u8, last_prg, nes);
     nes_load_prgrom_8k(3_u8, last_prg, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         let mut i: u8 = 0_u8;
-        while (i as u32) < 4_u32 {
-            nes_load_chrrom_1k((i as u32).wrapping_mul(2_u32) as u8, 0_u16, nes);
+        while i < 4 {
+            nes_load_chrrom_1k(i.wrapping_mul(2), 0_u16, nes);
             nes_load_chrrom_1k(
                 (i as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
                 1_u16,
@@ -64,23 +64,19 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 > 0x67ff_u32 {
+    if address > 0x67ff {
         return;
     }
-    let reg: u8 = (address as u32 & 7_u32) as u8;
+    let reg: u8 = (address & 7) as u8;
     let m = state(&mut nes.nes_mapper.state);
-    if reg as u32 <= 3_u32 {
+    if reg <= 3 {
         m.prg[reg as usize] = data;
         nes_load_prgrom_8k(reg, data as u16, nes);
     } else {
-        let slot: u8 = (reg as u32).wrapping_sub(4_u32) as u8;
+        let slot: u8 = reg.wrapping_sub(4);
         m.chr[slot as usize] = data;
-        if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
-            nes_load_chrrom_1k(
-                (slot as u32).wrapping_mul(2_u32) as u8,
-                (data as u16 as u32).wrapping_mul(2_u32) as u16,
-                nes,
-            );
+        if nes.nes_rom.chr_rom_size > 0 {
+            nes_load_chrrom_1k(slot.wrapping_mul(2), (data as u16).wrapping_mul(2), nes);
             nes_load_chrrom_1k(
                 (slot as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u8,
                 (data as u16 as u32).wrapping_mul(2_u32).wrapping_add(1_u32) as u16,

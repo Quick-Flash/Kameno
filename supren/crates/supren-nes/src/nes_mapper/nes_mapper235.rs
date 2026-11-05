@@ -48,42 +48,36 @@ fn mapper235_sync(nes: &mut nes) {
     if m.unrom != 0 {
         nes_load_prgrom_16k(
             0_u8,
-            ((prg_16k_pages as u32).wrapping_sub(1_u32) & 0xf8_u32 | m.unrom_data as u32 & 0x7_u32)
-                as u16,
+            prg_16k_pages.wrapping_sub(1) & 0xf8 | u16::from(m.unrom_data) & 0x7,
             nes,
         );
-        nes_load_prgrom_16k(
-            1_u8,
-            ((prg_16k_pages as u32).wrapping_sub(1_u32) & 0xf8_u32 | 0x7_u32) as u16,
-            nes,
-        );
-        if nes.nes_rom.four_screen as i32 == 0_i32 {
+        nes_load_prgrom_16k(1_u8, prg_16k_pages.wrapping_sub(1) & 0xf8 | 0x7, nes);
+        if nes.nes_rom.four_screen == 0 {
             nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
         }
         state(&mut nes.nes_mapper.state).open_bus = 0_u8;
         return;
     }
-    let bank: u16 = ((m.cmd as u32 & 0x300_u32) >> 3_i32 | m.cmd as u32 & 0x1f_u32) as u16;
-    if bank as i32 >= (nes.nes_rom.prg_rom_size as i32 >> 1_i32) as u16 as i32 {
+    let bank: u16 = (m.cmd & 0x300) >> 3 | m.cmd & 0x1f;
+    if bank as i32 >= (nes.nes_rom.prg_rom_size >> 1) as i32 {
         state(&mut nes.nes_mapper.state).open_bus = 1_u8;
         return;
     }
     state(&mut nes.nes_mapper.state).open_bus = 0_u8;
-    if m.cmd as u32 & 0x800_u32 != 0 {
-        let page: u16 =
-            (((bank as i32) << 1_i32) as u32 | (m.cmd as i32 >> 12_i32) as u32 & 0x1_u32) as u16;
+    if m.cmd & 0x800 != 0 {
+        let page: u16 = (bank << 1) | (m.cmd >> 12) & 0x1;
         nes_load_prgrom_16k(0_u8, page, nes);
         nes_load_prgrom_16k(1_u8, page, nes);
     } else {
         nes_load_prgrom_32k(0_u8, bank, nes);
     }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
-        if m.cmd as u32 & 0x400_u32 != 0 {
+    if nes.nes_rom.four_screen == 0 {
+        if m.cmd & 0x400 != 0 {
             nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
         } else {
             nes_ppu_screen_mirrors(
                 nes,
-                (if (m.cmd as i32 >> 13_i32) as u32 & 0x1_u32 != 0 {
+                (if (m.cmd >> 13) & 0x1 != 0 {
                     NES_MIRROR_HORIZONTAL as i32
                 } else {
                     NES_MIRROR_VERTICAL as i32

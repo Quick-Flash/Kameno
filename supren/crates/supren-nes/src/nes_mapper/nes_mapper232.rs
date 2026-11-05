@@ -31,9 +31,9 @@ pub struct mapper232_reg_t {
 pub const NES_OK: i32 = 0_i32;
 fn mapper232_update(nes: &mut nes) {
     let m = state_ref(&nes.nes_mapper.state);
-    let base: u8 = ((m.outer as i32) << 2_i32) as u8;
-    let inner: u8 = (base as u32 | m.inner as u32 & 0x3_u32) as u8;
-    let last: u8 = (base as u32 | 0x3_u32) as u8;
+    let base: u8 = m.outer << 2;
+    let inner: u8 = base | m.inner & 0x3;
+    let last: u8 = base | 0x3;
     nes_load_prgrom_16k(0_u8, inner as u16, nes);
     nes_load_prgrom_16k(1_u8, last as u16, nes);
 }
@@ -44,10 +44,10 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    if (address as u32) < 0xc000_u32 {
-        m.outer = ((data as i32 >> 3_i32) as u32 & 0x3_u32) as u8;
+    if address < 0xc000 {
+        m.outer = (data >> 3) & 0x3;
     } else {
-        m.inner = (data as u32 & 0x3_u32) as u8;
+        m.inner = data & 0x3;
     }
     mapper232_update(nes);
 }

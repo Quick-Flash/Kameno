@@ -8,7 +8,7 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 pub const NES_OK: i32 = 0_i32;
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
