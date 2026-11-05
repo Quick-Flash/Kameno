@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper230_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper230() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper230_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper230_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -23,9 +40,9 @@ pub struct mapper230_register_t {
 pub const NES_OK: i32 = 0_i32;
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper230() = mapper230_register_t { contra_mode: 0 };
+        *state(&mut nes.nes_mapper.state) = mapper230_register_t { contra_mode: 0 };
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
-        nes.nes_mapper.state.mapper230().contra_mode = 1_u8;
+        state(&mut nes.nes_mapper.state).contra_mode = 1_u8;
         nes_load_prgrom_16k(0_u8, 0_u16, nes);
         nes_load_prgrom_16k(1_u8, 7_u16, nes);
         if nes.nes_rom.four_screen as i32 == 0_i32 {
@@ -35,7 +52,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        if nes.nes_mapper.state.mapper230_ref().contra_mode != 0 {
+        if state_ref(&nes.nes_mapper.state).contra_mode != 0 {
             nes_load_prgrom_16k(0_u8, (data as u32 & 0x7_u32) as u16, nes);
             return;
         }

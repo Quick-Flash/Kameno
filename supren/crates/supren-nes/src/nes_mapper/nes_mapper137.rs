@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_8k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper137_t {
+    // SAFETY: see above.
+    unsafe { s.mapper137() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper137_t {
+    // SAFETY: see above.
+    unsafe { s.mapper137_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -26,7 +43,7 @@ pub struct mapper137_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper137_update_banks(nes: &mut nes) {
     unsafe {
-        let m = *nes.nes_mapper.state.mapper137_ref();
+        let m = *state_ref(&nes.nes_mapper.state);
         if m.prg_bank_count != 0 {
             let prg = m.regs[5] % m.prg_bank_count;
             let last: u8 = (m.prg_bank_count as u32).wrapping_sub(1_u32) as u8;
@@ -70,7 +87,7 @@ unsafe fn mapper137_update_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper137() = mapper137_t {
+        *state(&mut nes.nes_mapper.state) = mapper137_t {
             regs: [0; 8],
             reg_sel: 0,
             prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
@@ -82,9 +99,9 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         if address as u32 & 0xff_u32 == 0_u32 {
-            nes.nes_mapper.state.mapper137().reg_sel = (data as u32 & 0x7_u32) as u8;
+            state(&mut nes.nes_mapper.state).reg_sel = (data as u32 & 0x7_u32) as u8;
         } else if address as u32 & 0xff_u32 == 0x1_u32 {
-            let m = nes.nes_mapper.state.mapper137();
+            let m = state(&mut nes.nes_mapper.state);
             m.regs[m.reg_sel as usize] = data;
             mapper137_update_banks(nes);
         }

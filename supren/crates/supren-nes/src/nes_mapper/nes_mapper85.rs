@@ -11,6 +11,23 @@ use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_8k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper85_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper85() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper85_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper85_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -46,7 +63,7 @@ unsafe fn mapper85_set_chr_bank(nes: &mut nes, slot: u8, bank: u8) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper85() = mapper85_register_t {
+        *state(&mut nes.nes_mapper.state) = mapper85_register_t {
             prg: [0; 3],
             chr: [0; 8],
             mirror: 0,
@@ -89,36 +106,32 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8)
                 .wrapping_mul(2_u32)
                 .wrapping_add((address as i32 >> 3_u32) as u32 & 1_u32)
                 as u8;
-            nes.nes_mapper.state.mapper85().chr[idx as usize] = data;
-            mapper85_set_chr_bank(
-                nes,
-                idx,
-                nes.nes_mapper.state.mapper85_ref().chr[idx as usize],
-            );
+            state(&mut nes.nes_mapper.state).chr[idx as usize] = data;
+            mapper85_set_chr_bank(nes, idx, state_ref(&nes.nes_mapper.state).chr[idx as usize]);
             return;
         }
         match address as u32 & 0xf038_u32 {
             32768 => {
-                nes.nes_mapper.state.mapper85().prg[0_usize] = data;
+                state(&mut nes.nes_mapper.state).prg[0_usize] = data;
                 nes_load_prgrom_8k(
                     0_u8,
-                    nes.nes_mapper.state.mapper85_ref().prg[0_usize] as u16,
+                    state_ref(&nes.nes_mapper.state).prg[0_usize] as u16,
                     nes,
                 );
             }
             32776 => {
-                nes.nes_mapper.state.mapper85().prg[1_usize] = data;
+                state(&mut nes.nes_mapper.state).prg[1_usize] = data;
                 nes_load_prgrom_8k(
                     1_u8,
-                    nes.nes_mapper.state.mapper85_ref().prg[1_usize] as u16,
+                    state_ref(&nes.nes_mapper.state).prg[1_usize] as u16,
                     nes,
                 );
             }
             36864 => {
-                nes.nes_mapper.state.mapper85().prg[2_usize] = data;
+                state(&mut nes.nes_mapper.state).prg[2_usize] = data;
                 nes_load_prgrom_8k(
                     2_u8,
-                    nes.nes_mapper.state.mapper85_ref().prg[2_usize] as u16,
+                    state_ref(&nes.nes_mapper.state).prg[2_usize] as u16,
                     nes,
                 );
             }
@@ -127,54 +140,53 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, mut address: u16, data: u8)
             }
             57344 => {
                 nes_apu_expansion_write(nes, address, data);
-                nes.nes_mapper.state.mapper85().mirror = (data as u32 & 0x3_u32) as u8;
+                state(&mut nes.nes_mapper.state).mirror = (data as u32 & 0x3_u32) as u8;
                 if nes.nes_rom.four_screen as i32 == 0_i32 {
                     nes_ppu_screen_mirrors(
                         nes,
-                        vrc7_mirror_table[nes.nes_mapper.state.mapper85_ref().mirror as usize],
+                        vrc7_mirror_table[state_ref(&nes.nes_mapper.state).mirror as usize],
                     );
                 }
             }
             57352 => {
-                nes.nes_mapper.state.mapper85().irq_latch = data;
+                state(&mut nes.nes_mapper.state).irq_latch = data;
             }
             61440 => {
-                nes.nes_mapper.state.mapper85().irq_cycle_accum = 0_u16;
-                nes.nes_mapper.state.mapper85().irq_cycle_mode = (data as u32 & 0x4_u32) as u8;
-                nes.nes_mapper.state.mapper85().irq_enable = (data as u32 & 0x2_u32) as u8;
-                nes.nes_mapper.state.mapper85().irq_enable_ack = (data as u32 & 0x1_u32) as u8;
+                let m = state(&mut nes.nes_mapper.state);
+                m.irq_cycle_accum = 0_u16;
+                m.irq_cycle_mode = (data as u32 & 0x4_u32) as u8;
+                m.irq_enable = (data as u32 & 0x2_u32) as u8;
+                m.irq_enable_ack = (data as u32 & 0x1_u32) as u8;
                 if data as u32 & 0x2_u32 != 0 {
-                    nes.nes_mapper.state.mapper85().irq_counter =
-                        nes.nes_mapper.state.mapper85().irq_latch as u16;
+                    let m = state(&mut nes.nes_mapper.state);
+                    m.irq_counter = m.irq_latch as u16;
                 }
                 nes.nes_cpu.irq_pending = 0_u8;
             }
             61448 => {
                 nes.nes_cpu.irq_pending = 0_u8;
-                nes.nes_mapper.state.mapper85().irq_enable =
-                    nes.nes_mapper.state.mapper85().irq_enable_ack;
+                let m = state(&mut nes.nes_mapper.state);
+                m.irq_enable = m.irq_enable_ack;
             }
             _ => {}
         };
     }
 }
 unsafe fn mapper85_irq_tick(nes: &mut nes) {
-    unsafe {
-        nes.nes_mapper.state.mapper85().irq_counter =
-            nes.nes_mapper.state.mapper85().irq_counter.wrapping_add(1);
-        if nes.nes_mapper.state.mapper85_ref().irq_counter as u32 & 0x100_u32 != 0 {
-            nes.nes_mapper.state.mapper85().irq_counter =
-                nes.nes_mapper.state.mapper85().irq_latch as u16;
-            nes_cpu_irq(nes);
-        }
+    let m = state(&mut nes.nes_mapper.state);
+    m.irq_counter = m.irq_counter.wrapping_add(1);
+    if state_ref(&nes.nes_mapper.state).irq_counter as u32 & 0x100_u32 != 0 {
+        let m = state(&mut nes.nes_mapper.state);
+        m.irq_counter = m.irq_latch as u16;
+        nes_cpu_irq(nes);
     }
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
     unsafe {
-        if nes.nes_mapper.state.mapper85_ref().irq_enable == 0 {
+        if state_ref(&nes.nes_mapper.state).irq_enable == 0 {
             return;
         }
-        if nes.nes_mapper.state.mapper85_ref().irq_cycle_mode != 0 {
+        if state_ref(&nes.nes_mapper.state).irq_cycle_mode != 0 {
             loop {
                 let fresh0 = cycles;
                 cycles = cycles.wrapping_sub(1);
@@ -185,13 +197,12 @@ pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, mut cycles: u16) {
             }
             return;
         }
-        nes.nes_mapper.state.mapper85().irq_cycle_accum =
-            (nes.nes_mapper.state.mapper85().irq_cycle_accum as u32)
-                .wrapping_add((cycles as u32).wrapping_mul(3_u32)) as u16;
-        while nes.nes_mapper.state.mapper85_ref().irq_cycle_accum as u32 >= 341_u32 {
-            nes.nes_mapper.state.mapper85().irq_cycle_accum =
-                (nes.nes_mapper.state.mapper85().irq_cycle_accum as u32).wrapping_sub(341_u32)
-                    as u16;
+        let m = state(&mut nes.nes_mapper.state);
+        m.irq_cycle_accum =
+            (m.irq_cycle_accum as u32).wrapping_add((cycles as u32).wrapping_mul(3_u32)) as u16;
+        while state_ref(&nes.nes_mapper.state).irq_cycle_accum as u32 >= 341_u32 {
+            let m = state(&mut nes.nes_mapper.state);
+            m.irq_cycle_accum = (m.irq_cycle_accum as u32).wrapping_sub(341_u32) as u16;
             mapper85_irq_tick(nes);
         }
     }

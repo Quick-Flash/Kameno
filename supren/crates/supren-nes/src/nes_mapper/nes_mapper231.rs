@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper231_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper231() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper231_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper231_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -23,7 +40,7 @@ pub struct mapper231_register_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper231_update(nes: &mut nes) {
     unsafe {
-        let address = nes.nes_mapper.state.mapper231_ref().last_addr;
+        let address = state_ref(&nes.nes_mapper.state).last_addr;
         let prg_bank: u8 =
             ((address as i32 >> 5_i32) as u32 & 0x1_u32 | address as u32 & 0x1e_u32) as u8;
         nes_load_prgrom_16k(0_u8, (prg_bank as u32 & 0x1e_u32) as u16, nes);
@@ -42,14 +59,14 @@ unsafe fn mapper231_update(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper231() = mapper231_register_t { last_addr: 0 };
+        *state(&mut nes.nes_mapper.state) = mapper231_register_t { last_addr: 0 };
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         mapper231_update(nes);
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     unsafe {
-        nes.nes_mapper.state.mapper231().last_addr = address;
+        state(&mut nes.nes_mapper.state).last_addr = address;
         mapper231_update(nes);
     }
 }

@@ -5,6 +5,23 @@
 use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper132_t {
+    // SAFETY: see above.
+    unsafe { s.mapper132() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper132_t {
+    // SAFETY: see above.
+    unsafe { s.mapper132_ref() }
+}
+
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct mapper132_t {
@@ -18,11 +35,9 @@ pub struct mapper132_t {
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER132_MASK: u32 = 0x7_u32;
 unsafe fn mapper132_update_state(nes: &mut nes) {
-    unsafe {
-        let output = nes.nes_mapper.state.mapper132_ref().output;
-        nes_load_prgrom_32k(0_u8, u16::from((output >> 2) & 1), nes);
-        nes_load_chrrom_8k(0_u8, (output as u32 & 0x3_u32) as u8 as u16, nes);
-    }
+    let output = state_ref(&nes.nes_mapper.state).output;
+    nes_load_prgrom_32k(0_u8, u16::from((output >> 2) & 1), nes);
+    nes_load_chrrom_8k(0_u8, (output as u32 & 0x3_u32) as u8 as u16, nes);
 }
 unsafe fn mapper132_txc_write(m: &mut mapper132_t, address: u16, value: u8) {
     if (address as u32) < 0x8000_u32 {
@@ -56,7 +71,7 @@ unsafe fn mapper132_txc_write(m: &mut mapper132_t, address: u16, value: u8) {
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         mapper132_txc_write(
-            nes.nes_mapper.state.mapper132(),
+            state(&mut nes.nes_mapper.state),
             address,
             (data as u32 & 0xf_u32) as u8,
         );
@@ -66,7 +81,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
 pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         mapper132_txc_write(
-            nes.nes_mapper.state.mapper132(),
+            state(&mut nes.nes_mapper.state),
             address,
             (data as u32 & 0xf_u32) as u8,
         );
@@ -75,7 +90,7 @@ pub(crate) unsafe fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     unsafe {
-        let m = nes.nes_mapper.state.mapper132_ref();
+        let m = state_ref(&nes.nes_mapper.state);
         let mut value: u8 = 0_u8;
         if address as u32 & 0x103_u32 == 0x100_u32 {
             value = (m.accumulator as u32 & MAPPER132_MASK
@@ -89,7 +104,7 @@ pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper132() = mapper132_t {
+        *state(&mut nes.nes_mapper.state) = mapper132_t {
             accumulator: 0,
             inverter: 0,
             staging: 0,

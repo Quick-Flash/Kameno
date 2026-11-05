@@ -5,6 +5,23 @@
 use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper149_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper149() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper149_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper149_ref() }
+}
+
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct mapper149_register_t {
@@ -12,15 +29,13 @@ pub struct mapper149_register_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper149_update(nes: &mut nes) {
-    unsafe {
-        if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
-            nes_load_chrrom_8k(0_u8, nes.nes_mapper.state.mapper149_ref().chr as u16, nes);
-        }
+    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+        nes_load_chrrom_8k(0_u8, state_ref(&nes.nes_mapper.state).chr as u16, nes);
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper149() = mapper149_register_t { chr: 0 };
+        *state(&mut nes.nes_mapper.state) = mapper149_register_t { chr: 0 };
         nes_load_prgrom_32k(0_u8, 0_u16, nes);
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         mapper149_update(nes);
@@ -28,7 +43,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        nes.nes_mapper.state.mapper149().chr = ((data as i32 >> 7_i32) as u32 & 0x1_u32) as u8;
+        state(&mut nes.nes_mapper.state).chr = ((data as i32 >> 7_i32) as u32 & 0x1_u32) as u8;
         mapper149_update(nes);
     }
 }

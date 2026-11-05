@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper57_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper57() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper57_register_t {
+    // SAFETY: see above.
+    unsafe { s.mapper57_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -23,7 +40,7 @@ pub struct mapper57_register_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper57_update(nes: &mut nes) {
     unsafe {
-        let [reg0, reg1] = nes.nes_mapper.state.mapper57_ref().reg;
+        let [reg0, reg1] = state_ref(&nes.nes_mapper.state).reg;
         if nes.nes_rom.four_screen == 0 {
             nes_ppu_screen_mirrors(
                 nes,
@@ -54,7 +71,7 @@ unsafe fn mapper57_update(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper57() = mapper57_register_t { reg: [0; 2] };
+        *state(&mut nes.nes_mapper.state) = mapper57_register_t { reg: [0; 2] };
         mapper57_update(nes);
     }
 }
@@ -62,10 +79,10 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address as u32 & 0x8800_u32 {
             32768 => {
-                nes.nes_mapper.state.mapper57().reg[0_usize] = data;
+                state(&mut nes.nes_mapper.state).reg[0_usize] = data;
             }
             34816 => {
-                nes.nes_mapper.state.mapper57().reg[1_usize] = data;
+                state(&mut nes.nes_mapper.state).reg[1_usize] = data;
             }
             _ => return,
         }

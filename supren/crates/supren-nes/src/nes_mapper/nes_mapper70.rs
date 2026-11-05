@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut nes_mapper70_t {
+    // SAFETY: see above.
+    unsafe { s.mapper70() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &nes_mapper70_t {
+    // SAFETY: see above.
+    unsafe { s.mapper70_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -26,7 +43,7 @@ unsafe fn mapper70_uses_mirroring_control(nes: &nes) -> u8 {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper70() = nes_mapper70_t {
+        *state(&mut nes.nes_mapper.state) = nes_mapper70_t {
             mirroring_control: 0,
         };
         nes_load_prgrom_16k(0_u8, 0_u16, nes);
@@ -45,9 +62,9 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
         let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
         if mirror_control != 0 {
             if data as u32 & 0x80_u32 != 0 {
-                nes.nes_mapper.state.mapper70().mirroring_control = 1_u8;
+                state(&mut nes.nes_mapper.state).mirroring_control = 1_u8;
             }
-            if nes.nes_mapper.state.mapper70_ref().mirroring_control != 0 {
+            if state_ref(&nes.nes_mapper.state).mirroring_control != 0 {
                 nes_ppu_screen_mirrors(
                     nes,
                     if data & 0x80 != 0 {

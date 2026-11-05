@@ -9,6 +9,23 @@ use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_32k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut nes_mapper77_t {
+    // SAFETY: see above.
+    unsafe { s.mapper77() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &nes_mapper77_t {
+    // SAFETY: see above.
+    unsafe { s.mapper77_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -41,12 +58,12 @@ unsafe fn mapper77_sync(nes: &mut nes) {
     unsafe {
         nes_load_prgrom_32k(
             0_u8,
-            (nes.nes_mapper.state.mapper77_ref().latch as u32 & 0xf_u32) as u16,
+            (state_ref(&nes.nes_mapper.state).latch as u32 & 0xf_u32) as u16,
             nes,
         );
         if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
             let chr_bank: u16 =
-                u16::from(nes.nes_mapper.state.mapper77_ref().latch >> 4).wrapping_mul(2);
+                u16::from(state_ref(&nes.nes_mapper.state).latch >> 4).wrapping_mul(2);
             nes_load_chrrom_1k(0_u8, chr_bank, nes);
             nes_load_chrrom_1k(1_u8, (chr_bank as u32).wrapping_add(1_u32) as u16, nes);
         } else {
@@ -66,7 +83,7 @@ pub(crate) unsafe fn mapper77_state_reapply(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper77() = nes_mapper77_t {
+        *state(&mut nes.nes_mapper.state) = nes_mapper77_t {
             latch: 0,
             chr_ram: [0; 6144],
         };
@@ -83,7 +100,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8)
         ) {
             data &= byte;
         }
-        nes.nes_mapper.state.mapper77().latch = data;
+        state(&mut nes.nes_mapper.state).latch = data;
         mapper77_sync(nes);
     }
 }

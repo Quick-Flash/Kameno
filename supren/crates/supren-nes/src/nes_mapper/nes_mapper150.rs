@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper150_t {
+    // SAFETY: see above.
+    unsafe { s.mapper150() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper150_t {
+    // SAFETY: see above.
+    unsafe { s.mapper150_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -24,7 +41,7 @@ pub struct mapper150_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper150_update(nes: &mut nes) {
     unsafe {
-        let m = *nes.nes_mapper.state.mapper150_ref();
+        let m = *state_ref(&nes.nes_mapper.state);
         let chr_page: u8 =
             ((m.regs[4_usize] as u32 & 0x1_u32) << 2_i32 | m.regs[6_usize] as u32 & 0x3_u32) as u8;
         nes_load_prgrom_32k(0_u8, (m.regs[5_usize] as u32 & 0x3_u32) as u16, nes);
@@ -49,7 +66,7 @@ unsafe fn mapper150_update(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper150() = mapper150_t {
+        *state(&mut nes.nes_mapper.state) = mapper150_t {
             regs: [0; 8],
             current: 0,
         };
@@ -63,10 +80,10 @@ unsafe fn mapper150_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         match address as u32 & 0xc101_u32 {
             16640 => {
-                nes.nes_mapper.state.mapper150().current = (data as u32 & 0x7_u32) as u8;
+                state(&mut nes.nes_mapper.state).current = (data as u32 & 0x7_u32) as u8;
             }
             16641 => {
-                let m = nes.nes_mapper.state.mapper150();
+                let m = state(&mut nes.nes_mapper.state);
                 m.regs[m.current as usize] = (data as u32 & 0x7_u32) as u8;
                 mapper150_update(nes);
             }
@@ -85,13 +102,11 @@ pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     }
 }
 unsafe fn ns_mapper150_read(nes: &mut nes, address: u16) -> u8 {
-    unsafe {
-        if address as u32 & 0xc101_u32 == 0x4101_u32 {
-            let m = nes.nes_mapper.state.mapper150_ref();
-            return (0xf8_u32 | m.regs[m.current as usize] as u32 & 0x7_u32) as u8;
-        }
-        0_u8
+    if address as u32 & 0xc101_u32 == 0x4101_u32 {
+        let m = state_ref(&nes.nes_mapper.state);
+        return (0xf8_u32 | m.regs[m.current as usize] as u32 & 0x7_u32) as u8;
     }
+    0_u8
 }
 pub(crate) unsafe fn nes_mapper_read_apu(nes: &mut nes, address: u16) -> u8 {
     unsafe { ns_mapper150_read(nes, address) }

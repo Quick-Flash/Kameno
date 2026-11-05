@@ -9,6 +9,23 @@ use crate::nes_mapper::{
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper155_t {
+    // SAFETY: see above.
+    unsafe { s.mapper155() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper155_t {
+    // SAFETY: see above.
+    unsafe { s.mapper155_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -32,7 +49,7 @@ pub struct mapper155_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper155_apply(nes: &mut nes) {
     unsafe {
-        let m = *nes.nes_mapper.state.mapper155_ref();
+        let m = *state_ref(&nes.nes_mapper.state);
         let mirror: u8 = (m.control as u32 & 0x3_u32) as u8;
         match mirror as i32 {
             0 => {
@@ -104,7 +121,7 @@ unsafe fn mapper155_apply(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper155() = mapper155_t {
+        *state(&mut nes.nes_mapper.state) = mapper155_t {
             shift_reg: 0,
             shift_count: 0,
             control: 0xc,
@@ -114,7 +131,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
             prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u8,
             chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u8,
         };
-        if nes.nes_mapper.state.mapper155_ref().chr_bank_count as u32 == 0_u32 {
+        if state_ref(&nes.nes_mapper.state).chr_bank_count as u32 == 0_u32 {
             nes_load_chrrom_8k(0_u8, 0_u16, nes);
         }
         mapper155_apply(nes);
@@ -122,7 +139,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
-        let m = nes.nes_mapper.state.mapper155();
+        let m = state(&mut nes.nes_mapper.state);
         if data as u32 & 0x80_u32 != 0 {
             m.shift_reg = 0_u8;
             m.shift_count = 0_u8;

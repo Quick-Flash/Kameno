@@ -6,6 +6,23 @@ use crate::nes::nes;
 use crate::nes_cpu::nes_prg_bank_byte;
 use crate::nes_mapper::nes_load_prgrom_32k;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper96_register {
+    // SAFETY: see above.
+    unsafe { s.mapper96() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper96_register {
+    // SAFETY: see above.
+    unsafe { s.mapper96_ref() }
+}
+
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct mapper96_register {
@@ -19,24 +36,22 @@ pub const NES_STATE_ERR_IO: i32 = -(3_i32);
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER96_CHR_RAM_SIZE: i32 = 0x8000_i32;
 unsafe fn mapper96_update_chr(nes: &mut nes) {
-    unsafe {
-        let register = nes.nes_mapper.state.mapper96_ref();
-        let page0 = usize::from((register.outer_chr | register.inner_chr) & 0x7);
-        let page1 = usize::from((register.outer_chr | 0x3) & 0x7);
-        nes.nes_ppu
-            .banks
-            .pattern
-            .fill(crate::nes::PpuPatternBank::Delegated);
-        for index in 0..4 {
-            let page_offset = index * 1024;
-            nes.chr_offsets[index] = (page0 * 4096 + page_offset) as u32;
-            nes.chr_offsets[index + 4] = (page1 * 4096 + page_offset) as u32;
-        }
+    let register = state_ref(&nes.nes_mapper.state);
+    let page0 = usize::from((register.outer_chr | register.inner_chr) & 0x7);
+    let page1 = usize::from((register.outer_chr | 0x3) & 0x7);
+    nes.nes_ppu
+        .banks
+        .pattern
+        .fill(crate::nes::PpuPatternBank::Delegated);
+    for index in 0..4 {
+        let page_offset = index * 1024;
+        nes.chr_offsets[index] = (page0 * 4096 + page_offset) as u32;
+        nes.chr_offsets[index + 4] = (page1 * 4096 + page_offset) as u32;
     }
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper96() = mapper96_register {
+        *state(&mut nes.nes_mapper.state) = mapper96_register {
             prg_bank: 0,
             outer_chr: 0,
             inner_chr: 0,
@@ -57,8 +72,9 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8)
             )
             .unwrap_or(0xff) as i32) as u8;
         nes_load_prgrom_32k(0_u8, (data as u32 & 0x3_u32) as u16, nes);
-        nes.nes_mapper.state.mapper96().prg_bank = (data as u32 & 0x3_u32) as u8;
-        nes.nes_mapper.state.mapper96().outer_chr = (data as u32 & 0x4_u32) as u8;
+        let m = state(&mut nes.nes_mapper.state);
+        m.prg_bank = (data as u32 & 0x3_u32) as u8;
+        m.outer_chr = (data as u32 & 0x4_u32) as u8;
         mapper96_update_chr(nes);
     }
 }
@@ -70,7 +86,7 @@ pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
         }
         addr = nes.nes_ppu.v.bits();
         let changed = {
-            let register = nes.nes_mapper.state.mapper96();
+            let register = state(&mut nes.nes_mapper.state);
             let changed = if addr as u32 & 0x3000_u32 == 0x2000_u32 {
                 let inner = ((addr as u32 >> 8) & 0x3) as u8;
                 if inner != register.inner_chr {

@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper62_t {
+    // SAFETY: see above.
+    unsafe { s.mapper62() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper62_t {
+    // SAFETY: see above.
+    unsafe { s.mapper62_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -24,7 +41,7 @@ pub struct mapper62_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper62_sync(nes: &mut nes) {
     unsafe {
-        let state = *nes.nes_mapper.state.mapper62_ref();
+        let state = *state_ref(&nes.nes_mapper.state);
         let prg_page: u8 = ((state.mode & 0x3f00) >> 8 | state.mode & 0x40) as u8;
         let chr_page: u8 = ((state.mode & 0x1f) << 2 | u16::from(state.bank & 0x3)) as u8;
         if state.mode & 0x20 != 0 {
@@ -51,7 +68,7 @@ unsafe fn mapper62_sync(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper62() = mapper62_t { bank: 0, mode: 0 };
+        *state(&mut nes.nes_mapper.state) = mapper62_t { bank: 0, mode: 0 };
         nes_load_prgrom_16k(0_u8, 0_u16, nes);
         nes_load_prgrom_16k(1_u8, 1_u16, nes);
         if nes.nes_rom.chr_rom_size > 0 {
@@ -64,8 +81,9 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     unsafe {
-        nes.nes_mapper.state.mapper62().mode = (address as u32 & 0x3fff_u32) as u16;
-        nes.nes_mapper.state.mapper62().bank = (data as u32 & 0x3_u32) as u8;
+        let m = state(&mut nes.nes_mapper.state);
+        m.mode = (address as u32 & 0x3fff_u32) as u16;
+        m.bank = (data as u32 & 0x3_u32) as u8;
         mapper62_sync(nes);
     }
 }

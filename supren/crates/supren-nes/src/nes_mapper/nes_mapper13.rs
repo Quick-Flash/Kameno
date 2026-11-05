@@ -5,6 +5,23 @@
 use crate::nes::nes;
 use crate::nes_mapper::{nes_load_chrrom_4k, nes_load_prgrom_32k};
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper13_state_t {
+    // SAFETY: see above.
+    unsafe { s.mapper13() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper13_state_t {
+    // SAFETY: see above.
+    unsafe { s.mapper13_ref() }
+}
+
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct mapper13_state_t {
@@ -36,29 +53,23 @@ fn mapper13_select_chr(nes: &mut nes, mut bank: u8) {
     }
 }
 pub(crate) unsafe fn mapper13_state_reapply(nes: &mut nes) {
-    unsafe {
-        mapper13_select_chr(nes, nes.nes_mapper.state.mapper13_ref().chr_bank);
-    }
+    mapper13_select_chr(nes, state_ref(&nes.nes_mapper.state).chr_bank);
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_32k(0, 0, nes);
     mapper13_select_chr(nes, 0_u8);
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    unsafe {
-        mapper13_select_chr(nes, data);
-        nes.nes_mapper.state.mapper13().chr_bank = data;
-    }
+    mapper13_select_chr(nes, data);
+    state(&mut nes.nes_mapper.state).chr_bank = data;
 }
 pub unsafe fn nes_mapper13_init(nes: &mut nes) -> i32 {
-    unsafe {
-        nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M13Init);
-        *nes.nes_mapper.state.mapper13() = mapper13_state_t {
-            chr_bank: 0,
-            chr_ram: [0; MAPPER13_CHR_RAM_SIZE],
-        };
-        nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M13StateReapply);
-        nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M13Write);
-        NES_OK
-    }
+    nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M13Init);
+    *state(&mut nes.nes_mapper.state) = mapper13_state_t {
+        chr_bank: 0,
+        chr_ram: [0; MAPPER13_CHR_RAM_SIZE],
+    };
+    nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M13StateReapply);
+    nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M13Write);
+    NES_OK
 }

@@ -9,6 +9,23 @@ use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut nes_mapper67_t {
+    // SAFETY: see above.
+    unsafe { s.mapper67() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &nes_mapper67_t {
+    // SAFETY: see above.
+    unsafe { s.mapper67_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -49,7 +66,7 @@ unsafe fn mapper67_load_chr2k(nes: &mut nes, slot: u8, bank: u8) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper67() = nes_mapper67_t {
+        *state(&mut nes.nes_mapper.state) = nes_mapper67_t {
             irq_enable: 0,
             irq_latch: 0,
             irq_counter: 0,
@@ -84,20 +101,20 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 mapper67_load_chr2k(nes, 3_u8, data);
             }
             51200 => {
-                if nes.nes_mapper.state.mapper67_ref().irq_latch == 0 {
-                    nes.nes_mapper.state.mapper67().irq_counter =
-                        (nes.nes_mapper.state.mapper67().irq_counter & 0x00ff)
-                            | (u16::from(data) << 8);
+                if state_ref(&nes.nes_mapper.state).irq_latch == 0 {
+                    let m = state(&mut nes.nes_mapper.state);
+                    m.irq_counter = (m.irq_counter & 0x00ff) | (u16::from(data) << 8);
                 } else {
-                    nes.nes_mapper.state.mapper67().irq_counter =
-                        (nes.nes_mapper.state.mapper67().irq_counter & 0xff00) | u16::from(data);
+                    let m = state(&mut nes.nes_mapper.state);
+                    m.irq_counter = (m.irq_counter & 0xff00) | u16::from(data);
                 }
-                nes.nes_mapper.state.mapper67().irq_latch =
-                    (nes.nes_mapper.state.mapper67().irq_latch == 0) as u8;
+                let m = state(&mut nes.nes_mapper.state);
+                m.irq_latch = (m.irq_latch == 0) as u8;
             }
             55296 => {
-                nes.nes_mapper.state.mapper67().irq_enable = (data >> 4) & 1;
-                nes.nes_mapper.state.mapper67().irq_latch = 0_u8;
+                let m = state(&mut nes.nes_mapper.state);
+                m.irq_enable = (data >> 4) & 1;
+                m.irq_latch = 0_u8;
                 nes.nes_cpu.irq_pending = 0_u8;
             }
             59392 => match data as u32 & 3_u32 {
@@ -128,18 +145,18 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
     unsafe {
-        if nes.nes_mapper.state.mapper67_ref().irq_enable == 0 {
+        if state_ref(&nes.nes_mapper.state).irq_enable == 0 {
             return;
         }
-        let old = nes.nes_mapper.state.mapper67_ref().irq_counter;
-        nes.nes_mapper.state.mapper67().irq_counter = nes
+        let old = state_ref(&nes.nes_mapper.state).irq_counter;
+        state(&mut nes.nes_mapper.state).irq_counter = nes
             .nes_mapper
             .state
             .mapper67()
             .irq_counter
             .wrapping_sub(cycles);
-        if nes.nes_mapper.state.mapper67_ref().irq_counter > old {
-            nes.nes_mapper.state.mapper67().irq_enable = 0_u8;
+        if state_ref(&nes.nes_mapper.state).irq_counter > old {
+            state(&mut nes.nes_mapper.state).irq_enable = 0_u8;
             nes_cpu_irq(nes);
         }
     }

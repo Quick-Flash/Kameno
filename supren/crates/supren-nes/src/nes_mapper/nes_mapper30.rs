@@ -8,6 +8,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper30_t {
+    // SAFETY: see above.
+    unsafe { s.mapper30() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper30_t {
+    // SAFETY: see above.
+    unsafe { s.mapper30_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -39,26 +56,22 @@ unsafe fn mapper30_map_chr_ram(nes: &mut nes, bank: u8) {
 }
 unsafe fn mapper30_update_banks(nes: &mut nes) {
     unsafe {
-        let prg16 = (nes.nes_mapper.state.mapper30_ref().prg_bank_count / 2).max(1);
+        let prg16 = (state_ref(&nes.nes_mapper.state).prg_bank_count / 2).max(1);
         nes_load_prgrom_16k(
             0_u8,
-            u16::from(nes.nes_mapper.state.mapper30_ref().prg_bank) % u16::from(prg16),
+            u16::from(state_ref(&nes.nes_mapper.state).prg_bank) % u16::from(prg16),
             nes,
         );
         nes_load_prgrom_16k(1_u8, u16::from(prg16.wrapping_sub(1)), nes);
         if nes.nes_rom.chr_rom_size == 0 {
-            mapper30_map_chr_ram(nes, nes.nes_mapper.state.mapper30_ref().chr_bank);
+            mapper30_map_chr_ram(nes, state_ref(&nes.nes_mapper.state).chr_bank);
         } else {
-            nes_load_chrrom_8k(
-                0_u8,
-                nes.nes_mapper.state.mapper30_ref().chr_bank as u16,
-                nes,
-            );
+            nes_load_chrrom_8k(0_u8, state_ref(&nes.nes_mapper.state).chr_bank as u16, nes);
         }
         if nes.nes_rom.four_screen == 0 {
             nes_ppu_screen_mirrors(
                 nes,
-                if nes.nes_mapper.state.mapper30_ref().mirror != 0 {
+                if state_ref(&nes.nes_mapper.state).mirror != 0 {
                     NES_MIRROR_ONE_SCREEN1
                 } else {
                     NES_MIRROR_ONE_SCREEN0
@@ -69,7 +82,7 @@ unsafe fn mapper30_update_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper30() = mapper30_t {
+        *state(&mut nes.nes_mapper.state) = mapper30_t {
             prg_bank: 0,
             chr_bank: 0,
             mirror: 0,
@@ -81,9 +94,9 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     unsafe {
-        nes.nes_mapper.state.mapper30().prg_bank = data & 0x1f;
-        nes.nes_mapper.state.mapper30().chr_bank = (data >> 5) & 0x3;
-        nes.nes_mapper.state.mapper30().mirror = data >> 7;
+        state(&mut nes.nes_mapper.state).prg_bank = data & 0x1f;
+        state(&mut nes.nes_mapper.state).chr_bank = (data >> 5) & 0x3;
+        state(&mut nes.nes_mapper.state).mirror = data >> 7;
         mapper30_update_banks(nes);
     }
 }

@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper242_t {
+    // SAFETY: see above.
+    unsafe { s.mapper242() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper242_t {
+    // SAFETY: see above.
+    unsafe { s.mapper242_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -22,19 +39,17 @@ pub struct mapper242_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper242_apply(nes: &mut nes) {
-    unsafe {
-        let page = nes.nes_mapper.state.mapper242_ref().page;
-        nes_load_prgrom_16k(0_u8, ((page as i32) << 1_i32) as u16, nes);
-        nes_load_prgrom_16k(
-            1_u8,
-            (((page as i32) << 1_i32) as u32).wrapping_add(1_u32) as u16,
-            nes,
-        );
-    }
+    let page = state_ref(&nes.nes_mapper.state).page;
+    nes_load_prgrom_16k(0_u8, ((page as i32) << 1_i32) as u16, nes);
+    nes_load_prgrom_16k(
+        1_u8,
+        (((page as i32) << 1_i32) as u32).wrapping_add(1_u32) as u16,
+        nes,
+    );
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper242() = mapper242_t { page: 0 };
+        *state(&mut nes.nes_mapper.state) = mapper242_t { page: 0 };
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
         mapper242_apply(nes);
         if nes.nes_rom.four_screen as i32 == 0_i32 {
@@ -44,7 +59,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
     unsafe {
-        nes.nes_mapper.state.mapper242().page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
+        state(&mut nes.nes_mapper.state).page = ((address as i32 >> 3_i32) as u32 & 0xf_u32) as u8;
         mapper242_apply(nes);
         if nes.nes_rom.four_screen as i32 == 0_i32 {
             nes_ppu_screen_mirrors(

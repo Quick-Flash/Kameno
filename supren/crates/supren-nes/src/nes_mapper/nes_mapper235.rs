@@ -7,6 +7,23 @@ use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k, nes_load_prgrom
 
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper235_t {
+    // SAFETY: see above.
+    unsafe { s.mapper235() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper235_t {
+    // SAFETY: see above.
+    unsafe { s.mapper235_ref() }
+}
+
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;
@@ -27,7 +44,7 @@ pub struct mapper235_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper235_sync(nes: &mut nes) {
     unsafe {
-        let m = *nes.nes_mapper.state.mapper235_ref();
+        let m = *state_ref(&nes.nes_mapper.state);
         let prg_16k_pages: u16 = nes.nes_rom.prg_rom_size;
         if m.unrom != 0 {
             nes_load_prgrom_16k(
@@ -44,15 +61,15 @@ unsafe fn mapper235_sync(nes: &mut nes) {
             if nes.nes_rom.four_screen as i32 == 0_i32 {
                 nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
             }
-            nes.nes_mapper.state.mapper235().open_bus = 0_u8;
+            state(&mut nes.nes_mapper.state).open_bus = 0_u8;
             return;
         }
         let bank: u16 = ((m.cmd as u32 & 0x300_u32) >> 3_i32 | m.cmd as u32 & 0x1f_u32) as u16;
         if bank as i32 >= (nes.nes_rom.prg_rom_size as i32 >> 1_i32) as u16 as i32 {
-            nes.nes_mapper.state.mapper235().open_bus = 1_u8;
+            state(&mut nes.nes_mapper.state).open_bus = 1_u8;
             return;
         }
-        nes.nes_mapper.state.mapper235().open_bus = 0_u8;
+        state(&mut nes.nes_mapper.state).open_bus = 0_u8;
         if m.cmd as u32 & 0x800_u32 != 0 {
             let page: u16 = (((bank as i32) << 1_i32) as u32
                 | (m.cmd as i32 >> 12_i32) as u32 & 0x1_u32) as u16;
@@ -88,7 +105,7 @@ pub(crate) fn nes_mapper_read_prg(mapper: &mut mapper235_t, _address: u16) -> Op
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        *nes.nes_mapper.state.mapper235() = mapper235_t {
+        *state(&mut nes.nes_mapper.state) = mapper235_t {
             cmd: 0,
             unrom_data: 0,
             unrom: 0,
@@ -100,10 +117,11 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     }
 }
 pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
+    let m = state(&mut nes.nes_mapper.state);
     unsafe {
-        nes.nes_mapper.state.mapper235().cmd = address;
-        nes.nes_mapper.state.mapper235().unrom_data = data;
-        nes.nes_mapper.state.mapper235().last_data = data;
+        m.cmd = address;
+        m.unrom_data = data;
+        m.last_data = data;
         mapper235_sync(nes);
     }
 }

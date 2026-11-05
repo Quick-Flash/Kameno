@@ -9,6 +9,23 @@ use crate::nes_mapper::nes_load_chrrom_8k;
 #[cfg(not(target_os = "none"))]
 use crate::nes_rom::nes_prg_rom_slice_from;
 
+use crate::mapper_state::MapperState;
+
+/// This mapper's registers. Its code runs only while it is selected:
+/// `nes_load_mapper` selects it before `init`, and its hooks and exported
+/// functions are only reached for this mapper.
+#[inline(always)]
+fn state(s: &mut MapperState) -> &mut mapper31_state_t {
+    // SAFETY: see above.
+    unsafe { s.mapper31() }
+}
+
+#[inline(always)]
+fn state_ref(s: &MapperState) -> &mapper31_state_t {
+    // SAFETY: see above.
+    unsafe { s.mapper31_ref() }
+}
+
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct mapper31_state_t {
@@ -18,11 +35,10 @@ pub struct mapper31_state_t {
 unsafe fn mapper31_load_4k(nes: &mut nes, slot: u8, page: u8) {
     {
         #[cfg(not(target_os = "none"))]
-        unsafe {
+        {
             let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
             let idx = u32::from(page) % prg_4k_count;
             let start = usize::from(slot) * 4096;
-            #[cfg(not(target_os = "none"))]
             let Some(source) = nes_prg_rom_slice_from(
                 nes.rom_image.as_deref().unwrap_or(&[]),
                 &nes.nes_rom,
@@ -31,10 +47,9 @@ unsafe fn mapper31_load_4k(nes: &mut nes, slot: u8, page: u8) {
             ) else {
                 return;
             };
-            #[cfg(target_os = "none")]
-            return;
-            nes.nes_mapper.state.mapper31().regs[usize::from(slot)] = page;
-            nes.nes_mapper.state.mapper31().prg_buf[start..start + 4096].copy_from_slice(source);
+            let m = state(&mut nes.nes_mapper.state);
+            m.regs[usize::from(slot)] = page;
+            m.prg_buf[start..start + 4096].copy_from_slice(source);
         }
         #[cfg(target_os = "none")]
         let _ = (nes, slot, page);
@@ -47,7 +62,7 @@ unsafe fn mapper31_sync_banks(nes: &mut nes) {
 }
 pub(crate) unsafe fn mapper31_state_reapply(nes: &mut nes) {
     unsafe {
-        let regs = nes.nes_mapper.state.mapper31_ref().regs;
+        let regs = state_ref(&nes.nes_mapper.state).regs;
         for i in 0..8_u8 {
             mapper31_load_4k(nes, i, regs[usize::from(i)]);
         }
@@ -56,8 +71,9 @@ pub(crate) unsafe fn mapper31_state_reapply(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
     unsafe {
-        nes.nes_mapper.state.mapper31().regs = [0; 8];
-        nes.nes_mapper.state.mapper31().prg_buf.fill(0);
+        let m = state(&mut nes.nes_mapper.state);
+        m.regs = [0; 8];
+        m.prg_buf.fill(0);
         let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
         for i in 0..8_u32 {
             let page = prg_4k_count.wrapping_sub(8).wrapping_add(i) % prg_4k_count;
