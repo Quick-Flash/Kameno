@@ -30,7 +30,6 @@ pub struct mapper96_register {
     pub outer_chr: u8,
     pub inner_chr: u8,
     pub last_addr: u16,
-    pub chr_ram: [u8; MAPPER96_CHR_RAM_SIZE as usize],
 }
 pub const NES_STATE_ERR_IO: i32 = -(3_i32);
 pub const NES_OK: i32 = 0_i32;
@@ -55,7 +54,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         outer_chr: 0,
         inner_chr: 0,
         last_addr: 0,
-        chr_ram: [0; MAPPER96_CHR_RAM_SIZE as usize],
     };
     nes_load_prgrom_32k(0_u8, 0_u16, nes);
     mapper96_update_chr(nes);

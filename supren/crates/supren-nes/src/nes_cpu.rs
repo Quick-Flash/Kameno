@@ -202,8 +202,6 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
                         &mut nes.nes_mapper,
                         &mut nes.nes_rom,
                         rom_image,
-                        #[cfg(feature = "mapper-all")]
-                        &mut nes.protection_ram,
                         &nes.chr_offsets,
                         chr_base,
                         host,
@@ -486,8 +484,6 @@ fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
                         &mut nes.nes_mapper,
                         &mut nes.nes_rom,
                         rom_image,
-                        #[cfg(feature = "mapper-all")]
-                        &mut nes.protection_ram,
                         &nes.chr_offsets,
                         chr_base,
                         host,

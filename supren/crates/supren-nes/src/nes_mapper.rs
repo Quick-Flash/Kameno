@@ -27,11 +27,7 @@ pub(crate) fn nes_load_prgrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
         nes.nes_cpu.fetch_base = 0;
     }
     nes.prg_offsets[usize::from(des)] = mapped;
-    if nes.bus.host.is_some() {
-        nes.nes_cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Unmapped;
-    } else {
-        nes.nes_cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Rom(offset);
-    }
+    nes.nes_cpu.prg_banks[usize::from(des)] = crate::nes::PrgBank::Unmapped;
     NES_STREAM_OK
 }
 pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut nes) -> i32 {
@@ -62,11 +58,7 @@ pub(crate) fn nes_load_chrrom_1k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
     }
     let offset = 1024_u32 * u32::from(src);
     nes.chr_offsets[usize::from(des)] = nes.bus.chr_base + offset;
-    nes.nes_ppu.banks.pattern[usize::from(des)] = if nes.bus.host.is_some() {
-        crate::nes::PpuPatternBank::Delegated
-    } else {
-        crate::nes::PpuPatternBank::Storage
-    };
+    nes.nes_ppu.banks.pattern[usize::from(des)] = crate::nes::PpuPatternBank::Delegated;
     NES_STREAM_OK
 }
 pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
@@ -93,11 +85,8 @@ pub(crate) fn nes_load_chrrom_4k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
         // adding bounds checks to this hot mapping loop.
         unsafe {
             *nes.chr_offsets.get_unchecked_mut(slot) = nes.bus.chr_base + offset;
-            *nes.nes_ppu.banks.pattern.get_unchecked_mut(slot) = if nes.bus.host.is_some() {
-                crate::nes::PpuPatternBank::Delegated
-            } else {
-                crate::nes::PpuPatternBank::Storage
-            };
+            *nes.nes_ppu.banks.pattern.get_unchecked_mut(slot) =
+                crate::nes::PpuPatternBank::Delegated;
         }
         i = i.wrapping_add(1);
     }
@@ -116,11 +105,7 @@ pub(crate) fn nes_load_chrrom_8k(des: u8, mut src: u16, nes: &mut nes) -> i32 {
         let slot = usize::from(des) + i;
         let offset = (u32::from(src) * 8 + i as u32) * 1024;
         nes.chr_offsets[slot] = nes.bus.chr_base + offset;
-        nes.nes_ppu.banks.pattern[slot] = if nes.bus.host.is_some() {
-            crate::nes::PpuPatternBank::Delegated
-        } else {
-            crate::nes::PpuPatternBank::Storage
-        };
+        nes.nes_ppu.banks.pattern[slot] = crate::nes::PpuPatternBank::Delegated;
         i = i.wrapping_add(1);
     }
     NES_STREAM_OK

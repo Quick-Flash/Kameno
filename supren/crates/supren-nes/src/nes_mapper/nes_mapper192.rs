@@ -47,7 +47,6 @@ pub struct nes_mapper192_t {
     pub irq_enabled: u8,
     pub prg_bank_count: u16,
     pub chr_bank_count: u16,
-    pub chr_ram: [u8; 4096],
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
@@ -196,7 +195,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_enabled: 0,
         prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2),
         chr_bank_count: nes.nes_rom.chr_rom_size.wrapping_mul(8),
-        chr_ram: [0; 4096],
     };
     m.bank_values[7] = 1;
     mapper192_update_banks(nes);

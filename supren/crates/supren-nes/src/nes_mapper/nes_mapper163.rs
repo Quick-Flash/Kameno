@@ -38,7 +38,6 @@ pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub struct nes_mapper163_t {
     pub reg: [u8; 5],
     pub toggle: u8,
-    pub chr_ram: [u8; 8192],
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
@@ -65,7 +64,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     *state(&mut nes.nes_mapper.state) = nes_mapper163_t {
         reg: [0; 5],
         toggle: 1,
-        chr_ram: [0; 8192],
     };
     if nes.nes_rom.chr_rom_size as u32 > 0_u32 {
         nes_load_chrrom_4k(0_u8, 0_u16, nes);

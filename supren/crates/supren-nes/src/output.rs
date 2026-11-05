@@ -166,7 +166,8 @@ const fn attenuate(channel: u32, emphasized_others: u8) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{nes, nes_cpu, nes_rom};
+    use crate::instance::{Host, HostContext, Nes, NesStorage};
+    use crate::nes;
     use core::cell::RefCell;
     use std::rc::Rc;
 
@@ -231,99 +232,77 @@ mod tests {
         bad_line: bool,
     }
 
-    std::thread_local! {
-        static ACTIVE_PROBE: RefCell<Option<Rc<RefCell<Probe>>>> = const { RefCell::new(None) };
+    /// Records output into its probe. The test ROM never touches RAM.
+    struct ProbeHost {
+        rom: Vec<u8>,
+        probe: Rc<RefCell<Probe>>,
     }
 
-    fn activate_probe(probe: &Rc<RefCell<Probe>>) {
-        ACTIVE_PROBE.with(|active| active.replace(Some(Rc::clone(probe))));
-    }
-
-    fn current_probe() -> Rc<RefCell<Probe>> {
-        ACTIVE_PROBE
-            .with(|active| Rc::clone(active.borrow().as_ref().expect("output probe installed")))
-    }
-
-    fn line(y: u16, indices: &[u8; 256], mask: u8) {
-        let probe = current_probe();
-        let mut probe = probe.borrow_mut();
-        probe.lines += 1;
-        probe.bad_line |= y as usize != probe.lineshis_frame;
-        probe.lineshis_frame += 1;
-        probe.bad_line |= mask != probe.expected_mask;
-        probe.bad_line |= indices.iter().any(|index| *index != probe.expected_index);
-        let mut hash = 0xcbf29ce484222325u64;
-        for byte in [y as u8, (y >> 8) as u8, mask]
-            .into_iter()
-            .chain(indices.iter().copied())
-        {
-            hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+    impl Host for ProbeHost {
+        fn rom_len(&self) -> u32 {
+            self.rom.len() as u32
         }
-        probe.line_hashes.push(hash);
-    }
-
-    fn audio(samples: &[u8]) {
-        let probe = current_probe();
-        let mut probe = probe.borrow_mut();
-        probe.audio_events += 1;
-        probe.audio_samples += samples.len();
-        for sample in samples {
-            probe.audio_hash = (probe.audio_hash ^ *sample as u64).wrapping_mul(0x100000001b3);
+        fn rom_read(&mut self, offset: u32) -> u8 {
+            self.rom[offset as usize]
         }
-    }
-
-    /// Records output into the active probe. The test ROM never reads RAM or
-    /// unmapped PRG, so the bus reads are unreachable.
-    struct ProbeHost;
-    static PROBE_HOST: ProbeHost = ProbeHost;
-    impl crate::bus::BusHost for ProbeHost {
-        fn prg_read(&self, _offset: u32) -> u8 {
+        fn prg_ram_len(&self) -> u32 {
+            8192
+        }
+        fn prg_ram_read(&mut self, _offset: u16) -> u8 {
             0
         }
-        fn ram_read(&self, _offset: u16) -> u8 {
+        fn prg_ram_write(&mut self, _offset: u16, _value: u8) {}
+        fn chr_ram_len(&self) -> u32 {
+            8192
+        }
+        fn chr_ram_read(&mut self, _offset: u32) -> u8 {
             0
         }
-        fn ram_write(&self, _offset: u16, _value: u8) {}
-        fn chr_read(&self, _offset: u32) -> u8 {
-            0
+        fn chr_ram_write(&mut self, _offset: u32, _value: u8) {}
+        fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8) {
+            let mut probe = self.probe.borrow_mut();
+            probe.lines += 1;
+            probe.bad_line |= y as usize != probe.lineshis_frame;
+            probe.lineshis_frame += 1;
+            probe.bad_line |= mask != probe.expected_mask;
+            probe.bad_line |= indices.iter().any(|index| *index != probe.expected_index);
+            let mut hash = 0xcbf29ce484222325u64;
+            for byte in [y as u8, (y >> 8) as u8, mask]
+                .into_iter()
+                .chain(indices.iter().copied())
+            {
+                hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+            }
+            probe.line_hashes.push(hash);
+            if y == 239 {
+                let frame_lines = probe.lineshis_frame;
+                probe.bad_line |= frame_lines != 240;
+                probe.frame_line_counts.push(frame_lines);
+                probe.lineshis_frame = 0;
+                probe.frames += 1;
+            }
         }
-        fn chr_write(&self, _offset: u32, _value: u8) {}
-        fn draw_line(&self, _core: &nes::nes, y: u16, indices: &[u8; 256], mask: u8) {
-            line(y, indices, mask);
-        }
-        fn audio(&self, samples: &[u8]) {
-            audio(samples);
-        }
-        fn frame(&self, _core: &mut nes::nes) {
-            frame();
+        fn audio(&mut self, samples: &[u8]) {
+            let mut probe = self.probe.borrow_mut();
+            probe.audio_events += 1;
+            probe.audio_samples += samples.len();
+            for sample in samples {
+                probe.audio_hash = (probe.audio_hash ^ *sample as u64).wrapping_mul(0x100000001b3);
+            }
         }
     }
 
-    fn frame() {
-        let probe = current_probe();
-        let mut probe = probe.borrow_mut();
-        let frame_lines = probe.lineshis_frame;
-        probe.bad_line |= frame_lines != 240;
-        probe.frame_line_counts.push(frame_lines);
-        probe.lineshis_frame = 0;
-        probe.frames += 1;
+    fn probe_context(rom: &[u8], probe: &Rc<RefCell<Probe>>) -> HostContext<ProbeHost> {
+        HostContext::new(ProbeHost {
+            rom: rom.to_vec(),
+            probe: Rc::clone(probe),
+        })
     }
 
-    unsafe fn make_context(
-        rom: &[u8],
-        probe: &Rc<RefCell<Probe>>,
-    ) -> alloc::boxed::Box<nes::nes<'static>> {
-        let mut context = nes::nes_init();
-        assert_eq!(nes_rom::nes_load_rom(&mut *context, rom), nes::NES_OK);
-        nes_cpu::nes_cpu_reset(&mut *context);
-        (*context).nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
-        (*context).nes_ppu.mask =
-            crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
-        (*context).bus = crate::bus::BusCallbacks {
-            host: Some(&PROBE_HOST),
-            ..crate::bus::BusCallbacks::empty()
-        };
-        context
+    fn prime(instance: &mut Nes<'_, ProbeHost>, probe: &Rc<RefCell<Probe>>) {
+        let (core, _) = instance.core_and_stepper_mut();
+        core.nes_ppu.palette_indexes[0] = probe.borrow().expected_index;
+        core.nes_ppu.mask = crate::registers::PpuMask::from_bits(probe.borrow().expected_mask);
     }
 
     fn synthetic_nrom() -> Vec<u8> {
@@ -353,15 +332,17 @@ mod tests {
             expected_mask: 0x20,
             ..Probe::default()
         }));
-        let (mut first_nes, mut second_nes) =
-            unsafe { (make_context(&rom, &first), make_context(&rom, &second)) };
+        let first_host = probe_context(&rom, &first);
+        let second_host = probe_context(&rom, &second);
+        let (mut first_storage, mut second_storage) = (NesStorage::new(), NesStorage::new());
+        let first_nes = first_storage.initialize(&first_host).unwrap();
+        let second_nes = second_storage.initialize(&second_host).unwrap();
+        prime(first_nes, &first);
+        prime(second_nes, &second);
 
-        let (mut first_remainder, mut second_remainder) = (0, 0);
         for _ in 0..3 {
-            activate_probe(&first);
-            first_remainder = nes::run_frame(&mut *first_nes, first_remainder);
-            activate_probe(&second);
-            second_remainder = nes::run_frame(&mut *second_nes, second_remainder);
+            first_nes.run_frame();
+            second_nes.run_frame();
         }
 
         for probe in [&first, &second] {
@@ -375,11 +356,6 @@ mod tests {
         }
         assert_eq!(first.borrow().expected_index, 0x15);
         assert_eq!(second.borrow().expected_index, 0x2a);
-
-        nes_rom::nes_unload_rom(&mut *first_nes);
-        nes_rom::nes_unload_rom(&mut *second_nes);
-        nes::nes_deinit(first_nes);
-        nes::nes_deinit(second_nes);
     }
 
     #[test]
@@ -388,42 +364,42 @@ mod tests {
             let rom = synthetic_nrom();
             let stepped_probe = Rc::new(RefCell::new(Probe::default()));
             let frame_probe = Rc::new(RefCell::new(Probe::default()));
-            let (mut stepped_nes, mut frame_nes) = unsafe {
-                (
-                    make_context(&rom, &stepped_probe),
-                    make_context(&rom, &frame_probe),
-                )
-            };
+            let stepped_host = probe_context(&rom, &stepped_probe);
+            let frame_host = probe_context(&rom, &frame_probe);
+            let (mut stepped_storage, mut frame_storage) = (NesStorage::new(), NesStorage::new());
+            let stepped_nes = stepped_storage.initialize(&stepped_host).unwrap();
+            let frame_nes = frame_storage.initialize(&frame_host).unwrap();
+            prime(stepped_nes, &stepped_probe);
+            prime(frame_nes, &frame_probe);
             if region == Region::Pal {
-                nes::nes_timing_set_pal(&mut stepped_nes);
-                nes::nes_timing_set_pal(&mut frame_nes);
+                nes::nes_timing_set_pal(stepped_nes.core_and_stepper_mut().0);
+                nes::nes_timing_set_pal(frame_nes.core_and_stepper_mut().0);
             }
 
-            let mut stepper = nes::FrameStepper::new(0);
             let mut frame_remainder = 0;
             for frame_index in 0..3 {
                 for line in 0..240 {
-                    activate_probe(&stepped_probe);
-                    let complete = nes::step_scanline(&mut *stepped_nes, &mut stepper);
+                    let complete = stepped_nes.step_scanline();
                     assert_eq!(complete, line == 239);
-                    assert_eq!(stepped_nes.scanline, (line + 1) as u16);
+                    assert_eq!(stepped_nes.context().scanline, (line + 1) as u16);
                     std::thread::yield_now();
                 }
 
-                activate_probe(&frame_probe);
-                frame_remainder = nes::run_frame(&mut *frame_nes, frame_remainder);
-                assert_eq!(stepper.dot_remainder, frame_remainder);
+                frame_remainder =
+                    nes::run_frame(frame_nes.core_and_stepper_mut().0, frame_remainder);
+                let stepper_remainder = stepped_nes.core_and_stepper_mut().1.dot_remainder;
+                assert_eq!(stepper_remainder, frame_remainder);
                 let expected_remainders = match region {
                     Region::Ntsc => [2, 1, 0],
                     Region::Pal => [8, 0, 8],
                 };
-                assert_eq!(stepper.dot_remainder, expected_remainders[frame_index]);
-                let stepped_cpu = &stepped_nes.nes_cpu;
-                let frame_cpu = &frame_nes.nes_cpu;
+                assert_eq!(stepper_remainder, expected_remainders[frame_index]);
+                let stepped_cpu = &stepped_nes.context().nes_cpu;
+                let frame_cpu = &frame_nes.context().nes_cpu;
                 assert_eq!(stepped_cpu.PC, frame_cpu.PC);
                 assert_eq!(stepped_cpu.cycles, frame_cpu.cycles);
-                assert_eq!(stepped_nes.cpu_ram, frame_nes.cpu_ram);
-                assert!(!stepper.in_frame);
+                assert_eq!(stepped_nes.context().cpu_ram, frame_nes.context().cpu_ram);
+                assert!(!stepped_nes.core_and_stepper_mut().1.in_frame);
                 assert_eq!(stepped_probe.borrow().frames, frame_index + 1);
                 assert_eq!(frame_probe.borrow().frames, frame_index + 1);
                 assert_eq!(
@@ -441,15 +417,10 @@ mod tests {
                 assert_eq!(probe.lines, 3 * 240);
                 assert_eq!(probe.frame_line_counts, [240, 240, 240]);
                 assert_eq!(probe.audio_events, 3);
-                let samples_per_frame = stepped_nes.timing.samples_per_frame as usize;
+                let samples_per_frame = stepped_nes.context().timing.samples_per_frame as usize;
                 assert_eq!(probe.audio_samples, 3 * samples_per_frame);
                 assert!(!probe.bad_line);
             }
-
-            nes_rom::nes_unload_rom(&mut *stepped_nes);
-            nes_rom::nes_unload_rom(&mut *frame_nes);
-            nes::nes_deinit(stepped_nes);
-            nes::nes_deinit(frame_nes);
         }
 
         compare_region(Region::Ntsc);

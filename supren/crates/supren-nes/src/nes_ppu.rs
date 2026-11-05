@@ -14,15 +14,11 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const CHR_ROM_UNIT_SIZE: usize = 0x2000;
-#[cfg(feature = "mapper-all")]
-const PPU_BANK_SIZE: usize = 0x400;
 pub(crate) struct PpuMemoryBus<'a> {
     ppu: &'a mut crate::nes::nes_ppu,
     mapper: &'a mut crate::nes::nes_mapper_t,
     rom_info: &'a mut crate::nes::nes_rom_info,
     rom_image: &'a [u8],
-    #[cfg(feature = "mapper-all")]
-    protection_ram: &'a mut [u8; crate::nes::INLINE_PROTECTION_RAM_BYTES],
     chr_offsets: &'a [u32; 8],
     chr_base: u32,
     host: Option<&'a dyn crate::bus::BusHost>,
@@ -35,8 +31,6 @@ impl<'a> PpuMemoryBus<'a> {
         mapper: &'a mut crate::nes::nes_mapper_t,
         rom_info: &'a mut crate::nes::nes_rom_info,
         rom_image: &'a [u8],
-        #[cfg(feature = "mapper-all")]
-        protection_ram: &'a mut [u8; crate::nes::INLINE_PROTECTION_RAM_BYTES],
         chr_offsets: &'a [u32; 8],
         chr_base: u32,
         host: Option<&'a dyn crate::bus::BusHost>,
@@ -46,8 +40,6 @@ impl<'a> PpuMemoryBus<'a> {
             mapper,
             rom_info,
             rom_image,
-            #[cfg(feature = "mapper-all")]
-            protection_ram,
             chr_offsets,
             chr_base,
             host,
@@ -69,49 +61,10 @@ impl<'a> PpuMemoryBus<'a> {
             &mut nes.nes_mapper,
             &mut nes.nes_rom,
             rom_image,
-            #[cfg(feature = "mapper-all")]
-            &mut nes.protection_ram,
             &nes.chr_offsets,
             chr_base,
             host,
         )
-    }
-
-    #[cfg(feature = "mapper-all")]
-    #[inline]
-    fn inline_chr_ram_read(&self, slot: usize, offset: usize) -> Option<u8> {
-        let index = self.chr_offsets[slot] as usize + offset;
-        Some(match self.rom_info.mapper_number {
-            4 => self.protection_ram[index],
-            19 => self.ppu.ppu_vram[index / PPU_BANK_SIZE][index % PPU_BANK_SIZE],
-            _ => self.mapper.state.chr_ram()?[index],
-        })
-    }
-    #[cfg(not(feature = "mapper-all"))]
-    #[inline]
-    fn inline_chr_ram_read(&self, _slot: usize, _offset: usize) -> Option<u8> {
-        None
-    }
-
-    #[cfg(feature = "mapper-all")]
-    #[inline]
-    fn inline_chr_ram_write(&mut self, slot: usize, offset: usize, value: u8) -> bool {
-        let index = self.chr_offsets[slot] as usize + offset;
-        let cell = match self.rom_info.mapper_number {
-            4 => &mut self.protection_ram[index],
-            19 => &mut self.ppu.ppu_vram[index / PPU_BANK_SIZE][index % PPU_BANK_SIZE],
-            _ => match self.mapper.state.chr_ram_mut() {
-                Some(ram) => &mut ram[index],
-                None => return false,
-            },
-        };
-        *cell = value;
-        true
-    }
-    #[cfg(not(feature = "mapper-all"))]
-    #[inline]
-    fn inline_chr_ram_write(&mut self, _slot: usize, _offset: usize, _value: u8) -> bool {
-        false
     }
 
     #[inline]
@@ -202,11 +155,9 @@ impl<'a> PpuMemoryBus<'a> {
                 let index = usize::from(address >> 10);
                 let bank = self.ppu.banks.pattern[index];
                 if bank == PpuPatternBank::Delegated {
-                    if let Some(host) = self.host {
+                    self.host.map_or(0, |host| {
                         host.chr_read(self.chr_offsets[index] + offset as u32)
-                    } else {
-                        self.inline_chr_ram_read(index, offset).unwrap_or(0)
-                    }
+                    })
                 } else {
                     let storage_offset =
                         self.chr_offsets[index].wrapping_sub(self.chr_base) as usize;
@@ -255,8 +206,6 @@ impl<'a> PpuMemoryBus<'a> {
                 if index < 8 && self.rom_info.chr_rom_size == 0 {
                     if let Some(host) = self.host {
                         host.chr_write(self.chr_offsets[index] + offset as u32, data);
-                    } else {
-                        self.inline_chr_ram_write(index, offset, data);
                     }
                 }
             } else if !self.chr_bank_is_rom(index) {

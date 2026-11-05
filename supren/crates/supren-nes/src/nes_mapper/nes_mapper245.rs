@@ -47,7 +47,6 @@ pub struct mapper245_t {
     pub irq_enabled: u8,
     pub prg_bank_count: u16,
     pub chr_bank_count: u16,
-    pub chr_ram: [u8; 8192],
 }
 pub const NES_OK: i32 = 0_i32;
 fn mapper245_load_prg8k(nes: &mut nes, count: u16, slot: u8, page: u16) {
@@ -193,7 +192,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_enabled: 0,
         prg_bank_count: 0,
         chr_bank_count: 0,
-        chr_ram: [0; 8192],
     };
     m.prg_bank_count = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
     m.chr_bank_count = (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8_u32) as u16;

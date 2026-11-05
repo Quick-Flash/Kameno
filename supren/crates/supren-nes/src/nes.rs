@@ -14,8 +14,6 @@ use alloc::boxed::Box;
 // host-side legacy ROM loading; retaining both steals ROM-cache capacity.
 pub(crate) const INLINE_CARTRIDGE_RAM_BYTES: usize =
     if cfg!(target_os = "none") { 0 } else { 8192 };
-pub(crate) const INLINE_PROTECTION_RAM_BYTES: usize =
-    if cfg!(target_os = "none") { 0 } else { 2048 };
 
 #[repr(C)]
 pub struct nes<'a> {
@@ -38,7 +36,6 @@ pub struct nes<'a> {
     pub prg_offsets: [u32; 4],
     pub chr_offsets: [u32; 8],
     pub(crate) owned_storage: bool,
-    pub(crate) protection_ram: [u8; INLINE_PROTECTION_RAM_BYTES],
     // Cold owned ROM/RAM buffers must not force wide offsets for CPU registers.
     pub nes_rom: nes_rom_info,
 }
@@ -848,63 +845,24 @@ fn nes_storage_chr_row(nes: &nes, slot: usize, pattern: u8, row: u8) -> Option<(
         + usize::from(row);
     crate::nes_rom::nes_chr_rom_row(nes, offset)
 }
-/// CHR for a context without a host (legacy memory mode); never on the
-/// firmware, so out of line to keep the tile loops small.
-#[cfg(feature = "mapper-all")]
-#[cold]
-#[inline(never)]
-fn inline_chr_row(nes: &nes, slot: usize, pattern: u8, row: u8) -> Option<(u8, u8)> {
-    let offset =
-        nes.chr_offsets[slot] as usize + usize::from(pattern & 0x3f) * 16 + usize::from(row);
-    let ram: &[u8] = match nes.nes_rom.mapper_number {
-        19 => &nes.nes_ppu.ppu_vram[offset / 1024][offset % 1024..],
-        4 => &nes.protection_ram[offset..],
-        _ => &nes.nes_mapper.state.chr_ram()?[offset..],
-    };
-    Some((ram[0], ram[8]))
-}
-#[cfg(not(feature = "mapper-all"))]
-#[inline]
-fn inline_chr_row(_nes: &nes, _slot: usize, _pattern: u8, _row: u8) -> Option<(u8, u8)> {
-    None
-}
 #[inline]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_capture_host_chr_row")
 )]
 fn nes_capture_host_chr_row(nes: &mut nes, slot: u8, pattern: u8, row: u8) -> Option<(u8, u8)> {
-    unsafe {
-        let (host, offset, mapper_row) = {
-            let core = &*nes;
-            let slot = usize::from(slot);
-            // SAFETY: callers derive slots from a 0/4 pattern-table base plus a
-            // tile index in 0..4, so this fits both fixed eight-entry arrays.
-            let pattern_bank = *core.nes_ppu.banks.pattern.get_unchecked(slot);
-            if pattern_bank != PpuPatternBank::Delegated {
-                return None;
-            }
-            if let Some(host) = core.bus.host {
-                (
-                    Some(host),
-                    core.chr_offsets[slot] + u32::from(pattern & 0x3f) * 16,
-                    None,
-                )
-            } else if let Some(row_offsets) = inline_chr_row(core, slot, pattern, row) {
-                (None, 0, Some(row_offsets))
-            } else {
-                return None;
-            }
-        };
-        match (host, mapper_row) {
-            (Some(host), None) => {
-                let bytes = host.chr_read_row(offset + u32::from(row));
-                Some((bytes as u8, (bytes >> 8) as u8))
-            }
-            (None, Some(row)) => Some(row),
-            _ => None,
-        }
+    let core = &*nes;
+    let slot = usize::from(slot);
+    // SAFETY: callers derive slots from a 0/4 pattern-table base plus a
+    // tile index in 0..4, so this fits both fixed eight-entry arrays.
+    let pattern_bank = unsafe { *core.nes_ppu.banks.pattern.get_unchecked(slot) };
+    if pattern_bank != PpuPatternBank::Delegated {
+        return None;
     }
+    let host = core.bus.host?;
+    let offset = core.chr_offsets[slot] + u32::from(pattern & 0x3f) * 16;
+    let bytes = host.chr_read_row(offset + u32::from(row));
+    Some((bytes as u8, (bytes >> 8) as u8))
 }
 
 #[cfg(all(test, any(feature = "mapper-all", feature = "mapper9")))]

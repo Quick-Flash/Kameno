@@ -38,7 +38,6 @@ pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[repr(C)]
 pub struct nes_mapper77_t {
     pub latch: u8,
-    pub chr_ram: [u8; 6144],
 }
 pub const NES_OK: i32 = 0_i32;
 pub const MAPPER77_CHR_PAGE_SIZE: u32 = 0x800_u32;
@@ -77,10 +76,7 @@ pub(crate) fn mapper77_state_reapply(nes: &mut nes) {
     nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
 }
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
-    *state(&mut nes.nes_mapper.state) = nes_mapper77_t {
-        latch: 0,
-        chr_ram: [0; 6144],
-    };
+    *state(&mut nes.nes_mapper.state) = nes_mapper77_t { latch: 0 };
     mapper77_sync(nes);
     nes_ppu_screen_mirrors(nes, NES_MIRROR_FOUR_SCREEN);
 }

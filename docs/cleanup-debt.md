@@ -24,7 +24,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
 | 7 | ~~`NesLive` juggles 11 `Option` borrows~~ | `nes/live.rs` | Done (`374d61d`): one owned storage value | — |
 | 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
-| 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
+| 9 | ~~Legacy host-less mode doubles CHR paths~~ | `supren-nes` | Mostly done ("Retire supren-nes's host-less memory mode"); `rom_image` and the Storage pattern-bank path remain | S |
 | 10 | ~~Board quirks that don't work on device~~ | Mappers 31, 176 | Done (`f6bce79`): kept out of the firmware until routed through the host | — |
 | 11 | ~~Dead prover overlay support~~ in use again | `supren-build/src/no_panic*.rs` | Done: session RAM code | — |
 | 12 | ~~`no-panic` still fails (2 functions)~~ | Game Boy and NES sessions | Done (`6791c03`, `8801701`): 21 `#[panic_boundary]` functions, 14 after Phase 3 task 2 | — |
@@ -241,6 +241,20 @@ now sizes host CHR RAM, but the arrays remain for memory mode.
 **Fix.** Move the remaining memory-mode users (reference runner legacy
 path, core tests) onto a host, then delete the inline arrays and the
 host-less branches. That also shrinks `MapperState`.
+
+**Update (2026-11-04).** Mostly done ("Retire supren-nes's host-less memory
+mode"). `nes_load_rom` and `nes_unload_rom` are gone; the `output.rs` tests
+and `nes_reference` (all mappers) run on a host. Deleted: every mapper's
+inline `chr_ram` array, `MapperState::chr_ram`/`chr_ram_mut`, `nes.protection_ram`,
+the PPU's and `nes_capture_host_chr_row`'s inline-CHR branches, and the
+`bus.host.is_some()` choices in the mapper loaders. `MapperState` stays
+32816 bytes: its largest variants are mapper 31's `prg_buf` and mapper
+178's `wram`, not CHR RAM. The `nes` core shrinks by 2048 bytes on the host.
+The NES trace baseline is unchanged. Left over: `nes.rom_image` is now
+always `None` (its readers in the CPU, `nes_rom.rs` and mappers 51/69/142
+could go); `PpuPatternBank::Storage` and `nes_rom_info.chr_ram` still serve
+the unmapped-default banks and MMC5 extended background; `bus.host` stays
+an `Option` because `nes_init()` builds hostless cores for unit tests.
 
 ## 10. Board quirks that don't work on the device
 

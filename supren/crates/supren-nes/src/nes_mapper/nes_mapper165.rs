@@ -47,7 +47,6 @@ pub struct mapper165_t {
     pub chr_latch: [u8; 2],
     pub prg_bank_count: u16,
     pub chr_bank_count: u16,
-    pub chr_ram: [u8; 4096],
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
@@ -136,7 +135,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         chr_latch: [0; 2],
         prg_bank_count: 0,
         chr_bank_count: 0,
-        chr_ram: [0; 4096],
     };
     state(&mut nes.nes_mapper.state).prg_bank_count =
         (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;

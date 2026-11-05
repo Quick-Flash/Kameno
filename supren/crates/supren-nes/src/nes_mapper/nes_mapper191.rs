@@ -46,7 +46,6 @@ pub struct mapper191_t {
     pub irq_enabled: u8,
     pub prg_bank_count: u8,
     pub chr_bank_count: u8,
-    pub chr_ram: [u8; 2048],
 }
 pub const NES_OK: i32 = 0_i32;
 fn mapper191_map_chr_ram(nes: &mut nes, slot: usize, offset: u32) {
@@ -212,7 +211,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_enabled: 0,
         prg_bank_count: (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2) as u8,
         chr_bank_count: (nes.nes_rom.chr_rom_size as u32).wrapping_mul(8) as u8,
-        chr_ram: [0; 2048],
     };
     m.bank_values[6] = 0;
     m.bank_values[7] = 1;

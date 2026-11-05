@@ -26,7 +26,6 @@ fn state_ref(s: &MapperState) -> &mapper13_state_t {
 #[repr(C)]
 pub struct mapper13_state_t {
     pub chr_bank: u8,
-    pub chr_ram: [u8; MAPPER13_CHR_RAM_SIZE],
 }
 pub const CHR_ROM_UNIT_SIZE: usize = 0x2000;
 pub const NES_OK: i32 = 0_i32;
@@ -65,10 +64,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
 }
 pub fn nes_mapper13_init(nes: &mut nes) -> i32 {
     nes.nes_mapper.mapper_init = Some(crate::hooks::InitHook::M13Init);
-    *state(&mut nes.nes_mapper.state) = mapper13_state_t {
-        chr_bank: 0,
-        chr_ram: [0; MAPPER13_CHR_RAM_SIZE],
-    };
+    *state(&mut nes.nes_mapper.state) = mapper13_state_t { chr_bank: 0 };
     nes.nes_mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M13StateReapply);
     nes.nes_mapper.mapper_write = Some(crate::hooks::WriteHook::M13Write);
     NES_OK

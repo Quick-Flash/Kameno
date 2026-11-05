@@ -3,9 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use std::io::{self, Write};
-use std::{cell::RefCell, rc::Rc};
-use supren_nes::nes::{nes, nes_deinit, nes_init, nes_run};
-use supren_nes::nes_rom::{nes_load_rom, nes_unload_rom};
+use supren_nes::nes::nes;
 
 #[cfg(any(target_pointer_width = "32", target_os = "windows"))]
 const LEGACY_ULONG_MAX: u64 = u32::MAX as u64;
@@ -31,9 +29,7 @@ struct RunnerState {
     frame: Vec<u32>,
     raw_write_failed: bool,
     region: supren_nes::cartridge::Region,
-    prg_rom: Vec<u8>,
     prg_ram: Vec<u8>,
-    chr: Vec<u8>,
 }
 
 /// `strtoul(..., 10)` compatibility for the frame-limit argument: skip leading
@@ -114,169 +110,11 @@ impl RunnerState {
             frame: vec![0; NES_DRAW_SIZE as usize],
             raw_write_failed: false,
             region: supren_nes::cartridge::Region::Ntsc,
-            prg_rom: Vec::new(),
             prg_ram: Vec::new(),
-            chr: Vec::new(),
         }
     }
 }
 static RUNNER_CONFIG: std::sync::OnceLock<RunnerConfig> = std::sync::OnceLock::new();
-std::thread_local! {
-    static ACTIVE_RUNNER: RefCell<Option<Rc<RefCell<RunnerState>>>> = const { RefCell::new(None) };
-}
-
-fn active_runner() -> Rc<RefCell<RunnerState>> {
-    ACTIVE_RUNNER
-        .with(|active| Rc::clone(active.borrow().as_ref().expect("runner state installed")))
-}
-
-struct RunnerBusHost;
-impl supren_nes::bus::BusHost for RunnerBusHost {
-    fn prg_read(&self, offset: u32) -> u8 {
-        runner_prg_read(&mut (), offset)
-    }
-    fn ram_read(&self, offset: u16) -> u8 {
-        runner_ram_read(&mut (), offset)
-    }
-    fn ram_write(&self, offset: u16, value: u8) {
-        runner_ram_write(&mut (), offset, value)
-    }
-    fn chr_read(&self, offset: u32) -> u8 {
-        runner_chr_read(&mut (), offset)
-    }
-    fn chr_write(&self, offset: u32, value: u8) {
-        runner_chr_write(&mut (), offset, value)
-    }
-    fn frame(&self, core: &mut nes) {
-        runner_frame(core);
-    }
-}
-static RUNNER_CPU_BUS: RunnerBusHost = RunnerBusHost;
-
-fn runner_init_context(nes: &mut nes, state: Rc<RefCell<RunnerState>>) {
-    let _ = nes;
-    ACTIVE_RUNNER.with(|active| active.replace(Some(state)));
-}
-
-fn runner_deinit_context(nes: &mut nes) {
-    nes.bus = supren_nes::bus::BusCallbacks {
-        host: None,
-        prg_base: 0,
-        chr_base: 0,
-    };
-    ACTIVE_RUNNER.with(|active| active.replace(None));
-}
-
-fn runner_prg_read(_data: &mut (), offset: u32) -> u8 {
-    let state = active_runner();
-    let state = state.borrow();
-    state.prg_rom.get(offset as usize).copied().unwrap_or(0)
-}
-
-fn runner_ram_read(_data: &mut (), offset: u16) -> u8 {
-    let state = active_runner();
-    let state = state.borrow();
-    state
-        .prg_ram
-        .get(usize::from(offset & 0x1fff))
-        .copied()
-        .unwrap_or(0)
-}
-
-fn runner_ram_write(_data: &mut (), offset: u16, value: u8) {
-    let state = active_runner();
-    let mut state = state.borrow_mut();
-    if let Some(byte) = state.prg_ram.get_mut(usize::from(offset & 0x1fff)) {
-        *byte = value;
-    }
-}
-
-fn runner_chr_read(_data: &mut (), offset: u32) -> u8 {
-    let state = active_runner();
-    let state = state.borrow();
-    state.chr.get(offset as usize).copied().unwrap_or(0)
-}
-
-fn runner_chr_write(_data: &mut (), offset: u32, value: u8) {
-    let state = active_runner();
-    let mut state = state.borrow_mut();
-    if let Some(byte) = state.chr.get_mut(offset as usize) {
-        *byte = value;
-    }
-}
-
-fn runner_install_cpu_bus(nes: &mut nes) {
-    let state = active_runner();
-    let mut state = state.borrow_mut();
-    state.region = if nes.timing.frame_rate == 50 {
-        supren_nes::cartridge::Region::Pal
-    } else {
-        supren_nes::cartridge::Region::Ntsc
-    };
-    if !matches!(nes.nes_rom.mapper_number, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
-        return;
-    }
-    let prg_len = usize::from(nes.nes_rom.prg_rom_size) * 16 * 1024;
-    let prg_start = nes.nes_rom.prg_rom_offset as usize;
-    state.prg_rom = nes
-        .loaded_rom()
-        .get(prg_start..prg_start.saturating_add(prg_len))
-        .unwrap_or(&[])
-        .to_vec();
-    state.prg_ram = nes.nes_rom.sram.to_vec();
-    let chr_len = if nes.nes_rom.chr_rom_size == 0 {
-        supren_nes::cartridge::board_chr_ram_bytes(nes.nes_rom.mapper_number)
-    } else {
-        usize::from(nes.nes_rom.chr_rom_size) * 8192
-    };
-    state.chr = if nes.nes_rom.chr_rom_size == 0 {
-        let mut chr = nes.nes_rom.chr_ram.to_vec();
-        chr.resize(chr_len, 0);
-        chr
-    } else {
-        let chr_start = nes.nes_rom.chr_rom_offset as usize;
-        nes.loaded_rom()
-            .get(chr_start..chr_start.saturating_add(chr_len))
-            .unwrap_or(&[])
-            .to_vec()
-    };
-    nes.bus = supren_nes::bus::BusCallbacks {
-        host: Some(&RUNNER_CPU_BUS),
-        prg_base: 0,
-        chr_base: 0,
-    };
-    for bank in &mut nes.nes_cpu.prg_banks {
-        *bank = supren_nes::nes::PrgBank::Unmapped;
-    }
-    for bank in &mut nes.nes_ppu.banks.pattern {
-        *bank = supren_nes::nes::PpuPatternBank::Delegated;
-    }
-}
-
-fn runner_clear_cpu_bus_for_unload(nes: &mut nes) {
-    let state = active_runner();
-    let state = state.borrow();
-    let has_prg = !state.prg_rom.is_empty();
-    let has_chr = !state.chr.is_empty();
-    nes.bus = supren_nes::bus::BusCallbacks {
-        host: None,
-        prg_base: 0,
-        chr_base: 0,
-    };
-    if has_prg {
-        for (index, bank) in nes.nes_cpu.prg_banks.iter_mut().enumerate() {
-            *bank = supren_nes::nes::PrgBank::Rom((*nes).prg_offsets[index]);
-        }
-    }
-    if has_chr {
-        for bank in nes.nes_ppu.banks.pattern.iter_mut() {
-            if *bank == supren_nes::nes::PpuPatternBank::Delegated {
-                *bank = supren_nes::nes::PpuPatternBank::Storage;
-            }
-        }
-    }
-}
-
 fn runner_line_state(state: &mut RunnerState, y: u16, indices: &[u8; 256], mask: u8) {
     state.lines += 1;
     let offset = y as usize * NES_WIDTH as usize;
@@ -292,19 +130,6 @@ fn runner_audio_state(state: &mut RunnerState, samples: &[u8]) {
     }
 }
 
-fn runner_frame(nes: &mut nes) {
-    let state = active_runner();
-    let mut state = state.borrow_mut();
-    emit_frame(&mut state, nes);
-    let config = RUNNER_CONFIG.get().expect("runner config initialized");
-    if !config.input_masks.is_empty() {
-        (*nes).nes_cpu.joypad.buttons =
-            supren_nes::registers::ControllerButtons::from_bits(next_buttons(state.frames));
-    }
-    if state.frames >= config.limit {
-        (*nes).nes_quit = 1;
-    }
-}
 fn next_buttons(frame: u32) -> u16 {
     let config = RUNNER_CONFIG.get().expect("runner config initialized");
     config
@@ -625,47 +450,17 @@ unsafe fn run_rom(args: &[String]) -> i32 {
         _ => return 2,
     };
     let bytes = rom.as_slice();
-    let info = match supren_nes::cartridge::parse(bytes, bytes.len()) {
-        Ok(info) => info,
+    if let Err(error) = supren_nes::cartridge::parse(bytes, bytes.len()) {
+        eprintln!("invalid cartridge: {error:?}");
+        return 2;
+    }
+    match run_owned(bytes) {
+        Ok(status) => status,
         Err(error) => {
-            eprintln!("invalid cartridge: {error:?}");
-            return 2;
-        }
-    };
-    if matches!(info.mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) {
-        match run_owned(bytes) {
-            Ok(status) => {
-                return status;
-            }
-            Err(supren_nes::InitError::UnsupportedMapper(mapper))
-                if !matches!(mapper, 0 | 1 | 2 | 3 | 4 | 7 | 9) => {}
-            Err(error) => {
-                eprintln!("cannot initialize cartridge: {error:?}");
-                return 2;
-            }
+            eprintln!("cannot initialize cartridge: {error:?}");
+            2
         }
     }
-    let mut nes = nes_init();
-    let state = Rc::new(RefCell::new(RunnerState::new()));
-    runner_init_context(&mut nes, Rc::clone(&state));
-    if nes_load_rom(&mut nes, &rom) != NES_OK {
-        runner_deinit_context(&mut nes);
-        nes_deinit(nes);
-        return 2_i32;
-    }
-    runner_install_cpu_bus(&mut nes);
-    nes_run(&mut nes);
-    let raw_write_failed = state.borrow().raw_write_failed;
-    report_stats(&state.borrow(), &nes, None);
-    runner_clear_cpu_bus_for_unload(&mut nes);
-    nes_unload_rom(&mut nes);
-    runner_deinit_context(&mut nes);
-    nes_deinit(nes);
-    if raw_write_failed {
-        eprintln!("failed to write raw frame capture");
-        return 2_i32;
-    }
-    return 0_i32;
 }
 pub fn main() {
     let original_args: Vec<String> = ::std::env::args().collect();

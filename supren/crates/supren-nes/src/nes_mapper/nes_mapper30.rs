@@ -40,7 +40,6 @@ pub struct mapper30_t {
     pub chr_bank: u8,
     pub mirror: u8,
     pub prg_bank_count: u8,
-    pub chr_ram: [u8; MAPPER30_CHR_RAM_SIZE],
 }
 pub const CHR_ROM_UNIT_SIZE: usize = 0x2000;
 pub const NES_OK: i32 = 0_i32;
@@ -84,7 +83,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         chr_bank: 0,
         mirror: 0,
         prg_bank_count: nes.nes_rom.prg_rom_size.wrapping_mul(2) as u8,
-        chr_ram: [0; MAPPER30_CHR_RAM_SIZE],
     };
     mapper30_update_banks(nes);
 }

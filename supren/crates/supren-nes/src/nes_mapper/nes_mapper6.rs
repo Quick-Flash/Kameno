@@ -42,7 +42,6 @@ pub struct mapper6_register_t {
     pub irq_enabled: u8,
     pub ffe_alt_mode: u8,
     pub irq_counter: u16,
-    pub chr_ram: [u8; 32768],
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
@@ -92,7 +91,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_enabled: 0,
         ffe_alt_mode: 0,
         irq_counter: 0,
-        chr_ram: [0; 32768],
     };
     state(&mut nes.nes_mapper.state).ffe_alt_mode = 1_u8;
     state(&mut nes.nes_mapper.state).mirroring = if nes.nes_rom.mirroring_type != 0 {

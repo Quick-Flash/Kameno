@@ -4,14 +4,6 @@
 
 use crate::nes::nes;
 use crate::nes::nes_timing_set_pal;
-#[cfg(not(target_os = "none"))]
-use crate::nes_apu::nes_apu_init;
-#[cfg(not(target_os = "none"))]
-use crate::nes_cpu::nes_cpu_init;
-#[cfg(not(target_os = "none"))]
-use crate::nes_mapper::nes_load_mapper;
-#[cfg(not(target_os = "none"))]
-use crate::nes_ppu::nes_ppu_init;
 use crate::nes_ppu::nes_ppu_screen_mirrors;
 pub const NES_STREAM_ERR_READ: i32 = -3;
 pub const NES_STREAM_ERR_SEEK: i32 = -2;
@@ -159,6 +151,7 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
 }
 
 /// Borrow a checked range from the legacy loader's owned PRG image.
+#[cfg(feature = "mapper-all")]
 pub(crate) fn nes_prg_rom_slice<'a>(
     nes: &'a crate::nes::nes<'_>,
     offset: usize,
@@ -291,23 +284,6 @@ pub(crate) fn nes_sram_write(
     } else {
         false
     }
-}
-
-#[cfg(not(target_os = "none"))]
-/// Copy bytes into fixed cartridge SRAM at a checked offset.
-pub(crate) fn nes_sram_copy_from(
-    rom_info: &mut crate::nes::nes_rom_info,
-    offset: usize,
-    source: &[u8],
-) -> bool {
-    let Some(end) = offset.checked_add(source.len()) else {
-        return false;
-    };
-    if end > rom_info.sram.len() {
-        return false;
-    }
-    rom_info.sram[offset..end].copy_from_slice(source);
-    true
 }
 
 pub(crate) fn nes_rom_apply_mirror_override(nes: &mut nes) {
@@ -662,27 +638,6 @@ static mut romdb: [nes_romdb_entry_t; 37] = [
         prg_ram: 0_u8,
     },
 ];
-#[cfg(not(target_os = "none"))]
-fn nes_romdb_lookup(nes: &mut nes) {
-    let prg_len: usize =
-        (PRG_ROM_UNIT_SIZE as usize).wrapping_mul(nes.nes_rom.prg_rom_size as usize);
-    let chr_len: usize =
-        (CHR_ROM_UNIT_SIZE as usize).wrapping_mul(nes.nes_rom.chr_rom_size as usize);
-    let mut c: u32 = 0xffffffff_u32;
-    let Some(prg) = nes_prg_rom_slice(nes, 0, prg_len) else {
-        return;
-    };
-    c = nes_crc32_update(c, prg);
-    if chr_len > 0_usize {
-        let start = nes.nes_rom.chr_rom_offset as usize;
-        let Some(chr) = nes.loaded_rom().get(start..start.saturating_add(chr_len)) else {
-            return;
-        };
-        c = nes_crc32_update(c, chr);
-    }
-    let crc: u32 = c ^ 0xffffffff_u32;
-    nes_romdb_apply(nes, crc);
-}
 pub(crate) fn nes_romdb_apply(nes: &mut nes, crc: u32) {
     unsafe {
         nes.nes_rom.rom_crc = crc;
@@ -704,149 +659,5 @@ pub(crate) fn nes_romdb_apply(nes: &mut nes, crc: u32) {
             }
             i = i.wrapping_add(1);
         }
-    }
-}
-#[cfg(not(target_os = "none"))]
-fn nes_rom_header_timing(nes: &mut nes, header: &[u8]) -> i32 {
-    let region = if header[7] & 12 == 8 {
-        header[12] & 3
-    } else {
-        header[9] & 1
-    };
-    if region == 3 {
-        return NES_ERROR;
-    }
-    crate::nes::nes_timing_set_ntsc(nes);
-    if region == 1 {
-        crate::nes::nes_timing_set_pal(nes);
-    }
-    NES_OK
-}
-#[cfg(not(target_os = "none"))]
-pub fn nes_load_rom(nes: &mut nes, rom: &[u8]) -> i32 {
-    let Some(header) = rom.get(..16) else {
-        return NES_ERROR;
-    };
-    if &header[..4] != b"NES\x1A" || nes_rom_header_timing(nes, header) != NES_OK {
-        return NES_ERROR;
-    }
-    nes.nes_rom.sram.fill(0);
-    if (header[7] >> 2) & 0x03 == 2 {
-        nes.nes_rom.prg_rom_size = (u16::from(header[9] & 0x0f) << 8) | u16::from(header[4]);
-        nes.nes_rom.chr_rom_size = (u16::from(header[9] >> 4) << 8) | u16::from(header[5]);
-        nes.nes_rom.mapper_number = (u16::from(header[8] & 0x0f) << 8)
-            | u16::from(header[7] & 0xf0)
-            | u16::from(header[6] >> 4);
-    } else {
-        nes.nes_rom.prg_rom_size = u16::from(header[4]);
-        nes.nes_rom.chr_rom_size = u16::from(header[5]);
-        nes.nes_rom.mapper_number = if header[12..16].iter().any(|&byte| byte != 0) {
-            u16::from(header[6] >> 4)
-        } else {
-            u16::from(header[6] >> 4) | u16::from(header[7] & 0xf0)
-        };
-    }
-    nes.nes_rom.mirroring_type = header[6] & 1;
-    nes.nes_rom.four_screen = (header[6] >> 3) & 1;
-    nes.nes_rom.save_ram = (header[6] >> 1) & 1;
-
-    let trainer_len = if header[6] & 0x04 != 0 {
-        TRAINER_SIZE as usize
-    } else {
-        0
-    };
-    let prg_start = 16_usize.checked_add(trainer_len);
-    let prg_len = usize::from(nes.nes_rom.prg_rom_size).checked_mul(PRG_ROM_UNIT_SIZE as usize);
-    let chr_len = usize::from(nes.nes_rom.chr_rom_size).checked_mul(CHR_ROM_UNIT_SIZE as usize);
-    let Some(prg_start) = prg_start else {
-        nes_unload_rom(nes);
-        return NES_ERROR;
-    };
-    let Some(prg_len) = prg_len else {
-        nes_unload_rom(nes);
-        return NES_ERROR;
-    };
-    let Some(chr_len) = chr_len else {
-        nes_unload_rom(nes);
-        return NES_ERROR;
-    };
-    let Some(prg_end) = prg_start.checked_add(prg_len) else {
-        nes_unload_rom(nes);
-        return NES_ERROR;
-    };
-    let Some(chr_end) = prg_end.checked_add(chr_len) else {
-        nes_unload_rom(nes);
-        return NES_ERROR;
-    };
-    if chr_end > rom.len() {
-        nes_unload_rom(nes);
-        return NES_ERROR;
-    }
-
-    nes.rom_image = Some(rom.to_vec().into_boxed_slice());
-    nes.nes_rom.prg_rom_offset = prg_start as u32;
-    nes.nes_rom.chr_rom_offset = prg_end as u32;
-    if chr_len == 0 {
-        nes.nes_rom.chr_ram.fill(0);
-    }
-
-    nes_cpu_init(nes);
-    nes_romdb_lookup(nes);
-    nes_apu_init(nes);
-    nes_ppu_init(nes);
-    if nes_load_mapper(nes) != 0 {
-        nes_unload_rom(nes);
-        return NES_ERROR;
-    }
-    if let Some(init) = nes.nes_mapper.mapper_init {
-        init.call(nes);
-    }
-    nes_rom_apply_mirror_override(nes);
-    if trainer_len != 0 {
-        let trainer = &rom[16..prg_start];
-        nes_sram_copy_from(&mut nes.nes_rom, 0x1000, trainer);
-    }
-    NES_OK
-}
-#[cfg(not(target_os = "none"))]
-pub fn nes_unload_rom(nes: &mut nes) -> i32 {
-    if let Some(deinit) = nes.nes_mapper.mapper_deinit {
-        deinit.call(nes);
-    }
-    nes.rom_image = None;
-    NES_OK
-}
-
-#[cfg(test)]
-mod region_tests {
-    use super::*;
-    use crate::nes;
-
-    #[test]
-    fn header_region_resets_context_and_rejects_dendy() {
-        let mut core = nes::nes_init();
-        let mut header = [0u8; 16];
-        header[..4].copy_from_slice(b"NES\x1a");
-        for (nes2, mode, expected_rate) in [
-            (false, 1, 50),
-            (true, 1, 50),
-            (false, 0, 60),
-            (true, 2, 60),
-            (true, 0, 60),
-        ] {
-            header[7] = if nes2 { 8 } else { 0 };
-            header[9] = if nes2 { 0 } else { mode };
-            header[12] = if nes2 { mode } else { 0 };
-            assert_eq!(nes_rom_header_timing(&mut core, &header), NES_OK);
-            assert_eq!(core.timing.frame_rate, expected_rate);
-            assert_eq!(
-                core.timing.samples_per_frame,
-                if expected_rate == 50 { 882 } else { 735 }
-            );
-        }
-        header[7] = 8;
-        header[12] = 3;
-        assert_eq!(nes_rom_header_timing(&mut core, &header), NES_ERROR);
-        nes::nes_deinit(core);
     }
 }

@@ -48,7 +48,6 @@ pub struct mapper85_register_t {
     pub irq_enable_ack: u8,
     pub irq_cycle_mode: u8,
     pub irq_cycle_accum: u16,
-    pub chr_ram: [u8; 8192],
 }
 pub const SRAM_SIZE: i32 = 0x2000_i32;
 pub const NES_APU_EXP_VRC7: i32 = 5_i32;
@@ -72,7 +71,6 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
         irq_enable_ack: 0,
         irq_cycle_mode: 0,
         irq_cycle_accum: 0,
-        chr_ram: [0; 8192],
     };
     let prg_banks = nes.nes_rom.prg_rom_size.wrapping_mul(2);
     for slot in 0..3 {

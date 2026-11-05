@@ -85,61 +85,6 @@ impl MapperState {
         }
     }
 
-    /// The active mapper's on-cartridge CHR RAM, if it has its own.
-    #[cfg(feature = "mapper-all")]
-    pub(crate) fn chr_ram(&self) -> Option<&[u8]> {
-        match self {
-            Self::Mapper6(state) => Some(&state.chr_ram),
-            Self::Mapper1(state) => Some(&state.chr_ram),
-            Self::Mapper245(state) => Some(&state.chr_ram),
-            Self::Mapper13(state) => Some(&state.chr_ram),
-            Self::Mapper74(state) => Some(&state.chr_ram),
-            Self::Mapper30(state) => Some(&state.chr_ram),
-            Self::Mapper253(state) => Some(&state.chr_ram),
-            Self::Mapper165(state) => Some(&state.chr_ram),
-            Self::Mapper192(state) => Some(&state.chr_ram),
-            Self::Mapper195(state) => Some(&state.chr_ram),
-            Self::Mapper199(state) => Some(&state.chr_ram),
-            Self::Mapper96(state) => Some(&state.chr_ram),
-            Self::Mapper119(state) => Some(&state.chr_ram),
-            #[cfg(not(target_os = "none"))]
-            Self::Mapper176(state) => Some(&state.wram),
-            Self::Mapper191(state) => Some(&state.chr_ram),
-            Self::Mapper77(state) => Some(&state.chr_ram),
-            Self::Mapper85(state) => Some(&state.chr_ram),
-            Self::Mapper163(state) => Some(&state.chr_ram),
-            Self::Mapper254(state) => Some(&state.chr_ram),
-            _ => None,
-        }
-    }
-
-    /// [`MapperState::chr_ram`], writable.
-    #[cfg(feature = "mapper-all")]
-    pub(crate) fn chr_ram_mut(&mut self) -> Option<&mut [u8]> {
-        match self {
-            Self::Mapper6(state) => Some(&mut state.chr_ram),
-            Self::Mapper1(state) => Some(&mut state.chr_ram),
-            Self::Mapper245(state) => Some(&mut state.chr_ram),
-            Self::Mapper13(state) => Some(&mut state.chr_ram),
-            Self::Mapper74(state) => Some(&mut state.chr_ram),
-            Self::Mapper30(state) => Some(&mut state.chr_ram),
-            Self::Mapper253(state) => Some(&mut state.chr_ram),
-            Self::Mapper165(state) => Some(&mut state.chr_ram),
-            Self::Mapper192(state) => Some(&mut state.chr_ram),
-            Self::Mapper195(state) => Some(&mut state.chr_ram),
-            Self::Mapper199(state) => Some(&mut state.chr_ram),
-            Self::Mapper96(state) => Some(&mut state.chr_ram),
-            Self::Mapper119(state) => Some(&mut state.chr_ram),
-            #[cfg(not(target_os = "none"))]
-            Self::Mapper176(state) => Some(&mut state.wram),
-            Self::Mapper191(state) => Some(&mut state.chr_ram),
-            Self::Mapper77(state) => Some(&mut state.chr_ram),
-            Self::Mapper85(state) => Some(&mut state.chr_ram),
-            Self::Mapper163(state) => Some(&mut state.chr_ram),
-            Self::Mapper254(state) => Some(&mut state.chr_ram),
-            _ => None,
-        }
-    }
     /// A mapper's state with every byte zero, as on power-up.
     ///
     /// # Safety

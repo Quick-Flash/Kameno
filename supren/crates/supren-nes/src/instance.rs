@@ -474,6 +474,11 @@ impl<'a, H: Host> Nes<'a, H> {
     pub fn context(&self) -> &NesContext<'a> {
         &self.core
     }
+    /// Tests drive the core directly to set up state or compare stepping.
+    #[cfg(test)]
+    pub(crate) fn core_and_stepper_mut(&mut self) -> (&mut NesContext<'a>, &mut FrameStepper) {
+        (&mut self.core, &mut self.stepper)
+    }
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".nes_ramfunc.instance.host")
