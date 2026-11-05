@@ -6,8 +6,6 @@ use crate::nes::PrgBank;
 use crate::nes::nes;
 
 use crate::nes_mapper::nes_load_chrrom_8k;
-#[cfg(not(target_os = "none"))]
-use crate::nes_rom::nes_prg_rom_slice_from;
 
 use crate::mapper_state::MapperState;
 
@@ -33,26 +31,17 @@ pub struct mapper31_state_t {
     pub prg_buf: [u8; 32768],
 }
 fn mapper31_load_4k(nes: &mut nes, slot: u8, page: u8) {
-    {
-        #[cfg(not(target_os = "none"))]
-        {
-            let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
-            let idx = u32::from(page) % prg_4k_count;
-            let start = usize::from(slot) * 4096;
-            let Some(source) = nes_prg_rom_slice_from(
-                nes.rom_image.as_deref().unwrap_or(&[]),
-                &nes.nes_rom,
-                idx.wrapping_mul(4096) as usize,
-                4096,
-            ) else {
-                return;
-            };
-            let m = state(&mut nes.nes_mapper.state);
-            m.regs[usize::from(slot)] = page;
-            m.prg_buf[start..start + 4096].copy_from_slice(source);
-        }
-        #[cfg(target_os = "none")]
-        let _ = (nes, slot, page);
+    let Some(host) = nes.bus.host else {
+        return;
+    };
+    let prg_4k_count = u32::from(nes.nes_rom.prg_rom_size).wrapping_mul(4);
+    let idx = u32::from(page) % prg_4k_count;
+    let base = nes.bus.prg_base.wrapping_add(idx.wrapping_mul(4096));
+    let start = usize::from(slot) * 4096;
+    let m = state(&mut nes.nes_mapper.state);
+    m.regs[usize::from(slot)] = page;
+    for (i, byte) in m.prg_buf[start..start + 4096].iter_mut().enumerate() {
+        *byte = host.prg_read(base.wrapping_add(i as u32));
     }
 }
 fn mapper31_sync_banks(nes: &mut nes) {

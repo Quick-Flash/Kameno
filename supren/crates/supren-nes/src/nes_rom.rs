@@ -150,24 +150,19 @@ pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     crc
 }
 
-/// Borrow a checked range from the legacy loader's owned PRG image.
+/// Read one byte of PRG ROM through the host, or `None` past the end of the
+/// PRG ROM or without a host.
 #[cfg(feature = "mapper-all")]
-pub(crate) fn nes_prg_rom_slice<'a>(
-    nes: &'a crate::nes::nes<'_>,
-    offset: usize,
-    range_len: usize,
-) -> Option<&'a [u8]> {
-    #[cfg(not(target_os = "none"))]
-    {
-        nes_prg_rom_slice_from(nes.loaded_rom(), &nes.nes_rom, offset, range_len)
+pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u8> {
+    let total_len = usize::from(nes.nes_rom.prg_rom_size) * 16 * 1024;
+    if offset >= total_len {
+        return None;
     }
-    #[cfg(target_os = "none")]
-    {
-        let _ = (nes, offset, range_len);
-        None
-    }
+    let host = nes.bus.host?;
+    Some(host.prg_read(nes.bus.prg_base.wrapping_add(offset as u32)))
 }
 
+/// Borrow a checked range from the legacy loader's owned PRG image.
 #[cfg(not(target_os = "none"))]
 pub(crate) fn nes_prg_rom_slice_from<'a>(
     rom_image: &'a [u8],
@@ -183,12 +178,6 @@ pub(crate) fn nes_prg_rom_slice_from<'a>(
         .ok()?
         .checked_add(offset)?;
     rom_image.get(start..start.checked_add(range_len)?)
-}
-
-#[cfg(feature = "mapper-all")]
-/// Read one byte from the legacy loader's owned PRG image.
-pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u8> {
-    nes_prg_rom_slice(nes, offset, 1).and_then(|bytes| bytes.first().copied())
 }
 
 /// Read both planes for one row from legacy ROM or inline RAM storage.
@@ -659,5 +648,104 @@ pub(crate) fn nes_romdb_apply(nes: &mut nes, crc: u32) {
             }
             i = i.wrapping_add(1);
         }
+    }
+}
+
+#[cfg(all(test, feature = "mapper-all"))]
+mod mapper_prg_rom_tests {
+    use crate::bus::BusHost;
+    use crate::nes::{nes, nes_init};
+    use crate::nes_mapper::nes_load_mapper;
+
+    /// Host whose PRG ROM byte at offset `o` is `(o >> 12) + 1`.
+    struct RomHost;
+
+    fn rom_pattern(prg_offset: usize) -> u8 {
+        ((prg_offset >> 12) as u8).wrapping_add(1)
+    }
+
+    impl BusHost for RomHost {
+        fn prg_read(&self, offset: u32) -> u8 {
+            rom_pattern(offset as usize)
+        }
+        fn ram_read(&self, _offset: u16) -> u8 {
+            0xff
+        }
+        fn ram_write(&self, _offset: u16, _value: u8) {}
+        fn chr_read(&self, _offset: u32) -> u8 {
+            0
+        }
+        fn chr_write(&self, _offset: u32, _value: u8) {}
+    }
+    static HOST: RomHost = RomHost;
+
+    /// A 256 KiB-PRG core with `mapper` loaded and initialised.
+    fn core(mapper: u16) -> alloc::boxed::Box<nes<'static>> {
+        let mut core = nes_init();
+        core.bus.host = Some(&HOST);
+        core.nes_rom.prg_rom_size = 16;
+        core.nes_rom.mapper_number = mapper;
+        assert_eq!(nes_load_mapper(&mut core), 0);
+        let init = core.nes_mapper.mapper_init.expect("init hook");
+        init.call(&mut core);
+        core
+    }
+
+    fn mapper_write(core: &mut nes<'_>, address: u16, value: u8) {
+        let write = core.nes_mapper.mapper_write.expect("write hook");
+        write.call(core, address, value);
+    }
+
+    fn read_sram(core: &mut nes<'_>, address: u16) -> u8 {
+        let read = core.nes_mapper.mapper_read_sram.expect("read_sram hook");
+        read.call(core, address)
+    }
+
+    #[test]
+    fn mapper31_fills_prg_buffer_from_the_host_rom() {
+        let mut core = core(31);
+        // Power-on: the last eight 4 KiB pages (56..64) fill the window.
+        assert_eq!(
+            crate::nes_cpu::nes_prg_bank_byte(&core, 0, 5),
+            Some(rom_pattern(56 * 4096 + 5))
+        );
+        assert_eq!(
+            crate::nes_cpu::nes_prg_bank_byte(&core, 3, 0x1000 + 7),
+            Some(rom_pattern(63 * 4096 + 7))
+        );
+        // $5003 selects the page in 4 KiB slot 3 (second half of bank 1).
+        let apu = core.nes_mapper.mapper_apu.expect("apu hook");
+        apu.call(&mut core, 0x5003, 9);
+        assert_eq!(
+            crate::nes_cpu::nes_prg_bank_byte(&core, 1, 0x1000 + 5),
+            Some(rom_pattern(9 * 4096 + 5))
+        );
+    }
+
+    #[test]
+    fn mapper51_maps_prg_rom_at_6000() {
+        let mut core = core(51);
+        // Power-on: 32 KiB mode, window page 0x23 of 32 (wraps to 3).
+        assert_eq!(read_sram(&mut core, 0x6003), rom_pattern(3 * 8192 + 3));
+        mapper_write(&mut core, 0xc000, 1);
+        assert_eq!(read_sram(&mut core, 0x6003), rom_pattern(7 * 8192 + 3));
+    }
+
+    #[test]
+    fn mapper69_maps_prg_rom_at_6000() {
+        let mut core = core(69);
+        mapper_write(&mut core, 0x8000, 8);
+        mapper_write(&mut core, 0xa000, 5);
+        assert_eq!(read_sram(&mut core, 0x6003), rom_pattern(5 * 8192 + 3));
+    }
+
+    #[test]
+    fn mapper142_maps_prg_rom_at_6000() {
+        let mut core = core(142);
+        mapper_write(&mut core, 0xe000, 4);
+        mapper_write(&mut core, 0xf000, 6);
+        mapper_write(&mut core, 0xe000, 5);
+        mapper_write(&mut core, 0xf000, 4);
+        assert_eq!(read_sram(&mut core, 0x6005), rom_pattern(6 * 8192 + 5));
     }
 }

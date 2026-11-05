@@ -250,7 +250,7 @@ macro_rules! with_mappers {
                 state_reapply: M30StateReapply = mapper30_state_reapply,
                 write: M30Write = nes_mapper_write,
             },
-            31 => nes_mapper31 if (all(feature = "mapper-all", not(target_os = "none")))
+            31 => nes_mapper31 if (feature = "mapper-all")
                 load [nes_mapper31_init]
                 state [Mapper31(mapper31_state_t) mapper31 mapper31_ref]
             {

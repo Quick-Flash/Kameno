@@ -284,25 +284,28 @@ the PPU's and `nes_capture_host_chr_row`'s inline-CHR branches, and the
 `bus.host.is_some()` choices in the mapper loaders. `MapperState` stays
 32816 bytes: its largest variants are mapper 31's `prg_buf` and mapper
 178's `wram`, not CHR RAM. The `nes` core shrinks by 2048 bytes on the host.
-The NES trace baseline is unchanged. Left over: `nes.rom_image` is now
-always `None` (its readers in the CPU, `nes_rom.rs` and mappers 51/69/142
-could go); `PpuPatternBank::Storage` and `nes_rom_info.chr_ram` still serve
+The NES trace baseline is unchanged. Mappers 51, 69 and 142 (`$6000` PRG ROM)
+and 31 (its PRG buffer) now read PRG ROM through `BusHost::prg_read`
+("Read mapper PRG ROM bytes through the host"), with host tests; before that
+they read `rom_image`, always `None`, so they returned 0xff or 0. Left over:
+`nes.rom_image` is always `None` (its readers in the CPU and PPU could go); `PpuPatternBank::Storage` and `nes_rom_info.chr_ram` still serve
 the unmapped-default banks and MMC5 extended background; `bus.host` stays
 an `Option` because `nes_init()` builds hostless cores for unit tests.
 
 ## 10. Board quirks that don't work on the device
 
-- **Mapper 31** keeps a 32 KiB `prg_buf` filled from the ROM image, which
-  exists only on the host (`#[cfg(not(target_os = "none"))]`), so on the
-  device its PRG banks read as unmapped. It was not compiled into the
-  firmware before today.
+- **Mapper 31** (fixed: "Read mapper PRG ROM bytes through the host") filled
+  its 32 KiB `prg_buf` from the host-only ROM image, so on the device its
+  PRG banks read as unmapped. It now fills `prg_buf` with `BusHost::prg_read`
+  and is compiled into the firmware again. (The `Nes` instance API still
+  accepts only mappers 0, 1, 2, 3, 4, 7 and 9 through `mapper_enabled`.)
 - **Mapper 176** maps CHR into its 32 KiB WRAM through
   `MapperState::chr_ram()`, which the host path never consults.
 
-**Fix.** Both are kept out of the firmware until they are routed through
-the host like other cartridge memory: their entries in `mappers.rs` require
+**Fix.** Mapper 176 is kept out of the firmware until it is routed through
+the host like other cartridge memory: its entry in `mappers.rs` requires
 `not(target_os = "none")`, so the device's loader reports an unsupported
-mapper. Host tests still cover both.
+mapper. Host tests still cover it.
 
 ## 11. Dead prover overlay support
 
