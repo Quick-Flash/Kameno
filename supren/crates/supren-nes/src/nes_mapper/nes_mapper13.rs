@@ -11,20 +11,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper13_state_t {
+fn state(s: &mut MapperState) -> &mut Mapper13State {
     // SAFETY: see above.
     unsafe { s.mapper13() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper13_state_t {
+fn state_ref(s: &MapperState) -> &Mapper13State {
     // SAFETY: see above.
     unsafe { s.mapper13_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper13_state_t {
+pub struct Mapper13State {
     pub chr_bank: u8,
 }
 pub const CHR_ROM_UNIT_SIZE: usize = 0x2000;
@@ -64,7 +64,7 @@ pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
 }
 pub fn nes_mapper13_init(nes: &mut Machine) -> i32 {
     nes.mapper.mapper_init = Some(crate::hooks::InitHook::M13Init);
-    *state(&mut nes.mapper.state) = mapper13_state_t { chr_bank: 0 };
+    *state(&mut nes.mapper.state) = Mapper13State { chr_bank: 0 };
     nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M13StateReapply);
     nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M13Write);
     NES_OK

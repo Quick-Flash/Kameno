@@ -14,20 +14,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper142_t {
+fn state(s: &mut MapperState) -> &mut Mapper142 {
     // SAFETY: see above.
     unsafe { s.mapper142() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper142_t {
+fn state_ref(s: &MapperState) -> &Mapper142 {
     // SAFETY: see above.
     unsafe { s.mapper142_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper142_t {
+pub struct Mapper142 {
     pub irq_reload: u16,
     pub irq_counter: u16,
     pub irq_control: u8,

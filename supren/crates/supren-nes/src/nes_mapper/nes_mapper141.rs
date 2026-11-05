@@ -13,13 +13,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper141_t {
+fn state(s: &mut MapperState) -> &mut Mapper141 {
     // SAFETY: see above.
     unsafe { s.mapper141() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper141_t {
+fn state_ref(s: &MapperState) -> &Mapper141 {
     // SAFETY: see above.
     unsafe { s.mapper141_ref() }
 }
@@ -34,7 +34,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper141_t {
+pub struct Mapper141 {
     pub regs: [u8; 8],
     pub reg_sel: u8,
     pub prg_bank_count32: u8,
@@ -80,7 +80,7 @@ fn mapper141_update_banks(nes: &mut Machine) {
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
     let prg_bank_count32 = (nes.rom.prg_rom_size / 2) as u8;
-    *state(&mut nes.mapper.state) = mapper141_t {
+    *state(&mut nes.mapper.state) = Mapper141 {
         regs: [0; 8],
         reg_sel: 0,
         prg_bank_count32: if prg_bank_count32 == 0 {

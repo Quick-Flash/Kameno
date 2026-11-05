@@ -15,13 +15,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper153_t {
+fn state(s: &mut MapperState) -> &mut Mapper153 {
     // SAFETY: see above.
     unsafe { s.mapper153() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper153_t {
+fn state_ref(s: &MapperState) -> &Mapper153 {
     // SAFETY: see above.
     unsafe { s.mapper153_ref() }
 }
@@ -36,7 +36,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper153_t {
+pub struct Mapper153 {
     pub chr: [u8; 8],
     pub prg_page: u8,
     pub prg_bank_select: u8,
@@ -67,7 +67,7 @@ fn mapper153_update_banks(nes: &mut Machine) {
         }
     }
 }
-fn mapper153_rebuild_prg_bank_select(m: &mut mapper153_t) {
+fn mapper153_rebuild_prg_bank_select(m: &mut Mapper153) {
     let mut sel: u8 = 0_u8;
     let mut i: u8 = 0_u8;
     while i < 8 {
@@ -77,7 +77,7 @@ fn mapper153_rebuild_prg_bank_select(m: &mut mapper153_t) {
     m.prg_bank_select = sel & 0x10;
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper153_t {
+    *state(&mut nes.mapper.state) = Mapper153 {
         chr: [0; 8],
         prg_page: 0,
         prg_bank_select: 0,
