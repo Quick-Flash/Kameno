@@ -19,14 +19,15 @@ fn wake() {
     WAKE.signal(());
 }
 
+static WAKER: fn() = wake;
+
 #[allow(clippy::manual_async_fn)]
 pub fn emu_task(handle: &'static TaskHandle) -> impl Future<Output = ()> + Send {
     emu_task_impl(handle)
 }
 
 async fn emu_task_impl(handle: &'static TaskHandle) {
-    gameboy::runner::set_waker(wake);
-    nes::runner::set_waker(wake);
+    supren_games::runner::set_waker(&WAKER);
     #[cfg(feature = "gb-diagnostics")]
     {
         use supren_games::gameboy::diag::{Samples, set_profile_buffer};

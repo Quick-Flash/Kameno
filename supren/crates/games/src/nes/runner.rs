@@ -13,19 +13,18 @@
 //! touching the machine itself (saving, switching ROM, leaving). Finished
 //! lines reach the display through the session's `LineQueue`.
 
-use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU16, AtomicU32, Ordering::SeqCst};
 use embassy_time::Instant;
 use supren_nes::instance::Nes;
-use supren_no_panic::{no_panic, panic_boundary, panic_unproven};
+use supren_no_panic::{no_panic, panic_unproven};
 
 use super::diag;
 use super::host::NesHost;
+use crate::runner::{Machine, Runner};
 
-static ACTIVE: AtomicPtr<Nes<'static, NesHost>> = AtomicPtr::new(core::ptr::null_mut());
+/// The NES's runner.
+pub(crate) static RUNNER: Runner<NesMachine> = Runner::new();
 static PROFILER: AtomicPtr<diag::Samples> = AtomicPtr::new(core::ptr::null_mut());
-/// Set by the runner while it may use `ACTIVE`'s machine.
-static BUSY: AtomicBool = AtomicBool::new(false);
 /// Set by the display when it starts a frame; the runner runs one.
 static FRAME_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Set while the runner is inside a frame, including while it waits for
@@ -36,54 +35,55 @@ pub(super) static BUTTONS: AtomicU16 = AtomicU16::new(0);
 /// Frames run since boot; each frame's lines carry its number.
 static FRAME_SEQ: AtomicU32 = AtomicU32::new(0);
 
-static WAKE: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
-
-/// The runner's own state; only `step` uses it, under `BUSY`.
-struct RunnerState {
+/// The runner's own state; only `publish` and `run` use it.
+pub(crate) struct RunnerState {
     dc_q16: i32,
     /// Core time of the frame in progress, in µs.
     frame_us: u32,
 }
-struct Cell(UnsafeCell<RunnerState>);
-// SAFETY: one runner task calls `step`; nothing else touches the cell.
-unsafe impl Sync for Cell {}
-static STATE: Cell = Cell(UnsafeCell::new(RunnerState {
-    dc_q16: 0,
-    frame_us: 0,
-}));
 
-/// Firmware: `wake` makes the runner task call [`step`] soon.
-#[no_panic]
-pub fn set_waker(wake: fn()) {
-    WAKE.store(wake as *mut (), SeqCst);
-}
+/// The NES, run one frame per display request.
+pub(crate) enum NesMachine {}
 
-#[panic_boundary(reason = "calls the firmware's waker, outside the panic policy")]
-fn wake() {
-    let wake = WAKE.load(SeqCst);
-    if !wake.is_null() {
-        // SAFETY: only `set_waker` stores non-null values, from a `fn()`.
-        let wake: fn() = unsafe { core::mem::transmute::<*mut (), fn()>(wake) };
-        wake();
+impl Machine for NesMachine {
+    type Vm = Nes<'static, NesHost>;
+    type State = RunnerState;
+    const INIT: RunnerState = RunnerState {
+        dc_q16: 0,
+        frame_us: 0,
+    };
+
+    #[no_panic]
+    fn publish(state: &mut RunnerState) {
+        state.dc_q16 = 0;
+        state.frame_us = 0;
+        IN_FRAME.store(false, SeqCst);
+        FRAME_REQUESTED.store(true, SeqCst);
+    }
+
+    /// Runs the frame the display requested, if any. Returns when to check
+    /// again.
+    #[inline(never)]
+    #[panic_unproven(reason = "calls into supren-nes, which is not under the panic policy")]
+    fn run(nes: &mut Nes<'static, NesHost>, state: &mut RunnerState, now_us: u64) -> u64 {
+        // SAFETY: `publish` stores a valid profiler before the machine, and
+        // both stay valid until `revoke` returns.
+        if let Some(samples) = unsafe { PROFILER.load(SeqCst).as_mut() }
+            && (IN_FRAME.load(SeqCst) || FRAME_REQUESTED.swap(false, SeqCst))
+        {
+            run_lines(nes, samples, state, true);
+        }
+        now_us + POLL_US
     }
 }
 
 /// Starts running `nes` on display frame requests, sampling into
 /// `profiler`. Both must stay valid and untouched by anything else until
-/// [`revoke`] returns.
+/// [`Runner::revoke`] returns.
 #[no_panic]
 pub(super) fn publish(nes: *mut Nes<'static, NesHost>, profiler: *mut diag::Samples) {
     PROFILER.store(profiler, SeqCst);
-    // SAFETY: the runner is not using `STATE`: no machine is published.
-    unsafe {
-        let state = &mut *STATE.0.get();
-        state.dc_q16 = 0;
-        state.frame_us = 0;
-    }
-    IN_FRAME.store(false, SeqCst);
-    FRAME_REQUESTED.store(true, SeqCst);
-    ACTIVE.store(nes, SeqCst);
-    wake();
+    RUNNER.publish(nes);
 }
 
 /// Display: the runner runs the next emulated frame. The runner polls for
@@ -102,15 +102,6 @@ pub(super) fn idle() -> bool {
 
 /// How often the runner checks for a frame request while a game plays.
 const POLL_US: u64 = 250;
-
-/// Stops the runner using `nes` (if published); returns once it is not.
-#[no_panic]
-pub(super) fn revoke(nes: *mut Nes<'static, NesHost>) {
-    let _ = ACTIVE.compare_exchange(nes, core::ptr::null_mut(), SeqCst, SeqCst);
-    while BUSY.load(SeqCst) {
-        core::hint::spin_loop();
-    }
-}
 
 /// Runs `nes` line by line, starting a frame if none is in progress: buttons
 /// in, lines to the display's queue, sound to the mixer at the frame's end.
@@ -177,25 +168,10 @@ pub(super) fn run_frame(
     *dc_q16 = state.dc_q16;
 }
 
-/// Firmware runner task: runs the frame the display requested, if any.
-/// Returns when to check again, or `None` (nothing playing) to wait for the
-/// waker.
-#[inline(never)]
-#[panic_unproven(reason = "calls into supren-nes, which is not under the panic policy")]
+/// Firmware runner task: runs what is due at `now_us`. Returns when to call
+/// again, or `None` (nothing playing) to wait for the waker.
+#[inline]
+#[panic_unproven(reason = "calls into the emulator core, which is not under the panic policy")]
 pub fn step(now_us: u64) -> Option<u64> {
-    BUSY.store(true, SeqCst);
-    let nes = ACTIVE.load(SeqCst);
-    let profiler = PROFILER.load(SeqCst);
-    if nes.is_null() || profiler.is_null() {
-        BUSY.store(false, SeqCst);
-        return None;
-    }
-    // SAFETY: published, and `revoke` waits while `BUSY`; `STATE` is only
-    // used here.
-    let (nes, samples, state) = unsafe { (&mut *nes, &mut *profiler, &mut *STATE.0.get()) };
-    if IN_FRAME.load(SeqCst) || FRAME_REQUESTED.swap(false, SeqCst) {
-        run_lines(nes, samples, state, true);
-    }
-    BUSY.store(false, SeqCst);
-    Some(now_us + POLL_US)
+    RUNNER.step(now_us)
 }

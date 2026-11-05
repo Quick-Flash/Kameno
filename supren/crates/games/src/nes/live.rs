@@ -333,7 +333,7 @@ impl NesLive {
         }
         let current = self.current;
         let vm_slot = self.vm_slot();
-        runner::revoke(vm_slot.as_mut_ptr());
+        runner::RUNNER.revoke(vm_slot.as_mut_ptr());
         // SAFETY: `running` is set only after successful initialization; the
         // session keeps its storage fixed until drop_vm, and the runner has
         // let go of it.
@@ -354,7 +354,7 @@ impl NesLive {
         }
         if self.running {
             let vm_slot = self.vm_slot();
-            runner::revoke(vm_slot.as_mut_ptr());
+            runner::RUNNER.revoke(vm_slot.as_mut_ptr());
             // SAFETY: `running` means init_in_place initialized this VM,
             // and the runner has let go of it.
             unsafe { vm_slot.assume_init_drop() };

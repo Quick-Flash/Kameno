@@ -38,6 +38,7 @@ pub mod picozelda;
 pub mod plugin;
 pub mod ram_code;
 pub mod rng;
+pub mod runner;
 pub mod scores;
 pub mod snake;
 pub mod storage_size;

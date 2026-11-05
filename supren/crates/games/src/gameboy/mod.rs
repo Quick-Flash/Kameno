@@ -181,7 +181,7 @@ impl GameBoyLive {
     #[no_panic]
     fn revoke(&mut self) {
         if let Some(gb) = self.gb.as_mut_ptr() {
-            runner::revoke(gb);
+            runner::RUNNER.revoke(gb);
         }
     }
 
@@ -189,7 +189,7 @@ impl GameBoyLive {
     #[no_panic]
     fn publish(&mut self) {
         if let Some(gb) = self.gb.as_mut_ptr() {
-            runner::publish(gb);
+            runner::RUNNER.publish(gb);
         }
     }
 
@@ -1011,7 +1011,7 @@ mod tests {
         for _ in 0..10 {
             live.prepare_draw();
             live.tick(0, &mut data);
-            runner::step(now);
+            runner::RUNNER.step(now);
             now += runner::FRAME_US;
         }
         assert!(runner::FRAME_SEQ.load(Ordering::SeqCst) - before >= 9);

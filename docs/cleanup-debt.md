@@ -20,7 +20,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 2 | ~~3,547 long, `unsafe` state accessor calls~~ | All 139 mapper modules | Done (`6408cd8`): `state()`/`state_ref()` per mapper | — |
 | 3 | ~~`unsafe` blocks 76 → 1,241~~ | Most of `supren-nes` | Done ("Make NES mapper functions safe"): 1,080 → 13 `unsafe fn`, 875 → 381 `unsafe {` | — |
 | 4 | ~~Mapper identity in two places~~ | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Done (`2818a86`): match on `MapperState` | — |
-| 5 | Two copies of the runner | `gameboy/runner.rs`, `nes/runner.rs` | One generic runner | M |
+| 5 | ~~Two copies of the runner~~ | `gameboy/runner.rs`, `nes/runner.rs` | Done ("One generic emulator runner"): `Runner<M: Machine>` in `games/src/runner.rs` | — |
 | 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
 | 7 | ~~`NesLive` juggles 11 `Option` borrows~~ | `nes/live.rs` | Done (`374d61d`): one owned storage value | — |
 | 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
@@ -168,6 +168,16 @@ both `step`s every time.
 where `Machine` provides `run_frame` and the frame period. Keep a static
 per emulator, and pass the firmware's waker in as a typed `fn()` instead
 of a `transmute`d pointer.
+
+**Update (2026-11-04).** Done (commit "One generic emulator runner").
+`games/src/runner.rs` holds `Runner<M: Machine>` (`publish`, `revoke`,
+`step`, the busy spin and a typed `fn()` waker, no `transmute`). A
+`Machine` supplies the machine type, the runner's state, a `publish` hook
+and `run`. `gameboy/runner.rs` keeps the deadline loop with catch-up;
+`nes/runner.rs` keeps the display-paced line stepping and the profiler.
+The two machine types stay separate, with one static runner each. RAM and
+the Session RAM code check are unchanged. Per-frame cost not yet checked
+on device.
 
 ## 6. Sessions lend `'static` borrows of themselves
 
