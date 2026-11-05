@@ -2,10 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -15,28 +13,31 @@ pub const NES_MIRROR_ONE_SCREEN0: u32 = 3;
 pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, nes.rom.prg_rom_size.wrapping_sub(1), nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    let prg_banks: u16 = nes.rom.prg_rom_size;
-    if (0x9000..=0x9fff).contains(&address) {
-        nes_ppu_screen_mirrors(
-            nes,
-            if data & 0x10 != 0 {
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper71;
+impl MapperHooks for Mapper71 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, v.rom.prg_rom_size.wrapping_sub(1));
+        v.load_chrrom_8k(0_u8, 0_u16);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        let prg_banks: u16 = v.rom.prg_rom_size;
+        if (0x9000..=0x9fff).contains(&address) {
+            v.screen_mirrors(if data & 0x10 != 0 {
                 NES_MIRROR_ONE_SCREEN1
             } else {
                 NES_MIRROR_ONE_SCREEN0
-            },
-        );
-    } else if address >= 0xc000 && prg_banks != 0 {
-        nes_load_prgrom_16k(0_u8, u16::from(data & 0x0f) % prg_banks, nes);
+            });
+        } else if address >= 0xc000 && prg_banks != 0 {
+            v.load_prgrom_16k(0_u8, u16::from(data & 0x0f) % prg_banks);
+        }
     }
 }
 pub fn nes_mapper71_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M71Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M71Write);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     0_i32
 }

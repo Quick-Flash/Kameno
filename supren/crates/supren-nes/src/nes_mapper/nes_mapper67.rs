@@ -2,29 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_cpu::nes_cpu_irq;
-
-use crate::nes_mapper::{nes_load_chrrom_1k, nes_load_prgrom_16k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper67 {
-    // SAFETY: see above.
-    unsafe { s.mapper67() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper67 {
-    // SAFETY: see above.
-    unsafe { s.mapper67_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -42,113 +21,114 @@ pub struct Mapper67 {
     pub irq_counter: u16,
 }
 pub const NES_OK: i32 = 0_i32;
-#[inline]
-fn mapper67_load_chr2k(nes: &mut Machine, slot: u8, bank: u8) {
-    let num_1k: u16 = nes.rom.chr_rom_size.wrapping_mul(8);
-    if num_1k == 0 {
-        return;
+impl Mapper67 {
+    #[inline]
+    fn load_chr2k(&self, v: &mut MapperView<'_>, slot: u8, bank: u8) {
+        let num_1k: u16 = v.rom.chr_rom_size.wrapping_mul(8);
+        if num_1k == 0 {
+            return;
+        }
+        v.load_chrrom_1k(
+            slot.wrapping_mul(2),
+            (bank as u32)
+                .wrapping_mul(2_u32)
+                .wrapping_rem(num_1k as u32) as u16,
+        );
+        v.load_chrrom_1k(
+            slot.wrapping_mul(2).wrapping_add(1),
+            (bank as u32)
+                .wrapping_mul(2_u32)
+                .wrapping_add(1_u32)
+                .wrapping_rem(num_1k as u32) as u16,
+        );
     }
-    nes_load_chrrom_1k(
-        slot.wrapping_mul(2),
-        (bank as u32)
-            .wrapping_mul(2_u32)
-            .wrapping_rem(num_1k as u32) as u16,
-        nes,
-    );
-    nes_load_chrrom_1k(
-        slot.wrapping_mul(2).wrapping_add(1),
-        (bank as u32)
-            .wrapping_mul(2_u32)
-            .wrapping_add(1_u32)
-            .wrapping_rem(num_1k as u32) as u16,
-        nes,
-    );
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper67 {
-        irq_enable: 0,
-        irq_latch: 0,
-        irq_counter: 0,
-    };
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, nes.rom.prg_rom_size.wrapping_sub(1), nes);
-    let mut i: u8 = 0_u8;
-    while i < 4 {
-        mapper67_load_chr2k(nes, i, i);
-        i = i.wrapping_add(1);
+impl MapperHooks for Mapper67 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper67 {
+            irq_enable: 0,
+            irq_latch: 0,
+            irq_counter: 0,
+        };
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, v.rom.prg_rom_size.wrapping_sub(1));
+        let mut i: u8 = 0_u8;
+        while i < 4 {
+            self.load_chr2k(v, i, i);
+            i = i.wrapping_add(1);
+        }
+        v.screen_mirrors(NES_MIRROR_AUTO);
     }
-    nes_ppu_screen_mirrors(nes, NES_MIRROR_AUTO);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    match address & 0xf800 {
-        34816 => {
-            mapper67_load_chr2k(nes, 0_u8, data);
-        }
-        38912 => {
-            mapper67_load_chr2k(nes, 1_u8, data);
-        }
-        43008 => {
-            mapper67_load_chr2k(nes, 2_u8, data);
-        }
-        47104 => {
-            mapper67_load_chr2k(nes, 3_u8, data);
-        }
-        51200 => {
-            if state_ref(&nes.mapper.state).irq_latch == 0 {
-                let m = state(&mut nes.mapper.state);
-                m.irq_counter = (m.irq_counter & 0x00ff) | (u16::from(data) << 8);
-            } else {
-                let m = state(&mut nes.mapper.state);
-                m.irq_counter = (m.irq_counter & 0xff00) | u16::from(data);
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        match address & 0xf800 {
+            34816 => {
+                self.load_chr2k(v, 0_u8, data);
             }
-            let m = state(&mut nes.mapper.state);
-            m.irq_latch = (m.irq_latch == 0) as u8;
-        }
-        55296 => {
-            let m = state(&mut nes.mapper.state);
-            m.irq_enable = (data >> 4) & 1;
-            m.irq_latch = 0_u8;
-            nes.cpu.irq_pending = 0_u8;
-        }
-        59392 => match data & 3 {
-            0 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+            38912 => {
+                self.load_chr2k(v, 1_u8, data);
             }
-            1 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_HORIZONTAL);
+            43008 => {
+                self.load_chr2k(v, 2_u8, data);
             }
-            2 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN0);
+            47104 => {
+                self.load_chr2k(v, 3_u8, data);
             }
-            3 => {
-                nes_ppu_screen_mirrors(nes, NES_MIRROR_ONE_SCREEN1);
+            51200 => {
+                if self.irq_latch == 0 {
+                    let m = &mut *self;
+                    m.irq_counter = (m.irq_counter & 0x00ff) | (u16::from(data) << 8);
+                } else {
+                    let m = &mut *self;
+                    m.irq_counter = (m.irq_counter & 0xff00) | u16::from(data);
+                }
+                let m = &mut *self;
+                m.irq_latch = (m.irq_latch == 0) as u8;
+            }
+            55296 => {
+                let m = &mut *self;
+                m.irq_enable = (data >> 4) & 1;
+                m.irq_latch = 0_u8;
+                v.cpu.irq_pending = 0_u8;
+            }
+            59392 => match data & 3 {
+                0 => {
+                    v.screen_mirrors(NES_MIRROR_VERTICAL);
+                }
+                1 => {
+                    v.screen_mirrors(NES_MIRROR_HORIZONTAL);
+                }
+                2 => {
+                    v.screen_mirrors(NES_MIRROR_ONE_SCREEN0);
+                }
+                3 => {
+                    v.screen_mirrors(NES_MIRROR_ONE_SCREEN1);
+                }
+                _ => {}
+            },
+            63488 => {
+                v.load_prgrom_16k(0_u8, (u16::from(data) % v.rom.prg_rom_size) as u16);
             }
             _ => {}
-        },
-        63488 => {
-            nes_load_prgrom_16k(0_u8, (u16::from(data) % nes.rom.prg_rom_size) as u16, nes);
-        }
-        _ => {}
-    };
-}
-pub(crate) fn nes_mapper_cpu_clock(nes: &mut Machine, cycles: u16) {
-    if state_ref(&nes.mapper.state).irq_enable == 0 {
-        return;
+        };
     }
-    let old = state_ref(&nes.mapper.state).irq_counter;
-    // SAFETY: this mapper is selected, so its state variant is active (see `state`).
-    state(&mut nes.mapper.state).irq_counter = unsafe { nes.mapper.state.mapper67() }
-        .irq_counter
-        .wrapping_sub(cycles);
-    if state_ref(&nes.mapper.state).irq_counter > old {
-        state(&mut nes.mapper.state).irq_enable = 0_u8;
-        nes_cpu_irq(nes);
+
+    fn cpu_clock(&mut self, v: &mut MapperView<'_>, cycles: u16) {
+        if self.irq_enable == 0 {
+            return;
+        }
+        let old = self.irq_counter;
+        self.irq_counter = self.irq_counter.wrapping_sub(cycles);
+        if self.irq_counter > old {
+            self.irq_enable = 0_u8;
+            v.irq();
+        }
     }
 }
 pub fn nes_mapper67_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M67Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M67Write);
-    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::M67CpuClock);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_cpu_clock = Some(crate::hooks::CpuClockHook::Typed);
     NES_OK
 }

@@ -2,27 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper70 {
-    // SAFETY: see above.
-    unsafe { s.mapper70() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper70 {
-    // SAFETY: see above.
-    unsafe { s.mapper70_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -38,50 +19,51 @@ pub struct Mapper70 {
     pub mirroring_control: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper70_uses_mirroring_control(nes: &Machine) -> u8 {
-    u8::from(nes.rom.prg_rom_size <= 8)
+impl Mapper70 {
+    fn uses_mirroring_control(&self, v: &MapperView<'_>) -> u8 {
+        u8::from(v.rom.prg_rom_size <= 8)
+    }
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper70 {
-        mirroring_control: 0,
-    };
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, nes.rom.prg_rom_size.wrapping_sub(1), nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    let mirror_type = if mapper70_uses_mirroring_control(nes) != 0 {
-        NES_MIRROR_VERTICAL
-    } else {
-        NES_MIRROR_AUTO
-    };
-    nes_ppu_screen_mirrors(nes, mirror_type);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
-    let mirror_control: u8 = mapper70_uses_mirroring_control(nes);
-    if mirror_control != 0 {
-        if data & 0x80 != 0 {
-            state(&mut nes.mapper.state).mirroring_control = 1_u8;
-        }
-        if state_ref(&nes.mapper.state).mirroring_control != 0 {
-            nes_ppu_screen_mirrors(
-                nes,
-                if data & 0x80 != 0 {
+impl MapperHooks for Mapper70 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper70 {
+            mirroring_control: 0,
+        };
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, v.rom.prg_rom_size.wrapping_sub(1));
+        v.load_chrrom_8k(0_u8, 0_u16);
+        let mirror_type = if self.uses_mirroring_control(v) != 0 {
+            NES_MIRROR_VERTICAL
+        } else {
+            NES_MIRROR_AUTO
+        };
+        v.screen_mirrors(mirror_type);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, _address: u16, data: u8) {
+        let mirror_control: u8 = self.uses_mirroring_control(v);
+        if mirror_control != 0 {
+            if data & 0x80 != 0 {
+                self.mirroring_control = 1_u8;
+            }
+            if self.mirroring_control != 0 {
+                v.screen_mirrors(if data & 0x80 != 0 {
                     NES_MIRROR_ONE_SCREEN1
                 } else {
                     NES_MIRROR_ONE_SCREEN0
-                },
-            );
+                });
+            }
         }
+        v.load_prgrom_16k(
+            0_u8,
+            u16::from(data >> 4) & if mirror_control != 0 { 0x7 } else { 0xf },
+        );
+        v.load_chrrom_8k(0_u8, u16::from(data & 0x0f));
     }
-    nes_load_prgrom_16k(
-        0_u8,
-        u16::from(data >> 4) & if mirror_control != 0 { 0x7 } else { 0xf },
-        nes,
-    );
-    nes_load_chrrom_8k(0_u8, u16::from(data & 0x0f), nes);
 }
 pub fn nes_mapper70_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M70Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M70Write);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }
