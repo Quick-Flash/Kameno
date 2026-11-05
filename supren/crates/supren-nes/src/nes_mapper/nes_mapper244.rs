@@ -2,30 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_32k};
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper244State {
-    // SAFETY: see above.
-    unsafe { s.mapper244() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper244State {
-    // SAFETY: see above.
-    unsafe { s.mapper244_ref() }
-}
 
 pub const NES_OK: i32 = 0_i32;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct Mapper244State {
+pub struct Mapper244 {
     pub prg: u8,
     pub chr: u8,
 }
@@ -45,32 +28,38 @@ const MAPPER244_CHR_PERM: [[u8; 8]; 8] = [
     [7_u8, 6_u8, 5_u8, 4_u8, 3_u8, 2_u8, 1_u8, 0_u8],
     [7_u8, 6_u8, 5_u8, 4_u8, 3_u8, 2_u8, 1_u8, 0_u8],
 ];
-fn nes_mapper_apply(nes: &mut Machine) {
-    let state = *state_ref(&nes.mapper.state);
-    nes_load_prgrom_32k(0_u8, state.prg as u16, nes);
-    if nes.rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, state.chr as u16, nes);
+impl Mapper244 {
+    fn nes_mapper_apply(&self, v: &mut MapperView<'_>) {
+        let state = *self;
+        v.load_prgrom_32k(0_u8, state.prg as u16);
+        if v.rom.chr_rom_size > 0 {
+            v.load_chrrom_8k(0_u8, state.chr as u16);
+        }
     }
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper244State { prg: 0, chr: 0 };
-    nes_mapper_apply(nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
-    let m = state(&mut nes.mapper.state);
-    if data & 0x8 != 0 {
-        m.chr = MAPPER244_CHR_PERM[usize::from((data >> 4) & 0x7)][usize::from(data & 0x7)];
-    } else {
-        m.prg = MAPPER244_PRG_PERM[usize::from((data >> 4) & 0x3)][usize::from(data & 0x3)];
+impl MapperHooks for Mapper244 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper244 { prg: 0, chr: 0 };
+        self.nes_mapper_apply(v);
     }
-    nes_mapper_apply(nes);
-}
-pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
-    nes_mapper_apply(nes);
+
+    fn write(&mut self, v: &mut MapperView<'_>, _address: u16, data: u8) {
+        let m = &mut *self;
+        if data & 0x8 != 0 {
+            m.chr = MAPPER244_CHR_PERM[usize::from((data >> 4) & 0x7)][usize::from(data & 0x7)];
+        } else {
+            m.prg = MAPPER244_PRG_PERM[usize::from((data >> 4) & 0x3)][usize::from(data & 0x3)];
+        }
+        self.nes_mapper_apply(v);
+    }
+
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.nes_mapper_apply(v);
+    }
 }
 pub fn nes_mapper244_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M244Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M244Write);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M244StateReapply);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }

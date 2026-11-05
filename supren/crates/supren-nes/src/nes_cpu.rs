@@ -1357,20 +1357,6 @@ fn nes_nmi(nes: &mut Machine) {
     nes.cpu.cycles = nes.cpu.cycles.wrapping_add(7);
     nes_mapper_cpu_tick(nes, 7_u16);
 }
-#[cfg(feature = "mapper-all")]
-#[cfg_attr(
-    target_os = "none",
-    unsafe(link_section = ".nes_ramfunc.cpu.nes_cpu_irq")
-)]
-pub(crate) fn nes_cpu_irq(nes: &mut Machine) {
-    nes_cpu_irq_state(&mut nes.cpu);
-}
-
-#[cfg(feature = "mapper-all")]
-#[inline]
-fn nes_cpu_irq_state(cpu: &mut crate::nes::Cpu) {
-    cpu.irq_pending = 1_u8;
-}
 pub(crate) fn nes_cpu_reset(nes: &mut Machine) {
     nes.cpu.prefetch_enabled = nes.bus.host.supports_prefetch();
     nes.cpu.status.set(CpuStatus::INTERRUPT_DISABLE, true);

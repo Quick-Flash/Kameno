@@ -10,19 +10,19 @@ pub const NES_STREAM_ERR_SEEK: i32 = -2;
 pub const NES_STREAM_ERR_NO_FILE: i32 = -1;
 pub const NES_STREAM_OK: i32 = 0;
 pub const NES_ERROR: i32 = -(1_i32);
-#[cfg(any(feature = "mapper-all", test))]
+#[cfg(test)]
 pub(crate) fn nes_load_prgrom_8k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_prgrom_8k(des, src)
 }
-#[cfg(any(feature = "mapper-all", test))]
+#[cfg(test)]
 pub(crate) fn nes_load_prgrom_16k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_prgrom_16k(des, src)
 }
-#[cfg(any(feature = "mapper-all", test))]
+#[cfg(test)]
 pub(crate) fn nes_load_prgrom_32k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_prgrom_32k(des, src)
 }
-#[cfg(any(feature = "mapper-all", test))]
+#[cfg(test)]
 pub(crate) fn nes_load_chrrom_1k(des: u8, src: u16, nes: &mut Machine) -> i32 {
     nes.mapper_parts().1.load_chrrom_1k(des, src)
 }
