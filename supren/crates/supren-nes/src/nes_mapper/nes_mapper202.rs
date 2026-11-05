@@ -19,21 +19,21 @@ pub const NES_OK: i32 = 0_i32;
 pub(crate) fn nes_mapper_init(nes: &mut nes) {
     nes_load_prgrom_16k(0_u8, 0_u16, nes);
     nes_load_prgrom_16k(1_u8, 1_u16, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, 0_u16, nes);
     }
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, _data: u8) {
-    let bank: u8 = ((address as i32 >> 1_i32) as u32 & 0x7_u32) as u8;
+    let bank: u8 = ((address >> 1) & 0x7) as u8;
     nes_load_prgrom_16k(0_u8, bank as u16, nes);
-    nes_load_prgrom_16k(1_u8, (bank as u32).wrapping_add(1_u32) as u8 as u16, nes);
-    if nes.nes_rom.chr_rom_size as i32 > 0_i32 {
+    nes_load_prgrom_16k(1_u8, u16::from(bank.wrapping_add(1)), nes);
+    if nes.nes_rom.chr_rom_size > 0 {
         nes_load_chrrom_8k(0_u8, bank as u16, nes);
     }
-    if nes.nes_rom.four_screen as i32 == 0_i32 {
+    if nes.nes_rom.four_screen == 0 {
         nes_ppu_screen_mirrors(
             nes,
-            (if address as u32 & 0x1_u32 != 0 {
+            (if address & 0x1 != 0 {
                 NES_MIRROR_HORIZONTAL as i32
             } else {
                 NES_MIRROR_VERTICAL as i32

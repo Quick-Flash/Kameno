@@ -38,7 +38,7 @@ fn mapper207_update_chr(nes: &mut nes) {
     );
     nes_load_chrrom_1k(
         1_u8,
-        (state_ref(&nes.nes_mapper.state).chr[0_usize] as u32).wrapping_add(1_u32) as u16,
+        u16::from(state_ref(&nes.nes_mapper.state).chr[0_usize]).wrapping_add(1),
         nes,
     );
     nes_load_chrrom_1k(
@@ -48,7 +48,7 @@ fn mapper207_update_chr(nes: &mut nes) {
     );
     nes_load_chrrom_1k(
         3_u8,
-        (state_ref(&nes.nes_mapper.state).chr[1_usize] as u32).wrapping_add(1_u32) as u16,
+        u16::from(state_ref(&nes.nes_mapper.state).chr[1_usize]).wrapping_add(1),
         nes,
     );
     nes_load_chrrom_1k(
@@ -73,7 +73,7 @@ fn mapper207_update_chr(nes: &mut nes) {
     );
 }
 fn mapper207_update_prg(nes: &mut nes) {
-    let total_8k: u16 = (nes.nes_rom.prg_rom_size as u32).wrapping_mul(2_u32) as u16;
+    let total_8k: u16 = nes.nes_rom.prg_rom_size.wrapping_mul(2);
     nes_load_prgrom_8k(
         0_u8,
         state_ref(&nes.nes_mapper.state).prg[0_usize] as u16,
@@ -91,8 +91,8 @@ fn mapper207_update_prg(nes: &mut nes) {
     );
     nes_load_prgrom_8k(
         3_u8,
-        (if total_8k as u32 != 0_u32 {
-            (total_8k as u32).wrapping_sub(1_u32) as u16 as u32
+        (if total_8k != 0 {
+            total_8k.wrapping_sub(1) as u32
         } else {
             0_u32
         }) as u16,
@@ -124,7 +124,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     let m = state(&mut nes.nes_mapper.state);
-    match address as i32 {
+    match address {
         32496 => {
             m.chr[0_usize] = data;
             mapper207_update_chr(nes);
@@ -170,12 +170,10 @@ pub(crate) fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
     };
 }
 fn mapper207_ram_index(address: u16) -> u16 {
-    (0x1f00_u32).wrapping_add(address as u32 & 0x7f_u32) as u16
+    0x1f00_u16.wrapping_add(address & 0x7f)
 }
 pub(crate) fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
-    if address as u32 & 0xff00_u32 != 0x7f00_u32
-        || state_ref(&nes.nes_mapper.state).ram_permission as u32 != 0xa3_u32
-    {
+    if address & 0xff00 != 0x7f00 || state_ref(&nes.nes_mapper.state).ram_permission != 0xa3 {
         return 0_u8;
     }
     nes.bus.host.ram_read(mapper207_ram_index(address))
