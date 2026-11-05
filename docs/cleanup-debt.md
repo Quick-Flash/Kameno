@@ -16,7 +16,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 
 | # | Problem | Where | Fix | Effort |
 | - | ------- | ----- | --- | ------ |
-| 1 | ~8,000 lines of generated code maintained by hand | `supren-nes`: `hooks.rs`, `mapper_state.rs` | Generate with a macro from one mapper list | M |
+| 1 | ~~~8,000 lines of generated code maintained by hand~~ | `supren-nes`: `hooks.rs`, `mapper_state.rs` | Done: `mappers.rs` table | — |
 | 2 | 3,547 long, `unsafe` state accessor calls | All 139 mapper modules | One short accessor per mapper | M |
 | 3 | `unsafe` blocks 76 → 1,241 | Most of `supren-nes` | Narrow the edition-migration wrapping | L |
 | 4 | Mapper identity in two places | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Match on `MapperState`, not `mapper_number` | S |
@@ -51,6 +51,13 @@ variant, `select` arm, accessors). Removing mapper 168 needed a script.
 `168 => nes_mapper168 { state: mapper168_register, hooks: [init, write, cpu_clock] }`.
 It would generate the module gating, loader, hook enums and state enum. The
 two files shrink to the macro and its list.
+
+**Update (2026-11-04).** Done. `supren-nes/src/mappers.rs` lists every
+mapper once; `nes_mapper.rs`, `hooks.rs` and `mapper_state.rs` each pass
+their own `macro_rules!` to `with_mappers!`. Because `macro_rules!` can't
+build names from a number, an entry spells out its load function and its
+state variant and accessor names (see the module docs). Adding a mapper is one
+entry.
 
 ## 2. Mapper state accessor chains
 
