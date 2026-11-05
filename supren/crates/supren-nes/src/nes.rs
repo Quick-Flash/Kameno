@@ -1048,6 +1048,7 @@ unsafe fn nes_extended_bg_tile(
     pattern_id: u8,
     dy: u8,
 ) -> (Option<(u8, u8)>, u8) {
+    #[cfg(feature = "mapper-all")]
     let ex_offset = usize::from(tile_y) * 32 + usize::from(tile_x);
     #[cfg(feature = "mapper-all")]
     let ex_byte = match &nes.nes_mapper.state {
@@ -1055,7 +1056,10 @@ unsafe fn nes_extended_bg_tile(
         _ => 0,
     };
     #[cfg(not(feature = "mapper-all"))]
-    let ex_byte = 0;
+    let ex_byte = {
+        let _ = (tile_y, tile_x);
+        0
+    };
     let ex_bank =
         (u16::from(ex_byte & 0x3f) | (u16::from(nes.nes_mapper.mapper_chr_hi) << 6)) % ex_4k_banks;
     // SAFETY: as for `nes_extended_bg_row`.
@@ -1698,7 +1702,7 @@ unsafe fn nes_render_background_line(nes: &mut nes, scanline: u16, draw_data: &m
 )]
 unsafe fn nes_background_line<const CAPTURE: bool>(
     nes: &mut nes,
-    mut scanline: u16,
+    _scanline: u16,
     draw_data: &mut [u8; 256],
     job: *mut LineJob,
 ) {
@@ -1735,8 +1739,8 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
             let name_offset = usize::from(tile_x) + tile_y_offset;
             let pattern_id =
                 crate::nes_ppu::name_bank_read(nes, usize::from(nametable_id), name_offset);
-            let mut pattern_row = None;
-            let mut high_bit: u8 = 0;
+            let pattern_row;
+            let high_bit: u8;
             if ex_4k_banks != 0 {
                 (pattern_row, high_bit) =
                     nes_extended_bg_tile(nes, ex_4k_banks, tile_y, tile_x, pattern_id, dy);
@@ -1819,8 +1823,8 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
             let name_offset_0 = usize::from(tile_x_0) + tile_y_offset;
             let pattern_id_0 =
                 crate::nes_ppu::name_bank_read(nes, usize::from(nametable_id), name_offset_0);
-            let mut pattern_row_0 = None;
-            let mut high_bit_0: u8 = 0;
+            let pattern_row_0;
+            let high_bit_0: u8;
             if ex_4k_banks != 0 {
                 (pattern_row_0, high_bit_0) =
                     nes_extended_bg_tile(nes, ex_4k_banks, tile_y, tile_x_0, pattern_id_0, dy);
@@ -1912,11 +1916,7 @@ unsafe fn nes_background_line<const CAPTURE: bool>(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.nes_prepare_sprite_line")
 )]
-unsafe fn nes_prepare_sprite_line(
-    nes: &mut nes,
-    mut scanline: u16,
-    sprite_line: &mut sprite_line_t,
-) {
+unsafe fn nes_prepare_sprite_line(nes: &mut nes, scanline: u16, sprite_line: &mut sprite_line_t) {
     unsafe {
         let sprite_size = if nes.nes_ppu.control.large_sprites() {
             16_u8
@@ -2758,6 +2758,7 @@ pub(crate) unsafe fn step_scanline(nes: &mut nes, stepper: &mut FrameStepper) ->
     }
 }
 
+#[cfg(not(target_os = "none"))]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes.run_frame")

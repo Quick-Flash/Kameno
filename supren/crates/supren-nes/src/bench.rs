@@ -306,7 +306,7 @@ mod tests {
     fn run(case: BenchCase, frames: u32) -> (u32, u32, u32, u32, u32, CoreSnapshot) {
         let context = crate::instance::HostContext::new(BenchHost::new(case));
         let mut slot = Box::<Nes<'_, BenchHost>>::new_uninit();
-        let mut vm =
+        let vm =
             unsafe { Nes::init_in_place(&mut slot, &context) }.expect("bench NROM initializes");
         for _ in 0..frames {
             vm.run_frame();

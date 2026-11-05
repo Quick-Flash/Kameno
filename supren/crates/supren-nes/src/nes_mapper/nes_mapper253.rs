@@ -123,7 +123,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 .wrapping_add(2_u32)
                 & 7_u32) as u8;
             let sar: u8 = (address as u32 & 4_u32) as u8;
-            let mut clo: u8 = 0;
+            let clo: u8;
             if sar != 0 {
                 clo = (m.chrlo[ind as usize] as u32 & 0xf_u32 | (data as u32 & 0xf_u32) << 4_u32)
                     as u8;

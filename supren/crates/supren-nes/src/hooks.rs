@@ -18,6 +18,11 @@ use crate::nes::nes;
 
 /// One hook enum and its `call`, which matches each variant to its function.
 macro_rules! hook_enum {
+    // Reads every argument, so a build whose enum is empty has no unused
+    // parameters.
+    (@read ($($arg:ident),*)) => {
+        let _ = ($(&$arg,)*);
+    };
     (
         $(#[$doc:meta])*
         enum $name:ident;
@@ -41,6 +46,7 @@ macro_rules! hook_enum {
             #[inline(never)]
             $(#[$fattr])*
             pub unsafe fn call(self, $($param)*) $(-> $ret)? {
+                hook_enum!(@read $args);
                 unsafe {
                     match self {
                         $( $(#[$vattr])* Self::$variant => $f $args, )*

@@ -25,7 +25,7 @@ pub(crate) unsafe fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) unsafe fn nes_mapper_write(_nes: &mut nes, _address: u16, _data: u8) {}
 pub(crate) unsafe fn nes_mapper_sram(nes: &mut nes, address: u16, data: u8) {
-    let mut base: u16 = 0;
+    let base: u16;
     match address as u32 & 0x3_u32 {
         0 => {
             if nes.nes_rom.chr_rom_size as i32 == 0_i32 {

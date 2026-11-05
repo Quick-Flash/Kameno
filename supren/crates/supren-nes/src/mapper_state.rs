@@ -16,7 +16,7 @@ macro_rules! define_mapper_state {
     ($(
         $num:literal => $module:ident if ($cfg:meta)
             load [$($load:ident)?]
-            state [$($variant:ident($state:ident) $accessor:ident $accessor_ref:ident)?]
+            state [$($variant:ident($state:ident) $accessor:ident $($accessor_ref:ident)?)?]
         { $($hooks:tt)* }
     ),* $(,)?) => {
         /// One variant per mapper that keeps state, gated like its module.
@@ -53,19 +53,21 @@ macro_rules! define_mapper_state {
                     }
                 }
 
-                #[cfg($cfg)]
-                #[doc = concat!("Mapper ", stringify!($num), "'s state.")]
-                ///
-                /// # Safety
-                #[doc = concat!("Mapper ", stringify!($num), " is selected.")]
-                #[inline(always)]
-                pub(crate) unsafe fn $accessor_ref(&self) -> &crate::nes_mapper::$module::$state {
-                    match self {
-                        Self::$variant(state) => state,
-                        // SAFETY: per the caller.
-                        _ => unsafe { core::hint::unreachable_unchecked() },
+                $(
+                    #[cfg($cfg)]
+                    #[doc = concat!("Mapper ", stringify!($num), "'s state.")]
+                    ///
+                    /// # Safety
+                    #[doc = concat!("Mapper ", stringify!($num), " is selected.")]
+                    #[inline(always)]
+                    pub(crate) unsafe fn $accessor_ref(&self) -> &crate::nes_mapper::$module::$state {
+                        match self {
+                            Self::$variant(state) => state,
+                            // SAFETY: per the caller.
+                            _ => unsafe { core::hint::unreachable_unchecked() },
+                        }
                     }
-                }
+                )?
             )?)*
         }
     };

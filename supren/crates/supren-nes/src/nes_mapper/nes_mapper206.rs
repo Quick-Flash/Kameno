@@ -16,12 +16,6 @@ fn state(s: &mut MapperState) -> &mut mapper206_t {
     unsafe { s.mapper206() }
 }
 
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper206_t {
-    // SAFETY: see above.
-    unsafe { s.mapper206_ref() }
-}
-
 #[derive(Copy, Clone)]
 #[repr(C)]
 pub struct mapper206_t {

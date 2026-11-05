@@ -330,6 +330,7 @@ pub(crate) fn nes_mapper4_ppu_address_state(
     state.a12_high = high;
 }
 
+#[cfg(test)]
 pub(crate) unsafe fn nes_mapper4_ppu_address(nes: &mut nes, address: u16) {
     nes_mapper4_ppu_address_state(
         state(&mut nes.nes_mapper.state),

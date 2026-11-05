@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use crate::nes::{PpuNameBank, PpuPatternBank, nes};
-#[cfg(any(feature = "mapper-all", feature = "mapper4"))]
+#[cfg(all(test, any(feature = "mapper-all", feature = "mapper4")))]
 use crate::nes_mapper::nes_mapper4::nes_mapper4_ppu_address;
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -14,12 +14,14 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const CHR_ROM_UNIT_SIZE: usize = 0x2000;
+#[cfg(feature = "mapper-all")]
 const PPU_BANK_SIZE: usize = 0x400;
 pub(crate) struct PpuMemoryBus<'a> {
     ppu: &'a mut crate::nes::nes_ppu,
     mapper: &'a mut crate::nes::nes_mapper_t,
     rom_info: &'a mut crate::nes::nes_rom_info,
     rom_image: &'a [u8],
+    #[cfg(feature = "mapper-all")]
     protection_ram: &'a mut [u8; crate::nes::INLINE_PROTECTION_RAM_BYTES],
     chr_offsets: &'a [u32; 8],
     chr_base: u32,
@@ -33,6 +35,7 @@ impl<'a> PpuMemoryBus<'a> {
         mapper: &'a mut crate::nes::nes_mapper_t,
         rom_info: &'a mut crate::nes::nes_rom_info,
         rom_image: &'a [u8],
+        #[cfg(feature = "mapper-all")]
         protection_ram: &'a mut [u8; crate::nes::INLINE_PROTECTION_RAM_BYTES],
         chr_offsets: &'a [u32; 8],
         chr_base: u32,
@@ -43,6 +46,7 @@ impl<'a> PpuMemoryBus<'a> {
             mapper,
             rom_info,
             rom_image,
+            #[cfg(feature = "mapper-all")]
             protection_ram,
             chr_offsets,
             chr_base,
@@ -65,6 +69,7 @@ impl<'a> PpuMemoryBus<'a> {
             &mut nes.nes_mapper,
             &mut nes.nes_rom,
             rom_image,
+            #[cfg(feature = "mapper-all")]
             &mut nes.protection_ram,
             &nes.chr_offsets,
             chr_base,
@@ -344,6 +349,7 @@ fn ppu_memory_bus<'b>(nes: &'b mut nes<'_>) -> PpuMemoryBus<'b> {
     PpuMemoryBus::from_nes(nes)
 }
 
+#[cfg(test)]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_read_ppu_memory")
@@ -352,6 +358,7 @@ fn nes_read_ppu_memory(nes: &mut nes) -> u8 {
     ppu_memory_bus(nes).read_memory()
 }
 
+#[cfg(test)]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_write_ppu_memory")
@@ -360,6 +367,7 @@ fn nes_write_ppu_memory(nes: &mut nes, data: u8) {
     ppu_memory_bus(nes).write_memory(data);
 }
 
+#[cfg(test)]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_read_ppu_register")
@@ -401,6 +409,7 @@ pub(crate) fn nes_read_ppu_oam_state(ppu: &mut crate::nes::nes_ppu) -> u8 {
     ppu.oam.read(ppu.oam_addr)
 }
 
+#[cfg(test)]
 #[inline(always)]
 pub(crate) fn nes_read_ppu_register_state(ppu: &mut crate::nes::nes_ppu, address: u16) -> u8 {
     match address & 7 {
@@ -462,6 +471,7 @@ pub(crate) fn nes_write_ppu_scroll_state(ppu: &mut crate::nes::nes_ppu, data: u8
     }
 }
 
+#[cfg(test)]
 /// Handle CPU-visible PPU register writes that need only PPU and CPU interrupt state.
 #[inline]
 pub(crate) fn nes_write_ppu_register_state(
@@ -481,6 +491,7 @@ pub(crate) fn nes_write_ppu_register_state(
     true
 }
 
+#[cfg(test)]
 pub(crate) unsafe fn nes_write_ppu_register(nes: &mut nes, address: u16, data: u8) {
     unsafe {
         if nes_write_ppu_register_state(
@@ -495,6 +506,7 @@ pub(crate) unsafe fn nes_write_ppu_register(nes: &mut nes, address: u16, data: u
     }
 }
 
+#[cfg(test)]
 #[cfg_attr(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_ppu.nes_write_ppu_register")

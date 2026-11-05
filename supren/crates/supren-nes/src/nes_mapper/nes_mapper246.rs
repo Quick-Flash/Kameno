@@ -19,12 +19,6 @@ fn state(s: &mut MapperState) -> &mut mapper246_register_t {
     unsafe { s.mapper246() }
 }
 
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper246_register_t {
-    // SAFETY: see above.
-    unsafe { s.mapper246_ref() }
-}
-
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
 pub const NES_MIRROR_MAPPER: u32 = 5;

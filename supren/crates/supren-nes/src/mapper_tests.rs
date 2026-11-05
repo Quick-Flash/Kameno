@@ -55,7 +55,7 @@ fn with_mapper<R>(mapper: u8, test: impl FnOnce(&mut Nes<'_, PatternHost>) -> R)
     let context = HostContext::new(PatternHost { mapper });
     let mut slot = MaybeUninit::<Nes<'_, PatternHost>>::uninit();
     let result = {
-        let mut nes = unsafe { Nes::init_in_place(&mut slot, &context) }
+        let nes = unsafe { Nes::init_in_place(&mut slot, &context) }
             .expect("synthetic supported mapper image");
         test(nes)
     };
@@ -94,7 +94,7 @@ fn mirror_slots(core: &nes::nes<'_>) -> [usize; 4] {
 
 #[test]
 fn bank_helpers_preserve_wrap_zero_and_edge_slot_semantics() {
-    with_mapper(0, |mut nes| unsafe {
+    with_mapper(0, |nes| unsafe {
         let core = core_mut(nes);
         let prg_base = core.bus.prg_base;
         let chr_base = core.bus.chr_base;
@@ -208,7 +208,7 @@ unsafe fn write_mmc1(core: &mut nes::nes<'_>, address: u16, value: u8) {
 #[cfg(any(feature = "mapper-all", feature = "mapper1"))]
 #[test]
 fn mmc1_serial_registers_select_prg_chr_and_mirroring_tables() {
-    with_mapper(1, |mut nes| unsafe {
+    with_mapper(1, |nes| unsafe {
         let core = core_mut(nes);
         assert_eq!(
             prg_bank_offsets(core),
@@ -272,7 +272,7 @@ fn mmc1_serial_registers_select_prg_chr_and_mirroring_tables() {
 #[cfg(any(feature = "mapper-all", feature = "mapper2"))]
 #[test]
 fn uxrom_switches_lower_prg_and_keeps_last_bank_fixed() {
-    with_mapper(2, |mut nes| unsafe {
+    with_mapper(2, |nes| unsafe {
         let core = core_mut(nes);
         assert_eq!(
             prg_bank_offsets(core),
@@ -294,7 +294,7 @@ fn uxrom_switches_lower_prg_and_keeps_last_bank_fixed() {
 #[cfg(any(feature = "mapper-all", feature = "mapper3"))]
 #[test]
 fn cnrom_selects_chr_8k_bank_without_changing_prg() {
-    with_mapper(3, |mut nes| unsafe {
+    with_mapper(3, |nes| unsafe {
         let core = core_mut(nes);
         let prg = prg_bank_offsets(core);
         mapper_write(core, 0x8000, 3);
@@ -318,7 +318,7 @@ fn cnrom_selects_chr_8k_bank_without_changing_prg() {
 #[cfg(any(feature = "mapper-all", feature = "mapper4"))]
 #[test]
 fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
-    with_mapper(4, |mut nes| unsafe {
+    with_mapper(4, |nes| unsafe {
         let core = core_mut(nes);
         mapper_write(core, 0x8000, 0x06);
         mapper_write(core, 0x8001, 5);
@@ -400,7 +400,7 @@ fn mmc3_prg_chr_modes_mirroring_and_a12_irq_tables() {
 #[cfg(any(feature = "mapper-all", feature = "mapper7"))]
 #[test]
 fn axrom_selects_32k_prg_and_one_screen_page() {
-    with_mapper(7, |mut nes| unsafe {
+    with_mapper(7, |nes| unsafe {
         let core = core_mut(nes);
         mapper_write(core, 0x8000, 0x13);
         assert_eq!(
@@ -421,7 +421,7 @@ fn axrom_selects_32k_prg_and_one_screen_page() {
 #[cfg(any(feature = "mapper-all", feature = "mapper9"))]
 #[test]
 fn mmc2_registers_select_latch_banks_and_mirroring() {
-    with_mapper(9, |mut nes| unsafe {
+    with_mapper(9, |nes| unsafe {
         let core = core_mut(nes);
         mapper_write(core, 0xa000, 5);
         assert_eq!(

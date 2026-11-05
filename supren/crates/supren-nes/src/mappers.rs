@@ -11,8 +11,9 @@
 //!
 //! - `load [f]`: the module's init function `nes_load_mapper` runs for that
 //!   number (empty for a module that isn't loaded by number);
-//! - `state [Variant(Type) accessor accessor_ref]`: its `MapperState`
-//!   variant, state type in the module, and accessors (empty for none);
+//! - `state [Variant(Type) accessor [accessor_ref]]`: its `MapperState`
+//!   variant, state type in the module, and accessors (empty for none; the
+//!   shared accessor is omitted for a mapper that never reads its state);
 //! - in braces, each hook the mapper installs, as `slot: Variant = function`,
 //!   with the function in the mapper's module. Slots appear in this order:
 //!   `init, deinit, vsync, hsync, state_reapply, write, sram, apu, io_write,
@@ -1323,7 +1324,7 @@ macro_rules! with_mappers {
             },
             206 => nes_mapper206 if (feature = "mapper-all")
                 load [nes_mapper206_init]
-                state [Mapper206(mapper206_t) mapper206 mapper206_ref]
+                state [Mapper206(mapper206_t) mapper206]
             {
                 init: M206Init = nes_mapper_init,
                 write: M206Write = nes_mapper_write,
@@ -1525,7 +1526,7 @@ macro_rules! with_mappers {
             },
             246 => nes_mapper246 if (feature = "mapper-all")
                 load [nes_mapper246_init]
-                state [Mapper246(mapper246_register_t) mapper246 mapper246_ref]
+                state [Mapper246(mapper246_register_t) mapper246]
             {
                 init: M246Init = nes_mapper_init,
                 write: M246Write = nes_mapper_write,

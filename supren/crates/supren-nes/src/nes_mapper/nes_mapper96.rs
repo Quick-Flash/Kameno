@@ -80,11 +80,10 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, mut data: u8)
 }
 pub(crate) unsafe fn nes_mapper_render_screen(nes: &mut nes, mode: u8) {
     unsafe {
-        let mut addr: u16 = 0;
         if mode as u32 != 1_u32 {
             return;
         }
-        addr = nes.nes_ppu.v.bits();
+        let addr: u16 = nes.nes_ppu.v.bits();
         let changed = {
             let register = state(&mut nes.nes_mapper.state);
             let changed = if addr as u32 & 0x3000_u32 == 0x2000_u32 {

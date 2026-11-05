@@ -215,7 +215,7 @@ pub(crate) unsafe fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             32769 => {
                 let m = state(&mut nes.nes_mapper.state);
                 let bs4: u8 = (m.bank_select as u32 & 0xf_u32) as u8;
-                let mut reg: u8 = 0;
+                let reg: u8;
                 if bs4 as u32 == 0x8_u32 {
                     reg = 2_u8;
                 } else if bs4 as u32 == 0x9_u32 {

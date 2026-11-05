@@ -47,6 +47,7 @@ fn nes_prg_bank_slice_parts<'a>(
     }
 }
 
+#[cfg(any(test, feature = "mapper-all"))]
 pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a nes, bank: usize) -> Option<&'a [u8]> {
     #[cfg(not(target_os = "none"))]
     let image = nes.loaded_rom();
@@ -59,6 +60,7 @@ pub(crate) fn nes_prg_bank_slice<'a>(nes: &'a nes, bank: usize) -> Option<&'a [u
     nes_prg_bank_slice_parts(&nes.nes_cpu.prg_banks, mapper31, image, &nes.nes_rom, bank)
 }
 
+#[cfg(any(test, feature = "mapper-all"))]
 pub(crate) fn nes_prg_bank_byte(nes: &nes, bank: usize, offset: usize) -> Option<u8> {
     nes_prg_bank_slice(nes, bank)?.get(offset).copied()
 }
@@ -201,6 +203,7 @@ fn nes_read_cpu_inner(nes: &mut nes, address: u16) -> u8 {
                         &mut nes.nes_mapper,
                         &mut nes.nes_rom,
                         rom_image,
+                        #[cfg(feature = "mapper-all")]
                         &mut nes.protection_ram,
                         &nes.chr_offsets,
                         chr_base,
@@ -446,7 +449,7 @@ fn nes_dma_needs_bus_read(
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_write_cpu")
 )]
-fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
+fn nes_write_cpu(nes: &mut nes, address: u16, data: u8) {
     {
         let cpu = &mut nes.nes_cpu;
         cpu.write_burst = cpu.write_burst.wrapping_add(1);
@@ -484,6 +487,7 @@ fn nes_write_cpu(nes: &mut nes, mut address: u16, mut data: u8) {
                         &mut nes.nes_mapper,
                         &mut nes.nes_rom,
                         rom_image,
+                        #[cfg(feature = "mapper-all")]
                         &mut nes.protection_ram,
                         &nes.chr_offsets,
                         chr_base,
@@ -702,7 +706,6 @@ fn nes_zpy(nes: &mut nes) -> u16 {
 )]
 fn nes_izx(nes: &mut nes) -> u16 {
     let address = (nes_zp(nes) as u8).wrapping_add(nes.nes_cpu.X);
-    let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
     };
@@ -803,16 +806,6 @@ impl CpuBus for CpuRamBus<'_> {
         }
         self.ram[offset] = value;
     }
-}
-
-#[inline]
-fn nes_load_zero_page(
-    accumulator: &mut u8,
-    status: &mut CpuStatus,
-    bus: &mut impl CpuBus,
-    address: u8,
-) {
-    nes_load_value_parts(accumulator, status, bus.read(u16::from(address)));
 }
 
 #[inline]
@@ -1249,7 +1242,7 @@ fn nes_rmw_isc(nes: &mut nes, address: u16) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_pla")
 )]
-fn nes_pla(nes: &mut nes, address: u16) {
+fn nes_pla(nes: &mut nes, _address: u16) {
     nes_dummy_read(nes);
     let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
@@ -1269,7 +1262,7 @@ fn nes_pla_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_pha")
 )]
-fn nes_pha(nes: &mut nes, address: u16) {
+fn nes_pha(nes: &mut nes, _address: u16) {
     let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
@@ -1288,7 +1281,7 @@ fn nes_pha_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_plp")
 )]
-fn nes_plp(nes: &mut nes, address: u16) {
+fn nes_plp(nes: &mut nes, _address: u16) {
     nes_dummy_read(nes);
     let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
@@ -1309,7 +1302,7 @@ fn nes_plp_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_php")
 )]
-fn nes_php(nes: &mut nes, address: u16) {
+fn nes_php(nes: &mut nes, _address: u16) {
     let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
@@ -1351,7 +1344,7 @@ fn nes_branch_if(nes: &mut nes, address: u16, condition: bool) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_brk")
 )]
-fn nes_brk(nes: &mut nes, address: u16) {
+fn nes_brk(nes: &mut nes, _address: u16) {
     let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
@@ -1381,7 +1374,7 @@ fn nes_brk_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rti")
 )]
-fn nes_rti(nes: &mut nes, address: u16) {
+fn nes_rti(nes: &mut nes, _address: u16) {
     nes_dummy_read(nes);
     let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
@@ -1431,7 +1424,7 @@ fn nes_jsr_parts(cpu: &mut crate::nes::nes_cpu, bus: &mut impl CpuBus, address: 
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_rts")
 )]
-fn nes_rts(nes: &mut nes, address: u16) {
+fn nes_rts(nes: &mut nes, _address: u16) {
     let cpu = &mut nes.nes_cpu;
     let mut bus = CpuRamBus {
         ram: &mut nes.cpu_ram,
@@ -2112,7 +2105,7 @@ mod bus_callback_tests {
 
     #[test]
     fn direct_ram_dma_copy_wraps_at_oam_address() {
-        let mut context = new_context();
+        let context = new_context();
         let mut cpu_ram = [0; 2048];
         for (index, byte) in cpu_ram[0x300..0x400].iter_mut().enumerate() {
             *byte = index as u8;
@@ -2335,9 +2328,9 @@ pub(crate) fn nes_cpu_init(nes: &mut nes) {
     target_os = "none",
     unsafe(link_section = ".nes_ramfunc.nes_cpu.nes_opcode")
 )]
-pub(crate) fn nes_opcode(nes: &mut nes, mut ticks: u16) {
+pub(crate) fn nes_opcode(nes: &mut nes, ticks: u16) {
     while ticks as i32 > nes.nes_cpu.cycles as i32 {
-        let mut cpu_cycles_before: u16 = nes.nes_cpu.cycles;
+        let cpu_cycles_before: u16 = nes.nes_cpu.cycles;
         let mut prev_I = nes.nes_cpu.status.contains(CpuStatus::INTERRUPT_DISABLE);
         let fresh0 = nes.nes_cpu.PC;
         nes.nes_cpu.PC = nes.nes_cpu.PC.wrapping_add(1);

@@ -31,7 +31,7 @@ pub struct mapper162_t {
 }
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper162_update_banks(nes: &mut nes) {
-    let mut page: u16 = 0;
+    let mut page: u16;
     let m = state_ref(&nes.nes_mapper.state);
     match m.regs[3_usize] as u32 & 0x5_u32 {
         0 => {

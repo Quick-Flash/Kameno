@@ -146,9 +146,6 @@ pub const PRG_ROM_UNIT_SIZE: i32 = 0x4000_i32;
 pub const CHR_ROM_UNIT_SIZE: i32 = 0x2000_i32;
 pub const NES_OK: i32 = 0_i32;
 pub const NES_ERROR: i32 = -(1_i32);
-pub(crate) fn nes_rom_stream_error(_nes: &nes) -> i32 {
-    return NES_STREAM_OK;
-}
 pub(crate) fn nes_crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     for byte in data {
         crc ^= *byte as u32;
@@ -178,6 +175,7 @@ pub(crate) fn nes_prg_rom_slice<'a>(
     }
 }
 
+#[cfg(not(target_os = "none"))]
 pub(crate) fn nes_prg_rom_slice_from<'a>(
     rom_image: &'a [u8],
     rom_info: &crate::nes::nes_rom_info,
@@ -194,6 +192,7 @@ pub(crate) fn nes_prg_rom_slice_from<'a>(
     rom_image.get(start..start.checked_add(range_len)?)
 }
 
+#[cfg(feature = "mapper-all")]
 /// Read one byte from the legacy loader's owned PRG image.
 pub(crate) fn nes_prg_rom_byte(nes: &crate::nes::nes, offset: usize) -> Option<u8> {
     nes_prg_rom_slice(nes, offset, 1).and_then(|bytes| bytes.first().copied())
@@ -258,15 +257,6 @@ pub(crate) fn nes_chr_storage_byte_from(
     }
 }
 
-/// Read one byte from legacy CHR ROM/RAM storage.
-pub(crate) fn nes_chr_storage_byte(nes: &crate::nes::nes, offset: usize) -> Option<u8> {
-    #[cfg(not(target_os = "none"))]
-    let rom_image = nes.rom_image.as_deref().unwrap_or(&[]);
-    #[cfg(target_os = "none")]
-    let rom_image: &[u8] = &[];
-    nes_chr_storage_byte_from(&nes.nes_rom, rom_image, offset)
-}
-
 /// Write one byte in fixed CHR RAM storage.
 pub(crate) fn nes_chr_storage_write(
     rom_info: &mut crate::nes::nes_rom_info,
@@ -303,6 +293,7 @@ pub(crate) fn nes_sram_write(
     }
 }
 
+#[cfg(not(target_os = "none"))]
 /// Copy bytes into fixed cartridge SRAM at a checked offset.
 pub(crate) fn nes_sram_copy_from(
     rom_info: &mut crate::nes::nes_rom_info,
@@ -676,9 +667,9 @@ static mut romdb: [nes_romdb_entry_t; 37] = [
 #[cfg(not(target_os = "none"))]
 unsafe fn nes_romdb_lookup(nes: &mut nes) {
     unsafe {
-        let mut prg_len: usize =
+        let prg_len: usize =
             (PRG_ROM_UNIT_SIZE as usize).wrapping_mul(nes.nes_rom.prg_rom_size as usize);
-        let mut chr_len: usize =
+        let chr_len: usize =
             (CHR_ROM_UNIT_SIZE as usize).wrapping_mul(nes.nes_rom.chr_rom_size as usize);
         let mut c: u32 = 0xffffffff_u32;
         let Some(prg) = nes_prg_rom_slice(nes, 0, prg_len) else {
@@ -692,7 +683,7 @@ unsafe fn nes_romdb_lookup(nes: &mut nes) {
             };
             c = nes_crc32_update(c, chr);
         }
-        let mut crc: u32 = c ^ 0xffffffff_u32;
+        let crc: u32 = c ^ 0xffffffff_u32;
         nes_romdb_apply(nes, crc);
     }
 }
@@ -719,6 +710,7 @@ pub(crate) unsafe fn nes_romdb_apply(nes: &mut nes, crc: u32) {
         }
     }
 }
+#[cfg(not(target_os = "none"))]
 fn nes_rom_header_timing(nes: &mut nes, header: &[u8]) -> i32 {
     let region = if header[7] & 12 == 8 {
         header[12] & 3

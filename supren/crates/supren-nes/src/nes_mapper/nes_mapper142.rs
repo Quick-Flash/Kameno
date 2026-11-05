@@ -150,12 +150,11 @@ pub(crate) unsafe fn nes_mapper_read_sram(nes: &mut nes, address: u16) -> u8 {
     .unwrap_or(0)
 }
 pub(crate) unsafe fn nes_mapper_cpu_clock(nes: &mut nes, cycles: u16) {
-    let mut next: u32 = 0;
     let m = state_ref(&nes.nes_mapper.state);
     if m.irq_control as u32 & 0x2_u32 == 0_u32 || cycles as u32 == 0_u32 {
         return;
     }
-    next = (m.irq_counter as u32).wrapping_add(cycles as u32);
+    let next: u32 = (m.irq_counter as u32).wrapping_add(cycles as u32);
     if next >= 0xffff_u32 {
         let m = state(&mut nes.nes_mapper.state);
         m.irq_counter = m.irq_reload;

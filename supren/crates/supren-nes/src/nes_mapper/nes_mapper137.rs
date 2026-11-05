@@ -53,10 +53,6 @@ unsafe fn mapper137_update_banks(nes: &mut nes) {
             nes_load_prgrom_8k(3_u8, last as u16, nes);
         }
         if m.chr_bank_count as u32 > 0_u32 {
-            let mut c: u8 = (m.chr_bank_count as u32).wrapping_div(2_u32) as u8;
-            if c as u32 == 0_u32 {
-                c = 1_u8;
-            }
             let mut i: u8 = 0_u8;
             while (i as u32) < 4_u32 {
                 let b: u8 = (m.regs[i as usize] as u32)

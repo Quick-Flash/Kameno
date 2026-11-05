@@ -748,8 +748,8 @@ pub(crate) mod tests {
             let job_host = HostContext::new(JobHost::<ACCEPT>(BenchHost::new(case)));
             let mut indexed_slot = NesStorage::new();
             let mut job_slot = NesStorage::new();
-            let mut indexed = indexed_slot.initialize(&indexed_host).unwrap();
-            let mut jobs = job_slot.initialize(&job_host).unwrap();
+            let indexed = indexed_slot.initialize(&indexed_host).unwrap();
+            let jobs = job_slot.initialize(&job_host).unwrap();
             jobs.core.nes_draw_data.fill(0xa5);
             for frame in 0..6 {
                 // Bench ROM initializes uniform colors, which hide missing tiles.
@@ -919,7 +919,7 @@ pub(crate) mod tests {
             let context = HostContext::new(host);
             let mut slot = NesStorage::new();
             {
-                let mut vm = slot.initialize(&context).unwrap();
+                let vm = slot.initialize(&context).unwrap();
                 assert!(vm.context().loaded_rom().is_empty());
                 assert_eq!(vm.context().nes_rom.chr_ram, [0; 0x2000]);
                 assert_eq!(vm.context().nes_rom.sram, [0; 0x2000]);
@@ -954,8 +954,8 @@ pub(crate) mod tests {
         let mut first = NesStorage::new();
         let mut second = NesStorage::new();
         {
-            let mut a = first.initialize(&first_context).unwrap();
-            let mut b = second.initialize(&second_context).unwrap();
+            let a = first.initialize(&first_context).unwrap();
+            let b = second.initialize(&second_context).unwrap();
             a.host_mut().prg_ram_write(7, 0x42);
             a.host_mut().chr_ram_write(9, 0xa5);
             for _ in 0..17 {
@@ -1078,7 +1078,7 @@ pub(crate) mod tests {
         let context = HostContext::new(TestHost::new(&rom, 0));
         let mut slot = NesStorage::new();
         {
-            let mut vm = slot.initialize(&context).unwrap();
+            let vm = slot.initialize(&context).unwrap();
             assert_eq!(vm.battery_len(), 8192);
             assert!(!vm.battery_dirty());
             for offset in 0..8192u16 {
@@ -1143,7 +1143,7 @@ pub(crate) mod tests {
         let context = HostContext::new(TestHost::new(&rom, 0));
         let mut slot = NesStorage::new();
         {
-            let mut vm = slot.initialize(&context).unwrap();
+            let vm = slot.initialize(&context).unwrap();
             for offset in 0..8192u16 {
                 vm.host_mut().prg_ram_write(offset, offset as u8 ^ 0x5a);
             }
@@ -1195,7 +1195,7 @@ pub(crate) mod tests {
         let context = HostContext::new(TestHost::new(&rom, 0));
         let mut slot = NesStorage::new();
         {
-            let mut vm = slot.initialize(&context).unwrap();
+            let vm = slot.initialize(&context).unwrap();
             let saved = [0x44; 8192];
             vm.load_battery(&saved).unwrap();
             assert_eq!(vm.host().prg[0x0fff], 0x44);
@@ -1256,7 +1256,7 @@ pub(crate) mod tests {
         let context = HostContext::new(TestHost::new(&rom, 0));
         let mut slot = NesStorage::new();
         {
-            let mut vm = slot.initialize(&context).unwrap();
+            let vm = slot.initialize(&context).unwrap();
             assert_eq!(vm.cartridge().region, Region::Pal);
             let initial_cycles = vm.context().nes_cpu.cycles as usize;
             vm.host_mut().rom_reads = 0;

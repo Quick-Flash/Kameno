@@ -252,13 +252,12 @@ unsafe fn nes_apu_play(nes: &mut nes) {
             0_u32
         };
         let noi_mode: u8 = noi.control2.loop_noise();
-        let mut dmc_step_q8: u32 = 0;
         let seg_samples: u32 = (sample_end as i32 - sample_start as i32) as u32;
         let seg_cycles: u32 = nes
             .timing
             .cpu_clock
             .wrapping_div(4_u32.wrapping_mul(nes.timing.frame_rate as u32));
-        dmc_step_q8 = if seg_samples != 0_u32 {
+        let dmc_step_q8: u32 = if seg_samples != 0_u32 {
             ((seg_cycles as u64) << 8_i32).wrapping_div(seg_samples as u64) as u32
         } else {
             0_u32
@@ -285,11 +284,11 @@ unsafe fn nes_apu_play(nes: &mut nes) {
             let mut noi_out: u8 = 0_u8;
             if noi_active != 0 {
                 noi_acc = noi_acc.wrapping_add(noi_inc);
-                let mut steps: u32 = noi_acc >> 16_i32;
+                let steps: u32 = noi_acc >> 16_i32;
                 noi_acc &= 0xffff_u32;
                 let mut s: u32 = 0_u32;
                 while s < steps {
-                    let mut fb: u16 = 0;
+                    let fb: u16;
                     if noi_mode != 0 {
                         fb = (((lfsr as i32 ^ lfsr as i32 >> 6_i32) & 1_i32) << 14_i32) as u16;
                     } else {
@@ -301,7 +300,7 @@ unsafe fn nes_apu_play(nes: &mut nes) {
                 noi_out = ((lfsr as i32 & 1_i32) * noi_vol as i32) as u8;
             }
             let dmc_out: u8 = nes.nes_apu.dmc.out_level;
-            let mut mixed: u16 = ((247_i32 * (p1_out as u16 as i32 + p2_out as i32)
+            let mixed: u16 = ((247_i32 * (p1_out as u16 as i32 + p2_out as i32)
                 + 279_i32 * tri_out as i32
                 + 162_i32 * noi_out as i32
                 + 110_i32 * dmc_out as i32)
@@ -697,7 +696,7 @@ fn n163_output_level(a: &nes_apu_exp_t) -> i16 {
     let count: u8 = n163_channel_count(a);
     let mut summed: i16 = 0_i16;
     let mut i: i32 = 7_i32;
-    let mut min: i32 = 7_i32 - count as i32;
+    let min: i32 = 7_i32 - count as i32;
     while i >= min {
         summed = (summed as i32 + a.n163_channel_out[i as usize] as i32) as i16;
         i -= 1;
@@ -717,7 +716,7 @@ fn n163_update_channel(a: &mut nes_apu_exp_t, channel: u8) {
     let modulo: u32 = (length as u32) << 16_i32;
     phase = phase.wrapping_add(freq).wrapping_rem(modulo);
     let sample_position: u8 = ((phase >> 16_i32).wrapping_add(offset as u32) & 0xff_u32) as u8;
-    let mut sample: i8 = 0;
+    let sample: i8;
     if sample_position as u32 & 0x1_u32 != 0 {
         sample = (a.n163_ram[(sample_position as i32 / 2_i32) as usize] as i32 >> 4_i32) as i8;
     } else {
@@ -742,6 +741,7 @@ fn n163_advance(a: &mut nes_apu_exp_t, cycles_q8: u32) -> i16 {
     }
     a.n163_last_output
 }
+#[cfg(feature = "mapper-all")]
 fn vrc6_pulse_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
     let pulse = &mut a.vrc6_pulse[usize::from(index)];
     match address as u32 & 0x3_u32 {
@@ -764,6 +764,7 @@ fn vrc6_pulse_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
         }
     };
 }
+#[cfg(feature = "mapper-all")]
 fn vrc6_saw_write(a: &mut nes_apu_exp_t, address: u16, value: u8) {
     match address as u32 & 0x3_u32 {
         0 => {
@@ -885,11 +886,13 @@ const mmc5_duty_table: [[u8; 8]; 4] = [
     [0_u8, 1_u8, 1_u8, 1_u8, 1_u8, 0_u8, 0_u8, 0_u8],
     [1_u8, 0_u8, 0_u8, 1_u8, 1_u8, 1_u8, 1_u8, 1_u8],
 ];
+#[cfg(feature = "mapper-all")]
 const mmc5_length_table: [u8; 32] = [
     10_u8, 254_u8, 20_u8, 2_u8, 40_u8, 4_u8, 80_u8, 6_u8, 160_u8, 8_u8, 60_u8, 10_u8, 14_u8, 12_u8,
     26_u8, 14_u8, 12_u8, 16_u8, 24_u8, 18_u8, 48_u8, 20_u8, 96_u8, 22_u8, 192_u8, 24_u8, 72_u8,
     26_u8, 16_u8, 28_u8, 32_u8, 30_u8,
 ];
+#[cfg(feature = "mapper-all")]
 fn mmc5_square_write(a: &mut nes_apu_exp_t, index: u8, address: u16, value: u8) {
     let square = &mut a.mmc5_square[usize::from(index)];
     match address as u32 & 0x3_u32 {
@@ -947,13 +950,7 @@ fn mmc5_square_output(a: &nes_apu_exp_t, index: u8) -> u8 {
     }
     mmc5_duty_table[sq.duty as usize][sq.duty_pos as usize]
 }
-fn mmc5_render(
-    a: &mut nes_apu_exp_t,
-    buffer: &mut [u8],
-    mut start: u16,
-    mut count: u16,
-    mut step_q8: u32,
-) {
+fn mmc5_render(a: &mut nes_apu_exp_t, buffer: &mut [u8], start: u16, count: u16, step_q8: u32) {
     let tick_q8: u32 = (7457_u32) << 8_i32;
     let mut i: u16 = 0_u16;
     while (i as i32) < count as i32 {
@@ -1049,6 +1046,7 @@ static vrc7_sine: [i16; 256] = [
     32722_i16, 32732_i16, 32741_i16, 32748_i16, 32755_i16, 32759_i16, 32763_i16, 32766_i16,
     32767_i16,
 ];
+#[cfg(feature = "mapper-all")]
 static vrc7_patch_rom: [[u8; 8]; 15] = [
     [0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8],
     [
@@ -1122,6 +1120,7 @@ fn vrc7_sine_at(index: u32) -> i16 {
         s as i32
     }) as i16
 }
+#[cfg(feature = "mapper-all")]
 fn vrc7_decode(dump: [u8; 4], s: &mut vrc7_slot_t) {
     s.mul = dump[0] & 0xf;
     s.tl = dump[1] & 0x3f;
@@ -1132,6 +1131,7 @@ fn vrc7_decode(dump: [u8; 4], s: &mut vrc7_slot_t) {
     s.am = u8::from(dump[0] & 0x80 != 0);
     s.vib = u8::from(dump[0] & 0x40 != 0);
 }
+#[cfg(feature = "mapper-all")]
 fn vrc7_set_instrument(v: &mut vrc7_t, ch: u8, inst: u8) {
     let dump = if inst == 0 {
         v.inst_dump
@@ -1152,6 +1152,7 @@ fn vrc7_set_instrument(v: &mut vrc7_t, ch: u8, inst: u8) {
     vrc7_decode([d0, d1, d2, d3], modulator);
     vrc7_decode([d4, d5, d6, d7], carrier);
 }
+#[cfg(feature = "mapper-all")]
 fn vrc7_update_inc(v: &mut vrc7_t, ch: u8) {
     let ctl: u8 = v.reg[(0x20_u32).wrapping_add(ch as u32) as usize];
     let fnum: u16 = (((ctl as u32 & 0x1_u32) as u16 as i32) << 8_i32
@@ -1165,6 +1166,7 @@ fn vrc7_update_inc(v: &mut vrc7_t, ch: u8) {
         }
     }
 }
+#[cfg(feature = "mapper-all")]
 fn vrc7_key_on(v: &mut vrc7_t, ch: u8, on: u8) {
     let first = usize::from(ch) * 2;
     let Some(pair) = v.slot.get_mut(first..first + 2) else {
@@ -1269,7 +1271,7 @@ fn vrc7_sample(v: &mut vrc7_t) -> i16 {
             let mut gain: i32 = m.eg as i32 >> 2_i32;
             gain = (gain * (64_u32).wrapping_sub(m.tl as u32) as i32) >> 6_i32;
             mod_0 = (mod_0 * gain) >> 8_i32;
-            let mut idx: i32 = (c.phase >> 16_i32 & 0x3ff_u32) as i32 + (mod_0 >> 6_i32);
+            let idx: i32 = (c.phase >> 16_i32 & 0x3ff_u32) as i32 + (mod_0 >> 6_i32);
             let mut car: i32 = vrc7_sine_at(idx as u32 & 0x3ff_u32) as i32;
             gain = c.eg as i32 >> 2_i32;
             gain = (gain * (64_u32).wrapping_sub(c.tl as u32) as i32) >> 6_i32;
@@ -1286,6 +1288,7 @@ fn vrc7_sample(v: &mut vrc7_t) -> i16 {
     }
     (acc >> 6_i32) as i16
 }
+#[cfg(feature = "mapper-all")]
 fn nes_exp_vrc7_write(v: &mut vrc7_t, address: u16, data: u8) {
     match address as u32 & 0xf030_u32 {
         36880 => {
@@ -1327,13 +1330,7 @@ fn nes_exp_vrc7_write(v: &mut vrc7_t, address: u16, data: u8) {
         vrc7_key_on(v, ch_1, (data as u32 & 0x10_u32 != 0_u32) as u8);
     }
 }
-fn nes_exp_vrc7_render(
-    v: &mut vrc7_t,
-    buffer: &mut [u8],
-    mut start: u16,
-    mut count: u16,
-    mut step_q8: u32,
-) {
+fn nes_exp_vrc7_render(v: &mut vrc7_t, buffer: &mut [u8], start: u16, count: u16, _step_q8: u32) {
     if v.active as u32 == 0_u32 {
         return;
     }
@@ -1368,6 +1365,7 @@ fn nes_exp_vrc7_render(
         i = i.wrapping_add(1);
     }
 }
+#[cfg(feature = "mapper-all")]
 pub(crate) fn nes_apu_expansion_write(nes: &mut nes, address: u16, data: u8) {
     nes_apu_expansion_write_state(
         nes.nes_mapper.mapper_audio,
@@ -1377,6 +1375,7 @@ pub(crate) fn nes_apu_expansion_write(nes: &mut nes, address: u16, data: u8) {
     );
 }
 
+#[cfg(feature = "mapper-all")]
 fn nes_apu_expansion_write_state(mapper_audio: u8, a: &mut nes_apu_exp_t, address: u16, data: u8) {
     match mapper_audio as i32 {
         NES_APU_EXP_VRC6 => match address as u32 & 0xf003_u32 {
@@ -1459,6 +1458,7 @@ fn nes_apu_expansion_write_state(mapper_audio: u8, a: &mut nes_apu_exp_t, addres
         _ => {}
     };
 }
+#[cfg(feature = "mapper-all")]
 pub(crate) fn nes_apu_expansion_read(nes: &mut nes, address: u16) -> u8 {
     nes_apu_expansion_read_state(
         nes.nes_mapper.mapper_audio,
@@ -1467,6 +1467,7 @@ pub(crate) fn nes_apu_expansion_read(nes: &mut nes, address: u16) -> u8 {
     )
 }
 
+#[cfg(feature = "mapper-all")]
 fn nes_apu_expansion_read_state(mapper_audio: u8, a: &mut nes_apu_exp_t, address: u16) -> u8 {
     if mapper_audio as i32 == NES_APU_EXP_N163 && address as u32 & 0xf800_u32 == 0x4800_u32 {
         let value: u8 = a.n163_ram[(a.n163_ram_position as u32 & 0x7f_u32) as usize];
@@ -1498,9 +1499,9 @@ pub(crate) fn nes_apu_expansion_render(
     mapper_audio: u8,
     a: &mut nes_apu_exp_t,
     buffer: &mut [u8],
-    mut start: u16,
-    mut count: u16,
-    mut cycles: u32,
+    start: u16,
+    count: u16,
+    cycles: u32,
 ) {
     if count as u32 == 0_u32 || mapper_audio as i32 == NES_APU_EXP_NONE {
         return;

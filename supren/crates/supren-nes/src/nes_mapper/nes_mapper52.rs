@@ -58,12 +58,8 @@ unsafe fn mapper52_update_banks(nes: &mut nes) {
         let outer_prg = m.outer & 0x7;
         let outer_chr = (m.outer >> 3) & 0x7;
         let mut prg_off = outer_prg.wrapping_mul(16);
-        let mut chr_off = outer_chr.wrapping_mul(8);
         if prg_off >= state_ref(&nes.nes_mapper.state).prg_bank_count {
             prg_off = 0_u8;
-        }
-        if chr_off >= state_ref(&nes.nes_mapper.state).chr_bank_count {
-            chr_off = 0_u8;
         }
         let mut last = prg_off.wrapping_add(15);
         let mut slast = prg_off.wrapping_add(14);
@@ -125,12 +121,11 @@ unsafe fn mapper52_update_banks(nes: &mut nes) {
         if state_ref(&nes.nes_mapper.state).chr_bank_count as u32 == 0_u32 {
             return;
         }
-        let mut cs: u8 = 8_u8;
-        chr_off = (outer_chr as u32).wrapping_mul(64_u32) as u8;
+        let mut chr_off = (outer_chr as u32).wrapping_mul(64_u32) as u8;
         if chr_off >= state_ref(&nes.nes_mapper.state).chr_bank_count {
             chr_off = 0_u8;
         }
-        cs = 64_u8;
+        let cs: u8 = 64_u8;
         if chr_mode as u32 == 0_u32 {
             nes_load_chrrom_1k(
                 0_u8,

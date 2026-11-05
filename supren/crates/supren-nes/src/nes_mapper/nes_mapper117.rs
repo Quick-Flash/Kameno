@@ -49,8 +49,7 @@ pub struct mapper117_t {
 pub const NES_OK: i32 = 0_i32;
 unsafe fn mapper117_update_prg(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
-    let mut slot: u8 = 0;
-    slot = 0_u8;
+    let mut slot: u8 = 0_u8;
     while (slot as u32) < 4_u32 {
         nes_load_prgrom_8k(slot, state.prg[slot as usize] as u16, nes);
         slot = slot.wrapping_add(1);
@@ -58,11 +57,10 @@ unsafe fn mapper117_update_prg(nes: &mut nes) {
 }
 unsafe fn mapper117_update_chr(nes: &mut nes) {
     let state = *state_ref(&nes.nes_mapper.state);
-    let mut slot: u8 = 0;
     if state.chr_bank_count as u32 == 0_u32 {
         return;
     }
-    slot = 0_u8;
+    let mut slot: u8 = 0_u8;
     while (slot as u32) < 8_u32 {
         nes_load_chrrom_1k(
             slot,
