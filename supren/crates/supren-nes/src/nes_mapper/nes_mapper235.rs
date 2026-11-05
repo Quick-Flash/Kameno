@@ -13,13 +13,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper235_t {
+fn state(s: &mut MapperState) -> &mut Mapper235 {
     // SAFETY: see above.
     unsafe { s.mapper235() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper235_t {
+fn state_ref(s: &MapperState) -> &Mapper235 {
     // SAFETY: see above.
     unsafe { s.mapper235_ref() }
 }
@@ -34,7 +34,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper235_t {
+pub struct Mapper235 {
     pub cmd: u16,
     pub unrom_data: u8,
     pub unrom: u8,
@@ -88,7 +88,7 @@ fn mapper235_sync(nes: &mut Machine) {
 }
 /// PRG read override: open bus after a write. The CPU calls it while
 /// mapper 235 is selected.
-pub(crate) fn nes_mapper_read_prg(mapper: &mut mapper235_t, _address: u16) -> Option<u8> {
+pub(crate) fn nes_mapper_read_prg(mapper: &mut Mapper235, _address: u16) -> Option<u8> {
     if mapper.open_bus != 0 {
         mapper.open_bus = 0;
         return Some(mapper.last_data);
@@ -96,7 +96,7 @@ pub(crate) fn nes_mapper_read_prg(mapper: &mut mapper235_t, _address: u16) -> Op
     None
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper235_t {
+    *state(&mut nes.mapper.state) = Mapper235 {
         cmd: 0,
         unrom_data: 0,
         unrom: 0,
@@ -125,11 +125,11 @@ pub fn nes_mapper235_init(nes: &mut Machine) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{mapper235_t, nes_mapper_read_prg};
+    use super::{Mapper235, nes_mapper_read_prg};
 
     #[test]
     fn prg_open_bus_consumes_last_data_once() {
-        let mut mapper = mapper235_t {
+        let mut mapper = Mapper235 {
             cmd: 0,
             unrom_data: 0,
             unrom: 0,

@@ -15,13 +15,13 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper245_t {
+fn state(s: &mut MapperState) -> &mut Mapper245 {
     // SAFETY: see above.
     unsafe { s.mapper245() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper245_t {
+fn state_ref(s: &MapperState) -> &Mapper245 {
     // SAFETY: see above.
     unsafe { s.mapper245_ref() }
 }
@@ -36,7 +36,7 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper245_t {
+pub struct Mapper245 {
     pub bank_select: u8,
     pub bank_values: [u8; 8],
     pub mirroring: u8,
@@ -55,7 +55,7 @@ fn mapper245_load_prg8k(nes: &mut Machine, count: u16, slot: u8, page: u16) {
     }
     nes_load_prgrom_8k(slot, page % count, nes);
 }
-fn mapper245_load_chr1k(nes: &mut Machine, m: &mapper245_t, slot: u8, bank: u16) {
+fn mapper245_load_chr1k(nes: &mut Machine, m: &Mapper245, slot: u8, bank: u16) {
     if m.chr_bank_count > 0 {
         nes_load_chrrom_1k(slot, bank % m.chr_bank_count, nes);
     }
@@ -131,7 +131,7 @@ fn mapper245_update_banks(nes: &mut Machine) {
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
     let m = state(&mut nes.mapper.state);
-    *m = mapper245_t {
+    *m = Mapper245 {
         bank_select: 0,
         bank_values: [0; 8],
         mirroring: 0,

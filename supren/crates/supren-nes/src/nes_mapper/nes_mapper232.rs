@@ -11,20 +11,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper232_reg_t {
+fn state(s: &mut MapperState) -> &mut Mapper232Registers {
     // SAFETY: see above.
     unsafe { s.mapper232() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper232_reg_t {
+fn state_ref(s: &MapperState) -> &Mapper232Registers {
     // SAFETY: see above.
     unsafe { s.mapper232_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper232_reg_t {
+pub struct Mapper232Registers {
     pub outer: u8,
     pub inner: u8,
 }
@@ -38,7 +38,7 @@ fn mapper232_update(nes: &mut Machine) {
     nes_load_prgrom_16k(1_u8, last as u16, nes);
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper232_reg_t { outer: 3, inner: 0 };
+    *state(&mut nes.mapper.state) = Mapper232Registers { outer: 3, inner: 0 };
     mapper232_update(nes);
     nes_load_chrrom_8k(0_u8, 0_u16, nes);
 }

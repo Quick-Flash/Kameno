@@ -11,20 +11,20 @@ use crate::mapper_state::MapperState;
 /// `nes_load_mapper` selects it before `init`, and its hooks and exported
 /// functions are only reached for this mapper.
 #[inline(always)]
-fn state(s: &mut MapperState) -> &mut mapper243_t {
+fn state(s: &mut MapperState) -> &mut Mapper243 {
     // SAFETY: see above.
     unsafe { s.mapper243() }
 }
 
 #[inline(always)]
-fn state_ref(s: &MapperState) -> &mapper243_t {
+fn state_ref(s: &MapperState) -> &Mapper243 {
     // SAFETY: see above.
     unsafe { s.mapper243_ref() }
 }
 
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct mapper243_t {
+pub struct Mapper243 {
     pub reg: u8,
     pub prg_bank_count: u8,
     pub chr_bank_count: u8,
@@ -44,7 +44,7 @@ fn mapper243_update_banks(nes: &mut Machine) {
     nes_load_chrrom_8k(0_u8, u16::from((state.reg & 0x7) % chr8), nes);
 }
 pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = mapper243_t {
+    *state(&mut nes.mapper.state) = Mapper243 {
         reg: 0,
         prg_bank_count: nes.rom.prg_rom_size.wrapping_mul(2) as u8,
         chr_bank_count: nes.rom.chr_rom_size.wrapping_mul(8) as u8,

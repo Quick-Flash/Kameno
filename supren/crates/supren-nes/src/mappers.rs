@@ -197,14 +197,14 @@ macro_rules! with_mappers {
             },
             22 => nes_mapper22 if (feature = "mapper-all")
                 load [nes_mapper22_init]
-                state [Mapper22(mapper22_register_t) mapper22 mapper22_ref]
+                state [Mapper22(Mapper22Registers) mapper22 mapper22_ref]
             {
                 init: M22Init = nes_mapper_init,
                 write: M22Write = nes_mapper_write,
             },
             23 => nes_mapper23 if (feature = "mapper-all")
                 load [nes_mapper23_init]
-                state [Mapper23(mapper23_register_t) mapper23 mapper23_ref]
+                state [Mapper23(Mapper23Registers) mapper23 mapper23_ref]
             {
                 init: M23Init = nes_mapper_init,
                 write: M23Write = nes_mapper_write,
@@ -212,7 +212,7 @@ macro_rules! with_mappers {
             },
             24 => nes_mapper24 if (feature = "mapper-all")
                 load [nes_mapper24_init]
-                state [Mapper24(mapper24_register_t) mapper24 mapper24_ref]
+                state [Mapper24(Mapper24Registers) mapper24 mapper24_ref]
             {
                 init: M24Init = nes_mapper_init,
                 write: M24Write = nes_mapper_write,
@@ -1436,7 +1436,7 @@ macro_rules! with_mappers {
             },
             230 => nes_mapper230 if (feature = "mapper-all")
                 load [nes_mapper230_init]
-                state [Mapper230(mapper230_register_t) mapper230 mapper230_ref]
+                state [Mapper230(Mapper230Registers) mapper230 mapper230_ref]
             {
                 init: M230Init = nes_mapper_init,
                 state_reapply: M230StateReapply = nes_mapper_state_reapply,
@@ -1444,7 +1444,7 @@ macro_rules! with_mappers {
             },
             231 => nes_mapper231 if (feature = "mapper-all")
                 load [nes_mapper231_init]
-                state [Mapper231(mapper231_register_t) mapper231 mapper231_ref]
+                state [Mapper231(Mapper231Registers) mapper231 mapper231_ref]
             {
                 init: M231Init = nes_mapper_init,
                 state_reapply: M231StateReapply = nes_mapper_state_reapply,
@@ -1452,7 +1452,7 @@ macro_rules! with_mappers {
             },
             232 => nes_mapper232 if (feature = "mapper-all")
                 load [nes_mapper232_init]
-                state [Mapper232(mapper232_reg_t) mapper232 mapper232_ref]
+                state [Mapper232(Mapper232Registers) mapper232 mapper232_ref]
             {
                 init: M232Init = nes_mapper_init,
                 write: M232Write = nes_mapper_write,
@@ -1472,7 +1472,7 @@ macro_rules! with_mappers {
             },
             235 => nes_mapper235 if (feature = "mapper-all")
                 load [nes_mapper235_init]
-                state [Mapper235(mapper235_t) mapper235 mapper235_ref]
+                state [Mapper235(Mapper235) mapper235 mapper235_ref]
             {
                 init: M235Init = nes_mapper_init,
                 state_reapply: M235StateReapply = nes_mapper_state_reapply,
@@ -1494,7 +1494,7 @@ macro_rules! with_mappers {
             },
             242 => nes_mapper242 if (feature = "mapper-all")
                 load [nes_mapper242_init]
-                state [Mapper242(mapper242_t) mapper242 mapper242_ref]
+                state [Mapper242(Mapper242) mapper242 mapper242_ref]
             {
                 init: M242Init = nes_mapper_init,
                 state_reapply: M242StateReapply = nes_mapper_state_reapply,
@@ -1502,14 +1502,14 @@ macro_rules! with_mappers {
             },
             243 => nes_mapper243 if (feature = "mapper-all")
                 load [nes_mapper243_init]
-                state [Mapper243(mapper243_t) mapper243 mapper243_ref]
+                state [Mapper243(Mapper243) mapper243 mapper243_ref]
             {
                 init: M243Init = nes_mapper_init,
                 apu: M243Apu = nes_mapper_apu,
             },
             244 => nes_mapper244 if (feature = "mapper-all")
                 load [nes_mapper244_init]
-                state [Mapper244(mapper244_state_t) mapper244 mapper244_ref]
+                state [Mapper244(Mapper244State) mapper244 mapper244_ref]
             {
                 init: M244Init = nes_mapper_init,
                 state_reapply: M244StateReapply = nes_mapper_state_reapply,
@@ -1517,7 +1517,7 @@ macro_rules! with_mappers {
             },
             245 => nes_mapper245 if (feature = "mapper-all")
                 load [nes_mapper245_init]
-                state [Mapper245(mapper245_t) mapper245 mapper245_ref]
+                state [Mapper245(Mapper245) mapper245 mapper245_ref]
             {
                 init: M245Init = nes_mapper_init,
                 hsync: M245Hsync = nes_mapper_hsync,
@@ -1526,7 +1526,7 @@ macro_rules! with_mappers {
             },
             246 => nes_mapper246 if (feature = "mapper-all")
                 load [nes_mapper246_init]
-                state [Mapper246(mapper246_register_t) mapper246]
+                state [Mapper246(Mapper246Registers) mapper246]
             {
                 init: M246Init = nes_mapper_init,
                 write: M246Write = nes_mapper_write,
@@ -1534,14 +1534,14 @@ macro_rules! with_mappers {
             },
             247 => nes_mapper247 if (feature = "mapper-all")
                 load [nes_mapper247_init]
-                state [Mapper247(mapper247_t) mapper247 mapper247_ref]
+                state [Mapper247(Mapper247) mapper247 mapper247_ref]
             {
                 init: M247Init = nes_mapper_init,
                 write: M247Write = nes_mapper_write,
             },
             249 => nes_mapper249 if (feature = "mapper-all")
                 load [nes_mapper249_init]
-                state [Mapper249(mapper249_t) mapper249 mapper249_ref]
+                state [Mapper249(Mapper249) mapper249 mapper249_ref]
             {
                 init: M249Init = nes_mapper_init,
                 hsync: M249Hsync = nes_mapper_hsync,
@@ -1550,7 +1550,7 @@ macro_rules! with_mappers {
             },
             250 => nes_mapper250 if (feature = "mapper-all")
                 load [nes_mapper250_init]
-                state [Mapper250(mapper250_t) mapper250 mapper250_ref]
+                state [Mapper250(Mapper250) mapper250 mapper250_ref]
             {
                 init: M250Init = nes_mapper_init,
                 hsync: M250Hsync = nes_mapper_hsync,
