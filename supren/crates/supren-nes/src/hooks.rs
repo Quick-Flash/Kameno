@@ -125,6 +125,9 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_sram` runs.
             enum SramHook;
             fn (nes: &mut Machine, address: u16, data: u8) => (nes, address, data);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            #[cfg(feature = "mapper-all")]
+            Typed => crate::mapper_state::typed_sram,
             $($( #[cfg($cfg)] $sram_v => crate::nes_mapper::$module::$sram_f, )?)*
         }
         hook_enum! {
@@ -145,6 +148,9 @@ macro_rules! define_hooks {
             /// What `Mapper::mapper_read_sram` runs.
             enum ReadSramHook;
             fn (nes: &mut Machine, address: u16) -> u8 => (nes, address);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            #[cfg(feature = "mapper-all")]
+            Typed => crate::mapper_state::typed_read_sram,
             $($( #[cfg($cfg)] $read_sram_v => crate::nes_mapper::$module::$read_sram_f, )?)*
         }
         hook_enum! {
@@ -170,6 +176,8 @@ macro_rules! define_hooks {
             // MMC3's A12); small enough for the NES RAM image.
             #[cfg_attr(target_os = "none", unsafe(link_section = ".nes_ramfunc.hooks.ppu"))]
             fn (nes: &mut Machine, address: u16) => (nes, address);
+            // A typed mapper (`typed` in the table): its hook method runs.
+            Typed => crate::mapper_state::typed_ppu,
             $($( #[cfg($cfg)] $ppu_v => crate::nes_mapper::$module::$ppu_f, )?)*
         }
         hook_enum! {

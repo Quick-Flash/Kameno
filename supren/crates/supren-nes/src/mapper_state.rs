@@ -134,6 +134,41 @@ macro_rules! define_mapper_state {
                 }
             }
 
+            /// Runs the `sram` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            #[cfg(feature = "mapper-all")]
+            pub(crate) fn sram(&mut self, view: &mut MapperView<'_>, address: u16, data: u8) {
+                let _ = (&view, address, data);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::sram(mapper, view, address, data), )?)*
+                    _ => {},
+                }
+            }
+
+            /// Runs the `read_sram` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            #[cfg(feature = "mapper-all")]
+            pub(crate) fn read_sram(&mut self, view: &mut MapperView<'_>, address: u16) -> u8 {
+                let _ = (&view, address);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::read_sram(mapper, view, address), )?)*
+                    _ => 0,
+                }
+            }
+
+            /// Runs the `ppu` hook of the active typed mapper; nothing for a
+            /// legacy mapper (its hook enum runs instead).
+            #[inline]
+            pub(crate) fn ppu(&mut self, view: &mut MapperView<'_>, address: u16) {
+                let _ = (&view, address);
+                match self {
+                    $($( #[cfg($cfg)] Self::$typed(mapper) => MapperHooks::ppu(mapper, view, address), )?)*
+                    _ => {},
+                }
+            }
+
             /// Runs the `render_screen` hook of the active typed mapper; nothing for a
             /// legacy mapper (its hook enum runs instead).
             #[inline]
@@ -259,4 +294,24 @@ pub(crate) fn typed_cpu_clock(nes: &mut Machine, cycles: u16) {
 pub(crate) fn typed_render_screen(nes: &mut Machine, mode: u8) {
     let (state, mut view) = nes.mapper_parts();
     state.render_screen(&mut view, mode);
+}
+
+#[inline]
+#[cfg(feature = "mapper-all")]
+pub(crate) fn typed_sram(nes: &mut Machine, address: u16, data: u8) {
+    let (state, mut view) = nes.mapper_parts();
+    state.sram(&mut view, address, data);
+}
+
+#[inline]
+#[cfg(feature = "mapper-all")]
+pub(crate) fn typed_read_sram(nes: &mut Machine, address: u16) -> u8 {
+    let (state, mut view) = nes.mapper_parts();
+    state.read_sram(&mut view, address)
+}
+
+#[inline]
+pub(crate) fn typed_ppu(nes: &mut Machine, address: u16) {
+    let (state, mut view) = nes.mapper_parts();
+    state.ppu(&mut view, address);
 }

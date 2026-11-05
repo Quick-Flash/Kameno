@@ -2,27 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_4k, nes_load_prgrom_8k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper9Registers {
-    // SAFETY: see above.
-    unsafe { s.mapper9() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper9Registers {
-    // SAFETY: see above.
-    unsafe { s.mapper9_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -34,107 +15,107 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct Mapper9Registers {
+pub struct Mapper9 {
     pub prg: u8,
     pub creg: [u8; 4],
     pub latch0: u8,
     pub latch1: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper9_update_prg(nes: &mut Machine) {
-    let num_8k = nes.rom.prg_rom_size.wrapping_mul(2);
-    if num_8k < 4 {
-        return;
+impl Mapper9 {
+    fn update_prg(&self, v: &mut MapperView<'_>) {
+        let num_8k = v.rom.prg_rom_size.wrapping_mul(2);
+        if num_8k < 4 {
+            return;
+        }
+        v.load_prgrom_8k(0_u8, u16::from(self.prg) % num_8k);
+        v.load_prgrom_8k(1_u8, num_8k.wrapping_sub(3) % num_8k);
+        v.load_prgrom_8k(2_u8, num_8k.wrapping_sub(2) % num_8k);
+        v.load_prgrom_8k(3_u8, num_8k.wrapping_sub(1));
     }
-    nes_load_prgrom_8k(
-        0_u8,
-        u16::from(state_ref(&nes.mapper.state).prg) % num_8k,
-        nes,
-    );
-    nes_load_prgrom_8k(1_u8, num_8k.wrapping_sub(3) % num_8k, nes);
-    nes_load_prgrom_8k(2_u8, num_8k.wrapping_sub(2) % num_8k, nes);
-    nes_load_prgrom_8k(3_u8, num_8k.wrapping_sub(1), nes);
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper9Registers {
-        prg: 0,
-        creg: [0; 4],
-        latch0: 1,
-        latch1: 1,
-    };
-    if nes.rom.prg_rom_size.wrapping_mul(2) < 4 {
-        return;
+impl MapperHooks for Mapper9 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper9 {
+            prg: 0,
+            creg: [0; 4],
+            latch0: 1,
+            latch1: 1,
+        };
+        if v.rom.prg_rom_size.wrapping_mul(2) < 4 {
+            return;
+        }
+        self.update_prg(v);
+        let m = &*self;
+        v.load_chrrom_4k(0_u8, u16::from(m.creg[usize::from(m.latch0 & 1)]));
+        let m = &*self;
+        v.load_chrrom_4k(1_u8, m.creg[2 + usize::from(m.latch1 & 1)] as u16);
+        let mirror_type = if v.rom.mirroring_type != 0 {
+            NES_MIRROR_VERTICAL
+        } else {
+            NES_MIRROR_HORIZONTAL
+        };
+        v.screen_mirrors(mirror_type);
     }
-    mapper9_update_prg(nes);
-    let m = state_ref(&nes.mapper.state);
-    nes_load_chrrom_4k(0_u8, u16::from(m.creg[usize::from(m.latch0 & 1)]), nes);
-    let m = state_ref(&nes.mapper.state);
-    nes_load_chrrom_4k(1_u8, m.creg[2 + usize::from(m.latch1 & 1)] as u16, nes);
-    let mirror_type = if nes.rom.mirroring_type != 0 {
-        NES_MIRROR_VERTICAL
-    } else {
-        NES_MIRROR_HORIZONTAL
-    };
-    nes_ppu_screen_mirrors(nes, mirror_type);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    match address & 0xf000 {
-        40960 => {
-            state(&mut nes.mapper.state).prg = data & 0x0f;
-            mapper9_update_prg(nes);
-        }
-        45056 => {
-            state(&mut nes.mapper.state).creg[0] = data & 0x1f;
-            let m = state_ref(&nes.mapper.state);
-            nes_load_chrrom_4k(0_u8, u16::from(m.creg[usize::from(m.latch0 & 1)]), nes);
-        }
-        49152 => {
-            state(&mut nes.mapper.state).creg[1] = data & 0x1f;
-            let m = state_ref(&nes.mapper.state);
-            nes_load_chrrom_4k(0_u8, m.creg[usize::from(m.latch0)] as u16, nes);
-        }
-        53248 => {
-            state(&mut nes.mapper.state).creg[2] = data & 0x1f;
-            let m = state_ref(&nes.mapper.state);
-            nes_load_chrrom_4k(1_u8, m.creg[2 + usize::from(m.latch1 & 1)] as u16, nes);
-        }
-        57344 => {
-            state(&mut nes.mapper.state).creg[3] = data & 0x1f;
-            let m = state_ref(&nes.mapper.state);
-            nes_load_chrrom_4k(1_u8, m.creg[2 + usize::from(m.latch1 & 1)] as u16, nes);
-        }
-        61440 => {
-            nes_ppu_screen_mirrors(
-                nes,
-                if data & 1 != 0 {
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        match address & 0xf000 {
+            40960 => {
+                self.prg = data & 0x0f;
+                self.update_prg(v);
+            }
+            45056 => {
+                self.creg[0] = data & 0x1f;
+                let m = &*self;
+                v.load_chrrom_4k(0_u8, u16::from(m.creg[usize::from(m.latch0 & 1)]));
+            }
+            49152 => {
+                self.creg[1] = data & 0x1f;
+                let m = &*self;
+                v.load_chrrom_4k(0_u8, m.creg[usize::from(m.latch0)] as u16);
+            }
+            53248 => {
+                self.creg[2] = data & 0x1f;
+                let m = &*self;
+                v.load_chrrom_4k(1_u8, m.creg[2 + usize::from(m.latch1 & 1)] as u16);
+            }
+            57344 => {
+                self.creg[3] = data & 0x1f;
+                let m = &*self;
+                v.load_chrrom_4k(1_u8, m.creg[2 + usize::from(m.latch1 & 1)] as u16);
+            }
+            61440 => {
+                v.screen_mirrors(if data & 1 != 0 {
                     NES_MIRROR_HORIZONTAL
                 } else {
                     NES_MIRROR_VERTICAL
-                },
-            );
+                });
+            }
+            _ => {}
+        };
+    }
+
+    #[inline(never)]
+    fn ppu(&mut self, v: &mut MapperView<'_>, address: u16) {
+        if address == 0x0fd8 {
+            self.latch0 = 0_u8;
+            v.load_chrrom_4k(0_u8, self.creg[0_usize] as u16);
+        } else if address == 0x0fe8 {
+            self.latch0 = 1_u8;
+            v.load_chrrom_4k(0_u8, self.creg[1_usize] as u16);
+        } else if (0x1fd8..=0x1fdf).contains(&address) {
+            self.latch1 = 0_u8;
+            v.load_chrrom_4k(1_u8, self.creg[2_usize] as u16);
+        } else if (0x1fe8..=0x1fef).contains(&address) {
+            self.latch1 = 1_u8;
+            v.load_chrrom_4k(1_u8, self.creg[3_usize] as u16);
         }
-        _ => {}
-    };
-}
-pub(crate) fn nes_mapper_ppu(nes: &mut Machine, address: u16) {
-    if address == 0x0fd8 {
-        state(&mut nes.mapper.state).latch0 = 0_u8;
-        nes_load_chrrom_4k(0_u8, state_ref(&nes.mapper.state).creg[0_usize] as u16, nes);
-    } else if address == 0x0fe8 {
-        state(&mut nes.mapper.state).latch0 = 1_u8;
-        nes_load_chrrom_4k(0_u8, state_ref(&nes.mapper.state).creg[1_usize] as u16, nes);
-    } else if (0x1fd8..=0x1fdf).contains(&address) {
-        state(&mut nes.mapper.state).latch1 = 0_u8;
-        nes_load_chrrom_4k(1_u8, state_ref(&nes.mapper.state).creg[2_usize] as u16, nes);
-    } else if (0x1fe8..=0x1fef).contains(&address) {
-        state(&mut nes.mapper.state).latch1 = 1_u8;
-        nes_load_chrrom_4k(1_u8, state_ref(&nes.mapper.state).creg[3_usize] as u16, nes);
     }
 }
 pub fn nes_mapper9_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M9Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M9Write);
-    nes.mapper.mapper_ppu = Some(crate::hooks::PpuHook::M9Ppu);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_ppu = Some(crate::hooks::PpuHook::Typed);
     nes.mapper.mapper_ppu_tile_min = 0xfd_u8;
     nes.mapper.mapper_ppu_tile_max = 0xfe_u8;
     NES_OK

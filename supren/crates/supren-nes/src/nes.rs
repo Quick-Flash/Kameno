@@ -889,51 +889,50 @@ mod host_mmc2_render_tests {
 
     #[test]
     fn mmc2_reads_fd_from_old_bank_and_fe_from_latched_bank() {
-        unsafe {
-            let mut context = nes_init();
-            let chr = Rc::new(RefCell::new(MockChr {
-                bytes: (0..32768)
-                    .map(|offset| 0x10 + (offset / 4096) as u8)
-                    .collect(),
-                reads: Vec::new(),
-            }));
-            ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
-            context.bus.host = &BUS;
-            context.rom.chr_rom_size = 4;
-            nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
-            nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
-            for bank in &mut (*context).ppu.banks.pattern {
-                *bank = crate::nes::PpuPatternBank::Delegated;
-            }
-            nes_ppu::nes_ppu_init(&mut context);
-            context.ppu.ppu_vram[0][0] = 0xfd;
-            context.ppu.ppu_vram[0][1] = 0xfe;
+        let mut context = nes_init();
+        let chr = Rc::new(RefCell::new(MockChr {
+            bytes: (0..32768)
+                .map(|offset| 0x10 + (offset / 4096) as u8)
+                .collect(),
+            reads: Vec::new(),
+        }));
+        ACTIVE_CHR.with(|active| active.replace(Some(Rc::clone(&chr))));
+        context.bus.host = &BUS;
+        context.rom.chr_rom_size = 4;
+        nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
+        nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
+        for bank in &mut (*context).ppu.banks.pattern {
+            *bank = crate::nes::PpuPatternBank::Delegated;
+        }
+        nes_ppu::nes_ppu_init(&mut context);
+        context.ppu.ppu_vram[0][0] = 0xfd;
+        context.ppu.ppu_vram[0][1] = 0xfe;
 
-            context.rom.mapper_number = 9;
-            assert_eq!(crate::nes_mapper::nes_load_mapper(&mut context), 0);
-            nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
-            nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
-            *context.mapper.state.mapper9() = crate::nes_mapper::nes_mapper9::Mapper9Registers {
+        context.rom.mapper_number = 9;
+        assert_eq!(crate::nes_mapper::nes_load_mapper(&mut context), 0);
+        nes_mapper::nes_load_chrrom_4k(0, 1, &mut context);
+        nes_mapper::nes_load_chrrom_4k(1, 2, &mut context);
+        context.mapper.state =
+            crate::mapper_state::MapperState::Mapper9(crate::nes_mapper::nes_mapper9::Mapper9 {
                 prg: 0,
                 creg: [0, 1, 2, 3],
                 latch0: 1,
                 latch1: 1,
-            };
+            });
 
-            let mut line = [0u8; 256];
-            let mut job = crate::output::LineJob::default();
-            nes_background_line::<true>(&mut context, 0, &mut line, &raw mut job);
+        let mut line = [0u8; 256];
+        let mut job = crate::output::LineJob::default();
+        nes_background_line::<true>(&mut context, 0, &mut line, &raw mut job);
 
-            assert_eq!(&chr.borrow().reads[..4], &[8144, 8152, 4064, 4072]);
-            assert_eq!(chr.borrow().bytes[8144], 0x11);
-            assert_eq!(chr.borrow().bytes[4064], 0x10);
-            assert_eq!(job.background[0].lo, 0x11);
-            assert_eq!(job.background[0].hi, 0x11);
-            assert_eq!(job.background[1].lo, 0x10);
-            assert_eq!(job.background[1].hi, 0x10);
+        assert_eq!(&chr.borrow().reads[..4], &[8144, 8152, 4064, 4072]);
+        assert_eq!(chr.borrow().bytes[8144], 0x11);
+        assert_eq!(chr.borrow().bytes[4064], 0x10);
+        assert_eq!(job.background[0].lo, 0x11);
+        assert_eq!(job.background[0].hi, 0x11);
+        assert_eq!(job.background[1].lo, 0x10);
+        assert_eq!(job.background[1].hi, 0x10);
 
-            nes_deinit(context);
-        }
+        nes_deinit(context);
     }
 }
 #[inline]

@@ -2,10 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_8k, nes_load_prgrom_16k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -16,50 +14,55 @@ pub const NES_MIRROR_VERTICAL: u32 = 2;
 pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 pub const NES_OK: i32 = 0_i32;
-fn mapper15_apply(nes: &mut Machine, address: u16, data: u8) {
-    let b = data & 0x3f;
-    let s = data >> 7;
-    let m = (data >> 6) & 1;
-    match address & 3 {
-        0 => {
-            nes_load_prgrom_16k(0_u8, u16::from(b), nes);
-            nes_load_prgrom_16k(1_u8, u16::from(b).wrapping_add(1), nes);
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper15;
+impl Mapper15 {
+    fn apply(&self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        let b = data & 0x3f;
+        let s = data >> 7;
+        let m = (data >> 6) & 1;
+        match address & 3 {
+            0 => {
+                v.load_prgrom_16k(0_u8, u16::from(b));
+                v.load_prgrom_16k(1_u8, u16::from(b).wrapping_add(1));
+            }
+            1 => {
+                v.load_prgrom_16k(0_u8, u16::from(b));
+                v.load_prgrom_16k(1_u8, u16::from(b | 7));
+            }
+            2 => {
+                let bank8 = u16::from(b).wrapping_mul(2).wrapping_add(u16::from(s));
+                v.load_prgrom_8k(0_u8, bank8);
+                v.load_prgrom_8k(1_u8, bank8);
+                v.load_prgrom_8k(2_u8, bank8);
+                v.load_prgrom_8k(3_u8, bank8);
+            }
+            _ => {
+                v.load_prgrom_16k(0_u8, u16::from(b));
+                v.load_prgrom_16k(1_u8, u16::from(b));
+            }
         }
-        1 => {
-            nes_load_prgrom_16k(0_u8, u16::from(b), nes);
-            nes_load_prgrom_16k(1_u8, u16::from(b | 7), nes);
-        }
-        2 => {
-            let bank8 = u16::from(b).wrapping_mul(2).wrapping_add(u16::from(s));
-            nes_load_prgrom_8k(0_u8, bank8, nes);
-            nes_load_prgrom_8k(1_u8, bank8, nes);
-            nes_load_prgrom_8k(2_u8, bank8, nes);
-            nes_load_prgrom_8k(3_u8, bank8, nes);
-        }
-        _ => {
-            nes_load_prgrom_16k(0_u8, u16::from(b), nes);
-            nes_load_prgrom_16k(1_u8, u16::from(b), nes);
-        }
-    }
-    nes_ppu_screen_mirrors(
-        nes,
-        if m != 0 {
+        v.screen_mirrors(if m != 0 {
             NES_MIRROR_HORIZONTAL
         } else {
             NES_MIRROR_VERTICAL
-        },
-    );
+        });
+    }
 }
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, 1_u16, nes);
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-}
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, data: u8) {
-    mapper15_apply(nes, address, data);
+impl MapperHooks for Mapper15 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, 1_u16);
+        v.load_chrrom_8k(0_u8, 0_u16);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        self.apply(v, address, data);
+    }
 }
 pub fn nes_mapper15_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M15Init);
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M15Write);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
     NES_OK
 }
