@@ -55,15 +55,15 @@ pub const NES_OK: i32 = 0_i32;
 fn mapper116_update_mmc3(nes: &mut nes) {
     let m = state_ref(&nes.nes_mapper.state);
     let mut prg8: u8 = m.prg_bank_count;
-    if prg8 as u32 == 0_u32 {
+    if prg8 == 0 {
         prg8 = 1_u8;
     }
     let mut chr: u8 = m.chr_bank_count;
-    if chr as u32 == 0_u32 {
+    if chr == 0 {
         chr = 1_u8;
     }
     let prg_mode: u8 = (m.bank_select >> 6) & 1;
-    if prg_mode as u32 == 0_u32 {
+    if prg_mode == 0 {
         nes_load_prgrom_8k(
             0_u8,
             (state_ref(&nes.nes_mapper.state).bank_values[6] % prg8) as u16,
@@ -107,7 +107,7 @@ fn mapper116_update_mmc3(nes: &mut nes) {
         );
     }
     let chr_mode: u8 = (state_ref(&nes.nes_mapper.state).bank_select >> 7) & 1;
-    if chr_mode as u32 == 0_u32 {
+    if chr_mode == 0 {
         nes_load_chrrom_1k(
             0_u8,
             u16::from((state_ref(&nes.nes_mapper.state).bank_values[0] & 0xfe) % chr),
@@ -225,10 +225,10 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper116_update_mmc3(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if data as u32 & 0x80_u32 != 0 {
+    if data & 0x80 != 0 {
         state(&mut nes.nes_mapper.state).mode = (data >> 5) & 0x3;
     }
-    if state_ref(&nes.nes_mapper.state).mode as u32 == 1_u32 {
+    if state_ref(&nes.nes_mapper.state).mode == 1 {
         match address as u32 & 0xe001_u32 {
             32768 => {
                 state(&mut nes.nes_mapper.state).bank_select = data;
@@ -236,13 +236,13 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
             }
             32769 => {
                 let m = state(&mut nes.nes_mapper.state);
-                if (m.bank_select as u32 & 0x7_u32) < 8_u32 {
-                    m.bank_values[(m.bank_select as u32 & 0x7_u32) as usize] = data;
+                if (m.bank_select & 0x7) < 8 {
+                    m.bank_values[usize::from(m.bank_select & 0x7)] = data;
                 }
                 mapper116_update_mmc3(nes);
             }
             40960 => {
-                state(&mut nes.nes_mapper.state).mirroring = (data as u32 & 0x1_u32) as u8;
+                state(&mut nes.nes_mapper.state).mirroring = data & 0x1;
                 mapper116_update_mmc3(nes);
             }
             49152 => {
@@ -266,7 +266,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
 }
 pub(crate) fn nes_mapper_hsync(nes: &mut nes) {
     let m = state(&mut nes.nes_mapper.state);
-    if m.mode as u32 != 1_u32 {
+    if m.mode != 1 {
         return;
     }
     if m.irq_reload != 0 || m.irq_counter == 0 {

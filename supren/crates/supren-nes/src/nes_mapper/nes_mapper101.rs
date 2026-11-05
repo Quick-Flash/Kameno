@@ -14,7 +14,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_sram(nes: &mut nes, _address: u16, data: u8) {
     if nes.nes_rom.chr_rom_size > 0 {
-        nes_load_chrrom_8k(0_u8, (data as u32 & 0xf_u32) as u8 as u16, nes);
+        nes_load_chrrom_8k(0_u8, u16::from(data & 0xf), nes);
     }
 }
 pub fn nes_mapper101_init(nes: &mut nes) -> i32 {

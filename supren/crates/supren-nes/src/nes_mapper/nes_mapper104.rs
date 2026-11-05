@@ -32,13 +32,13 @@ pub struct mapper104_t {
 pub const NES_OK: i32 = 0_i32;
 fn mapper104_update_banks(nes: &mut nes) {
     let m = state_ref(&nes.nes_mapper.state);
-    let mut prg16: u8 = (m.prg_bank_count as u32).wrapping_div(2_u32) as u8;
-    if prg16 as u32 == 0_u32 {
+    let mut prg16: u8 = m.prg_bank_count / 2;
+    if prg16 == 0 {
         prg16 = 1_u8;
     }
-    let base: u8 = ((m.outer as u32 & 0x7_u32) << 2_u32) as u8;
-    let bank0: u8 = (base as u32 | m.inner as u32 & 0x3_u32).wrapping_rem(prg16 as u32) as u8;
-    let bank1: u8 = (base as u32 | 0x3_u32).wrapping_rem(prg16 as u32) as u8;
+    let base: u8 = (m.outer & 0x7) << 2;
+    let bank0: u8 = (base | m.inner & 0x3) % prg16;
+    let bank1: u8 = (base | 0x3) % prg16;
     nes_load_prgrom_16k(0_u8, bank0 as u16, nes);
     nes_load_prgrom_16k(1_u8, bank1 as u16, nes);
     if nes.nes_rom.chr_rom_size as u32 == 0_u32 {
@@ -54,13 +54,13 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper104_update_banks(nes);
 }
 pub(crate) fn nes_mapper_apu(nes: &mut nes, address: u16, data: u8) {
-    if address as u32 == 0x5000_u32 {
+    if address == 0x5000 {
         state(&mut nes.nes_mapper.state).outer = (data >> 4) & 0x7;
         mapper104_update_banks(nes);
     }
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
-    state(&mut nes.nes_mapper.state).inner = (data as u32 & 0x3_u32) as u8;
+    state(&mut nes.nes_mapper.state).inner = data & 0x3;
     mapper104_update_banks(nes);
 }
 pub fn nes_mapper104_init(nes: &mut nes) -> i32 {

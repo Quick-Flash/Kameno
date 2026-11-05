@@ -53,12 +53,12 @@ pub(crate) fn nes_mapper_deinit(nes: &mut nes) {
 }
 fn mapper105_update_banks(nes: &mut nes) {
     let m = state(&mut nes.nes_mapper.state);
-    if m.init_state as u32 == 0_u32 && m.regs[1] as u32 & 0x10_u32 == 0 {
+    if m.init_state == 0 && m.regs[1] & 0x10 == 0 {
         m.init_state = 1_u8;
-    } else if m.init_state as u32 == 1_u32 && m.regs[1] as u32 & 0x10_u32 != 0 {
+    } else if m.init_state == 1 && m.regs[1] & 0x10 != 0 {
         m.init_state = 2_u8;
     }
-    if state_ref(&nes.nes_mapper.state).regs[1_usize] as u32 & 0x10_u32 != 0 {
+    if state_ref(&nes.nes_mapper.state).regs[1_usize] & 0x10 != 0 {
         let m = state(&mut nes.nes_mapper.state);
         m.irq_enabled = 0_u8;
         m.irq_counter = 0_u32;
@@ -66,21 +66,20 @@ fn mapper105_update_banks(nes: &mut nes) {
     } else {
         state(&mut nes.nes_mapper.state).irq_enabled = 1_u8;
     }
-    if (state_ref(&nes.nes_mapper.state).init_state as u32) < 2_u32 {
+    if state_ref(&nes.nes_mapper.state).init_state < 2 {
         nes_load_prgrom_32k(0_u8, 0_u16, nes);
-    } else if state_ref(&nes.nes_mapper.state).regs[1_usize] as u32 & 0x8_u32 != 0 {
+    } else if state_ref(&nes.nes_mapper.state).regs[1_usize] & 0x8 != 0 {
         let m = state_ref(&nes.nes_mapper.state);
-        let prg_reg: u8 = (m.regs[3_usize] as u32 & 0x7_u32 | 0x8_u32) as u8;
+        let prg_reg: u8 = m.regs[3_usize] & 0x7 | 0x8;
         let prg_mode = (m.regs[0] >> 2) & 0x3;
         match prg_mode {
             0 | 1 => {
-                nes_load_prgrom_32k(0_u8, ((prg_reg as u32 & 0xe_u32) >> 1_u32) as u16, nes);
+                nes_load_prgrom_32k(0_u8, u16::from((prg_reg & 0xe) >> 1), nes);
             }
             2 => {
                 nes_load_prgrom_16k(
                     0_u8,
-                    (0x8_u32).wrapping_rem(state_ref(&nes.nes_mapper.state).prg16_count as u32)
-                        as u16,
+                    0x8 % state_ref(&nes.nes_mapper.state).prg16_count,
                     nes,
                 );
                 nes_load_prgrom_16k(
@@ -97,8 +96,7 @@ fn mapper105_update_banks(nes: &mut nes) {
                 );
                 nes_load_prgrom_16k(
                     1_u8,
-                    (state_ref(&nes.nes_mapper.state).prg16_count as u32).wrapping_sub(1_u32)
-                        as u16,
+                    state_ref(&nes.nes_mapper.state).prg16_count.wrapping_sub(1),
                     nes,
                 );
             }
@@ -106,7 +104,7 @@ fn mapper105_update_banks(nes: &mut nes) {
     } else {
         nes_load_prgrom_32k(
             0_u8,
-            ((state_ref(&nes.nes_mapper.state).regs[1_usize] as u32 & 0x6_u32) >> 1_u32) as u16,
+            u16::from((state_ref(&nes.nes_mapper.state).regs[1_usize] & 0x6) >> 1),
             nes,
         );
     }
@@ -141,21 +139,21 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
     mapper105_update_banks(nes);
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
-    if data as u32 & 0x80_u32 != 0 {
+    if data & 0x80 != 0 {
         let m = state(&mut nes.nes_mapper.state);
         m.shift = 0_u8;
         m.shift_count = 0_u8;
-        m.regs[0_usize] = (m.regs[0_usize] as u32 | 0xc_u32) as u8;
+        m.regs[0_usize] |= 0xc;
         mapper105_update_banks(nes);
         return;
     }
     let m = state(&mut nes.nes_mapper.state);
     m.shift = (m.shift >> 1) | ((data & 1) << 4);
     m.shift_count = m.shift_count.wrapping_add(1);
-    if state_ref(&nes.nes_mapper.state).shift_count as u32 == 5_u32 {
+    if state_ref(&nes.nes_mapper.state).shift_count == 5 {
         let reg = ((address >> 13) & 0x3) as u8;
         let m = state(&mut nes.nes_mapper.state);
-        m.regs[reg as usize] = (m.shift as u32 & 0x1f_u32) as u8;
+        m.regs[reg as usize] = m.shift & 0x1f;
         m.shift = 0_u8;
         m.shift_count = 0_u8;
         mapper105_update_banks(nes);

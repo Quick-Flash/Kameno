@@ -15,7 +15,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 }
 pub(crate) fn nes_mapper_write(nes: &mut nes, _address: u16, data: u8) {
     let has_chr_rom = nes.nes_rom.chr_rom_size > 0;
-    nes_load_prgrom_32k(0_u8, (data as u32 & 0x3_u32) as u16, nes);
+    nes_load_prgrom_32k(0_u8, u16::from(data & 0x3), nes);
     if has_chr_rom {
         nes_load_chrrom_8k(0_u8, u16::from((data >> 2) & 0x3), nes);
     }

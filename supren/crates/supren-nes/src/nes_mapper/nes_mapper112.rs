@@ -68,7 +68,7 @@ pub(crate) fn nes_mapper_init(nes: &mut nes) {
 pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
     match address as u32 & 0xe000_u32 {
         32768 => {
-            state(&mut nes.nes_mapper.state).reg_select = (data as u32 & 0x7_u32) as u8;
+            state(&mut nes.nes_mapper.state).reg_select = data & 0x7;
         }
         40960 => match state_ref(&nes.nes_mapper.state).reg_select {
             0 => {
@@ -91,8 +91,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 state(&mut nes.nes_mapper.state).chr[0_usize] = data;
                 nes_load_chrrom_1k(
                     0_u8,
-                    (state_ref(&nes.nes_mapper.state).chr[0_usize] as u32).wrapping_mul(2_u32) as u8
-                        as u16,
+                    u16::from(state_ref(&nes.nes_mapper.state).chr[0_usize].wrapping_mul(2)),
                     nes,
                 );
                 nes_load_chrrom_1k(
@@ -107,8 +106,7 @@ pub(crate) fn nes_mapper_write(nes: &mut nes, address: u16, data: u8) {
                 state(&mut nes.nes_mapper.state).chr[1_usize] = data;
                 nes_load_chrrom_1k(
                     2_u8,
-                    (state_ref(&nes.nes_mapper.state).chr[1_usize] as u32).wrapping_mul(2_u32) as u8
-                        as u16,
+                    u16::from(state_ref(&nes.nes_mapper.state).chr[1_usize].wrapping_mul(2)),
                     nes,
                 );
                 nes_load_chrrom_1k(
