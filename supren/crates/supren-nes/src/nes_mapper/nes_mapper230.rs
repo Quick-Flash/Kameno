@@ -2,27 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper230Registers {
-    // SAFETY: see above.
-    unsafe { s.mapper230() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper230Registers {
-    // SAFETY: see above.
-    unsafe { s.mapper230_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -34,50 +15,51 @@ pub const NES_MIRROR_HORIZONTAL: u32 = 1;
 pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
 #[derive(Copy, Clone)]
 #[repr(C)]
-pub struct Mapper230Registers {
+pub struct Mapper230 {
     pub contra_mode: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper230Registers { contra_mode: 0 };
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    state(&mut nes.mapper.state).contra_mode = 1_u8;
-    nes_load_prgrom_16k(0_u8, 0_u16, nes);
-    nes_load_prgrom_16k(1_u8, 7_u16, nes);
-    if nes.rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+impl MapperHooks for Mapper230 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper230 { contra_mode: 0 };
+        v.load_chrrom_8k(0_u8, 0_u16);
+        self.contra_mode = 1_u8;
+        v.load_prgrom_16k(0_u8, 0_u16);
+        v.load_prgrom_16k(1_u8, 7_u16);
+        if v.rom.four_screen == 0 {
+            v.screen_mirrors(NES_MIRROR_VERTICAL);
+        }
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, _address: u16, data: u8) {
+        if self.contra_mode != 0 {
+            v.load_prgrom_16k(0_u8, u16::from(data & 0x7));
+            return;
+        }
+        if data & 0x20 != 0 {
+            let bank: u16 = (u16::from(data) & 0x1f).wrapping_add(8);
+            v.load_prgrom_16k(0_u8, bank);
+            v.load_prgrom_16k(1_u8, bank);
+        } else {
+            let bank_0: u16 = (u16::from(data) & 0x1e).wrapping_add(8);
+            v.load_prgrom_16k(0_u8, bank_0);
+            v.load_prgrom_16k(1_u8, bank_0.wrapping_add(1));
+        }
+        if v.rom.four_screen == 0 {
+            v.screen_mirrors(
+                (if data & 0x40 != 0 {
+                    NES_MIRROR_VERTICAL as i32
+                } else {
+                    NES_MIRROR_HORIZONTAL as i32
+                }) as u32,
+            );
+        }
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut Machine, _address: u16, data: u8) {
-    if state_ref(&nes.mapper.state).contra_mode != 0 {
-        nes_load_prgrom_16k(0_u8, u16::from(data & 0x7), nes);
-        return;
-    }
-    if data & 0x20 != 0 {
-        let bank: u16 = (u16::from(data) & 0x1f).wrapping_add(8);
-        nes_load_prgrom_16k(0_u8, bank, nes);
-        nes_load_prgrom_16k(1_u8, bank, nes);
-    } else {
-        let bank_0: u16 = (u16::from(data) & 0x1e).wrapping_add(8);
-        nes_load_prgrom_16k(0_u8, bank_0, nes);
-        nes_load_prgrom_16k(1_u8, bank_0.wrapping_add(1), nes);
-    }
-    if nes.rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if data & 0x40 != 0 {
-                NES_MIRROR_VERTICAL as i32
-            } else {
-                NES_MIRROR_HORIZONTAL as i32
-            }) as u32,
-        );
-    }
-}
-pub(crate) fn nes_mapper_state_reapply(_nes: &mut Machine) {}
 pub fn nes_mapper230_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M230Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M230Write);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M230StateReapply);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }

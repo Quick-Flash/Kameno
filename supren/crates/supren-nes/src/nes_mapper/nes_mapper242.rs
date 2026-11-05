@@ -2,27 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::mapper_view::{MapperHooks, MapperView};
 use crate::nes::Machine;
-use crate::nes_mapper::{nes_load_chrrom_8k, nes_load_prgrom_16k};
-
-use crate::nes_ppu::nes_ppu_screen_mirrors;
-
-use crate::mapper_state::MapperState;
-
-/// This mapper's registers. Its code runs only while it is selected:
-/// `nes_load_mapper` selects it before `init`, and its hooks and exported
-/// functions are only reached for this mapper.
-#[inline(always)]
-fn state(s: &mut MapperState) -> &mut Mapper242 {
-    // SAFETY: see above.
-    unsafe { s.mapper242() }
-}
-
-#[inline(always)]
-fn state_ref(s: &MapperState) -> &Mapper242 {
-    // SAFETY: see above.
-    unsafe { s.mapper242_ref() }
-}
 
 pub const NES_MIRROR_AUTO: u32 = 7;
 pub const NES_MIRROR_COUNT: u32 = 6;
@@ -38,40 +19,45 @@ pub struct Mapper242 {
     pub page: u8,
 }
 pub const NES_OK: i32 = 0_i32;
-fn mapper242_apply(nes: &mut Machine) {
-    let page = state_ref(&nes.mapper.state).page;
-    nes_load_prgrom_16k(0_u8, u16::from(page) << 1, nes);
-    nes_load_prgrom_16k(1_u8, (u16::from(page) << 1).wrapping_add(1), nes);
-}
-pub(crate) fn nes_mapper_init(nes: &mut Machine) {
-    *state(&mut nes.mapper.state) = Mapper242 { page: 0 };
-    nes_load_chrrom_8k(0_u8, 0_u16, nes);
-    mapper242_apply(nes);
-    if nes.rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(nes, NES_MIRROR_VERTICAL);
+impl Mapper242 {
+    fn apply(&self, v: &mut MapperView<'_>) {
+        let page = self.page;
+        v.load_prgrom_16k(0_u8, u16::from(page) << 1);
+        v.load_prgrom_16k(1_u8, (u16::from(page) << 1).wrapping_add(1));
     }
 }
-pub(crate) fn nes_mapper_write(nes: &mut Machine, address: u16, _data: u8) {
-    state(&mut nes.mapper.state).page = ((address >> 3) & 0xf) as u8;
-    mapper242_apply(nes);
-    if nes.rom.four_screen == 0 {
-        nes_ppu_screen_mirrors(
-            nes,
-            (if address & 0x2 != 0 {
-                NES_MIRROR_HORIZONTAL as i32
-            } else {
-                NES_MIRROR_VERTICAL as i32
-            }) as u32,
-        );
+impl MapperHooks for Mapper242 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper242 { page: 0 };
+        v.load_chrrom_8k(0_u8, 0_u16);
+        self.apply(v);
+        if v.rom.four_screen == 0 {
+            v.screen_mirrors(NES_MIRROR_VERTICAL);
+        }
     }
-}
-pub(crate) fn nes_mapper_state_reapply(nes: &mut Machine) {
-    mapper242_apply(nes);
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, _data: u8) {
+        self.page = ((address >> 3) & 0xf) as u8;
+        self.apply(v);
+        if v.rom.four_screen == 0 {
+            v.screen_mirrors(
+                (if address & 0x2 != 0 {
+                    NES_MIRROR_HORIZONTAL as i32
+                } else {
+                    NES_MIRROR_VERTICAL as i32
+                }) as u32,
+            );
+        }
+    }
+
+    fn state_reapply(&mut self, v: &mut MapperView<'_>) {
+        self.apply(v);
+    }
 }
 pub fn nes_mapper242_init(nes: &mut Machine) -> i32 {
-    nes.mapper.mapper_init = Some(crate::hooks::InitHook::M242Init);
+    nes.mapper.mapper_init = Some(crate::hooks::InitHook::Typed);
     nes.mapper.mapper_deinit = None;
-    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::M242Write);
-    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::M242StateReapply);
+    nes.mapper.mapper_write = Some(crate::hooks::WriteHook::Typed);
+    nes.mapper.mapper_state_reapply = Some(crate::hooks::StateReapplyHook::Typed);
     NES_OK
 }
