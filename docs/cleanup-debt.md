@@ -22,7 +22,7 @@ Ordered by payoff. Effort is a rough guide: **S** an hour or two,
 | 4 | ~~Mapper identity in two places~~ | `nes_ppu.rs`, `nes.rs`, `nes_cpu.rs` | Done (`2818a86`): match on `MapperState` | — |
 | 5 | Two copies of the runner | `gameboy/runner.rs`, `nes/runner.rs` | One generic runner | M |
 | 6 | Session lends `'static` borrows of itself | `gameboy/cart.rs`, `nes/live.rs` | Lifetimes tied to the slot, or a pinned type | L |
-| 7 | `NesLive` juggles 11 `Option` borrows | `nes/live.rs` | One owned storage value | M |
+| 7 | ~~`NesLive` juggles 11 `Option` borrows~~ | `nes/live.rs` | Done: one owned storage value | — |
 | 8 | Line queue spins on the display task | `nes/queue.rs` | Measure on device; consider async waits | S–M |
 | 9 | Legacy host-less mode doubles CHR paths | `supren-nes` | Retire memory mode | L |
 | 10 | Board quirks that don't work on device | Mappers 31, 176 | Kept out of the firmware until routed through the host | M |
@@ -175,6 +175,17 @@ This predates today and was carried through the move from the arena.
 
 **Fix.** Now that the session owns its storage, hold it as one value and
 borrow fields as needed, with a small enum for "idle / machine running".
+
+**Update (2026-11-04).** Done (commit "Hold NesLive's buffers as one owned
+value"). The eleven `Option` fields, `scratch_held`, `ensure_scratch` and
+`clear_scratch` are gone. `init_empty` zeroes and resets `storage`; small
+accessors borrow single fields (`vm_slot`, `host_slot`, `roms`, `queue`), and
+`start_named` lends the long-lived `'static` borrows once (`lend`), which
+`drop_vm` ends. A `running` flag replaces `vm_live`/`host_live` (the host
+context was only live without the VM inside `start_named`). `start_named` and
+`refresh_list` call the card through `dyn RomStore`, so they stay
+`#[panic_unproven]`. The `'static` self-borrows themselves (item 6) are
+unchanged.
 
 ## 8. The line queue spins on the display task
 

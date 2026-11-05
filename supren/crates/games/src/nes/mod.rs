@@ -50,25 +50,6 @@ pub(crate) struct NesScratch {
 }
 
 impl NesScratch {
-    #[cfg(test)]
-    pub(crate) const EMPTY: Self = Self {
-        vm: MaybeUninit::uninit(),
-        host: MaybeUninit::uninit(),
-        cache_tables: CacheTables::ZERO,
-        prg_ram: [0; PRG_RAM_BYTES],
-        chr_ram: [0; CHR_RAM_BYTES],
-        audio_samples: [0; AUDIO_SAMPLES_MAX],
-        audio: AudioRing::empty(),
-        profiler: diag::Samples::EMPTY,
-        roms: [RomName::EMPTY; LIST_MAX],
-        queue: LineQueue::EMPTY,
-    };
-
-    #[cfg(test)]
-    pub(crate) fn new_for_test() -> Self {
-        Self::EMPTY
-    }
-
     #[no_panic]
     pub(crate) fn reset(&mut self) {
         self.vm = MaybeUninit::uninit();
