@@ -24,6 +24,11 @@
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-math/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-no-panic/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/vendor/cyw43/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/games/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-gb/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/supren-nes/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/supren/crates/task-runtime/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/supren-gui/examples" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

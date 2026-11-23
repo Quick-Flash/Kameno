@@ -5,12 +5,13 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
-# GUI framework (WGPUI fork using WGPU).
-# Both pinned to exact revs so the build is reproducible (Cargo.lock is committed).
-# Keep these in sync: if you bump one, bump the other to a matching pair. Do NOT
-# use branch="main" — it floated onto incompatible transitive deps before.
-gpui = { package = "gpui-ce", git = "https://github.com/Far-Beyond-Pulsar/WGPUI", rev = "fd087f643f749e11f29ef53307b2fdcd83c1202a" }
-ui = { package = "ui", git = "https://github.com/Far-Beyond-Pulsar/WGPUI-Component", rev = "4d0be9d3c733fbb9c2110603047db732aacd8fcc" }
+# GUI framework: zgui (Quick-Flash fork of zortax/zgui), pinned by rev.
+# The workspace `[patch."https://github.com/zortax/zgui"]` redirects zgui-terminal's
+# upstream zgui to this same rev, so one copy is built. Bump all revs together.
+zgui = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+zgui-ui = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+zgui-ui-tokens = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+zgui-terminal = { git = "https://github.com/zortax/zgui-terminal", rev = "f7a12d575d148fbde659afc7fbf2e4b823e53a23", features = ["pty"] }
 
 # Supren libraries
 supren-build = { path = "../supren-build" }
@@ -31,10 +32,18 @@ defmt-decoder = { version = "1.1", features = ["unstable"] }
 object = { version = "0.40", features = ["read"] }
 
 # Native file picker and standalone MP3->WAV conversion tool.
-rfd = "0.15"
+rfd = "0.17"
 symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 rubato = "0.16"
 wav-header = { path = "wav-header" }
+
+[dev-dependencies]
+# examples/snapshot.rs: render the app offscreen and save a PNG.
+zgui-platform-headless = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+zgui-render-wgpu = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+zgui-render-vector-vello = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+png = "0.18"
+supren-core = { path = "../supren/crates/supren-core" }
 
 [package.metadata.unused-dependencies]
 # embassy-time: enables the std time driver so its symbols resolve at link time

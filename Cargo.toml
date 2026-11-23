@@ -30,6 +30,13 @@ exclude = ["vendor/embassy-executor"]
 [patch."https://github.com/MabezDev/embedded-fatfs"]
 sdspi = { path = "vendor/sdspi" }
 
+# zgui-terminal names upstream zgui; build it against supren-gui's fork rev
+# so one copy of zgui is in the graph. Keep the rev equal to supren-gui's.
+[patch."https://github.com/zortax/zgui"]
+zgui = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+zgui-css = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+zgui-interned = { git = "https://github.com/Quick-Flash/zgui", rev = "044b20ebb2dbee7ed3faa6d6ff2b635746d13806" }
+
 [patch.crates-io]
 # cyw43 0.7.0: minimum Wi-Fi queue storage for Bluetooth-only RM2 use.
 # See vendor/cyw43/SUPREN_PATCHES.md before enabling Wi-Fi or upgrading.
