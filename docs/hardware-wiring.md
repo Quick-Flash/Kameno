@@ -211,7 +211,7 @@ are I2S DATA/LRCLK/BCLK, while `A0`/`MO`/`MI`/`SCK` are SD CS/MOSI/MISO/SCK.
 
 ### RM2 Bluetooth bring-up
 
-Feather RP2350 firmware initializes CYW43439 on core 0 over PIO gSPI, loads WiFi and Bluetooth firmware, then sends HCI `Read Local Version Information` once per second. Build with `DEFMT_LOG=info` so `info!` records remain. Watch for `RM2 CYW43439 Bluetooth HCI started`, then `Bluetooth HCI alive`.
+Feather RP2350 firmware probes CYW43439 over PIO gSPI on core 0, loads WiFi and Bluetooth firmware, then advertises over BLE as `Supren-Radio`. Build with `DEFMT_LOG=info` so `info!` records remain. Each stage logs an `RM2:` line; success ends with `RM2: BLE advertising as Supren-Radio`. CYW43439 selects gSPI only if DIO (GPIO7) is low when `WL_ON` rises, so firmware holds DIO low across the power-up.
 
 ## Tradeoffs
 

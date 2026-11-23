@@ -21,6 +21,23 @@ runner, event, HCI, or control logic changes.
 This is a project-specific capacity change, not a Bluetooth-only fork of the
 transport. Reassess queue sizing before enabling Wi-Fi.
 
+## Bluetooth interrupts
+
+src/runner.rs, two changes:
+
+1. `init` (SPI): REG_BUS_INTERRUPT_ENABLE is written as
+   IRQ_F2_PACKET_AVAILABLE | IRQ_F1_INTR when Bluetooth firmware is loaded.
+   Upstream wrote F2 only, silently dropping the F1 enable SpiBus::init had
+   set, so Bluetooth data never raised the host interrupt on DIO (measured:
+   chip showed F1_INTR and I_HMB_FC_CHANGE pending, no host wake).
+2. `run`: upstream's Bluetooth event branch was `ready(())` plus
+   `yield_now()`, a busy-poll that rescheduled the runner ~160k times/s on
+   RP2350 (~31% of a core). It now waits for `wait_for_event()` with a 1 s
+   timer as a safety net against a missed interrupt.
+
+Measured on hardware: three BLE HCI commands complete in under 5 ms, every
+wake from the interrupt; idle runner wakes once per second.
+
 ## Tests and upgrade checks
 
 no_main is disabled only for the host unit-test harness. supren_tests.rs

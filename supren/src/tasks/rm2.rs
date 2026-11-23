@@ -36,6 +36,20 @@ pub(crate) async fn cyw43_runner(
     runner.run().await
 }
 
+/// Override GPIO7 (RM2 DIO) to drive low, or return it to its PIO function.
+fn hold_dio_low(hold: bool) {
+    use embassy_rp::pac::io::vals::{Oeover, Outover};
+    let (out, oe) = if hold {
+        (Outover::LOW, Oeover::ENABLE)
+    } else {
+        (Outover::NORMAL, Oeover::NORMAL)
+    };
+    embassy_rp::pac::IO_BANK0.gpio(7).ctrl().modify(|w| {
+        w.set_outover(out);
+        w.set_oeover(oe);
+    });
+}
+
 pub async fn rm2_bluetooth_task(
     handle: &'static TaskHandle,
     spawner: embassy_executor::Spawner,
@@ -57,6 +71,7 @@ pub async fn rm2_bluetooth_task(
         }
     };
 
+    defmt::info!("RM2: task started");
     for _ in 0..2 {
         embassy_time::Timer::after_millis(1_000).await;
     }
@@ -158,11 +173,19 @@ pub async fn rm2_bluetooth_task(
     const INC_ADDR: bool = true;
     let probe_cmd = swap16(cmd_word(READ, INC_ADDR, FUNC_BUS, REG_BUS_TEST_RO, 4));
     let mut chip_present = false;
+    let mut last_raw = 0u32;
+    defmt::info!("RM2: probing gSPI for 0xFEEDBEAD");
     // Keep the bounded probe window quiet; report absence once below.
+    let mut attempts = 0u32;
     for _ in 0..240u32 {
+        attempts += 1;
         let mut buf = [0u32; 1];
-        let _ = spi.cmd_read(probe_cmd, &mut buf).await;
+        // Trait method frames the transfer with CS low/high. PioSpi's
+        // inherent `cmd_read` has the same name, takes precedence, and leaves
+        // CS high, so the chip never answers.
+        let _ = cyw43::SpiBusCyw43::cmd_read(&mut spi, probe_cmd, &mut buf).await;
         let raw = swap16(buf[0]);
+        last_raw = raw;
         if raw == FEEDBEAD {
             chip_present = true;
             break;
@@ -170,13 +193,25 @@ pub async fn rm2_bluetooth_task(
         embassy_time::Timer::after_millis(500).await;
     }
     if !chip_present {
-        defmt::warn!("RM2 not detected (no response on gSPI), skipping Bluetooth init");
+        defmt::warn!(
+            "RM2 not detected (last read {=u32:#010x}, want 0xfeedbead), skipping Bluetooth init",
+            last_raw
+        );
         loop {
             handle.update_stats();
             embassy_time::Timer::after_millis(1_000).await;
         }
     }
 
+    defmt::info!(
+        "RM2: chip detected after {=u32} probe(s), loading WiFi/BT firmware",
+        attempts
+    );
+    // CYW43439 samples DIO when WL_ON rises to select gSPI (low) over SDIO.
+    // A fresh PioSpi idles DIO low, but the probe's last read left the PIO
+    // pin as an input, so cyw43's own reset below would see it float high
+    // and the chip would ignore gSPI. Force DIO low across that reset.
+    hold_dio_low(true);
     // SAFETY: only this boot-pinned task accesses cell. ConstStaticCell::take
     // enforces one acquisition; Bluetooth state and runner stay on core 0.
     let state = unsafe { (&*core::ptr::addr_of!(CYW43_STATE)).take() };
@@ -188,14 +223,27 @@ pub async fn rm2_bluetooth_task(
         cyw43::aligned_bytes!("../../firmware/43439A0_btfw.bin"),
         cyw43::aligned_bytes!("../../firmware/nvram_murata_1yn.bin"),
     );
+    let init = async {
+        // cyw43 0.7.0 `SpiBus::init`: WL_ON low 20 ms, high, then 250 ms
+        // before its first read. Release DIO to PIO midway through that wait.
+        let release = async {
+            embassy_time::Timer::after_millis(120).await;
+            hold_dio_low(false);
+        };
+        embassy_futures::join::join(init, release).await.0
+    };
     let (_net, bt, _control, runner) =
         match embassy_time::with_timeout(embassy_time::Duration::from_secs(5), init).await {
             Ok(result) => result,
-            Err(_) => loop {
-                handle.update_stats();
-                embassy_time::Timer::after_millis(1_000).await;
-            },
+            Err(_) => {
+                defmt::warn!("RM2: firmware load timed out after 5 s");
+                loop {
+                    handle.update_stats();
+                    embassy_time::Timer::after_millis(1_000).await;
+                }
+            }
         };
+    defmt::info!("RM2: firmware loaded, starting BLE advertising");
 
     // This optional task has a permanent manifest slot, activated after discovery.
     crate::task_manifest::tasks::cyw43::spawn(spawner, runner);
@@ -207,7 +255,9 @@ pub async fn rm2_bluetooth_task(
             2, 1, 6, 13, 9, b'S', b'u', b'p', b'r', b'e', b'n', b'-', b'R', b'a', b'd', b'i', b'o',
         ]);
         let advertising_data = LeSetAdvData::new(17, advertising_data_bytes);
-        let _ = advertising_data.exec(&controller).await;
+        if advertising_data.exec(&controller).await.is_err() {
+            defmt::warn!("RM2: LeSetAdvData failed");
+        }
         let params = LeSetAdvParams::new(
             Duration::from_millis(100),
             Duration::from_millis(100),
@@ -218,8 +268,13 @@ pub async fn rm2_bluetooth_task(
             AdvChannelMap::ALL,
             AdvFilterPolicy::Unfiltered,
         );
-        let _ = params.exec(&controller).await;
-        let _ = LeSetAdvEnable::new(true).exec(&controller).await;
+        if params.exec(&controller).await.is_err() {
+            defmt::warn!("RM2: LeSetAdvParams failed");
+        }
+        match LeSetAdvEnable::new(true).exec(&controller).await {
+            Ok(()) => defmt::info!("RM2: BLE advertising as Supren-Radio"),
+            Err(_) => defmt::warn!("RM2: LeSetAdvEnable failed"),
+        }
     };
     let reader = async {
         event_task!(handle = handle, {
