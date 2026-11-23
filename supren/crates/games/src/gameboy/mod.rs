@@ -8,7 +8,8 @@
 //! Entering takes the SD card from the firmware for the whole session
 //! ([`store::RomStore`]), lists `/GB`, and runs the picked ROM with its
 //! battery RAM loaded from `<name>.sav`. The picture is scaled 1.5× to
-//! 240×216. Buttons map one to one; Select is `back`, and center saves
+//! 240×216. Buttons map one to one; Select is `back`, and center pauses
+//! into the emulator menu ([`crate::ui::emu_menu`]), whose Quit saves
 //! battery RAM and returns to the games list (entering again resumes).
 
 pub mod audio;
@@ -36,9 +37,11 @@ use supren_render::text::draw_text;
 
 use crate::input::GameControls;
 use crate::plugin::{GameData, GamePlugin, GameRequest, SessionContext, StripBuf};
+use crate::ui::MenuNav;
 use crate::ui::display::{
     ACCENT_TITLE, BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT, TOKYO_FG,
 };
+use crate::ui::emu_menu::{self, EmuMenuAction, Levels};
 use crate::ui::game_theme::{draw_title_text, fill};
 use cart::{CartHost, HEIGHT, Machine, ROW_BYTES};
 use store::{LIST_MAX, OpenError, RomFolder, RomLayout, RomName, RomStore};
@@ -143,6 +146,8 @@ enum Phase {
     List,
     Message(&'static str),
     Playing,
+    /// The emulator menu is open; the machine is stopped.
+    Paused,
 }
 
 pub struct GameBoyLive {
@@ -169,6 +174,9 @@ pub struct GameBoyLive {
     stamp: u32,
     /// Frames drawn since `play_stamp` was taken, for the letterbox.
     first_draws: u8,
+    /// Volume and backlight shown by the menu (`GamesHost::set_levels`).
+    pub(crate) levels: Levels,
+    menu: MenuNav,
 }
 
 impl GameBoyLive {
@@ -191,6 +199,44 @@ impl GameBoyLive {
         if let Some(gb) = self.gb.as_mut_ptr() {
             runner::RUNNER.publish(gb);
         }
+    }
+
+    /// The selected level row and the menu's levels, while the menu is
+    /// open on a level row.
+    #[no_panic]
+    pub(crate) fn menu_levels(&self) -> Option<(usize, Levels)> {
+        if self.phase != Phase::Paused {
+            return None;
+        }
+        emu_menu::level_row(&self.menu).map(|row| (row, self.levels))
+    }
+
+    /// Takes the machine back and silences it.
+    #[no_panic]
+    fn stop_machine(&mut self) {
+        self.revoke();
+        beam::draw_end();
+        audio::stop();
+    }
+
+    /// Opens the emulator menu, stopping the machine.
+    #[no_panic]
+    fn pause(&mut self) {
+        self.stop_machine();
+        runner::JOYPAD.store(0xff, Ordering::SeqCst);
+        self.menu.reset();
+        self.phase = Phase::Paused;
+        self.stamp = self.stamp.wrapping_add(1);
+    }
+
+    /// Closes the menu and runs the machine again.
+    #[no_panic]
+    fn resume(&mut self) {
+        self.phase = Phase::Playing;
+        self.first_draws = 0;
+        self.stamp = self.stamp.wrapping_add(1);
+        self.start_audio();
+        self.publish();
     }
 
     /// Starts sound from an empty queue and tells the mixer.
@@ -394,11 +440,9 @@ impl GameBoyLive {
     /// Saves, hands the card back, and leaves; entering again resumes.
     #[no_panic]
     fn leave(&mut self) -> GameRequest {
-        let resume = self.phase == Phase::Playing;
+        let resume = matches!(self.phase, Phase::Playing | Phase::Paused);
         if resume {
-            self.revoke();
-            beam::draw_end();
-            audio::stop();
+            self.stop_machine();
             self.save();
         }
         store::release_card();
@@ -498,7 +542,7 @@ impl GameBoyLive {
                     );
                 }
             }
-            Phase::Playing => {}
+            Phase::Playing | Phase::Paused => {}
         }
         let hint = match self.phase {
             Phase::List => "A: play   back: quit",
@@ -612,6 +656,8 @@ impl GamePlugin for GameBoyLive {
             colors_ready: false,
             stamp: 0,
             first_draws: 0,
+            levels: Levels::default(),
+            menu: MenuNav::new(),
         }
     }
 
@@ -646,6 +692,8 @@ impl GamePlugin for GameBoyLive {
             core::ptr::addr_of_mut!((*destination).colors_ready).write(false);
             core::ptr::addr_of_mut!((*destination).stamp).write(0);
             core::ptr::addr_of_mut!((*destination).first_draws).write(0);
+            core::ptr::addr_of_mut!((*destination).levels).write(Levels::default());
+            core::ptr::addr_of_mut!((*destination).menu).write(MenuNav::new());
         }
     }
 
@@ -658,7 +706,8 @@ impl GamePlugin for GameBoyLive {
         match self.phase {
             Phase::Playing => {
                 if c.center == crate::input::ButtonAction::Pressed {
-                    return (true, self.leave());
+                    self.pause();
+                    return (true, GameRequest::None);
                 }
                 let r = c.raw;
                 let bits = [r.a, r.b, r.back, r.start, r.right, r.left, r.up, r.down];
@@ -668,6 +717,25 @@ impl GamePlugin for GameBoyLive {
                     .fold(0u8, |acc, (bit, &down)| acc | (u8::from(down) << bit));
                 runner::JOYPAD.store(!pressed, Ordering::SeqCst);
                 (false, GameRequest::None)
+            }
+            Phase::Paused => {
+                let before = self.menu.sel;
+                let request = match emu_menu::handle_input(c, &mut self.menu, &mut self.levels) {
+                    Some(EmuMenuAction::Resume) => {
+                        self.resume();
+                        GameRequest::None
+                    }
+                    Some(EmuMenuAction::Quit) => self.leave(),
+                    // `levels` changed; the renderer previews it, and saves
+                    // it when the row is left.
+                    Some(EmuMenuAction::Volume(_) | EmuMenuAction::Backlight(_)) => {
+                        GameRequest::None
+                    }
+                    None if self.menu.sel == before => return (false, GameRequest::None),
+                    None => GameRequest::None,
+                };
+                self.stamp = self.stamp.wrapping_add(1);
+                (true, request)
             }
             Phase::List => {
                 if c.cancel_pressed() {
@@ -712,11 +780,7 @@ impl GamePlugin for GameBoyLive {
                         self.refresh_list();
                         self.start_named(&name);
                     } else if resume && self.gb.get().is_some_and(|gb| gb.host.loaded()) {
-                        self.phase = Phase::Playing;
-                        self.first_draws = 0;
-                        self.stamp = self.stamp.wrapping_add(1);
-                        self.start_audio();
-                        self.publish();
+                        self.resume();
                     } else {
                         self.refresh_list();
                     }
@@ -760,6 +824,7 @@ impl GamePlugin for GameBoyLive {
                     self.start_named(&name);
                 }
             }
+            Phase::Paused => {}
         }
         GameRequest::None
     }
@@ -818,10 +883,11 @@ impl GamePlugin for GameBoyLive {
     where
         D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes,
     {
-        if self.phase == Phase::Playing {
-            return false;
+        match self.phase {
+            Phase::Playing => return false,
+            Phase::Paused => emu_menu::render(target, self.menu.sel, self.levels),
+            _ => self.draw_menu(target),
         }
-        self.draw_menu(target);
         true
     }
 

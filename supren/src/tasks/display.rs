@@ -18,7 +18,7 @@ use crate::tasks::usb_serial::hid_buttons;
 use crate::{CPU_STATE, TOTAL_CORES, TOTAL_TASKS};
 use core::future::Future;
 use core::mem::MaybeUninit;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU16, Ordering};
 use embassy_rp::pwm::{Config as PwmConfig, Pwm};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -83,6 +83,11 @@ fn strip_height(remaining: i32, taper: bool) -> i32 {
         r => r,
     }
 }
+
+/// Volume (percent) the audio task plays at instead of the saved setting,
+/// while an emulator menu previews it; `NO_VOLUME_OVERRIDE` otherwise.
+pub static VOLUME_OVERRIDE: AtomicU16 = AtomicU16::new(NO_VOLUME_OVERRIDE);
+pub const NO_VOLUME_OVERRIDE: u16 = u16::MAX;
 
 /// Builds a PWM config for a backlight brightness percentage (0–100).
 /// `compare_b = brightness * 75` maps 0 → off and 100 → `BL_TOP + 1` (full on).
@@ -265,6 +270,7 @@ async fn display_task_impl(
     let snapshot = get_cached_app_cache();
     let mut settings = snapshot.global_settings;
     backlight.set_config(&backlight_config(settings.backlight));
+    let mut applied_backlight = settings.backlight;
     apply_cache_snapshot(&mut renderer, &snapshot);
     let initial_rate_millihz = u32::from(settings.target_fps.max(1)) * 1_000;
     let mut cadence = FrameCadence::new(initial_rate_millihz);
@@ -376,6 +382,7 @@ async fn display_task_impl(
             false
         };
         let hid_outputs_updated = renderer.update_hid_outputs(hid_axes(), hid_buttons());
+        renderer.update_switches(crate::tasks::crsf::switches());
         let track_time_updated = renderer.update_track_time(
             TRACK_FRAMES.load(core::sync::atomic::Ordering::Relaxed) / 44_100,
             TRACK_LENGTH_S.load(core::sync::atomic::Ordering::Relaxed),
@@ -509,13 +516,20 @@ async fn display_task_impl(
         if cache_changed {
             last_cache_version = current_version;
             let snapshot = get_cached_app_cache();
-            let new_settings = snapshot.global_settings;
-            if new_settings.backlight != settings.backlight {
-                backlight.set_config(&backlight_config(new_settings.backlight));
-            }
-            settings = new_settings;
+            settings = snapshot.global_settings;
             apply_cache_snapshot(&mut renderer, &snapshot);
         }
+        // An emulator menu's unsaved levels apply live.
+        let level_override = renderer.level_override();
+        let live_backlight = level_override.map_or(settings.backlight, |l| l.backlight);
+        if live_backlight != applied_backlight {
+            backlight.set_config(&backlight_config(live_backlight));
+            applied_backlight = live_backlight;
+        }
+        VOLUME_OVERRIDE.store(
+            level_override.map_or(NO_VOLUME_OVERRIDE, |l| u16::from(l.volume)),
+            Ordering::Relaxed,
+        );
 
         let effective_rate_millihz = renderer
             .preferred_game_frame_rate_millihz()

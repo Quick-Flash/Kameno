@@ -8,6 +8,7 @@
 pub mod board;
 pub mod controls;
 pub mod display;
+pub mod emu_menu;
 pub mod game_theme;
 pub mod initials;
 pub mod menu_nav;

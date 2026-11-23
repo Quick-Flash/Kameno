@@ -15,8 +15,8 @@ use supren_protocol::{EntityValue, ProtocolSettings};
 //                 animation_time_ms, overclock_preset, stick_mode, theme = 9 fields
 // active_profile/profiles index now lives in _SelectionState (auto-generated).
 const GS_COUNT: usize = 9;
-// Profile: name, four trim offsets = 5 fields
-const PROFILE_COUNT: usize = 5;
+// Profile: name, four trim offsets, 16 channel sources = 21 fields
+const PROFILE_COUNT: usize = 21;
 // _SelectionState: profiles = 1 field
 const SELECTION_COUNT: usize = 1;
 

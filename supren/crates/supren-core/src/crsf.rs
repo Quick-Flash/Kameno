@@ -9,7 +9,7 @@
 //! Wire format and behavior follow ExpressLRS source (ground truth for what the
 //! module accepts); see `docs/elrs-repo-review.md`.
 
-use crate::settings::{ArmSwitch, StickMode};
+use crate::settings::{ARM_CHANNEL, ChannelSource, MAPPED_CHANNELS, StickMode};
 
 pub const SYNC: u8 = 0xC8;
 pub const ADDR_BROADCAST: u8 = 0x00;
@@ -49,7 +49,7 @@ pub const CHANNEL_COUNT: usize = 16;
 pub const STATUS_ARM_ON_CH5: u8 = 1 << 1;
 
 /// Switch positions packed 2 bits per slot: slots 0-3 two-position switches,
-/// 4-7 three-position. Slot n drives CH6 + n.
+/// 4-7 three-position (`ChannelSource::switch_slot`).
 pub const SWITCH_SLOTS: usize = 8;
 pub const SWITCH_ABSENT: u8 = 0;
 pub const SWITCH_LOW: u8 = 1;
@@ -103,11 +103,11 @@ pub fn channel_from_axis(axis: i16) -> u16 {
     (i32::from(CHANNEL_MID) + rounded).clamp(i32::from(CHANNEL_MIN), i32::from(CHANNEL_MAX)) as u16
 }
 
-/// Step 1 hardcoded mapping, AETR: roll, pitch, throttle, yaw; rest centered.
-/// `axes` as `StickMode::sticks`: `[left x, left y, right x, right y]`.
-/// Throttle stays bipolar so stick bottom is channel minimum.
+/// Stick channel values in `ChannelSource::axis` order: roll, pitch,
+/// throttle, yaw. `axes` as `StickMode::sticks`: `[left x, left y, right x,
+/// right y]`. Throttle stays bipolar so stick bottom is channel minimum.
 #[inline(always)]
-pub fn channels_from_axes(mode: StickMode, axes: [i16; 4]) -> [u16; CHANNEL_COUNT] {
+pub fn stick_channels(mode: StickMode, axes: [i16; 4]) -> [u16; 4] {
     let [lx, ly, rx, ry] = axes;
     let (throttle, pitch) = match mode {
         StickMode::Mode1 | StickMode::Mode3 => (ry, ly),
@@ -117,12 +117,12 @@ pub fn channels_from_axes(mode: StickMode, axes: [i16; 4]) -> [u16; CHANNEL_COUN
         StickMode::Mode1 | StickMode::Mode2 => (lx, rx),
         StickMode::Mode3 | StickMode::Mode4 => (rx, lx),
     };
-    let mut channels = [CHANNEL_MID; CHANNEL_COUNT];
-    channels[0] = channel_from_axis(roll);
-    channels[1] = channel_from_axis(pitch);
-    channels[2] = channel_from_axis(throttle);
-    channels[3] = channel_from_axis(yaw);
-    channels
+    [
+        channel_from_axis(roll),
+        channel_from_axis(pitch),
+        channel_from_axis(throttle),
+        channel_from_axis(yaw),
+    ]
 }
 
 #[inline(always)]
@@ -130,38 +130,55 @@ pub fn switch_code(switches: u32, slot: usize) -> u8 {
     (switches >> (slot * 2)) as u8 & 3
 }
 
-/// CH5 arm, CH6-CH13 switch slots; an absent switch sends center.
+/// The channels frame: each channel from its source in `map`; CH5 is arm.
+/// Unassigned channels and absent switches are centered.
 #[inline(always)]
-pub fn set_aux_channels(channels: &mut [u16; CHANNEL_COUNT], armed: bool, switches: u32) {
-    channels[4] = if armed { CHANNEL_MAX } else { CHANNEL_MIN };
-    for slot in 0..SWITCH_SLOTS {
-        channels[5 + slot] = match switch_code(switches, slot) {
-            SWITCH_LOW => CHANNEL_MIN,
-            SWITCH_HIGH => CHANNEL_MAX,
-            _ => CHANNEL_MID,
+pub fn map_channels(
+    map: &[ChannelSource; MAPPED_CHANNELS],
+    sticks: [u16; 4],
+    armed: bool,
+    switches: u32,
+) -> [u16; CHANNEL_COUNT] {
+    let mut channels = [CHANNEL_MID; CHANNEL_COUNT];
+    for (index, (channel, source)) in channels.iter_mut().zip(map).enumerate() {
+        *channel = if index == ARM_CHANNEL {
+            if armed { CHANNEL_MAX } else { CHANNEL_MIN }
+        } else if let Some(axis) = source.axis() {
+            sticks.get(axis).copied().unwrap_or(CHANNEL_MID)
+        } else if let Some(slot) = source.switch_slot() {
+            match switch_code(switches, slot) {
+                SWITCH_LOW => CHANNEL_MIN,
+                SWITCH_HIGH => CHANNEL_MAX,
+                _ => CHANNEL_MID,
+            }
+        } else {
+            CHANNEL_MID
         };
     }
+    channels
 }
 
-impl ArmSwitch {
-    /// Switch slot, see `SWITCH_SLOTS`.
-    pub fn slot(self) -> Option<usize> {
-        match self {
-            Self::None => None,
-            Self::TwoPos1 => Some(0),
-            Self::TwoPos2 => Some(1),
-            Self::TwoPos3 => Some(2),
-            Self::TwoPos4 => Some(3),
-            Self::ThreePos1 => Some(4),
-            Self::ThreePos2 => Some(5),
-            Self::ThreePos3 => Some(6),
-            Self::ThreePos4 => Some(7),
-        }
-    }
+/// `map` packed 4 bits per channel, CH1 lowest, for the send interrupt.
+#[inline(always)]
+pub fn pack_map(map: &[ChannelSource; MAPPED_CHANNELS]) -> u64 {
+    map.iter().enumerate().fold(0, |packed, (index, &source)| {
+        packed | u64::from(source as u8 & 0xf) << (index * 4)
+    })
+}
 
-    /// Arm switch position; `None` when unset or not fitted.
+#[inline(always)]
+pub fn unpack_map(packed: u64) -> [ChannelSource; MAPPED_CHANNELS] {
+    let mut map = [ChannelSource::None; MAPPED_CHANNELS];
+    for (index, source) in map.iter_mut().enumerate() {
+        *source = ChannelSource::from_u8((packed >> (index * 4)) as u8 & 0xf);
+    }
+    map
+}
+
+impl ChannelSource {
+    /// Arm switch position; `None` when not a switch or not fitted.
     pub fn is_on(self, switches: u32) -> Option<bool> {
-        match switch_code(switches, self.slot()?) {
+        match switch_code(switches, self.switch_slot()?) {
             SWITCH_ABSENT => None,
             code => Some(code == SWITCH_HIGH),
         }
@@ -851,29 +868,55 @@ mod tests {
     }
 
     #[test]
-    fn mode2_maps_aetr() {
-        let channels = channels_from_axes(StickMode::Mode2, [-32767, 32767, 32767, 0]);
-        assert_eq!(
-            &channels[..4],
-            &[CHANNEL_MAX, CHANNEL_MID, CHANNEL_MAX, 173]
-        );
-        assert!(channels[4..].iter().all(|&c| c == CHANNEL_MID));
+    fn mode2_sticks_are_aetr() {
+        let sticks = stick_channels(StickMode::Mode2, [-32767, 32767, 32767, 0]);
+        assert_eq!(sticks, [CHANNEL_MAX, CHANNEL_MID, CHANNEL_MAX, 173]);
+    }
+
+    fn default_map() -> [ChannelSource; MAPPED_CHANNELS] {
+        crate::settings::Profile::const_default().channels.sources()
     }
 
     #[test]
-    fn aux_channels_carry_arm_and_switches() {
-        let mut channels = [CHANNEL_MID; CHANNEL_COUNT];
+    fn default_map_keeps_the_fixed_layout() {
+        let sticks = [200, 300, 400, 500];
         // two-pos 1 high, two-pos 2 low, three-pos 1 middle, rest absent.
         let switches = SWITCH_HIGH as u32 | (SWITCH_LOW as u32) << 2 | (SWITCH_MIDDLE as u32) << 8;
-        set_aux_channels(&mut channels, true, switches);
+        let channels = map_channels(&default_map(), sticks, true, switches);
+        assert_eq!(&channels[..4], &sticks);
         assert_eq!(channels[4], CHANNEL_MAX);
         assert_eq!(&channels[5..8], &[CHANNEL_MAX, CHANNEL_MIN, CHANNEL_MID]);
-        assert_eq!(channels[9], CHANNEL_MID);
-        assert_eq!(ArmSwitch::TwoPos1.is_on(switches), Some(true));
-        assert_eq!(ArmSwitch::TwoPos2.is_on(switches), Some(false));
-        assert_eq!(ArmSwitch::ThreePos1.is_on(switches), Some(false));
-        assert_eq!(ArmSwitch::TwoPos3.is_on(switches), None);
-        assert_eq!(ArmSwitch::None.is_on(switches), None);
+        assert!(channels[8..].iter().all(|&c| c == CHANNEL_MID));
+        let channels = map_channels(&default_map(), sticks, false, switches);
+        assert_eq!(channels[4], CHANNEL_MIN);
+    }
+
+    #[test]
+    fn remapped_channels_follow_their_sources_and_ch5_stays_arm() {
+        let mut map = [ChannelSource::None; MAPPED_CHANNELS];
+        map[0] = ChannelSource::Throttle;
+        map[2] = ChannelSource::Roll;
+        map[4] = ChannelSource::Yaw; // not a switch: CH5 is still arm
+        map[15] = ChannelSource::TwoPos2;
+        let channels = map_channels(&map, [200, 300, 400, 500], false, (SWITCH_HIGH as u32) << 2);
+        assert_eq!(channels[0], 400);
+        assert_eq!(channels[1], CHANNEL_MID);
+        assert_eq!(channels[2], 200);
+        assert_eq!(channels[4], CHANNEL_MIN);
+        assert_eq!(channels[15], CHANNEL_MAX);
+        assert_eq!(unpack_map(pack_map(&map)), map);
+        assert_eq!(unpack_map(pack_map(&default_map())), default_map());
+    }
+
+    #[test]
+    fn arm_switch_reads_its_slot() {
+        let switches = SWITCH_HIGH as u32 | (SWITCH_LOW as u32) << 2 | (SWITCH_MIDDLE as u32) << 8;
+        assert_eq!(ChannelSource::TwoPos1.is_on(switches), Some(true));
+        assert_eq!(ChannelSource::TwoPos2.is_on(switches), Some(false));
+        assert_eq!(ChannelSource::ThreePos1.is_on(switches), Some(false));
+        assert_eq!(ChannelSource::TwoPos3.is_on(switches), None);
+        assert_eq!(ChannelSource::None.is_on(switches), None);
+        assert_eq!(ChannelSource::Roll.is_on(switches), None);
     }
 
     #[test]

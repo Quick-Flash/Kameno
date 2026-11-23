@@ -28,10 +28,12 @@ use crate::{
     input::{ButtonAction, GameControls, RawButtons},
     plugin::{GameData, GamePlugin, GameRequest, SessionContext, StripBuf},
     ui::{
+        MenuNav,
         display::{
             ACCENT_TITLE, BODY_FONT, DISPLAY_HEIGHT, DISPLAY_WIDTH, TOKYO_BG, TOKYO_COMMENT,
             TOKYO_FG,
         },
+        emu_menu::{self, EmuMenuAction, Levels},
         game_theme::{draw_title_text, fill},
     },
 };
@@ -52,6 +54,8 @@ enum Phase {
     List,
     Message(&'static str),
     Playing,
+    /// The emulator menu is open; the machine is stopped.
+    Paused,
 }
 
 /// NES page cache: the measured 64 KiB candidate.
@@ -85,6 +89,9 @@ pub struct NesLive {
     stamp: u32,
     wake_audio: bool,
     audio_live: bool,
+    /// Volume and backlight shown by the menu (`GamesHost::set_levels`).
+    pub(crate) levels: Levels,
+    menu: MenuNav,
     /// Zeroed and reset by `init_empty`; a running machine borrows from it.
     storage: MaybeUninit<Storage>,
 }
@@ -120,6 +127,8 @@ impl NesLive {
                 stamp: 0,
                 wake_audio: false,
                 audio_live: false,
+                levels: Levels { volume: 0, backlight: 0 },
+                menu: MenuNav::new(),
             } in_place { storage });
             let storage = core::ptr::addr_of_mut!((*destination).storage).cast::<Storage>();
             // SAFETY: zero bytes are valid `Storage` (see its docs); `reset`
@@ -375,6 +384,51 @@ impl NesLive {
         }
     }
 
+    /// The selected level row and the menu's levels, while the menu is
+    /// open on a level row.
+    #[no_panic]
+    pub(crate) fn menu_levels(&self) -> Option<(usize, Levels)> {
+        if self.phase != Phase::Paused {
+            return None;
+        }
+        emu_menu::level_row(&self.menu).map(|row| (row, self.levels))
+    }
+
+    /// Opens the emulator menu, stopping the machine and its sound.
+    #[no_panic]
+    fn pause(&mut self) {
+        let vm_slot = self.vm_slot();
+        runner::RUNNER.revoke(vm_slot.as_mut_ptr());
+        if self.audio_live {
+            crate::gameboy::audio::stop();
+            self.audio_live = false;
+        }
+        runner::BUTTONS.store(0, SeqCst);
+        self.menu.reset();
+        self.phase = Phase::Paused;
+        self.stamp = self.stamp.wrapping_add(1);
+    }
+
+    /// Closes the menu and runs the machine again.
+    #[no_panic]
+    fn resume(&mut self) {
+        let storage = self.storage.as_ptr();
+        // SAFETY: `init_empty` initialized `storage`, which stays put for
+        // the session's life (built in place); the machine borrows the ring
+        // shared too, and `drop_vm` stops the stream before it is lent again.
+        let ring = unsafe { &*core::ptr::addr_of!((*storage).scratch.audio) };
+        crate::gameboy::audio::start(ring);
+        self.audio_live = true;
+        self.wake_audio = true;
+        self.phase = Phase::Playing;
+        self.draw_frame = None;
+        self.first_draws = 0;
+        self.stamp = self.stamp.wrapping_add(1);
+        // The runner keeps the profiler it was first published with.
+        let vm_slot = self.vm_slot();
+        runner::RUNNER.publish(vm_slot.as_mut_ptr());
+    }
+
     #[no_panic]
     fn leave(&mut self) -> GameRequest {
         if self.running && !self.save_battery() {
@@ -451,7 +505,7 @@ impl NesLive {
                     }
                 }
             }
-            Phase::Playing => {}
+            Phase::Playing | Phase::Paused => {}
         }
         draw_text(
             target,
@@ -550,10 +604,30 @@ impl GamePlugin for NesLive {
         match self.phase {
             Phase::Playing => {
                 if c.center == ButtonAction::Pressed {
-                    return (true, self.leave());
+                    self.pause();
+                    return (true, GameRequest::None);
                 }
                 runner::BUTTONS.store(controller_buttons(c.raw), SeqCst);
                 (false, GameRequest::None)
+            }
+            Phase::Paused => {
+                let before = self.menu.sel;
+                let request = match emu_menu::handle_input(c, &mut self.menu, &mut self.levels) {
+                    Some(EmuMenuAction::Resume) => {
+                        self.resume();
+                        GameRequest::None
+                    }
+                    Some(EmuMenuAction::Quit) => self.leave(),
+                    // `levels` changed; the renderer previews it, and saves
+                    // it when the row is left.
+                    Some(EmuMenuAction::Volume(_) | EmuMenuAction::Backlight(_)) => {
+                        GameRequest::None
+                    }
+                    None if self.menu.sel == before => return (false, GameRequest::None),
+                    None => GameRequest::None,
+                };
+                self.stamp = self.stamp.wrapping_add(1);
+                (true, request)
             }
             Phase::List => {
                 if c.cancel_pressed() {
@@ -616,6 +690,7 @@ impl GamePlugin for NesLive {
                 self.stamp = self.stamp.wrapping_add(1);
                 super::diag::tick(self.current.as_str());
             }
+            Phase::Paused => {}
         }
         GameRequest::None
     }
@@ -682,10 +757,11 @@ impl GamePlugin for NesLive {
     where
         D: DrawTarget<Color = Rgb444> + supren_render::RawPixelBytes,
     {
-        if self.phase == Phase::Playing {
-            return false;
+        match self.phase {
+            Phase::Playing => return false,
+            Phase::Paused => emu_menu::render(target, self.menu.sel, self.levels),
+            _ => self.render_menu(target),
         }
-        self.render_menu(target);
         true
     }
 
@@ -836,10 +912,14 @@ mod control_tests {
     use super::*;
 
     #[test]
-    fn center_press_leaves_gameplay_without_back_button() {
+    fn center_opens_the_menu_whose_items_resume_adjust_and_quit() {
         let mut live = NesLive::empty();
         live.phase = Phase::Playing;
-        let controls = GameControls {
+        live.levels = Levels {
+            volume: 25,
+            backlight: 80,
+        };
+        let center = GameControls {
             center: ButtonAction::Pressed,
             raw: RawButtons {
                 center: true,
@@ -847,9 +927,37 @@ mod control_tests {
             },
             ..GameControls::default()
         };
+        let press = |c: GameControls| GameControls {
+            raw: RawButtons::default(),
+            ..c
+        };
+        let down = press(GameControls {
+            down: ButtonAction::Pressed,
+            ..GameControls::default()
+        });
+        let right = press(GameControls {
+            right: ButtonAction::Pressed,
+            ..GameControls::default()
+        });
         let mut data = GameData::<NesLive>::default();
-        let (changed, request) = live.handle_input(&controls, &mut data);
+        let (changed, request) = live.handle_input(&center, &mut data);
         assert!(changed);
+        assert!(matches!(request, GameRequest::None));
+        assert!(matches!(live.phase, Phase::Paused));
+
+        live.handle_input(&down, &mut data);
+        live.handle_input(&right, &mut data);
+        live.handle_input(&down, &mut data);
+        live.handle_input(&right, &mut data);
+        assert_eq!(
+            live.levels,
+            Levels {
+                volume: 30,
+                backlight: 85
+            }
+        );
+        live.handle_input(&down, &mut data);
+        let (_, request) = live.handle_input(&center, &mut data);
         assert!(matches!(request, GameRequest::Quit));
     }
 

@@ -143,7 +143,136 @@ impl CrsfBaud {
     }
 }
 
-/// Switch that arms (receiver CH5). Armed while the switch is high.
+/// What drives one ELRS channel: a stick axis (after the stick mode), a
+/// switch, or nothing (center). On CH5 it is the arm switch: armed while
+/// the switch is high.
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard::experimental::max_size::MaxSize,
+    supren_protocol::Protocol,
+)]
+#[repr(u8)]
+pub enum ChannelSource {
+    None = 0,
+    Roll = 1,
+    Pitch = 2,
+    Throttle = 3,
+    Yaw = 4,
+    TwoPos1 = 5,
+    TwoPos2 = 6,
+    TwoPos3 = 7,
+    TwoPos4 = 8,
+    ThreePos1 = 9,
+    ThreePos2 = 10,
+    ThreePos3 = 11,
+    ThreePos4 = 12,
+}
+
+impl ChannelSource {
+    /// Every source, in `repr` order.
+    pub const ALL: [ChannelSource; 13] = [
+        Self::None,
+        Self::Roll,
+        Self::Pitch,
+        Self::Throttle,
+        Self::Yaw,
+        Self::TwoPos1,
+        Self::TwoPos2,
+        Self::TwoPos3,
+        Self::TwoPos4,
+        Self::ThreePos1,
+        Self::ThreePos2,
+        Self::ThreePos3,
+        Self::ThreePos4,
+    ];
+
+    /// Source from its `repr`; out of range is `None`.
+    #[no_panic]
+    pub fn from_u8(value: u8) -> Self {
+        Self::ALL
+            .get(usize::from(value))
+            .copied()
+            .unwrap_or(Self::None)
+    }
+
+    /// Stick axis in `crsf::channels_from_axes` order (roll, pitch,
+    /// throttle, yaw).
+    #[no_panic]
+    pub fn axis(self) -> Option<usize> {
+        match self {
+            Self::Roll => Some(0),
+            Self::Pitch => Some(1),
+            Self::Throttle => Some(2),
+            Self::Yaw => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Switch slot, see `crsf::SWITCH_SLOTS`: 2-position switches 0-3,
+    /// then 3-position switches 4-7.
+    #[no_panic]
+    pub fn switch_slot(self) -> Option<usize> {
+        match self as u8 {
+            v @ 5..=12 => Some(usize::from(v - 5)),
+            _ => None,
+        }
+    }
+
+    /// The source on stick axis `axis` (`axis` order).
+    #[no_panic]
+    pub fn from_axis(axis: usize) -> Self {
+        match axis {
+            0 => Self::Roll,
+            1 => Self::Pitch,
+            2 => Self::Throttle,
+            3 => Self::Yaw,
+            _ => Self::None,
+        }
+    }
+
+    /// The source on switch slot `slot`.
+    #[no_panic]
+    pub fn from_switch_slot(slot: usize) -> Self {
+        if slot < 8 {
+            Self::from_u8(slot as u8 + 5)
+        } else {
+            Self::None
+        }
+    }
+
+    /// Short name for the channel list.
+    #[no_panic]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "-",
+            Self::Roll => "Roll",
+            Self::Pitch => "Pitch",
+            Self::Throttle => "Throttle",
+            Self::Yaw => "Yaw",
+            Self::TwoPos1 => "2-pos SW1",
+            Self::TwoPos2 => "2-pos SW2",
+            Self::TwoPos3 => "2-pos SW3",
+            Self::TwoPos4 => "2-pos SW4",
+            Self::ThreePos1 => "3-pos SW1",
+            Self::ThreePos2 => "3-pos SW2",
+            Self::ThreePos3 => "3-pos SW3",
+            Self::ThreePos4 => "3-pos SW4",
+        }
+    }
+}
+
+/// ELRS channels the map assigns.
+pub const MAPPED_CHANNELS: usize = 16;
+/// CH5 (index 4): always the arm channel; its source is the arm switch.
+pub const ARM_CHANNEL: usize = 4;
+
+/// Source of each ELRS channel, CH1-CH16.
 #[derive(
     Copy,
     Clone,
@@ -152,20 +281,82 @@ impl CrsfBaud {
     serde::Serialize,
     serde::Deserialize,
     postcard::experimental::max_size::MaxSize,
-    supren_protocol::Protocol,
 )]
-#[repr(u8)]
-pub enum ArmSwitch {
-    None = 0,
-    TwoPos1 = 1,
-    TwoPos2 = 2,
-    TwoPos3 = 3,
-    TwoPos4 = 4,
-    ThreePos1 = 5,
-    ThreePos2 = 6,
-    ThreePos3 = 7,
-    ThreePos4 = 8,
+#[repr(C)]
+pub struct ChannelMap {
+    pub ch1: ChannelSource,
+    pub ch2: ChannelSource,
+    pub ch3: ChannelSource,
+    pub ch4: ChannelSource,
+    pub ch5: ChannelSource,
+    pub ch6: ChannelSource,
+    pub ch7: ChannelSource,
+    pub ch8: ChannelSource,
+    pub ch9: ChannelSource,
+    pub ch10: ChannelSource,
+    pub ch11: ChannelSource,
+    pub ch12: ChannelSource,
+    pub ch13: ChannelSource,
+    pub ch14: ChannelSource,
+    pub ch15: ChannelSource,
+    pub ch16: ChannelSource,
 }
+
+impl ChannelMap {
+    /// Sources in channel order.
+    #[no_panic]
+    pub fn sources(&self) -> [ChannelSource; MAPPED_CHANNELS] {
+        [
+            self.ch1, self.ch2, self.ch3, self.ch4, self.ch5, self.ch6, self.ch7, self.ch8,
+            self.ch9, self.ch10, self.ch11, self.ch12, self.ch13, self.ch14, self.ch15, self.ch16,
+        ]
+    }
+
+    /// Sets channel `index` (0 = CH1); out of range does nothing.
+    #[no_panic]
+    pub fn set(&mut self, index: usize, source: ChannelSource) {
+        let slot = match index {
+            0 => &mut self.ch1,
+            1 => &mut self.ch2,
+            2 => &mut self.ch3,
+            3 => &mut self.ch4,
+            4 => &mut self.ch5,
+            5 => &mut self.ch6,
+            6 => &mut self.ch7,
+            7 => &mut self.ch8,
+            8 => &mut self.ch9,
+            9 => &mut self.ch10,
+            10 => &mut self.ch11,
+            11 => &mut self.ch12,
+            12 => &mut self.ch13,
+            13 => &mut self.ch14,
+            14 => &mut self.ch15,
+            15 => &mut self.ch16,
+            _ => return,
+        };
+        *slot = source;
+    }
+}
+
+/// Setting names of CH1-CH16 in the `Profile` entity.
+pub const CHANNEL_SETTING_NAMES: [&str; MAPPED_CHANNELS] = [
+    "channels.ch1",
+    "channels.ch2",
+    "channels.ch3",
+    "channels.ch4",
+    "channels.ch5",
+    "channels.ch6",
+    "channels.ch7",
+    "channels.ch8",
+    "channels.ch9",
+    "channels.ch10",
+    "channels.ch11",
+    "channels.ch12",
+    "channels.ch13",
+    "channels.ch14",
+    "channels.ch15",
+    "channels.ch16",
+];
 
 define_settings! {
     pub struct GlobalSettings {
@@ -188,6 +379,26 @@ define_settings! {
             pitch: i16 = 0 in -100..=100,
             yaw: i16 = 0 in -100..=100,
             throttle: i16 = 0 in -100..=100,
+        },
+        // Appended last: stored profiles load with these defaults, the
+        // layout before per-profile channel maps.
+        channels: ChannelMap {
+            ch1: ChannelSource = ChannelSource::Roll,
+            ch2: ChannelSource = ChannelSource::Pitch,
+            ch3: ChannelSource = ChannelSource::Throttle,
+            ch4: ChannelSource = ChannelSource::Yaw,
+            ch5: ChannelSource = ChannelSource::None,
+            ch6: ChannelSource = ChannelSource::TwoPos1,
+            ch7: ChannelSource = ChannelSource::TwoPos2,
+            ch8: ChannelSource = ChannelSource::TwoPos3,
+            ch9: ChannelSource = ChannelSource::TwoPos4,
+            ch10: ChannelSource = ChannelSource::ThreePos1,
+            ch11: ChannelSource = ChannelSource::ThreePos2,
+            ch12: ChannelSource = ChannelSource::ThreePos3,
+            ch13: ChannelSource = ChannelSource::ThreePos4,
+            ch14: ChannelSource = ChannelSource::None,
+            ch15: ChannelSource = ChannelSource::None,
+            ch16: ChannelSource = ChannelSource::None,
         },
     }
 

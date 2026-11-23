@@ -143,6 +143,27 @@ impl GamesHost {
         }
     }
 
+    /// Feeds the current volume and backlight to the emulators' menu.
+    #[no_panic]
+    pub fn set_levels(&mut self, levels: crate::ui::emu_menu::Levels) {
+        match &mut self.active {
+            ActiveGame::GameBoy(live) => live.levels = levels,
+            ActiveGame::NES(live) => live.levels = levels,
+            _ => {}
+        }
+    }
+
+    /// The level row an open emulator menu has selected, with the levels it
+    /// shows (and the caller previews); `None` off those rows.
+    #[no_panic]
+    pub fn menu_levels(&self) -> Option<(usize, crate::ui::emu_menu::Levels)> {
+        match &self.active {
+            ActiveGame::GameBoy(live) => live.menu_levels(),
+            ActiveGame::NES(live) => live.menu_levels(),
+            _ => None,
+        }
+    }
+
     // ── Strip rendering bridge ─────────────────────────────────────────
 
     /// Render one strip of the active game via the embedded-graphics

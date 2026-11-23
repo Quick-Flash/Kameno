@@ -765,7 +765,7 @@ impl CalibrationWizard {
             let source = self.stick_sources[axis].unwrap_or_else(|| {
                 (0..4)
                     .filter(|source| !self.stick_sources.contains(&Some(*source)))
-                    .max_by_key(|source| values[*source].abs_diff(center))
+                    .max_by_key(|source| values[*source & 3].abs_diff(center))
                     .unwrap_or(0)
             }) & 3;
             let side = if values[source] < center { -1 } else { 1 };
@@ -793,7 +793,7 @@ impl CalibrationWizard {
                     (0..4)
                         .filter(|source| !self.stick_sources.contains(&Some(*source)))
                         .max_by_key(|source| {
-                            values[*source].abs_diff(self.result.sticks.axes[axis].center)
+                            values[*source & 3].abs_diff(self.result.sticks.axes[axis].center)
                         })
                         .unwrap_or(0)
                 }));

@@ -42,7 +42,7 @@ impl Line {
         }
     }
     #[no_panic]
-    fn put(&mut self, text: &str) -> &mut Self {
+    pub(super) fn put(&mut self, text: &str) -> &mut Self {
         for byte in text.bytes() {
             self.byte(if byte.is_ascii() { byte } else { b'?' });
         }
@@ -71,7 +71,7 @@ impl Line {
         self
     }
     #[no_panic]
-    fn put_u32(&mut self, value: u32) -> &mut Self {
+    pub(super) fn put_u32(&mut self, value: u32) -> &mut Self {
         self.put_u32_zero_padded(value, 0)
     }
     #[no_panic]
@@ -113,22 +113,25 @@ fn warning(menu: &ElrsMenu) -> Option<&[u8]> {
     (menu.flags > 3 && !menu.message().is_empty()).then(|| menu.message())
 }
 
-/// Status page items: the settings button, then the header's Back.
-pub const STATUS_ITEMS: usize = 2;
-pub const STATUS_SETTINGS: usize = 0;
-pub const STATUS_BACK: usize = 1;
+/// Status page items: the channels and settings buttons, then the
+/// header's Back.
+pub const STATUS_ITEMS: usize = 3;
+pub const STATUS_CHANNELS: usize = 0;
+pub const STATUS_SETTINGS: usize = 1;
+pub const STATUS_BACK: usize = 2;
 
-/// The status page's Module settings button: `locked` while armed.
+/// A status page button at `x`, `w` wide: `locked` while armed.
 #[no_panic]
 fn settings_button<D: RawPixelBytes>(
     display: &mut D,
     glyph_cache: &mut common::GlyphCache,
     win: Window,
+    (x, w, label): (i32, i32, &str),
     focused: bool,
     locked: bool,
 ) {
     let t = theme();
-    let (x, y, w, h) = (9, 268, 222, 30);
+    let (y, h) = (268, 30);
     if focused {
         widgets::focus_box(display, win, x, y, w, h, t.radius);
     } else {
@@ -140,15 +143,7 @@ fn settings_button<D: RawPixelBytes>(
     } else {
         ink
     };
-    widgets::text(
-        display,
-        glyph_cache,
-        win,
-        font,
-        (x + 8, y + 7),
-        "Module settings",
-        ink,
-    );
+    widgets::text(display, glyph_cache, win, font, (x + 8, y + 7), label, ink);
     let right = if locked { "locked" } else { ">" };
     widgets::text_right(
         display,
@@ -212,6 +207,16 @@ pub fn render_status<D: RawPixelBytes>(
         display,
         glyph_cache,
         win,
+        (9, 110, "Channels"),
+        selected == STATUS_CHANNELS,
+        // Opens while armed too, to look; changes are locked there.
+        false,
+    );
+    settings_button(
+        display,
+        glyph_cache,
+        win,
+        (121, 110, "Module"),
         selected == STATUS_SETTINGS,
         armed_now,
     );

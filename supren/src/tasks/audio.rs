@@ -85,7 +85,10 @@ async fn audio_task_impl(
         replies,
         I2sOut::new(i2s),
         || handle.update_stats(),
-        || get_cached_global_settings().volume,
+        || {
+            let preview = super::display::VOLUME_OVERRIDE.load(Ordering::Relaxed);
+            u8::try_from(preview).unwrap_or_else(|_| get_cached_global_settings().volume)
+        },
     )
     .await;
 }

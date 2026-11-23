@@ -17,7 +17,8 @@
 //! arming, and forwards configuration frames to the display task's ELRS menu.
 //!
 //! Arming always rides CH5 (status byte flag `ARM_ON_CH5`), which ELRS 3 and
-//! 4 both honor. Switches drive CH6-CH13.
+//! 4 both honor; the active profile's CH5 source is the arm switch. Its
+//! channel map (`ChannelMap`) routes sticks and switches to the rest.
 
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 
@@ -33,13 +34,14 @@ use supren_core::crsf_link::{
     ArmLatch, ControlFrame, ControlSlot, Session, Transport, inputs_fresh,
 };
 use supren_core::io::Switches;
-use supren_core::settings::StickMode;
+use supren_core::settings::{ChannelSource, MAPPED_CHANNELS, StickMode};
 use supren_core::{ThreePosSwitchPosition, TwoPosSwitchPosition};
 use task_runtime::periodic_task;
 use task_runtime::task_handle::TaskHandle;
 
 use crate::board_settings::{
-    get_cached__selection, get_cached_elrs_settings, get_cached_global_settings,
+    get_cached__selection, get_cached_active_profiles, get_cached_elrs_settings,
+    get_cached_global_settings,
 };
 
 /// Stick data older than this is a fault: disarm, then stop sending.
@@ -66,6 +68,9 @@ static SWITCHES: AtomicU32 = AtomicU32::new(0);
 static ARM_STATE: AtomicU8 = AtomicU8::new(0);
 
 static STICK_MODE: AtomicU8 = AtomicU8::new(StickMode::Mode2 as u8);
+/// Active profile's channel map, `crsf::pack_map`, CH1-CH8 then CH9-CH16.
+static MAP_LO: AtomicU32 = AtomicU32::new(0);
+static MAP_HI: AtomicU32 = AtomicU32::new(0);
 static DEFAULT_PERIOD_US: AtomicU32 = AtomicU32::new(1000);
 static MODULE_PERIOD_US: AtomicU32 = AtomicU32::new(0);
 static SYNC_AT: AtomicU32 = AtomicU32::new(0);
@@ -173,6 +178,25 @@ pub fn publish_switches<const N2: usize, const N3: usize>(
         SWITCH_AT.store(timer_now(), Ordering::Release);
         HAVE_SWITCHES.store(true, Ordering::Release);
     }
+}
+
+/// Switch positions, `crsf::SWITCH_SLOTS` packing, for the channels page.
+pub fn switches() -> u32 {
+    SWITCHES.load(Ordering::Relaxed)
+}
+
+/// Publishes the active profile's channel map to the send interrupt.
+fn store_map() {
+    let packed = crsf::pack_map(&get_cached_active_profiles().channels.sources());
+    MAP_LO.store(packed as u32, Ordering::Relaxed);
+    MAP_HI.store((packed >> 32) as u32, Ordering::Relaxed);
+}
+
+#[inline(always)]
+fn channel_map() -> [ChannelSource; MAPPED_CHANNELS] {
+    crsf::unpack_map(
+        u64::from(MAP_LO.load(Ordering::Relaxed)) | u64::from(MAP_HI.load(Ordering::Relaxed)) << 32,
+    )
 }
 
 /// Snapshot for the ELRS status page.
@@ -297,11 +321,16 @@ fn send(now: u32) {
         }
     }
 
-    let mut channels = crsf::channels_from_axes(stick_mode(), crate::tasks::adc::hid_axes());
-    crsf::set_aux_channels(&mut channels, armed, SWITCHES.load(Ordering::Relaxed));
+    let mut sticks = crsf::stick_channels(stick_mode(), crate::tasks::adc::hid_axes());
     if stale {
-        channels[2] = CHANNEL_MIN;
+        sticks[2] = CHANNEL_MIN;
     }
+    let channels = crsf::map_channels(
+        &channel_map(),
+        sticks,
+        armed,
+        SWITCHES.load(Ordering::Relaxed),
+    );
     if CrsfTransport::try_send(&crsf::encode_channels(&channels, STATUS_ARM_ON_CH5)) {
         CHANNEL_FRAMES.fetch_add(1, Ordering::Relaxed);
     } else {
@@ -347,6 +376,7 @@ pub fn init_tx_deadline() -> u32 {
         get_cached_global_settings().stick_mode as u8,
         Ordering::Relaxed,
     );
+    store_map();
     let first = now.wrapping_add(period);
     TARGET.store(first, Ordering::Relaxed);
     first
@@ -410,9 +440,14 @@ fn forward(frame: &[u8]) {
     let _ = MODULE_FRAMES.try_send(out);
 }
 
-/// Throttle channel as the send path would encode it.
+/// Throttle stick as the send path would encode it.
 fn throttle() -> u16 {
-    crsf::channels_from_axes(stick_mode(), crate::tasks::adc::hid_axes())[2]
+    crsf::stick_channels(stick_mode(), crate::tasks::adc::hid_axes())[2]
+}
+
+/// The active profile's arm switch: the source of CH5.
+fn arm_source() -> ChannelSource {
+    get_cached_active_profiles().channels.ch5
 }
 
 fn apply_settings(transport: &mut CrsfTransport) -> bool {
@@ -420,6 +455,7 @@ fn apply_settings(transport: &mut CrsfTransport) -> bool {
         get_cached_global_settings().stick_mode as u8,
         Ordering::Relaxed,
     );
+    store_map();
     let baud = get_cached_elrs_settings().baud.hz();
     if BAUD.load(Ordering::Relaxed) == baud {
         return false;
@@ -452,7 +488,7 @@ async fn crsf_task_impl(handle: &'static TaskHandle, mut transport: CrsfTranspor
     let mut session = Session::new();
     let mut pending_menu: Option<MenuRequest> = None;
     let mut next_ping = Instant::now();
-    let mut arm_switch = get_cached_elrs_settings().arm_switch;
+    let mut arm_switch = arm_source();
     let mut fault_epoch = ARM.epoch();
     let mut arming = Arming::new();
     apply_settings(&mut transport);
@@ -494,14 +530,14 @@ async fn crsf_task_impl(handle: &'static TaskHandle, mut transport: CrsfTranspor
         let settings = get_cached_elrs_settings();
         let ready = settings.baud.hz() == BAUD.load(Ordering::Relaxed)
             && session.ready(MODEL_SENT.load(Ordering::Acquire), link.have_info);
-        if arm_switch != settings.arm_switch {
+        if arm_switch != arm_source() {
             arming.inhibit();
-            arm_switch = settings.arm_switch;
+            arm_switch = arm_source();
         }
         READY.store(ready, Ordering::Release);
         let switches_fresh = HAVE_SWITCHES.load(Ordering::Acquire)
             && timer_now().wrapping_sub(SWITCH_AT.load(Ordering::Acquire)) < STALE_US;
-        let switch_on = settings.arm_switch.is_on(SWITCHES.load(Ordering::Relaxed));
+        let switch_on = arm_switch.is_on(SWITCHES.load(Ordering::Relaxed));
         let observed_fault = ARM.epoch();
         if observed_fault != fault_epoch {
             arming.inhibit();

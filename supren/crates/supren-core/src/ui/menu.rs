@@ -40,6 +40,8 @@ pub enum MenuState {
     Elrs,
     /// ExpressLRS module settings tree.
     ElrsConfig,
+    /// The active profile's ELRS channel map.
+    ElrsChannels,
 }
 
 impl MenuState {
@@ -64,6 +66,7 @@ impl MenuState {
             MenuState::Elrs => 14,
             MenuState::ElrsConfig => 15,
             MenuState::RomList => 16,
+            MenuState::ElrsChannels => 17,
         }
     }
 }
@@ -204,12 +207,12 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 MenuAction::None
             }
         }
-        MenuState::Menu | MenuState::Games | MenuState::RomList
+        MenuState::Menu | MenuState::Games | MenuState::RomList | MenuState::ElrsChannels
             if physical_left == ButtonAction::Pressed =>
         {
             MenuAction::FocusLeft
         }
-        MenuState::Menu | MenuState::Games | MenuState::RomList
+        MenuState::Menu | MenuState::Games | MenuState::RomList | MenuState::ElrsChannels
             if physical_right == ButtonAction::Pressed =>
         {
             MenuAction::FocusRight
@@ -269,7 +272,7 @@ pub fn handle_ui_controls(menu: &mut MenuSystem, ui_controls: UIControls) -> Men
                 encoder_direction(ui_controls)
             }
         }
-        MenuState::Elrs | MenuState::ElrsConfig => {
+        MenuState::Elrs | MenuState::ElrsConfig | MenuState::ElrsChannels => {
             if ui_controls.left == ButtonAction::Pressed {
                 MenuAction::MenuBack
             } else if is_system_menu_open(ui_controls.center, ui_controls.start) {

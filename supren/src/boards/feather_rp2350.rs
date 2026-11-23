@@ -28,7 +28,7 @@ use supren_core::io::{
     StickAxisCalibration, StickCalibration, SwitchesConfig, ThreePosSwitchConfig,
     TrimButtonsConfig, TwoPosSwitchConfig, UIButtonsConfig,
 };
-use supren_core::settings::{ArmSwitch, CrsfBaud};
+use supren_core::settings::CrsfBaud;
 use supren_settings_macros::extend_registry;
 
 use crate::bus::{AnyI2c, AnyPioSm, AnyWs2812};
@@ -230,7 +230,6 @@ extend_registry! {
     // ExpressLRS link. Own entity so a new field never resets calibration.
     pub struct ElrsSettings {
         baud: CrsfBaud = CrsfBaud::Baud1870k,
-        arm_switch: ArmSwitch = ArmSwitch::None,
     }
     // Battery sense on ADS7830 CH0. Own entity for the same reason.
     pub struct BatterySettings {

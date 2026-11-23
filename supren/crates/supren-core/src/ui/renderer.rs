@@ -14,7 +14,11 @@ use crate::crsf::{LinkState, TxFrame};
 use crate::elrs_menu::{ElrsMenu, MenuPage};
 use crate::io::{Active, ButtonAction, InputConfig, UIControls};
 use crate::playback::{NowPlaying, PlaybackCommand, PlaybackStatus};
-use crate::settings::{GlobalSettings, Profile, all_setting_descriptors};
+use crate::settings::{
+    CHANNEL_SETTING_NAMES, ChannelSource, GLOBAL_SETTINGS_BACKLIGHT_SETTING_ID,
+    GLOBAL_SETTINGS_VOLUME_SETTING_ID, GlobalSettings, PROFILES_ENTITY_GROUP, Profile,
+    all_setting_descriptors,
+};
 use crate::time::InstantExt as _;
 use crate::ui::ListFolder;
 use crate::ui::calibration::{CalibrationResult, CalibrationWizard};
@@ -22,15 +26,24 @@ use crate::ui::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, RawPixelBytes, supren_ca
 use crate::ui::menu::{MenuAction, MenuState, MenuSystem, handle_ui_controls};
 pub use crate::ui::pages::common::GlyphCache;
 use crate::ui::pages::{
-    about, calibration as page_cal, common, elrs, games, hid_outputs, main_menu, music, nav_menu,
-    profile_select, raw_inputs, roms, settings, settings_group, settings_group_data, startup,
-    stick_inputs, widgets,
+    about, calibration as page_cal, channels, common, elrs, games, hid_outputs, main_menu, music,
+    nav_menu, profile_select, raw_inputs, roms, settings, settings_group, settings_group_data,
+    startup, stick_inputs, widgets,
 };
 use crate::ui::text;
 use supren_games::GameDataStore;
 use supren_games::GameId;
 use supren_games::gameboy::store::{RomFolder, request_rom};
 use supren_games::input::GameControls;
+use supren_games::ui::emu_menu::Levels;
+
+/// A one-byte setting write for the display task.
+#[no_panic]
+fn setting_bytes(id: u16, value: u8) -> (u16, [u8; settings_group_data::EDIT_BYTES_LEN]) {
+    let mut bytes = [0; settings_group_data::EDIT_BYTES_LEN];
+    bytes[0] = value;
+    (id, bytes)
+}
 
 /// Convert framework UIControls into the games crate's GameControls.
 #[no_panic]
@@ -328,6 +341,13 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     stick_normalized: [f32; 4],
     hid_axes: [i16; 4],
     hid_buttons: u32,
+    /// Switch positions, `crsf::SWITCH_SLOTS` packing.
+    switches: u32,
+    /// Channels page: the channel being learned.
+    chan_learn: Option<channels::Learn>,
+    /// Channels page: a channel's source picked by hand, saved when the
+    /// row is left.
+    chan_edit: Option<(usize, ChannelSource)>,
     /// Center (or B) is down on the focused list item; it opens on release.
     confirm_held: bool,
     /// Focused item and when it gained focus: long names scroll from then.
@@ -386,6 +406,12 @@ pub struct UiRenderer<const TASKS: usize, const CORES: usize> {
     /// only on the actual toggle (every 500ms) instead of every frame.
     strip_last_blink: bool,
     pending_setting: Option<(u16, [u8; settings_group_data::EDIT_BYTES_LEN])>,
+    /// Level row selected on an open emulator menu, and the volume and
+    /// backlight it shows live; not saved.
+    level_preview: Option<(usize, Levels)>,
+    /// Levels from an emulator menu row that was left, saved one setting at a time by
+    /// `take_pending_setting`.
+    level_save: Option<Levels>,
 
     // Music page state
     music_track_names: [[u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX],
@@ -471,6 +497,9 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             stick_normalized: [0.0; 4],
             hid_axes: [0; 4],
             hid_buttons: 0,
+            switches: 0,
+            chan_learn: None,
+            chan_edit: None,
             confirm_held: false,
             scroll_focus: (0, Instant::from_ticks(0)),
             scroll_drawn: 0,
@@ -505,6 +534,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             sgrp: SgrpState::new(),
             strip_last_blink: true,
             pending_setting: None,
+            level_preview: None,
+            level_save: None,
 
             music_track_names: [[0u8; FILE_NAME_MAX_LEN]; FILE_LIST_PAGE_MAX],
             music_track_lens: [0u8; FILE_LIST_PAGE_MAX],
@@ -602,8 +633,12 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             self.elrs_edit = None;
         }
         if link != self.elrs_link {
+            // The channels page only shows the arm lock.
+            let arm_changed = link.arm != self.elrs_link.arm;
             self.elrs_link = link;
-            if self.on_elrs_page() {
+            if self.on_elrs_page()
+                || (arm_changed && self.menu_system.current_page == MenuState::ElrsChannels)
+            {
                 self.buffer_page_kind = None;
             }
         }
@@ -827,7 +862,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         self.active_profile_idx = active_profile_idx;
         if matches!(
             self.menu_system.current_page,
-            MenuState::SettingsGroup(_) | MenuState::ProfileSelect
+            MenuState::SettingsGroup(_) | MenuState::ProfileSelect | MenuState::ElrsChannels
         ) {
             self.buffer_page_kind = None;
         }
@@ -844,7 +879,43 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     pub fn take_pending_setting(
         &mut self,
     ) -> Option<(u16, [u8; settings_group_data::EDIT_BYTES_LEN])> {
-        self.pending_setting.take()
+        if let Some(setting) = self.pending_setting.take() {
+            return Some(setting);
+        }
+        let levels = self.level_save?;
+        if levels.volume != self.settings_gs.volume {
+            self.settings_gs.volume = levels.volume;
+            return Some(setting_bytes(
+                GLOBAL_SETTINGS_VOLUME_SETTING_ID,
+                levels.volume,
+            ));
+        }
+        if levels.backlight != self.settings_gs.backlight {
+            self.settings_gs.backlight = levels.backlight;
+            return Some(setting_bytes(
+                GLOBAL_SETTINGS_BACKLIGHT_SETTING_ID,
+                levels.backlight,
+            ));
+        }
+        self.level_save = None;
+        None
+    }
+
+    /// Volume and backlight to apply instead of the saved settings: an open
+    /// emulator menu's preview, or levels still being saved.
+    #[no_panic]
+    pub fn level_override(&self) -> Option<Levels> {
+        self.level_preview
+            .map(|(_, levels)| levels)
+            .or(self.level_save)
+    }
+
+    /// Ends an emulator menu's preview, queuing its levels to be saved.
+    #[no_panic]
+    fn end_level_preview(&mut self) {
+        if let Some((_, levels)) = self.level_preview.take() {
+            self.level_save = Some(levels);
+        }
     }
 
     #[no_panic]
@@ -1056,11 +1127,29 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         // Self-contained games (managed by GamesHost) handle ALL their own
         // input — menu, options, play, pause, save/load, scores, initials.
         // The renderer only needs to know when they request Quit.
+        // The emulator menu starts from the live levels; once open it keeps
+        // its own.
+        let levels = self.level_preview.is_none().then(|| {
+            self.level_save.unwrap_or(Levels {
+                volume: self.settings_gs.volume,
+                backlight: self.settings_gs.backlight,
+            })
+        });
         if let Some(game) = self.screen_session.game_mut()
             && game.active_game_id().is_some()
         {
             let gc = to_game_controls(&controls, Instant::now().as_millis());
+            if let Some(levels) = levels {
+                game.set_levels(levels);
+            }
             let out = game.handle_input(&gc, &mut self.game_data);
+            // A level row of the emulator menu previews its levels; leaving
+            // the row (or the menu) saves them.
+            let preview = game.menu_levels();
+            if preview.map(|(row, _)| row) != self.level_preview.map(|(row, _)| row) {
+                self.end_level_preview();
+            }
+            self.level_preview = preview;
             if matches!(out.request, supren_games::host::HostRequest::Quit) {
                 self.pending_game_audio = Some(supren_games::GameAudioEvent::StopGameAudio);
                 self.menu_system.goto_page(self.page_after_game());
@@ -1113,6 +1202,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     | MenuState::SettingsGroup(_)
                     | MenuState::Elrs
                     | MenuState::ElrsConfig
+                    | MenuState::ElrsChannels
                     | MenuState::RomList
             )
         {
@@ -1402,6 +1492,8 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             (MenuState::Elrs, MenuAction::FocusTrigger) => {
                 if self.menu_anim.selected() == elrs::STATUS_BACK {
                     self.menu_system.goto_page(MenuState::Menu);
+                } else if self.menu_anim.selected() == elrs::STATUS_CHANNELS {
+                    self.menu_system.goto_page(MenuState::ElrsChannels);
                 } else {
                     self.elrs_folder = 0;
                     self.elrs_edit = None;
@@ -1409,6 +1501,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 }
             }
             (MenuState::ElrsConfig, action) => self.elrs_config_input(action),
+            (MenuState::ElrsChannels, action) => self.channels_input(action),
 
             (MenuState::MainMenu | MenuState::Settings, MenuAction::OpenProfileSelect) => {
                 self.psel_return_page = prev_page;
@@ -1424,6 +1517,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
         }
 
         if self.menu_system.current_page != prev_page {
+            if prev_page == MenuState::ElrsChannels {
+                self.chan_learn = None;
+                self.chan_save_edit();
+            }
             match self.menu_system.current_page {
                 MenuState::Menu => self.menu_anim = common::MenuAnim::new(nav_menu::ITEM_COUNT),
                 MenuState::Settings => self.menu_anim = common::MenuAnim::new(settings::ITEM_COUNT),
@@ -1450,6 +1547,11 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     )
                 }
                 MenuState::Elrs => self.menu_anim = common::MenuAnim::new(elrs::STATUS_ITEMS),
+                MenuState::ElrsChannels => {
+                    self.chan_learn = None;
+                    self.chan_edit = None;
+                    self.menu_anim = common::MenuAnim::new(channels::ITEM_COUNT);
+                }
                 MenuState::ElrsConfig => {
                     self.menu_anim = common::MenuAnim::new(self.elrs_item_count())
                 }
@@ -1686,6 +1788,130 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
     }
 
     #[no_panic]
+    pub fn update_switches(&mut self, switches: u32) {
+        self.switches = switches;
+    }
+
+    /// Stick channel values as the ELRS link sends them.
+    #[no_panic]
+    fn stick_channels(&self) -> [u16; 4] {
+        crate::crsf::stick_channels(self.settings_gs.stick_mode, self.hid_axes)
+    }
+
+    #[no_panic]
+    fn elrs_armed(&self) -> bool {
+        self.elrs_link.arm == crate::crsf::ArmState::Armed
+    }
+
+    /// Sets channel `channel`'s source in the active profile and queues it
+    /// for saving.
+    #[no_panic]
+    fn set_channel_source(&mut self, channel: usize, source: ChannelSource) {
+        self.buffer_page_kind = None;
+        if self.settings_profile.channels.sources().get(channel) == Some(&source) {
+            return;
+        }
+        let Some(&name) = CHANNEL_SETTING_NAMES.get(channel) else {
+            return;
+        };
+        let Some(id) = self
+            .descriptor_table
+            .iter()
+            .find(|d| d.entity_group == PROFILES_ENTITY_GROUP && d.name == name)
+            .map(|d| d.id)
+        else {
+            return;
+        };
+        self.settings_profile.channels.set(channel, source);
+        self.pending_setting = Some(setting_bytes(id, source as u8));
+    }
+
+    /// Saves a source picked by hand.
+    #[no_panic]
+    fn chan_save_edit(&mut self) {
+        if let Some((channel, source)) = self.chan_edit.take() {
+            self.set_channel_source(channel, source);
+        }
+    }
+
+    #[no_panic]
+    fn channels_input(&mut self, action: MenuAction) {
+        let selected = self.menu_anim.selected();
+        match action {
+            MenuAction::MenuBack if self.chan_learn.is_some() => {
+                self.chan_learn = None;
+                self.buffer_page_kind = None;
+            }
+            MenuAction::MenuBack => {
+                self.chan_save_edit();
+                self.menu_system.goto_page(MenuState::Elrs);
+            }
+            MenuAction::FocusNext | MenuAction::FocusPrev => {
+                self.chan_learn = None;
+                self.chan_save_edit();
+                if matches!(action, MenuAction::FocusNext) {
+                    self.menu_anim.focus_next();
+                } else {
+                    self.menu_anim.focus_prev();
+                }
+            }
+            MenuAction::FocusTrigger if selected == channels::BACK_INDEX => {
+                self.chan_save_edit();
+                self.menu_system.goto_page(MenuState::Elrs);
+            }
+            MenuAction::FocusTrigger if self.elrs_armed() => {}
+            // Center on a picked source saves it; otherwise it learns.
+            MenuAction::FocusTrigger if self.chan_edit.is_some() => self.chan_save_edit(),
+            MenuAction::FocusTrigger => {
+                self.chan_learn = Some(channels::Learn::new(
+                    selected,
+                    self.stick_channels(),
+                    self.switches,
+                ));
+                self.buffer_page_kind = None;
+            }
+            MenuAction::FocusLeft | MenuAction::FocusRight
+                if selected < channels::BACK_INDEX && !self.elrs_armed() =>
+            {
+                self.chan_learn = None;
+                let current = match self.chan_edit {
+                    Some((channel, source)) if channel == selected => source,
+                    _ => self
+                        .settings_profile
+                        .channels
+                        .sources()
+                        .get(selected)
+                        .copied()
+                        .unwrap_or(ChannelSource::None),
+                };
+                let forward = matches!(action, MenuAction::FocusRight);
+                self.chan_edit =
+                    Some((selected, channels::step_source(selected, current, forward)));
+                self.buffer_page_kind = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Channels page, each frame: assigns the control the player moved
+    /// to the channel being learned.
+    #[no_panic]
+    fn channels_tick(&mut self) {
+        let Some(learn) = self.chan_learn else {
+            return;
+        };
+        if self.elrs_armed() {
+            self.chan_learn = None;
+            self.buffer_page_kind = None;
+            return;
+        }
+        if let Some(source) = learn.detect(self.stick_channels(), self.switches) {
+            self.chan_learn = None;
+            self.set_channel_source(learn.channel, source);
+        }
+    }
+
+    #[no_panic]
     pub fn update_hid_outputs(&mut self, axes: [i16; 4], buttons: u32) -> bool {
         let changed = self.hid_axes != axes || self.hid_buttons != buttons;
         self.hid_axes = axes;
@@ -1733,6 +1959,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             }
         }
 
+        if self.menu_system.current_page == MenuState::ElrsChannels {
+            self.channels_tick();
+        }
+
         match self.menu_system.current_page {
             MenuState::GamePlay => {
                 if let Some(game) = self.screen_session.game_mut() {
@@ -1750,7 +1980,10 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             }
             // Keep the session alive while in the nav menu.
             MenuState::Menu => {}
-            _ => self.screen_session.leave_game(),
+            _ => {
+                self.screen_session.leave_game();
+                self.end_level_preview();
+            }
         }
 
         // Drive the settling timer every frame so it finishes on schedule even
@@ -2109,6 +2342,22 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                     window_height,
                 );
             }
+            MenuState::ElrsChannels => {
+                let view = channels::View {
+                    selected: self.menu_anim.selected(),
+                    learning: self.chan_learn.map(|learn| learn.channel),
+                    editing: self.chan_edit,
+                    locked: self.elrs_armed(),
+                };
+                channels::render_strip(
+                    display,
+                    &mut *self.glyph_cache,
+                    &self.settings_profile.channels.sources(),
+                    view,
+                    window_y0,
+                    window_height,
+                );
+            }
             MenuState::ElrsConfig => {
                 let selected = self.menu_anim.selected();
                 elrs::render_config(
@@ -2230,6 +2479,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
                 | MenuState::SettingsGroup(_)
                 | MenuState::Elrs
                 | MenuState::ElrsConfig
+                | MenuState::ElrsChannels
                 | MenuState::RomList
         ) && self.menu_anim.changed();
         if animating {
@@ -2362,6 +2612,7 @@ impl<const TASKS: usize, const CORES: usize> UiRenderer<TASKS, CORES> {
             | MenuState::RawInputs
             | MenuState::Elrs
             | MenuState::ElrsConfig
+            | MenuState::ElrsChannels
             | MenuState::Menu
             | MenuState::Settings
             | MenuState::Games
@@ -2556,6 +2807,32 @@ mod music_tests {
             elapsed = expected_elapsed;
         }
         assert_eq!(high_intervals, high_count);
+    }
+
+    #[test]
+    fn emulator_menu_levels_preview_then_save_once_row_is_left() {
+        let mut r = renderer_with_tracks(&[]);
+        r.settings_gs.volume = 25;
+        r.settings_gs.backlight = 80;
+        let menu = Levels {
+            volume: 40,
+            backlight: 60,
+        };
+        r.level_preview = Some((1, menu));
+        assert_eq!(r.level_override(), Some(menu));
+        assert!(
+            r.take_pending_setting().is_none(),
+            "nothing saved while open"
+        );
+
+        r.end_level_preview();
+        let (id, bytes) = r.take_pending_setting().unwrap();
+        assert_eq!((id, bytes[0]), (GLOBAL_SETTINGS_VOLUME_SETTING_ID, 40));
+        let (id, bytes) = r.take_pending_setting().unwrap();
+        assert_eq!((id, bytes[0]), (GLOBAL_SETTINGS_BACKLIGHT_SETTING_ID, 60));
+        assert_eq!(r.level_override(), Some(menu), "live until saved");
+        assert!(r.take_pending_setting().is_none());
+        assert_eq!(r.level_override(), None);
     }
 
     #[test]

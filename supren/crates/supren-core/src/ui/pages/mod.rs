@@ -18,6 +18,7 @@
 
 pub mod about;
 pub mod calibration;
+pub mod channels;
 pub mod common;
 pub mod elrs;
 pub mod games;
