@@ -1,0 +1,12 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# ESP32-P4 HP cores: RV32IMAFC, ilp32f ABI, matching ESP-IDF's GCC.
+[build]
+target = "riscv32imafc-unknown-none-elf"
+
+# `-Zbuild-std=core,alloc` is passed by the firmware build
+# (firmware/components/supren_rust/CMakeLists.txt) rather than set here, so
+# host tests (`cargo test --target x86_64-unknown-linux-gnu`) use the
+# normal prebuilt std.

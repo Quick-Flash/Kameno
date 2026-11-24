@@ -323,7 +323,7 @@ mod embassy_trace {
         // Local PRIMASK only: never acquire RP's cross-core critical-section lock.
         // Mask timestamp sampling and state updates together so preemption cannot
         // pair an old timestamp with a newer nesting state.
-        cortex_m::interrupt::free(|_| {
+        crate::arch::local_irq_free(|| {
             let core = unsafe { __supren_trace_current_core() } as usize;
             let Some(local) = CORES.get(core) else {
                 return;
@@ -339,7 +339,7 @@ mod embassy_trace {
     #[unsafe(link_section = ".data.ramfunc")]
     #[supren_no_panic::no_panic]
     fn with_known_core(core: u8, f: impl FnOnce(usize, &mut CoreTrace, u32)) {
-        cortex_m::interrupt::free(|_| {
+        crate::arch::local_irq_free(|| {
             let Some(local) = CORES.get(usize::from(core)) else {
                 return;
             };

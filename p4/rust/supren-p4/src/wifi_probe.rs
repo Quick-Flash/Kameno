@@ -1,0 +1,135 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Phase 0 Wi-Fi gate: bring up the C6 link, scan, and (if credentials were
+//! given at build time through SUPREN_WIFI_SSID / SUPREN_WIFI_PASSWORD)
+//! connect and report the address.
+
+
+use embassy_executor::Spawner;
+use embassy_time::{Duration, Timer};
+use log::{info, warn};
+use platform_idf::wifi::{AccessPoint, LinkEvent, MAX_APS, Wifi};
+
+use crate::sd_probe::Summary;
+
+pub static STATUS: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::RefCell<Summary>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::RefCell::new(Summary::new()));
+
+fn set_status(args: core::fmt::Arguments<'_>) {
+    STATUS.lock(|s| s.borrow_mut().set(args));
+}
+
+/// Access point the phone joins when no Wi-Fi network is configured.
+const AP_SSID: &str = "Supren-Frame";
+const AP_PASSWORD: &str = "supren-photos";
+
+pub fn spawn(spawner: Spawner) {
+    spawner.spawn(wifi_probe().unwrap());
+}
+
+#[embassy_executor::task]
+async fn wifi_probe() {
+    // SAFETY: the future holds only Send driver handles and plain data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    set_status(format_args!("Wi-Fi: starting C6 link..."));
+    let start = platform_idf::now_us();
+    let mut wifi = match Wifi::init().await {
+        Ok(w) => w,
+        Err(e) => {
+            warn!("Wi-Fi init failed: {:?}", e);
+            set_status(format_args!("Wi-Fi: C6 link failed ({})", e.0));
+            return;
+        }
+    };
+    info!("Wi-Fi: C6 link up in {} ms", platform_idf::now_us().wrapping_sub(start) / 1000);
+
+    let mut aps = [AccessPoint::EMPTY; MAX_APS];
+    match wifi.scan(&mut aps).await {
+        Ok(n) => {
+            info!("Wi-Fi: {} networks", n);
+            for ap in aps.iter().take(n) {
+                info!("Wi-Fi:   {:>4} dBm ch {:>2} {}", ap.rssi, ap.channel, ap.ssid());
+            }
+            let best = aps.iter().take(n).max_by_key(|a| a.rssi);
+            set_status(format_args!(
+                "Wi-Fi: {} networks, strongest \"{}\" {} dBm",
+                n,
+                best.map_or("", |a| a.ssid()),
+                best.map_or(0, |a| a.rssi)
+            ));
+        }
+        Err(e) => {
+            warn!("Wi-Fi scan failed: {:?}", e);
+            set_status(format_args!("Wi-Fi: scan failed ({})", e.0));
+            return;
+        }
+    }
+
+    // SAFETY: awaited directly inside an Embassy task.
+    let spawner = unsafe { embassy_executor::Spawner::for_current_executor() }.await;
+    let (Some(ssid), Some(pass)) = (option_env!("SUPREN_WIFI_SSID"), option_env!("SUPREN_WIFI_PASSWORD")) else {
+        // No network configured: become an access point the phone joins.
+        match wifi.start_access_point(AP_SSID, AP_PASSWORD).await {
+            Ok(()) => {
+                info!("Wi-Fi: access point {} (password {}), upload page http://192.168.4.1", AP_SSID, AP_PASSWORD);
+                set_status(format_args!("Join Wi-Fi \"{}\" ({}) and open 192.168.4.1", AP_SSID, AP_PASSWORD));
+                spawner.spawn(upload_task().unwrap());
+                crate::start_tcp_protocol(spawner);
+            }
+            Err(e) => warn!("Wi-Fi: access point failed: {:?}", e),
+        }
+        crate::controller::run().await;
+        return;
+    };
+    if wifi.connect(ssid, pass).is_err() {
+        return;
+    }
+    // Bluetooth controllers alongside the station.
+    spawner.spawn(controller_task().unwrap());
+    let mut tcp_started = false;
+    loop {
+        match wifi.next_event().await {
+            LinkEvent::GotIp(ip) => {
+                info!("Wi-Fi: connected to {} as {}.{}.{}.{}", ssid, ip[0], ip[1], ip[2], ip[3]);
+                set_status(format_args!(
+                    "Wi-Fi: {} {}.{}.{}.{}  protocol on TCP port {}",
+                    ssid,
+                    ip[0],
+                    ip[1],
+                    ip[2],
+                    ip[3],
+                    crate::protocol::TCP_PORT
+                ));
+                if !tcp_started {
+                    crate::start_tcp_protocol(spawner);
+                    spawner.spawn(upload_task().unwrap());
+                    tcp_started = true;
+                }
+            }
+            LinkEvent::Disconnected { reason } => {
+                warn!("Wi-Fi: disconnected ({}), retrying", reason);
+                Timer::after(Duration::from_secs(3)).await;
+                let _ = wifi.connect(ssid, pass);
+            }
+            LinkEvent::Connected => {}
+        }
+    }
+}
+
+#[embassy_executor::task]
+async fn controller_task() {
+    // SAFETY: the future holds only Send data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    crate::controller::run().await;
+}
+
+#[embassy_executor::task]
+async fn upload_task() {
+    // SAFETY: the future holds only Send data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    crate::upload::run().await;
+}

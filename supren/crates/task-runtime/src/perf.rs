@@ -131,7 +131,7 @@ impl Drop for Guard {
 #[inline(always)]
 #[supren_no_panic::no_panic]
 fn cycle_count() -> u32 {
-    cortex_m::peripheral::DWT::cycle_count()
+    crate::arch::cycle_count()
 }
 
 #[cfg(target_os = "none")]
@@ -161,11 +161,7 @@ fn current_core() -> u8 {
 #[cfg(target_os = "none")]
 #[supren_no_panic::no_panic]
 pub fn enable_cycle_counter() {
-    // SAFETY: only the trace-enable and cycle-counter-enable bits are set,
-    // which nothing else in the firmware touches.
-    let mut peripherals = unsafe { cortex_m::Peripherals::steal() };
-    peripherals.DCB.enable_trace();
-    peripherals.DWT.enable_cycle_counter();
+    crate::arch::enable_cycle_counter();
 }
 
 /// Future adapter that times each `poll` of `inner` as a zone run, so the

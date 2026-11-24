@@ -11,7 +11,7 @@ embassy-sync = { workspace = true }
 embassy-executor = { version = "0.10.0" }
 defmt = { workspace = true }
 
-[target.'cfg(target_os = "none")'.dependencies]
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
 cortex-m = "0.7.7"
 
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]

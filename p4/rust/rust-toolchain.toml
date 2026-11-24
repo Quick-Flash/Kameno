@@ -1,0 +1,11 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Nightly for build-std: Rust's prebuilt compiler_builtins for this target
+# contains C objects tagged soft-float, which ESP-IDF's ilp32f link rejects.
+# Rebuilding core from source uses the pure-Rust intrinsics instead.
+[toolchain]
+channel = "nightly-2026-11-23"
+components = ["rust-src", "clippy", "rustfmt"]
+targets = ["riscv32imafc-unknown-none-elf"]

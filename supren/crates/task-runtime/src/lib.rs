@@ -4,6 +4,8 @@
 
 #![no_std]
 
+#[cfg(target_os = "none")]
+mod arch;
 pub mod cpu_monitor;
 #[cfg(feature = "fixed-signals")]
 pub mod fixed_signal;

@@ -1,0 +1,45 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "supren-p4"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+description = "Supren firmware for ESP32-P4 HMI panels (Rust side, linked into ESP-IDF)."
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+# Replace the app with the scheduler measurement probe (sched_probe.rs).
+sched-probe = []
+
+[dependencies]
+platform-idf = { path = "../platform-idf" }
+hid-gamepad = { path = "../hid-gamepad" }
+# Shared with the RP2350 firmware.
+supren-math = { path = "../../../supren/crates/supren-math" }
+supren-gb = { path = "../../../supren/crates/supren-gb" }
+supren-protocol = { path = "../../../supren/crates/supren-protocol" }
+supren-core = { path = "../../../supren/crates/supren-core" }
+supren-settings-macros = { path = "../../../supren/crates/supren-settings-macros" }
+heapless = "0.9.2"
+critical-section = { workspace = true }
+embedded-storage-async = { workspace = true }
+supren-nes = { path = "../../../supren/crates/supren-nes", default-features = false, features = ["mapper-all"] }
+embassy-executor = { workspace = true }
+embassy-futures = "0.1.2"
+embassy-sync = { workspace = true }
+embassy-time = { workspace = true }
+embedded-graphics = "0.8.2"
+log = { workspace = true }
+sequential-storage = { workspace = true }
+postcard = { workspace = true }
+serde = { workspace = true }
+embedded-fatfs = { workspace = true }
+block-device-adapters = { workspace = true }
+embedded-partitions = { workspace = true }
+embedded-io-async = "0.7.0"
+static_cell = "2.1.1"

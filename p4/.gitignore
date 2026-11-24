@@ -1,0 +1,7 @@
+# ESP-IDF build output, generated config and downloaded components.
+firmware/build*/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+# Rust build output.
+rust/target/

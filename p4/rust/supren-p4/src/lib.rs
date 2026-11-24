@@ -1,0 +1,147 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Supren on ESP32-P4: Rust entry points called by the ESP-IDF shim.
+//!
+//! `supren_start()` (C) creates one FreeRTOS task per HP core, each calling
+//! [`supren_core_entry`] with its core number. Core 0's worker spawns the
+//! application; core 1's worker starts empty and receives work through the
+//! executor fork's placement and stealing.
+
+#![no_std]
+
+#[cfg(feature = "sched-probe")]
+mod sched_probe;
+mod board_settings;
+mod chime;
+mod controller;
+mod files;
+mod gameboy;
+mod nes;
+mod photo;
+mod protocol;
+mod screen_demo;
+mod settings_screen;
+mod tasks;
+mod sd_probe;
+mod upload;
+mod viewer;
+mod wifi_probe;
+
+use embassy_executor::Spawner;
+use log::info;
+use platform_idf::executor::Executor;
+use static_cell::StaticCell;
+
+static EXECUTOR0: StaticCell<Executor> = StaticCell::new();
+static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
+
+/// Worker entry for `core`, called once from its pinned FreeRTOS task.
+#[unsafe(no_mangle)]
+pub extern "C" fn supren_core_entry(core: u32) -> ! {
+    if core == 0 {
+        platform_idf::logger::init(log::LevelFilter::Info);
+        info!("core 0 worker starting");
+        EXECUTOR0
+            .init(Executor::new_for_core(0))
+            .run(|spawner| spawner.spawn(boot(spawner).unwrap()))
+    } else {
+        EXECUTOR1.init(Executor::new_for_core(1)).run(|_| {})
+    }
+}
+
+#[embassy_executor::task]
+async fn boot(spawner: Spawner) {
+    info!("Supren P4 boot on core {}", platform_idf::core_id());
+    spawner.spawn(heartbeat().unwrap());
+    // Settings registry (same storage engine as the RP2350 firmware).
+    match tasks::storage::init_storage().await {
+        Ok(()) => info!("settings: registry loaded (schema hash {:08x})", board_settings::SCHEMA_HASH),
+        Err(e) => log::warn!("settings: storage unavailable ({:?}); using defaults", e),
+    }
+    spawner.spawn(storage_task().unwrap());
+    apply_settings();
+    spawner.spawn(settings_watch().unwrap());
+    #[cfg(feature = "sched-probe")]
+    sched_probe::spawn(spawner);
+    #[cfg(not(feature = "sched-probe"))]
+    {
+        screen_demo::spawn(spawner);
+        sd_probe::spawn(spawner);
+        chime::spawn(spawner);
+        spawner.spawn(protocol_task().unwrap());
+        wifi_probe::spawn(spawner);
+    }
+}
+
+#[embassy_executor::task]
+async fn protocol_task() {
+    // SAFETY: the future holds only Send data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    protocol::run_usb().await;
+}
+
+#[embassy_executor::task]
+async fn protocol_tcp_task() {
+    // SAFETY: the future holds only Send data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    protocol::run_tcp().await;
+}
+
+/// Start the TCP protocol listener (once Wi-Fi has an address).
+pub(crate) fn start_tcp_protocol(spawner: embassy_executor::Spawner) {
+    spawner.spawn(protocol_tcp_task().unwrap());
+}
+
+/// Diagnostics: per-core worker wakes and offload progress every 10 s.
+#[embassy_executor::task]
+async fn heartbeat() {
+    // SAFETY: the future holds only plain data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    use core::sync::atomic::Ordering::Relaxed;
+    loop {
+        embassy_time::Timer::after(embassy_time::Duration::from_secs(10)).await;
+        info!(
+            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{}",
+            platform_idf::core_id(),
+            platform_idf::executor::sleeps(0),
+            platform_idf::executor::sleeps(1),
+            platform_idf::offload::IO.finished_jobs.load(Relaxed),
+            platform_idf::offload::IO.started_jobs.load(Relaxed)
+        );
+    }
+}
+
+/// Flash writer for the settings registry. `sequential-storage` futures are
+/// not `Send`, so this task keeps its boot pin.
+#[embassy_executor::task]
+async fn storage_task() {
+    tasks::storage::storage_task().await;
+}
+
+/// Push the registry's values to the running app.
+fn apply_settings() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let cache = tasks::storage::get_cached_app_cache();
+    screen_demo::BRIGHTNESS.store(cache.global_settings.backlight, Relaxed);
+    photo::SLIDE_SECONDS.store(u32::from(cache.hardware_settings.slide_seconds), Relaxed);
+}
+
+/// Re-apply settings whenever the registry changes (e.g. a Set from the GUI).
+#[embassy_executor::task]
+async fn settings_watch() {
+    // SAFETY: the future holds only plain data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    use core::sync::atomic::Ordering::Acquire;
+    let mut seen = tasks::storage::CACHE_UPDATE_COUNT.load(Acquire);
+    loop {
+        embassy_time::Timer::after(embassy_time::Duration::from_millis(200)).await;
+        let now = tasks::storage::CACHE_UPDATE_COUNT.load(Acquire);
+        if now != seen {
+            seen = now;
+            apply_settings();
+            info!("settings: applied update #{}", now);
+        }
+    }
+}

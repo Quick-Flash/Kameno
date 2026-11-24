@@ -1,0 +1,28 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Common settings for every ESP32-P4 board. Chip revision settings live in
+# sdkconfig.defaults.rev1 / sdkconfig.defaults.rev3.
+CONFIG_IDF_TARGET="esp32p4"
+
+# 16 MB flash, custom partition table.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# In-package PSRAM (32 MB).
+CONFIG_SPIRAM=y
+
+# Embassy time alarms fire from the esp_timer ISR, not its task.
+CONFIG_ESP_TIMER_SUPPORTS_ISR_DISPATCH_METHOD=y
+
+# Executor workers may keep a core busy (emulators, rendering); the idle
+# tasks then rarely run, so do not let the task watchdog panic on that.
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+
+# 1 kHz tick: FreeRTOS time slicing for any equal-priority tasks.
+CONFIG_FREERTOS_HZ=1000
+
+CONFIG_COMPILER_OPTIMIZATION_PERF=y

@@ -1,0 +1,22 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The executor fork marks its scheduler hot path `.data.ramfunc`, and the GB
+# core its frame loop `.gb_ramfunc`, the NES core `.nes_ramfunc` (SRAM on the RP2350). ESP-IDF maps data
+# memory non-executable, so place those input sections in IRAM instead.
+
+[sections:supren_ramfunc]
+entries:
+    .data.ramfunc+
+    .gb_ramfunc+
+    .nes_ramfunc+
+
+[scheme:supren_ramfunc]
+entries:
+    supren_ramfunc -> iram0_text
+
+[mapping:supren_rust]
+archive: libsupren_p4.a
+entries:
+    * (supren_ramfunc)

@@ -1,0 +1,12 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "hid-gamepad"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+description = "HID report-descriptor parser and gamepad report decoder (no_std, transport-neutral: USB HID or BLE HOGP)."
+
+[dependencies]
