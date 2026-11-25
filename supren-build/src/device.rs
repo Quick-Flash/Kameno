@@ -13,6 +13,11 @@ use crate::build::DynError;
 pub const USB_VID: u16 = 0x16c0;
 pub const USB_PID: u16 = 0x27dd;
 const BOOTLOADER_TIMEOUT_MS: u64 = 100;
+/// The ESP32-P4 port enumerates with Espressif's TinyUSB VID/PID, which any
+/// TinyUSB device may use, so its product string must also say Supren.
+pub const P4_USB_VID: u16 = 0x303a;
+pub const P4_USB_PID: u16 = 0x4001;
+const P4_USB_PRODUCT: &str = "Supren";
 
 fn is_rp2350_device(path: &Path) -> bool {
     let info_file = path.join("INFO_UF2.TXT");
@@ -100,6 +105,25 @@ pub fn find_supren_port() -> Option<String> {
     let ports = serialport::available_ports().ok()?;
     ports.into_iter().find_map(|p| match &p.port_type {
         serialport::SerialPortType::UsbPort(info) if info.vid == USB_VID && info.pid == USB_PID => {
+            Some(p.port_name)
+        }
+        _ => None,
+    })
+}
+
+/// The protocol port of an ESP32-P4 Supren device (USB CDC on its OTG port).
+///
+/// On Windows `product` is the port's friendly name, not the USB product
+/// string, so only VID/PID can be matched there; the caller's `Hello`
+/// handshake rejects other TinyUSB devices.
+pub fn find_supren_p4_port() -> Option<String> {
+    let ports = serialport::available_ports().ok()?;
+    ports.into_iter().find_map(|p| match &p.port_type {
+        serialport::SerialPortType::UsbPort(info)
+            if info.vid == P4_USB_VID
+                && info.pid == P4_USB_PID
+                && (cfg!(windows) || info.product.as_deref().is_some_and(|name| name.contains(P4_USB_PRODUCT))) =>
+        {
             Some(p.port_name)
         }
         _ => None,

@@ -5695,6 +5695,7 @@ dependencies = [
  "supren-build",
  "supren-core",
  "supren-protocol",
+ "supren-settings-model",
  "symphonia",
  "wav-header",
  "zgui",
@@ -5753,6 +5754,13 @@ dependencies = [
  "serde",
  "supren-protocol",
  "syn 2.0.106",
+]
+
+[[package]]
+name = "supren-settings-model"
+version = "0.1.0"
+dependencies = [
+ "supren-protocol",
 ]
 
 [[package]]

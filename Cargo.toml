@@ -18,6 +18,7 @@ members = [
     "supren-build",
     "supren-gui",
     "supren-gui/wav-header",
+    "supren-gui/settings-model",
     "xtask",
     "vendor/mathjax-svg-rs",
     "vendor/cyw43",

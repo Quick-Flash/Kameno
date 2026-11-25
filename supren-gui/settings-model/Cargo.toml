@@ -1,0 +1,9 @@
+[package]
+name = "supren-settings-model"
+version = "0.1.0"
+description = "The settings schema a Supren device describes over the protocol, and value conversion; shared by supren-gui and the P4 companion app"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+supren-protocol = { path = "../../supren/crates/supren-protocol", features = ["alloc"] }

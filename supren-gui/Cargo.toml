@@ -36,6 +36,7 @@ rfd = "0.17"
 symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 rubato = "0.16"
 wav-header = { path = "wav-header" }
+supren-settings-model = { path = "settings-model" }
 
 [dev-dependencies]
 # examples/snapshot.rs: render the app offscreen and save a PNG.

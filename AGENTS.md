@@ -21,7 +21,7 @@ cargo xtask build-release-deploy    # Build + flash to device
 cargo xtask deploy                  # Flash existing supren.uf2 (auto-detects BOOTSEL mode)
 cargo xtask clippy                  # Lint (embedded + xtask, -D warnings)
 cargo xtask fmt                     # cargo fmt
-cargo xtask test                    # Host tests: cyw43, embassy-executor, supren-build, task-runtime, supren-core, supren-games, supren-render, supren-protocol
+cargo xtask test                    # Host tests: cyw43, embassy-executor, supren-build, task-runtime, supren-core, supren-games, supren-render, supren-protocol, supren-settings-model
 cargo xtask no-panic [--verbose] [--upgrades]  # Enforce panic-policy.toml and prove #[no_panic] against firmware ELFs
 cargo xtask unused-deps              # Fail on declared dependencies that no build or source uses
 cargo xtask check-licenses          # Verify MPL-2.0 headers on all files

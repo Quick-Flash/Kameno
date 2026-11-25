@@ -4,8 +4,6 @@
 
 //! Settings loaded from the radio, plus the user's unsaved changes.
 
-pub mod model;
-
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
@@ -20,7 +18,7 @@ use zgui::prelude::*;
 
 use crate::device::{Device, Frame};
 use crate::work::off_thread;
-pub use model::{Entry, Kind};
+pub use supren_settings_model::{Entry, Kind};
 
 /// A value's place: the instance for instanced groups (profiles), and the id.
 pub type Key = (Option<u8>, u16);

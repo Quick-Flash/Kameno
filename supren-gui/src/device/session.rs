@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
 use serialport::SerialPort;
-use supren_build::device::{find_supren_port, is_bootsel_mode};
+use supren_build::device::{find_supren_p4_port, find_supren_port, is_bootsel_mode};
 use supren_protocol::codec::decode_hello_resp;
 use supren_protocol::frame::{CobsDecoder, MAX_FRAME_SIZE, decode_frame, encode_frame};
 use supren_protocol::messages::{HelloInfo, MessageType, PROTOCOL_VERSION};
@@ -86,7 +86,7 @@ pub(super) fn run(commands: mpsc::Receiver<Command>, events: impl Fn(Event)) {
                 Err(TryRecvError::Disconnected) => return,
             }
         }
-        if let Some(port_name) = find_supren_port() {
+        if let Some(port_name) = find_supren_port().or_else(find_supren_p4_port) {
             status(&mut last, Status::Connecting(port_name.clone()));
             match connect(&port_name) {
                 Ok((port, info)) => {

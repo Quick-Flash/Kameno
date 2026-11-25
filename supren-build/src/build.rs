@@ -834,6 +834,7 @@ pub fn clippy(project_root: &Path) -> Result<(), DynError> {
         "supren-games",
         "supren-protocol",
         "supren-settings-macros",
+        "supren-settings-model",
         "supren-render",
         "supren-gui",
         "xtask",
@@ -973,6 +974,14 @@ pub fn test(project_root: &Path) -> Result<(), DynError> {
     run_command(
         "cargo",
         ["test", "-p", "supren-protocol"],
+        project_root,
+        &[],
+    )?;
+
+    println!("▶ Running tests on supren-settings-model...");
+    run_command(
+        "cargo",
+        ["test", "-p", "supren-settings-model"],
         project_root,
         &[],
     )?;

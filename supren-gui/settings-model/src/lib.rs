@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! The settings schema as the radio describes it, and value conversion.
+//! The settings schema as a Supren device describes it, and value conversion.
 
 use supren_protocol::body::{EntityInfoBody, EnumVariantBody, decode_body};
 
