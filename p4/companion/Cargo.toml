@@ -1,0 +1,48 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Supren companion: an Android app (zgui) that finds a Supren frame over BLE,
+# joins its hotspot or reaches it on the LAN, sends photos, ROMs and signed
+# firmware, and edits its settings over the Supren protocol. Build and
+# install: see README.md. Its own workspace: it builds with zgui's toolchain.
+[workspace]
+
+[package]
+name = "supren-companion"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Supren frame companion app for Android (zgui)"
+
+[lib]
+# cdylib for Android (NativeActivity loads libsupren_companion.so); rlib for host tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# zgui with the Android services this app needs (Wi-Fi join, BLE scan records,
+# document names). Local checkout on branch supren/android-wifi-ble until it
+# is pushed to Quick-Flash/zgui; then pin it by git rev.
+zgui = { path = "../../../zgui/crates/zgui", optional = true }
+zgui-ui = { path = "../../../zgui/crates/zgui-ui", optional = true }
+zgui-ui-tokens = { path = "../../../zgui/crates/zgui-ui-tokens", optional = true }
+supren-protocol = { path = "../../supren/crates/supren-protocol", features = ["alloc"] }
+supren-settings-model = { path = "../../supren-gui/settings-model" }
+app-image = { path = "../rust/app-image" }
+frame-beacon = { path = "../rust/frame-beacon" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+tracing = { version = "0.1.44", optional = true }
+tracing-subscriber = { version = "0.3", optional = true }
+
+[features]
+# The zgui interface. Host tests of `core` run without it
+# (`cargo test --no-default-features`), so they need no display libraries.
+default = ["ui"]
+ui = ["dep:zgui", "dep:zgui-ui", "dep:zgui-ui-tokens", "dep:tracing", "dep:tracing-subscriber"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+zgui-tokio = { path = "../../../zgui/crates/zgui-tokio" }
+
+[profile.release]
+lto = "thin"
+opt-level = 3

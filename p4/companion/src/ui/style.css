@@ -1,0 +1,38 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+:root { --zui-type-family-sans:Body; display:flex; background:var(--zui-color-background); color:var(--zui-color-foreground); font-family:Body; font-size:calc(15px * var(--zgui-text-scale, 1)); }
+.app { width:100%; height:100%; gap:14px;
+  padding-top:calc(var(--zgui-safe-area-top, 0px) + 12px);
+  padding-left:calc(var(--zgui-safe-area-left, 0px) + 18px);
+  padding-right:calc(var(--zgui-safe-area-right, 0px) + 18px);
+  padding-bottom:calc(max(var(--zgui-safe-area-bottom, 0px), var(--zgui-keyboard-height, 0px)) + 8px); }
+.masthead { align-items:center; gap:12px; flex-shrink:0; }
+.heading { gap:4px; }
+.eyebrow { font-size:calc(11px * var(--zgui-text-scale, 1)); letter-spacing:2px; color:#7c8faa; }
+.title { font-size:calc(28px * var(--zgui-text-scale, 1)); font-weight:700; }
+.app-tabs { flex:1; min-height:0; width:100%; }
+.navigation.zui-tabs__list { display:flex; width:100%; height:52px; gap:4px; padding:4px; flex-shrink:0; }
+.navigation .zui-tabs__trigger { flex:1 1 0; min-width:0; height:44px; padding:4px; }
+.panel { flex:1; min-height:0; overflow-y:auto; }
+.stack { gap:14px; width:100%; }
+.card { padding:18px; border:1px solid #64748b44; border-radius:18px; gap:12px; background:var(--zui-color-card); }
+.connected { background:linear-gradient(120deg,#1f4d3a,#233860); color:#f4f7ff; }
+.connected .zui-button { color:#f4f7ff; border-color:#f4f7ff88; }
+.connected .eyebrow { color:#b9c7dd; }
+.section-title { font-size:calc(19px * var(--zgui-text-scale, 1)); font-weight:600; }
+.muted { color:#8995a9; font-size:calc(13px * var(--zgui-text-scale, 1)); line-height:1.5; }
+.actions { gap:8px; align-items:center; flex-wrap:wrap; }
+.actions .zui-button { min-height:44px; }
+.touch-input { min-height:46px; font-size:calc(17px * var(--zgui-text-scale, 1)); }
+.grow { flex:1; min-width:140px; }
+.list { gap:6px; }
+.frame-row { align-items:center; gap:12px; min-height:56px; padding:8px 12px; border-radius:12px; background:#64748b22; }
+.frame-text { gap:2px; }
+.chevron { font-size:24px; color:#8995a9; }
+.setting { gap:12px; align-items:center; min-height:44px; }
+.setting-text { gap:2px; }
+.value { font-weight:600; }
+.row-status { color:#8995a9; font-size:calc(13px * var(--zgui-text-scale, 1)); }
+.log { gap:4px; max-height:320px; overflow-y:auto; }
+@media (min-width:650px) { .stack { max-width:760px; margin:0 auto; } }

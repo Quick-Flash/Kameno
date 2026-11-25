@@ -1,0 +1,10 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Same toolchain as zgui (its rust-toolchain.toml), which this app builds on.
+[toolchain]
+channel = "nightly-2026-04-16"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["aarch64-linux-android", "x86_64-linux-android"]
+profile = "minimal"
