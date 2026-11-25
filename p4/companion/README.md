@@ -10,7 +10,10 @@ frame:
 - **Frame:** finds frames by their BLE beacon (`p4/rust/frame-beacon`),
   joins a frame's own hotspot when it has no Wi-Fi details (Android asks
   once; the app's sockets are bound to that network), or takes an address.
-- **Send:** photos (resized to at most 2048 px and sent as baseline JPEG),
+- **Send:** photos, each placed for the frame's 1024x600 screen in an
+  editor (turned upright from EXIF, drag and pinch to choose the crop,
+  turn, or show the whole photo over a blurred copy; "Send all" uses the
+  automatic placement) and sent as a baseline JPEG,
   Game Boy/NES ROMs, and signed firmware (`supren_p4.signed.bin`, checked
   with the frame's own `app-image` code before sending; the frame installs
   it and restarts).
@@ -38,6 +41,8 @@ network:
 cd p4/companion
 cargo test --no-default-features
 cargo run --no-default-features --example frame-cli -- 192.168.1.20 settings
+# Photos for copying to the card by hand, placed as the app does:
+cargo run --no-default-features --example frame-cli -- prepare ~/Pictures/trip out/
 ```
 
 Firmware updates only install when signed with the key the app and the

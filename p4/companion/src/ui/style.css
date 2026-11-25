@@ -36,3 +36,5 @@
 .row-status { color:#8995a9; font-size:calc(13px * var(--zgui-text-scale, 1)); }
 .log { gap:4px; max-height:320px; overflow-y:auto; }
 @media (min-width:650px) { .stack { max-width:760px; margin:0 auto; } }
+.crop-view { position:relative; overflow:hidden; border-radius:8px; background:#000; align-self:center; flex-shrink:0; }
+.crop-photo { position:absolute; }

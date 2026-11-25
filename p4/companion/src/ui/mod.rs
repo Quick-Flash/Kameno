@@ -6,6 +6,7 @@
 //! settings. Network work runs on worker threads and posts results back to
 //! the UI thread (`ui().post`).
 
+pub mod editor;
 pub mod platform;
 
 use std::net::Ipv4Addr;
@@ -16,6 +17,8 @@ use zgui_ui_tokens::prelude::*;
 
 use crate::core::link::{Link, Settings};
 use crate::core::{FileKind, Frame, firmware, http, photo};
+#[allow(unused_imports, reason = "the view macro names the component through its props type")]
+use editor::{Editor, EditorProps};
 use platform::Found;
 
 /// Application state. Signals that worker threads update are thread-safe;
@@ -33,6 +36,7 @@ pub struct State {
     sending: RwSignal<bool>,
     settings: RwSignal<Option<Settings>>,
     settings_status: RwSignal<String>,
+    editor: editor::Queue,
 }
 
 impl State {
@@ -49,6 +53,7 @@ impl State {
             sending: RwSignal::new(false),
             settings: RwSignal::new(None),
             settings_status: RwSignal::new(String::new()),
+            editor: editor::Queue::new(),
         }
     }
 
@@ -225,6 +230,18 @@ fn use_frame(s: State, frame: Frame) {
 #[component]
 fn SendTab() -> impl IntoView {
     let s = State::current();
+    // Photos go through the editor; ROMs and firmware are sent as they are.
+    // Arranging photos needs no frame; sending them does.
+    let send_photos = move |_: &mut EventCx<'_, events::Click>| {
+        let ui = ui();
+        platform::pick("image/*", move |picked| {
+            ui.post(move || match picked {
+                Err(e) => s.log(e),
+                Ok(files) if files.is_empty() => {}
+                Ok(files) => editor::begin(s.editor, files),
+            });
+        });
+    };
     let send = move |mime: &'static str| {
         let Some(frame) = s.frame.get_untracked() else {
             s.tab.set("frame".into());
@@ -257,11 +274,14 @@ fn SendTab() -> impl IntoView {
                     Button(on:click = move |_| s.tab.set("frame".into())) {"Find a frame"}
                 }
             }
+            if move || s.editor.shown.with(Option::is_some) || s.editor.pending.with(|p| !p.is_empty()) {
+                Editor(queue = s.editor)
+            }
             column(class = "card") {
                 text(class = "section-title") {"Photos and games"}
-                text(class = "muted") {"Photos are resized and sent as JPEG. Game Boy and NES ROMs start in the emulator."}
+                text(class = "muted") {"Photos are turned upright and placed on the frame's screen before sending; you choose the crop. Game Boy and NES ROMs start in the emulator."}
                 row(class = "actions") {
-                    Button(disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| send("image/*")) {"Send photos"}
+                    Button(disabled = Signal::derive_local(move || s.sending.get()), on:click = send_photos) {"Send photos"}
                     Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| send("*/*")) {"Send ROMs"}
                 }
             }

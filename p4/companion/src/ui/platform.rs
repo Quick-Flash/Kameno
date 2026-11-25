@@ -73,6 +73,11 @@ mod imp {
         }
     }
 
+    /// A private directory for preview images.
+    pub fn cache_dir() -> std::path::PathBuf {
+        system::dirs().map(|(_, cache)| cache).unwrap_or_else(|_| std::env::temp_dir())
+    }
+
     /// A VPN carries this app's traffic. A VPN that does not let apps
     /// bypass it (Tailscale, for one) keeps the app off the frame's hotspot.
     pub fn vpn_active() -> bool {
@@ -117,9 +122,13 @@ mod imp {
     pub fn vpn_active() -> bool {
         false
     }
+
+    pub fn cache_dir() -> std::path::PathBuf {
+        std::env::temp_dir()
+    }
 }
 
-pub use imp::{join_hotspot, pick, scan, vpn_active};
+pub use imp::{cache_dir, join_hotspot, pick, scan, vpn_active};
 
 static SCAN: std::sync::Mutex<Option<Handle>> = std::sync::Mutex::new(None);
 static WIFI: std::sync::Mutex<Option<Handle>> = std::sync::Mutex::new(None);
