@@ -127,6 +127,8 @@ struct P4Host {
     ram: PsramBuf,
     /// Slot the current frame is drawn into.
     slot: usize,
+    /// Cartridge RAM was written since the last check (save tracking).
+    ram_written: bool,
 }
 
 impl Host for P4Host {
@@ -145,6 +147,7 @@ impl Host for P4Host {
     fn cart_ram_write(&mut self, addr: u32, value: u8) {
         if let Some(b) = self.ram.as_mut_slice().get_mut(addr as usize) {
             *b = value;
+            self.ram_written = true;
         }
     }
 
@@ -179,6 +182,84 @@ static MACHINE_SLOT: MachineSlot = MachineSlot(UnsafeCell::new(MaybeUninit::unin
 /// Cartridge battery RAM size reserved (largest MBC5 / MBC3 size).
 const CART_RAM: usize = 128 * 1024;
 
+/// Save after cartridge RAM has been quiet this many frames (1 s), as the
+/// RP2350 does: games write a save in bursts.
+const SAVE_AFTER_FRAMES: u32 = 60;
+
+/// MBC3 clock after the RAM in a `.sav`, as VBA-M and mGBA write it (and
+/// the RP2350): the five registers, then the five latched ones, each a
+/// little-endian `u32`, then 8 bytes of timestamp (unused: no wall clock).
+const RTC_FOOTER: usize = 48;
+
+fn rtc_footer(real: &[u8; 5], latched: &[u8; 5]) -> [u8; RTC_FOOTER] {
+    let mut footer = [0u8; RTC_FOOTER];
+    for (slot, &value) in footer.chunks_exact_mut(4).zip(real.iter().chain(latched)) {
+        slot.copy_from_slice(&u32::from(value).to_le_bytes());
+    }
+    footer
+}
+
+fn rtc_from_footer(footer: &[u8]) -> ([u8; 5], [u8; 5]) {
+    let mut values = [0u8; 10];
+    for (value, word) in values.iter_mut().zip(footer.chunks_exact(4)) {
+        *value = word.first().copied().unwrap_or(0);
+    }
+    let [a, b, c, d, e, f, g, h, i, j] = values;
+    ([a, b, c, d, e], [f, g, h, i, j])
+}
+
+/// Where a cartridge's battery save goes, and its shape.
+struct Save {
+    name: crate::files::SaveName,
+    ram_len: usize,
+    has_rtc: bool,
+    /// The file image: RAM, then the clock footer.
+    image: PsramBuf,
+}
+
+impl Save {
+    fn len(&self) -> usize {
+        self.ram_len + if self.has_rtc { RTC_FOOTER } else { 0 }
+    }
+
+    async fn load(&mut self, gb: &mut Gb<P4Host>) {
+        let len = self.len();
+        let Some(image) = self.image.as_mut_slice().get_mut(..len) else { return };
+        if !crate::files::load_save(&self.name, image).await {
+            info!("gb: no save {} yet", self.name.as_str());
+            return;
+        }
+        if let (Some(dst), Some(src)) = (gb.host.ram.as_mut_slice().get_mut(..self.ram_len), image.get(..self.ram_len)) {
+            dst.copy_from_slice(src);
+        }
+        if self.has_rtc {
+            let (real, latched) = rtc_from_footer(image.get(self.ram_len..).unwrap_or(&[]));
+            gb.cart.rtc_real = real;
+            gb.cart.rtc_latched = latched;
+        }
+        info!("gb: loaded save {}", self.name.as_str());
+    }
+
+    async fn store(&mut self, gb: &mut Gb<P4Host>) -> bool {
+        let len = self.len();
+        let Some(image) = self.image.as_mut_slice().get_mut(..len) else { return false };
+        let (ram, footer) = image.split_at_mut(self.ram_len);
+        if let Some(src) = gb.host.ram.as_slice().get(..self.ram_len) {
+            ram.copy_from_slice(src);
+        }
+        if self.has_rtc {
+            footer.copy_from_slice(&rtc_footer(&gb.cart.rtc_real, &gb.cart.rtc_latched));
+        }
+        let ok = crate::files::store_save(&self.name, image).await;
+        if ok {
+            info!("gb: saved {}", self.name.as_str());
+        } else {
+            warn!("gb: could not write {}", self.name.as_str());
+        }
+        ok
+    }
+}
+
 /// Why a ROM could not start.
 #[derive(Debug)]
 pub enum StartError {
@@ -187,10 +268,15 @@ pub enum StartError {
 }
 
 /// Run this cartridge until a replacement is queued.
-pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result<(), StartError> {
+pub async fn run(
+    rom: PsramBuf,
+    audio: &mut EmulatorAudio,
+    show: bool,
+    save_name: Option<crate::files::SaveName>,
+) -> Result<(), StartError> {
     let rom_len = rom.as_slice().len();
     let ram = PsramBuf::new(CART_RAM).ok_or(StartError::NoMemory)?;
-    let host = P4Host { rom, ram, slot: SLOTS.writer_slot() };
+    let host = P4Host { rom, ram, slot: SLOTS.writer_slot(), ram_written: false };
     // SAFETY: this is called only by the emulator task, which runs one
     // machine at a time. The previous machine was dropped before returning.
     let gb = Gb::init_in_place(unsafe { &mut *MACHINE_SLOT.0.get() }, host);
@@ -212,6 +298,22 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
         rom_len / 1024,
         if gb.cgb.cgb_mode { "CGB" } else { "DMG" }
     );
+    // Battery save: `<rom>.sav` in /ROMS, as the header declares it.
+    let ram_len = (gb.save_size() as usize).min(CART_RAM);
+    let has_rtc = matches!(gb.host.rom_read(0x147), 0x0f | 0x10);
+    let mut save = match save_name {
+        Some(name) if ram_len > 0 => {
+            PsramBuf::new(ram_len + RTC_FOOTER).map(|image| Save { name, ram_len, has_rtc, image })
+        }
+        _ => None,
+    };
+    if let Some(save) = save.as_mut() {
+        save.load(gb).await;
+    }
+    gb.host.ram_written = false;
+    let mut dirty = false;
+    let mut quiet = 0u32;
+
     RUNNING.store(true, Ordering::Release);
     if show {
         crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
@@ -220,7 +322,14 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
     let mut samples = [0i16; supren_gb::apu::AUDIO_NSAMPLES as usize];
     let mut window = platform_idf::now_us();
     let mut worst = 0u32;
-    while crate::sd_probe::wait_for_game(audio).await {
+    loop {
+        // Leaving the game screen pauses it: save first.
+        if dirty && !crate::sd_probe::game_visible() && let Some(save) = save.as_mut() {
+            dirty = !save.store(gb).await;
+        }
+        if !crate::sd_probe::wait_for_game(audio).await {
+            break;
+        }
         gb.direct.joypad = JOYPAD.load(Ordering::Relaxed) & !crate::game_controls::pressed();
         gb.host.slot = SLOTS.writer_slot();
         let start = platform_idf::now_us();
@@ -228,6 +337,18 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
         worst = worst.max(platform_idf::now_us().wrapping_sub(start) as u32);
         SLOTS.publish(gb.host.slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
+
+        if core::mem::take(&mut gb.host.ram_written) {
+            dirty = true;
+            quiet = 0;
+        } else {
+            quiet = quiet.saturating_add(1);
+        }
+        if dirty && quiet >= SAVE_AFTER_FRAMES && let Some(save) = save.as_mut() {
+            // A failed write waits for the next quiet spell.
+            dirty = !save.store(gb).await;
+            quiet = 0;
+        }
 
         supren_gb::apu::mix_audio(&mut gb.apu, &mut samples);
         if audio.play_frame(&mut samples, start, 16_743).await.is_err() {
@@ -240,6 +361,10 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
             worst = 0;
             window = now;
         }
+    }
+    // Another game was asked for: keep this one's progress.
+    if dirty && let Some(save) = save.as_mut() {
+        save.store(gb).await;
     }
     RUNNING.store(false, Ordering::Release);
     // SAFETY: no renderer borrows the machine. Frame slots are separate.

@@ -92,9 +92,80 @@ pub enum Request {
     /// Write `/PHOTOS/<name>` or `/ROMS/<name>` (by extension); data
     /// follows on the chunk channel.
     Upload { name: [u8; UPLOAD_NAME_MAX], name_len: usize },
-    /// Load `/ROMS/<short name>` and start it (the game library).
-    StartRom { short: [u8; 12], short_len: u8, size: u32, kind: Kind },
+    /// Load `/ROMS/<short name>` and start it (the game library); `name` is
+    /// its long name, which names the save file.
+    StartRom { short: [u8; 12], short_len: u8, name: SaveName, size: u32, kind: Kind },
+    /// Read or write a battery save, `/ROMS/<name>`. The requester's buffer
+    /// stays borrowed until it receives the answer on `SAVE_DONE`.
+    Save { name: SaveName, buf: SaveBuf, write: bool },
+    /// Delete, make a directory or rename (the protocol's file requests).
+    Op(FileOp),
 }
+
+/// A change to the card's files, as the RP2350's `sd_card` task makes them.
+pub enum FileOp {
+    /// A file or an empty directory.
+    Delete(Path),
+    Mkdir(Path),
+    /// Within the same parent directory.
+    Rename(Path, Path),
+}
+
+/// A path from the protocol, root-relative.
+#[derive(Clone, Copy)]
+pub struct Path {
+    pub bytes: [u8; FILE_PATH_MAX_LEN],
+    pub len: usize,
+}
+
+impl Path {
+    fn as_str(&self) -> Option<&str> {
+        let s = core::str::from_utf8(self.bytes.get(..self.len)?).ok()?;
+        Some(s.trim_start_matches('/'))
+    }
+}
+
+/// A save file name: the ROM's name with `.sav` for its extension, as the
+/// RP2350 names saves (`Pokemon Crystal.sav`).
+#[derive(Clone, Copy)]
+pub struct SaveName {
+    buf: [u8; UPLOAD_NAME_MAX],
+    len: usize,
+}
+
+impl SaveName {
+    /// From a ROM file name. Characters a FAT long name cannot hold become `_`.
+    pub fn for_rom(rom: &[u8]) -> Option<Self> {
+        let stem = rom.iter().rposition(|&c| c == b'.').map_or(rom, |dot| rom.get(..dot).unwrap_or(rom));
+        if stem.is_empty() {
+            return None;
+        }
+        let mut out = SaveName { buf: [0; UPLOAD_NAME_MAX], len: 0 };
+        let room = UPLOAD_NAME_MAX - 4;
+        for (d, &c) in out.buf.iter_mut().zip(stem.iter().take(room)) {
+            let ok = c.is_ascii_alphanumeric() || b" .-_()[]!&',+".contains(&c);
+            *d = if ok { c } else { b'_' };
+            out.len += 1;
+        }
+        out.buf.get_mut(out.len..out.len + 4)?.copy_from_slice(b".sav");
+        out.len += 4;
+        Some(out)
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(self.buf.get(..self.len).unwrap_or(&[])).unwrap_or("save.sav")
+    }
+}
+
+/// A buffer lent to the SD owner for one save request.
+pub struct SaveBuf {
+    ptr: *mut u8,
+    len: usize,
+}
+
+// SAFETY: the requester does not touch the buffer until the owner answers
+// (`load_save` / `store_save` await `SAVE_DONE`), so one task uses it at a time.
+unsafe impl Send for SaveBuf {}
 
 /// A filled upload buffer handed to the SD owner.
 #[derive(Clone, Copy)]
@@ -161,6 +232,8 @@ static FREE: Channel<CriticalSectionRawMutex, usize, BUFFERS_N> = Channel::new()
 static FREE_INIT: AtomicBool = AtomicBool::new(false);
 static UPLOAD_RESULT: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static REPLIES: Channel<CriticalSectionRawMutex, ListReply, 1> = Channel::new();
+static SAVE_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
+static OP_DONE: Channel<CriticalSectionRawMutex, Result<(), supren_protocol::messages::ErrorCode>, 1> = Channel::new();
 /// One request in flight at a time (USB and TCP may both ask).
 static CLIENT: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
@@ -183,9 +256,42 @@ pub async fn start_rom(entry: &Entry) -> bool {
     if !READY.load(Ordering::Acquire) || !matches!(kind, Kind::GameBoy | Kind::Nes) {
         return false;
     }
+    let Some(name) = SaveName::for_rom(entry.name.get(..usize::from(entry.name_len)).unwrap_or(&[])) else {
+        return false;
+    };
     let _guard = CLIENT.lock().await;
-    REQUESTS.send(Request::StartRom { short: entry.short, short_len: entry.short_len, size: entry.size, kind }).await;
+    REQUESTS.send(Request::StartRom { short: entry.short, short_len: entry.short_len, name, size: entry.size, kind }).await;
     true
+}
+
+/// Fill `buf` from the save `name`; false if there is none of exactly that
+/// size (a new game starts with blank save RAM).
+pub async fn load_save(name: &SaveName, buf: &mut [u8]) -> bool {
+    save_request(name, buf.as_mut_ptr(), buf.len(), false).await
+}
+
+/// Write `data` as the save `name`, replacing it.
+pub async fn store_save(name: &SaveName, data: &[u8]) -> bool {
+    save_request(name, data.as_ptr().cast_mut(), data.len(), true).await
+}
+
+/// Carry out a file change on the card.
+pub async fn op(op: FileOp) -> Result<(), supren_protocol::messages::ErrorCode> {
+    if !READY.load(Ordering::Acquire) {
+        return Err(supren_protocol::messages::ErrorCode::StorageFailed);
+    }
+    let _guard = CLIENT.lock().await;
+    REQUESTS.send(Request::Op(op)).await;
+    OP_DONE.receive().await
+}
+
+async fn save_request(name: &SaveName, ptr: *mut u8, len: usize, write: bool) -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let _guard = CLIENT.lock().await;
+    REQUESTS.send(Request::Save { name: *name, buf: SaveBuf { ptr, len }, write }).await;
+    SAVE_DONE.receive().await
 }
 
 /// An upload in progress: send its data with [`Upload::write`], then
@@ -279,8 +385,20 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             Served::Nothing
         }
         Request::Upload { name, name_len } => serve_upload(fs, name, name_len).await,
-        Request::StartRom { short, short_len, size, kind } => {
-            crate::sd_probe::start_uploaded_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), size, kind).await;
+        Request::StartRom { short, short_len, name, size, kind } => {
+            crate::sd_probe::start_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), Some(name), size, kind).await;
+            Served::Nothing
+        }
+        Request::Save { name, buf, write } => {
+            // SAFETY: the requester lent `len` bytes at `ptr` and waits for
+            // SAVE_DONE before using them again.
+            let data = unsafe { core::slice::from_raw_parts_mut(buf.ptr, buf.len) };
+            let ok = if write { write_save(fs, name.as_str(), data).await } else { read_save(fs, name.as_str(), data).await };
+            SAVE_DONE.send(ok).await;
+            Served::Nothing
+        }
+        Request::Op(op) => {
+            OP_DONE.send(serve_op(fs, op).await).await;
             Served::Nothing
         }
     }
@@ -354,6 +472,49 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     let stored = ok && !aborted && size > 0;
     UPLOAD_RESULT.send(stored).await;
     if stored { Served::Uploaded { name, name_len, size, kind } } else { Served::Nothing }
+}
+
+async fn serve_op(fs: &'static FatFs, op: FileOp) -> Result<(), supren_protocol::messages::ErrorCode> {
+    use embedded_fatfs::Error;
+    use supren_protocol::messages::ErrorCode;
+    let bad = ErrorCode::PathTooLong;
+    let root = fs.root_dir();
+    let result = match &op {
+        FileOp::Delete(p) => root.remove(p.as_str().ok_or(bad)?).await,
+        FileOp::Mkdir(p) => root.create_dir(p.as_str().ok_or(bad)?).await.map(drop),
+        FileOp::Rename(from, to) => root.rename(from.as_str().ok_or(bad)?, &root, to.as_str().ok_or(bad)?).await,
+    };
+    result.map_err(|e| match e {
+        Error::NotFound => ErrorCode::FileNotFound,
+        Error::AlreadyExists => ErrorCode::AlreadyExists,
+        Error::DirectoryIsNotEmpty => ErrorCode::DirectoryNotEmpty,
+        Error::NotEnoughSpace => ErrorCode::DiskFull,
+        Error::InvalidFileNameLength | Error::UnsupportedFileNameCharacter => ErrorCode::PathTooLong,
+        _ => ErrorCode::StorageFailed,
+    })
+}
+
+async fn read_save(fs: &'static FatFs, name: &str, data: &mut [u8]) -> bool {
+    use embedded_io_async::Read;
+    let Ok(dir) = fs.root_dir().open_dir("ROMS").await else { return false };
+    let Ok(mut file) = dir.open_file(name).await else { return false };
+    let mut pos = 0;
+    while pos < data.len() {
+        match file.read(data.get_mut(pos..).unwrap_or(&mut [])).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => pos += n,
+        }
+    }
+    // Exactly the size the cartridge declares, as on the RP2350.
+    let mut probe = [0u8; 1];
+    pos == data.len() && matches!(file.read(&mut probe).await, Ok(0))
+}
+
+async fn write_save(fs: &'static FatFs, name: &str, data: &[u8]) -> bool {
+    use embedded_io_async::Write;
+    let Ok(dir) = fs.root_dir().open_dir("ROMS").await else { return false };
+    let Ok(mut file) = dir.create_file(name).await else { return false };
+    file.truncate().await.is_ok() && file.write_all(data).await.is_ok() && file.flush().await.is_ok()
 }
 
 async fn serve_list(fs: &'static FatFs, request: &ListRequest) {

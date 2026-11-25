@@ -115,15 +115,17 @@ int32_t supren_display_init(supren_display_info_t *info)
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_dbi(bus, &dbi_cfg, &io), TAG, "DBI IO");
 
-    /* ~61.9 Hz: PLL_F160M / 3 = 53.33 MHz over 1354 x 636 total pixels
-     * (timings from Espressif's EK79007 driver). The default PLL_F240M
-     * source only divides to 48 or 60 MHz, which gave 56 Hz with Elecrow's
-     * porches. Each lane carries ~640 Mb/s of RGB888, under the 900 Mb/s
-     * lane rate. */
+    /* ~58.5 Hz: PLL_F160M / 3 = 53.33 MHz over 1414 x 645 total pixels.
+     * Porches and sync pulses are Elecrow's (V1.2 example): with the much
+     * shorter pulses of Espressif's EK79007 driver (hsync 10, vsync 1) the
+     * panel kept a fading ghost of a picture shown for minutes. Elecrow asks
+     * for 51 MHz, which the default PLL_F240M source can only give as 48 MHz
+     * (about 52.6 Hz here). Each lane carries ~610 Mb/s of RGB888, under the
+     * 900 Mb/s lane rate. */
     const esp_lcd_dpi_panel_config_t dpi_cfg = {
         .virtual_channel = 0,
 #ifdef SUPREN_P4_PANEL_70HZ
-        /* Same porches at 60 MHz give about 69.7 Hz. */
+        /* Same timing at 60 MHz gives about 65.8 Hz. */
         .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_PLL_F240M,
         .dpi_clock_freq_mhz = 60.0f,
 #else
@@ -135,10 +137,10 @@ int32_t supren_display_init(supren_display_info_t *info)
         .video_timing = {
             .h_size = H_RES,
             .v_size = V_RES,
-            .hsync_pulse_width = 10,
+            .hsync_pulse_width = 70,
             .hsync_back_porch = 160,
             .hsync_front_porch = 160,
-            .vsync_pulse_width = 1,
+            .vsync_pulse_width = 10,
             .vsync_back_porch = 23,
             .vsync_front_porch = 12,
         },

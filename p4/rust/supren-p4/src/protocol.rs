@@ -10,9 +10,9 @@
 //! Settings requests (schema, get/set, defaults, sync, reset) go through
 //! `supren_protocol::session`, the same engine the RP2350 firmware uses,
 //! with [`P4App`] dispatching to the `extend_registry!` registry in
-//! `board_settings`. Handled here: `GetAllInstances` (as the RP2350's
-//! `send_all_instances`), telemetry (RP2350 IDs) and `FileList` (SD
-//! directories). Subscriptions, task stats, file transfer and RP2350-only
+//! `board_settings`. Handled here, as on the RP2350: `GetAllInstances`,
+//! telemetry (RP2350 IDs), subscriptions (events every 50 ms tick), and the
+//! SD file requests (list, delete, mkdir, rename). Task stats and RP2350-only
 //! requests (calibration, mass storage, games) answer
 //! `Error(UnknownMessage)`.
 
@@ -31,9 +31,11 @@ use supren_protocol::codec::{
 };
 use supren_protocol::entity::{DataType, MAX_BYTES_LEN};
 use supren_protocol::session::{
-    AppDispatch, FrameTransport, PendingChunk, flush_value_chunk, handle_single_request, send_frame,
+    AppDispatch, FrameTransport, MAX_SUBS, PendingChunk, Subs, flush_value_chunk, handle_single_request, send_frame,
     stream_all_settings, stream_schema,
 };
+use supren_protocol::codec::{encode_file_status_resp, encode_list_subs_resp, encode_sub_resp};
+use embassy_futures::select::{Either, select};
 
 use crate::board_settings::{
     SCHEMA_HASH, all_entity_group_names, all_setting_descriptors, dispatch_apply_setting, dispatch_get,
@@ -200,7 +202,7 @@ async fn send_telemetry(link: &mut Out<'_>, seq: u8) {
     send(link, MessageType::GetAllDone, seq, payload.get(..n).unwrap_or(&[])).await;
 }
 
-async fn handle(link: &mut Out<'_>, msg_type: u8, seq: u8, payload: &[u8]) {
+async fn handle(link: &mut Out<'_>, subs: &mut Subs, msg_type: u8, seq: u8, payload: &[u8]) {
     let mut app = P4App;
     let mut buf = [0u8; 64];
     match decode_request(msg_type, payload) {
@@ -240,6 +242,43 @@ async fn handle(link: &mut Out<'_>, msg_type: u8, seq: u8, payload: &[u8]) {
             let _ = send_all_instances(link, seq).await;
         }
         Some(Request::GetAllTelemetry) => send_telemetry(link, seq).await,
+        Some(Request::Subscribe { id, rate_hz }) => {
+            let status = if !app.can_subscribe(id) {
+                if app.descriptors().iter().any(|d| d.id == id) { ErrorCode::NotSubscribable as u8 } else { ErrorCode::InvalidEntity as u8 }
+            } else if subs.add(id, rate_hz) {
+                0
+            } else {
+                1
+            };
+            let n = encode_sub_resp(id, status, &mut buf);
+            send(link, MessageType::SubResp, seq, buf.get(..n).unwrap_or(&[])).await;
+        }
+        Some(Request::Unsubscribe { id }) => subs.remove(id),
+        Some(Request::ListSubscriptions) => {
+            let mut pairs = [(0u16, 0u16); MAX_SUBS];
+            let mut count = 0;
+            for (dst, sub) in pairs.iter_mut().zip(subs.entries_mut().iter().flatten()) {
+                *dst = (sub.id, sub.rate_hz);
+                count += 1;
+            }
+            let mut out = [0u8; MAX_FRAME_SIZE];
+            let n = encode_list_subs_resp(pairs.get(..count).unwrap_or(&[]), &mut out);
+            send(link, MessageType::ListSubsResp, seq, out.get(..n).unwrap_or(&[])).await;
+        }
+        Some(Request::FileDelete { path, path_len }) => {
+            let r = crate::files::op(crate::files::FileOp::Delete(crate::files::Path { bytes: path, len: path_len })).await;
+            file_status(link, MessageType::FileDeleteResp, seq, r).await;
+        }
+        Some(Request::FileMkdir { path, path_len }) => {
+            let r = crate::files::op(crate::files::FileOp::Mkdir(crate::files::Path { bytes: path, len: path_len })).await;
+            file_status(link, MessageType::FileMkdirResp, seq, r).await;
+        }
+        Some(Request::FileRename { old_path, old_path_len, new_path, new_path_len }) => {
+            let from = crate::files::Path { bytes: old_path, len: old_path_len };
+            let to = crate::files::Path { bytes: new_path, len: new_path_len };
+            let r = crate::files::op(crate::files::FileOp::Rename(from, to)).await;
+            file_status(link, MessageType::FileRenameResp, seq, r).await;
+        }
         Some(Request::FileList { path, path_len, start_index }) => {
             let reply = crate::files::list(crate::files::ListRequest { path, path_len, start_index }).await;
             match reply {
@@ -346,8 +385,36 @@ async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -> Re
     send_frame(transport, MessageType::GetAllDone, seq, payload_buf.get(..done_n).unwrap_or_default(), &mut out_buf).await
 }
 
+/// Answer a file change: a status of 0, or an `Error` frame (as the RP2350).
+async fn file_status(link: &mut Out<'_>, msg_type: MessageType, seq: u8, result: Result<(), ErrorCode>) {
+    let mut buf = [0u8; ERROR_MAX_SIZE];
+    match result {
+        Ok(()) => {
+            let n = encode_file_status_resp(0, &mut buf);
+            send(link, msg_type, seq, buf.get(..n).unwrap_or(&[])).await;
+        }
+        Err(code) => {
+            let n = encode_error(code as u8, None, &mut buf);
+            send(link, MessageType::Error, seq, buf.get(..n).unwrap_or(&[])).await;
+        }
+    }
+}
+
+/// Send due subscription events (values that changed or whose rate is up).
+async fn send_events(link: &mut Out<'_>, subs: &mut Subs) {
+    if subs.count() == 0 {
+        return;
+    }
+    let app = P4App;
+    let now_ms = platform_idf::now_us() / 1000;
+    let _ = subs.send_events(link, now_ms, |id, buf| app.get_compact(id, buf)).await;
+}
+
+/// How often subscriptions are checked.
+const EVENT_TICK: Duration = Duration::from_millis(50);
+
 /// Feed `bytes` through the decoder, answering every complete request.
-async fn feed(decoder: &mut CobsDecoder, out: &mut Out<'_>, bytes: &[u8]) {
+async fn feed(decoder: &mut CobsDecoder, out: &mut Out<'_>, subs: &mut Subs, bytes: &[u8]) {
     for &byte in bytes {
         if decoder.feed(byte).is_none() {
             continue;
@@ -362,7 +429,7 @@ async fn feed(decoder: &mut CobsDecoder, out: &mut Out<'_>, bytes: &[u8]) {
         });
         decoder.clear();
         if let Ok((msg_type, seq, payload, len)) = frame {
-            handle(out, msg_type, seq, payload.get(..len).unwrap_or(&[])).await;
+            handle(out, subs, msg_type, seq, payload.get(..len).unwrap_or(&[])).await;
         }
     }
 }
@@ -375,10 +442,13 @@ pub async fn run_usb() {
         return;
     }
     let mut decoder = CobsDecoder::new();
+    let mut subs = Subs::new();
     let mut buf = [0u8; 256];
     loop {
-        let n = USB_RX.read(&mut buf).await;
-        feed(&mut decoder, &mut Out::Usb, buf.get(..n).unwrap_or(&[])).await;
+        match select(USB_RX.read(&mut buf), Timer::after(EVENT_TICK)).await {
+            Either::First(n) => feed(&mut decoder, &mut Out::Usb, &mut subs, buf.get(..n).unwrap_or(&[])).await,
+            Either::Second(()) => send_events(&mut Out::Usb, &mut subs).await,
+        }
     }
 }
 
@@ -396,14 +466,16 @@ pub async fn run_tcp() {
         let mut stream = listener.accept().await;
         info!("protocol: TCP client connected");
         let mut decoder = CobsDecoder::new();
+        let mut subs = Subs::new();
         let mut buf = [0u8; 512];
         loop {
-            match stream.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
+            match select(stream.read(&mut buf), Timer::after(EVENT_TICK)).await {
+                Either::First(Ok(0) | Err(_)) => break,
+                Either::First(Ok(n)) => {
                     let mut out = Out::Tcp(&mut stream);
-                    feed(&mut decoder, &mut out, buf.get(..n).unwrap_or(&[])).await;
+                    feed(&mut decoder, &mut out, &mut subs, buf.get(..n).unwrap_or(&[])).await;
                 }
+                Either::Second(()) => send_events(&mut Out::Tcp(&mut stream), &mut subs).await,
             }
         }
         info!("protocol: TCP client disconnected");

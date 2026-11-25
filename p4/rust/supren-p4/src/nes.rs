@@ -201,6 +201,8 @@ struct P4NesHost {
     prg_ram: PsramBuf,
     chr_ram: PsramBuf,
     line: Option<(u16, Line)>,
+    /// PRG RAM was written since the last check (save timing).
+    ram_written: bool,
 }
 
 fn rgb565(argb: u32) -> u16 {
@@ -240,6 +242,7 @@ impl Host for P4NesHost {
     fn prg_ram_write(&mut self, offset: u16, value: u8) {
         if let Some(b) = self.prg_ram.as_mut_slice().get_mut(usize::from(offset)) {
             *b = value;
+            self.ram_written = true;
         }
     }
 
@@ -293,7 +296,12 @@ pub enum StartError {
 }
 
 /// Run this cartridge until a replacement is queued.
-pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result<(), StartError> {
+pub async fn run(
+    rom: PsramBuf,
+    audio: &mut EmulatorAudio,
+    show: bool,
+    save_name: Option<crate::files::SaveName>,
+) -> Result<(), StartError> {
     if !FRAMES_ALLOCATED.load(Ordering::Relaxed) {
         let mut images = [
             Image::blank(WIDTH, HEIGHT).ok_or(StartError::NoMemory)?,
@@ -314,6 +322,7 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
         prg_ram: PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?,
         chr_ram: PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?,
         line: None,
+        ram_written: false,
     };
     let context = HostContext::new(host);
     // SAFETY: the emulator task exclusively owns this uninitialized slot.
@@ -325,6 +334,23 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
         warn!("nes: could not set the audio rate");
     }
     info!("nes: running ({} KiB ROM)", rom_len / 1024);
+    // Battery save: `<rom>.sav` in /ROMS, as on the RP2350.
+    let battery_len = nes.battery_len();
+    let mut save = match save_name {
+        Some(name) if battery_len > 0 => PsramBuf::new(battery_len).map(|image| (name, image)),
+        _ => None,
+    };
+    if let Some((name, image)) = save.as_mut() {
+        if crate::files::load_save(name, image.as_mut_slice()).await {
+            let ok = image.as_slice().chunks(512).enumerate().all(|(i, chunk)| nes.load_battery_chunk(i * 512, chunk).is_ok());
+            nes.finish_battery_load();
+            info!("nes: {} save {}", if ok { "loaded" } else { "rejected" }, name.as_str());
+        } else {
+            info!("nes: no save {} yet", name.as_str());
+        }
+    }
+    nes.host_mut().ram_written = false;
+    let mut quiet = 0u32;
     LEFT_BLANKED.store(false, Ordering::Relaxed);
     RUNNING.store(true, Ordering::Release);
     if show {
@@ -336,7 +362,14 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
     let mut samples = [0i16; 2048];
     let region = nes.cartridge().region;
     let frame_us = if region == Region::Pal { 19_997 } else { 16_639 };
-    while crate::sd_probe::wait_for_game(audio).await {
+    loop {
+        // Leaving the game screen pauses it: save first.
+        if !crate::sd_probe::game_visible() && nes.battery_dirty() && let Some((name, image)) = save.as_mut() {
+            store_battery(nes, name, image).await;
+        }
+        if !crate::sd_probe::wait_for_game(audio).await {
+            break;
+        }
         let touch = crate::game_controls::pressed();
         let touch = buttons_from(touch & 1 != 0, touch & 2 != 0, touch & 4 != 0, touch & 8 != 0,
                                  touch & 64 != 0, touch & 128 != 0, touch & 32 != 0, touch & 16 != 0);
@@ -362,6 +395,17 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
         publish(slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
 
+        // Save once PRG RAM has been quiet for a second after a write.
+        if core::mem::take(&mut nes.host_mut().ram_written) {
+            quiet = 0;
+        } else {
+            quiet = quiet.saturating_add(1);
+        }
+        if quiet >= 60 && nes.battery_dirty() && let Some((name, image)) = save.as_mut() {
+            store_battery(nes, name, image).await;
+            quiet = 0;
+        }
+
         let n = FRAME_AUDIO.lock(|a| {
             let (buf, len) = &mut *a.borrow_mut();
             let n = *len;
@@ -382,9 +426,24 @@ pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result
             window = now;
         }
     }
+    // Another game was asked for: keep this one's progress.
+    if nes.battery_dirty() && let Some((name, image)) = save.as_mut() {
+        store_battery(nes, name, image).await;
+    }
     RUNNING.store(false, Ordering::Release);
     // SAFETY: the initialized machine is exclusive to this task and its
     // host context remains alive until after the machine is dropped.
     unsafe { core::ptr::drop_in_place(nes) };
     Ok(())
+}
+
+/// Write the cartridge's battery RAM to its save file.
+async fn store_battery(nes: &mut Nes<'_, P4NesHost>, name: &crate::files::SaveName, image: &mut PsramBuf) {
+    let ok = image.as_mut_slice().chunks_mut(512).enumerate().all(|(i, chunk)| nes.save_battery_chunk(i * 512, chunk).is_ok());
+    if ok && crate::files::store_save(name, image.as_slice()).await {
+        nes.mark_battery_saved();
+        info!("nes: saved {}", name.as_str());
+    } else {
+        warn!("nes: could not write {}", name.as_str());
+    }
 }

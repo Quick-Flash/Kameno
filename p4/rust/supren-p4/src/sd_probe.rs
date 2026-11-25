@@ -148,8 +148,8 @@ async fn sd_probe() {
     }
     info!("SD: root has {} entries", entries);
     set_summary(format_args!("SD: {} MiB, raw {} KiB/s, FAT mounted, {} root entries", mb, kib_s, entries));
-    if let Some((rom, is_nes)) = load_first_rom(fs).await {
-        ROM_REQUEST.signal(RomRequest { rom, is_nes, show: false });
+    if let Some((rom, is_nes, save)) = load_first_rom(fs).await {
+        ROM_REQUEST.signal(RomRequest { rom, is_nes, show: false, save });
     }
     crate::photo::run(fs).await;
 }
@@ -161,6 +161,13 @@ struct RomRequest {
     rom: platform_idf::gfx::PsramBuf,
     is_nes: bool,
     show: bool,
+    /// Where its battery save lives.
+    save: Option<crate::files::SaveName>,
+}
+
+/// Whether the game screen is in front (emulators save when it is not).
+pub fn game_visible() -> bool {
+    GAME_VISIBLE.load(Ordering::Acquire)
 }
 
 static ROM_REQUEST: embassy_sync::signal::Signal<CriticalSectionRawMutex, RomRequest> =
@@ -193,9 +200,14 @@ pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind:
         crate::update::install_staged().await;
         return;
     }
-    let Ok(name) = core::str::from_utf8(name) else { return };
+    start_rom(fs, name, crate::files::SaveName::for_rom(name), len, kind).await;
+}
+
+/// Load `/ROMS/<open_name>` and hand it to the emulator, shown.
+pub async fn start_rom(fs: &'static FatFs, open_name: &[u8], save: Option<crate::files::SaveName>, len: u32, kind: crate::files::Kind) {
+    let Ok(name) = core::str::from_utf8(open_name) else { return };
     if let Some(rom) = load_rom(fs, name, len).await {
-        ROM_REQUEST.signal(RomRequest { rom, is_nes: kind == crate::files::Kind::Nes, show: true });
+        ROM_REQUEST.signal(RomRequest { rom, is_nes: kind == crate::files::Kind::Nes, show: true, save });
         GAME_CHANGED.signal(());
     } else {
         warn!("rom: could not load /ROMS/{}", name);
@@ -203,10 +215,10 @@ pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind:
 }
 
 /// Load the first supported ROM in /ROMS at boot.
-async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramBuf, bool)> {
+async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramBuf, bool, Option<crate::files::SaveName>)> {
     let dir = fs.root_dir().open_dir("ROMS").await.ok()?;
     let mut iter = dir.iter();
-    let mut found: Option<([u8; 12], usize, u32, bool)> = None;
+    let mut found: Option<([u8; 12], usize, u32, bool, Option<crate::files::SaveName>)> = None;
     while let Some(Ok(entry)) = iter.next().await {
         let short = entry.short_file_name_as_bytes();
         let upper = |s: &[u8], ext: &[u8]| {
@@ -217,13 +229,22 @@ async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramB
             let mut name = [0u8; 12];
             let n = short.len().min(12);
             name.get_mut(..n)?.copy_from_slice(short.get(..n)?);
-            found = Some((name, n, entry.len() as u32, is_nes));
+            // The save is named after the long name, as from the library.
+            let mut long = [0u8; 64];
+            let mut k = 0;
+            for &u in entry.long_file_name_as_ucs2_units().unwrap_or(&[]) {
+                let Some(slot) = long.get_mut(k) else { break };
+                *slot = if u < 0x80 { u as u8 } else { b'?' };
+                k += 1;
+            }
+            let save = crate::files::SaveName::for_rom(if k > 0 { long.get(..k)? } else { short });
+            found = Some((name, n, entry.len() as u32, is_nes, save));
             break;
         }
     }
-    let (name, n, len, is_nes) = found?;
+    let (name, n, len, is_nes, save) = found?;
     let name = core::str::from_utf8(name.get(..n)?).ok()?;
-    Some((load_rom(fs, name, len).await?, is_nes))
+    Some((load_rom(fs, name, len).await?, is_nes, save))
 }
 
 async fn load_rom(fs: &'static FatFs, name: &str, len: u32) -> Option<platform_idf::gfx::PsramBuf> {
@@ -253,14 +274,14 @@ async fn emulator() {
     unsafe { embassy_executor::raw::release_boot_pin().await };
     let mut audio = crate::chime::EmulatorAudio::new(crate::chime::take_audio().await);
     loop {
-        let RomRequest { rom, is_nes, show } = ROM_REQUEST.wait().await;
+        let RomRequest { rom, is_nes, show, save } = ROM_REQUEST.wait().await;
         if is_nes {
-            match crate::nes::run(rom, &mut audio, show).await {
+            match crate::nes::run(rom, &mut audio, show, save).await {
                 Ok(()) => {}
                 Err(crate::nes::StartError::NoMemory) => warn!("nes: not started: out of memory"),
                 Err(crate::nes::StartError::Init(e)) => warn!("nes: cartridge rejected: {:?}", e),
             }
-        } else if let Err(e) = crate::gameboy::run(rom, &mut audio, show).await {
+        } else if let Err(e) = crate::gameboy::run(rom, &mut audio, show, save).await {
             warn!("gb: not started: {:?}", e);
         }
     }
