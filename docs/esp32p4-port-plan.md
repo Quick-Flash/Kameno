@@ -35,7 +35,8 @@ phases below. Code lives in `p4/` (see `p4/README.md`).
 | Wi-Fi (C6) | **Pass.** `esp_hosted` 2.12.13 + `esp_wifi_remote` over 4-bit SDIO slot 1, matching Elecrow's C6 firmware (network_adapter v2.12.3; updatable from the P4 via host-driven OTA). Link up in ~3 s, scan finds networks. ESP-Hosted's boot-time mempool must prefer PSRAM, or IDF's sleep-retention init runs out of internal RAM. Connect path (build-time credentials) not yet exercised. |
 | Memory | With display, Wi-Fi and SD running: 434 KiB internal heap free (of 572), ~26 MiB PSRAM free. |
 | Photo frame | **Pass.** Hardware JPEG decode (baseline only): 1600x1200 decodes in ~75 ms after an 82 ms SD read. The PPA scales once to screen size; the panel is redrawn only when the photo changes. Per-frame PPA rescaling of a 1600x1200 source cost 78 ms; a 1:1 PPA copy still 26 ms, so the PPA is for one-off scaling, not per-frame compositing. |
-| Game Boy | `supren-gb` builds unchanged for RISC-V (its `.gb_ramfunc` hot loop goes to IRAM); ROM from `/ROMS` into PSRAM, frames triple-buffered to the renderer, PPA 4x scale, audio-paced at 32768 Hz. Awaiting a ROM on the card for the hardware test. |
+| Game Boy | `supren-gb` builds unchanged for RISC-V (its `.gb_ramfunc` hot loop goes to IRAM); ROM from `/ROMS` into PSRAM, frames triple-buffered to the renderer, PPA 4x scale, audio-paced at 32768 Hz. **Pass** (2026-11-25): Pokémon Crystal (2 MiB, Game Boy Color) loads from `/ROMS` in 0.9 s and runs at 59 fps, worst frame 16.5 ms. |
+| Game library | Touch screen with NES and Game Boy tabs listing `/ROMS`; tapping a game has the SD owner load it and the emulator start it (`library.rs`, `files::start_rom`). Reached from Settings → Games or the Games button in a game. |
 | NES | **Pass.** `supren-nes` unchanged: Super Mario Bros. 3 plays from `/ROMS` (emulator paced by audio at 44.1 kHz, scanline worker writes RGB565, PPA scales). Overscan as a TV showed it: the top and bottom 8 lines are always hidden (as on the RP2350); the left and right 8 columns are hidden once the game blanks its left background column through PPUMASK, which is what scrolling games such as SMB3 do, and which also hides their right-edge attribute glitches (real hardware behavior). Games that never blank it keep the full 256 px. |
 | Controllers | `hid-gamepad` crate (8 host tests): HID report-descriptor parser and gamepad decoder for USB HID and BLE HID-over-GATT, mapped to Supren's `RawButtons` and the GB joypad. **BLE through the C6 works**: NimBLE on the P4, controller on the C6 (firmware 2.12.3) via ESP-Hosted VHCI; the host must call `esp_hosted_bt_controller_init/enable` first or every HCI command times out. Scans for HID advertisers (gamepad appearance or HID service) and connects via `esp_hidh`; awaiting a pad for the end-to-end test. **The CrowPanel's OTG port does not supply VBUS** (J16 VBUS only feeds the board through D007/D008), so USB pads need a powered hub or OTG Y-cable. |
 | Protocol | **Pass over USB.** `supren-protocol` (unchanged) over USB CDC-ACM on the OTG HS port (TinyUSB; the PC powers VBUS) and over TCP port 5155 once Wi-Fi has an address (one client): `Hello`, `GetAllTelemetry` (uptime, frames presented by any app, per-core load from a 1 s sampler; RP2350 telemetry IDs), the settings requests, `GetAllInstances` (ported from the RP2350 handler; `supren-gui` needs it to open its settings page) and `FileList` (the SD task owns the non-`Sync` FAT filesystem and answers between slideshow steps, like the RP2350 `sd_service`). Subscriptions, task stats, file changes and RP2350-only requests return `Error(UnknownMessage)`. The port enumerates as "Supren P4" (Espressif TinyUSB VID/PID 303a:4001), and `supren-gui` discovery accepts it. Host test with `p4/tools/protocol_ping.py` (2026-11-25): Hello, telemetry, the GUI's whole settings load (33 entities, 4 groups, 67 instance blocks), FileList. The same checks pass over TCP with the frame on the home network (2026-11-25). |
@@ -302,8 +303,7 @@ the board and can be restored over UART before returning the v1.3 unit.
 
 ## Open items
 
-1. **Game Boy**: no ROM on the card yet.
-2. **Android companion** (`p4/companion`, Rust on zgui) replaces the
+1. **Android companion** (`p4/companion`, Rust on zgui) replaces the
    upload page on phones. Verified (2026-11-25) in the Android emulator and
    on a Pixel 9 against the real frame:
    - BLE discovery: the app finds the frame's beacon
@@ -319,10 +319,10 @@ the board and can be restored over UART before returning the v1.3 unit.
    Still open: sending photos and ROMs from the phone's gallery by hand.
    The app needs zgui branch `supren/android-wifi-ble` pushed (Wi-Fi join,
    BLE scan records, document names and multi-select).
-3. **`supren-build` host build in WSL** needs `pkg-config` and
+2. **`supren-build` host build in WSL** needs `pkg-config` and
    `libudev-dev` (serialport); the GUI's P4 discovery was type-checked for
    Windows only.
-4. Settings screen still hand-drawn with embedded-graphics (Later phase 3).
+3. Settings and library screens still hand-drawn with embedded-graphics (Later phase 3).
 
 ## Risks
 

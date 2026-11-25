@@ -46,6 +46,7 @@ const ROWS: usize = 8;
 const ROW_TOP: i32 = 140;
 const ROW_HEIGHT: i32 = 50;
 
+#[derive(Clone)]
 struct State {
     tab: Tab,
     games: [Option<Entry>; MAX_GAMES],
@@ -54,6 +55,9 @@ struct State {
     scroll: usize,
     loaded: bool,
     message: &'static str,
+    /// A game was asked for and is loading: further taps on games are
+    /// ignored (each would restart it), and the screen says so.
+    starting: Option<Entry>,
 }
 
 static STATE: Mutex<CriticalSectionRawMutex, RefCell<State>> = Mutex::new(RefCell::new(State {
@@ -63,6 +67,7 @@ static STATE: Mutex<CriticalSectionRawMutex, RefCell<State>> = Mutex::new(RefCel
     scroll: 0,
     loaded: false,
     message: "",
+    starting: None,
 }));
 
 fn kind_of(e: &Entry) -> Option<Kind> {
@@ -116,6 +121,7 @@ pub async fn refresh() {
         s.count = count;
         s.scroll = 0;
         s.loaded = true;
+        s.starting = None;
         s.message = if !ok { "No SD card, or it is busy. Try again in a moment." } else { "" };
         let running = if crate::nes::RUNNING.load(core::sync::atomic::Ordering::Acquire) {
             Some(Tab::Nes)
@@ -162,8 +168,10 @@ fn buttons(state: &State) -> impl Iterator<Item = Button> + '_ {
 }
 
 pub fn draw(fb: &mut FrameBuffer<'_>) {
-    STATE.lock(|s| {
-        let s = s.borrow();
+    // Copy the state out: the lock is a critical section (interrupts off),
+    // and drawing the whole screen inside it trips the interrupt watchdog.
+    let s = STATE.lock(|s| s.borrow().clone());
+    {
         fb.fill(Rgb565::new(2, 4, 6).into_storage());
         let white = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
         let grey = MonoTextStyle::new(&FONT_10X20, Rgb565::CSS_GRAY);
@@ -197,7 +205,15 @@ pub fn draw(fb: &mut FrameBuffer<'_>) {
             let _ = Text::with_alignment(caption, pos, white, align).draw(fb);
         }
         let empty = s.loaded && tab_len(&s, s.tab) == 0;
-        let note = if !s.message.is_empty() {
+        let mut starting_buf = [0u8; 64];
+        let mut starting_line = Line { buf: [0; 96], len: 0 };
+        if let Some(e) = s.starting.as_ref() {
+            use core::fmt::Write;
+            let _ = write!(starting_line, "Starting {}...", display_name(e, &mut starting_buf));
+        }
+        let note = if s.starting.is_some() {
+            starting_line.as_str()
+        } else if !s.message.is_empty() {
             s.message
         } else if !s.loaded {
             "Reading the SD card..."
@@ -209,8 +225,9 @@ pub fn draw(fb: &mut FrameBuffer<'_>) {
         } else {
             ""
         };
-        let _ = Text::new(note, Point::new(60, ROW_TOP + 30), grey).draw(fb);
-    });
+        let at = if s.starting.is_some() { Point::new(60, 522) } else { Point::new(60, ROW_TOP + 30) };
+        let _ = Text::new(note, at, if s.starting.is_some() { white } else { grey }).draw(fb);
+    }
 }
 
 /// The name without its extension, at most 60 characters.
@@ -261,13 +278,40 @@ pub async fn tap(x: i32, y: i32) -> Action {
         }
         Some(Button::Back) => Action::Back,
         Some(Button::Resume) => Action::Resume,
+        Some(Button::Row(_)) if STATE.lock(|s| s.borrow().starting.is_some()) => Action::None,
         Some(Button::Row(_)) => match game {
-            Some(e) if crate::files::start_rom(&e).await => Action::Started,
+            Some(e) if crate::files::start_rom(&e).await => {
+                STATE.lock(|s| s.borrow_mut().starting = Some(e));
+                Action::Started
+            }
             _ => {
                 STATE.lock(|s| s.borrow_mut().message = "Could not start that game.");
                 Action::None
             }
         },
         None => Action::None,
+    }
+}
+
+/// A line of text built with `write!`.
+struct Line {
+    buf: [u8; 96],
+    len: usize,
+}
+
+impl core::fmt::Write for Line {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        let n = text.len().min(self.buf.len() - self.len);
+        if let (Some(d), Some(src)) = (self.buf.get_mut(self.len..self.len + n), text.as_bytes().get(..n)) {
+            d.copy_from_slice(src);
+        }
+        self.len += n;
+        Ok(())
+    }
+}
+
+impl Line {
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(self.buf.get(..self.len).unwrap_or(&[])).unwrap_or("")
     }
 }
