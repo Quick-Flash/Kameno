@@ -15,15 +15,20 @@ crate-type = ["staticlib"]
 [features]
 # Replace the app with the scheduler measurement probe (sched_probe.rs).
 sched-probe = []
+# Development: on the first boot with this build, stage the running image
+# through the upload path and install it with the rescue app (update.rs).
+update-selftest = []
 
 [dependencies]
+app-image = { path = "../app-image" }
+frame-beacon = { path = "../frame-beacon" }
 platform-idf = { path = "../platform-idf" }
 hid-gamepad = { path = "../hid-gamepad" }
 # Shared with the RP2350 firmware.
 supren-math = { path = "../../../supren/crates/supren-math" }
 supren-gb = { path = "../../../supren/crates/supren-gb" }
 supren-protocol = { path = "../../../supren/crates/supren-protocol" }
-supren-core = { path = "../../../supren/crates/supren-core" }
+frame-settings = { path = "../frame-settings" }
 supren-settings-macros = { path = "../../../supren/crates/supren-settings-macros" }
 heapless = "0.9.2"
 critical-section = { workspace = true }

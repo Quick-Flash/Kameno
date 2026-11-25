@@ -20,7 +20,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::blocking_mutex::Mutex;
 use log::{info, warn};
-use platform_idf::audio::Audio;
+use crate::chime::EmulatorAudio;
 use platform_idf::gfx::PsramBuf;
 use supren_gb::core::{CgbState, Gb, GbInitError, Host};
 
@@ -123,27 +123,27 @@ pub fn frame_colors(frame: &GbFrame) -> [u16; 64] {
 
 /// Cartridge storage for the core: ROM and battery RAM in PSRAM.
 struct P4Host {
-    rom: &'static [u8],
-    ram: &'static mut [u8],
+    rom: PsramBuf,
+    ram: PsramBuf,
     /// Slot the current frame is drawn into.
     slot: usize,
 }
 
 impl Host for P4Host {
     fn rom_read(&mut self, addr: u32) -> u8 {
-        self.rom.get(addr as usize).copied().unwrap_or(0xff)
+        self.rom.as_slice().get(addr as usize).copied().unwrap_or(0xff)
     }
 
     fn rom_len(&self) -> u32 {
-        self.rom.len() as u32
+        self.rom.as_slice().len() as u32
     }
 
     fn cart_ram_read(&mut self, addr: u32) -> u8 {
-        self.ram.get(addr as usize).copied().unwrap_or(0xff)
+        self.ram.as_slice().get(addr as usize).copied().unwrap_or(0xff)
     }
 
     fn cart_ram_write(&mut self, addr: u32, value: u8) {
-        if let Some(b) = self.ram.get_mut(addr as usize) {
+        if let Some(b) = self.ram.as_mut_slice().get_mut(addr as usize) {
             *b = value;
         }
     }
@@ -171,9 +171,8 @@ impl Host for P4Host {
 
 /// The machine is ~50 KB plus 48 KB of RAM arrays; keep it out of task
 /// stacks and futures.
-static MACHINE: Mutex<CriticalSectionRawMutex, core::cell::Cell<bool>> = Mutex::new(core::cell::Cell::new(false));
 struct MachineSlot(UnsafeCell<MaybeUninit<Gb<P4Host>>>);
-// SAFETY: only the emulator task touches it, after claiming `MACHINE`.
+// SAFETY: only the emulator task touches it.
 unsafe impl Sync for MachineSlot {}
 static MACHINE_SLOT: MachineSlot = MachineSlot(UnsafeCell::new(MaybeUninit::uninit()));
 
@@ -183,28 +182,27 @@ const CART_RAM: usize = 128 * 1024;
 /// Why a ROM could not start.
 #[derive(Debug)]
 pub enum StartError {
-    Busy,
     NoMemory,
     Unsupported,
 }
 
-/// Start `rom` (already in PSRAM) and run it forever on `audio`.
-pub async fn run(rom: PsramBuf, rom_len: usize, audio: &mut Audio) -> Result<(), StartError> {
-    if MACHINE.lock(|m| m.replace(true)) {
-        return Err(StartError::Busy);
-    }
-    // Leaked: the game runs until reset.
-    let rom: &'static [u8] = rom.leak().get(..rom_len).ok_or(StartError::NoMemory)?;
-    let ram = PsramBuf::new(CART_RAM).ok_or(StartError::NoMemory)?.leak();
+/// Run this cartridge until a replacement is queued.
+pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result<(), StartError> {
+    let rom_len = rom.as_slice().len();
+    let ram = PsramBuf::new(CART_RAM).ok_or(StartError::NoMemory)?;
     let host = P4Host { rom, ram, slot: SLOTS.writer_slot() };
-    // SAFETY: claimed above, so this task is the only user.
+    // SAFETY: this is called only by the emulator task, which runs one
+    // machine at a time. The previous machine was dropped before returning.
     let gb = Gb::init_in_place(unsafe { &mut *MACHINE_SLOT.0.get() }, host);
-    match gb.init() {
-        GbInitError::NoError => {}
-        e => {
-            warn!("gb: cartridge rejected: {:?}", e as u8);
-            return Err(StartError::Unsupported);
-        }
+    let e = gb.init();
+    if !matches!(e, GbInitError::NoError) {
+        warn!("gb: cartridge rejected: {:?}", e as u8);
+        // SAFETY: initialization wrote a live Gb into MACHINE_SLOT.
+        unsafe { core::ptr::drop_in_place(gb) };
+        return Err(StartError::Unsupported);
+    }
+    if audio.set_rate(supren_gb::apu::AUDIO_SAMPLE_RATE as u32).is_err() {
+        warn!("gb: could not set the audio rate");
     }
     let mut title = [0u8; 16];
     let n = gb.rom_name(&mut title);
@@ -215,12 +213,15 @@ pub async fn run(rom: PsramBuf, rom_len: usize, audio: &mut Audio) -> Result<(),
         if gb.cgb.cgb_mode { "CGB" } else { "DMG" }
     );
     RUNNING.store(true, Ordering::Release);
+    if show {
+        crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+    }
 
     let mut samples = [0i16; supren_gb::apu::AUDIO_NSAMPLES as usize];
     let mut window = platform_idf::now_us();
     let mut worst = 0u32;
-    loop {
-        gb.direct.joypad = JOYPAD.load(Ordering::Relaxed);
+    while crate::sd_probe::wait_for_game(audio).await {
+        gb.direct.joypad = JOYPAD.load(Ordering::Relaxed) & !crate::game_controls::pressed();
         gb.host.slot = SLOTS.writer_slot();
         let start = platform_idf::now_us();
         gb.run_frame();
@@ -229,8 +230,7 @@ pub async fn run(rom: PsramBuf, rom_len: usize, audio: &mut Audio) -> Result<(),
         FRAMES.fetch_add(1, Ordering::Relaxed);
 
         supren_gb::apu::mix_audio(&mut gb.apu, &mut samples);
-        // Awaiting DMA space paces the loop at the console's frame rate.
-        if audio.write(&samples).await.is_err() {
+        if audio.play_frame(&mut samples, start, 16_743).await.is_err() {
             warn!("gb: audio write failed");
         }
 
@@ -241,4 +241,8 @@ pub async fn run(rom: PsramBuf, rom_len: usize, audio: &mut Audio) -> Result<(),
             window = now;
         }
     }
+    RUNNING.store(false, Ordering::Release);
+    // SAFETY: no renderer borrows the machine. Frame slots are separate.
+    unsafe { core::ptr::drop_in_place(gb) };
+    Ok(())
 }

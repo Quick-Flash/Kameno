@@ -122,8 +122,14 @@ int32_t supren_display_init(supren_display_info_t *info)
      * lane rate. */
     const esp_lcd_dpi_panel_config_t dpi_cfg = {
         .virtual_channel = 0,
+#ifdef SUPREN_P4_PANEL_70HZ
+        /* Same porches at 60 MHz give about 69.7 Hz. */
+        .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_PLL_F240M,
+        .dpi_clock_freq_mhz = 60.0f,
+#else
         .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_PLL_F160M,
         .dpi_clock_freq_mhz = 53.33f,
+#endif
         .in_color_format = LCD_COLOR_FMT_RGB565,
         .num_fbs = NUM_FBS,
         .video_timing = {

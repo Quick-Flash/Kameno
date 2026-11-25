@@ -1,0 +1,16 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "supren-rescue"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+description = "Rescue app for ESP32-P4 Supren: installs a staged update from SD into the Supren slot (linked into ../../rescue)."
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+app-image = { path = "../app-image" }

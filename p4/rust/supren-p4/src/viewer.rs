@@ -20,15 +20,29 @@ use embassy_sync::channel::Channel;
 
 pub const W: usize = 1024;
 /// Horizontal offsets move in steps of this many pixels (see `compose`).
-const SHIFT_STEP: usize = 32;
+pub fn shift_step() -> usize {
+    match option_env!("SUPREN_P4_DRAG_STEP").and_then(|step| step.parse::<usize>().ok()) {
+        Some(step @ (1 | 2 | 4 | 8 | 16 | 32)) => step,
+        _ => 1,
+    }
+}
+pub fn quantize_dx(dx: i32) -> i32 {
+    let offset = dx.unsigned_abs().min(W as u32) as usize;
+    let snapped = offset & !(shift_step() - 1);
+    snapped as i32 * dx.signum()
+}
+
 pub const H: usize = 600;
 
 /// Release distance that commits a swipe.
 const COMMIT_PX: i32 = W as i32 / 3;
-/// Release speed (px per frame) that commits a swipe regardless of distance.
+/// Release speed, measured in pixels per 16 ms.
 const FLICK_PX_PER_FRAME: i32 = 25;
+const FLICK_MAX_AGE_MS: u32 = 50;
 /// A touch that moves less than this is a tap, not a drag.
 const TAP_SLOP_PX: i32 = 12;
+/// Holding still this long is a long press (opens settings).
+pub const LONG_PRESS_MS: u32 = 700;
 
 /// One half of a strip: rows `first..first + rows` of the column range
 /// (dst_x, src picture or 0 for black, src_x, width).
@@ -100,7 +114,8 @@ impl View {
     }
 }
 
-/// Fill `dst` with the gallery shifted by `dx` (positive: dragged right,
+/// Fill `dst` with the gallery shifted by the output of `quantize_dx`
+/// (positive: dragged right,
 /// so the previous photo shows on the left). Returns false if there is no
 /// current picture (nothing drawn).
 ///
@@ -111,15 +126,41 @@ impl View {
 /// rows land correctly except for a strip filled with the next row's
 /// start), then the copier tasks overwrite that strip, at most half the
 /// screen wide, from the other photo (or black if it is not loaded).
-pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform_idf::dma::DmaCopier) -> bool {
+pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform_idf::dma::DmaCopier, rect: &mut Option<platform_idf::dma::RectCopier>) -> bool {
     let Some(cur) = view.current else { return false };
-    // Whole multiples of 32 px (one 64-byte cache line) keep the DMA's
-    // source and destination line-aligned; misaligned, the AXI DMA cannot
-    // burst and the copy takes ~35 ms instead of ~9 ms.
-    let s = (dx.unsigned_abs().min(W as u32) as usize) & !(SHIFT_STEP - 1);
+    // The caller snaps dx within ±W. Cache-line offsets make the DMA
+    // fastest, while smaller steps reduce visible jumps during dragging.
+    let s = dx.unsigned_abs() as usize;
     let k = W - s;
     let n = W * H;
     let dst_u = dst as usize;
+    if s != 0 && k != 0 {
+        let regions = if dx < 0 {
+            view.next.map(|next| [(cur, s, 0, k), (next, 0, k, s)])
+        } else {
+            view.prev.map(|prev| [(prev, k, 0, s), (cur, 0, s, k)])
+        };
+        if let (Some(copier), Some(regions)) = (rect.as_mut(), regions) {
+            let mut result = Ok(());
+            for (src, src_x, dst_x, width) in regions {
+                // SAFETY: these full-height regions fit in distinct pictures.
+                // Each copy completes before the next touches the destination.
+                result = unsafe {
+                    copier.copy_columns(dst, src as *const u16, (W as u32, H as u32), dst_x as u32, src_x as u32, width as u32)
+                }.await;
+                if result.is_err() {
+                    break;
+                }
+            }
+            match result {
+                Ok(()) => return true,
+                Err(e) => {
+                    log::warn!("viewer: 2D DMA failed, switching to AXI: {:?}", e);
+                    *rect = None;
+                }
+            }
+        }
+    }
     // (DMA: dst offset px, src picture, src offset px, len px) and the strip
     // (dst_x, src picture or 0 for black, src_x, width).
     let (bulk, strip) = if s == 0 {
@@ -147,11 +188,9 @@ pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform_idf:
     };
     let (d_off, src, s_off, len) = bulk;
     // SAFETY: offsets and lengths stay inside the W x H pictures; the
-    // pictures stay alive (renderer-owned) until `wait` returns.
-    let queued = unsafe { dma.queue((dst_u as *mut u16).add(d_off).cast(), (src as *const u16).add(s_off).cast(), len * 2) };
-    if queued.is_ok() {
-        dma.wait().await;
-    } else {
+    // pictures stay alive (renderer-owned) until the copy returns.
+    let copied = unsafe { dma.copy((dst_u as *mut u16).add(d_off).cast(), (src as *const u16).add(s_off).cast(), len * 2) }.await;
+    if copied.is_err() {
         // DMA unavailable: same copy on the CPU.
         // SAFETY: as above.
         unsafe { core::ptr::copy_nonoverlapping((src as *const u16).add(s_off), (dst_u as *mut u16).add(d_off), len) };
@@ -173,9 +212,14 @@ pub struct Gesture {
     touch_x0: Option<i32>,
     moved: bool,
     last_x: i32,
+    last_motion_ms: u32,
     velocity: i32,
     /// Animation target while not touching (0, +W or -W).
     target: Option<i32>,
+    /// When the current touch started (ms) and whether it already fired a
+    /// long press.
+    pressed_at: u32,
+    long_fired: bool,
 }
 
 /// What a finished gesture asks for.
@@ -184,13 +228,15 @@ pub enum Outcome {
     None,
     /// Short touch without movement.
     Tap,
+    /// Touch held still for [`LONG_PRESS_MS`].
+    LongPress,
     /// Swipe finished on the next (+1) or previous (-1) photo.
     Step(i8),
 }
 
 impl Gesture {
     pub const fn new() -> Self {
-        Self { dx: 0, touch_x0: None, moved: false, last_x: 0, velocity: 0, target: None }
+        Self { dx: 0, touch_x0: None, moved: false, last_x: 0, last_motion_ms: 0, velocity: 0, target: None, pressed_at: 0, long_fired: false }
     }
 
     /// Whether the picture is moving (needs composing every frame).
@@ -198,16 +244,20 @@ impl Gesture {
         self.touch_x0.is_some() && self.moved || self.target.is_some() || self.dx != 0
     }
 
-    /// Feed one frame: `touch` is the first contact's x, if touching.
-    pub fn update(&mut self, touch: Option<i32>, gallery_has: (bool, bool)) -> Outcome {
+    /// Feed one frame: `touch` is the first contact's x, if touching;
+    /// `now_ms` is the current time.
+    pub fn update(&mut self, touch: Option<i32>, gallery_has: (bool, bool), now_ms: u32) -> Outcome {
         let (has_prev, has_next) = gallery_has;
         match (touch, self.touch_x0) {
             (Some(x), None) => {
                 self.touch_x0 = Some(x - self.dx);
                 self.last_x = x;
+                self.last_motion_ms = now_ms;
                 self.moved = false;
                 self.velocity = 0;
                 self.target = None;
+                self.pressed_at = now_ms;
+                self.long_fired = false;
             }
             (Some(x), Some(x0)) => {
                 let mut dx = x - x0;
@@ -216,17 +266,33 @@ impl Gesture {
                     dx /= 4;
                 }
                 self.moved |= (x - (x0 + self.dx)).abs() > TAP_SLOP_PX || self.dx != 0;
-                self.velocity = x - self.last_x;
-                self.last_x = x;
+                if x != self.last_x {
+                    let ms = now_ms.wrapping_sub(self.last_motion_ms).clamp(1, FLICK_MAX_AGE_MS);
+                    self.velocity = (x - self.last_x) * 16 / ms as i32;
+                    self.last_x = x;
+                    self.last_motion_ms = now_ms;
+                }
                 self.dx = dx.clamp(-(W as i32), W as i32);
+                if !self.moved && !self.long_fired && now_ms.wrapping_sub(self.pressed_at) >= LONG_PRESS_MS {
+                    self.long_fired = true;
+                    return Outcome::LongPress;
+                }
             }
             (None, Some(_)) => {
                 self.touch_x0 = None;
+                if self.long_fired {
+                    return Outcome::None;
+                }
                 if !self.moved && self.dx == 0 {
                     return Outcome::Tap;
                 }
-                let commit_next = has_next && (self.dx < -COMMIT_PX || self.velocity < -FLICK_PX_PER_FRAME);
-                let commit_prev = has_prev && (self.dx > COMMIT_PX || self.velocity > FLICK_PX_PER_FRAME);
+                let velocity = if now_ms.wrapping_sub(self.last_motion_ms) <= FLICK_MAX_AGE_MS {
+                    self.velocity
+                } else {
+                    0
+                };
+                let commit_next = has_next && (self.dx < -COMMIT_PX || velocity < -FLICK_PX_PER_FRAME);
+                let commit_prev = has_prev && (self.dx > COMMIT_PX || velocity > FLICK_PX_PER_FRAME);
                 self.target = Some(if commit_next {
                     -(W as i32)
                 } else if commit_prev {

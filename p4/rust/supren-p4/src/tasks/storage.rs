@@ -40,7 +40,6 @@ pub enum StorageError {
     FlashNotInitialized,
     SerializationFailed,
     StorageFailed,
-    InvalidProfileIndex,
     QueueFull,
 }
 
@@ -140,12 +139,6 @@ where
 }
 
 pub const FLASH_QUEUE_CAPACITY: usize = FLASH_QUEUE_DEPTH;
-
-/// Non-blocking: serialize `value` and push it to the flash write queue.
-pub fn try_queue_flash_write<T: Serialize>(key: u16, value: &T) -> StorageResult<()> {
-    let req = FlashRequest::new(key, value).ok_or(StorageError::SerializationFailed)?;
-    enqueue_flash(req)
-}
 
 async fn store_raw(key: u16, bytes: &[u8]) -> StorageResult<()> {
     let mut storage = STORAGE.lock().await;

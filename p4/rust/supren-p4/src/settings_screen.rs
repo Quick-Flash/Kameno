@@ -24,39 +24,65 @@ use crate::tasks::storage::get_cached_app_cache;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     None,
-    /// Leave the settings screen.
+    /// Back to the photo viewer.
     Done,
+    /// Open the status screen.
+    Status,
+    /// Open the game library.
+    Games,
 }
 
 #[derive(Clone, Copy)]
 enum Button {
     BrightnessDown,
     BrightnessUp,
+    VolumeDown,
+    VolumeUp,
     SlideDown,
     SlideUp,
     StartToggle,
     Done,
+    Status,
+    Game,
 }
 
-const ROW_Y: [i32; 3] = [150, 260, 370];
+const ROW_Y: [i32; 4] = [145, 235, 325, 415];
 const MINUS_X: i32 = 560;
 const PLUS_X: i32 = 820;
-const BUTTON: Size = Size::new(120, 80);
+const BUTTON: Size = Size::new(120, 70);
 
 fn button_rect(b: Button) -> Rectangle {
     let (x, y, w) = match b {
         Button::BrightnessDown => (MINUS_X, ROW_Y[0], BUTTON.width),
         Button::BrightnessUp => (PLUS_X, ROW_Y[0], BUTTON.width),
-        Button::SlideDown => (MINUS_X, ROW_Y[1], BUTTON.width),
-        Button::SlideUp => (PLUS_X, ROW_Y[1], BUTTON.width),
-        Button::StartToggle => (MINUS_X, ROW_Y[2], 380),
-        Button::Done => (412, 490, 200),
+        Button::VolumeDown => (MINUS_X, ROW_Y[1], BUTTON.width),
+        Button::VolumeUp => (PLUS_X, ROW_Y[1], BUTTON.width),
+        Button::SlideDown => (MINUS_X, ROW_Y[2], BUTTON.width),
+        Button::SlideUp => (PLUS_X, ROW_Y[2], BUTTON.width),
+        Button::StartToggle => (MINUS_X, ROW_Y[3], 380),
+        Button::Done => (412, 520, 200),
+        Button::Status => (60, 520, 300),
+        Button::Game => (664, 520, 300),
     };
     Rectangle::new(Point::new(x, y - BUTTON.height as i32 / 2), Size::new(w, BUTTON.height))
 }
 
-const BUTTONS: [Button; 6] =
-    [Button::BrightnessDown, Button::BrightnessUp, Button::SlideDown, Button::SlideUp, Button::StartToggle, Button::Done];
+const BUTTONS: [Button; 10] = [
+    Button::BrightnessDown,
+    Button::BrightnessUp,
+    Button::VolumeDown,
+    Button::VolumeUp,
+    Button::SlideDown,
+    Button::SlideUp,
+    Button::StartToggle,
+    Button::Done,
+    Button::Status,
+    Button::Game,
+];
+
+fn shown(_: Button) -> bool {
+    true
+}
 
 /// Fixed-capacity text.
 struct Label {
@@ -94,29 +120,36 @@ pub fn draw(fb: &mut FrameBuffer<'_>) {
     let title = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
     let text = MonoTextStyle::new(&FONT_10X20, Rgb565::CSS_LIGHT_GRAY);
     let _ = Text::new("Settings", Point::new(60, 70), title).draw(fb);
+    let hint = MonoTextStyle::new(&FONT_10X20, Rgb565::CSS_GRAY);
+    let _ = Text::new("In the photo viewer, press and hold to come back here.", Point::new(60, 100), hint).draw(fb);
 
+    let volume = cache.global_settings.volume;
+    let volume_label = if volume == 0 { label(format_args!("Muted")) } else { label(format_args!("{} %", volume)) };
     let rows = [
         ("Brightness", label(format_args!("{} %", cache.global_settings.backlight))),
+        ("Volume", volume_label),
         ("Seconds per photo", label(format_args!("{} s", cache.hardware_settings.slide_seconds))),
         ("Start in", label(format_args!("{}", if cache.hardware_settings.start_in_photos == 1 { "photo viewer" } else { "status screen" }))),
     ];
     for (i, (name, value)) in rows.iter().enumerate() {
         let y = ROW_Y.get(i).copied().unwrap_or(0) + 7;
         let _ = Text::new(name, Point::new(60, y), text).draw(fb);
-        if i < 2 {
+        if i < rows.len() - 1 {
             let _ = Text::with_alignment(value.as_str(), Point::new((MINUS_X + 120 + PLUS_X) / 2, y), title, Alignment::Center).draw(fb);
         }
     }
 
     let face = PrimitiveStyle::with_fill(Rgb565::new(6, 14, 10));
-    for b in BUTTONS {
+    for b in BUTTONS.into_iter().filter(|&b| shown(b)) {
         let r = button_rect(b);
         let _ = RoundedRectangle::with_equal_corners(r, Size::new(14, 14)).into_styled(face).draw(fb);
         let caption = match b {
-            Button::BrightnessDown | Button::SlideDown => "-",
-            Button::BrightnessUp | Button::SlideUp => "+",
-            Button::StartToggle => rows[2].1.as_str(),
+            Button::BrightnessDown | Button::VolumeDown | Button::SlideDown => "-",
+            Button::BrightnessUp | Button::VolumeUp | Button::SlideUp => "+",
+            Button::StartToggle => rows[3].1.as_str(),
             Button::Done => "Done",
+            Button::Status => "Status screen",
+            Button::Game => "Games",
         };
         let _ = Text::with_alignment(caption, r.center() + Point::new(0, 7), title, Alignment::Center).draw(fb);
     }
@@ -124,16 +157,20 @@ pub fn draw(fb: &mut FrameBuffer<'_>) {
 
 /// Handle a tap at (x, y): change the setting under it.
 pub async fn tap(x: i32, y: i32) -> Action {
-    let Some(b) = BUTTONS.into_iter().find(|&b| button_rect(b).contains(Point::new(x, y))) else {
+    let Some(b) = BUTTONS.into_iter().filter(|&b| shown(b)).find(|&b| button_rect(b).contains(Point::new(x, y))) else {
         return Action::None;
     };
     let result = match b {
         Button::BrightnessDown => update_and_queue_global_settings(|s| s.backlight = s.backlight.saturating_sub(10).max(5)).await,
         Button::BrightnessUp => update_and_queue_global_settings(|s| s.backlight = (s.backlight + 10).min(100)).await,
+        Button::VolumeDown => update_and_queue_global_settings(|s| s.volume = s.volume.saturating_sub(5)).await,
+        Button::VolumeUp => update_and_queue_global_settings(|s| s.volume = s.volume.saturating_add(5).min(100)).await,
         Button::SlideDown => update_and_queue_hardware_settings(|s| s.slide_seconds = step_slide(s.slide_seconds, false)).await,
         Button::SlideUp => update_and_queue_hardware_settings(|s| s.slide_seconds = step_slide(s.slide_seconds, true)).await,
         Button::StartToggle => update_and_queue_hardware_settings(|s| s.start_in_photos = 1 - s.start_in_photos.min(1)).await,
         Button::Done => return Action::Done,
+        Button::Status => return Action::Status,
+        Button::Game => return Action::Games,
     };
     if result.is_err() {
         warn!("settings: write rejected");

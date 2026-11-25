@@ -18,6 +18,8 @@ mod chime;
 mod controller;
 mod files;
 mod gameboy;
+mod game_controls;
+mod library;
 mod nes;
 mod photo;
 mod protocol;
@@ -25,6 +27,7 @@ mod screen_demo;
 mod settings_screen;
 mod tasks;
 mod sd_probe;
+mod update;
 mod upload;
 mod viewer;
 mod wifi_probe;
@@ -55,6 +58,9 @@ pub extern "C" fn supren_core_entry(core: u32) -> ! {
 async fn boot(spawner: Spawner) {
     info!("Supren P4 boot on core {}", platform_idf::core_id());
     spawner.spawn(heartbeat().unwrap());
+    spawner.spawn(load_monitor().unwrap());
+    #[cfg(feature = "update-selftest")]
+    update::selftest::spawn(spawner);
     // Settings registry (same storage engine as the RP2350 firmware).
     match tasks::storage::init_storage().await {
         Ok(()) => info!("settings: registry loaded (schema hash {:08x})", board_settings::SCHEMA_HASH),
@@ -100,16 +106,56 @@ async fn heartbeat() {
     // SAFETY: the future holds only plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     use core::sync::atomic::Ordering::Relaxed;
+    let mut previous_game_frames = 0;
+    let mut previous_scanouts = platform_idf::board::scanout_frames();
+    let mut previous_us = platform_idf::now_us();
     loop {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(10)).await;
+        let now_us = platform_idf::now_us();
+        let scanouts = platform_idf::board::scanout_frames();
+        let scanout_hz = u64::from(scanouts.wrapping_sub(previous_scanouts)) * 1_000_000
+            / now_us.wrapping_sub(previous_us).max(1);
+        let game_frames = gameboy::FRAMES.load(Relaxed).wrapping_add(nes::FRAMES.load(Relaxed));
+        let game_hz = u64::from(game_frames.wrapping_sub(previous_game_frames)) * 1_000_000
+            / now_us.wrapping_sub(previous_us).max(1);
+        previous_game_frames = game_frames;
+        previous_scanouts = scanouts;
+        previous_us = now_us;
         info!(
-            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{}",
+            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {} Hz | game {} fps, worst frame {} us",
             platform_idf::core_id(),
             platform_idf::executor::sleeps(0),
             platform_idf::executor::sleeps(1),
             platform_idf::offload::IO.finished_jobs.load(Relaxed),
-            platform_idf::offload::IO.started_jobs.load(Relaxed)
+            platform_idf::offload::IO.started_jobs.load(Relaxed),
+            scanout_hz,
+            game_hz,
+            gameboy::FRAME_US_MAX.load(Relaxed).max(nes::FRAME_US_MAX.load(Relaxed)),
         );
+    }
+}
+
+/// Per-core load (×10) from executor idle time, once a second, for the
+/// status screen and protocol telemetry, whatever app is in front.
+#[embassy_executor::task]
+async fn load_monitor() {
+    // SAFETY: the future holds only plain data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    use core::sync::atomic::Ordering::Relaxed;
+    use platform_idf::executor::idle_us;
+    let mut last_idle = [idle_us(0), idle_us(1)];
+    let mut last_us = platform_idf::now_us();
+    loop {
+        embassy_time::Timer::after(embassy_time::Duration::from_secs(1)).await;
+        let now_us = platform_idf::now_us();
+        let elapsed = now_us.wrapping_sub(last_us).max(1);
+        last_us = now_us;
+        for (core, (last, slot)) in last_idle.iter_mut().zip(&protocol::CPU_LOAD_X10).enumerate() {
+            let idle = idle_us(core);
+            let delta = u64::from(idle.wrapping_sub(*last)).min(elapsed);
+            *last = idle;
+            slot.store(1000 - (delta * 1000 / elapsed) as u32, Relaxed);
+        }
     }
 }
 

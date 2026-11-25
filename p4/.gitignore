@@ -5,3 +5,7 @@ firmware/sdkconfig
 firmware/sdkconfig.old
 # Rust build output.
 rust/target/
+rescue/build*/
+rescue/managed_components/
+rescue/sdkconfig
+rescue/sdkconfig.old

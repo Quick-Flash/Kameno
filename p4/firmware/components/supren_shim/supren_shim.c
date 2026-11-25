@@ -197,14 +197,19 @@ void supren_start(void)
     };
     ESP_ERROR_CHECK(esp_timer_create(&alarm_args, &s_alarm));
 
-    for (uint32_t core = 0; core < SUPREN_CORES; core++) {
+    /* Start the idle secondary worker before core 0 initializes drivers
+     * and consumes internal heap needed for the second worker's stack. */
+    for (uint32_t next = SUPREN_CORES; next > 0; next--) {
+        const uint32_t core = next - 1;
         char name[] = "supren0";
         name[6] = (char)('0' + core);
         BaseType_t ok = xTaskCreatePinnedToCore(supren_worker_task, name, SUPREN_WORKER_STACK,
                                                 (void *)(uintptr_t)core, SUPREN_WORKER_PRIORITY,
                                                 NULL, (BaseType_t)core);
         if (ok != pdPASS) {
-            ESP_LOGE(TAG, "failed to start worker %lu", (unsigned long)core);
+            ESP_LOGE(TAG, "failed to start worker %lu, largest internal block %u",
+                     (unsigned long)core,
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
             abort();
         }
     }

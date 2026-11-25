@@ -1,0 +1,15 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "update-sign"
+version = "0.1.0"
+description = "Host tool: make the update signing key and sign Supren P4 images (see app-image)"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+app-image = { path = "../app-image" }
+ed25519-dalek = { version = "2.2.0", default-features = false }
+getrandom = "0.3"

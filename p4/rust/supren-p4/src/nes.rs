@@ -7,22 +7,61 @@
 //! Same shape as [`crate::gameboy`]: ROM from `/ROMS` in PSRAM, one task
 //! paced by the audio DMA (44.1 kHz), frames handed to the renderer through
 //! three slots. Here each slot is an RGB565 picture in PSRAM written line by
-//! line in `draw_line` (with the line's PPUMASK applied), so the renderer
-//! only scales it (2.5x to 640x600).
+//! line by a separate scanline worker, with PPUMASK applied. The display
+//! renderer only scales the completed frame (2.5x to 640x600).
 
-use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering};
+use core::cell::{RefCell, UnsafeCell};
+use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
+use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::channel::Channel;
+use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use log::{info, warn};
-use platform_idf::audio::Audio;
+use crate::chime::EmulatorAudio;
 use platform_idf::gfx::{Image, PsramBuf};
 use supren_nes::cartridge::Region;
-use supren_nes::instance::{Host, HostContext, NesStorage};
+use supren_nes::instance::{Host, HostContext, Nes};
+use supren_nes::output::LineJob;
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 240;
+
+/// What is shown of the 256x240 picture, decided by the game itself.
+///
+/// The top and bottom 8 lines are always hidden: NTSC TVs never showed them
+/// and games leave scroll garbage there (the RP2350 frontend does the same).
+///
+/// The left and right 8 columns are hidden once the game blanks its left
+/// background column through PPUMASK (bit 1 clear while the background is
+/// on). Games do that to hide the tile updates of horizontal scrolling, and those
+/// same games (SMB3 is the classic case) show wrong attribute colors at the
+/// right edge, which is real hardware behavior that TVs cut off. A game that
+/// never blanks the column keeps its full 256 px width. The choice holds for
+/// the rest of the ROM's session so the picture does not jump.
+pub fn visible_region() -> platform_idf::gfx::Region {
+    if LEFT_BLANKED.load(Ordering::Relaxed) {
+        platform_idf::gfx::Region { x: 8, y: 8, width: 240, height: 224 }
+    } else {
+        platform_idf::gfx::Region { x: 0, y: 8, width: 256, height: 224 }
+    }
+}
+
+/// Display scale for a region: the largest 1/16 step that fits 640x600,
+/// the area between the touch controls (240 px: 2.625, 256 px: 2.5).
+pub fn display_scale(region: platform_idf::gfx::Region) -> f32 {
+    let fit = (640.0 / region.width as f32).min(600.0 / region.height as f32);
+    (fit * 16.0) as u32 as f32 / 16.0
+}
+
+/// The running game has blanked its left column at least once.
+static LEFT_BLANKED: AtomicBool = AtomicBool::new(false);
+/// PPUMASK: show the background in the leftmost 8 px; show the background.
+/// (Hiding only sprites there, against sprite pop-in, does not count.)
+const MASK_BG_LEFT: u8 = 0x02;
+const MASK_BG: u8 = 0x08;
 
 /// Pressed buttons, NES serial order from bit 15: A, B, Select, Start, Up,
 /// Down, Left, Right.
@@ -82,19 +121,86 @@ pub fn with_latest_frame<R>(f: impl FnOnce(&Image) -> R) -> Option<R> {
     result
 }
 
-/// Slot the current frame is drawn into (set by the emulator task).
-static DRAW_SLOT: AtomicUsize = AtomicUsize::new(0);
+enum Line {
+    Job(LineJob),
+    Pixels([u8; WIDTH as usize], u8),
+}
+
+enum RenderRequest {
+    Begin { slot: usize, region: Region },
+    Line(u16, Line),
+    Finish,
+}
+
+static RENDER_QUEUE: Channel<CriticalSectionRawMutex, RenderRequest, 4> = Channel::new();
+static RENDER_DONE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+pub fn spawn_scanline_worker(spawner: Spawner) {
+    spawner.spawn(scanline_worker().unwrap());
+}
+
+#[embassy_executor::task]
+async fn scanline_worker() {
+    // SAFETY: requests own their data and the worker holds no core-local driver.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    let mut slot = 0;
+    let mut region = Region::Ntsc;
+    let mut lut = [0; 64];
+    let mut lut_mask = None;
+    let mut indices = [0; WIDTH as usize];
+    loop {
+        match RENDER_QUEUE.receive().await {
+            RenderRequest::Begin { slot: next, region: next_region } => {
+                slot = next;
+                if next_region != region {
+                    region = next_region;
+                    lut_mask = None;
+                }
+            }
+            RenderRequest::Line(y, line) => {
+                if u32::from(y) >= HEIGHT {
+                    continue;
+                }
+                let (indices, mask) = match &line {
+                    Line::Job(job) => {
+                        supren_nes::nes::render_line_job(job, &mut indices);
+                        (&indices, job.mask)
+                    }
+                    Line::Pixels(indices, mask) => (indices, *mask),
+                };
+                if mask & (MASK_BG | MASK_BG_LEFT) == MASK_BG {
+                    LEFT_BLANKED.store(true, Ordering::Relaxed);
+                }
+                if lut_mask != Some(mask) {
+                    for (i, c) in lut.iter_mut().enumerate() {
+                        *c = rgb565(supren_nes::output::rgb(i as u8, mask, region));
+                    }
+                    lut_mask = Some(mask);
+                }
+                // SAFETY: the emulator owns this writer slot until Finish.
+                // The renderer excludes it and each y is within the picture.
+                let row = unsafe {
+                    let base = SLOT_PIXELS[slot];
+                    core::slice::from_raw_parts_mut(base.add(usize::from(y) * WIDTH as usize), WIDTH as usize)
+                };
+                for (dst, &index) in row.iter_mut().zip(indices) {
+                    *dst = lut[usize::from(index & 63)];
+                }
+            }
+            RenderRequest::Finish => RENDER_DONE.signal(()),
+        }
+    }
+}
+
 /// This frame's audio as stereo i16 (the core hands it over once a frame).
 static FRAME_AUDIO: Mutex<CriticalSectionRawMutex, RefCell<([i16; 2048], usize)>> =
     Mutex::new(RefCell::new(([0; 2048], 0)));
 
 struct P4NesHost {
-    rom: &'static [u8],
-    prg_ram: &'static mut [u8],
-    chr_ram: &'static mut [u8],
-    /// RGB565 for the 64 colors under the current PPUMASK.
-    lut: [u16; 64],
-    lut_mask: u16,
+    rom: PsramBuf,
+    prg_ram: PsramBuf,
+    chr_ram: PsramBuf,
+    line: Option<(u16, Line)>,
 }
 
 fn rgb565(argb: u32) -> u16 {
@@ -103,63 +209,61 @@ fn rgb565(argb: u32) -> u16 {
 }
 
 impl Host for P4NesHost {
+    const ROM_PREFETCH: bool = true;
+    const LINE_JOBS: bool = true;
+
+    #[inline(always)]
+    fn rom_prefetch(&mut self, offset: u32, out: &mut [u8; 16]) -> bool {
+        let Some(source) = self.rom.as_slice().get(offset as usize..).and_then(|bytes| bytes.first_chunk::<16>()) else {
+            return false;
+        };
+        *out = *source;
+        true
+    }
+
     fn rom_len(&self) -> u32 {
-        self.rom.len() as u32
+        self.rom.as_slice().len() as u32
     }
 
     fn rom_read(&mut self, offset: u32) -> u8 {
-        self.rom.get(offset as usize).copied().unwrap_or(0xff)
+        self.rom.as_slice().get(offset as usize).copied().unwrap_or(0xff)
     }
 
     fn prg_ram_len(&self) -> u32 {
-        self.prg_ram.len() as u32
+        self.prg_ram.as_slice().len() as u32
     }
 
     fn prg_ram_read(&mut self, offset: u16) -> u8 {
-        self.prg_ram.get(usize::from(offset)).copied().unwrap_or(0xff)
+        self.prg_ram.as_slice().get(usize::from(offset)).copied().unwrap_or(0xff)
     }
 
     fn prg_ram_write(&mut self, offset: u16, value: u8) {
-        if let Some(b) = self.prg_ram.get_mut(usize::from(offset)) {
+        if let Some(b) = self.prg_ram.as_mut_slice().get_mut(usize::from(offset)) {
             *b = value;
         }
     }
 
     fn chr_ram_len(&self) -> u32 {
-        self.chr_ram.len() as u32
+        self.chr_ram.as_slice().len() as u32
     }
 
     fn chr_ram_read(&mut self, offset: u32) -> u8 {
-        self.chr_ram.get(offset as usize).copied().unwrap_or(0)
+        self.chr_ram.as_slice().get(offset as usize).copied().unwrap_or(0)
     }
 
     fn chr_ram_write(&mut self, offset: u32, value: u8) {
-        if let Some(b) = self.chr_ram.get_mut(offset as usize) {
+        if let Some(b) = self.chr_ram.as_mut_slice().get_mut(offset as usize) {
             *b = value;
         }
     }
 
+    fn draw_line_job(&mut self, y: u16, job: &LineJob) -> bool {
+        self.line = Some((y, Line::Job(*job)));
+        true
+    }
+
     fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8) {
-        if u32::from(y) >= HEIGHT {
-            return;
-        }
-        if self.lut_mask != u16::from(mask) {
-            for (i, c) in self.lut.iter_mut().enumerate() {
-                *c = rgb565(supren_nes::output::rgb(i as u8, mask, Region::Ntsc));
-            }
-            self.lut_mask = u16::from(mask);
-        }
-        // SAFETY: SLOT_PIXELS is written once before the emulator starts;
-        // `slot` is excluded from the renderer until `publish`.
-        let base = unsafe { SLOT_PIXELS[DRAW_SLOT.load(Ordering::Relaxed) % 3] };
-        if base.is_null() {
-            return;
-        }
-        // SAFETY: each picture holds WIDTH * HEIGHT pixels; y < HEIGHT.
-        let row = unsafe { core::slice::from_raw_parts_mut(base.add(usize::from(y) * WIDTH as usize), WIDTH as usize) };
-        for (d, &i) in row.iter_mut().zip(indices.iter()) {
-            *d = self.lut[usize::from(i & 63)];
-        }
+        self.line = Some((y, Line::Pixels(*indices, mask)));
     }
 
     fn audio(&mut self, samples: &[u8]) {
@@ -177,58 +281,83 @@ impl Host for P4NesHost {
 }
 
 /// The machine and its host live for the rest of the program.
-static NES_CONTEXT: static_cell::StaticCell<HostContext<P4NesHost>> = static_cell::StaticCell::new();
-static NES_STORAGE: static_cell::StaticCell<NesStorage<'static, P4NesHost>> = static_cell::StaticCell::new();
+struct MachineSlot(UnsafeCell<MaybeUninit<Nes<'static, P4NesHost>>>);
+// SAFETY: the emulator task is the only user of this storage.
+unsafe impl Sync for MachineSlot {}
+static NES_MACHINE: MachineSlot = MachineSlot(UnsafeCell::new(MaybeUninit::uninit()));
+static FRAMES_ALLOCATED: AtomicBool = AtomicBool::new(false);
 
-#[derive(Debug)]
 pub enum StartError {
     NoMemory,
     Init(supren_nes::instance::InitError),
 }
 
-/// Start `rom` and run it forever on `audio`.
-pub async fn run(rom: PsramBuf, rom_len: usize, audio: &mut Audio) -> Result<(), StartError> {
-    let images = [
-        Image::blank(WIDTH, HEIGHT).ok_or(StartError::NoMemory)?,
-        Image::blank(WIDTH, HEIGHT).ok_or(StartError::NoMemory)?,
-        Image::blank(WIDTH, HEIGHT).ok_or(StartError::NoMemory)?,
-    ];
-    let mut images = images;
-    for (i, img) in images.iter_mut().enumerate() {
-        // SAFETY: set before the emulator runs; read only by draw_line.
-        unsafe { SLOT_PIXELS[i] = img.pixels_mut().as_mut_ptr() };
+/// Run this cartridge until a replacement is queued.
+pub async fn run(rom: PsramBuf, audio: &mut EmulatorAudio, show: bool) -> Result<(), StartError> {
+    if !FRAMES_ALLOCATED.load(Ordering::Relaxed) {
+        let mut images = [
+            Image::blank(WIDTH, HEIGHT).ok_or(StartError::NoMemory)?,
+            Image::blank(WIDTH, HEIGHT).ok_or(StartError::NoMemory)?,
+            Image::blank(WIDTH, HEIGHT).ok_or(StartError::NoMemory)?,
+        ];
+        for (i, img) in images.iter_mut().enumerate() {
+            // SAFETY: set once, before the first frame is rendered.
+            unsafe { SLOT_PIXELS[i] = img.pixels_mut().as_mut_ptr() };
+        }
+        SLOTS.lock(|s| *s.borrow_mut() = Some(images));
+        FRAMES_ALLOCATED.store(true, Ordering::Relaxed);
     }
-    SLOTS.lock(|s| *s.borrow_mut() = Some(images));
 
-    let rom: &'static [u8] = rom.leak().get(..rom_len).ok_or(StartError::NoMemory)?;
-    let prg_ram = PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?.leak();
-    let chr_ram = PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?.leak();
+    let rom_len = rom.as_slice().len();
     let host = P4NesHost {
         rom,
-        prg_ram,
-        chr_ram,
-        lut: [0; 64],
-        lut_mask: u16::MAX,
+        prg_ram: PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?,
+        chr_ram: PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?,
+        line: None,
     };
-    let context: &'static HostContext<P4NesHost> = NES_CONTEXT.init(HostContext::new(host));
-    let storage: &'static mut NesStorage<'static, P4NesHost> = NES_STORAGE.init(NesStorage::new());
-    let nes = storage.initialize(context).map_err(StartError::Init)?;
+    let context = HostContext::new(host);
+    // SAFETY: the emulator task exclusively owns this uninitialized slot.
+    // It holds the machine only until it is dropped below, before context
+    // goes out of scope. The cast gives the slot that shorter lifetime.
+    let nes = unsafe { Nes::init_in_place(&mut *NES_MACHINE.0.get().cast(), &context) }.map_err(StartError::Init)?;
 
     if audio.set_rate(supren_nes::nes_apu::NES_APU_SAMPLE_RATE as u32).is_err() {
         warn!("nes: could not set the audio rate");
     }
     info!("nes: running ({} KiB ROM)", rom_len / 1024);
+    LEFT_BLANKED.store(false, Ordering::Relaxed);
     RUNNING.store(true, Ordering::Release);
+    if show {
+        crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+    }
 
     let mut window = platform_idf::now_us();
     let mut worst = 0u32;
     let mut samples = [0i16; 2048];
-    loop {
-        nes.set_buttons(BUTTONS.load(Ordering::Relaxed));
+    let region = nes.cartridge().region;
+    let frame_us = if region == Region::Pal { 19_997 } else { 16_639 };
+    while crate::sd_probe::wait_for_game(audio).await {
+        let touch = crate::game_controls::pressed();
+        let touch = buttons_from(touch & 1 != 0, touch & 2 != 0, touch & 4 != 0, touch & 8 != 0,
+                                 touch & 64 != 0, touch & 128 != 0, touch & 32 != 0, touch & 16 != 0);
+        nes.set_buttons(BUTTONS.load(Ordering::Relaxed) | touch);
         let slot = writer_slot();
-        DRAW_SLOT.store(slot, Ordering::Relaxed);
         let start = platform_idf::now_us();
-        nes.run_frame();
+        RENDER_QUEUE.send(RenderRequest::Begin { slot, region }).await;
+        loop {
+            let done = nes.step_scanline();
+            // step_scanline emits at most one visible scanline. Take its
+            // snapshot out of the host before awaiting queue capacity.
+            let line = nes.host_mut().line.take();
+            if let Some((y, line)) = line {
+                RENDER_QUEUE.send(RenderRequest::Line(y, line)).await;
+            }
+            if done {
+                break;
+            }
+        }
+        RENDER_QUEUE.send(RenderRequest::Finish).await;
+        RENDER_DONE.wait().await;
         worst = worst.max(platform_idf::now_us().wrapping_sub(start) as u32);
         publish(slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -242,7 +371,7 @@ pub async fn run(rom: PsramBuf, rom_len: usize, audio: &mut Audio) -> Result<(),
             *len = 0;
             n
         });
-        if audio.write(samples.get(..n).unwrap_or(&[])).await.is_err() {
+        if audio.play_frame(samples.get_mut(..n).unwrap_or(&mut []), start, frame_us).await.is_err() {
             warn!("nes: audio write failed");
         }
 
@@ -253,4 +382,9 @@ pub async fn run(rom: PsramBuf, rom_len: usize, audio: &mut Audio) -> Result<(),
             window = now;
         }
     }
+    RUNNING.store(false, Ordering::Release);
+    // SAFETY: the initialized machine is exclusive to this task and its
+    // host context remains alive until after the machine is dropped.
+    unsafe { core::ptr::drop_in_place(nes) };
+    Ok(())
 }

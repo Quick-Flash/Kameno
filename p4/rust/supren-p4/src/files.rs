@@ -8,6 +8,8 @@
 //! `photo::run`) answers requests between slideshow steps, like the RP2350
 //! firmware's `sd_service`.
 
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
@@ -28,6 +30,9 @@ pub struct Entry {
     pub name_len: u8,
     pub is_dir: bool,
     pub size: u32,
+    /// The 8.3 name, which opens the file whatever characters `name` lost.
+    pub short: [u8; 12],
+    pub short_len: u8,
 }
 
 pub struct ListReply {
@@ -39,35 +44,121 @@ pub struct ListReply {
     pub ok: bool,
 }
 
-const EMPTY: Entry = Entry { name: [0; FILE_NAME_MAX_LEN], name_len: 0, is_dir: false, size: 0 };
+const EMPTY: Entry = Entry { name: [0; FILE_NAME_MAX_LEN], name_len: 0, is_dir: false, size: 0, short: [0; 12], short_len: 0 };
+
+/// What an uploaded file is, by extension, and where it goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Photo,
+    GameBoy,
+    Nes,
+    /// A Supren app image (`.bin`), staged as `/UPDATE/SUPREN.BIN`.
+    Firmware,
+}
+
+impl Kind {
+    pub fn of(name: &[u8]) -> Option<Self> {
+        let ends = |ext: &[u8]| name.len() >= ext.len() && name.get(name.len() - ext.len()..).is_some_and(|e| e.eq_ignore_ascii_case(ext));
+        if ends(b".jpg") || ends(b".jpeg") {
+            Some(Kind::Photo)
+        } else if ends(b".gb") || ends(b".gbc") {
+            Some(Kind::GameBoy)
+        } else if ends(b".nes") {
+            Some(Kind::Nes)
+        } else if ends(b".bin") {
+            Some(Kind::Firmware)
+        } else {
+            None
+        }
+    }
+
+    fn dir(self) -> &'static str {
+        match self {
+            Kind::Photo => "PHOTOS",
+            Kind::GameBoy | Kind::Nes => "ROMS",
+            Kind::Firmware => crate::update::DIR,
+        }
+    }
+}
 
 /// Longest uploaded file name kept.
 pub const UPLOAD_NAME_MAX: usize = 64;
-/// Upload data travels to the SD owner in chunks of this size.
-pub const CHUNK: usize = 2048;
+/// Upload data travels to the SD owner in buffers of this size: a whole
+/// number of sectors, so FAT passes them to the card as multi-block writes.
+pub const CHUNK: usize = 32 * 1024;
 
 pub enum Request {
     List(ListRequest),
-    /// Write `/PHOTOS/<name>`; data follows on the chunk channel.
+    /// Write `/PHOTOS/<name>` or `/ROMS/<name>` (by extension); data
+    /// follows on the chunk channel.
     Upload { name: [u8; UPLOAD_NAME_MAX], name_len: usize },
+    /// Load `/ROMS/<short name>` and start it (the game library).
+    StartRom { short: [u8; 12], short_len: u8, size: u32, kind: Kind },
 }
 
-pub struct Chunk {
-    pub data: [u8; CHUNK],
-    pub len: usize,
+/// A filled upload buffer handed to the SD owner.
+#[derive(Clone, Copy)]
+struct Chunk {
+    /// Index into `BUFFERS`.
+    buf: usize,
+    /// Bytes used; `ABORT` cancels the file.
+    len: usize,
     /// Last chunk of the file (may be empty).
-    pub last: bool,
+    last: bool,
+}
+
+const ABORT: usize = usize::MAX;
+const BUFFERS_N: usize = 2;
+
+/// Aligned PSRAM pages. The P4 SDMMC driver can DMA directly from them.
+/// FREE and CHUNKS hand each page exclusively between uploader and SD owner.
+static BUFFERS: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
+
+/// # Safety
+/// The caller must own index `i`, and the SD owner must have allocated BUFFERS.
+unsafe fn buffer(i: usize) -> &'static mut [u8; CHUNK] {
+    let base = BUFFERS.load(Ordering::Acquire);
+    // SAFETY: one allocated page is exclusively held by the caller.
+    unsafe { &mut *base.add((i & (BUFFERS_N - 1)) * CHUNK).cast::<[u8; CHUNK]>() }
+}
+
+/// Reuse the first upload buffer for the startup SD benchmark.
+///
+/// # Safety
+/// Only the SD owner may call this, before opening the file service.
+pub unsafe fn read_benchmark(card: &mut platform_idf::sd::SdCard, chunks: u32) -> bool {
+    if READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let Some(pages) = platform_idf::gfx::PsramBuf::new(CHUNK * BUFFERS_N) else {
+        return false;
+    };
+    BUFFERS.store(pages.leak().as_mut_ptr(), Ordering::Release);
+    // SAFETY: the SD owner calls this before publishing READY. Uploads
+    // cannot claim either buffer until the owner starts the file service.
+    let bytes = unsafe { buffer(0) };
+    let sectors = (CHUNK / platform_idf::sd::BLOCK) as u32;
+    (0..chunks).all(|i| card.read_raw(i * sectors, bytes).is_ok())
 }
 
 /// What the owner did, for the slideshow.
 pub enum Served {
     Nothing,
-    /// A photo was stored: its name and size.
-    Uploaded { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: u32 },
+    /// A file was stored: its name, size and kind.
+    Uploaded { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: u32, kind: Kind },
+}
+
+static READY: AtomicBool = AtomicBool::new(false);
+
+pub fn mark_ready() {
+    READY.store(true, Ordering::Release);
 }
 
 static REQUESTS: Channel<CriticalSectionRawMutex, Request, 1> = Channel::new();
-static CHUNKS: Channel<CriticalSectionRawMutex, Chunk, 2> = Channel::new();
+static CHUNKS: Channel<CriticalSectionRawMutex, Chunk, BUFFERS_N> = Channel::new();
+/// Buffers the SD owner has finished with.
+static FREE: Channel<CriticalSectionRawMutex, usize, BUFFERS_N> = Channel::new();
+static FREE_INIT: AtomicBool = AtomicBool::new(false);
 static UPLOAD_RESULT: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static REPLIES: Channel<CriticalSectionRawMutex, ListReply, 1> = Channel::new();
 /// One request in flight at a time (USB and TCP may both ask).
@@ -75,61 +166,103 @@ static CLIENT: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
 /// Ask the SD owner for one page of `path`. `None` if it did not answer.
 pub async fn list(request: ListRequest) -> Option<ListReply> {
+    if !READY.load(Ordering::Acquire) {
+        return None;
+    }
     let _guard = CLIENT.lock().await;
     REQUESTS.send(Request::List(request)).await;
-    with_timeout(Duration::from_secs(3), REPLIES.receive()).await.ok()
+    Some(REPLIES.receive().await)
+}
+
+/// Ask the SD owner to load and start the ROM `entry` (from a `/ROMS`
+/// listing). False if no card is being served.
+pub async fn start_rom(entry: &Entry) -> bool {
+    let Some(kind) = Kind::of(entry.name.get(..usize::from(entry.name_len)).unwrap_or(&[])) else {
+        return false;
+    };
+    if !READY.load(Ordering::Acquire) || !matches!(kind, Kind::GameBoy | Kind::Nes) {
+        return false;
+    }
+    let _guard = CLIENT.lock().await;
+    REQUESTS.send(Request::StartRom { short: entry.short, short_len: entry.short_len, size: entry.size, kind }).await;
+    true
 }
 
 /// An upload in progress: send its data with [`Upload::write`], then
 /// [`Upload::finish`].
 pub struct Upload {
     _guard: embassy_sync::mutex::MutexGuard<'static, CriticalSectionRawMutex, ()>,
-    chunk: Chunk,
+    /// Buffer being filled and its fill level.
+    buf: usize,
+    len: usize,
 }
 
 /// Start writing `/PHOTOS/<name>`. `None` if no card is being served.
 pub async fn upload(name: &str) -> Option<Upload> {
+    if !READY.load(Ordering::Acquire) || BUFFERS.load(Ordering::Acquire).is_null() {
+        return None;
+    }
     let guard = CLIENT.lock().await;
-    let mut buf = [0u8; UPLOAD_NAME_MAX];
+    if !FREE_INIT.swap(true, Ordering::AcqRel) {
+        for i in 0..BUFFERS_N {
+            let _ = FREE.try_send(i);
+        }
+    }
+    let mut name_buf = [0u8; UPLOAD_NAME_MAX];
     let n = name.len().min(UPLOAD_NAME_MAX);
-    buf.get_mut(..n)?.copy_from_slice(name.as_bytes().get(..n)?);
-    with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: buf, name_len: n })).await.ok()?;
-    Some(Upload { _guard: guard, chunk: Chunk { data: [0; CHUNK], len: 0, last: false } })
+    name_buf.get_mut(..n)?.copy_from_slice(name.as_bytes().get(..n)?);
+    with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: name_buf, name_len: n })).await.ok()?;
+    // Every buffer returns to FREE after each upload, so one is available.
+    let buf = FREE.receive().await;
+    Some(Upload { _guard: guard, buf, len: 0 })
 }
 
 impl Upload {
     /// Append `bytes` to the file.
     pub async fn write(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() {
-            let room = CHUNK - self.chunk.len;
-            let n = room.min(bytes.len());
-            if let (Some(d), Some(s)) = (self.chunk.data.get_mut(self.chunk.len..self.chunk.len + n), bytes.get(..n)) {
+            // SAFETY: we own `self.buf` (taken from FREE).
+            let dst = unsafe { buffer(self.buf) };
+            let n = (CHUNK - self.len).min(bytes.len());
+            if let (Some(d), Some(s)) = (dst.get_mut(self.len..self.len + n), bytes.get(..n)) {
                 d.copy_from_slice(s);
             }
-            self.chunk.len += n;
+            self.len += n;
             bytes = bytes.get(n..).unwrap_or(&[]);
-            if self.chunk.len == CHUNK {
-                let full = core::mem::replace(&mut self.chunk, Chunk { data: [0; CHUNK], len: 0, last: false });
-                CHUNKS.send(full).await;
+            if self.len == CHUNK {
+                CHUNKS.send(Chunk { buf: self.buf, len: CHUNK, last: false }).await;
+                self.buf = FREE.receive().await;
+                self.len = 0;
             }
         }
     }
 
+    /// Room left in the current buffer: reading straight into it saves a copy.
+    pub fn spare(&mut self) -> &mut [u8] {
+        // SAFETY: we own `self.buf`.
+        unsafe { buffer(self.buf) }.get_mut(self.len..).unwrap_or(&mut [])
+    }
+
+    /// Mark `n` bytes of [`Upload::spare`] as written.
+    pub async fn commit(&mut self, n: usize) {
+        self.len = (self.len + n).min(CHUNK);
+        if self.len == CHUNK {
+            CHUNKS.send(Chunk { buf: self.buf, len: CHUNK, last: false }).await;
+            self.buf = FREE.receive().await;
+            self.len = 0;
+        }
+    }
+
     /// Finish the file; true if it was stored.
-    pub async fn finish(mut self) -> bool {
-        self.chunk.last = true;
-        let last = core::mem::replace(&mut self.chunk, Chunk { data: [0; CHUNK], len: 0, last: false });
-        CHUNKS.send(last).await;
-        with_timeout(Duration::from_secs(10), UPLOAD_RESULT.receive()).await.unwrap_or(false)
+    pub async fn finish(self) -> bool {
+        CHUNKS.send(Chunk { buf: self.buf, len: self.len, last: true }).await;
+        UPLOAD_RESULT.receive().await
     }
 
     /// Abandon the file (connection lost): the owner deletes it.
-    pub async fn abort(mut self) {
-        self.chunk.last = true;
-        self.chunk.len = usize::MAX;
-        let last = core::mem::replace(&mut self.chunk, Chunk { data: [0; CHUNK], len: 0, last: false });
-        CHUNKS.send(last).await;
-        let _ = with_timeout(Duration::from_secs(10), UPLOAD_RESULT.receive()).await;
+    pub async fn abort(self) {
+        CHUNKS.send(Chunk { buf: self.buf, len: ABORT, last: true }).await;
+        let _ = UPLOAD_RESULT.receive().await;
     }
 }
 
@@ -146,15 +279,23 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             Served::Nothing
         }
         Request::Upload { name, name_len } => serve_upload(fs, name, name_len).await,
+        Request::StartRom { short, short_len, size, kind } => {
+            crate::sd_probe::start_uploaded_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), size, kind).await;
+            Served::Nothing
+        }
     }
 }
 
 async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize) -> Served {
     use embedded_io_async::Write;
     let text = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
-    let dir = match fs.root_dir().open_dir("PHOTOS").await {
+    let kind = Kind::of(text.as_bytes()).unwrap_or(Kind::Photo);
+    // Firmware is checked as it is written and always staged under one name.
+    let mut image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform_idf::ota::update_capacity()));
+    let text = if image.is_some() { crate::update::IMAGE } else { text };
+    let dir = match fs.root_dir().open_dir(kind.dir()).await {
         Ok(d) => Some(d),
-        Err(_) => fs.root_dir().create_dir("PHOTOS").await.ok(),
+        Err(_) => fs.root_dir().create_dir(kind.dir()).await.ok(),
     };
     let mut file = match dir.as_ref() {
         Some(dir) => dir.create_file(text).await.ok(),
@@ -169,14 +310,22 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     let mut aborted = false;
     loop {
         let chunk = CHUNKS.receive().await;
-        if chunk.len == usize::MAX {
+        if chunk.len == ABORT {
+            let _ = FREE.try_send(chunk.buf);
             aborted = true;
             break;
         }
-        if let (true, Some(f), Some(data)) = (ok, file.as_mut(), chunk.data.get(..chunk.len)) {
+        // SAFETY: the uploader handed `chunk.buf` over and takes it back
+        // only from FREE, after this write.
+        let data = unsafe { buffer(chunk.buf) }.get(..chunk.len).unwrap_or(&[]);
+        if let (true, Some(f)) = (ok, file.as_mut()) {
             ok = f.write_all(data).await.is_ok();
             size += chunk.len as u32;
         }
+        if let Some(image) = image.as_mut() {
+            image.update(data);
+        }
+        let _ = FREE.try_send(chunk.buf);
         if chunk.last {
             break;
         }
@@ -184,12 +333,27 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     if let Some(mut f) = file {
         ok &= f.flush().await.is_ok();
     }
+    if let (Some(image), false, true) = (image, aborted, ok) {
+        match image.finish(platform_idf::ota::chip_revision(), &app_image::UPDATE_KEY) {
+            Ok(_) => {
+                // The rescue app installs only what this marker announces.
+                ok = match dir.as_ref() {
+                    Some(dir) => dir.create_file(crate::update::PENDING).await.is_ok(),
+                    None => false,
+                };
+            }
+            Err(e) => {
+                log::warn!("update: rejected uploaded image: {:?}", e);
+                ok = false;
+            }
+        }
+    }
     if (aborted || !ok) && let Some(dir) = dir.as_ref() {
         let _ = dir.remove(text).await;
     }
     let stored = ok && !aborted && size > 0;
     UPLOAD_RESULT.send(stored).await;
-    if stored { Served::Uploaded { name, name_len, size } } else { Served::Nothing }
+    if stored { Served::Uploaded { name, name_len, size, kind } } else { Served::Nothing }
 }
 
 async fn serve_list(fs: &'static FatFs, request: &ListRequest) {
@@ -234,6 +398,11 @@ async fn serve_list(fs: &'static FatFs, request: &ListRequest) {
                 }
             }
             e.name_len = n as u8;
+            let k = name.len().min(e.short.len());
+            if let (Some(d), Some(s)) = (e.short.get_mut(..k), name.get(..k)) {
+                d.copy_from_slice(s);
+            }
+            e.short_len = k as u8;
             e.is_dir = entry.is_dir();
             e.size = entry.len() as u32;
             if let Some(slot) = reply.entries.get_mut(reply.count) {

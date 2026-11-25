@@ -31,6 +31,7 @@ pub mod gfx;
 pub mod logger;
 pub mod net;
 pub mod offload;
+pub mod ota;
 pub mod sd;
 pub mod storage;
 pub mod time;

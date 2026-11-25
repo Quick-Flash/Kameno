@@ -56,7 +56,11 @@ impl Audio {
             }
             frames = frames.get(n as usize / 2..).unwrap_or(&[]);
             if !frames.is_empty() {
-                TX_READY.wait().await;
+                // ESP-IDF calls on_sent before publishing the freed buffer.
+                // On the other core a retry can beat that publication.
+                let _ = embassy_time::with_timeout(
+                    embassy_time::Duration::from_millis(1), TX_READY.wait(),
+                ).await;
             }
         }
         Ok(())

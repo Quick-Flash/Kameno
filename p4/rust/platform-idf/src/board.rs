@@ -50,6 +50,7 @@ fn check(code: i32) -> Result<(), EspError> {
 
 static VSYNC: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static FRAMES: AtomicU32 = AtomicU32::new(0);
+static PRESENTED: AtomicU32 = AtomicU32::new(0);
 
 /// Called by the board driver at the end of each scanned-out frame (ISR).
 #[unsafe(no_mangle)]
@@ -61,6 +62,11 @@ extern "C" fn supren_display_vsync() {
 /// Frames scanned out since boot (panel refreshes, not renders).
 pub fn scanout_frames() -> u32 {
     FRAMES.load(Ordering::Relaxed)
+}
+
+/// Frames presented since boot by any app (renders, not panel refreshes).
+pub fn presented_frames() -> u32 {
+    PRESENTED.load(Ordering::Relaxed)
 }
 
 /// The panel with its triple-buffered RGB565 frame buffers in PSRAM.
@@ -154,6 +160,7 @@ impl Display {
         // SAFETY: plain driver call; index is in range.
         check(unsafe { supren_display_present(index as u32) })?;
         self.pending = Some(index);
+        PRESENTED.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -246,14 +253,27 @@ impl FrameBuffer<'_> {
     /// Scale `image` by `scale` (a multiple of 1/16) with its top-left at
     /// `x, y`, using the PPA.
     pub fn blit_scaled(&mut self, image: &crate::gfx::Image, x: u32, y: u32, scale: f32) -> bool {
+        self.blit_region_scaled(image, crate::gfx::Region::whole(image), x, y, scale)
+    }
+
+    /// [`Self::blit_scaled`] of only `region` of `image`.
+    pub fn blit_region_scaled(
+        &mut self,
+        image: &crate::gfx::Image,
+        region: crate::gfx::Region,
+        x: u32,
+        y: u32,
+        scale: f32,
+    ) -> bool {
         if self.stride != usize::from(self.width) {
             return false;
         }
         // SAFETY: `pixels` is the whole aligned frame buffer, exclusively
         // borrowed.
         unsafe {
-            crate::gfx::blit_scaled_raw(
+            crate::gfx::blit_region_scaled_raw(
                 image,
+                region,
                 self.pixels.as_mut_ptr(),
                 u32::from(self.width),
                 u32::from(self.height),

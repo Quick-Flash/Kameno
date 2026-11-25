@@ -1,0 +1,16 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "app-image"
+version = "0.1.0"
+description = "ESP-IDF app image checks shared by Supren (before staging an update) and the rescue app (before flashing it)"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+sha2 = { version = "0.10.9", default-features = false }
+# 32-bit field arithmetic on riscv32; without the "fast" tables (~28 KiB of
+# code): verification runs once per update.
+ed25519-dalek = { version = "2.2.0", default-features = false }

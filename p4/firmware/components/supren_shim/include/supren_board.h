@@ -92,7 +92,7 @@ int32_t supren_wifi_scan_results(supren_wifi_ap_t *out, uint32_t max);
 int32_t supren_wifi_connect(const char *ssid, const char *password);
 /* Also run an access point (station stays up); phones join it directly.
  * Its address is 192.168.4.1. Password shorter than 8 bytes = open. */
-int32_t supren_wifi_start_ap(const char *ssid, const char *password);
+int32_t supren_wifi_start_ap(const char *ssid, const char *password, const char *address);
 
 /* ---- Game controllers (BLE HID) --------------------------------------- */
 
@@ -106,6 +106,10 @@ enum {
 int32_t supren_ble_init(void);
 /* Scan for `seconds`, then connect the first gamepad (or HID device). */
 int32_t supren_ble_pair(uint32_t seconds);
+/* Advertise (non-connectable, ~150 ms) `name` and manufacturer data `mfg`
+ * (company id first), replacing any earlier beacon. ESP_ERR_INVALID_STATE
+ * until the host has synced with the controller. */
+int32_t supren_ble_beacon(const char *name, const uint8_t *mfg, uint32_t mfg_len);
 
 /* ---- USB device (CDC-ACM) --------------------------------------------- */
 

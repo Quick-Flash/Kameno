@@ -10,7 +10,7 @@
 # a second board adds its component here behind a build option.
 set(SUPREN_BOARD_COMPONENT board_crowpanel7)
 
-idf_component_register(LDFRAGMENTS "linker.lf" REQUIRES supren_shim ${SUPREN_BOARD_COMPONENT})
+idf_component_register(LDFRAGMENTS "linker.lf" REQUIRES supren_shim ${SUPREN_BOARD_COMPONENT} app_update esp_partition)
 
 if(CMAKE_BUILD_EARLY_EXPANSION)
     return()
@@ -24,16 +24,23 @@ set(RUST_LIB "${RUST_TARGET_DIR}/${RUST_TARGET}/${RUST_PROFILE}/libsupren_p4.a")
 
 find_program(CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
 
+# Cargo features of supren-p4, comma-separated (sched-probe, update-selftest).
+set(SUPREN_P4_FEATURES "" CACHE STRING "Cargo features for supren-p4")
+set(RUST_FEATURES)
+if(SUPREN_P4_FEATURES)
+    set(RUST_FEATURES --features "${SUPREN_P4_FEATURES}")
+endif()
+
 add_custom_target(supren_rust_build
     COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RUST_TARGET_DIR}"
-            ${CARGO} build -Zbuild-std=core,alloc --profile ${RUST_PROFILE} --target ${RUST_TARGET} -p supren-p4
+            ${CARGO} build -Zbuild-std=core,alloc --profile ${RUST_PROFILE} --target ${RUST_TARGET} -p supren-p4 ${RUST_FEATURES}
     WORKING_DIRECTORY "${RUST_DIR}"
     BYPRODUCTS "${RUST_LIB}"
     USES_TERMINAL
     COMMENT "Building Supren Rust library"
 )
 
-add_prebuilt_library(supren_rust_lib "${RUST_LIB}" REQUIRES supren_shim ${SUPREN_BOARD_COMPONENT})
+add_prebuilt_library(supren_rust_lib "${RUST_LIB}" REQUIRES supren_shim ${SUPREN_BOARD_COMPONENT} app_update esp_partition)
 add_dependencies(supren_rust_lib supren_rust_build)
 target_link_libraries(${COMPONENT_LIB} INTERFACE supren_rust_lib)
 # The shim links after this archive and calls back into Rust; force those

@@ -8,6 +8,8 @@ port (USB CDC-ACM) or TCP, to check a device's protocol link.
     protocol_ping.py /dev/ttyACM0          # USB (needs pyserial)
     protocol_ping.py tcp:192.168.1.50      # Wi-Fi, port 5155
     protocol_ping.py /dev/ttyACM0 ls /PHOTOS   # also list an SD directory
+    protocol_ping.py /dev/ttyACM0 settings     # schema + values (GUI load path)
+    protocol_ping.py /dev/ttyACM0 settings slide_seconds=12   # Set, Sync, re-read
 
 Frame: COBS([msg_type, seq, len_lo, len_hi, payload..., crc16_le]) + 0x00,
 CRC-16/CCITT-FALSE; payloads are postcard (varint integers).
@@ -19,6 +21,10 @@ import time
 HELLO_REQ, HELLO_RESP = 0x01, 0x02
 GET_ALL_TELEMETRY_REQ, VALUE_CHUNK, GET_ALL_DONE, ERROR = 0x71, 0x72, 0x73, 0xFF
 FILE_LIST_REQ, FILE_ENTRY, FILE_LIST_DONE = 0xB0, 0xB1, 0xB2
+GET_SCHEMA_REQ, ENTITY_INFO, SCHEMA_DONE, GROUP_INFO = 0x10, 0x11, 0x12, 0x13
+SET_REQ, SET_RESP, SYNC_REQ, SYNC_RESP = 0x40, 0x41, 0x90, 0x91
+GET_ALL_SETTINGS_REQ, GET_ALL_INSTANCES_REQ, INSTANCE_CONTEXT = 0x70, 0x76, 0x77
+FLAG_UTF8 = 0x01
 TELEMETRY_NAMES = {0x8001: "uptime_ms", 0x8002: "frames", 0x8005: "cpu0_load_x10", 0x8006: "cpu1_load_x10"}
 
 
@@ -122,6 +128,90 @@ def varint(buf, i):
             return value, i
 
 
+def stream(link, msg_type, seq, done):
+    """Send a request and collect its frames up to `done`."""
+    link.send(frame(msg_type, seq))
+    frames = []
+    while True:
+        t, _, payload = link.recv_frame()
+        if t == ERROR:
+            sys.exit(f"device error on 0x{msg_type:02x}: {payload.hex()}")
+        frames.append((t, payload))
+        if t == done:
+            return frames
+
+
+def value_items(payload):
+    i = 0
+    while i < len(payload):
+        ident, i = varint(payload, i)
+        n, i = varint(payload, i)
+        yield ident, payload[i:i + n]
+        i += n
+
+
+def show(entity, raw):
+    if entity["flags"] & FLAG_UTF8:
+        return raw.split(b"\0")[0].decode(errors="replace")
+    return str(int.from_bytes(raw, "little"))
+
+
+def settings(link, assignments):
+    """The GUI's load sequence (schema, values, instances), then optional Sets."""
+    groups, entities = {}, {}
+    for t, p in stream(link, GET_SCHEMA_REQ, 10, SCHEMA_DONE):
+        if t == GROUP_INFO:
+            n, i = varint(p, 1)
+            groups[p[0]] = p[i:i + n].decode()
+        elif t == ENTITY_INFO:
+            ident, i = varint(p, 0)
+            flags, group = p[i], p[i + 1]
+            _, i = varint(p, i + 2)  # field_offset
+            i += 16  # constraints
+            n, i = varint(p, i)
+            entities[ident] = {"name": p[i:i + n].decode(), "flags": flags, "group": group}
+    values = {}
+    for t, p in stream(link, GET_ALL_SETTINGS_REQ, 11, GET_ALL_DONE):
+        if t == VALUE_CHUNK:
+            values.update(value_items(p))
+    instances = 0
+    for t, p in stream(link, GET_ALL_INSTANCES_REQ, 12, GET_ALL_DONE):
+        instances += t == INSTANCE_CONTEXT
+    print(f"Settings: {len(entities)} entities in {len(groups)} groups, "
+          f"{len(values)} values, {instances} instance blocks")
+    by_name = {e["name"]: (ident, e) for ident, e in entities.items()}
+    for ident, e in sorted(entities.items()):
+        if ident in values:
+            print(f"  {groups.get(e['group'], e['group'])}.{e['name']} = {show(e, values[ident])}")
+    if not assignments:
+        return
+    for seq, item in enumerate(assignments, 20):
+        name, text = item.split("=", 1)
+        if name not in by_name:
+            sys.exit(f"no setting named {name}")
+        ident, e = by_name[name]
+        width = len(values[ident])
+        raw = int(text).to_bytes(width, "little")
+        link.send(frame(SET_REQ, seq & 0xFF, encode_varint(ident) + encode_varint(len(raw)) + raw))
+        t, _, p = link.recv_frame()
+        if t != SET_RESP:
+            sys.exit(f"Set {name} failed: 0x{t:02x} {p.hex()}")
+    link.send(frame(SYNC_REQ, 40))
+    t, _, p = link.recv_frame(timeout=10)
+    if t != SYNC_RESP:
+        sys.exit(f"Sync failed: 0x{t:02x} {p.hex()}")
+    print(f"Synced (queue {p[0]})")
+    after = {}
+    for t, p in stream(link, GET_ALL_SETTINGS_REQ, 41, GET_ALL_DONE):
+        if t == VALUE_CHUNK:
+            after.update(value_items(p))
+    for item in assignments:
+        name, text = item.split("=", 1)
+        ident, e = by_name[name]
+        got = show(e, after[ident])
+        print(f"  {name} = {got}{'' if got == text else '  (MISMATCH, wanted ' + text + ')'}")
+
+
 class Link:
     def __init__(self, target):
         if target.startswith("tcp:"):
@@ -190,6 +280,8 @@ def main():
     if len(sys.argv) > 3 and sys.argv[2] == "ls":
         print(f"{sys.argv[3]}:")
         list_dir(link, sys.argv[3])
+    elif len(sys.argv) > 2 and sys.argv[2] == "settings":
+        settings(link, sys.argv[3:])
 
 
 if __name__ == "__main__":

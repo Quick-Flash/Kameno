@@ -24,6 +24,23 @@ fn set_status(args: core::fmt::Arguments<'_>) {
 }
 
 /// Access point the phone joins when no Wi-Fi network is configured.
+pub const AP_ADDRESS: &str = "10.0.0.1";
+
+/// What the BLE beacon announces (see `frame-beacon`); the controller task
+/// advertises it.
+pub static BEACON: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::Cell<frame_beacon::Beacon>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new(frame_beacon::Beacon {
+    hotspot: false,
+    ip: [0; 4],
+    tcp_port: crate::protocol::TCP_PORT,
+    http_port: 80,
+}));
+
+fn announce(hotspot: bool, ip: [u8; 4]) {
+    BEACON.lock(|b| b.set(frame_beacon::Beacon { hotspot, ip, ..b.get() }));
+}
 const AP_SSID: &str = "Supren-Frame";
 const AP_PASSWORD: &str = "supren-photos";
 
@@ -47,6 +64,23 @@ async fn wifi_probe() {
     };
     info!("Wi-Fi: C6 link up in {} ms", platform_idf::now_us().wrapping_sub(start) / 1000);
 
+    // SAFETY: awaited directly inside an Embassy task.
+    let spawner = unsafe { embassy_executor::Spawner::for_current_executor() }.await;
+    let (Some(ssid), Some(pass)) = (option_env!("SUPREN_WIFI_SSID"), option_env!("SUPREN_WIFI_PASSWORD")) else {
+        // No network configured: become an access point the phone joins.
+        match wifi.start_access_point(AP_SSID, AP_PASSWORD, AP_ADDRESS).await {
+            Ok(()) => {
+                info!("Wi-Fi: access point {} (password {}), upload page http://{}", AP_SSID, AP_PASSWORD, AP_ADDRESS);
+                set_status(format_args!("Join Wi-Fi \"{}\" ({}) and open http://{}", AP_SSID, AP_PASSWORD, AP_ADDRESS));
+                spawner.spawn(upload_task(true).unwrap());
+                crate::start_tcp_protocol(spawner);
+                announce(true, [10, 0, 0, 1]);
+            }
+            Err(e) => warn!("Wi-Fi: access point failed: {:?}", e),
+        }
+        crate::controller::run().await;
+        return;
+    };
     let mut aps = [AccessPoint::EMPTY; MAX_APS];
     match wifi.scan(&mut aps).await {
         Ok(n) => {
@@ -69,22 +103,6 @@ async fn wifi_probe() {
         }
     }
 
-    // SAFETY: awaited directly inside an Embassy task.
-    let spawner = unsafe { embassy_executor::Spawner::for_current_executor() }.await;
-    let (Some(ssid), Some(pass)) = (option_env!("SUPREN_WIFI_SSID"), option_env!("SUPREN_WIFI_PASSWORD")) else {
-        // No network configured: become an access point the phone joins.
-        match wifi.start_access_point(AP_SSID, AP_PASSWORD).await {
-            Ok(()) => {
-                info!("Wi-Fi: access point {} (password {}), upload page http://192.168.4.1", AP_SSID, AP_PASSWORD);
-                set_status(format_args!("Join Wi-Fi \"{}\" ({}) and open 192.168.4.1", AP_SSID, AP_PASSWORD));
-                spawner.spawn(upload_task().unwrap());
-                crate::start_tcp_protocol(spawner);
-            }
-            Err(e) => warn!("Wi-Fi: access point failed: {:?}", e),
-        }
-        crate::controller::run().await;
-        return;
-    };
     if wifi.connect(ssid, pass).is_err() {
         return;
     }
@@ -95,6 +113,7 @@ async fn wifi_probe() {
         match wifi.next_event().await {
             LinkEvent::GotIp(ip) => {
                 info!("Wi-Fi: connected to {} as {}.{}.{}.{}", ssid, ip[0], ip[1], ip[2], ip[3]);
+                announce(false, ip);
                 set_status(format_args!(
                     "Wi-Fi: {} {}.{}.{}.{}  protocol on TCP port {}",
                     ssid,
@@ -106,12 +125,13 @@ async fn wifi_probe() {
                 ));
                 if !tcp_started {
                     crate::start_tcp_protocol(spawner);
-                    spawner.spawn(upload_task().unwrap());
+                    spawner.spawn(upload_task(false).unwrap());
                     tcp_started = true;
                 }
             }
             LinkEvent::Disconnected { reason } => {
                 warn!("Wi-Fi: disconnected ({}), retrying", reason);
+                announce(false, [0; 4]);
                 Timer::after(Duration::from_secs(3)).await;
                 let _ = wifi.connect(ssid, pass);
             }
@@ -128,8 +148,8 @@ async fn controller_task() {
 }
 
 #[embassy_executor::task]
-async fn upload_task() {
+async fn upload_task(captive: bool) {
     // SAFETY: the future holds only Send data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    crate::upload::run().await;
+    crate::upload::run(captive).await;
 }

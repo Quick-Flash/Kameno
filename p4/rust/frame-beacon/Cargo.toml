@@ -1,0 +1,10 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "frame-beacon"
+version = "0.1.0"
+description = "BLE advertisement a Supren frame sends so phones can find it (shared by firmware and the companion app)"
+license.workspace = true
+edition.workspace = true

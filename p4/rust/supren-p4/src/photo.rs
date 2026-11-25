@@ -36,6 +36,8 @@ pub struct Gallery {
     pub prev: Option<Image>,
     pub current: Option<Image>,
     pub next: Option<Image>,
+    pub prev_index: usize,
+    pub next_index: usize,
     /// File index of `current`.
     pub index: usize,
     /// Photos indexed.
@@ -45,7 +47,7 @@ pub struct Gallery {
 }
 
 pub static GALLERY: Mutex<CriticalSectionRawMutex, RefCell<Gallery>> =
-    Mutex::new(RefCell::new(Gallery { prev: None, current: None, next: None, index: 0, count: 0, jump_to: None }));
+    Mutex::new(RefCell::new(Gallery { prev: None, current: None, next: None, prev_index: 0, next_index: 0, index: 0, count: 0, jump_to: None }));
 /// The renderer rotated or cleared slots: the service refills them.
 pub static GALLERY_CHANGED: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> = embassy_sync::signal::Signal::new();
 /// Bumped whenever a slot is filled, so a still screen redraws only then.
@@ -66,10 +68,18 @@ struct PhotoName {
     bytes: [u8; crate::files::UPLOAD_NAME_MAX],
     len: u8,
     file_len: u32,
+    failed: bool,
+}
+
+fn neighbor(names: &[PhotoName], index: usize, forward: bool) -> Option<usize> {
+    let count = names.len();
+    (1..count)
+        .map(|distance| (index + if forward { distance } else { count - distance }) % count)
+        .find(|&i| names.get(i).is_some_and(|name| !name.failed))
 }
 
 impl PhotoName {
-    const EMPTY: Self = Self { bytes: [0; crate::files::UPLOAD_NAME_MAX], len: 0, file_len: 0 };
+    const EMPTY: Self = Self { bytes: [0; crate::files::UPLOAD_NAME_MAX], len: 0, file_len: 0, failed: false };
 
     fn new(name: &[u8], file_len: u32) -> Self {
         let mut p = Self::EMPTY;
@@ -155,12 +165,18 @@ pub async fn run(fs: &'static FatFs) {
         }
     }
     info!("photo: {} JPEGs in {}", count, dir_name);
+    crate::update::after_boot(fs).await;
+    crate::files::mark_ready();
     if count == 0 {
         CAPTION.lock(|c| c.borrow_mut().set(format_args!("No photos yet: upload from your phone, or copy JPEGs to /PHOTOS")));
         // Still the card's owner: serve requests until a photo arrives.
         loop {
             let request = crate::files::next_request().await;
-            if let crate::files::Served::Uploaded { name, name_len, size } = crate::files::serve(fs, request).await {
+            if let crate::files::Served::Uploaded { name, name_len, size, kind } = crate::files::serve(fs, request).await {
+                if kind != crate::files::Kind::Photo {
+                    crate::sd_probe::start_uploaded_rom(fs, name.get(..name_len).unwrap_or(&[]), size, kind).await;
+                    continue;
+                }
                 if let Some(slot) = names.get_mut(0) {
                     *slot = PhotoName::new(name.get(..name_len).unwrap_or(&[]), size);
                     count = 1;
@@ -175,18 +191,20 @@ pub async fn run(fs: &'static FatFs) {
         // Fill the most useful empty slot: current, then next, then prev.
         let want = GALLERY.lock(|g| {
             let g = g.borrow();
-            let n = g.count.max(1);
+            let indexed = names.get(..count).unwrap_or(&[]);
             if g.count == 0 || g.jump_to.is_some() {
-                None
-            } else if g.current.is_none() {
-                Some((Slot::Current, g.index))
-            } else if g.count > 1 && g.next.is_none() {
-                Some((Slot::Next, (g.index + 1) % n))
-            } else if g.count > 1 && g.prev.is_none() {
-                Some((Slot::Prev, (g.index + n - 1) % n))
-            } else {
-                None
+                return None;
             }
+            if g.current.is_none() && names.get(g.index).is_some_and(|name| !name.failed) {
+                return Some((Slot::Current, g.index));
+            }
+            if g.next.is_none() && let Some(index) = neighbor(indexed, g.index, true) {
+                return Some((Slot::Next, index));
+            }
+            if g.prev.is_none() {
+                return neighbor(indexed, g.index, false).map(|index| (Slot::Prev, index));
+            }
+            None
         });
         if let Some((slot, index)) = want {
             let Some(name) = names.get(index).copied() else { continue };
@@ -199,32 +217,46 @@ pub async fn run(fs: &'static FatFs) {
                     None
                 }
             };
+            if image.is_none() {
+                if let Some(name) = names.get_mut(index) {
+                    name.failed = true;
+                }
+                if slot == Slot::Current {
+                    GALLERY.lock(|g| {
+                        let mut g = g.borrow_mut();
+                        if g.index == index && g.current.is_none() && g.jump_to.is_none() {
+                            g.jump_to = neighbor(names.get(..count).unwrap_or(&[]), index, true);
+                        }
+                    });
+                    GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+                }
+                continue;
+            }
             let ms = platform_idf::now_us().wrapping_sub(start) / 1000;
-            // Keep it only if the gallery still wants that photo there.
             let placed = GALLERY.lock(|g| {
                 let mut g = g.borrow_mut();
-                let n = g.count.max(1);
-                let expected = match slot {
-                    Slot::Current => g.index,
-                    Slot::Next => (g.index + 1) % n,
-                    Slot::Prev => (g.index + n - 1) % n,
+                let indexed = names.get(..count).unwrap_or(&[]);
+                let (expected, empty) = match slot {
+                    Slot::Current => (Some(g.index), g.current.is_none()),
+                    Slot::Next => (neighbor(indexed, g.index, true), g.next.is_none()),
+                    Slot::Prev => (neighbor(indexed, g.index, false), g.prev.is_none()),
                 };
-                if expected != index || g.jump_to.is_some() {
+                if expected != Some(index) || g.jump_to.is_some() || !empty {
                     return image;
                 }
-                let target = match slot {
-                    Slot::Prev => &mut g.prev,
-                    Slot::Current => &mut g.current,
-                    Slot::Next => &mut g.next,
-                };
-                if target.is_none() {
-                    *target = image;
-                    None
-                } else {
-                    image
+                match slot {
+                    Slot::Prev => {
+                        g.prev_index = index;
+                        g.prev = image;
+                    }
+                    Slot::Current => g.current = image,
+                    Slot::Next => {
+                        g.next_index = index;
+                        g.next = image;
+                    }
                 }
+                None
             });
-            // An unwanted picture is freed here, outside the lock.
             drop(placed);
             GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
             if slot == Slot::Current {
@@ -240,8 +272,12 @@ pub async fn run(fs: &'static FatFs) {
         match embassy_futures::select::select(GALLERY_CHANGED.wait(), crate::files::next_request()).await {
             embassy_futures::select::Either::First(()) => {}
             embassy_futures::select::Either::Second(request) => {
-                if let crate::files::Served::Uploaded { name, name_len, size } = crate::files::serve(fs, request).await {
+                if let crate::files::Served::Uploaded { name, name_len, size, kind } = crate::files::serve(fs, request).await {
                     let name = name.get(..name_len).unwrap_or(&[]);
+                    if kind != crate::files::Kind::Photo {
+                        crate::sd_probe::start_uploaded_rom(fs, name, size, kind).await;
+                        continue;
+                    }
                     let found = names.iter().take(count).position(|p| p.bytes.get(..usize::from(p.len)) == Some(name));
                     let target = match found {
                         Some(i) => Some(i),
@@ -257,6 +293,7 @@ pub async fn run(fs: &'static FatFs) {
                     if let Some(i) = target {
                         if let Some(p) = names.get_mut(i) {
                             p.file_len = size;
+                            p.failed = false;
                         }
                         // The renderer clears the slots and jumps there.
                         GALLERY.lock(|g| {

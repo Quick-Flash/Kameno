@@ -10,9 +10,11 @@
 //! Settings requests (schema, get/set, defaults, sync, reset) go through
 //! `supren_protocol::session`, the same engine the RP2350 firmware uses,
 //! with [`P4App`] dispatching to the `extend_registry!` registry in
-//! `board_settings`. Handled here: telemetry (RP2350 IDs) and `FileList`
-//! (SD directories). Subscriptions and other streams are not ported yet and
-//! answer `Error(UnknownMessage)`.
+//! `board_settings`. Handled here: `GetAllInstances` (as the RP2350's
+//! `send_all_instances`), telemetry (RP2350 IDs) and `FileList` (SD
+//! directories). Subscriptions, task stats, file transfer and RP2350-only
+//! requests (calibration, mass storage, games) answer
+//! `Error(UnknownMessage)`.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -23,15 +25,20 @@ use log::{info, warn};
 use platform_idf::net::{TcpListener, TcpStream};
 use supren_protocol::SettingDescriptor;
 use supren_protocol::codec::{
-    ERROR_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, decode_request, encode_error, encode_file_entry, encode_file_list_done,
-    encode_get_all_done, encode_reset_all_resp, encode_sync_resp, encode_value_chunk,
+    ERROR_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, VALUE_RESP_MAX_SIZE, decode_request, encode_error, encode_file_entry,
+    encode_file_list_done, encode_get_all_done, encode_instance_context, encode_reset_all_resp, encode_sync_resp,
+    encode_value_chunk, encode_value_resp,
 };
-use supren_protocol::entity::MAX_BYTES_LEN;
-use supren_protocol::session::{AppDispatch, FrameTransport, handle_single_request, stream_all_settings, stream_schema};
+use supren_protocol::entity::{DataType, MAX_BYTES_LEN};
+use supren_protocol::session::{
+    AppDispatch, FrameTransport, PendingChunk, flush_value_chunk, handle_single_request, send_frame,
+    stream_all_settings, stream_schema,
+};
 
 use crate::board_settings::{
     SCHEMA_HASH, all_entity_group_names, all_setting_descriptors, dispatch_apply_setting, dispatch_get,
-    dispatch_get_default, dispatch_set_instance, dispatch_set_multiple, reset_all_to_defaults,
+    dispatch_get_default, dispatch_set_instance, dispatch_set_multiple, entity_instance_count,
+    load_instance_into_cache, reset_all_to_defaults,
 };
 use crate::tasks::storage::{StorageError, flash_queue_len, get_cached_app_cache, wait_for_flash_queue_empty};
 use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, decode_frame, encode_frame};
@@ -49,7 +56,6 @@ const FW_VERSION: u32 = 0x0001_0000;
 fn storage_err_to_code(e: StorageError) -> ErrorCode {
     // Same mapping as the RP2350 firmware's protocol_handler.
     match e {
-        StorageError::InvalidProfileIndex => ErrorCode::OutOfRange,
         StorageError::QueueFull => ErrorCode::QueueFull,
         _ => ErrorCode::StorageFailed,
     }
@@ -108,9 +114,7 @@ impl FrameTransport for Out<'_> {
     }
 }
 
-/// Frames rendered (screen_demo increments it).
-pub static RENDERED_FRAMES: AtomicU32 = AtomicU32::new(0);
-/// Latest per-core load, ×10 (screen_demo updates it once a second).
+/// Latest per-core load, ×10 (`load_monitor` updates it once a second).
 pub static CPU_LOAD_X10: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 type RxPipe = Pipe<CriticalSectionRawMutex, 2048>;
@@ -180,7 +184,7 @@ async fn send(out: &mut Out<'_>, msg: MessageType, seq: u8, payload: &[u8]) {
 
 async fn send_telemetry(link: &mut Out<'_>, seq: u8) {
     let uptime = ((platform_idf::now_us() / 1000) as u32).to_le_bytes();
-    let frames = RENDERED_FRAMES.load(Ordering::Relaxed).to_le_bytes();
+    let frames = platform_idf::board::presented_frames().to_le_bytes();
     let cpu0 = CPU_LOAD_X10[0].load(Ordering::Relaxed).to_le_bytes();
     let cpu1 = CPU_LOAD_X10[1].load(Ordering::Relaxed).to_le_bytes();
     let pairs: [(u16, &[u8]); 4] = [
@@ -232,6 +236,9 @@ async fn handle(link: &mut Out<'_>, msg_type: u8, seq: u8, payload: &[u8]) {
             }
             let _ = handle_single_request(link, &mut app, request, seq).await;
         }
+        Some(Request::GetAllInstances) => {
+            let _ = send_all_instances(link, seq).await;
+        }
         Some(Request::GetAllTelemetry) => send_telemetry(link, seq).await,
         Some(Request::FileList { path, path_len, start_index }) => {
             let reply = crate::files::list(crate::files::ListRequest { path, path_len, start_index }).await;
@@ -260,6 +267,83 @@ async fn handle(link: &mut Out<'_>, msg_type: u8, seq: u8, payload: &[u8]) {
             send(link, MessageType::Error, seq, buf.get(..n).unwrap_or(&[])).await;
         }
     }
+}
+
+/// Every instance of every entity group (profiles), for the GUI's offline
+/// profile view. Non-active instances are read from flash into a copy of the
+/// cache; the live selection is untouched. Same stream as the RP2350's
+/// `protocol_handler::send_all_instances`.
+async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
+    let descriptors = all_setting_descriptors();
+    let base_cache = get_cached_app_cache();
+
+    // The distinct entity groups, in first-seen order (at most 8).
+    let mut group_ids = [0u8; 8];
+    let mut group_count = 0;
+    for desc in descriptors {
+        let known = group_ids.get(..group_count).unwrap_or_default();
+        if !known.contains(&desc.entity_group)
+            && let Some(slot) = group_ids.get_mut(group_count)
+        {
+            *slot = desc.entity_group;
+            group_count += 1;
+        }
+    }
+    let groups = group_ids.get(..group_count).unwrap_or_default();
+
+    let total_settings: u32 = groups
+        .iter()
+        .map(|&g| {
+            let n = descriptors.iter().filter(|d| d.entity_group == g).count() as u32;
+            n.saturating_mul(entity_instance_count(g) as u32)
+        })
+        .fold(0u32, u32::saturating_add);
+
+    let mut payload_buf = [0u8; VALUE_RESP_MAX_SIZE];
+    let mut out_buf = [0u8; MAX_FRAME_SIZE];
+
+    for &group in groups {
+        for idx in 0..entity_instance_count(group) {
+            let mut ctx = [0u8; 4];
+            let ctx_len = encode_instance_context(group, idx as u8, &mut ctx);
+            send_frame(transport, MessageType::InstanceContext, seq, ctx.get(..ctx_len).unwrap_or_default(), &mut out_buf)
+                .await?;
+
+            let mut temp_cache = base_cache;
+            load_instance_into_cache(group, idx, &mut temp_cache).await;
+
+            let mut chunk = PendingChunk::new();
+            for desc in descriptors.iter().filter(|d| d.entity_group == group) {
+                let Some(value) = dispatch_get(desc.id, &temp_cache) else {
+                    continue;
+                };
+                let mut val_bytes = [0u8; MAX_BYTES_LEN];
+                let val_len = value.to_bytes(&mut val_bytes);
+                let bytes = val_bytes.get(..val_len).unwrap_or_default();
+                if desc.data_type() == DataType::Bytes {
+                    if !chunk.is_empty() {
+                        flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
+                        chunk.clear();
+                    }
+                    let n = encode_value_resp(desc.id, bytes, &mut payload_buf);
+                    send_frame(transport, MessageType::GetResp, seq, payload_buf.get(..n).unwrap_or_default(), &mut out_buf)
+                        .await?;
+                    continue;
+                }
+                chunk.push(desc.id, bytes);
+                if chunk.is_full() {
+                    flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
+                    chunk.clear();
+                }
+            }
+            if !chunk.is_empty() {
+                flush_value_chunk(transport, &chunk, seq, &mut out_buf).await?;
+            }
+        }
+    }
+
+    let done_n = encode_get_all_done(total_settings.min(u32::from(u16::MAX)) as u16, &mut payload_buf);
+    send_frame(transport, MessageType::GetAllDone, seq, payload_buf.get(..done_n).unwrap_or_default(), &mut out_buf).await
 }
 
 /// Feed `bytes` through the decoder, answering every complete request.

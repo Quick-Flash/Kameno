@@ -240,22 +240,56 @@ pub fn decode_jpeg(input: &PsramBuf, len: usize) -> Result<Image, JpegError> {
     Ok(Image { buf: out, pic_w, pic_h, width: w, height: h })
 }
 
-/// Scale `src` to fit inside a `dst_w x dst_h` RGB565 picture at `dst`
-/// (aspect preserved, centered). Returns false if the PPA rejected it.
+/// A rectangle of an [`Image`]'s used area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Region {
+    pub fn whole(image: &Image) -> Self {
+        Region { x: 0, y: 0, width: image.width, height: image.height }
+    }
+
+    /// This region clipped to `image`'s used area.
+    fn clipped(self, image: &Image) -> Self {
+        let x = self.x.min(image.width);
+        let y = self.y.min(image.height);
+        Region { x, y, width: self.width.min(image.width - x), height: self.height.min(image.height - y) }
+    }
+}
+
+/// Scale `region` of `src` (clipped to its used area) by `scale` into a
+/// `dst_w x dst_h` RGB565 picture at `dst`, top-left at `x, y`. Returns false
+/// if the PPA rejected it.
 ///
 /// # Safety
 ///
 /// `dst` must point to a cache-line-aligned `dst_w * dst_h` RGB565 picture
 /// that nothing else accesses during the call.
-pub(crate) unsafe fn blit_scaled_raw(src: &Image, dst: *mut u16, dst_w: u32, dst_h: u32, x: u32, y: u32, scale: f32) -> bool {
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn blit_region_scaled_raw(
+    src: &Image,
+    region: Region,
+    dst: *mut u16,
+    dst_w: u32,
+    dst_h: u32,
+    x: u32,
+    y: u32,
+    scale: f32,
+) -> bool {
+    let region = region.clipped(src);
     let blit = Blit {
         src: src.pixels_ptr(),
         src_pic_w: src.pic_w,
         src_pic_h: src.pic_h,
-        src_x: 0,
-        src_y: 0,
-        src_w: src.width,
-        src_h: src.height,
+        src_x: region.x,
+        src_y: region.y,
+        src_w: region.width,
+        src_h: region.height,
         dst,
         dst_bytes: dst_w * dst_h * 2,
         dst_pic_w: dst_w,

@@ -2,16 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! The settings registry: Supren's core settings (`supren_core::settings`,
-//! as on the RP2350: backlight, volume, theme, profiles, ...) extended with
-//! this device's own, through the same `extend_registry!` the RP2350 board
-//! uses. It generates the protocol descriptors and dispatch, the storage
+//! The settings registry: the frame base (`frame_settings`: volume and
+//! backlight) extended with this device's own, through the same
+//! `extend_registry!` the RP2350 board uses on `supren_core::settings`. It generates the protocol descriptors and dispatch, the storage
 //! glue (`crate::tasks::storage`) and the combined `AppCache`.
 
 use supren_settings_macros::extend_registry;
 
 extend_registry! {
-    base = supren_core::settings,
+    base = frame_settings,
     pub struct HardwareSettings {
         /// Seconds per photo in the slideshow.
         slide_seconds: u16 = 8 in 2..=3600,

@@ -18,6 +18,7 @@ use crate::board::EspError;
 unsafe extern "C" {
     fn supren_ble_init() -> i32;
     fn supren_ble_pair(seconds: u32) -> i32;
+    fn supren_ble_beacon(name: *const core::ffi::c_char, mfg: *const u8, mfg_len: u32) -> i32;
 }
 
 const EVENT_CONNECTED: u32 = 1;
@@ -114,4 +115,12 @@ pub fn state() -> Option<GamepadState> {
         let p = p.borrow();
         p.layout.as_ref().map(|_| p.state)
     })
+}
+
+/// Advertise `name` and manufacturer data `mfg` (company id first) until the
+/// next call; fails until Bluetooth is up.
+pub fn beacon(name: &core::ffi::CStr, mfg: &[u8]) -> Result<(), EspError> {
+    // SAFETY: NUL-terminated name; `mfg` is readable for its length.
+    let err = unsafe { supren_ble_beacon(name.as_ptr(), mfg.as_ptr(), mfg.len() as u32) };
+    if err == 0 { Ok(()) } else { Err(EspError(err)) }
 }

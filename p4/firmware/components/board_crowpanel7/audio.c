@@ -42,9 +42,9 @@ int32_t supren_audio_init(uint32_t sample_rate)
     gpio_set_level(AUDIO_AMP_EN, 1);
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
-    chan_cfg.dma_desc_num = 6;
+    chan_cfg.dma_desc_num = 12;
     chan_cfg.dma_frame_num = 240;
-    chan_cfg.auto_clear = true;
+    chan_cfg.auto_clear_before_cb = true;
     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &s_tx, NULL), TAG, "channel");
 
     const i2s_std_config_t std_cfg = {

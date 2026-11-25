@@ -39,7 +39,7 @@ unsafe extern "C" {
     fn supren_wifi_scan_start() -> i32;
     fn supren_wifi_scan_results(out: *mut AccessPoint, max: u32) -> i32;
     fn supren_wifi_connect(ssid: *const u8, password: *const u8) -> i32;
-    fn supren_wifi_start_ap(ssid: *const u8, password: *const u8) -> i32;
+    fn supren_wifi_start_ap(ssid: *const u8, password: *const u8, address: *const u8) -> i32;
 }
 
 const EVENT_SCAN_DONE: u32 = 1;
@@ -124,12 +124,15 @@ impl Wifi {
         if err == 0 { Ok(()) } else { Err(EspError(err)) }
     }
 
-    /// Also run an access point at 192.168.4.1 (WPA2 when `password` has
+    /// Also run an access point at the given IPv4 address (WPA2 when `password` has
     /// at least 8 characters, open otherwise).
-    pub async fn start_access_point(&mut self, ssid: &str, password: &str) -> Result<(), EspError> {
+    pub async fn start_access_point(&mut self, ssid: &str, password: &str, address: &str) -> Result<(), EspError> {
         let (s, p) = (c_string::<33>(ssid), c_string::<65>(password));
-        // SAFETY: both buffers are NUL-terminated and moved into the call.
-        let err = crate::offload::run_on(&crate::offload::NET, move || unsafe { supren_wifi_start_ap(s.as_ptr(), p.as_ptr()) }).await;
+        let ip = c_string::<16>(address);
+        // SAFETY: all buffers are NUL-terminated and moved into the call.
+        let err = crate::offload::run_on(&crate::offload::NET, move || unsafe {
+            supren_wifi_start_ap(s.as_ptr(), p.as_ptr(), ip.as_ptr())
+        }).await;
         if err == 0 { Ok(()) } else { Err(EspError(err)) }
     }
 

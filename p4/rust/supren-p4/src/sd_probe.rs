@@ -7,6 +7,7 @@
 //! and a root directory listing.
 
 use core::fmt::Write;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
@@ -25,8 +26,7 @@ pub type FatFs = embedded_fatfs::FileSystem<
 
 static SD_STREAM: StaticCell<SdStream> = StaticCell::new();
 static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
-/// Raw-read benchmark buffer (internal RAM, DMA-capable).
-static BENCH_BUF: StaticCell<[u8; 32 * 1024]> = StaticCell::new();
+
 
 /// One-line summary for the bring-up screen.
 pub static SUMMARY: Mutex<CriticalSectionRawMutex, core::cell::RefCell<Summary>> =
@@ -69,6 +69,8 @@ fn set_summary(args: core::fmt::Arguments<'_>) {
 
 pub fn spawn(spawner: Spawner) {
     spawner.spawn(sd_probe().unwrap());
+    spawner.spawn(emulator().unwrap());
+    crate::nes::spawn_scanline_worker(spawner);
 }
 
 #[embassy_executor::task]
@@ -86,19 +88,12 @@ async fn sd_probe() {
     info!("SD: {} sectors ({} MiB)", card.sectors(), mb);
 
     // Raw sequential read: 4 MiB in 32 KiB transfers.
-    let buf = BENCH_BUF.init([0; 32 * 1024]);
-    let chunk = (buf.len() / BLOCK) as u32;
     let total_chunks = 128u32;
     let start = platform_idf::now_us();
-    let mut ok = true;
-    for i in 0..total_chunks {
-        if card.read_raw(i * chunk, buf).is_err() {
-            ok = false;
-            break;
-        }
-    }
+    // SAFETY: this task owns the card and has not started the file service.
+    let ok = unsafe { crate::files::read_benchmark(&mut card, total_chunks) };
     let us = platform_idf::now_us().wrapping_sub(start).max(1);
-    let kib_s = if ok { (u64::from(total_chunks) * 32 * 1_000_000 / us) as u32 } else { 0 };
+    let kib_s = if ok { (u64::from(total_chunks) * (crate::files::CHUNK / 1024) as u64 * 1_000_000 / us) as u32 } else { 0 };
     info!("SD: raw read {} KiB/s", kib_s);
 
     let stream = SD_STREAM.init(SdStream::new(card));
@@ -153,25 +148,62 @@ async fn sd_probe() {
     }
     info!("SD: root has {} entries", entries);
     set_summary(format_args!("SD: {} MiB, raw {} KiB/s, FAT mounted, {} root entries", mb, kib_s, entries));
-    if let Some((rom, len, is_nes)) = load_first_rom(fs).await {
-        // SAFETY: awaited directly inside an Embassy task.
-        let spawner = unsafe { embassy_executor::Spawner::for_current_executor() }.await;
-        if is_nes {
-            spawner.spawn(nes_task(rom, len).unwrap());
-        } else {
-            spawner.spawn(gb_task(rom, len).unwrap());
-        }
+    if let Some((rom, is_nes)) = load_first_rom(fs).await {
+        ROM_REQUEST.signal(RomRequest { rom, is_nes, show: false });
     }
     crate::photo::run(fs).await;
 }
 
 /// Largest ROM loaded (MBC5 maximum).
-const MAX_ROM: u32 = 8 * 1024 * 1024;
+pub const MAX_ROM: u32 = 8 * 1024 * 1024;
+pub static SHOW_UPLOADED_GAME: AtomicBool = AtomicBool::new(false);
+struct RomRequest {
+    rom: platform_idf::gfx::PsramBuf,
+    is_nes: bool,
+    show: bool,
+}
 
-/// Load the first `/ROMS/*.GB`, `*.GBC` or `*.NES` into PSRAM; the flag is
-/// true for NES.
-async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramBuf, usize, bool)> {
-    use embedded_io_async::Read;
+static ROM_REQUEST: embassy_sync::signal::Signal<CriticalSectionRawMutex, RomRequest> =
+    embassy_sync::signal::Signal::new();
+
+static GAME_VISIBLE: AtomicBool = AtomicBool::new(false);
+static GAME_CHANGED: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> =
+    embassy_sync::signal::Signal::new();
+
+pub fn set_game_visible(visible: bool) {
+    GAME_VISIBLE.store(visible, Ordering::Release);
+    GAME_CHANGED.signal(());
+}
+
+pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
+    while !ROM_REQUEST.signaled() {
+        if GAME_VISIBLE.load(Ordering::Acquire) {
+            return true;
+        }
+        audio.pause();
+        GAME_CHANGED.wait().await;
+    }
+    audio.pause();
+    false
+}
+
+/// Act on an upload that is not a photo: start a ROM, or install firmware.
+pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind: crate::files::Kind) {
+    if kind == crate::files::Kind::Firmware {
+        crate::update::install_staged().await;
+        return;
+    }
+    let Ok(name) = core::str::from_utf8(name) else { return };
+    if let Some(rom) = load_rom(fs, name, len).await {
+        ROM_REQUEST.signal(RomRequest { rom, is_nes: kind == crate::files::Kind::Nes, show: true });
+        GAME_CHANGED.signal(());
+    } else {
+        warn!("rom: could not load /ROMS/{}", name);
+    }
+}
+
+/// Load the first supported ROM in /ROMS at boot.
+async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramBuf, bool)> {
     let dir = fs.root_dir().open_dir("ROMS").await.ok()?;
     let mut iter = dir.iter();
     let mut found: Option<([u8; 12], usize, u32, bool)> = None;
@@ -191,38 +223,45 @@ async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramB
     }
     let (name, n, len, is_nes) = found?;
     let name = core::str::from_utf8(name.get(..n)?).ok()?;
+    Some((load_rom(fs, name, len).await?, is_nes))
+}
+
+async fn load_rom(fs: &'static FatFs, name: &str, len: u32) -> Option<platform_idf::gfx::PsramBuf> {
+    use embedded_io_async::Read;
+    if len == 0 || len > MAX_ROM {
+        return None;
+    }
+    let dir = fs.root_dir().open_dir("ROMS").await.ok()?;
     let mut file = dir.open_file(name).await.ok()?;
     let mut buf = platform_idf::gfx::PsramBuf::new(len as usize)?;
     let start = platform_idf::now_us();
     let mut pos = 0usize;
     while pos < len as usize {
         match file.read(buf.as_mut_slice().get_mut(pos..len as usize)?).await {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => return None,
             Ok(k) => pos += k,
         }
     }
     info!("rom: loaded /ROMS/{} ({} KiB) in {} ms", name, pos / 1024, platform_idf::now_us().wrapping_sub(start) / 1000);
-    Some((buf, pos, is_nes))
+    Some(buf)
 }
 
 #[embassy_executor::task]
-async fn gb_task(rom: platform_idf::gfx::PsramBuf, len: usize) {
-    // SAFETY: the future holds only Send data (PSRAM buffers, statics).
+async fn emulator() {
+    // SAFETY: this is the sole owner of emulator state. The driver and
+    // framebuffer handles may move with the task.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    let mut audio = crate::chime::take_audio().await;
-    if let Err(e) = crate::gameboy::run(rom, len, &mut audio).await {
-        warn!("gb: not started: {:?}", e);
-    }
-}
-
-#[embassy_executor::task]
-async fn nes_task(rom: platform_idf::gfx::PsramBuf, len: usize) {
-    // SAFETY: the future holds only Send data (PSRAM buffers, statics).
-    unsafe { embassy_executor::raw::release_boot_pin().await };
-    let mut audio = crate::chime::take_audio().await;
-    match crate::nes::run(rom, len, &mut audio).await {
-        Ok(()) => {}
-        Err(crate::nes::StartError::NoMemory) => warn!("nes: not started: out of memory"),
-        Err(crate::nes::StartError::Init(e)) => warn!("nes: cartridge rejected: {:?}", e),
+    let mut audio = crate::chime::EmulatorAudio::new(crate::chime::take_audio().await);
+    loop {
+        let RomRequest { rom, is_nes, show } = ROM_REQUEST.wait().await;
+        if is_nes {
+            match crate::nes::run(rom, &mut audio, show).await {
+                Ok(()) => {}
+                Err(crate::nes::StartError::NoMemory) => warn!("nes: not started: out of memory"),
+                Err(crate::nes::StartError::Init(e)) => warn!("nes: cartridge rejected: {:?}", e),
+            }
+        } else if let Err(e) = crate::gameboy::run(rom, &mut audio, show).await {
+            warn!("gb: not started: {:?}", e);
+        }
     }
 }

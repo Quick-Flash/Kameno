@@ -44,6 +44,23 @@ pub async fn run() {
             Timer::after(Duration::from_millis(4)).await;
         }
     };
+    // Let phones find the frame (frame-beacon); re-advertised every 15 s,
+    // since connecting a gamepad stops advertising.
+    let beacon = async {
+        let mut mfg = [0u8; 2 + frame_beacon::LEN];
+        loop {
+            let b = crate::wifi_probe::BEACON.lock(|b| b.get());
+            let (id, data) = mfg.split_at_mut(2);
+            id.copy_from_slice(&frame_beacon::COMPANY_ID.to_le_bytes());
+            data.copy_from_slice(&b.encode());
+            // Until the BLE host has synced this fails; try again soon.
+            let wait = match gamepad::beacon(c"Supren", &mfg) {
+                Ok(()) => 15,
+                Err(_) => 1,
+            };
+            Timer::after(Duration::from_secs(wait)).await;
+        }
+    };
     let pairing = async {
         loop {
             info!("controller: put a BLE gamepad in pairing mode; scanning");
@@ -68,5 +85,5 @@ pub async fn run() {
             }
         }
     };
-    embassy_futures::join::join(poller, pairing).await;
+    embassy_futures::join::join3(poller, pairing, beacon).await;
 }

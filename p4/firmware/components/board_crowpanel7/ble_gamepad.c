@@ -238,3 +238,34 @@ int32_t supren_ble_pair(uint32_t seconds)
     }
     return ESP_OK;
 }
+
+int32_t supren_ble_beacon(const char *name, const uint8_t *mfg, uint32_t mfg_len)
+{
+    if (!s_synced) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    struct ble_hs_adv_fields fields = {
+        .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
+        .name = (const uint8_t *)name,
+        .name_len = (uint8_t)strlen(name),
+        .name_is_complete = 1,
+        .mfg_data = mfg,
+        .mfg_data_len = (uint8_t)mfg_len,
+    };
+    const struct ble_gap_adv_params params = {
+        .conn_mode = BLE_GAP_CONN_MODE_NON,
+        .disc_mode = BLE_GAP_DISC_MODE_GEN,
+        .itvl_min = 0xd0, /* 130 ms */
+        .itvl_max = 0x110, /* 170 ms */
+    };
+    uint8_t own_addr_type = 0;
+    int rc = ble_hs_id_infer_auto(0, &own_addr_type);
+    if (rc == 0) {
+        ble_gap_adv_stop();
+        rc = ble_gap_adv_set_fields(&fields);
+    }
+    if (rc == 0) {
+        rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &params, NULL, NULL);
+    }
+    return rc == 0 ? ESP_OK : ESP_FAIL;
+}

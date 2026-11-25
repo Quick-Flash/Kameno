@@ -42,6 +42,11 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # USB device on the OTG HS port: CDC-ACM for the Supren protocol.
 CONFIG_TINYUSB_CDC_ENABLED=y
 CONFIG_TINYUSB_CDC_COUNT=1
+# Espressif's TinyUSB VID/PID and serial stay (udev rules and the WSL
+# watcher match them); the product string tells supren-gui this is Supren.
+CONFIG_TINYUSB_DESC_MANUFACTURER_STRING="Supren"
+CONFIG_TINYUSB_DESC_PRODUCT_STRING="Supren P4"
+CONFIG_TINYUSB_DESC_CDC_STRING="Supren protocol"
 
 # A missing or wedged C6 must not reboot the device: the screen and photos
 # work without Wi-Fi/BLE. Failures are still posted as

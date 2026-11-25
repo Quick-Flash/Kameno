@@ -13,7 +13,8 @@ use core::fmt::Write;
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_time::{Duration, Timer};
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer, with_timeout};
 use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_10X20};
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor, WebColors};
@@ -22,7 +23,6 @@ use embedded_graphics::primitives::{Circle, PrimitiveStyle};
 use embedded_graphics::text::Text;
 use log::{info, warn};
 use platform_idf::board::{Display, MAX_TOUCH_POINTS, Touch, TouchPoint};
-use platform_idf::executor::idle_us;
 
 /// Backlight percentage from settings.
 pub static BRIGHTNESS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(80);
@@ -30,6 +30,8 @@ pub static BRIGHTNESS: core::sync::atomic::AtomicU8 = core::sync::atomic::Atomic
 /// Latest touch contacts, shared from the touch task to the renderer.
 static CONTACTS: Mutex<CriticalSectionRawMutex, core::cell::Cell<([TouchPoint; MAX_TOUCH_POINTS], usize)>> =
     Mutex::new(core::cell::Cell::new(([TouchPoint { x: 0, y: 0, strength: 0, id: 0 }; MAX_TOUCH_POINTS], 0)));
+
+static TOUCH_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 pub fn spawn(spawner: Spawner) {
     if !platform_idf::gfx::init() {
@@ -50,40 +52,46 @@ async fn touch_poll(mut touch: Touch) {
     // SAFETY: the future holds only `Touch` (Send) and plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     let mut points = [TouchPoint::default(); MAX_TOUCH_POINTS];
-    let mut was_touched = false;
+    let mut previous_x = None;
     loop {
         let n = touch.read(&mut points).unwrap_or(0);
         CONTACTS.lock(|c| c.set((points, n)));
-        if n > 0 && !was_touched {
+        let x = (n > 0).then(|| points[0].x);
+        if x != previous_x {
+            TOUCH_CHANGED.signal(());
+        }
+        if x.is_some() && previous_x.is_none() {
             info!("touch down at {},{}", points[0].x, points[0].y);
         }
-        was_touched = n > 0;
+        previous_x = x;
         Timer::after(Duration::from_millis(16)).await;
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
+pub enum Mode {
     Status,
     Settings,
     Photo,
     Game,
+    /// The game library (`library`).
+    Library,
 }
 
 impl Mode {
+    /// Where a plain tap leads (photo mode uses long press instead).
     fn next(self) -> Self {
         match self {
-            Mode::Status => Mode::Settings,
-            Mode::Settings => Mode::Photo,
-            Mode::Photo
-                if crate::gameboy::RUNNING.load(core::sync::atomic::Ordering::Acquire)
-                    || crate::nes::RUNNING.load(core::sync::atomic::Ordering::Acquire) =>
-            {
-                Mode::Game
-            }
-            Mode::Photo | Mode::Game => Mode::Status,
+            Mode::Status | Mode::Game | Mode::Settings | Mode::Library => Mode::Photo,
+            Mode::Photo => Mode::Settings,
         }
     }
+}
+
+/// Whether an emulator is running (the Game screen has something to show).
+pub fn game_running() -> bool {
+    crate::gameboy::RUNNING.load(core::sync::atomic::Ordering::Acquire)
+        || crate::nes::RUNNING.load(core::sync::atomic::Ordering::Acquire)
 }
 
 /// Fixed-capacity text line.
@@ -145,10 +153,8 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut fill_us_max = 0u32;
     let mut fps = 0u32;
     let mut render_ms_max = 0u32;
-    let mut last_idle = [idle_us(0), idle_us(1)];
     let mut load = [0u32; 2];
-    let mut backlight_on = false;
-    let mut applied_brightness = 0u8;
+    let mut applied_brightness = None;
     // A tap cycles: status -> photo frame -> game (if a ROM runs).
     // The photo viewer is the first app: start there.
     let mut mode = if crate::tasks::storage::get_cached_app_cache().hardware_settings.start_in_photos == 1 {
@@ -157,58 +163,172 @@ async fn render(mut display: Display, spawner: Spawner) {
         Mode::Status
     };
     let mut settings_dirty = true;
+    // The game library re-reads /ROMS each time it is opened.
+    let mut library_stale = true;
+    let mut swallow_touch = false;
     let mut settings_seen = 0usize;
+    let mut game_controls = false;
+    let mut game_last_draw = None;
+    // Per frame buffer: its address and the overlay (controls shown, pressed
+    // buttons, NES overscan crop) its margins were drawn for.
+    let mut game_buffers = [(0, (false, 0, 0)); 3];
     let mut game_image: Option<platform_idf::gfx::Image> = None;
     let mut touching = false;
     // Photo generation last drawn in photo mode (u32::MAX: none yet).
     let mut drawn_generation = u32::MAX;
+    let mut drawn_position = (0, false);
     let mut gesture = crate::viewer::Gesture::new();
     // AXI-GDMA copier for the viewer (128-byte bursts: ~9 ms per frame).
     let mut dma = platform_idf::dma::DmaCopier::with_burst(128).ok();
     if dma.is_none() {
         warn!("render: no DMA copier; photo viewer disabled");
     }
+    let mut rect = if option_env!("SUPREN_P4_COPY") != Some("axi") {
+        // SAFETY: the renderer is the only owner of the 2D copy engine.
+        match unsafe { platform_idf::dma::RectCopier::new() } {
+            Ok(copier) => {
+                info!("viewer: direct 2D DMA enabled");
+                Some(copier)
+            }
+            Err(e) => {
+                warn!("viewer: 2D DMA unavailable: {:?}", e);
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut last_input_ms = 0u32;
     let mut photo_window_ms = 0u32;
     let mut photo_frames = 0u32;
     let mut photo_us_max = 0u32;
     let mut photo_us_sum = 0u32;
+    let mut photo_present_us = 0u32;
+    let mut photo_unchanged = 0u32;
+    let mut photo_manual = false;
 
     loop {
-        let (points, n) = CONTACTS.lock(|c| c.get());
+        let brightness = BRIGHTNESS.load(core::sync::atomic::Ordering::Relaxed);
+        if applied_brightness != Some(brightness) {
+            match display.set_backlight(brightness) {
+                Ok(()) => {
+                    applied_brightness = Some(brightness);
+                    info!("render: backlight {}%", brightness);
+                }
+                Err(e) => warn!("render: could not set backlight: {:?}", e),
+            }
+        }
+        let (points, mut n) = CONTACTS.lock(|c| c.get());
         let pad_request = crate::controller::MODE_REQUEST.swap(false, core::sync::atomic::Ordering::AcqRel);
         // In photo mode taps come from the gesture (a drag is not a tap).
+        // A touch that caused a screen change belongs to the old screen:
+        // ignore it until the finger lifts.
+        if swallow_touch {
+            if n == 0 {
+                swallow_touch = false;
+            }
+            n = 0;
+        }
+        let previous_mode = mode;
+        if crate::sd_probe::SHOW_UPLOADED_GAME.swap(false, core::sync::atomic::Ordering::AcqRel) {
+            mode = Mode::Game;
+        }
         // In photo mode taps come from the gesture; in settings they hit
-        // buttons (Done leaves).
+        // buttons.
         if n > 0 && !touching && mode == Mode::Settings {
             touching = true;
-            if crate::settings_screen::tap(i32::from(points[0].x), i32::from(points[0].y)).await
-                == crate::settings_screen::Action::Done
-            {
-                mode = mode.next();
-                drawn_generation = u32::MAX;
-                info!("render: {:?} mode", mode);
+            match crate::settings_screen::tap(i32::from(points[0].x), i32::from(points[0].y)).await {
+                crate::settings_screen::Action::Done => mode = Mode::Photo,
+                crate::settings_screen::Action::Status => mode = Mode::Status,
+                crate::settings_screen::Action::Games => mode = Mode::Library,
+                crate::settings_screen::Action::None => {}
             }
             settings_dirty = true;
         }
-        if (n > 0 && !touching && mode != Mode::Photo && mode != Mode::Settings) || pad_request {
+        if n > 0 && !touching && mode == Mode::Library {
+            touching = true;
+            match crate::library::tap(i32::from(points[0].x), i32::from(points[0].y)).await {
+                crate::library::Action::Back => mode = Mode::Settings,
+                crate::library::Action::Resume => mode = Mode::Game,
+                // The upload path switches to the game once it is loaded.
+                crate::library::Action::Started | crate::library::Action::None => {}
+            }
+            settings_dirty = true;
+        }
+        if n > 0 && !touching && mode == Mode::Game {
+            match crate::game_controls::menu(points[0]) {
+                Some(crate::game_controls::Menu::Controls) => {
+                    game_controls = !game_controls;
+                    swallow_touch = true;
+                    n = 0;
+                }
+                Some(crate::game_controls::Menu::Photos) => mode = Mode::Photo,
+                Some(crate::game_controls::Menu::Games) => mode = Mode::Library,
+                None => {}
+            }
+        }
+        if (n > 0 && !touching && mode == Mode::Status) || pad_request {
             mode = mode.next();
-            drawn_generation = u32::MAX;
-            info!("render: {:?} mode", mode);
         }
         touching = n > 0;
+        crate::game_controls::update(if mode == Mode::Game && game_controls && !swallow_touch {
+            points.get(..n).unwrap_or(&[])
+        } else {
+            &[]
+        });
+        if mode != previous_mode {
+            crate::sd_probe::set_game_visible(mode == Mode::Game);
+            drawn_generation = u32::MAX;
+            game_last_draw = None;
+            game_buffers.fill((0, (false, 0, 0)));
+            photo_frames = 0;
+            settings_dirty = true;
+            swallow_touch = n > 0;
+            gesture = crate::viewer::Gesture::new();
+            info!("render: {:?} mode", mode);
+            library_stale |= mode == Mode::Library;
+            if swallow_touch {
+                continue;
+            }
+        }
 
         if mode == Mode::Game {
+            use core::sync::atomic::Ordering::Relaxed;
+            let is_nes = crate::nes::RUNNING.load(core::sync::atomic::Ordering::Acquire);
+            let frames = if is_nes { crate::nes::FRAMES.load(Relaxed) } else { crate::gameboy::FRAMES.load(Relaxed) };
+            // A crop change resizes the picture, so its margins are redrawn.
+            let overlay = (game_controls, crate::game_controls::pressed(), crate::nes::visible_region().width);
+            let frame_key = (is_nes, frames, overlay);
+            if game_last_draw == Some(frame_key) {
+                Timer::after(Duration::from_millis(2)).await;
+                continue;
+            }
+            if game_last_draw.is_some_and(|(was_nes, _, _)| was_nes != is_nes) {
+                game_buffers.fill((0, (false, 0, 0)));
+            }
             let start = platform_idf::now_us();
             if game_image.is_none() {
                 game_image = platform_idf::gfx::Image::blank(crate::gameboy::WIDTH as u32, crate::gameboy::HEIGHT as u32);
             }
             {
                 let mut fb = display.back_buffer();
-                fb.fill(0);
-                if crate::nes::RUNNING.load(core::sync::atomic::Ordering::Acquire) {
-                    // 2.5x: 640x600, centered.
-                    crate::nes::with_latest_frame(|image| fb.blit_scaled(image, (1024 - 640) / 2, 0, 2.5));
+                let address = fb.as_mut_ptr() as usize;
+                let cached = game_buffers.iter().position(|(ptr, _)| *ptr == address);
+                let margins_dirty = cached.is_none_or(|i| game_buffers[i].1 != overlay);
+                if margins_dirty {
+                    fb.fill(0);
+                    if let Some(i) = cached.or_else(|| game_buffers.iter().position(|(ptr, _)| *ptr == 0)) {
+                        game_buffers[i] = (address, overlay);
+                    }
+                }
+                if is_nes {
+                    // The part a TV showed (see nes::visible_region), centered.
+                    let region = crate::nes::visible_region();
+                    let scale = crate::nes::display_scale(region);
+                    let (w, h) = ((region.width as f32 * scale) as u32, (region.height as f32 * scale) as u32);
+                    crate::nes::with_latest_frame(|image| {
+                        fb.blit_region_scaled(image, region, (1024 - w) / 2, (600 - h) / 2, scale)
+                    });
                 } else if let Some(image) = game_image.as_mut() {
                     let pixels = image.pixels_mut();
                     crate::gameboy::with_latest_frame(|frame| {
@@ -222,21 +342,35 @@ async fn render(mut display: Display, spawner: Spawner) {
                     // 4x: 640x576, centered.
                     let _ = fb.blit_scaled(image, (1024 - 640) / 2, (600 - 576) / 2, 4.0);
                 }
-                let mut stats: Line<96> = Line::new();
-                let _ = write!(
-                    stats,
-                    "frame {}  core {} us  render {} us",
-                    crate::gameboy::FRAMES.load(core::sync::atomic::Ordering::Relaxed)
-                        + crate::nes::FRAMES.load(core::sync::atomic::Ordering::Relaxed),
-                    crate::gameboy::FRAME_US_MAX.load(core::sync::atomic::Ordering::Relaxed)
-                        .max(crate::nes::FRAME_US_MAX.load(core::sync::atomic::Ordering::Relaxed)),
-                    render_us_max
-                );
-                let _ = Text::new(stats.as_str(), Point::new(8, 18), small).draw(&mut fb);
+                if margins_dirty {
+                    crate::game_controls::draw(&mut fb, game_controls);
+                }
             }
             render_us_max = render_us_max.max(platform_idf::now_us().wrapping_sub(start) as u32);
-            if let Err(e) = display.present().await {
-                warn!("present failed: {:?}", e);
+            match display.present().await {
+                Ok(()) => game_last_draw = Some(frame_key),
+                Err(e) => warn!("present failed: {:?}", e),
+            }
+            continue;
+        }
+
+        if mode == Mode::Library {
+            touching = n > 0;
+            if settings_dirty {
+                if library_stale {
+                    library_stale = false;
+                    crate::library::refresh().await;
+                }
+                settings_dirty = false;
+                {
+                    let mut fb = display.back_buffer();
+                    crate::library::draw(&mut fb);
+                }
+                if let Err(e) = display.present().await {
+                    warn!("present failed: {:?}", e);
+                }
+            } else {
+                Timer::after(Duration::from_millis(16)).await;
             }
             continue;
         }
@@ -295,9 +429,15 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
 
             let mut redraw = false;
-            match gesture.update(touch_x, has) {
-                Outcome::Tap => {
-                    mode = mode.next();
+            match gesture.update(touch_x, has, now_ms) {
+                // A tap shows nothing new; long press opens settings.
+                Outcome::Tap => {}
+                Outcome::LongPress => {
+                    mode = Mode::Settings;
+                    photo_frames = 0;
+                    settings_dirty = true;
+                    swallow_touch = true;
+                    gesture = crate::viewer::Gesture::new();
                     info!("render: {:?} mode", mode);
                     continue;
                 }
@@ -306,18 +446,19 @@ async fn render(mut display: Display, spawner: Spawner) {
                     // that slid in stays put.
                     let old = GALLERY.lock(|g| {
                         let mut g = g.borrow_mut();
-                        let n = g.count.max(1);
                         if dir > 0 {
                             let old = g.prev.take();
                             g.prev = g.current.take();
                             g.current = g.next.take();
-                            g.index = (g.index + 1) % n;
+                            g.prev_index = g.index;
+                            g.index = g.next_index;
                             old
                         } else {
                             let old = g.next.take();
                             g.next = g.current.take();
                             g.current = g.prev.take();
-                            g.index = (g.index + n - 1) % n;
+                            g.next_index = g.index;
+                            g.index = g.prev_index;
                             old
                         }
                     });
@@ -329,7 +470,10 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
 
             let generation = crate::photo::GENERATION.load(core::sync::atomic::Ordering::Acquire);
-            if gesture.active() || redraw || generation != drawn_generation {
+            let position = (crate::viewer::quantize_dx(gesture.dx), gesture.dx == 0);
+            let movement_finished = photo_frames > 0 && !gesture.active();
+            if position != drawn_position || redraw || generation != drawn_generation || movement_finished {
+                drawn_position = position;
                 drawn_generation = generation;
                 let start = platform_idf::now_us();
                 {
@@ -340,52 +484,67 @@ async fn render(mut display: Display, spawner: Spawner) {
                     }
                     let ptr = fb.as_mut_ptr();
                     let drew = match dma.as_mut() {
-                        Some(dma) => crate::viewer::compose(ptr, view, gesture.dx, dma).await,
+                        Some(dma) => crate::viewer::compose(ptr, view, position.0, dma, &mut rect).await,
                         None => false,
                     };
                     if !drew {
                         let _ = Text::new("Loading photos...", Point::new(width / 2 - 90, height / 2), big).draw(&mut fb);
                     }
-                    if gesture.dx == 0 {
+                    if position.1 {
                         crate::photo::CAPTION.lock(|c| {
                             let _ = Text::new(c.borrow().as_str(), Point::new(16, height - 16), big).draw(&mut fb);
                         });
                     }
                 }
                 let render_us = platform_idf::now_us().wrapping_sub(start) as u32;
+                let present_start = platform_idf::now_us();
                 if let Err(e) = display.present().await {
                     warn!("present failed: {:?}", e);
                 }
+                let present_us = platform_idf::now_us().wrapping_sub(present_start) as u32;
                 // Per-movement statistics: from the first moving frame to
                 // the frame the photo comes to rest.
                 if gesture.active() {
                     if photo_frames == 0 {
                         photo_window_ms = now_ms;
+                        photo_us_max = 0;
+                        photo_us_sum = 0;
+                        photo_present_us = 0;
+                        photo_unchanged = 0;
+                        photo_manual = false;
                     }
                     photo_frames += 1;
                     photo_us_max = photo_us_max.max(render_us);
                     photo_us_sum += render_us;
+                    photo_present_us += present_us;
+                    photo_manual |= touch_x.is_some();
                 } else if photo_frames > 0 {
                     let ms = now_ms.wrapping_sub(photo_window_ms).max(1);
                     use core::sync::atomic::Ordering::Relaxed;
                     info!(
-                        "viewer: slide {} frames in {} ms = {} fps; compose avg {} us max {} us; copiers on cores {} {} ({} / {} us)",
+                        "viewer: step {} px, {} {} slide: {} frames in {} ms = {} fps; compose avg {} us max {} us; present avg {} us; {} unchanged polls; copiers on cores {} {} ({} / {} us)",
+                        crate::viewer::shift_step(),
+                        if rect.is_some() { "2D DMA" } else { "AXI" },
+                        if photo_manual { "touch" } else { "automatic" },
                         photo_frames,
                         ms,
                         photo_frames * 1000 / ms,
                         photo_us_sum / photo_frames,
                         photo_us_max,
+                        photo_present_us / photo_frames,
+                        photo_unchanged,
                         crate::viewer::COPIER_CORE[0].load(Relaxed),
                         crate::viewer::COPIER_CORE[1].load(Relaxed),
                         crate::viewer::COPIER_US[0].load(Relaxed),
                         crate::viewer::COPIER_US[1].load(Relaxed)
                     );
                     photo_frames = 0;
-                    photo_us_max = 0;
-                    photo_us_sum = 0;
                 }
             } else {
-                Timer::after(Duration::from_millis(16)).await;
+                if gesture.active() {
+                    photo_unchanged += 1;
+                }
+                let _ = with_timeout(Duration::from_millis(16), TOUCH_CHANGED.wait()).await;
             }
             continue;
         }
@@ -455,30 +614,15 @@ async fn render(mut display: Display, spawner: Spawner) {
         if let Err(e) = display.present().await {
             warn!("present failed: {:?}", e);
         }
-        // Apply the backlight setting (first frame, then whenever it changes).
-        let brightness = BRIGHTNESS.load(core::sync::atomic::Ordering::Relaxed);
-        if !backlight_on || brightness != applied_brightness {
-            let _ = display.set_backlight(brightness);
-            backlight_on = true;
-            applied_brightness = brightness;
-        }
-
         frame = frame.wrapping_add(1);
-        crate::protocol::RENDERED_FRAMES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         window_frames += 1;
         let now = platform_idf::now_us();
         let elapsed = now.wrapping_sub(window_start);
         if elapsed >= 1_000_000 {
             fps = (u64::from(window_frames) * 1_000_000 / elapsed) as u32;
             render_ms_max = render_us_max / 1000;
-            for core in 0..2 {
-                let idle = idle_us(core);
-                let delta = idle.wrapping_sub(last_idle[core]).min(elapsed as u32);
-                last_idle[core] = idle;
-                load[core] = 1000 - (u64::from(delta) * 1000 / elapsed) as u32;
-                if let Some(slot) = crate::protocol::CPU_LOAD_X10.get(core) {
-                    slot.store(load[core], core::sync::atomic::Ordering::Relaxed);
-                }
+            for (dst, src) in load.iter_mut().zip(&crate::protocol::CPU_LOAD_X10) {
+                *dst = src.load(core::sync::atomic::Ordering::Relaxed);
             }
             info!(
                 "screen: {} fps, render max {} us (fill {} us), load c0 {} c1 {} (permille), scanout frames {}",
