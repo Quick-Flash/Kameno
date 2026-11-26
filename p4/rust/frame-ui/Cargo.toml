@@ -1,0 +1,21 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "frame-ui"
+version = "0.1.0"
+description = "The Supren frame's touch UI: anti-aliased text and shapes on an RGB565 screen, and its screens (host-testable)"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+# FPU-backed math (no libm), as everywhere in Supren.
+supren-math = { path = "../../../supren/crates/supren-math" }
+
+[build-dependencies]
+# Rasterizes Noto Sans (fonts/, SIL OFL 1.1) into glyph bitmaps at build time.
+fontdue = "0.9"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

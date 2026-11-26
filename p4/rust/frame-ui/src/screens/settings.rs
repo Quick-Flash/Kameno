@@ -1,0 +1,243 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Settings: brightness, volume, photo time, start screen; and the way to
+//! the games and the status screen.
+
+use crate::fonts::LABEL;
+use crate::widgets::{self, Kind, theme};
+use crate::{Canvas, Rect};
+
+/// What the screen shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Model {
+    pub brightness: u8,
+    pub volume: u8,
+    pub slide_seconds: u16,
+    pub start_in_photos: bool,
+    /// The control under the finger.
+    pub pressed: Option<Target>,
+}
+
+/// Something on the screen a tap can hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Brightness,
+    Volume,
+    SlideLess,
+    SlideMore,
+    StartPhotos,
+    StartStatus,
+    Games,
+    Status,
+    Done,
+}
+
+/// What a tap asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    /// Percent.
+    Brightness(u8),
+    Volume(u8),
+    /// One step shorter (false) or longer (true).
+    SlideStep(bool),
+    StartInPhotos(bool),
+    Games,
+    Status,
+    Done,
+}
+
+const CARD: Rect = Rect::new(40, 124, 944, 352);
+const ROW_H: i32 = 88;
+
+fn row(i: i32) -> Rect {
+    Rect::new(CARD.x, CARD.y + i * ROW_H, CARD.w, ROW_H)
+}
+
+fn slider_area(i: i32) -> Rect {
+    let c = widgets::setting_control(row(i), 420);
+    Rect::new(c.x, c.y, c.w - 90, c.h)
+}
+
+fn target_rect(t: Target) -> Rect {
+    match t {
+        Target::Brightness => slider_area(0),
+        Target::Volume => slider_area(1),
+        Target::SlideLess => {
+            let c = widgets::setting_control(row(2), 300);
+            Rect::new(c.x, c.y + 4, 76, c.h - 8)
+        }
+        Target::SlideMore => {
+            let c = widgets::setting_control(row(2), 300);
+            Rect::new(c.right() - 76, c.y + 4, 76, c.h - 8)
+        }
+        Target::StartPhotos => widgets::segment(widgets::setting_control(row(3), 340), 2, 0),
+        Target::StartStatus => widgets::segment(widgets::setting_control(row(3), 340), 2, 1),
+        Target::Status => Rect::new(40, 506, 220, 64),
+        Target::Games => Rect::new(552, 506, 220, 64),
+        Target::Done => Rect::new(784, 506, 200, 64),
+    }
+}
+
+const TARGETS: [Target; 9] = [
+    Target::Brightness,
+    Target::Volume,
+    Target::SlideLess,
+    Target::SlideMore,
+    Target::StartPhotos,
+    Target::StartStatus,
+    Target::Games,
+    Target::Status,
+    Target::Done,
+];
+
+/// Slide time steps: 2 s to an hour.
+pub const SLIDE_STEPS: [u16; 9] = [2, 4, 8, 15, 30, 60, 300, 900, 3600];
+
+pub fn draw(c: &mut Canvas<'_>, m: &Model) {
+    widgets::background(c);
+    widgets::header(c, "Settings", "Saved on the frame as you change them");
+    widgets::card(c, CARD);
+    for i in 1..4 {
+        c.fill_rect(Rect::new(CARD.x + 24, row(i).y, CARD.w - 48, 1), theme::LINE);
+    }
+    let mut buf = [0u8; 16];
+
+    widgets::setting_label(c, row(0), "Brightness", "");
+    widgets::slider(c, slider_area(0), f32::from(m.brightness) / 100.0);
+    let s = percent(&mut buf, m.brightness);
+    c.text(&LABEL, slider_area(0).right() + 34, row(0).y + 53, theme::TEXT, s);
+
+    widgets::setting_label(c, row(1), "Volume", "");
+    widgets::slider(c, slider_area(1), f32::from(m.volume) / 100.0);
+    let s = if m.volume == 0 { "Off" } else { percent(&mut buf, m.volume) };
+    c.text(&LABEL, slider_area(1).right() + 34, row(1).y + 53, theme::TEXT, s);
+
+    widgets::setting_label(c, row(2), "Each photo for", "Slideshow time");
+    let step = widgets::setting_control(row(2), 300);
+    for t in [Target::SlideLess, Target::SlideMore] {
+        let r = target_rect(t);
+        c.round_rect(r, 18, if m.pressed == Some(t) { theme::ACCENT } else { theme::CARD_HI }, 255);
+        c.text_centered(&LABEL, r, theme::TEXT, if t == Target::SlideLess { "-" } else { "+" });
+    }
+    c.text_centered(&LABEL, Rect::new(step.x + 76, step.y, step.w - 152, step.h), theme::TEXT, duration(&mut buf, m.slide_seconds));
+
+    widgets::setting_label(c, row(3), "Start in", "After power-on");
+    widgets::segments(c, widgets::setting_control(row(3), 340), &["Photos", "Status"], if m.start_in_photos { 0 } else { 1 });
+
+    widgets::button(c, target_rect(Target::Status), "Status", Kind::Quiet, m.pressed == Some(Target::Status));
+    widgets::button(c, target_rect(Target::Games), "Games", Kind::Normal, m.pressed == Some(Target::Games));
+    widgets::button(c, target_rect(Target::Done), "Done", Kind::Primary, m.pressed == Some(Target::Done));
+}
+
+/// The control at (x, y).
+pub fn target(x: i32, y: i32) -> Option<Target> {
+    TARGETS.into_iter().find(|&t| {
+        let r = target_rect(t);
+        // Sliders are easier to grab with some slack above and below.
+        let r = if matches!(t, Target::Brightness | Target::Volume) { Rect::new(r.x - 20, r.y - 10, r.w + 40, r.h + 20) } else { r };
+        r.contains(x, y)
+    })
+}
+
+/// What a tap (or a drag along a slider) at (x, y) does.
+pub fn hit(m: &Model, x: i32, y: i32) -> Option<Action> {
+    let to_percent = |t: Target| (widgets::slider_value(target_rect(t), x) * 100.0 + 0.5) as u8;
+    Some(match target(x, y)? {
+        Target::Brightness => Action::Brightness(to_percent(Target::Brightness).max(5)),
+        Target::Volume => Action::Volume(to_percent(Target::Volume)),
+        Target::SlideLess => Action::SlideStep(false),
+        Target::SlideMore => Action::SlideStep(true),
+        Target::StartPhotos => Action::StartInPhotos(true),
+        Target::StartStatus => Action::StartInPhotos(false),
+        Target::Games => Action::Games,
+        Target::Status => Action::Status,
+        Target::Done => Action::Done,
+    })
+    .filter(|a| !matches!(a, Action::StartInPhotos(p) if *p == m.start_in_photos))
+}
+
+/// The next slide time from `current`.
+pub fn slide_step(current: u16, longer: bool) -> u16 {
+    let i = SLIDE_STEPS.iter().position(|&s| s >= current).unwrap_or(SLIDE_STEPS.len() - 1);
+    let i = if longer { (i + 1).min(SLIDE_STEPS.len() - 1) } else { i.saturating_sub(1) };
+    SLIDE_STEPS.get(i).copied().unwrap_or(current)
+}
+
+fn percent(buf: &mut [u8; 16], v: u8) -> &str {
+    let mut n = write_num(buf, u32::from(v), 0);
+    if let Some(slot) = buf.get_mut(n) {
+        *slot = b'%';
+        n += 1;
+    }
+    core::str::from_utf8(buf.get(..n).unwrap_or(&[])).unwrap_or("")
+}
+
+fn duration(buf: &mut [u8; 16], s: u16) -> &str {
+    let (v, unit): (u32, &[u8]) = if s >= 3600 { (u32::from(s) / 3600, b" h") } else if s >= 60 { (u32::from(s) / 60, b" min") } else { (u32::from(s), b" s") };
+    let mut n = write_num(buf, v, 0);
+    for &b in unit {
+        if let Some(slot) = buf.get_mut(n) {
+            *slot = b;
+            n += 1;
+        }
+    }
+    core::str::from_utf8(buf.get(..n).unwrap_or(&[])).unwrap_or("")
+}
+
+/// Decimal digits of `v` at `buf[at..]`; returns the end.
+pub(crate) fn write_num(buf: &mut [u8], mut v: u32, at: usize) -> usize {
+    let mut digits = [0u8; 10];
+    let mut n = 0;
+    loop {
+        if let Some(d) = digits.get_mut(n) {
+            *d = b'0' + (v % 10) as u8;
+        }
+        n += 1;
+        v /= 10;
+        if v == 0 || n == digits.len() {
+            break;
+        }
+    }
+    let mut end = at;
+    for i in (0..n).rev() {
+        if let (Some(slot), Some(&d)) = (buf.get_mut(end), digits.get(i)) {
+            *slot = d;
+            end += 1;
+        }
+    }
+    end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> Model {
+        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, pressed: Some(Target::Done) }
+    }
+
+    #[test]
+    fn snapshot() {
+        let mut px = [0u16; 1024 * 600];
+        draw(&mut Canvas::new(&mut px, 1024, 600), &model());
+        crate::snapshot::save("settings", &px, 1024, 600);
+    }
+
+    #[test]
+    fn taps() {
+        let m = model();
+        let b = target_rect(Target::Brightness);
+        assert_eq!(hit(&m, b.x, b.y + b.h / 2), Some(Action::Brightness(5)));
+        assert_eq!(hit(&m, b.right(), b.y + b.h / 2), Some(Action::Brightness(100)));
+        let (x, y) = target_rect(Target::Games).center();
+        assert_eq!(hit(&m, x, y), Some(Action::Games));
+        let (x, y) = target_rect(Target::StartStatus).center();
+        assert_eq!(hit(&m, x, y), Some(Action::StartInPhotos(false)));
+        let (x, y) = target_rect(Target::StartPhotos).center();
+        assert_eq!(hit(&m, x, y), None, "already selected");
+        assert_eq!(slide_step(8, true), 15);
+        assert_eq!(slide_step(2, false), 2);
+    }
+}

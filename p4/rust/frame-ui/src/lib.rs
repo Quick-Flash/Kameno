@@ -1,0 +1,321 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! The frame's touch UI, drawn by the CPU into an RGB565 frame buffer:
+//! anti-aliased Noto Sans text ([`fonts`]), anti-aliased rounded shapes
+//! ([`Canvas`]), a few widgets in one theme ([`widgets`]) and the screens
+//! built from them ([`screens`]). Screens describe their layout once, for
+//! drawing and for hit-testing taps. Everything is plain `no_std` over a
+//! pixel slice, so host tests render the screens to PNG.
+
+#![no_std]
+
+pub mod screens;
+pub mod widgets;
+
+/// An RGB565 colour.
+pub type Color = u16;
+
+/// RGB888 to RGB565.
+pub const fn rgb(r: u8, g: u8, b: u8) -> Color {
+    ((r as u16 >> 3) << 11) | ((g as u16 >> 2) << 5) | (b as u16 >> 3)
+}
+
+fn expand(c: Color) -> (u32, u32, u32) {
+    let (r, g, b) = (u32::from(c >> 11), u32::from((c >> 5) & 63), u32::from(c & 31));
+    ((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2))
+}
+
+/// `src` over `dst` at coverage `a` (0-255).
+pub fn blend(dst: Color, src: Color, a: u32) -> Color {
+    if a >= 255 {
+        return src;
+    }
+    if a == 0 {
+        return dst;
+    }
+    let (dr, dg, db) = expand(dst);
+    let (sr, sg, sb) = expand(src);
+    let mix = |d: u32, s: u32| ((s * a + d * (255 - a)) / 255) as u8;
+    rgb(mix(dr, sr), mix(dg, sg), mix(db, sb))
+}
+
+/// Mix two colours, `t` in 0..=255 towards `b`.
+pub fn mix(a: Color, b: Color, t: u32) -> Color {
+    blend(a, b, t)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Rect { x, y, w, h }
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+
+    /// Shrunk by `d` on every side.
+    pub fn inset(&self, d: i32) -> Self {
+        Rect::new(self.x + d, self.y + d, self.w - 2 * d, self.h - 2 * d)
+    }
+
+    pub fn center(&self) -> (i32, i32) {
+        (self.x + self.w / 2, self.y + self.h / 2)
+    }
+
+    pub fn right(&self) -> i32 {
+        self.x + self.w
+    }
+
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h
+    }
+}
+
+/// A rasterized font face (see `build.rs`).
+pub struct Font {
+    pub ascent: i32,
+    pub descent: i32,
+    glyphs: &'static [Glyph],
+    bitmap: &'static [u8],
+}
+
+struct Glyph {
+    offset: usize,
+    w: usize,
+    h: usize,
+    x: i32,
+    y: i32,
+    advance: i32,
+}
+
+impl Font {
+    fn glyph(&self, c: char) -> Option<&Glyph> {
+        let i = (c as u32).checked_sub(32)? as usize;
+        self.glyphs.get(i).or_else(|| self.glyphs.get(usize::from(b'?' - 32)))
+    }
+
+    /// Width of `text` in pixels.
+    pub fn width(&self, text: &str) -> i32 {
+        text.chars().filter_map(|c| self.glyph(c).or_else(|| self.glyph('?'))).map(|g| g.advance).sum()
+    }
+
+    /// Line height.
+    pub fn height(&self) -> i32 {
+        self.ascent + self.descent
+    }
+}
+
+/// The UI fonts: Noto Sans (SIL OFL 1.1, `fonts/OFL.txt`).
+pub mod fonts {
+    use super::{Font, Glyph};
+    include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
+}
+
+/// A screen-sized RGB565 surface.
+pub struct Canvas<'a> {
+    px: &'a mut [u16],
+    pub w: i32,
+    pub h: i32,
+}
+
+impl<'a> Canvas<'a> {
+    /// `px` holds `w * h` pixels, row-major.
+    pub fn new(px: &'a mut [u16], w: i32, h: i32) -> Self {
+        Canvas { px, w, h }
+    }
+
+    #[inline]
+    fn put(&mut self, x: i32, y: i32, c: Color, a: u32) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        if let Some(p) = self.px.get_mut((y * self.w + x) as usize) {
+            *p = blend(*p, c, a);
+        }
+    }
+
+    pub fn fill(&mut self, c: Color) {
+        self.px.fill(c);
+    }
+
+    pub fn fill_rect(&mut self, r: Rect, c: Color) {
+        let (x0, x1) = (r.x.max(0), r.right().min(self.w));
+        for y in r.y.max(0)..r.bottom().min(self.h) {
+            let row = (y * self.w) as usize;
+            if let Some(span) = self.px.get_mut(row + x0 as usize..row + x1.max(x0) as usize) {
+                span.fill(c);
+            }
+        }
+    }
+
+    /// Top-to-bottom gradient.
+    pub fn gradient(&mut self, r: Rect, top: Color, bottom: Color) {
+        for y in r.y.max(0)..r.bottom().min(self.h) {
+            let t = ((y - r.y) * 255 / r.h.max(1)) as u32;
+            self.fill_rect(Rect::new(r.x, y, r.w, 1), mix(top, bottom, t));
+        }
+    }
+
+    /// Rounded rectangle, anti-aliased corners; `alpha` 0-255.
+    pub fn round_rect(&mut self, r: Rect, radius: i32, c: Color, alpha: u32) {
+        let rad = radius.min(r.w / 2).min(r.h / 2).max(0);
+        let radf = rad as f32;
+        for y in r.y.max(0)..r.bottom().min(self.h) {
+            for x in r.x.max(0)..r.right().min(self.w) {
+                // Distance into the corner circle, if in a corner square.
+                let cx = if x < r.x + rad { r.x + rad } else if x >= r.right() - rad { r.right() - rad - 1 } else { x };
+                let cy = if y < r.y + rad { r.y + rad } else if y >= r.bottom() - rad { r.bottom() - rad - 1 } else { y };
+                let a = if cx == x || cy == y {
+                    255
+                } else {
+                    let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
+                    let d = sqrt(dx * dx + dy * dy);
+                    ((radf - d + 0.5).clamp(0.0, 1.0) * 255.0) as u32
+                };
+                self.put(x, y, c, a * alpha / 255);
+            }
+        }
+    }
+
+    /// Outline of a rounded rectangle, `width` px wide.
+    pub fn round_outline(&mut self, r: Rect, radius: i32, width: i32, c: Color) {
+        let rad = radius as f32;
+        let wf = width as f32;
+        for y in r.y.max(0)..r.bottom().min(self.h) {
+            for x in r.x.max(0)..r.right().min(self.w) {
+                // Signed distance to the rounded rectangle's edge (inside < 0).
+                let hx = (r.w as f32) / 2.0 - rad;
+                let hy = (r.h as f32) / 2.0 - rad;
+                let px = (x as f32 + 0.5 - (r.x as f32 + r.w as f32 / 2.0)).abs() - hx;
+                let py = (y as f32 + 0.5 - (r.y as f32 + r.h as f32 / 2.0)).abs() - hy;
+                let outside = sqrt(px.max(0.0) * px.max(0.0) + py.max(0.0) * py.max(0.0)) + px.max(py).min(0.0) - rad;
+                let cover = (0.5 - outside).clamp(0.0, 1.0) * (outside + wf + 0.5).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    self.put(x, y, c, (cover * 255.0) as u32);
+                }
+            }
+        }
+    }
+
+    /// Filled circle, anti-aliased; `alpha` 0-255.
+    pub fn circle(&mut self, cx: i32, cy: i32, radius: i32, c: Color, alpha: u32) {
+        let r = radius as f32;
+        for y in (cy - radius - 1).max(0)..(cy + radius + 2).min(self.h) {
+            for x in (cx - radius - 1).max(0)..(cx + radius + 2).min(self.w) {
+                let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
+                let a = ((r - sqrt(dx * dx + dy * dy) + 0.5).clamp(0.0, 1.0) * 255.0) as u32;
+                self.put(x, y, c, a * alpha / 255);
+            }
+        }
+    }
+
+    /// Ring (circle outline).
+    pub fn ring(&mut self, cx: i32, cy: i32, radius: i32, width: i32, c: Color) {
+        let (r, w) = (radius as f32, width as f32);
+        for y in (cy - radius - 1).max(0)..(cy + radius + 2).min(self.h) {
+            for x in (cx - radius - 1).max(0)..(cx + radius + 2).min(self.w) {
+                let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
+                let d = sqrt(dx * dx + dy * dy);
+                let a = (r - d + 0.5).clamp(0.0, 1.0) * (d - (r - w) + 0.5).clamp(0.0, 1.0);
+                self.put(x, y, c, (a * 255.0) as u32);
+            }
+        }
+    }
+
+    /// A filled triangle (for arrows), anti-aliased edges.
+    pub fn triangle(&mut self, p: [(f32, f32); 3], c: Color) {
+        let xs = p.map(|q| q.0);
+        let ys = p.map(|q| q.1);
+        let (x0, x1) = (xs.iter().cloned().fold(f32::MAX, f32::min) as i32 - 1, xs.iter().cloned().fold(f32::MIN, f32::max) as i32 + 2);
+        let (y0, y1) = (ys.iter().cloned().fold(f32::MAX, f32::min) as i32 - 1, ys.iter().cloned().fold(f32::MIN, f32::max) as i32 + 2);
+        let area = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[2].0 - p[0].0) * (p[1].1 - p[0].1);
+        let sign = if area < 0.0 { -1.0 } else { 1.0 };
+        for y in y0.max(0)..y1.min(self.h) {
+            for x in x0.max(0)..x1.min(self.w) {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let mut cover: f32 = 1.0;
+                for i in 0..3 {
+                    let (a, b) = (p[i], p[(i + 1) % 3]);
+                    let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+                    let len = sqrt(ex * ex + ey * ey).max(1e-3);
+                    let d = sign * ((fx - a.0) * ey - (fy - a.1) * ex) / len;
+                    cover = cover.min((0.5 - d).clamp(0.0, 1.0));
+                }
+                if cover > 0.0 {
+                    self.put(x, y, c, (cover * 255.0) as u32);
+                }
+            }
+        }
+    }
+
+    /// Draw `text` with its baseline at `y`; returns the width drawn.
+    pub fn text(&mut self, font: &Font, x: i32, y: i32, c: Color, text: &str) -> i32 {
+        let mut pen = x;
+        for ch in text.chars() {
+            let Some(g) = font.glyph(ch) else { continue };
+            for gy in 0..g.h {
+                for gx in 0..g.w {
+                    let a = u32::from(font.bitmap.get(g.offset + gy * g.w + gx).copied().unwrap_or(0));
+                    if a > 0 {
+                        self.put(pen + g.x + gx as i32, y + g.y + gy as i32, c, a);
+                    }
+                }
+            }
+            pen += g.advance;
+        }
+        pen - x
+    }
+
+    /// `text` centred in `r` (vertically by the font's cap height).
+    pub fn text_centered(&mut self, font: &Font, r: Rect, c: Color, text: &str) {
+        let (cx, cy) = r.center();
+        let baseline = cy + (font.ascent - font.descent) / 2 - font.descent / 2;
+        self.text(font, cx - font.width(text) / 2, baseline, c, text);
+    }
+
+    /// `text`, cut with "..." to fit `max_w`.
+    pub fn text_fit(&mut self, font: &Font, x: i32, y: i32, max_w: i32, c: Color, text: &str) {
+        if font.width(text) <= max_w {
+            self.text(font, x, y, c, text);
+            return;
+        }
+        let dots = font.width("...");
+        let mut end = 0;
+        for (i, ch) in text.char_indices() {
+            if font.width(&text[..i + ch.len_utf8()]) + dots > max_w {
+                break;
+            }
+            end = i + ch.len_utf8();
+        }
+        let w = self.text(font, x, y, c, &text[..end]);
+        self.text(font, x + w, y, c, "...");
+    }
+}
+
+use supren_math::sqrt;
+
+#[cfg(test)]
+pub(crate) mod snapshot {
+    extern crate std;
+
+    /// Write `px` (RGB565, `w` x `h`) as `target/ui/<name>.png` for review.
+    pub fn save(name: &str, px: &[u16], w: u32, h: u32) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/ui");
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            let (r, g, b) = super::expand(px[(y * w + x) as usize]);
+            image::Rgb([r as u8, g as u8, b as u8])
+        });
+        img.save(dir.join(std::format!("{name}.png"))).unwrap();
+    }
+}
