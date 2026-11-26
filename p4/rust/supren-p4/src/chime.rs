@@ -79,6 +79,11 @@ pub async fn take_audio() -> Option<Audio> {
     AUDIO_READY.wait().await
 }
 
+/// The panel's refresh rate (`board_crowpanel7/display.c`).
+pub const DISPLAY_HZ: f32 = 60.0;
+/// One refresh, in microseconds: an emulator frame when the audio is silent.
+pub const DISPLAY_FRAME_US: u64 = 16_667;
+
 /// Emulator output with hardware mute and timed frames while the speaker is off.
 pub struct EmulatorAudio {
     audio: Option<Audio>,
@@ -103,6 +108,14 @@ impl EmulatorAudio {
             self.primed = false;
             self.gain = 0;
         }
+    }
+
+    /// The audio rate that paces an emulator running at `native_fps` with
+    /// `native_rate` samples a second at exactly the panel's 60 Hz: one new
+    /// game frame per refresh, no repeated or dropped frames. The pitch moves
+    /// by under half a percent.
+    pub fn locked_rate(native_rate: u32, native_fps: f32) -> u32 {
+        (native_rate as f32 * DISPLAY_HZ / native_fps) as u32
     }
 
     pub fn set_rate(&mut self, rate: u32) -> Result<(), platform_idf::board::EspError> {

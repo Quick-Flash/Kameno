@@ -28,6 +28,7 @@ pub mod executor;
 pub mod ffi;
 pub mod gamepad;
 pub mod gfx;
+mod heap;
 pub mod logger;
 pub mod net;
 pub mod offload;

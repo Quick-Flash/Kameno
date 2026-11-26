@@ -100,7 +100,38 @@ impl PhotoName {
 fn is_jpeg(short: &[u8]) -> bool {
     let upper = |b: &u8| b.to_ascii_uppercase();
     let ends = |ext: &[u8]| short.len() >= ext.len() && short.iter().rev().zip(ext.iter().rev()).all(|(a, b)| upper(a) == *b);
-    ends(b".JPG") || ends(b".JPE") || ends(b".JPEG")
+    ends(b".JPG") || ends(b".JPE") || ends(b".JPEG") || ends(b".PNG")
+}
+
+/// Largest PNG decoded (in software, through PSRAM): 4 MP. Bigger ones are
+/// for `frame-cli prepare` or the companion app.
+const PNG_MAX_PIXELS: usize = 4_000_000;
+
+/// Decode a PNG to an RGB565 picture (CPU; run it on the I/O thread).
+fn decode_png(data: &[u8]) -> Result<Image, &'static str> {
+    use zune_core::bytestream::ZCursor;
+    use zune_core::colorspace::ColorSpace;
+    use zune_core::options::DecoderOptions;
+    let options = DecoderOptions::default().png_set_strip_to_8bit(true).set_max_width(8192).set_max_height(8192);
+    let mut decoder = zune_png::PngDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().map_err(|_| "not a PNG")?;
+    let (w, h) = decoder.dimensions().ok_or("not a PNG")?;
+    if w.saturating_mul(h) > PNG_MAX_PIXELS {
+        return Err("PNG too large: prepare it with the Supren app or frame-cli");
+    }
+    let colorspace = decoder.colorspace().ok_or("not a PNG")?;
+    let pixels = decoder.decode_raw().map_err(|_| "PNG decode error")?;
+    let channels = colorspace.num_components();
+    let mut image = Image::blank(w as u32, h as u32).ok_or("no memory for PNG")?;
+    let rgb565 = |r: u8, g: u8, b: u8| (u16::from(r >> 3) << 11) | (u16::from(g >> 2) << 5) | u16::from(b >> 3);
+    for (dst, src) in image.pixels_mut().iter_mut().zip(pixels.chunks_exact(channels)) {
+        *dst = match (colorspace, src) {
+            (ColorSpace::Luma | ColorSpace::LumaA, [y, ..]) => rgb565(*y, *y, *y),
+            (_, [r, g, b, ..]) => rgb565(*r, *g, *b),
+            _ => 0,
+        };
+    }
+    Ok(image)
 }
 
 /// Built-in test cards (baseline JPEGs, 1600x1200 and 1920x1080), written
@@ -211,7 +242,9 @@ pub async fn run(fs: &'static FatFs) {
             let start = platform_idf::now_us();
             let image = match load(&dir, name.as_str(), name.file_len).await {
                 // Scaling blocks on the PPA: run it on the I/O thread.
-                Ok((image, _, _)) => platform_idf::offload::run(move || image.fitted(SCREEN_W, SCREEN_H)).await,
+                Ok((image, orientation)) => {
+                    platform_idf::offload::run(move || image.fitted_turned(SCREEN_W, SCREEN_H, orientation.turns_cw, orientation.mirror)).await
+                }
                 Err(e) => {
                     warn!("photo: {} skipped: {}", name.as_str(), e);
                     None
@@ -313,7 +346,7 @@ async fn load(
     dir: &embedded_fatfs::Dir<'static, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>,
     name: &str,
     len: u32,
-) -> Result<(Image, u32, u64), &'static str> {
+) -> Result<(Image, image_meta::Orientation), &'static str> {
     let mut file = dir.open_file(name).await.map_err(|_| "open failed")?;
     if len == 0 || len > MAX_FILE {
         return Err("bad size");
@@ -330,12 +363,18 @@ async fn load(
             Err(_) => return Err("read failed"),
         }
     }
-    let read_us = platform_idf::now_us().wrapping_sub(start);
+    let _read_us = platform_idf::now_us().wrapping_sub(start);
+    if input.as_slice().starts_with(b"\x89PNG") {
+        let image = platform_idf::offload::run(move || decode_png(input.as_slice().get(..pos).unwrap_or(&[]))).await?;
+        return Ok((image, image_meta::Orientation::default()));
+    }
+    // Cameras store photos sideways and say so in EXIF: turn them when scaling.
+    let orientation = image_meta::jpeg_orientation(input.as_slice().get(..pos).unwrap_or(&[]));
     // Decoding blocks on the JPEG engine: run it on the I/O thread.
     let image = platform_idf::offload::run(move || decode_jpeg(&input, pos)).await.map_err(|e| match e {
         platform_idf::gfx::JpegError::Header(_) => "not a baseline JPEG",
         platform_idf::gfx::JpegError::TooLarge { .. } => "too large",
         platform_idf::gfx::JpegError::Decode(_) => "decode error",
     })?;
-    Ok((image, len, read_us))
+    Ok((image, orientation))
 }

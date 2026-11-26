@@ -287,7 +287,10 @@ pub async fn run(
         unsafe { core::ptr::drop_in_place(gb) };
         return Err(StartError::Unsupported);
     }
-    if audio.set_rate(supren_gb::apu::AUDIO_SAMPLE_RATE as u32).is_err() {
+    // 59.73 fps natively; locked to the 60 Hz panel (see `locked_rate`).
+    let gb_fps = 4_194_304.0 / 70_224.0;
+    let rate = EmulatorAudio::locked_rate(supren_gb::apu::AUDIO_SAMPLE_RATE as u32, gb_fps);
+    if audio.set_rate(rate).is_err() {
         warn!("gb: could not set the audio rate");
     }
     let mut title = [0u8; 16];
@@ -351,7 +354,7 @@ pub async fn run(
         }
 
         supren_gb::apu::mix_audio(&mut gb.apu, &mut samples);
-        if audio.play_frame(&mut samples, start, 16_743).await.is_err() {
+        if audio.play_frame(&mut samples, start, crate::chime::DISPLAY_FRAME_US).await.is_err() {
             warn!("gb: audio write failed");
         }
 

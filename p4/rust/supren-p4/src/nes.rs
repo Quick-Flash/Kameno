@@ -330,7 +330,15 @@ pub async fn run(
     // goes out of scope. The cast gives the slot that shorter lifetime.
     let nes = unsafe { Nes::init_in_place(&mut *NES_MACHINE.0.get().cast(), &context) }.map_err(StartError::Init)?;
 
-    if audio.set_rate(supren_nes::nes_apu::NES_APU_SAMPLE_RATE as u32).is_err() {
+    // NTSC games run at 60.1 fps: locked to the 60 Hz panel (`locked_rate`).
+    // PAL games keep their 50 fps.
+    let pal = nes.cartridge().region == Region::Pal;
+    let rate = if pal {
+        supren_nes::nes_apu::NES_APU_SAMPLE_RATE as u32
+    } else {
+        EmulatorAudio::locked_rate(supren_nes::nes_apu::NES_APU_SAMPLE_RATE as u32, 60.0988)
+    };
+    if audio.set_rate(rate).is_err() {
         warn!("nes: could not set the audio rate");
     }
     info!("nes: running ({} KiB ROM)", rom_len / 1024);
@@ -361,7 +369,7 @@ pub async fn run(
     let mut worst = 0u32;
     let mut samples = [0i16; 2048];
     let region = nes.cartridge().region;
-    let frame_us = if region == Region::Pal { 19_997 } else { 16_639 };
+    let frame_us = if region == Region::Pal { 19_997 } else { crate::chime::DISPLAY_FRAME_US };
     loop {
         // Leaving the game screen pauses it: save first.
         if !crate::sd_probe::game_visible() && nes.battery_dirty() && let Some((name, image)) = save.as_mut() {

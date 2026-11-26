@@ -113,7 +113,8 @@ async fn heartbeat() {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(10)).await;
         let now_us = platform_idf::now_us();
         let scanouts = platform_idf::board::scanout_frames();
-        let scanout_hz = u64::from(scanouts.wrapping_sub(previous_scanouts)) * 1_000_000
+        // Hundredths of a hertz: 60 Hz games want the panel at 60.0.
+        let scanout_centi_hz = u64::from(scanouts.wrapping_sub(previous_scanouts)) * 100_000_000
             / now_us.wrapping_sub(previous_us).max(1);
         let game_frames = gameboy::FRAMES.load(Relaxed).wrapping_add(nes::FRAMES.load(Relaxed));
         let game_hz = u64::from(game_frames.wrapping_sub(previous_game_frames)) * 1_000_000
@@ -122,13 +123,14 @@ async fn heartbeat() {
         previous_scanouts = scanouts;
         previous_us = now_us;
         info!(
-            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {} Hz | game {} fps, worst frame {} us",
+            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {}.{:02} Hz | game {} fps, worst frame {} us",
             platform_idf::core_id(),
             platform_idf::executor::sleeps(0),
             platform_idf::executor::sleeps(1),
             platform_idf::offload::IO.finished_jobs.load(Relaxed),
             platform_idf::offload::IO.started_jobs.load(Relaxed),
-            scanout_hz,
+            scanout_centi_hz / 100,
+            scanout_centi_hz % 100,
             game_hz,
             gameboy::FRAME_US_MAX.load(Relaxed).max(nes::FRAME_US_MAX.load(Relaxed)),
         );

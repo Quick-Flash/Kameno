@@ -22,6 +22,10 @@ update-selftest = []
 [dependencies]
 app-image = { path = "../app-image" }
 frame-beacon = { path = "../frame-beacon" }
+image-meta = { path = "../image-meta" }
+# PNG photos copied to the card by hand (software decode; JPEG is hardware).
+zune-png = { version = "0.5.2", default-features = false }
+zune-core = { version = "0.5.3", default-features = false }
 platform-idf = { path = "../platform-idf" }
 hid-gamepad = { path = "../hid-gamepad" }
 # Shared with the RP2350 firmware.

@@ -74,6 +74,9 @@ pub(crate) struct Blit {
     pub dst_y: u32,
     pub scale_x: f32,
     pub scale_y: f32,
+    /// Quarter turns counter-clockwise, then mirror left-right (non-zero).
+    pub turns_ccw: u32,
+    pub mirror_x: u32,
 }
 
 unsafe extern "C" {
@@ -298,17 +301,32 @@ pub(crate) unsafe fn blit_region_scaled_raw(
         dst_y: y,
         scale_x: scale,
         scale_y: scale,
+        turns_ccw: 0,
+        mirror_x: 0,
     };
     // SAFETY: per the caller's contract; `src` is a valid picture.
     unsafe { supren_gfx_blit_scaled_rgb565(&blit) == 0 }
 }
 
 pub(crate) unsafe fn blit_fit_raw(src: &Image, dst: *mut u16, dst_w: u32, dst_h: u32) -> bool {
-    let fit = (dst_w as f32 / src.width as f32).min(dst_h as f32 / src.height as f32);
+    // SAFETY: per the caller's contract.
+    unsafe { blit_fit_turned_raw(src, dst, dst_w, dst_h, 0, false) }
+}
+
+/// [`blit_fit_raw`], turned `turns_cw` quarter turns clockwise and then
+/// mirrored if `mirror` (a photo's EXIF orientation).
+///
+/// # Safety
+///
+/// As [`blit_fit_raw`].
+pub(crate) unsafe fn blit_fit_turned_raw(src: &Image, dst: *mut u16, dst_w: u32, dst_h: u32, turns_cw: u8, mirror: bool) -> bool {
+    let sideways = turns_cw % 2 == 1;
+    let (w, h) = if sideways { (src.height, src.width) } else { (src.width, src.height) };
+    let fit = (dst_w as f32 / w as f32).min(dst_h as f32 / h as f32);
     // The PPA steps scale factors in 1/16ths; round down so the result never
     // overruns the destination.
     let scale = ((fit * 16.0) as u32).max(1) as f32 / 16.0;
-    let (ow, oh) = ((src.width as f32 * scale) as u32, (src.height as f32 * scale) as u32);
+    let (ow, oh) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
     let blit = Blit {
         src: src.pixels_ptr(),
         src_pic_w: src.pic_w,
@@ -325,6 +343,9 @@ pub(crate) unsafe fn blit_fit_raw(src: &Image, dst: *mut u16, dst_w: u32, dst_h:
         dst_y: dst_h.saturating_sub(oh) / 2,
         scale_x: scale,
         scale_y: scale,
+        // Clockwise quarter turns are counter-clockwise ones the other way.
+        turns_ccw: u32::from((4 - turns_cw % 4) % 4),
+        mirror_x: u32::from(mirror),
     };
     // SAFETY: per the caller's contract; `src` is a valid picture.
     unsafe { supren_gfx_blit_scaled_rgb565(&blit) == 0 }
@@ -335,13 +356,19 @@ impl Image {
     /// e.g. a photo pre-scaled once to screen size so each frame is a 1:1
     /// copy instead of a full resample.
     pub fn fitted(&self, width: u32, height: u32) -> Option<Image> {
+        self.fitted_turned(width, height, 0, false)
+    }
+
+    /// [`Image::fitted`] turned upright: `turns_cw` quarter turns clockwise,
+    /// then mirrored if `mirror` (a photo's EXIF orientation).
+    pub fn fitted_turned(&self, width: u32, height: u32, turns_cw: u8, mirror: bool) -> Option<Image> {
         // DMA-capable, as the PPA writes it.
         let mut buf = PsramBuf::jpeg((width * height * 2) as usize, true)?;
         buf.as_mut_slice().fill(0);
         let dst = buf.ptr.cast::<u16>();
         // SAFETY: `buf` is a fresh aligned DMA-capable picture of that
         // size; the black fill is written back by the blit's cache sync.
-        if !unsafe { blit_fit_raw(self, dst, width, height) } {
+        if !unsafe { blit_fit_turned_raw(self, dst, width, height, turns_cw, mirror) } {
             return None;
         }
         Some(Image { buf, pic_w: width, pic_h: height, width, height })

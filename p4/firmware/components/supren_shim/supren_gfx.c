@@ -102,7 +102,9 @@ int32_t supren_gfx_blit_scaled_rgb565(const supren_blit_t *b)
     if (!s_srm) {
         return ESP_ERR_INVALID_STATE;
     }
-    uint32_t out_h = (uint32_t)((float)b->src_h * b->scale_y + 0.5f);
+    /* A quarter turn makes the source's width the output's height. */
+    bool sideways = b->turns_ccw % 2 == 1;
+    uint32_t out_h = (uint32_t)((float)(sideways ? b->src_w : b->src_h) * b->scale_y + 0.5f);
     esp_err_t err = writeback_rows(b->dst, b->dst_pic_w, b->dst_y,
                                    b->dst_y + out_h > b->dst_pic_h ? b->dst_pic_h - b->dst_y : out_h);
     if (err != ESP_OK) {
@@ -128,7 +130,8 @@ int32_t supren_gfx_blit_scaled_rgb565(const supren_blit_t *b)
             .block_offset_y = b->dst_y,
             .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
         },
-        .rotation_angle = PPA_SRM_ROTATION_ANGLE_0,
+        .rotation_angle = (ppa_srm_rotation_angle_t)(b->turns_ccw % 4),
+        .mirror_x = b->mirror_x != 0,
         .scale_x = b->scale_x,
         .scale_y = b->scale_y,
         .mode = PPA_TRANS_MODE_BLOCKING,

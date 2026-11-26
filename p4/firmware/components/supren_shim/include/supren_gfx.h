@@ -29,6 +29,10 @@ typedef struct {
     uint32_t dst_pic_w, dst_pic_h;
     uint32_t dst_x, dst_y;
     float scale_x, scale_y;
+    /* Quarter turns counter-clockwise (the PPA's direction), then mirror
+     * left-right; both after scaling. */
+    uint32_t turns_ccw;
+    uint32_t mirror_x;
 } supren_blit_t;
 int32_t supren_gfx_blit_scaled_rgb565(const supren_blit_t *blit);
 
