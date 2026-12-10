@@ -26,15 +26,15 @@ impl Info {
 pub fn check(bytes: &[u8]) -> Result<Info, String> {
     let header = bytes
         .first_chunk()
-        .ok_or("not a Supren firmware file")
-        .and_then(|h| Header::parse(h).map_err(|_| "not a Supren firmware file"))?;
+        .ok_or("not a Kameno firmware file")
+        .and_then(|h| Header::parse(h).map_err(|_| "not a Kameno firmware file"))?;
     let mut verifier = Verifier::new(u32::MAX);
     verifier.update(bytes);
     let checked = verifier.finish(header.min_rev, &UPDATE_KEY).map_err(|e| match e {
         app_image::Error::Unsigned => "this image is not signed: send supren_p4.signed.bin".to_string(),
         app_image::Error::BadSignature => "signed with another key than this app's frames use".to_string(),
         app_image::Error::Digest => "the file is damaged (checksum mismatch)".to_string(),
-        other => format!("not a Supren firmware file ({other:?})"),
+        other => format!("not a Kameno firmware file ({other:?})"),
     })?;
     Ok(Info { min_rev: checked.header.min_rev, max_rev: checked.header.max_rev, image_len: checked.image_len })
 }

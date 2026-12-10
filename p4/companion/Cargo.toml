@@ -2,7 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Supren companion: an Android app (zgui) that finds a Supren frame over BLE,
+# Kameno companion: an Android app (zgui) that finds a Kameno screen over BLE,
 # joins its hotspot or reaches it on the LAN, sends photos, ROMs and signed
 # firmware, and edits its settings over the Supren protocol. Build and
 # install: see README.md. Its own workspace: it builds with zgui's toolchain.
@@ -13,7 +13,7 @@ name = "supren-companion"
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
-description = "Supren frame companion app for Android (zgui)"
+description = "Kameno companion app for Android (zgui)"
 
 [lib]
 # cdylib for Android (NativeActivity loads libsupren_companion.so); rlib for host tests.

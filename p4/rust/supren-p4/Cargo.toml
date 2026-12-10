@@ -7,7 +7,7 @@ name = "supren-p4"
 version = "0.1.0"
 license.workspace = true
 edition.workspace = true
-description = "Supren firmware for ESP32-P4 HMI panels (Rust side, linked into ESP-IDF)."
+description = "Kameno firmware for ESP32-P4 HMI panels (Rust side, linked into ESP-IDF)."
 
 [lib]
 crate-type = ["staticlib"]

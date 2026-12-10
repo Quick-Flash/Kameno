@@ -75,7 +75,7 @@ pub enum Kind {
     Gba,
     /// A PICO-8 cartridge, `.p8.png` or `.p8`.
     Pico8,
-    /// A Supren app image (`.bin`), staged as `/UPDATE/SUPREN.BIN`.
+    /// A Kameno app image (`.bin`), staged as `/UPDATE/SUPREN.BIN`.
     Firmware,
 }
 

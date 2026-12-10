@@ -140,7 +140,7 @@ fn FindTab() -> impl IntoView {
         Err(_) => s.find_status.set("That is not an IPv4 address, like 192.168.1.20.".into()),
     };
     let hotspot = move |_: &mut EventCx<'_, events::Click>| {
-        s.find_status.set("Joining Supren-Frame (confirm on the phone)...".into());
+        s.find_status.set("Joining Kameno (confirm on the phone)...".into());
         join_then_use(s, Frame::hotspot());
     };
     view! {
@@ -155,7 +155,7 @@ fn FindTab() -> impl IntoView {
                     for found in move || s.found.get(), key = |f: &Found| f.address.clone() {
                         row(class = "frame-row", on:click = { let f = found.clone(); move |_| pick(f.clone()) }) {
                             column(class = "frame-text") {
-                                text {"Supren frame"}
+                                text {"Kameno"}
                                 text(class = "muted") {{found_line(&found)}}
                             }
                             spacer()
@@ -166,7 +166,7 @@ fn FindTab() -> impl IntoView {
             }
             column(class = "card") {
                 text(class = "section-title") {"Other ways"}
-                text(class = "muted") {"A frame without your Wi-Fi details runs the hotspot Supren-Frame. Or type the address the frame shows."}
+                text(class = "muted") {"A frame without your Wi-Fi details runs the hotspot Kameno. Or type the address the frame shows."}
                 Button(variant = ButtonVariant::Outline, on:click = hotspot) {"Join the frame's hotspot"}
                 row(class = "actions") {
                     Input(value = s.manual_ip, label = "Frame address", placeholder = "192.168.1.20", class = "touch-input grow")
@@ -198,7 +198,7 @@ fn join_then_use(s: State, frame: Frame) {
             }
             Ok(false) => {
                 s.on_hotspot.set(false);
-                s.find_status.set("Could not join Supren-Frame. Is the frame on and nearby?".into());
+                s.find_status.set("Could not join Kameno. Is the frame on and nearby?".into());
             }
             Err(e) => s.find_status.set(e),
         });
@@ -484,7 +484,7 @@ pub fn run(driver: impl FnOnce(Box<dyn zgui::platform::AppHandler>) -> Result<()
         }
     }
     app()
-        .with_title("Supren")
+        .with_title("Kameno")
         .with_application_id("dev.supren.companion")
         .with_fonts(fonts)
         .with_stylesheet(STYLE)

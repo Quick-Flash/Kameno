@@ -2,7 +2,7 @@
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 
-# Supren companion (Android)
+# Kameno companion (Android)
 
 A Rust app on [zgui](https://github.com/Quick-Flash/zgui) for the ESP32-P4
 frame:

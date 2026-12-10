@@ -148,7 +148,7 @@ fn decode_png(data: &[u8]) -> Result<Image, &'static str> {
     decoder.decode_headers().map_err(|_| "not a PNG")?;
     let (w, h) = decoder.dimensions().ok_or("not a PNG")?;
     if w.saturating_mul(h) > PNG_MAX_PIXELS {
-        return Err("PNG too large: prepare it with the Supren app or frame-cli");
+        return Err("PNG too large: prepare it with the Kameno app or frame-cli");
     }
     let colorspace = decoder.colorspace().ok_or("not a PNG")?;
     let pixels = decoder.decode_raw().map_err(|_| "PNG decode error")?;

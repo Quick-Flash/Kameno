@@ -1,5 +1,25 @@
-# Supren
-Supren comes from Esperanto meaning upwards.
+# Kameno
+Kameno is Esperanto for fireplace or hearth: the spot in a home where people
+gather. Kameno is firmware for a touchscreen home screen (a photo frame, game
+console, recipe helper and more) on ESP32-P4 HMI panels.
+
+Kameno is a fork of [Supren](https://codeberg.org/QuickFlash/Supren), RC radio
+transmitter firmware for the RP2350. It keeps Supren's SMP Embassy scheduler,
+protocol, settings system, render, game and emulator crates, and build
+discipline.
+
+## Status
+- `p4/`: the ESP32-P4 build. Today ESP-IDF (C) owns boot and drivers, with
+  the Rust app on top (see `p4/README.md` and `docs/esp32p4-port-plan.md`).
+- Next: a mostly pure-Rust build (esp-hal + Embassy) for chip revision v3 boards,
+  starting with the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B. Small ESP C
+  libraries are acceptable where they save a large Rust port (for example
+  Wi-Fi/BLE via the ESP32-C6).
+- Branch `crowpanel-idf`: the frozen ESP-IDF build for the Elecrow CrowPanel
+  Advanced 7" (chip revision v1.3).
+- The RP2350 radio code below is inherited from Supren and will be pruned.
+
+# Inherited from Supren (RP2350 radio)
 
 
 ## Requirements

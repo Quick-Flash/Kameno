@@ -66,7 +66,7 @@ pub async fn run() {
             id.copy_from_slice(&frame_beacon::COMPANY_ID.to_le_bytes());
             data.copy_from_slice(&b.encode());
             // Until the BLE host has synced this fails; try again soon.
-            let wait = match gamepad::beacon(c"Supren", &mfg) {
+            let wait = match gamepad::beacon(c"Kameno", &mfg) {
                 Ok(()) => 15,
                 Err(_) => 1,
             };

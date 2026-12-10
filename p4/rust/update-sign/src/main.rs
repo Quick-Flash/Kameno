@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Signs Supren P4 update files (format in `app-image`). Host only:
+//! Signs Kameno update files (format in `app-image`). Host only:
 //!
 //!     update-sign keygen          # once: private key + app-image/src/update_key.rs
 //!     update-sign sign IN OUT     # IN = supren_p4.bin, OUT = signed update file

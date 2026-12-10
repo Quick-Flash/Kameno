@@ -3,7 +3,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
 # 16 MB flash, the table written to the device (by the rescue build, see
-# partitions-supren.csv). The bootloader starts the Supren app in ota_0
+# partitions-supren.csv). The bootloader starts the Kameno app in ota_0
 # when otadata selects it, otherwise the rescue app (factory), which
 # installs a staged update from SD and selects ota_0 (p4/rescue).
 # "storage" replaces the RP2350's PERSISTENT_FLASH region (sequential-storage

@@ -5,7 +5,7 @@
 [package]
 name = "frame-ui"
 version = "0.1.0"
-description = "The Supren frame's touch UI: anti-aliased text and shapes on an RGB565 screen, and its screens (host-testable)"
+description = "Kameno's touch UI: anti-aliased text and shapes on an RGB565 screen, and its screens (host-testable)"
 license.workspace = true
 edition.workspace = true
 

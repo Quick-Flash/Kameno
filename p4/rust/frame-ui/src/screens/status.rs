@@ -31,7 +31,7 @@ pub fn hit(x: i32, y: i32) -> Option<Action> {
 
 pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::background(c);
-    widgets::header(c, "Status", "Supren frame");
+    widgets::header(c, "Status", "Kameno");
     for (i, (label, value)) in [
         ("Panel refresh", m.panel_rate),
         ("Core 0 load", m.core_load[0]),

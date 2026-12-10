@@ -51,7 +51,7 @@ void app_main(void)
     for (;;) {
         sdmmc_card_t *card = mount_sd();
         supren_rescue_run(card != NULL);
-        /* Only returns when there is no valid Supren image: try again. */
+        /* Only returns when there is no valid Kameno image: try again. */
         if (card) {
             esp_vfs_fat_sdcard_unmount("/sd", card);
         }
