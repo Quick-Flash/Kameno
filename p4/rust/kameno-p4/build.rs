@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 fn main() {
+    // rwtext_hook.x (emulator code in RAM) is found from here.
+    println!("cargo:rustc-link-search={}", std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    println!("cargo:rerun-if-changed=rwtext_hook.x");
     // linkall.x must be the last linker script.
     println!("cargo:rustc-link-arg=-Tlinkall.x");
 }

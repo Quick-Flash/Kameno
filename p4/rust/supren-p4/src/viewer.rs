@@ -69,7 +69,7 @@ async fn copier(id: usize) {
     let Some(jobs) = JOBS.get(id) else { return };
     loop {
         let job = jobs.receive().await;
-        let t = platform_idf::now_us();
+        let t = platform::now_us();
         let (dst_x, src, src_x, width) = job.strip;
         for r in job.first..job.first + job.rows {
             // SAFETY: `dst` and `src` are W x H RGB565 pictures that the
@@ -85,8 +85,8 @@ async fn copier(id: usize) {
             }
         }
         if let (Some(c), Some(us)) = (COPIER_CORE.get(id), COPIER_US.get(id)) {
-            c.store(platform_idf::core_id(), core::sync::atomic::Ordering::Relaxed);
-            us.store(platform_idf::now_us().wrapping_sub(t) as u32, core::sync::atomic::Ordering::Relaxed);
+            c.store(platform::core_id(), core::sync::atomic::Ordering::Relaxed);
+            us.store(platform::now_us().wrapping_sub(t) as u32, core::sync::atomic::Ordering::Relaxed);
         }
         DONE.send(()).await;
     }
@@ -109,7 +109,7 @@ pub struct View {
 
 impl View {
     pub fn of(g: &crate::photo::Gallery) -> Self {
-        let ptr = |i: &Option<platform_idf::gfx::Image>| i.as_ref().map(|i| i.pixels_ptr_raw() as usize);
+        let ptr = |i: &Option<platform::gfx::Image>| i.as_ref().map(|i| i.pixels_ptr_raw() as usize);
         Self { prev: ptr(&g.prev), current: ptr(&g.current), next: ptr(&g.next) }
     }
 }
@@ -126,7 +126,7 @@ impl View {
 /// rows land correctly except for a strip filled with the next row's
 /// start), then the copier tasks overwrite that strip, at most half the
 /// screen wide, from the other photo (or black if it is not loaded).
-pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform_idf::dma::DmaCopier, rect: &mut Option<platform_idf::dma::RectCopier>) -> bool {
+pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform::dma::DmaCopier, rect: &mut Option<platform::dma::RectCopier>) -> bool {
     let Some(cur) = view.current else { return false };
     // The caller snaps dx within ±W. Cache-line offsets make the DMA
     // fastest, while smaller steps reduce visible jumps during dragging.

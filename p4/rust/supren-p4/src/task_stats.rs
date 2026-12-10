@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use embassy_executor::{SpawnToken, Spawner};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
-use platform_idf::executor::CORES;
+use platform::executor::CORES;
 
 const TASK_SLOTS: usize = 32;
 
@@ -50,7 +50,7 @@ pub fn spawn<S>(spawner: Spawner, name: &'static str, token: SpawnToken<S>) {
             id,
             stats: Stats {
                 name,
-                core: platform_idf::core_id(),
+                core: platform::core_id(),
                 cpu_x10: 0,
                 run_count: 0,
                 max_poll_us: 0,
@@ -84,15 +84,15 @@ pub fn snapshot() -> [Option<Stats>; TASK_SLOTS] {
 
 #[unsafe(no_mangle)]
 fn _embassy_trace_task_exec_begin(_: u32, _: u32) {
-    if let Some(start) = START_US.get(usize::from(platform_idf::core_id())) {
-        start.store(platform_idf::now_us() as u32, Relaxed);
+    if let Some(start) = START_US.get(usize::from(platform::core_id())) {
+        start.store(platform::now_us() as u32, Relaxed);
     }
 }
 
 #[unsafe(no_mangle)]
 fn _embassy_trace_task_exec_end(_: u32, id: u32) {
-    let end = platform_idf::now_us() as u32;
-    let core = platform_idf::core_id();
+    let end = platform::now_us() as u32;
+    let core = platform::core_id();
     let Some(start) = START_US.get(usize::from(core)) else {
         return;
     };

@@ -272,18 +272,18 @@ unsafe fn buffer(i: usize) -> &'static mut [u8; CHUNK] {
 ///
 /// # Safety
 /// Only the SD owner may call this, before opening the file service.
-pub unsafe fn read_benchmark(card: &mut platform_idf::sd::SdCard, chunks: u32) -> bool {
+pub unsafe fn read_benchmark(card: &mut platform::sd::SdCard, chunks: u32) -> bool {
     if READY.load(Ordering::Acquire) {
         return false;
     }
-    let Some(pages) = platform_idf::gfx::PsramBuf::new(CHUNK * BUFFERS_N) else {
+    let Some(pages) = platform::gfx::PsramBuf::new(CHUNK * BUFFERS_N) else {
         return false;
     };
     BUFFERS.store(pages.leak().as_mut_ptr(), Ordering::Release);
     // SAFETY: the SD owner calls this before publishing READY. Uploads
     // cannot claim either buffer until the owner starts the file service.
     let bytes = unsafe { buffer(0) };
-    let sectors = (CHUNK / platform_idf::sd::BLOCK) as u32;
+    let sectors = (CHUNK / platform::sd::BLOCK) as u32;
     (0..chunks).all(|i| card.read_raw(i * sectors, bytes).is_ok())
 }
 
@@ -510,7 +510,7 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     let text = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
     let kind = Kind::of(text.as_bytes()).unwrap_or(Kind::Photo);
     // Firmware is checked as it is written and always staged under one name.
-    let mut image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform_idf::ota::update_capacity()));
+    let mut image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform::ota::update_capacity()));
     let text = if image.is_some() { crate::update::IMAGE } else { text };
     let dir = match fs.root_dir().open_dir(kind.dir()).await {
         Ok(d) => Some(d),
@@ -553,7 +553,7 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
         ok &= f.flush().await.is_ok();
     }
     if let (Some(image), false, true) = (image, aborted, ok) {
-        match image.finish(platform_idf::ota::chip_revision(), &app_image::UPDATE_KEY) {
+        match image.finish(platform::ota::chip_revision(), &app_image::UPDATE_KEY) {
             Ok(_) => {
                 // The rescue app installs only what this marker announces.
                 ok = match dir.as_ref() {

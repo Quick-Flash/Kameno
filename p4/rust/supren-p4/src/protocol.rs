@@ -5,7 +5,7 @@
 //! Supren protocol over USB CDC-ACM (the OTG port) and TCP (Wi-Fi), using
 //! the same `supren-protocol` crate as the RP2350 firmware and `supren-gui`.
 //! Each link has its own COBS decoder; requests are handled identically on
-//! both. TCP uses lwIP directly from Rust (`platform_idf::net`).
+//! both. TCP uses lwIP directly from Rust (`platform::net`).
 //!
 //! Settings requests (schema, get/set, defaults, sync, reset) go through
 //! `supren_protocol::session`, the same engine the RP2350 firmware uses,
@@ -23,7 +23,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
 use embassy_time::{Duration, Timer};
 use log::{info, warn};
-use platform_idf::net::{TcpListener, TcpStream};
+use platform::net::{TcpListener, TcpStream};
 use supren_protocol::SettingDescriptor;
 use supren_protocol::codec::{
     ERROR_MAX_SIZE, VALUE_CHUNK_MAX_SIZE, VALUE_RESP_MAX_SIZE, decode_request, encode_error, encode_file_entry,
@@ -134,10 +134,7 @@ static USB_RX: RxPipe = Pipe::new();
 /// TCP port the protocol listens on.
 pub const TCP_PORT: u16 = 5155;
 
-unsafe extern "C" {
-    fn supren_usb_cdc_init() -> i32;
-    fn supren_usb_cdc_write(data: *const u8, len: u32) -> i32;
-}
+use platform::usb::{cdc_init, cdc_write};
 
 /// Where replies go.
 enum Out<'a> {
@@ -150,8 +147,7 @@ impl Out<'_> {
         match self {
             Out::Usb => {
                 while !bytes.is_empty() {
-                    // SAFETY: pointer and length describe `bytes`.
-                    let n = unsafe { supren_usb_cdc_write(bytes.as_ptr(), bytes.len() as u32) };
+                    let n = cdc_write(bytes);
                     if n > 0 {
                         bytes = bytes.get(n as usize..).unwrap_or(&[]);
                     } else {
@@ -214,8 +210,8 @@ async fn send_task_stats(link: &mut Out<'_>, seq: u8) {
 }
 
 async fn send_telemetry(link: &mut Out<'_>, seq: u8) {
-    let uptime = ((platform_idf::now_us() / 1000) as u32).to_le_bytes();
-    let frames = platform_idf::board::presented_frames().to_le_bytes();
+    let uptime = ((platform::now_us() / 1000) as u32).to_le_bytes();
+    let frames = platform::board::presented_frames().to_le_bytes();
     let cpu0 = CPU_LOAD_X10[0].load(Ordering::Relaxed).to_le_bytes();
     let cpu1 = CPU_LOAD_X10[1].load(Ordering::Relaxed).to_le_bytes();
     let gba_frames = crate::gba::FRAMES.load(Ordering::Relaxed).to_le_bytes();
@@ -302,7 +298,7 @@ async fn receive_upload(state: &mut Option<PendingUpload>, payload: &[u8]) -> Re
     }
     pending.file.write(body.data).await;
     pending.next += body.data.len() as u32;
-    pending.last_chunk_us = platform_idf::now_us();
+    pending.last_chunk_us = platform::now_us();
     if pending.next < pending.total {
         return Ok(());
     }
@@ -331,7 +327,7 @@ async fn start_rom(name: &[u8]) -> Result<(), ()> {
 async fn expire_upload(state: &mut Option<PendingUpload>) {
     let idle = state
         .as_ref()
-        .is_some_and(|p| platform_idf::now_us().wrapping_sub(p.last_chunk_us) > UPLOAD_IDLE.as_micros());
+        .is_some_and(|p| platform::now_us().wrapping_sub(p.last_chunk_us) > UPLOAD_IDLE.as_micros());
     if idle && let Some(old) = state.take() {
         warn!("protocol: upload abandoned after {} of {} bytes", old.next, old.total);
         old.file.abort().await;
@@ -583,7 +579,7 @@ async fn send_events(link: &mut Out<'_>, subs: &mut Subs) {
         return;
     }
     let app = P4App;
-    let now_ms = platform_idf::now_us() / 1000;
+    let now_ms = platform::now_us() / 1000;
     let _ = subs.send_events(link, now_ms, |id, buf| app.get_compact(id, buf)).await;
 }
 
@@ -613,8 +609,7 @@ async fn feed(decoder: &mut CobsDecoder, out: &mut Out<'_>, session: &mut Sessio
 
 /// Bring up the USB device and serve it forever.
 pub async fn run_usb() {
-    // SAFETY: plain driver call.
-    if unsafe { supren_usb_cdc_init() } != 0 {
+    if cdc_init() != 0 {
         warn!("protocol: USB device init failed");
         return;
     }

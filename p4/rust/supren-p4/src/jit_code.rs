@@ -195,7 +195,7 @@ impl CodeMemory for PsramCode {
     }
 
     fn prepare_execute(&mut self) {
-        let core = usize::from(platform_idf::core_id() & 1);
+        let core = usize::from(platform::core_id() & 1);
         let generation = self.generation.load(Ordering::Acquire);
         if self.seen[core].load(Ordering::Relaxed) != generation {
             // fence.i only orders this hart's instruction fetches.

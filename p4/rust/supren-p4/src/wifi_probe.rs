@@ -10,7 +10,7 @@
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use log::{info, warn};
-use platform_idf::wifi::{AccessPoint, LinkEvent, MAX_APS, Wifi};
+use platform::wifi::{AccessPoint, LinkEvent, MAX_APS, Wifi};
 
 use crate::sd_probe::Summary;
 
@@ -53,7 +53,7 @@ async fn wifi_probe() {
     // SAFETY: the future holds only Send driver handles and plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     set_status(format_args!("Wi-Fi: starting C6 link..."));
-    let start = platform_idf::now_us();
+    let start = platform::now_us();
     let mut wifi = match Wifi::init().await {
         Ok(w) => w,
         Err(e) => {
@@ -62,7 +62,7 @@ async fn wifi_probe() {
             return;
         }
     };
-    info!("Wi-Fi: C6 link up in {} ms", platform_idf::now_us().wrapping_sub(start) / 1000);
+    info!("Wi-Fi: C6 link up in {} ms", platform::now_us().wrapping_sub(start) / 1000);
 
     // SAFETY: awaited directly inside an Embassy task.
     let spawner = unsafe { embassy_executor::Spawner::for_current_executor() }.await;

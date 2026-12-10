@@ -20,7 +20,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::blocking_mutex::Mutex;
 use log::{info, warn};
 use crate::chime::EmulatorAudio;
-use platform_idf::gfx::PsramBuf;
+use platform::gfx::PsramBuf;
 use supren_gb::core::{CgbState, Gb, GbInitError, Host};
 
 pub const WIDTH: usize = 160;
@@ -68,7 +68,9 @@ unsafe impl Sync for SlotFrames {}
 /// The frames live in PSRAM: only the Game Boy uses them, and internal RAM
 /// is kept for whichever game is running (see `session`). They start zeroed,
 /// as `.bss` requires.
-#[unsafe(link_section = ".ext_ram.bss.gb_frames")]
+// Internal RAM (.bss): 69 KB. esp-hal allows statics in PSRAM only when
+// code runs from PSRAM too, and the ESP-IDF build's `.ext_ram.bss` name
+// means nothing to esp-hal's linker script.
 static SLOT_FRAMES: SlotFrames =
     SlotFrames([UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME)]);
 
@@ -332,7 +334,7 @@ pub async fn run(
     }
 
     let mut samples = [0i16; supren_gb::apu::AUDIO_NSAMPLES as usize];
-    let mut window = platform_idf::now_us();
+    let mut window = platform::now_us();
     let mut worst = 0u32;
     loop {
         // Leaving the game screen pauses it: save first.
@@ -344,9 +346,9 @@ pub async fn run(
         }
         gb.direct.joypad = JOYPAD.load(Ordering::Relaxed) & !crate::game_controls::pressed();
         gb.host.slot = SLOTS.writer_slot();
-        let start = platform_idf::now_us();
+        let start = platform::now_us();
         gb.run_frame();
-        worst = worst.max(platform_idf::now_us().wrapping_sub(start) as u32);
+        worst = worst.max(platform::now_us().wrapping_sub(start) as u32);
         SLOTS.publish(gb.host.slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
 
@@ -367,7 +369,7 @@ pub async fn run(
             warn!("gb: audio write failed");
         }
 
-        let now = platform_idf::now_us();
+        let now = platform::now_us();
         if now.wrapping_sub(window) >= 1_000_000 {
             FRAME_US_MAX.store(worst, Ordering::Relaxed);
             worst = 0;

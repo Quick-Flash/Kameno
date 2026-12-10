@@ -11,6 +11,10 @@ target = "riscv32imafc-unknown-none-elf"
 # host tests (`cargo test --target x86_64-unknown-linux-gnu`) use the
 # normal prebuilt std.
 
+[env]
+# Put the emulator hot paths in RAM: see kameno-p4/rwtext_hook.x.
+ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
+
 [alias]
 kameno = "build -p kameno-p4 --release -Zbuild-std=core,alloc"
 

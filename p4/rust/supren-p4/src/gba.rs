@@ -9,7 +9,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use alloc::boxed::Box;
 use log::{info, warn};
-use platform_idf::gfx::PsramBuf;
+use platform::gfx::PsramBuf;
 use supren_gba::{AUDIO_FRAME_SAMPLES, AUDIO_RATE, Boot, FrameRenderer, GameBoyAdvance, LoadError, RenderMode, RunResult};
 
 use crate::{chime::EmulatorAudio, files::SaveName};
@@ -37,6 +37,7 @@ pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 /// is running (for the PC sampler).
 #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
 pub static JIT_RANGES: [(AtomicU32, AtomicU32); 8] = [const { (AtomicU32::new(0), AtomicU32::new(0)) }; 8];
+#[allow(dead_code)] // read only by the pc-profile feature
 pub static JIT_ACTIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 pub static FRAME_US_MAX: AtomicU32 = AtomicU32::new(0);
 /// Emulation time per frame over the last 300 frames (excluding publishing).
@@ -87,22 +88,22 @@ async fn renderer() {
     let mut work = (0u64, 0u64);
     loop {
         let mut job = RENDER_JOB.wait().await;
-        let start = platform_idf::now_us();
+        let start = platform::now_us();
         // Draw straight into a free display picture, in the panel's format.
         if let Some(mut drawing) = PICTURES.take_free() {
             for first in (0..HEIGHT as usize).step_by(LINES_PER_POLL) {
-                let chunk = platform_idf::now_us();
+                let chunk = platform::now_us();
                 let (cycles, retired) = counters();
                 job.render_lines_rgb565(first..first + LINES_PER_POLL, drawing.image.pixels_mut());
                 let (cycles_after, retired_after) = counters();
                 work.0 += u64::from(cycles_after.wrapping_sub(cycles));
                 work.1 += u64::from(retired_after.wrapping_sub(retired));
-                stats.1 += platform_idf::now_us().wrapping_sub(chunk);
+                stats.1 += platform::now_us().wrapping_sub(chunk);
                 yield_now().await;
             }
             PICTURES.publish(drawing);
         }
-        stats.2 += platform_idf::now_us().wrapping_sub(start);
+        stats.2 += platform::now_us().wrapping_sub(start);
         stats.0 += 1;
         if stats.0 == 300 {
             info!(
@@ -212,7 +213,7 @@ fn render_bench(machine: &mut Machine, frame: u32) {
     }
     let mut out = alloc::vec![0u16; (WIDTH * HEIGHT) as usize];
     for round in 0..15 {
-        let start = platform_idf::now_us();
+        let start = platform::now_us();
         let (cycles, retired) = counters();
         for _ in 0..100 {
             job.render_lines_rgb565(0..HEIGHT as usize, &mut out);
@@ -221,7 +222,7 @@ fn render_bench(machine: &mut Machine, frame: u32) {
         info!(
             "gba render bench: round {} {} us/frame, {} cycles {} instructions",
             round,
-            platform_idf::now_us().wrapping_sub(start) / 100,
+            platform::now_us().wrapping_sub(start) / 100,
             cycles_after.wrapping_sub(cycles) / 100,
             retired_after.wrapping_sub(retired) / 100
         );
@@ -231,27 +232,20 @@ fn render_bench(machine: &mut Machine, frame: u32) {
 /// Development: time blocks of 100 frames with and without the scheduler
 /// suspended on this core, to separate emulation cost from preemption.
 fn bench(machine: &mut Machine) {
-    unsafe extern "C" {
-        fn vTaskSuspendAll();
-        fn xTaskResumeAll() -> i32;
-    }
     for round in 0..8 {
         let suspended = round % 2 == 1;
-        let start = platform_idf::now_us();
+        let start = platform::now_us();
         let (cycles0, retired0) = counters();
         for _ in 0..100 {
             if suspended {
-                // SAFETY: plain FreeRTOS calls; nothing below blocks.
-                unsafe { vTaskSuspendAll() };
-            }
-            while machine.run(SLICE_CYCLES) != RunResult::FrameReady {}
-            if suspended {
-                // SAFETY: pairs with the suspension above.
-                unsafe { xTaskResumeAll() };
+                // Interrupts masked, the nearest thing to a suspended scheduler.
+                critical_section::with(|_| while machine.run(SLICE_CYCLES) != RunResult::FrameReady {});
+            } else {
+                while machine.run(SLICE_CYCLES) != RunResult::FrameReady {}
             }
         }
         let (cycles1, retired1) = counters();
-        let per_frame = platform_idf::now_us().wrapping_sub(start) / 100;
+        let per_frame = platform::now_us().wrapping_sub(start) / 100;
         info!(
             "gba bench: round {} {} {} us/frame, {} cycles {} instructions per frame",
             round,
@@ -310,16 +304,7 @@ pub async fn run(
     }
 
     info!("gba: running ({} KiB ROM, {:?} save)", size / 1024, machine.save_type());
-    {
-        unsafe extern "C" {
-            fn heap_caps_get_free_size(caps: u32) -> usize;
-            fn heap_caps_get_largest_free_block(caps: u32) -> usize;
-        }
-        const INTERNAL: u32 = 1 << 11;
-        // SAFETY: plain heap statistics calls.
-        let (free, largest) = unsafe { (heap_caps_get_free_size(INTERNAL), heap_caps_get_largest_free_block(INTERNAL)) };
-        info!("gba: internal RAM free {} KiB, largest block {} KiB", free / 1024, largest / 1024);
-    }
+    info!("gba: heap free {} KiB", platform::heap_stats().psram_free / 1024);
     RUNNING.store(true, Ordering::Release);
     if show {
         crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
@@ -330,22 +315,16 @@ pub async fn run(
         .and_then(|limit| limit.parse::<u32>().ok());
     let mut since_save = 0;
     let mut worst = 0;
-    let mut window = platform_idf::now_us();
+    let mut window = platform::now_us();
     let mut stats = (0u32, 0u64, 0u32);
     let mut slowest: Option<(u32, u32, u32, u32, u32, u8, u32, u32)> = None;
     let mut handoff_us = 0u64;
-    let mut loop_start = platform_idf::now_us();
+    let mut loop_start = platform::now_us();
     let mut waits = (0u64, 0u64);
     let mut work = (0u64, 0u64);
     #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
     let mut jit_stats = {
-        unsafe extern "C" {
-            fn heap_caps_get_free_size(caps: u32) -> usize;
-            fn heap_caps_get_largest_free_block(caps: u32) -> usize;
-        }
-        const SPIRAM: u32 = 1 << 10;
-        // SAFETY: plain heap statistics calls.
-        let (free, largest) = unsafe { (heap_caps_get_free_size(SPIRAM), heap_caps_get_largest_free_block(SPIRAM)) };
+        let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
         info!("gba: PSRAM free {} KiB, largest block {} KiB", free / 1024, largest / 1024);
         // 1 MiB chunks up to the limit.
         // Block metadata and the session's own allocations grow during play
@@ -363,7 +342,7 @@ pub async fn run(
                 // interpret a little longer instead of freezing a frame.
                 let budget = option_env!("SUPREN_GBA_JIT_FRAME_BLOCKS").and_then(|n| n.parse().ok()).unwrap_or(64);
                 machine.set_jit_frame_budget(budget);
-                machine.set_jit_clock(platform_idf::now_us);
+                machine.set_jit_clock(platform::now_us);
                 info!("gba: block translator on, {} MiB code arena, {} new blocks per frame", chunks, budget);
             }
             None => warn!("gba: no executable PSRAM for the block translator; interpreting"),
@@ -413,17 +392,17 @@ pub async fn run(
         let translated_before = machine.jit_stats().map_or((0, 0), |s| (s.blocks, s.translate_us));
         #[cfg(not(all(feature = "gba-jit", target_arch = "riscv32")))]
         let translated_before = (0u32, 0u32);
-        let start = platform_idf::now_us();
+        let start = platform::now_us();
         let mut slices = 0;
         let mut emulated = 0;
         loop {
-            let slice_start = platform_idf::now_us();
+            let slice_start = platform::now_us();
             let (cycles_before, retired_before) = counters();
             let result = machine.run(SLICE_CYCLES);
             let (cycles_after, retired_after) = counters();
             work.0 += u64::from(cycles_after.wrapping_sub(cycles_before));
             work.1 += u64::from(retired_after.wrapping_sub(retired_before));
-            emulated += platform_idf::now_us().wrapping_sub(slice_start);
+            emulated += platform::now_us().wrapping_sub(slice_start);
             if result == RunResult::FrameReady {
                 break;
             }
@@ -443,22 +422,22 @@ pub async fn run(
             // drawn: emulation never waits for it. Video memory written
             // meanwhile reaches the renderer with the next hand-off.
             if let Some(mut job) = idle_renderer.take().or_else(|| RENDER_DONE.try_take()) {
-                let handoff_start = platform_idf::now_us();
+                let handoff_start = platform::now_us();
                 machine.hand_off_frame(&mut job);
-                handoff_us += platform_idf::now_us().wrapping_sub(handoff_start);
+                handoff_us += platform::now_us().wrapping_sub(handoff_start);
                 RENDER_JOB.signal(job);
             } else {
                 waits.0 += 1;
             }
         }
-        let now = platform_idf::now_us();
+        let now = platform::now_us();
         worst = worst.max(now.wrapping_sub(start) as u32);
         // The slowest frame's work, to see what made it slow.
         let work_now = machine.work();
         #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
         let translated_now = machine.jit_stats().map_or((0, 0), |s| (s.blocks, s.translate_us));
         #[cfg(not(all(feature = "gba-jit", target_arch = "riscv32")))]
-        let translated_now = (0, 0);
+        let translated_now = (0u32, 0u32);
         if emulated as u32 > stats.2 {
             slowest = Some((
                 emulated as u32,
@@ -477,7 +456,7 @@ pub async fn run(
                 use core::sync::atomic::Ordering::Relaxed;
                 let gaps = crate::chime::UNDERRUNS.swap(0, Relaxed);
                 let gap_us = crate::chime::UNDERRUN_US.swap(0, Relaxed);
-                let now = platform_idf::now_us();
+                let now = platform::now_us();
                 info!(
                     "gba audio: {} gaps, {} ms silent; frame period {} us, handoff {} us",
                     gaps,
@@ -501,12 +480,7 @@ pub async fn run(
             work = (0, 0);
             #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
             if let Some(next) = machine.jit_stats() {
-                unsafe extern "C" {
-                    fn heap_caps_get_free_size(caps: u32) -> usize;
-                    fn heap_caps_get_largest_free_block(caps: u32) -> usize;
-                }
-                // SAFETY: plain heap statistics calls.
-                let (free, largest) = unsafe { (heap_caps_get_free_size(1 << 10), heap_caps_get_largest_free_block(1 << 10)) };
+                let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
                 info!(
                     "gba jit: PSRAM free {} KiB, largest {} KiB; translating {} us/frame, worst frame {} us, {} blocks/frame, {} deferred",
                     free / 1024,
@@ -556,11 +530,11 @@ pub async fn run(
         }
 
         let count = machine.copy_audio(&mut pcm);
-        let audio_start = platform_idf::now_us();
+        let audio_start = platform::now_us();
         if output.play_frame(&mut pcm[..count], start, FRAME_PERIOD_US).await.is_err() {
             warn!("gba: audio write failed");
         }
-        waits.1 += platform_idf::now_us().wrapping_sub(audio_start);
+        waits.1 += platform::now_us().wrapping_sub(audio_start);
         if benchmark_limit == Some(frame.wrapping_add(1)) {
             info!("gba: benchmark finished after {} frames", frame.wrapping_add(1));
             output.pause();

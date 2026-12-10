@@ -20,7 +20,7 @@ use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use log::{info, warn};
 use crate::chime::EmulatorAudio;
-use platform_idf::gfx::{Image, PsramBuf};
+use platform::gfx::{Image, PsramBuf};
 use supren_nes::cartridge::Region;
 use supren_nes::instance::{Host, HostContext, Nes};
 use supren_nes::output::LineJob;
@@ -40,17 +40,17 @@ pub const HEIGHT: u32 = 240;
 /// right edge, which is real hardware behavior that TVs cut off. A game that
 /// never blanks the column keeps its full 256 px width. The choice holds for
 /// the rest of the ROM's session so the picture does not jump.
-pub fn visible_region() -> platform_idf::gfx::Region {
+pub fn visible_region() -> platform::gfx::Region {
     if LEFT_BLANKED.load(Ordering::Relaxed) {
-        platform_idf::gfx::Region { x: 8, y: 8, width: 240, height: 224 }
+        platform::gfx::Region { x: 8, y: 8, width: 240, height: 224 }
     } else {
-        platform_idf::gfx::Region { x: 0, y: 8, width: 256, height: 224 }
+        platform::gfx::Region { x: 0, y: 8, width: 256, height: 224 }
     }
 }
 
 /// Display scale for a region: the largest 1/16 step that fits 640x600,
 /// the area between the touch controls (240 px: 2.625, 256 px: 2.5).
-pub fn display_scale(region: platform_idf::gfx::Region) -> f32 {
+pub fn display_scale(region: platform::gfx::Region) -> f32 {
     let fit = (640.0 / region.width as f32).min(600.0 / region.height as f32);
     (fit * 16.0) as u32 as f32 / 16.0
 }
@@ -363,7 +363,7 @@ pub async fn run(
         crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
     }
 
-    let mut window = platform_idf::now_us();
+    let mut window = platform::now_us();
     let mut worst = 0u32;
     let mut samples = [0i16; 2048];
     let region = nes.cartridge().region;
@@ -381,7 +381,7 @@ pub async fn run(
                                  touch & 64 != 0, touch & 128 != 0, touch & 32 != 0, touch & 16 != 0);
         nes.set_buttons(BUTTONS.load(Ordering::Relaxed) | touch);
         let slot = writer_slot();
-        let start = platform_idf::now_us();
+        let start = platform::now_us();
         RENDER_QUEUE.send(RenderRequest::Begin { slot, region }).await;
         loop {
             let done = nes.step_scanline();
@@ -397,7 +397,7 @@ pub async fn run(
         }
         RENDER_QUEUE.send(RenderRequest::Finish).await;
         RENDER_DONE.wait().await;
-        worst = worst.max(platform_idf::now_us().wrapping_sub(start) as u32);
+        worst = worst.max(platform::now_us().wrapping_sub(start) as u32);
         publish(slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
 
@@ -425,7 +425,7 @@ pub async fn run(
             warn!("nes: audio write failed");
         }
 
-        let now = platform_idf::now_us();
+        let now = platform::now_us();
         if now.wrapping_sub(window) >= 1_000_000 {
             FRAME_US_MAX.store(worst, Ordering::Relaxed);
             worst = 0;

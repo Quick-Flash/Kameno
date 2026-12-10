@@ -2,10 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Supren on ESP32-P4: Rust entry points called by the ESP-IDF shim.
+//! Supren on ESP32-P4: the app, run by the `kameno-p4` binary.
 //!
-//! `supren_start()` (C) creates one FreeRTOS task per HP core, each calling
-//! [`supren_core_entry`] with its core number. Core 0's worker spawns the
+//! `kameno-p4` calls [`core_entry`] on each HP core with its core number. Core 0's worker spawns the
 //! application; core 1's worker starts empty and receives work through the
 //! executor fork's placement and stealing.
 
@@ -45,17 +44,15 @@ mod wifi_probe;
 
 use embassy_executor::Spawner;
 use log::info;
-use platform_idf::executor::Executor;
+use platform::executor::Executor;
 use static_cell::StaticCell;
 
 static EXECUTOR0: StaticCell<Executor> = StaticCell::new();
 static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 
-/// Worker entry for `core`, called once from its pinned FreeRTOS task.
-#[unsafe(no_mangle)]
-pub extern "C" fn supren_core_entry(core: u32) -> ! {
+/// Worker entry for `core`, called once per core after `platform::init`.
+pub fn core_entry(core: u32) -> ! {
     if core == 0 {
-        platform_idf::logger::init(log::LevelFilter::Info);
         info!("core 0 worker starting");
         EXECUTOR0
             .init(Executor::new_for_core(0))
@@ -67,7 +64,7 @@ pub extern "C" fn supren_core_entry(core: u32) -> ! {
 
 #[embassy_executor::task]
 async fn boot(spawner: Spawner) {
-    info!("Kameno boot on core {}", platform_idf::core_id());
+    info!("Kameno boot on core {}", platform::core_id());
     crate::task_stats::spawn(spawner, "heartbeat", heartbeat().unwrap());
     crate::task_stats::spawn(spawner, "load_monitor", load_monitor().unwrap());
     #[cfg(feature = "update-selftest")]
@@ -131,10 +128,10 @@ async fn heartbeat() {
     unsafe { embassy_executor::raw::release_boot_pin().await };
     use core::sync::atomic::Ordering::Relaxed;
     let mut previous_game_frames = 0;
-    let mut previous_us = platform_idf::now_us();
+    let mut previous_us = platform::now_us();
     loop {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(10)).await;
-        let now_us = platform_idf::now_us();
+        let now_us = platform::now_us();
         // Hundredths of a hertz: 60 Hz games want the panel at 60.0.
         let scanout_centi_hz = PANEL_CENTI_HZ.load(Relaxed);
         let game_frames = gameboy::FRAMES.load(Relaxed).wrapping_add(nes::FRAMES.load(Relaxed)).wrapping_add(gba::FRAMES.load(Relaxed)).wrapping_add(pico8::FRAMES.load(Relaxed));
@@ -144,11 +141,11 @@ async fn heartbeat() {
         previous_us = now_us;
         info!(
             "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {}.{:02} Hz | game {}.{:02} fps, worst frame {} us",
-            platform_idf::core_id(),
-            platform_idf::executor::sleeps(0),
-            platform_idf::executor::sleeps(1),
-            platform_idf::offload::IO.finished_jobs.load(Relaxed),
-            platform_idf::offload::IO.started_jobs.load(Relaxed),
+            platform::core_id(),
+            platform::executor::sleeps(0),
+            platform::executor::sleeps(1),
+            platform::offload::IO.finished_jobs.load(Relaxed),
+            platform::offload::IO.started_jobs.load(Relaxed),
             scanout_centi_hz / 100,
             scanout_centi_hz % 100,
             game_centi_hz / 100,
@@ -165,16 +162,16 @@ async fn load_monitor() {
     // SAFETY: the future holds only plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     use core::sync::atomic::Ordering::Relaxed;
-    use platform_idf::executor::idle_us;
-    let mut previous_scanouts = platform_idf::board::scanout_frames();
+    use platform::executor::idle_us;
+    let mut previous_scanouts = platform::board::scanout_frames();
     let mut last_idle = [idle_us(0), idle_us(1)];
-    let mut last_us = platform_idf::now_us();
+    let mut last_us = platform::now_us();
     loop {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(1)).await;
-        let now_us = platform_idf::now_us();
+        let now_us = platform::now_us();
         let elapsed = now_us.wrapping_sub(last_us).max(1);
         last_us = now_us;
-        let scanouts = platform_idf::board::scanout_frames();
+        let scanouts = platform::board::scanout_frames();
         let rate = u64::from(scanouts.wrapping_sub(previous_scanouts)) * 100_000_000 / elapsed;
         PANEL_CENTI_HZ.store(rate as u32, Relaxed);
         previous_scanouts = scanouts;

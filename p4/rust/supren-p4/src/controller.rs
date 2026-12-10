@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_time::{Duration, Timer};
 use hid_gamepad::ButtonMap;
 use log::{info, warn};
-use platform_idf::gamepad::{self, PadEvent};
+use platform::gamepad::{self, PadEvent};
 
 /// Set by the controller to switch screens; the renderer consumes it.
 pub static MODE_REQUEST: AtomicBool = AtomicBool::new(false);

@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
 use log::warn;
-use platform_idf::storage::PartitionFlash;
+use platform::storage::PartitionFlash;
 use postcard::to_slice;
 use sequential_storage::cache::NoCache;
 use sequential_storage::map::{MapConfig, MapStorage};

@@ -12,7 +12,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embedded_io_async::{Read, Write};
 use log::{info, warn};
-use platform_idf::gfx::{Image, PsramBuf, decode_jpeg};
+use platform::gfx::{Image, PsramBuf, decode_jpeg};
 
 use crate::sd_probe::{FatFs, Summary};
 
@@ -270,11 +270,11 @@ pub async fn run(fs: &'static FatFs) {
         });
         if let Some((slot, index)) = want {
             let Some(name) = names.get(index).copied() else { continue };
-            let start = platform_idf::now_us();
+            let start = platform::now_us();
             let image = match load(&dir, name.as_str(), name.file_len).await {
                 // Scaling blocks on the PPA: run it on the I/O thread.
                 Ok((image, orientation)) => {
-                    platform_idf::offload::run(move || image.fitted_turned(SCREEN_W, SCREEN_H, orientation.turns_cw, orientation.mirror)).await
+                    platform::offload::run(move || image.fitted_turned(SCREEN_W, SCREEN_H, orientation.turns_cw, orientation.mirror)).await
                 }
                 Err(e) => {
                     warn!("photo: {} skipped: {}", name.as_str(), e);
@@ -296,7 +296,7 @@ pub async fn run(fs: &'static FatFs) {
                 }
                 continue;
             }
-            let ms = platform_idf::now_us().wrapping_sub(start) / 1000;
+            let ms = platform::now_us().wrapping_sub(start) / 1000;
             let placed = GALLERY.lock(|g| {
                 let mut g = g.borrow_mut();
                 let indexed = names.get(..count).unwrap_or(&[]);
@@ -383,7 +383,7 @@ async fn load(
         return Err("bad size");
     }
     let mut input = PsramBuf::for_jpeg_input(len as usize).ok_or("no memory for file")?;
-    let start = platform_idf::now_us();
+    let start = platform::now_us();
     let buf = input.as_mut_slice();
     let mut pos = 0usize;
     while pos < len as usize {
@@ -394,18 +394,18 @@ async fn load(
             Err(_) => return Err("read failed"),
         }
     }
-    let _read_us = platform_idf::now_us().wrapping_sub(start);
+    let _read_us = platform::now_us().wrapping_sub(start);
     if input.as_slice().starts_with(b"\x89PNG") {
-        let image = platform_idf::offload::run(move || decode_png(input.as_slice().get(..pos).unwrap_or(&[]))).await?;
+        let image = platform::offload::run(move || decode_png(input.as_slice().get(..pos).unwrap_or(&[]))).await?;
         return Ok((image, image_meta::Orientation::default()));
     }
     // Cameras store photos sideways and say so in EXIF: turn them when scaling.
     let orientation = image_meta::jpeg_orientation(input.as_slice().get(..pos).unwrap_or(&[]));
     // Decoding blocks on the JPEG engine: run it on the I/O thread.
-    let image = platform_idf::offload::run(move || decode_jpeg(&input, pos)).await.map_err(|e| match e {
-        platform_idf::gfx::JpegError::Header(_) => "not a baseline JPEG",
-        platform_idf::gfx::JpegError::TooLarge { .. } => "too large",
-        platform_idf::gfx::JpegError::Decode(_) => "decode error",
+    let image = platform::offload::run(move || decode_jpeg(&input, pos)).await.map_err(|e| match e {
+        platform::gfx::JpegError::Header(_) => "not a baseline JPEG",
+        platform::gfx::JpegError::TooLarge { .. } => "too large",
+        platform::gfx::JpegError::Decode(_) => "decode error",
     })?;
     Ok((image, orientation))
 }

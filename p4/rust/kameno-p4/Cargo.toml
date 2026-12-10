@@ -10,11 +10,19 @@ edition.workspace = true
 description = "Kameno firmware for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (bare esp-hal)."
 
 [features]
-# Replace the bring-up app with the scheduler measurement probe.
+# Run the display/touch bring-up app instead of Supren.
+bringup = []
+# Run the scheduler measurement probe instead of Supren.
 sched-probe = []
+# Forwarded to supren-p4.
+gba-jit = ["supren-p4/gba-jit"]
+gba-probe = ["supren-p4/gba-probe"]
+pc-profile = ["supren-p4/pc-profile"]
+update-selftest = ["supren-p4/update-selftest"]
 
 [dependencies]
 platform-p4 = { path = "../platform-p4" }
+supren-p4 = { path = "../supren-p4" }
 embassy-executor = { workspace = true }
 embassy-futures = "0.1.2"
 embassy-sync = { workspace = true }

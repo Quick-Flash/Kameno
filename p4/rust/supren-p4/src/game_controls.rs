@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicU16, Ordering};
 
 use frame_ui::Canvas;
 use frame_ui::screens::gamepad;
-use platform_idf::board::TouchPoint;
+use platform::board::TouchPoint;
 
 pub use gamepad::Menu;
 
