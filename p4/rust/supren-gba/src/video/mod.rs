@@ -204,6 +204,28 @@ pub struct LineRegisters {
     pub bldy: u16,
 }
 
+impl LineRegisters {
+    /// Copy `from` a word at a time. A plain assignment calls `memcpy` or
+    /// `memmove`, which are byte loops in the ESP32-P4's ROM, and this runs
+    /// for every line twice (recording and drawing). Volatile accesses keep
+    /// the loop from being turned back into that call.
+    #[inline(always)]
+    fn copy_from(&mut self, from: &Self) {
+        const WORDS: usize = core::mem::size_of::<LineRegisters>() / 4;
+        const _: () = assert!(
+            core::mem::size_of::<LineRegisters>() % 4 == 0 && core::mem::align_of::<LineRegisters>() >= 4
+        );
+        let to = (self as *mut Self).cast::<core::mem::MaybeUninit<u32>>();
+        let from = (from as *const Self).cast::<core::mem::MaybeUninit<u32>>();
+        for word in 0..WORDS {
+            // SAFETY: both point to a whole, 4-aligned `LineRegisters` (see
+            // the assertion), distinct since `self` is borrowed mutably;
+            // `MaybeUninit` carries any padding bytes as they are.
+            unsafe { to.add(word).write_volatile(from.add(word).read_volatile()) };
+        }
+    }
+}
+
 /// Video memory and the scanline renderer.
 pub struct Renderer {
     pub regs: LineRegisters,
@@ -361,7 +383,7 @@ impl FrameRenderer {
                 self.renderer.palette_ram.write_16(u32::from(index) * 2, color);
             }
             self.frame.applied += due;
-            self.renderer.regs = *regs;
+            self.renderer.regs.copy_from(regs);
             self.renderer.render_scanline();
         }
     }
@@ -535,7 +557,7 @@ impl Gpu {
                     self.recording.first_line = self.lines_seen;
                 }
                 if let Some(slot) = self.recording.lines.get_mut(line) {
-                    *slot = self.regs;
+                    slot.copy_from(&self.regs);
                 }
                 self.lines_seen = self.lines_seen.wrapping_add(1);
             }
