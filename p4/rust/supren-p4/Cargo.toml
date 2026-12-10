@@ -26,6 +26,8 @@ gba-probe = []
 update-selftest = []
 # Run each emulator for a minute and log BENCH lines (bench.rs).
 bench = []
+# Development: log GBA renderer instructions per stage.
+gba-render-profile = ["supren-gba/render-profile"]
 # Development: log a PC-sample histogram every ten seconds (pc_profile.rs).
 pc-profile = ["platform/pc-profile"]
 

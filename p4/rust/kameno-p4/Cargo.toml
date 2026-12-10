@@ -22,6 +22,7 @@ gba-jit = ["supren-p4/gba-jit"]
 jit-check = ["supren-p4/jit-check"]
 gba-probe = ["supren-p4/gba-probe"]
 bench = ["supren-p4/bench"]
+gba-render-profile = ["supren-p4/gba-render-profile"]
 pc-profile = ["supren-p4/pc-profile"]
 update-selftest = ["supren-p4/update-selftest"]
 
