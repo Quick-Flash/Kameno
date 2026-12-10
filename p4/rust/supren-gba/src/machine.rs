@@ -478,6 +478,9 @@ struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     cycles: u64,
     ticks: u32,
     next_video: u64,
+    /// When a quiet line end (see `Gpu::line_end_quiet`) is due, if one
+    /// is put off until the next video event; else `u64::MAX`.
+    line_end_at: u64,
     dma: [Channel; 4],
     dma_latch: u32,
     dma_active: u8,
@@ -529,6 +532,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             ewram: Ram::new(),
             iwram: Ram::with_storage(iwram),
             next_video: video.initial_event_cycles() as u64,
+            line_end_at: u64::MAX,
             video,
             cycles: 0,
             ticks: 0,
@@ -664,8 +668,15 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             self.advance_timers();
         }
         while self.cycles >= self.next_video {
+            self.catch_up_line_end(self.cycles);
             let video = self.video.advance();
             self.next_video += video.next_cycles as u64;
+            // Running on to the next line's HBlank in one batch saves a
+            // stop at every line.
+            if self.video.line_end_quiet() {
+                self.line_end_at = self.next_video;
+                self.next_video += crate::video::consts::CYCLES_HDRAW as u64;
+            }
             self.irq_flags |= video.irq_mask;
             if video.hblank_dma || video.vblank_dma {
                 let trigger = if video.hblank_dma {
@@ -683,6 +694,25 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             }
         }
         false
+    }
+
+    /// Before a read of DISPSTAT or VCOUNT: bring the line up to date.
+    fn read_line_state(&mut self) {
+        if self.line_end_at != u64::MAX {
+            // A loop polling these is not idle while a line end is put
+            // off: skipping its iterations would run past the change.
+            self.effects = self.effects.wrapping_add(1);
+            self.catch_up_line_end(self.now());
+        }
+    }
+
+    /// Start the next line now if a put-off line end is due by `now`.
+    fn catch_up_line_end(&mut self, now: u64) {
+        if now >= self.line_end_at {
+            self.line_end_at = u64::MAX;
+            let video = self.video.advance();
+            debug_assert!(video.irq_mask == 0 && !video.vblank_dma && !video.frame_ready);
+        }
     }
 
     fn refresh_dma_channel(&mut self, index: usize) {
@@ -746,8 +776,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     fn read_io(&mut self, address: Addr) -> u16 {
         match address & 0x3fe {
             0x000 => self.video.regs.dispcnt.read(),
-            0x004 => self.video.dispstat.read(),
-            0x006 => self.video.regs.vcount as u16,
+            0x004 => {
+                self.read_line_state();
+                self.video.dispstat.read()
+            }
+            0x006 => {
+                self.read_line_state();
+                self.video.regs.vcount as u16
+            }
             0x008..=0x00e => self.video.regs.bgcnt[((address & 0x3fe) as usize - 8) / 2].read(),
             0x0ba | 0x0c6 | 0x0d2 | 0x0de => {
                 self.dma[((address & 0x3fe) as usize - 0xba) / 12].control()
@@ -798,7 +834,16 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
         match offset {
             0x000 => self.video.write_dispcnt(value),
-            0x004 => self.video.dispstat.write(value),
+            0x004 => {
+                self.catch_up_line_end(self.now());
+                self.video.dispstat.write(value);
+                // A new VCOUNT match may make the put-off line end raise
+                // an interrupt: then it is an event again.
+                if self.line_end_at != u64::MAX && !self.video.line_end_quiet() {
+                    self.next_video = core::mem::replace(&mut self.line_end_at, u64::MAX);
+                    self.batch_break = true;
+                }
+            }
             0x008..=0x00e => self.video.regs.bgcnt[(offset as usize - 8) / 2].write(value),
             0x010..=0x01e => {
                 let bg = (offset as usize - 0x10) / 4;
@@ -1492,5 +1537,34 @@ mod tests {
             machine.cpu.gpr[0], 0,
             "the IRQ must precede the next guest instruction"
         );
+    }
+
+    #[test]
+    fn put_off_line_end_shows_in_reads_and_returns_for_a_vcount_irq() {
+        let rom = [0xeaff_fffe; 0xc0 / 4]; // b .
+        let mut machine = GameBoyAdvance::new(rom, Boot::Bios(Box::new([0; BIOS_SIZE]))).unwrap();
+        machine.cpu.pc = GAMEPAK;
+        machine.cpu.reload_pipeline32();
+        while machine.cpu.bus.line_end_at == u64::MAX {
+            machine.run(100);
+        }
+        let bus = &mut machine.cpu.bus;
+        bus.sync_clock();
+        let (due, line) = (bus.line_end_at, bus.read_io(0x0400_0006));
+        bus.cycles = due - 1;
+        assert_eq!(bus.read_io(0x0400_0006), line, "before the line end");
+        bus.cycles = due;
+        assert_eq!(bus.read_io(0x0400_0006), line + 1, "at the line end");
+        assert_eq!(bus.line_end_at, u64::MAX);
+
+        // Asking for a VCOUNT interrupt at the next line makes its start an
+        // event again.
+        while machine.cpu.bus.line_end_at == u64::MAX {
+            machine.run(100);
+        }
+        let bus = &mut machine.cpu.bus;
+        let (due, next_line) = (bus.line_end_at, bus.video.regs.vcount as u16 + 1);
+        bus.write_io(0x0400_0004, 1 << 5 | next_line << 8);
+        assert_eq!((bus.next_video, bus.line_end_at), (due, u64::MAX));
     }
 }
