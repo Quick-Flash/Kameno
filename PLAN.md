@@ -163,7 +163,7 @@ tier tag and a **done when** check.
 - [x] `[haiku]` `espflash board-info --chip esp32p4`. Done when: it reports
   chip revision v3.x; flash and PSRAM sizes recorded in
   `docs/waveshare7b-pins.md`. If it reports anything below v3, stop and ask.
-- [ ] `[haiku]` Back up the full factory flash: `espflash read-flash` of
+- [x] `[haiku]` Back up the full factory flash: `espflash read-flash` of
   the whole chip into `p4-backup/waveshare7b-factory.bin`, read twice.
   Done when: both reads have the same SHA-256, recorded in
   `p4-backup/README.md`. The `.bin` stays out of git (`.gitignore`).
