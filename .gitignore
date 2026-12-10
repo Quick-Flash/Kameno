@@ -6,3 +6,6 @@ memory.map
 
 # Factory flash dumps
 p4-backup/*.bin
+# Waveshare documents: fetch again per ref/waveshare7b/SOURCES.md
+ref/waveshare7b/schematic.pdf
+ref/waveshare7b/wiki.txt

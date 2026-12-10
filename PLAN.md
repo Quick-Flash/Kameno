@@ -156,9 +156,9 @@ tier tag and a **done when** check.
 - [x] Freeze the CrowPanel build on `crowpanel-idf`.
 - [ ] `[HUMAN]` Pick a git host and add it as a remote. Until then the lead
   commits locally and does not push.
-- [ ] `[haiku]` Install `espflash` (`cargo install espflash --locked`).
+- [x] `[haiku]` Install `espflash` (`cargo install espflash --locked`).
   Done when: `espflash --version` is 4.x or newer and lists `esp32p4`.
-- [ ] `[HUMAN]` Plug the board in over USB.
+- [x] `[HUMAN]` Plug the board in over USB.
 - [ ] `[haiku]` `espflash board-info --chip esp32p4`. Done when: it reports
   chip revision v3.x; flash and PSRAM sizes recorded in
   `docs/waveshare7b-pins.md`. If it reports anything below v3, stop and ask.
@@ -169,7 +169,7 @@ tier tag and a **done when** check.
   **No flash writes before this.**
 
 ### 1. Board facts
-- [ ] `[haiku]` Collect into `ref/waveshare7b/`: the BSP component
+- [x] `[haiku]` Collect into `ref/waveshare7b/`: the BSP component
   `waveshare/esp32_p4_wifi6_touch_lcd_7b` (download, unpack), the
   schematic PDF, the wiki pinout page saved as text. Done when: the files
   are there with a `ref/waveshare7b/SOURCES.md` listing URLs and dates.
