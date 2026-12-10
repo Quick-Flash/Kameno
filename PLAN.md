@@ -289,10 +289,25 @@ in with those folders).
 
 ### 9. Apps
 - [ ] `[sonnet]` Game Boy and NES, scaled with the PPA (esp-hal SRM).
+- [ ] `[sonnet]` GBA and PICO-8 (interpreters first; the GBA JIT is Later).
 - [ ] `[sonnet]` Photos with software JPEG decode (PNG already works).
-- [ ] `[lead]` Review both, and frame times against a budget of 16.7 ms.
+- [ ] `[sonnet]` Emulator benchmark mode: a build feature that boots each
+  emulator straight into a ROM from `/ROMS` (or a test ROM built in, as
+  `gba-probe` does) with scripted input (`benchmark_buttons`), runs 60 s,
+  and logs `BENCH <emu> fps <x> worst_frame_us <y> audio_underruns <z>`.
+  Uses the heartbeat's existing game fps / worst-frame counters.
+- [ ] `[lead]` Full speed on every emulator, with sound on and the display
+  scaling running. Targets: Game Boy 59.7 fps, NES 60.1 fps, GBA 59.7 fps,
+  PICO-8 at its game's rate (30 or 60 fps); worst frame under the budget
+  (16.7 ms, or 33.3 ms at 30 fps) for at least 99 % of frames; zero audio
+  underruns. Record the numbers here and compare with the ESP-IDF build's
+  (`docs/p4-emulator-expansion.md`, `docs/esp32p4-port-plan.md`). If one
+  misses, profile it (`pc-profile`) before moving on; PSRAM throughput
+  (step 4 task) is the first suspect.
 
-**Milestone:** `[HUMAN]` basic functionality done.
+**Milestone:** every emulator at full speed per the log (`BENCH` lines),
+then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
+responsive. Basic functionality done.
 
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.
