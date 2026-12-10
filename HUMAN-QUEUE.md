@@ -67,3 +67,6 @@ supren-gui, backup copy, git host).
 - [ ] **Step 8: listen.** Power-cycle the board: a short chime should play
   at boot. Then start a game (Games → Pokemon Crystal) and check that the
   sound is clean, without crackles.
+- [ ] **NES picture check.** Start Super Mario Bros. 3 (Games → NES) and
+  play for a minute: the picture should be clean, without torn or garbled
+  lines. It now runs at 60 fps; the scanline hand-off was rewritten for it.
