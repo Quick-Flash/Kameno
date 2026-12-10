@@ -494,6 +494,11 @@ pub async fn next_request() -> Request {
     REQUESTS.receive().await
 }
 
+/// A request already waiting, if any.
+pub fn try_next_request() -> Option<Request> {
+    REQUESTS.try_receive().ok()
+}
+
 /// The owner's side: carry out `request` on `fs`.
 pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
     match request {

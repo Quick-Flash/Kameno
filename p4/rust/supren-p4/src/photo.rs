@@ -268,6 +268,12 @@ pub async fn run(fs: &'static FatFs) {
             }
             None
         });
+        // A ROM load or save waiting on the card goes before a decode
+        // (each takes ~1.5 s, and a new game waits for its save file).
+        if let Some(request) = crate::files::try_next_request() {
+            serve_request(fs, request, &mut names, &mut count).await;
+            continue;
+        }
         if let Some((slot, index)) = want {
             let Some(name) = names.get(index).copied() else { continue };
             let start = platform::now_us();
@@ -335,40 +341,7 @@ pub async fn run(fs: &'static FatFs) {
         }
         match embassy_futures::select::select(GALLERY_CHANGED.wait(), crate::files::next_request()).await {
             embassy_futures::select::Either::First(()) => {}
-            embassy_futures::select::Either::Second(request) => {
-                if let crate::files::Served::Uploaded { name, name_len, size, kind } = crate::files::serve(fs, request).await {
-                    let name = name.get(..name_len).unwrap_or(&[]);
-                    if kind != crate::files::Kind::Photo {
-                        crate::sd_probe::start_uploaded_rom(fs, name, size, kind).await;
-                        continue;
-                    }
-                    let found = names.iter().take(count).position(|p| p.bytes.get(..usize::from(p.len)) == Some(name));
-                    let target = match found {
-                        Some(i) => Some(i),
-                        None if count < MAX_PHOTOS => {
-                            if let Some(slot) = names.get_mut(count) {
-                                *slot = PhotoName::new(name, size);
-                            }
-                            count += 1;
-                            Some(count - 1)
-                        }
-                        None => None,
-                    };
-                    if let Some(i) = target {
-                        if let Some(p) = names.get_mut(i) {
-                            p.file_len = size;
-                            p.failed = false;
-                        }
-                        // The renderer clears the slots and jumps there.
-                        GALLERY.lock(|g| {
-                            let mut g = g.borrow_mut();
-                            g.count = count;
-                            g.jump_to = Some(i);
-                        });
-                        GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
-                    }
-                }
-            }
+            embassy_futures::select::Either::Second(request) => serve_request(fs, request, &mut names, &mut count).await,
         }
     }
 }
@@ -408,4 +381,42 @@ async fn load(
         platform::gfx::JpegError::Decode(_) => "decode error",
     })?;
     Ok((image, orientation))
+}
+
+/// Act on a card request from inside the slideshow loop.
+async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names: &mut [PhotoName; MAX_PHOTOS], count_out: &mut usize) {
+    let mut count = *count_out;
+    if let crate::files::Served::Uploaded { name, name_len, size, kind } = crate::files::serve(fs, request).await {
+        let name = name.get(..name_len).unwrap_or(&[]);
+        if kind != crate::files::Kind::Photo {
+            crate::sd_probe::start_uploaded_rom(fs, name, size, kind).await;
+            return;
+        }
+        let found = names.iter().take(count).position(|p| p.bytes.get(..usize::from(p.len)) == Some(name));
+        let target = match found {
+            Some(i) => Some(i),
+            None if count < MAX_PHOTOS => {
+                if let Some(slot) = names.get_mut(count) {
+                    *slot = PhotoName::new(name, size);
+                }
+                count += 1;
+                Some(count - 1)
+            }
+            None => None,
+        };
+        if let Some(i) = target {
+            if let Some(p) = names.get_mut(i) {
+                p.file_len = size;
+                p.failed = false;
+            }
+            // The renderer clears the slots and jumps there.
+            GALLERY.lock(|g| {
+                let mut g = g.borrow_mut();
+                g.count = count;
+                g.jump_to = Some(i);
+            });
+            GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+        }
+    }
+    *count_out = count;
 }
