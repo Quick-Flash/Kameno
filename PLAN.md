@@ -77,7 +77,11 @@ Ways to keep token use down:
   The board also has a CH343 UART bridge:
   `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00`.
   Use the by-id paths; the `ttyACM` numbers change.
-- Flash and log: `espflash flash --monitor --chip esp32p4 --port <above>`
+- Flash: `espflash flash --chip esp32p4 --port <JTAG> --flash-mode qio
+  --flash-freq 80mhz --partition-table kameno-p4/partitions.csv <elf>`.
+  QIO 80 MHz matters: espflash's default (DIO 40 MHz) made flash-resident
+  code much slower (GBA 24.6 vs 29.8 fps). Logs: `espflash monitor` on the
+  CH343 port.
   (the spike's cargo runner). For unattended runs, cap the monitor time
   (`timeout 20 espflash monitor ...`) and grep for the milestone's log line.
 - Each firmware prints one line per milestone check, tagged so it can be
