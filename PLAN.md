@@ -225,6 +225,10 @@ tier tag and a **done when** check.
 
 **Milestone:** `sched_probe` matches or beats the FreeRTOS numbers:
 0.3–0.6 % idle overhead per core, wake latency 6 µs same-core, 13 µs cross-core.
+✅ 2026-12-10 (`kameno-p4`, bare esp-hal): idle overhead 0.1–0.5 % per core
+at ~380/340 sleeps/s, cross-core wake min 6 / avg 6 / max 7 µs. Under full
+load two spinners split one per core at ~500 polls/s each, wakes wait
+2–4 ms for the current poll (same as FreeRTOS).
 
 ### 4. Display, touch, backlight
 - [ ] `[sonnet]` Backlight (PWM through LEDC or the expander, per
