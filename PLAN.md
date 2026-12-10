@@ -352,25 +352,19 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   (user decision queued in HUMAN-QUEUE.md).
   The slideshow now serves waiting card requests before each photo
   decode, so a new game waits at most one decode (~1.5 s) for its save.
-  GBA translator on esp-hal (2026-12-10, `gba-jit`, off by default):
-  arena = 1 MiB heap chunks run in place, caches synced with the mask-ROM
-  routines (`platform_p4::code::publish`); a boot probe ran fresh and
-  re-patched code fine. Emerald faults at once: `enter` (a0 = context,
-  a1 = block) jumps to an arena address holding 0x001f001f, pixel-like
-  data. Ruled out by reading: chunk boundaries, NES slot pointers, SRM
-  job drop. Next on the board: log chunk ranges and each block's first
-  word when placed, check it again before `enter` to find when it
-  changes; if something overwrites the arena, look for a DMA or CPU
-  writer into freed memory (new since IDF: async SRM, GDMA leases).
-  GBA renderer (~25 ms/frame, ~230 cycles/pixel): its state (~180 KB:
-  VRAM, palette, frame buffer) is boxed on the heap, which is all PSRAM.
-  Profile on the board first (`pc-profile` + `bench`); likely fix is
-  moving the hot state (VRAM, palette, OAM, row buffers) to internal RAM.
-  Internal RAM budget (ELF, 2026-12-10): app RAM is 0x4FF40000-0x4FFAE000
-  (~440 KB): code+data+bss ~324 KB, core 0 stack 116 KB fills the rest;
-  0x4FF00000-0x4FF40000 is the 256 KB L2 cache. So VRAM (96 KB) only fits
-  by shrinking stacks; palette and OAM (~2 KB) fit. Alternative lever: a
-  larger L2 cache (helps every PSRAM-heavy path). Both need measuring.
+  GBA translator (2026-12-10): works and is on by default. The faults
+  were cache sync: the cores share the cache operation registers (esp-hal
+  locks them privately), and fence.i does not clear the P4 L1 I-cache.
+  Fixed via vendored esp-hal + `kameno_sync_code`. Translation capped at
+  4 ms/frame. Emerald: emulation 15-16 ms/frame (CrowPanel 13.4), ~60 fps
+  emulated, audio clean outside scene loads (BIOS decompression and big
+  DMA frames still take 55-90 ms: short gaps at transitions).
+  GBA renderer is now the limit, as on the CrowPanel: 15-20 ms/frame, so
+  ~half the frames are not drawn. It is instruction-bound (5.1 M
+  instructions, 8.2 M cycles per frame; IPC ~0.6): running it from RAM
+  changed nothing (tried, reverted). Next: cut instructions per pixel
+  (host `render-profile` feature; `text_bg_line` is the top function) or
+  split lines across both cores when the emulator has headroom.
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input

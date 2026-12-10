@@ -27,14 +27,10 @@ Paused 2026-12-10: board handed to you for the checks below.
   - saves stalling games;
   - slideshow delaying game start.
 
-**In progress, paused for your testing:** GBA full speed. The translator
-(`gba-jit`) now builds on pure esp-hal (committed, off by default): PSRAM
-runs code, and a boot test of fresh and re-patched code passes. Emerald
-still crashes at once: the entry jumps to an arena address holding
-pixel-like data (0x001f001f), so something seems to write into the arena.
-Both remaining GBA steps (the crash, and the ~25 ms renderer) need
-measuring on the board (the ROM is only on its SD card); host-side work
-is done. I'm off the board while you test. Tell me when you're done.
+**GBA:** the translator now works on pure esp-hal and is on by default:
+Emerald emulates at ~60 fps (CrowPanel level). The renderer still drops
+about half the frames (as it did on the CrowPanel); that is the next
+optimization. Short audio pops remain at scene changes.
 
 **Found in your testing, fixed (2026-12-10):** no chime and a dim screen
 (an old benchmark build had saved volume 0 / backlight 5; reset to 25 / 80
