@@ -27,18 +27,22 @@ struct Layer {
     bit: u16,
 }
 
-/// Mix two colors per channel with 1/16-step weights, saturating at 31.
+/// Mix two colors per channel with 1/16-step weights (above 16 counts as
+/// 16), saturating at 31. All three channels at once: green moves up to
+/// bits 21..26, leaving each channel a lane of 10 or more bits that its
+/// weighted sum (at most 31 * 16 * 2) cannot overflow.
 const fn blend(upper: u16, lower: u16, upper_weight: u16, lower_weight: u16) -> u16 {
-    let mut result = 0;
-    let mut shift = 0;
-    while shift < 15 {
-        let a = (upper >> shift) & 31;
-        let b = (lower >> shift) & 31;
-        let channel = (a * upper_weight + b * lower_weight) >> 4;
-        result |= if channel > 31 { 31 } else { channel } << shift;
-        shift += 5;
+    const fn spread(color: u16) -> u32 {
+        (color as u32 & 0x7c1f) | (color as u32 & 0x03e0) << 16
     }
-    result
+    let upper_weight = if upper_weight > 16 { 16 } else { upper_weight } as u32;
+    let lower_weight = if lower_weight > 16 { 16 } else { lower_weight } as u32;
+    // Each lane's sum over 16, at bits 0, 10 and 21 (fraction bits of the
+    // upper lanes land below them and are masked off).
+    let sum = (spread(upper) * upper_weight + spread(lower) * lower_weight) >> 4;
+    let over = (sum >> 5) & (1 | 1 << 10 | 1 << 21);
+    let sum = (sum | over * 31) & 0x03e0_7c1f;
+    (sum & 0x7c1f | (sum >> 16) & 0x03e0) as u16
 }
 
 impl Renderer {
@@ -448,5 +452,17 @@ mod tests {
         assert_eq!(blend(0x7fff, 0x7fff, 16, 16), 0x7fff);
         assert_eq!(blend(0x001f, 0, 8, 0), 0x000f);
         assert_eq!(blend(0x7c00, 0x03e0, 16, 16), 0x7fe0);
+        // Every channel value and weight against the per-channel rule.
+        for shift in [0, 5, 10] {
+            for (a, b) in (0..32u16).flat_map(|a| (0..32u16).map(move |b| (a, b))) {
+                for (wa, wb) in (0..32u16).flat_map(|wa| (0..32u16).map(move |wb| (wa, wb))) {
+                    let expected = ((a * wa.min(16) + b * wb.min(16)) >> 4).min(31) << shift;
+                    // The other channels at full, to catch carries between lanes.
+                    let rest = 0x7fff & !(31 << shift);
+                    let got = blend(a << shift | rest, b << shift | rest, wa, wb);
+                    assert_eq!(got & 31 << shift, expected, "{a} {b} {wa} {wb} at {shift}");
+                }
+            }
+        }
     }
 }
