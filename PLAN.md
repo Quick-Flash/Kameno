@@ -285,11 +285,16 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 loads settings.
 
 ### 7. SD card
-- [ ] `[sonnet]` esp-hal SDMMC, 4-bit (check SD power against the pin
+- [x] `[sonnet]` esp-hal SDMMC, 4-bit (check SD power against the pin
   table first: esp-hal assumes LDO4). SPI mode with `sdspi` only if it fails. The `embedded-fatfs` stack stays the same.
 
 **Milestone:** the log lists `/PHOTOS` and `/ROMS` (`[HUMAN]` puts a card
 in with those folders).
+✅ 2026-12-10: 4-bit at 40 MHz, raw read 14.1 MB/s (ESP-IDF build: 2.2 MB/s,
+1-bit), FAT mounted, root lists PHOTOS, ROMS, UPDATE. esp-hal 1.3.0 bug
+worked around in `sd.rs`: its 4-descriptor IDMAC ring refill reads OWN bits
+through the L2 cache without invalidating, so transfers over 16 KiB fail;
+we split transfers to fit the ring. Worth an upstream issue.
 
 ### 8. Audio
 - [ ] `[sonnet]` ES8311 setup over I2C, I2S playback, amp enable.
