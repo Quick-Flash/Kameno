@@ -438,8 +438,10 @@ pub async fn run(
         if slices >= MAX_SLICES {
             warn!("gba: frame interval exceeded guest-cycle budget");
         }
-        // The render task draws this frame while the next one is emulated.
-        if option_env!("SUPREN_GBA_NO_RENDER").is_none() {
+        // The render task draws this frame while the next one is emulated,
+        // unless it looks the same as the last one drawn (often more than
+        // half the frames): that picture stays on screen.
+        if option_env!("SUPREN_GBA_NO_RENDER").is_none() && machine.picture_changed() {
             // If both renderers are busy (one drawing, one waiting), this
             // frame is not drawn: emulation never waits for them. Video
             // memory written meanwhile reaches them with their next frames.

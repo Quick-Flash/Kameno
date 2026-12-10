@@ -5,7 +5,7 @@
 use super::WindowFlags;
 use super::consts::*;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Window {
     pub left: u8,
     pub right: u8,

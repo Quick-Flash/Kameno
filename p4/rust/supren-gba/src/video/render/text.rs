@@ -334,7 +334,7 @@ mod tests {
         let map = regs.bgcnt[0].screen_block() as usize;
         for row in 0..32 {
             for column in 0..32 {
-                let entry = (map + (row * 32 + column) * 2);
+                let entry = map + (row * 32 + column) * 2;
                 vram[entry..entry + 2].copy_from_slice(&(column as u16).to_le_bytes());
             }
         }

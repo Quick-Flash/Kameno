@@ -21,7 +21,7 @@ pub enum ObjMapping {
     OneDimension,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DisplayControl {
     pub mode: u16,
     pub display_frame_select: u16,
@@ -127,7 +127,7 @@ impl GpuMemoryMappedIO for DisplayStatus {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct BgControl {
     pub priority: u16,
     pub character_base_block: u16,
@@ -192,7 +192,7 @@ impl BgControl {
 }
 
 bitfield! {
-    #[derive(Default, Copy, Clone)]
+    #[derive(Default, Copy, Clone, PartialEq)]
     pub struct RegMosaic(u16);
     impl Debug;
     u32;
@@ -203,7 +203,7 @@ bitfield! {
 }
 
 bitflags! {
-    #[derive(Default, Clone, Copy, Debug)]
+    #[derive(Default, Clone, Copy, Debug, PartialEq)]
     pub struct BlendFlags: u16 {
         const BG0 = 0b00000001;
         const BG1 = 0b00000010;
@@ -242,7 +242,7 @@ pub enum BlendMode: 2 {
 }
 }
 
-#[derive(Debug, Default, Copy, Clone)]
+#[derive(Debug, Default, Copy, Clone, PartialEq)]
 pub struct BlendControl {
     pub target1: BlendFlags,
     pub target2: BlendFlags,
@@ -263,7 +263,7 @@ impl GpuMemoryMappedIO for BlendControl {
     }
 }
 
-#[derive(Debug, Default, Copy, Clone)]
+#[derive(Debug, Default, Copy, Clone, PartialEq)]
 pub struct BlendAlpha {
     pub eva: u16,
     pub evb: u16,
@@ -283,7 +283,7 @@ impl GpuMemoryMappedIO for BlendAlpha {
 }
 
 bitflags! {
-    #[derive(Default, Clone, Copy, Debug)]
+    #[derive(Default, Clone, Copy, Debug, PartialEq)]
     pub struct WindowFlags: u16 {
         const BG0 = 0b00000001;
         const BG1 = 0b00000010;
