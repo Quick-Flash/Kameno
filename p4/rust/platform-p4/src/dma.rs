@@ -707,6 +707,9 @@ fn srm_channels_reset() {
     dma.in_conf0_ch(SRM_CH).reset();
     dma.out_color_convert_ch(SRM_CH).reset();
     dma.out_scramble_ch(SRM_CH).reset();
+    // The JPEG decoder converts color on this RX channel.
+    dma.in_color_convert_ch0().reset();
+    dma.in_scramble_ch0().reset();
     dma.out_peri_sel_ch(SRM_CH).reset();
     dma.in_peri_sel_ch(SRM_CH).reset();
     // SAFETY: all bits of the clear registers are valid.
@@ -781,6 +784,29 @@ impl Drop for SrmJob {
     fn drop(&mut self) {
         srm_channels_reset();
         if let Some(srm) = self.srm.take() {
+            critical_section::with(|cs| *SRM.borrow_ref_mut(cs) = Some(srm));
+        }
+    }
+}
+
+/// DMA2D channel 0 of both directions (the SRM's), lent to the JPEG
+/// decoder: RX channel 0 is the only one that reorders macro blocks and
+/// converts color. Taking it fails while a scale runs; dropping it resets
+/// the channels and gives them back.
+pub(crate) struct Channel0(Option<Srm<'static, Blocking>>);
+
+impl Channel0 {
+    pub(crate) fn take() -> Option<Self> {
+        let srm = critical_section::with(|cs| SRM.borrow_ref_mut(cs).take())?;
+        srm_channels_reset();
+        Some(Channel0(Some(srm)))
+    }
+}
+
+impl Drop for Channel0 {
+    fn drop(&mut self) {
+        srm_channels_reset();
+        if let Some(srm) = self.0.take() {
             critical_section::with(|cs| *SRM.borrow_ref_mut(cs) = Some(srm));
         }
     }

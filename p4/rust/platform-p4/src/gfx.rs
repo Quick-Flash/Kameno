@@ -232,11 +232,37 @@ pub enum JpegError {
     Decode(i32),
 }
 
-/// Decode the first `len` bytes of a JPEG input buffer to RGB565 on the CPU.
+/// Largest decoded picture accepted (~12 MP in RGB565).
+const JPEG_MAX_PIXELS: u32 = 12_600_000;
+
+/// Decode the first `len` bytes of a JPEG input buffer to RGB565: on the
+/// JPEG engine when it takes the picture, else on the CPU.
 pub fn decode_jpeg(input: &PsramBuf, len: usize) -> Result<Image, JpegError> {
-    /// Largest decoded picture accepted (~12 MP in RGB565).
-    const MAX_PIXELS: u32 = 12_600_000;
     let data = input.as_slice().get(..len).ok_or(JpegError::Header(-1))?;
+    match decode_jpeg_hardware(data) {
+        Ok(image) => return Ok(image),
+        Err(e) => log::info!("jpeg: decoding on the CPU ({e:?})"),
+    }
+    decode_jpeg_software(data)
+}
+
+/// [`decode_jpeg`] on the JPEG engine.
+pub fn decode_jpeg_hardware(data: &[u8]) -> Result<Image, crate::jpeg::Error> {
+    let header = crate::jpeg::parse(data)?;
+    let info = header.info();
+    if info.padded_width.saturating_mul(info.padded_height) > JPEG_MAX_PIXELS {
+        return Err(crate::jpeg::Error::Unsupported("too large"));
+    }
+    let mut image = Image::blank(info.padded_width, info.padded_height).ok_or(crate::jpeg::Error::Buffer)?;
+    crate::jpeg::decode(data, &header, image.pixels_mut())?;
+    image.width = info.width;
+    image.height = info.height;
+    Ok(image)
+}
+
+/// [`decode_jpeg`] on the CPU.
+pub fn decode_jpeg_software(data: &[u8]) -> Result<Image, JpegError> {
+    const MAX_PIXELS: u32 = JPEG_MAX_PIXELS;
     let mut decoder = JpegDecoder::new(ZCursor::new(data));
     decoder.decode_headers().map_err(|_| JpegError::Header(-1))?;
     let info = decoder.info().ok_or(JpegError::Header(-2))?;

@@ -22,6 +22,7 @@ pub mod ffi;
 pub mod gamepad;
 pub mod gfx;
 pub mod heap;
+pub mod jpeg;
 pub mod logger;
 pub mod net;
 pub mod offload;
