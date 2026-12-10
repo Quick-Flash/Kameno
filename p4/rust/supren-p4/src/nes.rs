@@ -68,6 +68,9 @@ pub static BUTTONS: AtomicU16 = AtomicU16::new(0);
 pub static RUNNING: AtomicBool = AtomicBool::new(false);
 pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 pub static FRAME_US_MAX: AtomicU32 = AtomicU32::new(0);
+/// Frames over the 16.7 ms budget (bench build only).
+#[cfg(feature = "bench")]
+pub static OVER_BUDGET: AtomicU32 = AtomicU32::new(0);
 
 /// Map logical buttons to the NES serial order.
 pub fn buttons_from(a: bool, b: bool, select: bool, start: bool, up: bool, down: bool, left: bool, right: bool) -> u16 {
@@ -482,7 +485,12 @@ pub async fn run(
         while LINE_TAIL.load(Ordering::Acquire) != LINE_HEAD.load(Ordering::Relaxed) {
             LINE_FREED.wait().await;
         }
-        worst = worst.max(platform::now_us().wrapping_sub(start) as u32);
+        let frame_time_us = platform::now_us().wrapping_sub(start) as u32;
+        worst = worst.max(frame_time_us);
+        #[cfg(feature = "bench")]
+        if frame_time_us > 16_700 {
+            OVER_BUDGET.fetch_add(1, Ordering::Relaxed);
+        }
         publish(slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
 
@@ -509,6 +517,9 @@ pub async fn run(
         if audio.play_frame(samples.get_mut(..n).unwrap_or(&mut []), start, frame_us).await.is_err() {
             warn!("nes: audio write failed");
         }
+        // A frame running late never waits on audio or the ring, so let the
+        // core's other tasks (those still pinned to it) run once a frame.
+        embassy_futures::yield_now().await;
 
         let now = platform::now_us();
         if now.wrapping_sub(window) >= 1_000_000 {

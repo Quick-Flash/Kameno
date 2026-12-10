@@ -29,6 +29,7 @@ SET_REQ, SET_RESP, SYNC_REQ, SYNC_RESP = 0x40, 0x41, 0x90, 0x91
 GET_ALL_SETTINGS_REQ, GET_ALL_INSTANCES_REQ, INSTANCE_CONTEXT = 0x70, 0x76, 0x77
 FLAG_UTF8 = 0x01
 START_GAME_REQ, START_GAME_RESP = 0xD6, 0xD7
+GET_TASK_STATS_REQ, TASK_STAT_FRAME = 0xC0, 0xC1
 TELEMETRY_NAMES = {0x8001: "uptime_ms", 0x8002: "frames", 0x8005: "cpu0_load_x10", 0x8006: "cpu1_load_x10",
                    0x8010: "gba_frames", 0x8011: "gba_emulation_us_avg", 0x8012: "gba_emulation_us_max",
                    0x8013: "pico8_frames", 0x8014: "pico8_frame_us_avg", 0x8015: "pico8_frame_us_max"}
@@ -335,6 +336,19 @@ def main():
         if t != START_GAME_RESP or payload != b"\x00":
             sys.exit(f"start failed: 0x{t:02x} {payload.hex()}")
         print(f"Started {sys.argv[3]}")
+    elif len(sys.argv) > 2 and sys.argv[2] == "tasks":
+        # Per task: core it last ran on, CPU %, polls, longest poll.
+        for t, payload in stream(link, GET_TASK_STATS_REQ, 6, GET_ALL_DONE):
+            if t != TASK_STAT_FRAME:
+                continue
+            core = payload[1]
+            i, fields = 2, []
+            for _ in range(5):
+                v, i = varint(payload, i)
+                fields.append(v)
+            n, i = varint(payload, i)
+            name = payload[i:i + n].decode(errors="replace")
+            print(f"  {name:20} core {core} cpu {fields[0] / 10:5.1f}% runs {fields[1]:8} max_poll {fields[4]} us")
     elif len(sys.argv) > 2 and sys.argv[2] == "settings":
         settings(link, sys.argv[3:])
 

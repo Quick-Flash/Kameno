@@ -22,6 +22,8 @@ gba-probe = []
 # Development: on the first boot with this build, stage the running image
 # through the upload path and install it with the rescue app (update.rs).
 update-selftest = []
+# Run each emulator for a minute and log BENCH lines (bench.rs).
+bench = []
 # Development: log a PC-sample histogram every ten seconds (pc_profile.rs).
 pc-profile = ["platform/pc-profile"]
 

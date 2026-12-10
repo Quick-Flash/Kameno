@@ -300,12 +300,11 @@ fn scale_into(
     if ow == 0 || oh == 0 || x >= dst_w || y >= dst_h {
         return false;
     }
-    // The PPA takes whole rows of the source, so only regions that span the
-    // buffer's full width, and a destination it can write whole.
-    if region.x == 0 && region.width == src.pic_w {
+    // The PPA reads the region's columns of each source row (a 2D block).
+    {
         let first = (region.y * src.pic_w) as usize;
         let rows = &src.pixels()[first..first + (rh * src.pic_w) as usize];
-        if crate::dma::srm_scale(rows, (src.pic_w, rh), dst, (dst_w, dst_h), x, y, scale16, turns_cw, mirror) {
+        if crate::dma::srm_scale(rows, (src.pic_w, rh), (region.x, rw), dst, (dst_w, dst_h), x, y, scale16, turns_cw, mirror) {
             return true;
         }
     }
@@ -335,12 +334,11 @@ async fn scale_into_async(
     if ow == 0 || oh == 0 || x >= dst_w || y >= dst_h {
         return false;
     }
-    // The PPA takes whole rows of the source, so only regions that span the
-    // buffer's full width, and a destination it can write whole.
-    if region.x == 0 && region.width == src.pic_w {
+    // The PPA reads the region's columns of each source row (a 2D block).
+    {
         let first = (region.y * src.pic_w) as usize;
         let rows = &src.pixels()[first..first + (rh * src.pic_w) as usize];
-        if crate::dma::srm_scale_async(rows, (src.pic_w, rh), dst, (dst_w, dst_h), x, y, scale16, turns_cw, mirror).await {
+        if crate::dma::srm_scale_async(rows, (src.pic_w, rh), (region.x, rw), dst, (dst_w, dst_h), x, y, scale16, turns_cw, mirror).await {
             return true;
         }
     }

@@ -27,6 +27,9 @@ use crate::files::SaveName;
 pub static RUNNING: AtomicBool = AtomicBool::new(false);
 pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 pub static FRAME_US_MAX: AtomicU32 = AtomicU32::new(0);
+/// Frames over the 33.3 ms budget (bench build only).
+#[cfg(feature = "bench")]
+pub static OVER_BUDGET: AtomicU32 = AtomicU32::new(0);
 /// Average time of a frame over the last 300 (interpreter, picture, sound).
 pub static FRAME_US_AVG: AtomicU32 = AtomicU32::new(0);
 /// PICO screen snapshots that could not acquire a reusable RGB565 picture.
@@ -304,6 +307,10 @@ pub async fn run(
                 }
             }
         }
+        #[cfg(feature = "bench")]
+        if elapsed > 33_300 {
+            OVER_BUDGET.fetch_add(1, Ordering::Relaxed);
+        }
         stats = (
             stats.0 + 1,
             stats.1 + u64::from(elapsed),
@@ -355,6 +362,8 @@ pub async fn run(
         {
             warn!("pico8: audio write failed");
         }
+        // A late frame never waits on audio: let pinned tasks run.
+        embassy_futures::yield_now().await;
         if AUTOPLAY && autoplay_limit == Some(frame) {
             info!("pico8: autoplay finished after {frame} frames");
             output.pause();

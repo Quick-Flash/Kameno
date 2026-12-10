@@ -14,6 +14,8 @@ extern crate alloc;
 
 #[cfg(feature = "sched-probe")]
 mod sched_probe;
+#[cfg(feature = "bench")]
+mod bench;
 mod board_settings;
 mod chime;
 mod controller;
@@ -60,7 +62,12 @@ pub fn core_entry(core: u32) -> ! {
     } else {
         #[cfg(feature = "pc-profile")]
         platform::profile::bind_this_core();
-        EXECUTOR1.init(Executor::new_for_core(1)).run(|_| {})
+        EXECUTOR1.init(Executor::new_for_core(1)).run(|_spawner| {
+            // Pinned to core 1: a long poll on core 0 must not hide itself
+            // by starving its own profiler.
+            #[cfg(feature = "pc-profile")]
+            crate::task_stats::spawn(_spawner, "pc_profile", pc_profile::run().unwrap());
+        })
     }
 }
 
@@ -71,8 +78,6 @@ async fn boot(spawner: Spawner) {
     crate::task_stats::spawn(spawner, "load_monitor", load_monitor().unwrap());
     #[cfg(feature = "update-selftest")]
     update::selftest::spawn(spawner);
-    #[cfg(feature = "pc-profile")]
-    crate::task_stats::spawn(spawner, "pc_profile", pc_profile::run().unwrap());
     // Settings registry (same storage engine as the RP2350 firmware).
     match tasks::storage::init_storage().await {
         Ok(()) => info!("settings: registry loaded (schema hash {:08x})", board_settings::SCHEMA_HASH),
@@ -99,6 +104,8 @@ async fn boot(spawner: Spawner) {
         chime::spawn(spawner);
         crate::task_stats::spawn(spawner, "protocol_task", protocol_task().unwrap());
         wifi_probe::spawn(spawner);
+        #[cfg(feature = "bench")]
+        crate::task_stats::spawn(spawner, "bench", bench::run().unwrap());
     }
 }
 

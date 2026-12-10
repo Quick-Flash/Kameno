@@ -40,6 +40,9 @@ pub static JIT_RANGES: [(AtomicU32, AtomicU32); 8] = [const { (AtomicU32::new(0)
 #[allow(dead_code)] // read only by the pc-profile feature
 pub static JIT_ACTIVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 pub static FRAME_US_MAX: AtomicU32 = AtomicU32::new(0);
+/// Frames over the 16.7 ms budget (bench build only).
+#[cfg(feature = "bench")]
+pub static OVER_BUDGET: AtomicU32 = AtomicU32::new(0);
 /// Emulation time per frame over the last 300 frames (excluding publishing).
 pub static EMULATION_US_AVG: AtomicU32 = AtomicU32::new(0);
 pub static EMULATION_US_MAX: AtomicU32 = AtomicU32::new(0);
@@ -431,7 +434,12 @@ pub async fn run(
             }
         }
         let now = platform::now_us();
-        worst = worst.max(now.wrapping_sub(start) as u32);
+        let frame_time_us = now.wrapping_sub(start) as u32;
+        worst = worst.max(frame_time_us);
+        #[cfg(feature = "bench")]
+        if frame_time_us > 16_700 {
+            OVER_BUDGET.fetch_add(1, Ordering::Relaxed);
+        }
         // The slowest frame's work, to see what made it slow.
         let work_now = machine.work();
         #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]

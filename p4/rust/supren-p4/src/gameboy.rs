@@ -33,6 +33,9 @@ pub static JOYPAD: AtomicU8 = AtomicU8::new(0xff);
 pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 /// Worst `run_frame` time in the last second, microseconds.
 pub static FRAME_US_MAX: AtomicU32 = AtomicU32::new(0);
+/// Frames over the 16.7 ms budget (bench build only).
+#[cfg(feature = "bench")]
+pub static OVER_BUDGET: AtomicU32 = AtomicU32::new(0);
 /// A game is running (the renderer shows it).
 pub static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -352,7 +355,12 @@ pub async fn run(
         gb.host.slot = SLOTS.writer_slot();
         let start = platform::now_us();
         gb.run_frame();
-        worst = worst.max(platform::now_us().wrapping_sub(start) as u32);
+        let frame_time_us = platform::now_us().wrapping_sub(start) as u32;
+        worst = worst.max(frame_time_us);
+        #[cfg(feature = "bench")]
+        if frame_time_us > 16_700 {
+            OVER_BUDGET.fetch_add(1, Ordering::Relaxed);
+        }
         SLOTS.publish(gb.host.slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
 
@@ -372,6 +380,8 @@ pub async fn run(
         if audio.play_frame(&mut samples, start, crate::chime::DISPLAY_FRAME_US).await.is_err() {
             warn!("gb: audio write failed");
         }
+        // A late frame never waits on audio: let pinned tasks run.
+        embassy_futures::yield_now().await;
 
         let now = platform::now_us();
         if now.wrapping_sub(window) >= 1_000_000 {

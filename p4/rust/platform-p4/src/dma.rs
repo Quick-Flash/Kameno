@@ -796,10 +796,16 @@ impl Drop for SrmJob {
 ///
 /// The PPA writes back and then invalidates the whole of `dst`, so it must be
 /// a multiple of 128 bytes long at a 128-byte aligned address.
+/// `crop` is the source columns to use, `(first, count)`: the DMA reads that
+/// block of each `src_size.0`-wide row.
 fn srm_start(
-    src: &[u16], src_size: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8, mirror: bool,
+    src: &[u16], src_size: (u32, u32), crop: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8, mirror: bool,
 ) -> Option<SrmJob> {
     let (sw, sh) = src_size;
+    let (cx, cw) = crop;
+    if cw == 0 || cx.checked_add(cw).is_none_or(|end| end > sw) {
+        return None;
+    }
     let (dw, dh) = dst_size;
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 || sw > 0x3fff || sh > 0x3fff || dw > 0x3fff || dh > 0x3fff {
         return None;
@@ -807,7 +813,7 @@ fn srm_start(
     if !(1..256 * 16).contains(&scale16) || src.len() < (sw * sh) as usize || dst.len() < (dw * dh) as usize {
         return None;
     }
-    let (uw, uh) = (sw * scale16 / 16, sh * scale16 / 16);
+    let (uw, uh) = (cw * scale16 / 16, sh * scale16 / 16);
     let (ow, oh) = if turns_cw % 2 == 1 { (uh, uw) } else { (uw, uh) };
     // The PPA writes 2x2 blocks: an odd size or offset could spill a pixel
     // past the region. Output sizes are 13 bits.
@@ -897,7 +903,7 @@ fn srm_start(
     // SAFETY: the descriptors are only used here, by one job at a time (the
     // job holds the engine), and the hardware is idle.
     let descs = unsafe { &mut *(&raw mut SRM_DESCS) };
-    descs.0 = [descriptor(src_addr, src_size, src_size, (0, 0)), descriptor(dst_addr, dst_size, (2, 2), (x, y))];
+    descs.0 = [descriptor(src_addr, src_size, (cw, sh), (cx, 0)), descriptor(dst_addr, dst_size, (2, 2), (x, y))];
     // SAFETY: the buffers stay untouched until the job ends and the
     // descriptors are alone in their cache lines; writing back only makes
     // memory current.
@@ -927,20 +933,20 @@ fn srm_start(
 /// Scale on the PPA, waiting for it on the CPU. See [`srm_start`]; false if
 /// nothing was drawn.
 pub(crate) fn srm_scale(
-    src: &[u16], src_size: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
+    src: &[u16], src_size: (u32, u32), crop: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
     mirror: bool,
 ) -> bool {
-    let ok = srm_start(src, src_size, dst, dst_size, x, y, scale16, turns_cw, mirror).is_some_and(SrmJob::wait_blocking);
+    let ok = srm_start(src, src_size, crop, dst, dst_size, x, y, scale16, turns_cw, mirror).is_some_and(SrmJob::wait_blocking);
     count(if ok { SRM_OK } else { SRM_FAIL });
     ok
 }
 
 /// [`srm_scale`], yielding to other tasks while the PPA runs.
 pub(crate) async fn srm_scale_async(
-    src: &[u16], src_size: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
+    src: &[u16], src_size: (u32, u32), crop: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
     mirror: bool,
 ) -> bool {
-    let ok = match srm_start(src, src_size, dst, dst_size, x, y, scale16, turns_cw, mirror) {
+    let ok = match srm_start(src, src_size, crop, dst, dst_size, x, y, scale16, turns_cw, mirror) {
         Some(job) => job.wait().await,
         None => false,
     };
