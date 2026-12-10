@@ -366,6 +366,11 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   VRAM, palette, frame buffer) is boxed on the heap, which is all PSRAM.
   Profile on the board first (`pc-profile` + `bench`); likely fix is
   moving the hot state (VRAM, palette, OAM, row buffers) to internal RAM.
+  Internal RAM budget (ELF, 2026-12-10): app RAM is 0x4FF40000-0x4FFAE000
+  (~440 KB): code+data+bss ~324 KB, core 0 stack 116 KB fills the rest;
+  0x4FF00000-0x4FF40000 is the 256 KB L2 cache. So VRAM (96 KB) only fits
+  by shrinking stacks; palette and OAM (~2 KB) fit. Alternative lever: a
+  larger L2 cache (helps every PSRAM-heavy path). Both need measuring.
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
