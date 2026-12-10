@@ -16,6 +16,7 @@ bringup = []
 sched-probe = []
 # Forwarded to supren-p4.
 gba-jit = ["supren-p4/gba-jit"]
+jit-check = ["supren-p4/jit-check"]
 gba-probe = ["supren-p4/gba-probe"]
 bench = ["supren-p4/bench"]
 pc-profile = ["supren-p4/pc-profile"]
