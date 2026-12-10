@@ -189,7 +189,7 @@ tier tag and a **done when** check.
   value or "not found".
 
 ### 2. First boot
-- [ ] `[haiku]` Update `spikes/p4-hello` to the current esp-hal,
+- [x] `[haiku]` Update `spikes/p4-hello` to the current esp-hal,
   esp-rtos and `esp-bootloader-esp-idf` releases. Done when: it builds with
   no warnings.
 - [ ] `[sonnet]` Make it log from both cores (esp-rtos second-core start)
