@@ -101,7 +101,7 @@ async fn renderer() {
             for first in (0..HEIGHT as usize).step_by(LINES_PER_POLL) {
                 let chunk = platform::now_us();
                 let (cycles, retired) = counters();
-                job.render_lines_rgb565(first..first + LINES_PER_POLL, drawing.image.pixels_mut());
+                job.render_lines_rgb565(first..first + LINES_PER_POLL, drawing.image.pixel_pairs_mut());
                 let (cycles_after, retired_after) = counters();
                 work.0 += u64::from(cycles_after.wrapping_sub(cycles));
                 work.1 += u64::from(retired_after.wrapping_sub(retired));
@@ -226,7 +226,7 @@ fn render_bench(machine: &mut Machine, frame: u32) {
         while machine.run(SLICE_CYCLES) != RunResult::FrameReady {}
         machine.hand_off_frame(&mut job);
     }
-    let mut out = alloc::vec![0u16; (WIDTH * HEIGHT) as usize];
+    let mut out = alloc::vec![0u32; (WIDTH * HEIGHT / 2) as usize];
     for round in 0..15 {
         let start = platform::now_us();
         let (cycles, retired) = counters();

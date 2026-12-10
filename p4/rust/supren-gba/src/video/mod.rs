@@ -364,18 +364,19 @@ impl FrameRenderer {
     }
 
     /// Draw `lines` like [`render_lines`](Self::render_lines) and store
-    /// them in `out` (240×160, row-major) as RGB565 with red in the high
-    /// bits, the usual display format, each row converted while it is hot.
-    pub fn render_lines_rgb565(&mut self, lines: core::ops::Range<usize>, out: &mut [u16]) {
+    /// them in `out` (240×160, row-major, two pixels a word with the left
+    /// one in the low half) as RGB565 with red in the high bits, the usual
+    /// display format, each row converted while it is hot.
+    pub fn render_lines_rgb565(&mut self, lines: core::ops::Range<usize>, out: &mut [u32]) {
+        const PAIRS: usize = DISPLAY_WIDTH / 2;
         // One row buffer stays in the cache; the full frame buffer is skipped.
         self.renderer.row_only = true;
         for line in lines {
             self.render_lines(line..line + 1);
-            let Some(target) = out.get_mut(line * DISPLAY_WIDTH..(line + 1) * DISPLAY_WIDTH) else { break };
-            for (target, colors) in target.chunks_exact_mut(2).zip(self.renderer.row.chunks_exact(2)) {
-                let pair = rgb565_pair(u32::from(colors[0]) | u32::from(colors[1]) << 16);
-                target[0] = pair as u16;
-                target[1] = (pair >> 16) as u16;
+            let Some(target) = out.get_mut(line * PAIRS..(line + 1) * PAIRS) else { break };
+            // One store per pair: the target is usually uncached memory.
+            for (target, colors) in target.iter_mut().zip(self.renderer.row.chunks_exact(2)) {
+                *target = rgb565_pair(u32::from(colors[0]) | u32::from(colors[1]) << 16);
             }
         }
     }
