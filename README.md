@@ -8,6 +8,8 @@ transmitter firmware for the RP2350. It keeps Supren's SMP Embassy scheduler,
 protocol, settings system, render, game and emulator crates, and build
 discipline.
 
+**Current plan: [PLAN.md](PLAN.md)**
+
 ## Status
 - `p4/`: the ESP32-P4 build. Today ESP-IDF (C) owns boot and drivers, with
   the Rust app on top (see `p4/README.md` and `docs/esp32p4-port-plan.md`).
