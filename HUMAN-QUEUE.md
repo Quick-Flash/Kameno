@@ -17,16 +17,21 @@ Items from PLAN.md that need the user. Newest summary on top.
 - [ ] **Copy the factory flash backup somewhere safe.**
   `p4-backup/waveshare7b-factory.bin` (32 MB, not in git). See
   `p4-backup/README.md` for its hash and how to restore it.
-- [ ] **Step 4: look at the screen and touch it** (one check, about a minute).
-  Press RESET (or replug) and watch from boot:
-  1. Eight vertical color bars, left to right: white, yellow, cyan, green,
-     magenta, red, blue, black, with a thin white frame around the edge.
-     The bars scroll for about 2 s. Check the colors are in that order
-     (if red and blue swap, the RGB order is wrong) and the frame touches
-     all four edges.
-  2. The backlight dims to about 10 % and back up to full (about 2 s).
-     Full brightness should be really bright, and 10 % clearly dim.
-  3. The screen goes dark grey. Draw with a finger: white squares
-     should appear right under it, including near all four corners (if
-     they show up mirrored, touch x/y mirroring is wrong).
+- [ ] **Step 4: look at the screen and touch it** (a few minutes).
+  The board runs the real Kameno app now (on bare esp-hal). Press RESET
+  (or replug) and check:
+  1. The Kameno home screen appears and looks right: colours natural (if
+     reds look blue, the RGB order is wrong), nothing shifted or cut off at
+     the edges, no flicker or tearing.
+  2. Tap around: buttons react where your finger is, including near all
+     four corners (if taps land mirrored, touch x/y mirroring is wrong).
+  3. Open settings and move the backlight setting: the screen should go
+     clearly dim at the low end and very bright at the top.
+  Settings won't be saved yet, sound is off, and SD/USB/Wi-Fi aren't
+  hooked up yet: those are later steps, not faults.
+  Optional, a quicker visual test pattern: in `p4/rust`, run
+  `cargo build -p kameno-p4 --release -Zbuild-std=core,alloc --features bringup`
+  and flash it. It shows colour bars (white, yellow, cyan, green, magenta,
+  red, blue, black from left to right), sweeps the backlight, then paints
+  squares where you touch.
   Tell me what you saw, especially anything off.
