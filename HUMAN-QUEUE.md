@@ -72,3 +72,11 @@ supren-gui, backup copy, git host).
   lines. It now runs at 60 fps; the scanline hand-off was rewritten for it.
 - [ ] **Photos check.** Let the slideshow run through a few photos from
   /PHOTOS: colours right, not stretched, transitions clean.
+- [ ] **Decide: pull the GBA translator forward?** GBA (Emerald) runs at
+  ~30 fps on the interpreter, the same as the ESP-IDF build did without
+  its translator. Full speed needs two things, both bigger than step 9
+  planned: (1) the block translator (`gba-jit`) ported off ESP-IDF's
+  MMU/heap calls to pure Rust (esp-hal leaves PSRAM executable, so it may
+  need only a cache sync), and (2) the GBA renderer, which takes ~25 ms a
+  frame on its own core. PLAN.md lists the translator under Later. Say
+  "do it" and I'll plan both as step 10; otherwise GBA stays at ~30 fps.
