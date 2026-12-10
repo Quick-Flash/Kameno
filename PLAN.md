@@ -269,16 +269,18 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 **Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
 
 ### 5. Storage and settings
-- [ ] `[sonnet]` Partition table with a storage partition. Flash it with
+- [x] `[sonnet]` Partition table with a storage partition. Flash it with
   `espflash --partition-table`. Done when: `espflash partition-table` shows it.
-- [ ] `[sonnet]` `sequential-storage` on that partition through
+- [x] `[sonnet]` `sequential-storage` on that partition through
   `esp_hal::flash` or `FlashRegion` (not the deprecated `esp-storage`). Done when: a boot counter increments across resets
   (agent resets with `espflash reset`).
 
 **Milestone:** a setting survives a reboot (checked from the log).
+✅ 2026-12-10: `slide_seconds=17` set over the protocol, read back as 17
+after a reset. Partition subtype is `undefined` (espflash rejects 0x40).
 
 ### 6. USB protocol
-- [ ] `[sonnet]` Protocol over USB-Serial-JTAG (the "USB" Type-C). Logs
+- [x] `[sonnet]` Protocol over USB-Serial-JTAG (the "USB" Type-C). Logs
   and panics move to UART0 (the CH343 Type-C,
   `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00`) so the
   two don't mix; flashing stays on USB-Serial-JTAG. The Type-A port is
@@ -286,6 +288,8 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 
 **Milestone:** `p4/tools/protocol_ping.py` succeeds; `[HUMAN]` `supren-gui`
 loads settings.
+✅ 2026-12-10 (script part): ping, settings get/set, `ls /ROMS`, `start`
+all work. Known: the first request after a boot sometimes gets no reply.
 
 ### 7. SD card
 - [x] `[sonnet]` esp-hal SDMMC, 4-bit (check SD power against the pin
