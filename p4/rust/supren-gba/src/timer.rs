@@ -54,6 +54,16 @@ impl Timer {
         }
     }
 
+    /// Whether this timer counts the previous timer's overflows.
+    pub(crate) fn counts_overflows(&self) -> bool {
+        self.enabled() && self.cascades()
+    }
+
+    /// Cycles from one overflow to the next.
+    pub(crate) fn period(&self) -> u64 {
+        (0x1_0000 - u64::from(self.reload)) << self.prescaler_shift()
+    }
+
     pub(crate) fn cycles_until_overflow(&self) -> Option<u64> {
         (self.enabled() && !self.cascades())
             .then(|| ((0x1_0000 - u64::from(self.counter)) << self.prescaler_shift()) - self.phase)
