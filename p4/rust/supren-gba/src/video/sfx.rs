@@ -9,7 +9,7 @@
 //! layer bit masks with the window decided once per scanline.
 
 use super::regs::*;
-use super::render::text::text_bg_pixels;
+use super::render::text::{Covered, text_bg_behind, text_bg_pixels};
 use super::*;
 
 /// Layer bits, as used by BLDCNT and the window control registers.
@@ -175,15 +175,41 @@ impl Renderer {
         let row = output_row(&mut self.frame_buffer, &mut self.row, self.row_only, y);
         row.fill(backdrop);
         let objects = self.regs.dispcnt.enable_obj;
-        for &(priority, bg) in backgrounds.iter().rev() {
-            text_bg_pixels(&self.regs, &self.vram, &self.palette_ram, bg, |x, color| {
-                if let Some(pixel) = row.get_mut(x) {
-                    *pixel = color;
-                    if objects {
-                        front[x] = priority as u8;
+        let horizontal_mosaic = self.regs.mosaic.bg_hsize() != 0;
+        if backgrounds.iter().any(|&(_, bg)| self.regs.bgcnt[bg].mosaic && horizontal_mosaic) {
+            for &(priority, bg) in backgrounds.iter().rev() {
+                text_bg_pixels(&self.regs, &self.vram, &self.palette_ram, bg, |x, color| {
+                    if let Some(pixel) = row.get_mut(x) {
+                        *pixel = color;
+                        if objects {
+                            front[x] = priority as u8;
+                        }
                     }
+                });
+            }
+        } else {
+            // Front to back: each pixel is painted once, by the front-most
+            // opaque background, and tiles already hidden are skipped.
+            let mut covered = Covered::new();
+            for &(priority, bg) in backgrounds.iter() {
+                let line = if self.regs.bgcnt[bg].mosaic {
+                    let block_h = self.regs.mosaic.bg_vsize() + 1;
+                    y as u32 / block_h * block_h
+                } else {
+                    y as u32
+                };
+                text_bg_behind(&self.regs, &self.vram, &self.palette_ram, bg, line, &mut covered, |x, color| {
+                    if let Some(pixel) = row.get_mut(x) {
+                        *pixel = color;
+                        if objects {
+                            front[x] = priority as u8;
+                        }
+                    }
+                });
+                if covered.full() {
+                    break;
                 }
-            });
+            }
         }
         if objects {
             for ((pixel, &front), object) in row.iter_mut().zip(front.iter()).zip(self.obj_buffer.iter()) {
