@@ -9,7 +9,7 @@ use crate::arm7tdmi::{
     memory::{Addr, BusIO, MemoryAccess, MemoryInterface},
 };
 use crate::audio::Audio;
-use crate::dma::{Channel, Trigger};
+use crate::dma::{Channel, Transfer, Trigger};
 use crate::ram::{Ram, Words, word_bytes, zeroed_words};
 use crate::rtc::{self, Rtc};
 use crate::save::{Save, SaveType};
@@ -135,6 +135,10 @@ pub struct GameBoyAdvance<R: AsRef<[u32]>, I: Words<IWRAM_WORDS> = Box<[u32; IWR
     /// Block translator, when enabled (see `enable_jit`).
     #[cfg(feature = "jit")]
     jit: Option<Box<crate::jit::runtime::Runtime>>,
+    /// The next address of a straight run of code with no translation and
+    /// none allowed this frame: stepping on through it skips the lookup.
+    #[cfg(feature = "jit")]
+    jit_skip: u32,
 }
 
 /// Machine state at the end of a loop iteration. Two equal snapshots with
@@ -206,6 +210,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             last_loop: None,
             #[cfg(feature = "jit")]
             jit: None,
+            #[cfg(feature = "jit")]
+            jit_skip: 1,
         })
     }
 
@@ -751,16 +757,38 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
     }
 
+    /// Run the highest-priority DMA channel for one unit, and on while
+    /// nothing else can happen: before the next event, with plain memory on
+    /// both sides (no I/O, save or BIOS), no other channel can start or
+    /// preempt it and nothing reads the time.
     fn dma_step(&mut self) -> bool {
         if self.dma_active == 0 {
             return false;
         }
-        self.work.dma_units = self.work.dma_units.wrapping_add(1);
         let index = self.dma_active.trailing_zeros() as usize;
-        let Some(transfer) = self.dma[index].transfer() else {
+        let Some(mut transfer) = self.dma[index].transfer() else {
             self.refresh_dma_channel(index);
             return false;
         };
+        loop {
+            self.dma_unit(index, &transfer);
+            match self.dma[index].transfer() {
+                Some(next)
+                    if self.now() < self.next_event()
+                        && matches!(next.source >> 24, 2 | 3 | 5..=0xc)
+                        && matches!(next.destination >> 24, 2 | 3 | 5..=7) =>
+                {
+                    transfer = next
+                }
+                _ => break,
+            }
+        }
+        self.refresh_dma_channel(index);
+        true
+    }
+
+    fn dma_unit(&mut self, index: usize, transfer: &Transfer) {
+        self.work.dma_units = self.work.dma_units.wrapping_add(1);
         let access = if transfer.sequential {
             MemoryAccess::Seq
         } else {
@@ -787,11 +815,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             }
             self.store_16(transfer.destination, self.dma_latch as u16, access);
         }
-        if self.dma[index].finish(&transfer) {
+        if self.dma[index].finish(transfer) {
             self.irq_flags |= 1 << (8 + index);
         }
-        self.refresh_dma_channel(index);
-        true
     }
 
     fn read_io(&mut self, address: Addr) -> u16 {

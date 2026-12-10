@@ -364,11 +364,25 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             return false;
         }
         let pc = self.cpu.get_next_pc();
+        let thumb = self.cpu.cpsr.state() == CpuState::THUMB;
+        let size = if thumb { 2 } else { 4 };
+        if pc == self.jit_skip {
+            // Still in that straight run. A block starting inside it is
+            // entered after the next branch instead.
+            self.jit_skip = pc.wrapping_add(size);
+            return false;
+        }
         if !translatable(pc) {
             return false;
         }
-        let thumb = self.cpu.cpsr.state() == CpuState::THUMB;
-        if self.jit.as_ref().is_none_or(|jit| jit.paused || !jit.can_run(key(pc, thumb))) {
+        let Some(jit) = self.jit.as_ref() else {
+            return false;
+        };
+        if jit.paused {
+            return false;
+        }
+        if !jit.can_run(key(pc, thumb)) {
+            self.jit_skip = pc.wrapping_add(size);
             return false;
         }
         let Some(mut jit) = self.jit.take() else {
