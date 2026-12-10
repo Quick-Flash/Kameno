@@ -47,6 +47,19 @@ gameplay); per-task CPU with `p4/tools/protocol_ping.py <port> tasks`.
 
 ## Open items
 
+- [ ] **Copy Emerald to the PC for renderer work.** Put
+  `Pokemon - Emerald Version _USA_ Europe_.gba` (from the SD card's /ROMS)
+  somewhere on this PC and tell me the path. The GBA renderer (which drops
+  about half the frames) can then be profiled and sped up on the PC with
+  the existing `render-profile` harness. Not committed to git.
+- [ ] **Celeste stage 4: slowdown and audio crackle.** I can't reach stage
+  4 myself. When you can, start Celeste, tell me, and play stage 4 for a
+  minute while I record the log.
+- [ ] **Decide: hardware JPEG decoding now?** Photos take ~1.5 s each to
+  decode in software. The P4's hardware decoder needs a new pure-Rust
+  driver (esp-hal has none); PLAN.md lists it under Later. Say "do it" to
+  pull it forward.
+
 - [ ] **Step 0: pick a git host** and add it as a remote. Skipped for now
   by choice; commits stay local.
 - [ ] **Copy the factory flash backup somewhere safe.**
