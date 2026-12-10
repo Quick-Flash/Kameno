@@ -163,12 +163,15 @@ impl Renderer {
                         continue;
                     }
 
-                    let ix = (screen_x - screen_x % mosaic_w).max(ref_x) - (ref_x + half_width);
+                    // `screen_x >= ref_x` here, so without mosaic no divide.
+                    let sample_x = if mosaic_w == 1 { screen_x } else { (screen_x - screen_x % mosaic_w).max(ref_x) };
+                    let ix = sample_x - (ref_x + half_width);
                     let transformed_x = (affine_matrix.pa * ix + affine_matrix.pb * iy) >> 8;
                     let transformed_y = (affine_matrix.pc * ix + affine_matrix.pd * iy) >> 8;
                     let texture_x = transformed_x + obj_w / 2;
                     let texture_y = transformed_y + obj_h / 2;
                     if texture_x >= 0 && texture_x < obj_w && texture_y >= 0 && texture_y < obj_h {
+                        let (texture_x, texture_y) = (texture_x as u32, texture_y as u32);
                         let tile_x = texture_x % 8;
                         let tile_y = texture_y % 8;
                         let tile_addr = tile_base

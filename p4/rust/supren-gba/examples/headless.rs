@@ -81,6 +81,7 @@ fn main() -> Result<(), Error> {
     let mut jit = false;
     let mut bench_input = false;
     let mut frame_log = false;
+    let mut render_times = false;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{} needs a value", arg.display()));
@@ -105,10 +106,11 @@ fn main() -> Result<(), Error> {
             Some("--jit") => jit = true,
             Some("--bench-input") => bench_input = true,
             Some("--frame-log") => frame_log = true,
+            Some("--render-times") => render_times = true,
             _ => positional.push(arg),
         }
     }
-    let usage = "usage: headless ROM FRAMES OUTPUT [BIOS] [--keys SCRIPT] [--dump N,..] [--save FILE] [--audio FILE] [--time UNIX]";
+    let usage = "usage: headless ROM FRAMES OUTPUT [BIOS] [--keys SCRIPT] [--dump N,..] [--save FILE] [--audio FILE] [--time UNIX] [--render-times]";
     let (rom, frames, output, boot) = match positional.as_slice() {
         [rom, frames, output] => (rom, frames, output, Boot::Cartridge),
         [rom, frames, output, bios] => {
@@ -171,7 +173,11 @@ fn main() -> Result<(), Error> {
         }
         if let Some(renderer) = &mut deferred {
             machine.hand_off_frame(renderer);
+            let start = std::time::Instant::now();
             renderer.render();
+            if render_times {
+                println!("render {frame} {} us", start.elapsed().as_micros());
+            }
         }
         if frame_log {
             let pixels = deferred.as_ref().map_or(machine.frame(), FrameRenderer::frame);
