@@ -248,12 +248,20 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 - [x] `[sonnet]` GT911 driver (I2C, polled: INT isn't wired to a GPIO;
   reset GPIO23; mirror x and y). Done when:
   touch points are logged while the user touches the screen (`[HUMAN]`).
-- [ ] `[lead]` PSRAM throughput may be low (above). esp-hal sets hex mode,
-  250 MHz from MPLL 500 MHz, and logs no clock error; no published P4
-  figure to compare (searched 2026-12-10). Next: run the same fill/read
-  benchmark under ESP-IDF on this board (a throwaway measurement, not
-  shipped; ESP-IDF isn't installed here: `[HUMAN]` OK queued), then compare MSPI timing and L2 cache setup. Done when: the
-  esp-hal number is within ~20 % of ESP-IDF's, or the gap's cause is known.
+- [x] `[lead]` PSRAM throughput. **Not an esp-hal problem:** the CrowPanel
+  under ESP-IDF measured the same (CPU full-screen fill 18 ms, PSRAM copy
+  27 ms; `docs/esp32p4-port-plan.md`), and we're slightly faster (17 / 24 ms,
+  PSRAM now 250 MHz). The CPU reaches PSRAM through the cache one line at a
+  time and waits for each miss, so CPU loops are latency-bound, far below the
+  ~1 GB/s bus. Fix as on the CrowPanel: bulk pixel work goes to DMA and PPA
+  (next task).
+- [ ] `[sonnet]` Hardware copies and fills in `platform-p4`: `dma.rs`
+  (`DmaCopier`, `RectCopier`) on esp-hal's AXI-GDMA `Mem2Mem` (async), and
+  `FrameBuffer` blits/scaling on the PPA SRM engine (`esp_hal::ppa`). esp-hal
+  has no PPA fill: fill large areas by DMA, with every descriptor pointing at
+  one pre-filled source block. Benchmark on the board against the CPU
+  numbers above and the CrowPanel's (PPA fill 3.6 ms, DMA copy 8.9 ms).
+  Done when: full-screen fill and copy each under 10 ms with scanout running.
 
 **Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
 

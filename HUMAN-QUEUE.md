@@ -30,10 +30,3 @@ Items from PLAN.md that need the user. Newest summary on top.
      should appear right under it, including near all four corners (if
      they show up mirrored, touch x/y mirroring is wrong).
   Tell me what you saw, especially anything off.
-- [ ] **Question: install ESP-IDF for one PSRAM benchmark?** PSRAM
-  throughput under esp-hal looks low (fill 69 MB/s, sequential read
-  74 MB/s with the display running) but no published P4 number exists to
-  compare. Running the same test under ESP-IDF on this board would settle
-  it. ESP-IDF v6.1 isn't installed here (`~/esp` is missing; about 2-3 GB).
-  The benchmark is a throwaway, not part of the firmware. OK to install,
-  or skip it for now?
