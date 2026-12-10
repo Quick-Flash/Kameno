@@ -137,6 +137,19 @@ pub enum Request {
     Save { name: SaveName, buf: SaveBuf, write: bool },
     /// Delete, make a directory or rename (the protocol's file requests).
     Op(FileOp),
+    /// Read part of a file (the protocol's file reads).
+    Read { path: Path, offset: u32 },
+}
+
+/// Most bytes one `read` returns: what fits a protocol frame.
+pub const READ_MAX: usize = 224;
+
+/// Part of a file: `data[..len]` at the requested offset of a `total`-byte
+/// file.
+pub struct ReadReply {
+    pub total: u32,
+    pub len: usize,
+    pub data: [u8; READ_MAX],
 }
 
 /// A change to the card's files, as the RP2350's `sd_card` task makes them.
@@ -308,6 +321,7 @@ static FREE_INIT: AtomicBool = AtomicBool::new(false);
 static UPLOAD_RESULT: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static REPLIES: Channel<CriticalSectionRawMutex, ListReply, 1> = Channel::new();
 static SAVE_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
+static READ_DONE: Channel<CriticalSectionRawMutex, Result<ReadReply, supren_protocol::messages::ErrorCode>, 1> = Channel::new();
 static OP_DONE: Channel<CriticalSectionRawMutex, Result<(), supren_protocol::messages::ErrorCode>, 1> = Channel::new();
 /// One request in flight at a time (USB and TCP may both ask).
 static CLIENT: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
@@ -400,6 +414,16 @@ pub async fn op(op: FileOp) -> Result<(), supren_protocol::messages::ErrorCode> 
     let _guard = CLIENT.lock().await;
     REQUESTS.send(Request::Op(op)).await;
     OP_DONE.receive().await
+}
+
+/// Read up to `READ_MAX` bytes of the file at `path` from `offset`.
+pub async fn read(path: Path, offset: u32) -> Result<ReadReply, supren_protocol::messages::ErrorCode> {
+    if !READY.load(Ordering::Acquire) {
+        return Err(supren_protocol::messages::ErrorCode::StorageFailed);
+    }
+    let _guard = CLIENT.lock().await;
+    REQUESTS.send(Request::Read { path, offset }).await;
+    READ_DONE.receive().await
 }
 
 async fn save_request(name: &SaveName, ptr: *mut u8, len: usize, write: bool) -> bool {
@@ -501,6 +525,10 @@ pub fn try_next_request() -> Option<Request> {
 
 /// The owner's side: carry out `request` on `fs`.
 pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
+    if !matches!(request, Request::Read { .. }) {
+        // Anything else may change the card under the read-ahead block.
+        *READ_CACHE.lock().await = None;
+    }
     match request {
         Request::List(list) => {
             serve_list(fs, &list).await;
@@ -521,6 +549,10 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
         }
         Request::Op(op) => {
             OP_DONE.send(serve_op(fs, op).await).await;
+            Served::Nothing
+        }
+        Request::Read { path, offset } => {
+            READ_DONE.send(serve_read(fs, &path, offset).await).await;
             Served::Nothing
         }
     }
@@ -614,6 +646,72 @@ async fn serve_op(fs: &'static FatFs, op: FileOp) -> Result<(), supren_protocol:
         Error::InvalidFileNameLength | Error::UnsupportedFileNameCharacter => ErrorCode::PathTooLong,
         _ => ErrorCode::StorageFailed,
     })
+}
+
+/// Bytes the card is read in for protocol reads: a download asks for
+/// `READ_MAX` at a time, and opening and seeking the file for each would
+/// walk its cluster chain every time.
+const READ_AHEAD: usize = 32 * 1024;
+
+/// The last `READ_AHEAD` block read for the protocol (only the SD owner
+/// task uses it).
+struct ReadAhead {
+    path: Path,
+    start: u32,
+    total: u32,
+    len: usize,
+    data: alloc::boxed::Box<ReadBlock>,
+}
+
+/// Cache-line aligned, as the SD driver needs to read straight into it
+/// (an unaligned destination failed with I/O errors partway through a
+/// download).
+#[repr(C, align(64))]
+struct ReadBlock([u8; READ_AHEAD]);
+
+static READ_CACHE: Mutex<CriticalSectionRawMutex, Option<ReadAhead>> = Mutex::new(None);
+
+async fn serve_read(fs: &'static FatFs, path: &Path, offset: u32) -> Result<ReadReply, supren_protocol::messages::ErrorCode> {
+    use embedded_io_async::{Read, Seek, SeekFrom};
+    use supren_protocol::messages::ErrorCode;
+    let mut cache = READ_CACHE.lock().await;
+    let hit = cache.as_ref().is_some_and(|c| {
+        c.path.bytes.get(..c.path.len) == path.bytes.get(..path.len)
+            && (offset >= c.total
+                || (offset >= c.start && offset + (c.total - offset).min(READ_MAX as u32) <= c.start + c.len as u32))
+    });
+    if !hit {
+        let name = path.as_str().ok_or(ErrorCode::PathTooLong)?;
+        let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
+        let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
+        // Whole sectors, so the card reads straight into the block.
+        let start = offset.min(total) & !511;
+        file.seek(SeekFrom::Start(u64::from(start))).await.map_err(|_| ErrorCode::StorageFailed)?;
+        let data = match cache.take() {
+            Some(old) => old.data,
+            // SAFETY: all-zero bytes are a valid `ReadBlock`.
+            None => unsafe { alloc::boxed::Box::<ReadBlock>::new_zeroed().assume_init() },
+        };
+        let mut block = ReadAhead { path: *path, start, total, len: 0, data };
+        let want = READ_AHEAD.min((total - start) as usize);
+        while block.len < want {
+            match file.read(block.data.0.get_mut(block.len..want).unwrap_or(&mut [])).await {
+                Ok(0) => break,
+                Ok(n) => block.len += n,
+                Err(_) => return Err(ErrorCode::StorageFailed),
+            }
+        }
+        *cache = Some(block);
+    }
+    let block = cache.as_ref().ok_or(ErrorCode::StorageFailed)?;
+    let mut reply = ReadReply { total: block.total, len: 0, data: [0; READ_MAX] };
+    if offset < block.total {
+        let from = (offset - block.start) as usize;
+        let part = block.data.0.get(from..block.len).unwrap_or(&[]);
+        reply.len = part.len().min(READ_MAX);
+        reply.data.get_mut(..reply.len).unwrap_or(&mut []).copy_from_slice(part.get(..reply.len).unwrap_or(&[]));
+    }
+    Ok(reply)
 }
 
 async fn read_save(fs: &'static FatFs, name: &str, data: &mut [u8]) -> bool {

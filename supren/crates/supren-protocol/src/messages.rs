@@ -108,6 +108,13 @@ pub enum MessageType {
     /// Terminates a FileListReq stream.
     /// Payload: postcard `FileListDoneBody`.
     FileListDone = 0xB2,
+    /// Read part of a file. Payload: postcard `FileReadBody`. Response:
+    /// `FileReadResp`. Devices that do not support reads answer
+    /// `Error(UnknownMessage)`.
+    FileReadReq = 0xB3,
+    /// Payload: postcard `FileReadRespBody`; `data` is empty at or past the
+    /// end of the file.
+    FileReadResp = 0xB4,
     /// Delete a file or empty directory by path. Payload: postcard `PathBody`.
     FileDeleteReq = 0xBB,
     /// Payload: [status:u8]
@@ -191,6 +198,8 @@ impl MessageType {
             0xB0 => Some(Self::FileListReq),
             0xB1 => Some(Self::FileEntry),
             0xB2 => Some(Self::FileListDone),
+            0xB3 => Some(Self::FileReadReq),
+            0xB4 => Some(Self::FileReadResp),
             0xBB => Some(Self::FileDeleteReq),
             0xBC => Some(Self::FileDeleteResp),
             0xBD => Some(Self::FileUploadReq),
