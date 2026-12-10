@@ -1,0 +1,437 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Board drivers with `platform-idf`'s `board` interface: panel, touch,
+//! frame buffer drawing, shared I2C bus.
+//!
+//! Hardware here: DSI scanout (`display`), backlight PWM (`backlight`), GT911
+//! (`touch`). Everything the ESP-IDF build did on the PPA (fills, scaling,
+//! blending) runs on the CPU instead: see `gfx` for the cost.
+
+use core::cell::{Cell, RefCell};
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use critical_section::Mutex;
+use esp_hal::Blocking;
+use esp_hal::i2c::master::I2c;
+use esp_hal::peripherals::{GPIO7, GPIO8, GPIO23, GPIO32, GPIO33, I2C0, LEDC, MIPI_DSI, VDMA_CH0};
+
+use crate::backlight::Backlight;
+use crate::display::{self, Display as Panel};
+
+pub use crate::touch::{MAX_TOUCH_POINTS, TouchPoint};
+
+/// The peripherals the board drivers take over, handed to [`install`] once.
+pub struct BoardPins {
+    pub dsi: MIPI_DSI<'static>,
+    pub vdma: VDMA_CH0<'static>,
+    pub lcd_reset: GPIO33<'static>,
+    pub ledc: LEDC<'static>,
+    pub backlight: GPIO32<'static>,
+    pub i2c: I2C0<'static>,
+    pub sda: GPIO7<'static>,
+    pub scl: GPIO8<'static>,
+    pub touch_reset: GPIO23<'static>,
+}
+
+/// [`BoardPins`] with every part individually takeable.
+#[derive(Default)]
+struct Parts {
+    panel: Option<(MIPI_DSI<'static>, VDMA_CH0<'static>, GPIO33<'static>)>,
+    backlight: Option<(LEDC<'static>, GPIO32<'static>)>,
+    i2c: Option<(I2C0<'static>, GPIO7<'static>, GPIO8<'static>)>,
+    touch_reset: Option<GPIO23<'static>>,
+}
+
+static PARTS: Mutex<RefCell<Option<Parts>>> = Mutex::new(RefCell::new(None));
+static I2C: Mutex<RefCell<Option<I2c<'static, Blocking>>>> = Mutex::new(RefCell::new(None));
+
+/// Store the board's peripherals for the drivers' `init()` calls. Call once
+/// at start-up; a second call replaces parts not yet taken.
+pub fn install(pins: BoardPins) {
+    let parts = Parts {
+        panel: Some((pins.dsi, pins.vdma, pins.lcd_reset)),
+        backlight: Some((pins.ledc, pins.backlight)),
+        i2c: Some((pins.i2c, pins.sda, pins.scl)),
+        touch_reset: Some(pins.touch_reset),
+    };
+    critical_section::with(|cs| *PARTS.borrow(cs).borrow_mut() = Some(parts));
+}
+
+/// Install only the I2C pins, for bring-up code that owns the other
+/// peripherals itself.
+pub fn install_i2c(i2c: I2C0<'static>, sda: GPIO7<'static>, scl: GPIO8<'static>) {
+    critical_section::with(|cs| {
+        PARTS.borrow(cs).borrow_mut().get_or_insert_with(Parts::default).i2c = Some((i2c, sda, scl));
+    });
+}
+
+fn take<R>(f: impl FnOnce(&mut Parts) -> Option<R>) -> Option<R> {
+    critical_section::with(|cs| PARTS.borrow(cs).borrow_mut().as_mut().and_then(f))
+}
+
+/// Run `f` on the shared I2C bus (GT911 now, ES8311 later). The bus is built
+/// on first use. `None` if the pins were never installed. Interrupts are
+/// masked for the duration of the transfer (a few hundred microseconds).
+pub fn with_i2c<R>(f: impl FnOnce(&mut I2c<'static, Blocking>) -> R) -> Option<R> {
+    critical_section::with(|cs| {
+        let mut bus = I2C.borrow(cs).borrow_mut();
+        if bus.is_none() {
+            let (i2c, sda, scl) = take(|p| p.i2c.take())?;
+            *bus = Some(crate::touch::i2c_bus(i2c, sda, scl));
+        }
+        bus.as_mut().map(f)
+    })
+}
+
+/// ESP-IDF error code from a board call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EspError(pub i32);
+
+const ESP_ERR_NO_MEM: i32 = 0x101;
+const ESP_ERR_INVALID_STATE: i32 = 0x103;
+const ESP_ERR_NOT_FOUND: i32 = 0x105;
+
+/// A block of a foreground picture (`fg`, `fg_pic_w` wide, black
+/// transparent) to blend at half opacity at `x, y`: its `w x h` block at
+/// column `fg_x`, row `y`.
+#[derive(Clone, Copy)]
+pub struct Blend {
+    pub fg: *const u16,
+    pub fg_pic_w: u32,
+    pub x: u32,
+    pub fg_x: u32,
+    pub w: u32,
+    pub y: u32,
+    pub h: u32,
+}
+
+impl Blend {
+    pub const EMPTY: Self = Self { fg: core::ptr::null(), fg_pic_w: 0, x: 0, fg_x: 0, w: 0, y: 0, h: 0 };
+}
+
+/// Microseconds spent in (CPU) scaled blits and blends, for display
+/// statistics. Same meaning as on `platform-idf`, which measured the PPA.
+pub static PPA_SCALE_US: AtomicU32 = AtomicU32::new(0);
+pub static PPA_BLEND_US: AtomicU32 = AtomicU32::new(0);
+
+static PRESENTED: AtomicU32 = AtomicU32::new(0);
+/// Time `Display::init` started scanout, in microseconds.
+static SCANOUT_START: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
+
+/// Panel timing: pixel clock (MHz) over total pixels per frame.
+const PIXEL_CLOCK_MHZ: u64 = 52;
+const FRAME_PIXELS: u64 = (1024 + 10 + 160 + 160) * (600 + 1 + 23 + 12);
+
+/// Frames scanned out since the panel started (panel refreshes, not
+/// renders). esp-hal does not expose its frame counter, so this is derived
+/// from elapsed time and the panel timing: the DPI scans out continuously.
+pub fn scanout_frames() -> u32 {
+    let Some(start) = critical_section::with(|cs| SCANOUT_START.borrow(cs).get()) else {
+        return 0;
+    };
+    (crate::now_us().saturating_sub(start) * PIXEL_CLOCK_MHZ / FRAME_PIXELS) as u32
+}
+
+/// Frames presented since boot by any app (renders, not panel refreshes).
+pub fn presented_frames() -> u32 {
+    PRESENTED.load(Ordering::Relaxed)
+}
+
+/// The panel with three RGB565 frame buffers in PSRAM.
+///
+/// One buffer is scanned out, one may be queued to become the front at the
+/// next frame, and the third is free to draw. esp-hal's ring of three
+/// buffers gives exactly that: the back buffer is always the one scanned two
+/// commits ago. So a frame can be composed while the previous one waits;
+/// only presenting again waits, and only if the queued frame is not yet
+/// being scanned out.
+pub struct Display {
+    panel: Panel,
+    backlight: Backlight,
+    /// A frame was committed and may not be on screen yet.
+    queued: bool,
+}
+
+// SAFETY: the frame buffers and DPI state are owned by this value for the
+// program's lifetime and only reached through `&mut Display`.
+unsafe impl Send for Display {}
+
+impl Display {
+    /// Bring up the panel and its backlight (0 %). Call once.
+    pub fn init() -> Result<Self, EspError> {
+        let (dsi, vdma, reset) = take(|p| p.panel.take()).ok_or(EspError(ESP_ERR_INVALID_STATE))?;
+        let (ledc, pin) = take(|p| p.backlight.take()).ok_or(EspError(ESP_ERR_INVALID_STATE))?;
+        let panel = Panel::new::<3>(dsi, vdma, reset).map_err(|e| match e {
+            display::DisplayError::NoMemory => EspError(ESP_ERR_NO_MEM),
+            _ => EspError(ESP_ERR_NOT_FOUND),
+        })?;
+        let backlight = Backlight::new(ledc, pin);
+        critical_section::with(|cs| SCANOUT_START.borrow(cs).set(Some(crate::now_us())));
+        Ok(Self { panel, backlight, queued: false })
+    }
+
+    pub fn width(&self) -> u16 {
+        self.panel.width()
+    }
+
+    pub fn height(&self) -> u16 {
+        self.panel.height()
+    }
+
+    pub fn set_backlight(&mut self, percent: u8) -> Result<(), EspError> {
+        self.backlight.set(percent);
+        Ok(())
+    }
+
+    /// The free buffer, for drawing the next frame.
+    pub fn back_buffer(&mut self) -> FrameBuffer<'_> {
+        let (width, height) = (self.panel.width(), self.panel.height());
+        FrameBuffer { pixels: self.panel.back_buffer(), width, height, stride: usize::from(width) }
+    }
+
+    /// Queue the buffer last returned by [`Display::back_buffer`] to be
+    /// scanned out from the next frame. Returns without waiting; if a
+    /// frame is already queued, first waits until it is being scanned out.
+    pub async fn present(&mut self) -> Result<(), EspError> {
+        if self.queued {
+            self.panel.wait_committed().await;
+        }
+        self.panel.present();
+        self.queued = true;
+        PRESENTED.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// A frame buffer being drawn: RGB565, row-major.
+pub struct FrameBuffer<'a> {
+    pixels: &'a mut [u16],
+    width: u16,
+    height: u16,
+    stride: usize,
+}
+
+impl FrameBuffer<'_> {
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    pub fn height(&self) -> u16 {
+        self.height
+    }
+
+    /// Row `y` (exactly `width` pixels), if in range.
+    pub fn row_mut(&mut self, y: u16) -> Option<&mut [u16]> {
+        let start = usize::from(y) * self.stride;
+        self.pixels.get_mut(start..start + usize::from(self.width))
+    }
+
+    /// RGB565 storage and its row stride in pixels.
+    pub fn pixels_mut(&mut self) -> (&mut [u16], usize) {
+        (self.pixels, self.stride)
+    }
+
+    /// Raw pixels, for copies that run while this borrow is held.
+    pub fn as_mut_ptr(&mut self) -> *mut u16 {
+        self.pixels.as_mut_ptr()
+    }
+
+    pub fn fill(&mut self, color: u16) {
+        self.fill_rect(0, 0, i32::from(self.width), i32::from(self.height), color);
+    }
+
+    /// Fill the clipped rectangle with `color`, on the CPU.
+    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u16) {
+        let x0 = x.clamp(0, i32::from(self.width)) as usize;
+        let x1 = x.saturating_add(w).clamp(0, i32::from(self.width)) as usize;
+        let y0 = y.clamp(0, i32::from(self.height));
+        let y1 = y.saturating_add(h).clamp(0, i32::from(self.height));
+        for row in y0..y1 {
+            if let Some(span) = self.row_mut(row as u16).and_then(|r| r.get_mut(x0..x1)) {
+                fill_span(span, color);
+            }
+        }
+    }
+
+    /// Scale `image` to fit inside the frame (aspect preserved, centered).
+    /// A screen-sized image is a straight copy. Software, nearest neighbour.
+    pub fn blit_fit(&mut self, image: &crate::gfx::Image) -> bool {
+        if self.stride != usize::from(self.width) {
+            return false;
+        }
+        // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
+        unsafe { crate::gfx::blit_fit_raw(image, self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height)) }
+    }
+
+    /// Scale `image` by `scale` (a multiple of 1/16) with its top-left at
+    /// `x, y`.
+    pub fn blit_scaled(&mut self, image: &crate::gfx::Image, x: u32, y: u32, scale: f32) -> bool {
+        self.blit_region_scaled(image, crate::gfx::Region::whole(image), x, y, scale)
+    }
+
+    /// As [`Self::blit_scaled`]. There is no I/O thread here yet, so this
+    /// runs on the calling core and holds up its executor meanwhile.
+    pub async fn blit_scaled_offloaded(&mut self, image: &crate::gfx::Image, x: u32, y: u32, scale: f32) -> bool {
+        let start = crate::now_us();
+        let ok = self.blit_scaled(image, x, y, scale);
+        PPA_SCALE_US.fetch_add(crate::now_us().wrapping_sub(start) as u32, Ordering::Relaxed);
+        ok
+    }
+
+    /// Blend blocks of `fg` (`fg_pic_w` wide, black transparent) at half
+    /// opacity over this buffer: each block is (destination x, source
+    /// column, width, first row, rows), at the same rows in both. False if
+    /// one was rejected (blocks before it are done). Runs inline.
+    pub async fn blend_half_keyed_offloaded(&mut self, fg: &[u16], fg_pic_w: u32, blocks: &[(u32, u32, u32, u32, u32)]) -> bool {
+        if self.stride != usize::from(self.width) || fg_pic_w == 0 || blocks.len() > 4 {
+            return false;
+        }
+        let rows = ((fg.len() / fg_pic_w as usize) as u32).min(u32::from(self.height));
+        if blocks.iter().any(|&(_, _, _, y, h)| y + h > rows) {
+            return false;
+        }
+        let start = crate::now_us();
+        let ok = blocks.iter().all(|&(x, fg_x, w, y, h)| {
+            // SAFETY: row `y` lies inside `fg` (checked above).
+            let pixels = unsafe { fg.as_ptr().add((y * fg_pic_w) as usize) };
+            let fg = crate::gfx::Foreground { pixels, pic_w: fg_pic_w, x: fg_x, w, h };
+            // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
+            unsafe { crate::gfx::blend_half_keyed_raw(self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height), x, y, fg) }
+        });
+        PPA_BLEND_US.fetch_add(crate::now_us().wrapping_sub(start) as u32, Ordering::Relaxed);
+        ok
+    }
+
+    /// [`Self::blit_scaled_offloaded`], then blend `blends` over the result.
+    /// False if the blit or a blend was rejected. Runs inline.
+    pub async fn blit_scaled_blended_offloaded(
+        &mut self,
+        image: &crate::gfx::Image,
+        x: u32,
+        y: u32,
+        scale: f32,
+        blends: &[Blend],
+    ) -> bool {
+        if self.stride != usize::from(self.width) || blends.len() > 8 {
+            return false;
+        }
+        let start = crate::now_us();
+        let scaled = self.blit_scaled(image, x, y, scale);
+        let blended_at = crate::now_us();
+        PPA_SCALE_US.fetch_add(blended_at.wrapping_sub(start) as u32, Ordering::Relaxed);
+        let (width, height) = (u32::from(self.width), u32::from(self.height));
+        let ok = scaled
+            && blends.iter().all(|blend| {
+                // SAFETY: the caller's blocks lie inside their pictures.
+                let pixels = unsafe { blend.fg.add((blend.y * blend.fg_pic_w) as usize) };
+                let fg = crate::gfx::Foreground { pixels, pic_w: blend.fg_pic_w, x: blend.fg_x, w: blend.w, h: blend.h };
+                // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
+                unsafe { crate::gfx::blend_half_keyed_raw(self.pixels.as_mut_ptr(), width, height, blend.x, blend.y, fg) }
+            });
+        PPA_BLEND_US.fetch_add(crate::now_us().wrapping_sub(blended_at) as u32, Ordering::Relaxed);
+        ok
+    }
+
+    /// [`Self::blit_scaled`] of only `region` of `image`.
+    pub fn blit_region_scaled(
+        &mut self,
+        image: &crate::gfx::Image,
+        region: crate::gfx::Region,
+        x: u32,
+        y: u32,
+        scale: f32,
+    ) -> bool {
+        if self.stride != usize::from(self.width) {
+            return false;
+        }
+        // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
+        unsafe {
+            crate::gfx::blit_region_scaled_raw(
+                image,
+                region,
+                self.pixels.as_mut_ptr(),
+                u32::from(self.width),
+                u32::from(self.height),
+                x,
+                y,
+                scale,
+            )
+        }
+    }
+}
+
+/// Fill with 32-bit stores (two pixels each); PSRAM write bandwidth is the
+/// limit, and halving the store count roughly halves the time.
+fn fill_span(span: &mut [u16], color: u16) {
+    let pair = u32::from(color) | (u32::from(color) << 16);
+    // SAFETY: u32 has no invalid bit patterns; align_to_mut only yields
+    // correctly aligned, in-bounds middle words.
+    let (head, words, tail) = unsafe { span.align_to_mut::<u32>() };
+    head.fill(color);
+    words.fill(pair);
+    tail.fill(color);
+}
+
+impl embedded_graphics_core::geometry::OriginDimensions for FrameBuffer<'_> {
+    fn size(&self) -> embedded_graphics_core::geometry::Size {
+        embedded_graphics_core::geometry::Size::new(u32::from(self.width), u32::from(self.height))
+    }
+}
+
+impl embedded_graphics_core::draw_target::DrawTarget for FrameBuffer<'_> {
+    type Color = embedded_graphics_core::pixelcolor::Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = embedded_graphics_core::Pixel<Self::Color>>,
+    {
+        use embedded_graphics_core::pixelcolor::IntoStorage;
+        for embedded_graphics_core::Pixel(point, color) in pixels {
+            if point.x < 0 || point.y < 0 {
+                continue;
+            }
+            let (x, y) = (point.x as usize, point.y as usize);
+            if x >= usize::from(self.width) {
+                continue;
+            }
+            if let Some(px) = self.pixels.get_mut(y * self.stride + x) {
+                *px = color.into_storage();
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_solid(
+        &mut self,
+        area: &embedded_graphics_core::primitives::Rectangle,
+        color: Self::Color,
+    ) -> Result<(), Self::Error> {
+        use embedded_graphics_core::pixelcolor::IntoStorage;
+        self.fill_rect(
+            area.top_left.x,
+            area.top_left.y,
+            area.size.width as i32,
+            area.size.height as i32,
+            color.into_storage(),
+        );
+        Ok(())
+    }
+}
+
+/// The touch controller.
+pub struct Touch(crate::touch::Touch);
+
+impl Touch {
+    pub fn init() -> Result<Self, EspError> {
+        let reset = take(|p| p.touch_reset.take()).ok_or(EspError(ESP_ERR_INVALID_STATE))?;
+        crate::touch::Touch::new(reset).map(Self).map_err(|_| EspError(ESP_ERR_NOT_FOUND))
+    }
+
+    /// Current contacts, written to the front of `points`.
+    pub fn read(&mut self, points: &mut [TouchPoint; MAX_TOUCH_POINTS]) -> Result<usize, EspError> {
+        self.0.read(points).map_err(|_| EspError(ESP_ERR_INVALID_STATE))
+    }
+}

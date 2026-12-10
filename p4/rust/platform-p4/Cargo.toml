@@ -10,11 +10,19 @@ edition.workspace = true
 description = "Kameno platform layer on bare esp-hal: SMP executor glue, time driver, heap, logging."
 
 [dependencies]
+critical-section = { workspace = true }
 embassy-executor = { workspace = true }
 embassy-sync = { workspace = true }
 embassy-time-driver = { workspace = true, features = ["tick-hz-1_000_000"] }
 embassy-time-queue-utils = { workspace = true }
+embedded-graphics-core = "0.4.0"
 esp-alloc = { version = "0.12.0", features = ["esp32p4"] }
 esp-hal = { version = "~1.3.0", features = ["esp32p4", "unstable"] }
 esp-println = { version = "0.19.0", default-features = false, features = ["esp32p4", "jtag-serial", "critical-section"] }
 log = { workspace = true }
+aligned = { workspace = true }
+block-device-driver = { workspace = true }
+embedded-storage-async = { workspace = true }
+hid-gamepad = { path = "../hid-gamepad" }
+zune-core = { version = "0.5.3", default-features = false }
+zune-jpeg = { version = "0.5.15", default-features = false }
