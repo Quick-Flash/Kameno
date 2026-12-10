@@ -35,3 +35,7 @@ Items from PLAN.md that need the user. Newest summary on top.
   red, blue, black from left to right), sweeps the backlight, then paints
   squares where you touch.
   Tell me what you saw, especially anything off.
+- [ ] **Step 6: `supren-gui` loads settings over USB.** Plug the "USB"
+  Type-C (USB-Serial-JTAG, VID 303A PID 1001) into the PC, start
+  `supren-gui`, and check that the settings page loads and a change sticks
+  (`protocol_ping.py` already does this from a script).
