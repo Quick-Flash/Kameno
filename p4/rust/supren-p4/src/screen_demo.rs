@@ -414,12 +414,12 @@ impl ControlsOverlay {
     }
 
     /// The controls over the black margins (columns outside the picture),
-    /// at half brightness, straight from the strips.
-    fn write_margins(&self, fb: &mut FrameBuffer<'_>, picture_x: usize, picture_end: usize) {
+    /// at half brightness, straight from the strips, in `rows`.
+    fn write_margins(&self, fb: &mut FrameBuffer<'_>, picture_x: usize, picture_end: usize, rows: core::ops::Range<usize>) {
         let side = frame_ui::screens::gamepad::SIDE as usize;
         let right_x = Self::WIDTH as usize - side;
         let (target, stride) = fb.pixels_mut();
-        for row in 0..Self::HEIGHT as usize {
+        for row in rows {
             let (Some(out), Some(src)) = (target.get_mut(row * stride..row * stride + picture_x), self.left.get(row * side..row * side + picture_x)) else {
                 break;
             };
@@ -1017,12 +1017,16 @@ async fn render(mut display: Display, spawner: Spawner) {
                 let address = fb.as_mut_ptr() as usize;
                 let cached = game_buffers.iter().position(|(ptr, _)| *ptr == address);
                 let margins_dirty = cached.is_none_or(|i| game_buffers[i].1 != overlay);
+                // What this buffer showed last, before it is updated below.
+                let buffer_overlay = cached.map(|i| game_buffers[i].1);
                 if margins_dirty {
                     let crop_dirty = cached.is_none_or(|i| game_buffers[i].1.2 != overlay.2);
                     let previous_overlay = cached.map(|i| game_buffers[i].1);
+                    // The GBA's PPA path rewrites its margins itself, only
+                    // where the controls changed: no clearing first.
                     if crop_dirty {
                         fb.fill(0);
-                    } else if shoulders {
+                    } else if shoulders && (gba_fit || gba_overlay.hardware != Some(true)) {
                         let side = frame_ui::screens::gamepad::SIDE;
                         fb.fill_rect(0, 0, side, height, 0);
                         fb.fill_rect(width - side, 0, side, height, 0);
@@ -1102,7 +1106,18 @@ async fn render(mut display: Display, spawner: Spawner) {
                             display_rebuilds.1 += platform::now_us().wrapping_sub(start) as u32;
                         }
                         if margins_dirty {
-                            gba_overlay.write_margins(&mut fb, picture_x as usize, picture_end as usize);
+                            let (x, end) = (picture_x as usize, picture_end as usize);
+                            match buffer_overlay {
+                                // Only presses changed: the rows of the widgets they changed.
+                                Some((visible, held, crop)) if visible == overlay.0 && crop == overlay.2 => {
+                                    for (mask, rect) in ControlsOverlay::WIDGETS {
+                                        if (held ^ overlay.1) & mask != 0 {
+                                            gba_overlay.write_margins(&mut fb, x, end, rect.y as usize..rect.bottom() as usize);
+                                        }
+                                    }
+                                }
+                                _ => gba_overlay.write_margins(&mut fb, x, end, 0..ControlsOverlay::HEIGHT as usize),
+                            }
                         }
                         blends = gba_overlay.blends(picture_x, picture_width);
                         if display_rebuilds.0 == 1 && display_stats.2 < 3 {
