@@ -44,10 +44,14 @@ pub static PICTURES: crate::pictures::Pictures =
 const ZOOM: usize = 4;
 /// The picture's side: 512 px.
 pub const SIDE: u32 = (WIDTH * ZOOM) as u32;
-/// The PPA scales the zoomed picture the rest of the way to the panel
-/// height (600 px), between the touch controls. Filtering a picture already
-/// zoomed 4x only softens the edges between its pixels ("sharp bilinear").
-pub const SCALE: f32 = 600.0 / SIDE as f32;
+/// The PPA scales the zoomed picture the rest of the way, as close to the
+/// panel height (600 px) as its 1/16 steps allow: 18/16, 576 px (19/16
+/// overhangs, and the PPA then refuses it: the CPU scaled every frame).
+/// Filtering a picture already zoomed 4x only softens the edges between
+/// its pixels ("sharp bilinear").
+pub const SCALE: f32 = 18.0 / 16.0;
+/// The picture on the panel: 576 px square.
+pub const PICTURE: u32 = SIDE * 18 / 16;
 /// Development: play the cart with a scripted player, for timing in play.
 const AUTOPLAY: bool = option_env!("SUPREN_PICO8_AUTOPLAY").is_some();
 /// Development: Lua run in the cart at frame 300 of autoplay (for example

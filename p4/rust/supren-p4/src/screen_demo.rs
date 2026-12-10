@@ -1153,9 +1153,10 @@ async fn render(mut display: Display, spawner: Spawner) {
                         display_rebuilds = (0, 0);
                     }
                 } else if system == Some(GameSystem::Pico8) {
-                    // 600x600, centered between the touch controls.
+                    // 576x576, centered between the touch controls.
+                    let side = crate::pico8::PICTURE;
                     let Some(generation) = crate::pico8::PICTURES
-                        .blit_next_pending(&mut fb, (1024 - 600) / 2, 0, crate::pico8::SCALE)
+                        .blit_next_pending(&mut fb, (1024 - side) / 2, (600 - side) / 2, crate::pico8::SCALE)
                         .await
                     else {
                         Timer::after(Duration::from_millis(2)).await;
