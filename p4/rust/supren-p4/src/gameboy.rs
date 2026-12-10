@@ -233,6 +233,8 @@ struct Save {
     has_rtc: bool,
     /// The file image: RAM, then the clock footer.
     image: PsramBuf,
+    /// A write started by `start_store` is still with the card.
+    pending: bool,
 }
 
 impl Save {
@@ -258,7 +260,44 @@ impl Save {
         info!("gb: loaded save {}", self.name.as_str());
     }
 
-    async fn store(&mut self, gb: &mut Gb<P4Host>) -> bool {
+    /// Copy the cartridge RAM into the image and hand it to the card
+    /// without waiting; [`Save::poll`] reports the result.
+    async fn start_store(&mut self, gb: &mut Gb<P4Host>) -> bool {
+        if self.pending {
+            return false;
+        }
+        if !self.fill(gb) {
+            return false;
+        }
+        let Some(image) = self.image.as_slice().get(..self.len()) else { return false };
+        self.pending = crate::files::store_save_start(&self.name, image).await;
+        self.pending
+    }
+
+    /// `Some(written)` once a started write is done.
+    fn poll(&mut self) -> Option<bool> {
+        if !self.pending {
+            return None;
+        }
+        let done = crate::files::save_finished()?;
+        self.pending = false;
+        if done {
+            info!("gb: saved {}", self.name.as_str());
+        } else {
+            warn!("gb: could not write {}", self.name.as_str());
+        }
+        Some(done)
+    }
+
+    /// Wait for a started write, if any.
+    async fn finish(&mut self) {
+        while self.pending && self.poll().is_none() {
+            embassy_time::Timer::after_millis(5).await;
+        }
+    }
+
+    /// Fill the image from the cartridge.
+    fn fill(&mut self, gb: &mut Gb<P4Host>) -> bool {
         let len = self.len();
         let Some(image) = self.image.as_mut_slice().get_mut(..len) else { return false };
         let (ram, footer) = image.split_at_mut(self.ram_len);
@@ -268,6 +307,16 @@ impl Save {
         if self.has_rtc {
             footer.copy_from_slice(&rtc_footer(&gb.cart.rtc_real, &gb.cart.rtc_latched));
         }
+        true
+    }
+
+    /// Write the image now and wait for the card.
+    async fn store(&mut self, gb: &mut Gb<P4Host>) -> bool {
+        self.finish().await;
+        if !self.fill(gb) {
+            return false;
+        }
+        let Some(image) = self.image.as_slice().get(..self.len()) else { return false };
         let ok = crate::files::store_save(&self.name, image).await;
         if ok {
             info!("gb: saved {}", self.name.as_str());
@@ -324,7 +373,7 @@ pub async fn run(
     let has_rtc = matches!(gb.host.rom_read(0x147), 0x0f | 0x10);
     let mut save = match save_name {
         Some(name) if ram_len > 0 => {
-            PsramBuf::new(ram_len + RTC_FOOTER).map(|image| Save { name, ram_len, has_rtc, image })
+            PsramBuf::new(ram_len + RTC_FOOTER).map(|image| Save { name, ram_len, has_rtc, image, pending: false })
         }
         _ => None,
     };
@@ -370,10 +419,15 @@ pub async fn run(
         } else {
             quiet = quiet.saturating_add(1);
         }
-        if dirty && quiet >= SAVE_AFTER_FRAMES && let Some(save) = save.as_mut() {
+        if let Some(save) = save.as_mut() {
             // A failed write waits for the next quiet spell.
-            dirty = !save.store(gb).await;
-            quiet = 0;
+            if save.poll() == Some(false) {
+                dirty = true;
+            }
+            if dirty && quiet >= SAVE_AFTER_FRAMES && save.start_store(gb).await {
+                dirty = false;
+                quiet = 0;
+            }
         }
 
         supren_gb::apu::mix_audio(&mut gb.apu, &mut samples);
@@ -391,8 +445,11 @@ pub async fn run(
         }
     }
     // Another game was asked for: keep this one's progress.
-    if dirty && let Some(save) = save.as_mut() {
-        save.store(gb).await;
+    if let Some(save) = save.as_mut() {
+        save.finish().await;
+        if dirty {
+            save.store(gb).await;
+        }
     }
     RUNNING.store(false, Ordering::Release);
     // SAFETY: no renderer borrows the machine. Frame slots are separate.
