@@ -345,12 +345,14 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   (`docs/p4-emulator-expansion.md`, `docs/esp32p4-port-plan.md`). If one
   misses, profile it (`pc-profile`) before moving on; PSRAM throughput
   (step 4 task) is the first suspect.
-  2026-12-10 BENCH (QIO 80 MHz flash, sound on, 60 s gameplay each):
-  NES SMB3 59.98 fps, 100 % in budget; GBC Crystal 58.91, 100 %; PICO-8
-  Celeste 30.00, 100 %; GBA Emerald 28.67, 3.5 %; 0 underruns. Open: GBC
-  is ~1 % under 59.7 although every frame is in budget (pacing, not speed;
-  the title screen showed 59.98). GBA needs the translator and renderer
-  work (user decision queued in HUMAN-QUEUE.md).
+  2026-12-10 BENCH (QIO 80 MHz flash, sound on, 60 s gameplay each, 10 s
+  warm-up): NES SMB3 60.00 fps, GBC Crystal 59.98, PICO-8 Celeste 30.00,
+  all 100 % of frames in budget; GBA Emerald 28.31; 0 underruns. GB, NES
+  and PICO-8 meet the target. GBA needs the translator and renderer work
+  (user decision queued in HUMAN-QUEUE.md).
+  Follow-up: starting a game right after another can wait a few seconds
+  behind photo decodes in the SD owner (the slideshow refills 3 slots
+  before serving requests); serve pending requests between decodes.
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
