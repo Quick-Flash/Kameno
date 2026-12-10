@@ -211,6 +211,9 @@ pub struct Renderer {
     pub vram: Box<[u8]>,
     pub oam: Box<[u8]>,
     pub(super) obj_buffer: Box<[ObjBufferEntry; DISPLAY_WIDTH]>,
+    /// The columns of `obj_buffer` written since it was last cleared
+    /// (empty when `start >= end`).
+    obj_touched: core::ops::Range<usize>,
     pub(super) frame_buffer: Box<[u16]>,
     /// The current line, when drawing a line at a time into a caller's
     /// buffer (`row_only`), so the full frame buffer is not touched.
@@ -628,6 +631,7 @@ impl Renderer {
             vram: vec![0; VIDEO_RAM_SIZE].into_boxed_slice(),
             oam: vec![0; OAM_SIZE].into_boxed_slice(),
             obj_buffer: Box::new([ObjBufferEntry::default(); DISPLAY_WIDTH]),
+            obj_touched: 0..0,
             frame_buffer: vec![0; DISPLAY_WIDTH * DISPLAY_HEIGHT].into_boxed_slice(),
             row: Box::new([0; DISPLAY_WIDTH]),
             row_only: false,
@@ -683,6 +687,8 @@ impl Renderer {
 
     #[inline]
     pub(super) fn obj_buffer_get_mut(&mut self, x: usize) -> &mut ObjBufferEntry {
+        let touched = &mut self.obj_touched;
+        *touched = touched.start.min(x)..touched.end.max(x + 1);
         &mut self.obj_buffer[x]
     }
 
@@ -701,7 +707,11 @@ impl Renderer {
         }
 
         if self.regs.dispcnt.enable_obj {
-            self.obj_buffer.fill(ObjBufferEntry::default());
+            // Only the columns objects wrote on an earlier line need clearing.
+            let touched = core::mem::replace(&mut self.obj_touched, DISPLAY_WIDTH..0);
+            if let Some(columns) = self.obj_buffer.get_mut(touched) {
+                columns.fill(ObjBufferEntry::default());
+            }
             stage!(0, self.render_objs());
         }
         let affine = &self.regs.bg_aff[0];
