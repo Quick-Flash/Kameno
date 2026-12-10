@@ -330,11 +330,13 @@ restarts the stream when TX goes idle. Listening check queued for the human.
 - [x] `[sonnet]` Photos with software JPEG decode (PNG already works).
   ✅ 2026-12-10: zune-jpeg; 7 JPEGs found in /PHOTOS, a 1024x600 test card
   decodes in ~1.05 s. `[HUMAN]` look check queued.
-- [ ] `[sonnet]` Emulator benchmark mode: a build feature that boots each
+- [x] `[sonnet]` Emulator benchmark mode: a build feature that boots each
   emulator straight into a ROM from `/ROMS` (or a test ROM built in, as
   `gba-probe` does) with scripted input (`benchmark_buttons`), runs 60 s,
   and logs `BENCH <emu> fps <x> worst_frame_us <y> audio_underruns <z>`.
   Uses the heartbeat's existing game fps / worst-frame counters.
+  ✅ 2026-12-10: `--features bench` (largest ROM of each kind, Start/A
+  pulses). Combine with `pc-profile` to profile gameplay.
 - [ ] `[lead]` Full speed on every emulator, with sound on and the display
   scaling running. Targets: Game Boy 59.7 fps, NES 60.1 fps, GBA 59.7 fps,
   PICO-8 at its game's rate (30 or 60 fps); worst frame under the budget
@@ -343,6 +345,12 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   (`docs/p4-emulator-expansion.md`, `docs/esp32p4-port-plan.md`). If one
   misses, profile it (`pc-profile`) before moving on; PSRAM throughput
   (step 4 task) is the first suspect.
+  2026-12-10 BENCH (QIO 80 MHz flash, sound on, 60 s gameplay each):
+  NES SMB3 59.98 fps, 100 % in budget; GBC Crystal 58.91, 100 %; PICO-8
+  Celeste 30.00, 100 %; GBA Emerald 28.67, 3.5 %; 0 underruns. Open: GBC
+  is ~1 % under 59.7 although every frame is in budget (pacing, not speed;
+  the title screen showed 59.98). GBA needs the translator and renderer
+  work (user decision queued in HUMAN-QUEUE.md).
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
