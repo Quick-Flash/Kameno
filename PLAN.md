@@ -252,7 +252,7 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
   250 MHz from MPLL 500 MHz, and logs no clock error; no published P4
   figure to compare (searched 2026-12-10). Next: run the same fill/read
   benchmark under ESP-IDF on this board (a throwaway measurement, not
-  shipped), then compare MSPI timing and L2 cache setup. Done when: the
+  shipped; ESP-IDF isn't installed here: `[HUMAN]` OK queued), then compare MSPI timing and L2 cache setup. Done when: the
   esp-hal number is within ~20 % of ESP-IDF's, or the gap's cause is known.
 
 **Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
