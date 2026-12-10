@@ -139,6 +139,9 @@ pub struct GameBoyAdvance<R: AsRef<[u32]>, I: Words<IWRAM_WORDS> = Box<[u32; IWR
     /// none allowed this frame: stepping on through it skips the lookup.
     #[cfg(feature = "jit")]
     jit_skip: u32,
+    /// `work.interpreted` when this frame began.
+    #[cfg(feature = "jit")]
+    jit_frame_interpreted: u32,
 }
 
 /// Machine state at the end of a loop iteration. Two equal snapshots with
@@ -212,6 +215,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             jit: None,
             #[cfg(feature = "jit")]
             jit_skip: 1,
+            #[cfg(feature = "jit")]
+            jit_frame_interpreted: 0,
         })
     }
 

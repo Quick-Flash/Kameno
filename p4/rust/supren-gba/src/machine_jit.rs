@@ -290,6 +290,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         }
     }
 
+    /// Allow `factor` times the translation budget in a frame that has
+    /// already interpreted much code (a scene loading).
+    pub fn set_jit_slow_frame_factor(&mut self, factor: u32) {
+        if let Some(jit) = self.jit.as_mut() {
+            jit.slow_frame_factor = factor;
+        }
+    }
+
     /// A microsecond clock, for translation time in the statistics.
     pub fn set_jit_clock(&mut self, clock: fn() -> u64) {
         if let Some(jit) = &mut self.jit {
@@ -308,7 +316,12 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         if let Some(jit) = &mut self.jit {
             jit.new_frame();
         }
+        self.jit_frame_interpreted = self.cpu.bus.work.interpreted;
     }
+
+    /// Translation budget for a slow frame: this many instructions
+    /// interpreted in it.
+    const SLOW_FRAME_INTERPRETED: u32 = 3_000;
 
     pub fn disable_jit(&mut self) {
         self.jit = None;
@@ -382,8 +395,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             return false;
         }
         if !jit.can_run(key(pc, thumb)) {
-            self.jit_skip = pc.wrapping_add(size);
-            return false;
+            let interpreted = self.cpu.bus.work.interpreted.wrapping_sub(self.jit_frame_interpreted);
+            if interpreted < Self::SLOW_FRAME_INTERPRETED || jit.extended() {
+                self.jit_skip = pc.wrapping_add(size);
+                return false;
+            }
+            if let Some(jit) = self.jit.as_mut() {
+                jit.extend_budget();
+            }
         }
         let Some(mut jit) = self.jit.take() else {
             return false;

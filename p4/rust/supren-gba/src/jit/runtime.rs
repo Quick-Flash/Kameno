@@ -125,6 +125,10 @@ pub struct Runtime {
     /// needs `clock`). Translating a scene change all at once can take a
     /// few frames' worth.
     pub frame_us_budget: u32,
+    /// Times `frame_us_budget` in a frame that is already slow (see
+    /// `extend_budget`): there, translating hot code beats interpreting it.
+    pub slow_frame_factor: u32,
+    extended: bool,
     translated_this_frame: u32,
     /// Debug hook called with (key, exec address, words) for each new block.
     pub dump: Option<fn(u32, u32, &[u32])>,
@@ -171,6 +175,8 @@ impl Runtime {
             translate_frame_us: 0,
             frame_budget: 0,
             frame_us_budget: 0,
+            slow_frame_factor: 1,
+            extended: false,
             translated_this_frame: 0,
             dump: None,
             trace: None,
@@ -865,14 +871,26 @@ impl Runtime {
 
     /// This frame's translation budget (blocks or time) is spent.
     fn over_budget(&self) -> bool {
-        (self.frame_budget != 0 && self.translated_this_frame >= self.frame_budget)
-            || (self.frame_us_budget != 0 && self.translate_frame_us >= self.frame_us_budget)
+        let factor = if self.extended { self.slow_frame_factor } else { 1 };
+        (self.frame_budget != 0 && self.translated_this_frame >= self.frame_budget * factor)
+            || (self.frame_us_budget != 0 && self.translate_frame_us >= self.frame_us_budget * factor)
+    }
+
+    /// This frame is slow already (much code interpreted): allow it
+    /// `slow_frame_factor` times the translation.
+    pub fn extend_budget(&mut self) {
+        self.extended = true;
+    }
+
+    pub fn extended(&self) -> bool {
+        self.extended
     }
 
     /// A frame is done: the translation budget starts over.
     pub fn new_frame(&mut self) {
         self.translated_this_frame = 0;
         self.translate_frame_us = 0;
+        self.extended = false;
     }
 
     pub fn arena_used(&self) -> usize {
