@@ -17,6 +17,8 @@ const BOOTLOADER_TIMEOUT_MS: u64 = 100;
 /// TinyUSB device may use, so its product string must also say Kameno.
 pub const P4_USB_VID: u16 = 0x303a;
 pub const P4_USB_PID: u16 = 0x4001;
+/// Espressif USB-Serial-JTAG (the Waveshare 7B's protocol port).
+pub const P4_JTAG_PID: u16 = 0x1001;
 const P4_USB_PRODUCT: &str = "Kameno";
 
 fn is_rp2350_device(path: &Path) -> bool {
@@ -111,7 +113,8 @@ pub fn find_supren_port() -> Option<String> {
     })
 }
 
-/// The protocol port of an ESP32-P4 Supren device (USB CDC on its OTG port).
+/// The protocol port of an ESP32-P4 Supren device: USB-Serial-JTAG (Waveshare
+/// 7B, VID 303A PID 1001) or USB CDC (CrowPanel).
 ///
 /// On Windows `product` is the port's friendly name, not the USB product
 /// string, so only VID/PID can be matched there; the caller's `Hello`
@@ -119,6 +122,9 @@ pub fn find_supren_port() -> Option<String> {
 pub fn find_supren_p4_port() -> Option<String> {
     let ports = serialport::available_ports().ok()?;
     ports.into_iter().find_map(|p| match &p.port_type {
+        serialport::SerialPortType::UsbPort(info) if info.vid == P4_USB_VID && info.pid == P4_JTAG_PID => {
+            Some(p.port_name)
+        }
         serialport::SerialPortType::UsbPort(info)
             if info.vid == P4_USB_VID
                 && info.pid == P4_USB_PID

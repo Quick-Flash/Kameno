@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! `log` backend on USB-Serial-JTAG (`esp-println`). Each record is
+//! `log` backend on UART0 (`esp-println`, ROM UART output: GPIO37 TX, GPIO38 RX, 115200 8N1, the board's CH343 bridge). Each record is
 //! formatted as `I (1234) target: message`, with the time in milliseconds
 //! since boot, and printed in one call so the two cores' lines do not
 //! interleave.

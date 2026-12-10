@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Minimal Supren protocol client: Hello + GetAllTelemetry over a serial
-port (USB CDC-ACM) or TCP, to check a device's protocol link.
+port (USB-Serial-JTAG on the Waveshare 7B, VID 303A PID 1001: /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*; CDC-ACM on the CrowPanel) or TCP, to check a device's protocol link.
 
     protocol_ping.py /dev/ttyACM0          # USB (needs pyserial)
     protocol_ping.py tcp:192.168.1.50      # Wi-Fi, port 5155

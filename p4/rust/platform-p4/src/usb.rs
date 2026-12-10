@@ -2,16 +2,89 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! USB CDC link for the host protocol. Stub until the USB device driver
-//! exists (PLAN.md "Later"): `cdc_init` fails, so the protocol task logs and
-//! exits.
+//! Host protocol link over USB-Serial-JTAG (the board's "USB" port, GPIO24
+//! D- / GPIO25 D+). Async read and write. The controller drops output when
+//! no host reads it, so a write that stalls for [`WRITE_TIMEOUT`] drops its
+//! data and later writes are dropped at once until the host sends a byte
+//! again.
 
-/// Bring up the CDC device. Returns 0 on success, nonzero on failure.
-pub fn cdc_init() -> i32 {
-    -1
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex;
+use embassy_time::{Duration, with_timeout};
+use esp_hal::Async;
+use esp_hal::peripherals::{GPIO24, GPIO25, USB_DEVICE};
+use esp_hal::usb::usb_serial_jtag::{Config, UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx};
+
+/// How long one packet may wait for the host before the link counts as stalled.
+const WRITE_TIMEOUT: Duration = Duration::from_millis(50);
+
+/// esp-hal marks `Async` `!Send` (`PhantomData<*const ()>`); the halves only
+/// touch the USB registers and an `AtomicWaker`, so any core may use them.
+struct Half<T>(T);
+// SAFETY: see above; each half is used through its mutex by one task at a time.
+unsafe impl<T> Send for Half<T> {}
+
+static RX: Mutex<CriticalSectionRawMutex, Option<Half<UsbSerialJtagRx<'static, Async>>>> = Mutex::new(None);
+static TX: Mutex<CriticalSectionRawMutex, Option<Half<UsbSerialJtagTx<'static, Async>>>> = Mutex::new(None);
+/// A write timed out and the host has not sent anything since.
+static STALLED: AtomicBool = AtomicBool::new(false);
+
+/// Take the peripheral and split it into the read and write halves.
+pub(crate) fn install(usb: USB_DEVICE<'static>, dp: GPIO25<'static>, dm: GPIO24<'static>) {
+    match UsbSerialJtag::new(usb, dp, dm, Config::default()) {
+        Ok(jtag) => {
+            let (rx, tx) = jtag.into_async().split();
+            // Uncontended: nothing else runs yet.
+            if let Ok(mut slot) = RX.try_lock() {
+                *slot = Some(Half(rx));
+            }
+            if let Ok(mut slot) = TX.try_lock() {
+                *slot = Some(Half(tx));
+            }
+        }
+        Err(e) => log::warn!("usb: USB-Serial-JTAG init failed: {:?}", e),
+    }
 }
 
-/// Queue `data` for the host. Returns the bytes accepted (0 if the queue is full).
-pub fn cdc_write(_data: &[u8]) -> i32 {
-    0
+/// 0 if the link is up, nonzero if `install` failed.
+pub fn cdc_init() -> i32 {
+    match RX.try_lock() {
+        Ok(slot) if slot.is_some() => 0,
+        _ => -1,
+    }
+}
+
+/// Wait for bytes from the host. Cancellation safe. Returns 0 only if `buf` is empty.
+pub async fn read(buf: &mut [u8]) -> usize {
+    let mut guard = RX.lock().await;
+    let Some(Half(rx)) = guard.as_mut() else { return core::future::pending().await };
+    match rx.read_async(buf).await {
+        Ok(n) => {
+            STALLED.store(false, Ordering::Relaxed);
+            n
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Send `data` to the host. Drops it if the host is not reading.
+pub async fn write_all(mut data: &[u8]) {
+    if STALLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut guard = TX.lock().await;
+    let Some(Half(tx)) = guard.as_mut() else { return };
+    while !data.is_empty() {
+        match with_timeout(WRITE_TIMEOUT, tx.write_async(data)).await {
+            Ok(Ok(n)) => data = data.get(n..).unwrap_or(&[]),
+            _ => {
+                STALLED.store(true, Ordering::Relaxed);
+                return;
+            }
+        }
+    }
+    // Send a partial packet without waiting for the host to take it.
+    tx.try_flush();
 }

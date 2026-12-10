@@ -58,10 +58,19 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
         touch_reset: p.GPIO23,
     });
     // Each driver below takes its peripherals here (one line each):
-    // [storage install]
-    // [usb install]
-    // [sd install]
-    // [audio install]
+    storage::install(p.FLASH);
+    usb::install(p.USB_DEVICE, p.GPIO25, p.GPIO24);
+    sd::install(sd::SdPins {
+        sdhost: p.SDHOST,
+        clk: p.GPIO43,
+        cmd: p.GPIO44,
+        d0: p.GPIO39,
+        d1: p.GPIO40,
+        d2: p.GPIO41,
+        d3: p.GPIO42,
+        power: p.GPIO45,
+    });
+    audio::install(p.I2S0, p.DMA_CH2, p.GPIO13, p.GPIO12, p.GPIO10, p.GPIO9, p.GPIO53);
     // [dma install]
     PlatformParts { cpu_ctrl: p.CPU_CTRL }
 }
