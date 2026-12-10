@@ -227,6 +227,8 @@ fn render_bench(machine: &mut Machine, frame: u32) {
         machine.hand_off_frame(&mut job);
     }
     let mut out = alloc::vec![0u32; (WIDTH * HEIGHT / 2) as usize];
+    // Past the profiler's warm-up, so a `pc-profile` build samples this.
+    FRAMES.store(u32::MAX / 2, Ordering::Relaxed);
     for round in 0..15 {
         let start = platform::now_us();
         let (cycles, retired) = counters();
