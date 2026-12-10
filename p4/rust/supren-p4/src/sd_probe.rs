@@ -153,11 +153,15 @@ async fn sd_probe() {
     }
     info!("SD: root has {} entries", entries);
     set_summary(format_args!("SD: {} MiB, raw {} KiB/s, FAT mounted, {} root entries", mb, kib_s, entries));
+    // Development builds can boot straight into a game. Otherwise games load
+    // when started: a hidden preloaded game would keep the slideshow's
+    // memory, so no photo would ever show.
     #[cfg(not(feature = "gba-probe"))]
-    if let Some((rom, system, save)) = load_first_rom(fs).await {
+    if option_env!("SUPREN_BOOT_ROM").is_some()
+        && let Some((rom, system, save)) = load_first_rom(fs).await
+    {
         let bios = load_bios(fs, system).await;
-        let show = option_env!("SUPREN_BOOT_ROM").is_some();
-        ROM_REQUEST.signal(RomRequest { rom, system, show, save, bios });
+        ROM_REQUEST.signal(RomRequest { rom, system, show: true, save, bios });
     }
     crate::photo::run(fs).await;
 }

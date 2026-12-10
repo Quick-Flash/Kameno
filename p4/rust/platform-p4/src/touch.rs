@@ -22,7 +22,8 @@ const PANEL_H: u16 = 600;
 const ADDRS: [u8; 2] = [0x5D, 0x14];
 const REG_PRODUCT_ID: u16 = 0x8140;
 const REG_STATUS: u16 = 0x814E;
-const REG_POINTS: u16 = 0x8150;
+/// First point record: track id, x, y, size (LE), reserved; 8 bytes each.
+const REG_POINTS: u16 = 0x814F;
 const POINT_LEN: usize = 8;
 
 /// One touch contact, in panel pixels.
