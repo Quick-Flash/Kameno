@@ -11,13 +11,27 @@
 
 extern crate alloc;
 
+pub mod audio;
 pub mod backlight;
+pub mod board;
 pub mod display;
+pub mod dma;
 pub mod executor;
+pub mod ffi;
+pub mod gamepad;
+pub mod gfx;
 pub mod heap;
 pub mod logger;
+pub mod net;
+pub mod offload;
+pub mod ota;
+pub mod sd;
+pub mod storage;
 pub mod time;
 pub mod touch;
+pub mod wifi;
+
+mod task_runtime_hooks;
 
 /// The core this code runs on (0 or 1).
 #[inline(always)]
@@ -38,4 +52,11 @@ pub fn cycles() -> u32 {
 #[inline(always)]
 pub fn now_us() -> u64 {
     esp_hal::time::Instant::now().duration_since_epoch().as_micros()
+}
+
+/// Current heap usage. Only the PSRAM heap exists here.
+pub fn heap_stats() -> ffi::HeapStats {
+    let h = heap::heap_stats();
+    let psram_free = h.free as u32;
+    ffi::HeapStats { psram_free, psram_total: (h.free + h.used) as u32, ..Default::default() }
 }

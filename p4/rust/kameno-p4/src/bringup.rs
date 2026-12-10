@@ -10,7 +10,8 @@ use esp_hal::peripherals::{GPIO7, GPIO8, GPIO23, GPIO32, GPIO33, I2C0, LEDC, MIP
 use log::{info, warn};
 use platform_p4::backlight::Backlight;
 use platform_p4::display::{Display, HEIGHT, WIDTH};
-use platform_p4::touch::{MAX_TOUCH_POINTS, Touch, TouchPoint, i2c_bus};
+use platform_p4::board::install_i2c;
+use platform_p4::touch::{MAX_TOUCH_POINTS, Touch, TouchPoint};
 
 pub struct Board {
     pub dsi: MIPI_DSI<'static>,
@@ -111,7 +112,8 @@ pub async fn run(board: Board) {
     backlight.set(100);
     info!("MILESTONE backlight sweep done");
 
-    let mut touch = match Touch::new(i2c_bus(board.i2c, board.sda, board.scl), board.touch_reset) {
+    install_i2c(board.i2c, board.sda, board.scl);
+    let mut touch = match Touch::new(board.touch_reset) {
         Ok(t) => t,
         Err(e) => {
             warn!("FAIL touch init {:?}", e);

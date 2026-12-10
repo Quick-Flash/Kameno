@@ -38,8 +38,8 @@ impl Log for P4Logger {
     fn flush(&self) {}
 }
 
-/// Install the logger at `Info`. Call once, before any logging.
-pub fn init() {
+/// Install the logger. Call once, before any logging.
+pub fn init(level: LevelFilter) {
     let _ = log::set_logger(&LOGGER);
-    log::set_max_level(LevelFilter::Info);
+    log::set_max_level(level);
 }

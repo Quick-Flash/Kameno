@@ -25,11 +25,13 @@ const REG_STATUS: u16 = 0x814E;
 const REG_POINTS: u16 = 0x8150;
 const POINT_LEN: usize = 8;
 
-#[derive(Clone, Copy, Default)]
+/// One touch contact, in panel pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TouchPoint {
     pub x: u16,
     pub y: u16,
-    pub id: u8,
+    pub strength: u16,
+    pub id: u16,
 }
 
 #[derive(Debug)]
@@ -39,6 +41,8 @@ pub enum TouchError {
     NoDevice,
     /// A device answered but the product ID is not "911".
     BadId,
+    /// `board::with_i2c` has no bus (pins not installed, or already taken).
+    NoBus,
 }
 
 impl From<esp_hal::i2c::master::Error> for TouchError {
@@ -47,8 +51,8 @@ impl From<esp_hal::i2c::master::Error> for TouchError {
     }
 }
 
-/// I2C0 on SDA GPIO7, SCL GPIO8 at 400 kHz. The bus is shared with the audio
-/// codec (ES8311) later; for now `Touch` owns it.
+/// I2C0 on SDA GPIO7, SCL GPIO8 at 400 kHz. `board::with_i2c` owns the bus
+/// and shares it with the audio codec (ES8311) later.
 pub fn i2c_bus(i2c0: I2C0<'static>, sda: GPIO7<'static>, scl: GPIO8<'static>) -> I2c<'static, Blocking> {
     let config = Config::default().with_frequency(Rate::from_khz(400));
     // Only fails on an invalid config; this one is constant and valid.
@@ -59,12 +63,11 @@ pub fn i2c_bus(i2c0: I2C0<'static>, sda: GPIO7<'static>, scl: GPIO8<'static>) ->
 }
 
 pub struct Touch {
-    i2c: I2c<'static, Blocking>,
     addr: u8,
 }
 
 impl Touch {
-    pub fn new(i2c: I2c<'static, Blocking>, rst: GPIO23<'static>) -> Result<Self, TouchError> {
+    pub fn new(rst: GPIO23<'static>) -> Result<Self, TouchError> {
         let delay = Delay::new();
         let mut rst = Output::new(rst, Level::Low, OutputConfig::default());
         delay.delay_millis(10);
@@ -73,7 +76,7 @@ impl Touch {
         // Keep the pin driven high after the reset; leaking is fine, it lives forever.
         core::mem::forget(rst);
 
-        let mut this = Self { i2c, addr: ADDRS[0] };
+        let mut this = Self { addr: ADDRS[0] };
         let mut found = false;
         for addr in ADDRS {
             let mut id = [0u8; 4];
@@ -95,7 +98,8 @@ impl Touch {
     }
 
     fn read_reg(&mut self, addr: u8, reg: u16, buf: &mut [u8]) -> Result<(), TouchError> {
-        self.i2c.write_read(addr, &reg.to_be_bytes(), buf)?;
+        crate::board::with_i2c(|i2c| i2c.write_read(addr, &reg.to_be_bytes(), buf))
+            .ok_or(TouchError::NoBus)??;
         Ok(())
     }
 
@@ -117,15 +121,20 @@ impl Touch {
             }
         }
         let [a, b] = REG_STATUS.to_be_bytes();
-        self.i2c.write(addr, &[a, b, 0])?;
+        crate::board::with_i2c(|i2c| i2c.write(addr, &[a, b, 0])).ok_or(TouchError::NoBus)??;
 
         let mut n = 0;
         for (chunk, out) in raw.chunks_exact(POINT_LEN).take(count).zip(points.iter_mut()) {
-            if let [id, xl, xh, yl, yh, ..] = *chunk {
+            if let [id, xl, xh, yl, yh, sl, sh, _] = *chunk {
                 let x = u16::from_le_bytes([xl, xh]).min(PANEL_W - 1);
                 let y = u16::from_le_bytes([yl, yh]).min(PANEL_H - 1);
                 // BSP transform: mirror x and y, no swap.
-                *out = TouchPoint { x: PANEL_W - 1 - x, y: PANEL_H - 1 - y, id };
+                *out = TouchPoint {
+                    x: PANEL_W - 1 - x,
+                    y: PANEL_H - 1 - y,
+                    strength: u16::from_le_bytes([sl, sh]),
+                    id: u16::from(id),
+                };
                 n += 1;
             }
         }

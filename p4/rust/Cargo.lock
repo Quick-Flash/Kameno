@@ -1640,14 +1640,22 @@ dependencies = [
 name = "platform-p4"
 version = "0.1.0"
 dependencies = [
+ "aligned",
+ "block-device-driver 0.2.0 (git+https://github.com/MabezDev/embedded-fatfs?rev=919e569f57f0ace8566d91381e42c7c16bdf054f)",
+ "critical-section",
  "embassy-executor",
  "embassy-sync 0.8.0",
  "embassy-time-driver",
  "embassy-time-queue-utils",
+ "embedded-graphics-core",
+ "embedded-storage-async",
  "esp-alloc",
  "esp-hal",
  "esp-println",
+ "hid-gamepad",
  "log",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2600,6 +2608,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core",
 ]
 
 [[package]]

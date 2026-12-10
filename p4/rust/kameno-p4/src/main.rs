@@ -29,7 +29,7 @@ static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
 
-    platform_p4::logger::init();
+    platform_p4::logger::init(log::LevelFilter::Info);
     platform_p4::heap::init(peripherals.PSRAM);
     let systimer = SystemTimer::new(peripherals.SYSTIMER);
     platform_p4::time::init(systimer.alarm0);

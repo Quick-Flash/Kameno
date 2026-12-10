@@ -135,6 +135,12 @@ impl Display {
         self.dpi.wait_for_commit(Duration::from_millis(timeout_ms)).is_ok()
     }
 
+    /// Async [`Self::wait_presented`], without a timeout: returns once the
+    /// scanout reads the last presented buffer (up to two frames).
+    pub async fn wait_committed(&mut self) {
+        self.dpi.wait_for_commit_async().await;
+    }
+
     /// Waits for the next vsync.
     pub async fn vsync(&mut self) {
         self.dpi.wait_for_vsync_async().await;
