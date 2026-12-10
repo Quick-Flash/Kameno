@@ -18,20 +18,39 @@ macro_rules! index2d {
 
 mod render;
 
-/// Host-only timing of renderer stages (`--features render-profile`).
-#[cfg(feature = "render-profile")]
+/// Per-stage renderer cost (`--features render-profile`): cycles on the
+/// host, instructions on RISC-V.
+#[cfg(all(feature = "render-profile", target_has_atomic = "64"))]
 pub static STAGE_CYCLES: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+#[cfg(all(feature = "render-profile", not(target_has_atomic = "64")))]
+pub static STAGE_CYCLES: [core::sync::atomic::AtomicU32; 5] = [const { core::sync::atomic::AtomicU32::new(0) }; 5];
 
 macro_rules! stage {
     ($index:expr, $call:expr) => {{
         #[cfg(feature = "render-profile")]
-        // SAFETY: reads the time stamp counter.
-        let start = unsafe { core::arch::x86_64::_rdtsc() };
+        let start = stage_counter();
         let result = $call;
         #[cfg(feature = "render-profile")]
-        STAGE_CYCLES[$index].fetch_add(unsafe { core::arch::x86_64::_rdtsc() } - start, core::sync::atomic::Ordering::Relaxed);
+        STAGE_CYCLES[$index].fetch_add(stage_counter().wrapping_sub(start) as _, core::sync::atomic::Ordering::Relaxed);
         result
     }};
+}
+
+/// The `render-profile` counter: time stamp cycles on the host, retired
+/// instructions (`minstret`) on RISC-V.
+#[cfg(feature = "render-profile")]
+#[inline(always)]
+fn stage_counter() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: reads the time stamp counter.
+    return unsafe { core::arch::x86_64::_rdtsc() };
+    #[cfg(target_arch = "riscv32")]
+    {
+        let n: u32;
+        // SAFETY: reads a counter CSR; no side effects.
+        unsafe { core::arch::asm!("csrr {0}, minstret", out(reg) n) };
+        return u64::from(n);
+    }
 }
 
 use render::Point;

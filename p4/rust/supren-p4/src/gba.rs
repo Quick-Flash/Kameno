@@ -116,6 +116,14 @@ async fn renderer() {
                 work.0 / 300,
                 work.1 / 300
             );
+            #[cfg(feature = "gba-render-profile")]
+            {
+                let stage = |i: usize| supren_gba::video::STAGE_CYCLES[i].swap(0, Ordering::Relaxed) / 300;
+                info!(
+                    "gba renderer stages per frame (instructions): objects {} text {} affine {} composition {} bitmaps {}",
+                    stage(0), stage(1), stage(2), stage(3), stage(4)
+                );
+            }
             stats = (0, 0, 0);
             work = (0, 0);
         }
