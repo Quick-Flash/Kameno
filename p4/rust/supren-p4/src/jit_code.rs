@@ -36,6 +36,11 @@ pub struct PsramCode {
     chunks: Vec<Chunk>,
     generation: AtomicU32,
     seen: [AtomicU32; 2],
+    /// First word of each block written, by arena offset (`jit-check`).
+    #[cfg(feature = "jit-check")]
+    firsts: alloc::collections::BTreeMap<usize, u32>,
+    #[cfg(feature = "jit-check")]
+    runs: u32,
 }
 
 // SAFETY: the chunks are owned by this value; the emulator uses it from
@@ -55,7 +60,19 @@ impl PsramCode {
             }
             chunks.push(Chunk { ptr });
         }
-        (!chunks.is_empty()).then(|| Self { chunks, generation: AtomicU32::new(0), seen: [AtomicU32::new(0), AtomicU32::new(0)] })
+        #[cfg(feature = "jit-check")]
+        for chunk in &chunks {
+            log::info!("jit-check: chunk {:p}..{:p}", chunk.ptr, chunk.ptr.wrapping_add(CHUNK));
+        }
+        (!chunks.is_empty()).then(|| Self {
+            chunks,
+            generation: AtomicU32::new(0),
+            seen: [AtomicU32::new(0), AtomicU32::new(0)],
+            #[cfg(feature = "jit-check")]
+            firsts: alloc::collections::BTreeMap::new(),
+            #[cfg(feature = "jit-check")]
+            runs: 0,
+        })
     }
 
     /// The exec address range of each chunk, for attributing PC samples.
@@ -95,6 +112,17 @@ impl CodeMemory for PsramCode {
         // range being written (blocks are immutable once published, and
         // link sites are only patched between runs).
         unsafe { core::ptr::copy_nonoverlapping(words.as_ptr().cast::<u8>(), chunk.ptr.add(within), bytes) };
+        #[cfg(feature = "jit-check")]
+        {
+            // A new block (or routine) starts here and drops the blocks it
+            // replaces; a one-word write patches a link inside a block.
+            if words.len() > 1 {
+                self.firsts.retain(|&o, _| o < offset || o >= offset + bytes);
+                self.firsts.insert(offset, words.first().copied().unwrap_or(0));
+            } else if let Some(first) = self.firsts.get_mut(&offset) {
+                *first = words.first().copied().unwrap_or(0);
+            }
+        }
     }
 
     fn read(&self, offset: usize) -> u32 {
@@ -121,6 +149,22 @@ impl CodeMemory for PsramCode {
     }
 
     fn prepare_execute(&mut self) {
+        #[cfg(feature = "jit-check")]
+        {
+            self.runs = self.runs.wrapping_add(1);
+            if self.runs % 256 == 0 {
+                for (&offset, &expected) in &self.firsts {
+                    let found = self.read(offset);
+                    if found != expected {
+                        log::error!(
+                            "jit-check: arena offset {:#x} (exec {:#x}) holds {:#010x}, wrote {:#010x}; run {}",
+                            offset, self.exec_address(offset), found, expected, self.runs
+                        );
+                        panic!("jit-check: arena overwritten");
+                    }
+                }
+            }
+        }
         let core = usize::from(platform::core_id() & 1);
         let generation = self.generation.load(Ordering::Acquire);
         if self.seen[core].load(Ordering::Relaxed) != generation {

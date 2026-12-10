@@ -15,6 +15,8 @@ crate-type = ["rlib"]
 [features]
 # Translate GBA ARM/Thumb code to RISC-V (supren-gba `jit`; executable PSRAM).
 gba-jit = ["supren-gba/jit"]
+# Development: check the translator's arena for overwrites (jit_code.rs).
+jit-check = ["gba-jit"]
 # Replace the app with the scheduler measurement probe (sched_probe.rs).
 sched-probe = []
 # Boot a local test ROM for serial performance tests.
