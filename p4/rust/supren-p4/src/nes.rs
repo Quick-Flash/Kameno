@@ -136,22 +136,23 @@ pub fn acquire_latest_frame() -> LatestFrame {
     LatestFrame { slot, slots: SLOTS.lock(|s| s.borrow_mut().take()) }
 }
 
-enum Line {
-    Job(LineJob),
-    Pixels([u8; WIDTH as usize], u8),
-}
-
-/// Visible lines in flight from the emulator to the scanline worker. A line
-/// job is about 1 KB, so the host writes each one straight into its slot and
-/// the worker reads it in place: moving it through a channel cost several
-/// copies per line (~15% of a core at 60 fps).
 const RING: usize = 8;
-struct LineRing([UnsafeCell<MaybeUninit<(u16, Line)>>; RING]);
+struct LineSlot {
+    y: u16,
+    /// `job` holds the line (else `pixels` and `mask`).
+    is_job: bool,
+    mask: u8,
+    job: MaybeUninit<LineJob>,
+    pixels: [u8; WIDTH as usize],
+}
+struct LineRing([UnsafeCell<LineSlot>; RING]);
 // SAFETY: a slot is written only by the emulator while it is outside
 // `LINE_TAIL..LINE_HEAD`, and read only by the worker while inside it; the
 // indices are published with Release and read with Acquire.
 unsafe impl Sync for LineRing {}
-static LINES: LineRing = LineRing([const { UnsafeCell::new(MaybeUninit::uninit()) }; RING]);
+static LINES: LineRing = LineRing(
+    [const { UnsafeCell::new(LineSlot { y: 0, is_job: false, mask: 0, job: MaybeUninit::uninit(), pixels: [0; WIDTH as usize] }) }; RING],
+);
 /// Lines written (emulator) and lines drawn (worker), counted up and wrapping.
 static LINE_HEAD: AtomicU32 = AtomicU32::new(0);
 static LINE_TAIL: AtomicU32 = AtomicU32::new(0);
@@ -162,21 +163,21 @@ static LINE_FREED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// only while the ring is empty.
 static FRAME_TARGET: Mutex<CriticalSectionRawMutex, Cell<(usize, Region)>> = Mutex::new(Cell::new((0, Region::Ntsc)));
 
-/// Write the next line into the ring. The emulator made sure a slot is free.
-fn push_line(y: u16, write: impl FnOnce(&mut MaybeUninit<(u16, Line)>)) {
+/// The next free ring slot (the emulator made sure there is one).
+fn free_slot() -> Option<*mut LineSlot> {
     let head = LINE_HEAD.load(Ordering::Relaxed);
     if head.wrapping_sub(LINE_TAIL.load(Ordering::Acquire)) as usize >= RING {
         // Cannot happen: `run` waits for a free slot before each scanline.
-        warn!("nes: line ring full, line {} dropped", y);
-        return;
+        warn!("nes: line ring full, line dropped");
+        return None;
     }
-    if let Some(slot) = LINES.0.get(head as usize % RING) {
-        // SAFETY: the slot is outside TAIL..HEAD, so the worker is not
-        // reading it (see `LineRing`).
-        write(unsafe { &mut *slot.get() });
-        LINE_HEAD.store(head.wrapping_add(1), Ordering::Release);
-        LINE_READY.signal(());
-    }
+    LINES.0.get(head as usize % RING).map(UnsafeCell::get)
+}
+
+/// Hand the slot from [`free_slot`] to the worker.
+fn publish_line() {
+    LINE_HEAD.store(LINE_HEAD.load(Ordering::Relaxed).wrapping_add(1), Ordering::Release);
+    LINE_READY.signal(());
 }
 
 pub fn spawn_scanline_worker(spawner: Spawner) {
@@ -204,17 +205,18 @@ async fn scanline_worker() {
                 lut_mask = None;
             }
             let Some(cell) = LINES.0.get(tail as usize % RING) else { continue };
-            // SAFETY: the slot is inside TAIL..HEAD: written and published
-            // by `push_line`, and not touched again until TAIL moves past it.
-            let (y, line) = unsafe { (*cell.get()).assume_init_ref() };
-            let y = *y;
+            // SAFETY: the slot is inside TAIL..HEAD: filled and published
+            // by the emulator, and not touched again until TAIL moves past it.
+            let line = unsafe { &*cell.get() };
+            let y = line.y;
             if u32::from(y) < HEIGHT {
-                let (indices, mask) = match line {
-                    Line::Job(job) => {
-                        supren_nes::nes::render_line_job(job, &mut indices);
-                        (&indices, job.mask)
-                    }
-                    Line::Pixels(indices, mask) => (indices, *mask),
+                let (indices, mask) = if line.is_job {
+                    // SAFETY: `is_job` is set only once `job` is written.
+                    let job = unsafe { line.job.assume_init_ref() };
+                    supren_nes::nes::render_line_job(job, &mut indices);
+                    (&indices, job.mask)
+                } else {
+                    (&line.pixels, line.mask)
                 };
                 if mask & (MASK_BG | MASK_BG_LEFT) == MASK_BG {
                     LEFT_BLANKED.store(true, Ordering::Relaxed);
@@ -308,17 +310,48 @@ impl Host for P4NesHost {
         }
     }
 
+    /// The core builds each job straight in its ring slot: a job is ~1 KB,
+    /// and copying it cost ~14% of the emulator's time (ROM memcpy).
+    fn line_job_slot(&mut self, _y: u16) -> Option<core::ptr::NonNull<LineJob>> {
+        // SAFETY: the free slot is the emulator's until `publish_line`.
+        free_slot().and_then(|slot| core::ptr::NonNull::new(unsafe { (*slot).job.as_mut_ptr() }))
+    }
+
+    fn commit_line_job(&mut self, y: u16) {
+        if let Some(slot) = free_slot() {
+            // SAFETY: as above; the core finished writing `job`.
+            unsafe {
+                (*slot).y = y;
+                (*slot).is_job = true;
+            }
+            publish_line();
+        }
+    }
+
     fn draw_line_job(&mut self, y: u16, job: &LineJob) -> bool {
-        push_line(y, |slot| {
-            slot.write((y, Line::Job(*job)));
-        });
+        if let Some(slot) = free_slot() {
+            // SAFETY: the free slot is the emulator's until `publish_line`.
+            unsafe {
+                (*slot).job.write(*job);
+                (*slot).y = y;
+                (*slot).is_job = true;
+            }
+            publish_line();
+        }
         true
     }
 
     fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8) {
-        push_line(y, |slot| {
-            slot.write((y, Line::Pixels(*indices, mask)));
-        });
+        if let Some(slot) = free_slot() {
+            // SAFETY: the free slot is the emulator's until `publish_line`.
+            unsafe {
+                (*slot).pixels = *indices;
+                (*slot).mask = mask;
+                (*slot).y = y;
+                (*slot).is_job = false;
+            }
+            publish_line();
+        }
     }
 
     fn audio(&mut self, samples: &[u8]) {
