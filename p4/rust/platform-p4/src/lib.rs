@@ -97,6 +97,36 @@ pub fn now_us() -> u64 {
 }
 
 /// Current heap usage. Only the PSRAM heap exists here.
+/// Core 1's stack, recorded by the binary for [`core1_stack_used`].
+static CORE1_STACK: core::sync::atomic::AtomicPtr<u32> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+static CORE1_STACK_WORDS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Record core 1's stack (zeroed `.bss`, grows down) so its high-water mark
+/// can be read. Call before starting core 1.
+pub fn set_core1_stack(bottom: *mut u32, bytes: usize) {
+    CORE1_STACK.store(bottom, core::sync::atomic::Ordering::Relaxed);
+    CORE1_STACK_WORDS.store(bytes / 4, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Deepest use of core 1's stack so far, in bytes: from the top down to the
+/// lowest word that is no longer zero, ignoring esp-hal's guard word.
+/// (A zero written at the very bottom is missed; good enough for sizing.)
+pub fn core1_stack_used() -> (usize, usize) {
+    let bottom = CORE1_STACK.load(core::sync::atomic::Ordering::Relaxed);
+    let words = CORE1_STACK_WORDS.load(core::sync::atomic::Ordering::Relaxed);
+    if bottom.is_null() {
+        return (0, 0);
+    }
+    // esp-hal writes its stack-guard word 60 bytes above the bottom
+    // (`ESP_HAL_CONFIG_STACK_GUARD_OFFSET`), so start the scan above it.
+    let untouched = 16 + (16..words)
+        // SAFETY: `bottom..bottom + words` is the stack set by
+        // `set_core1_stack`; volatile reads of live stack words are fine.
+        .take_while(|&i| unsafe { core::ptr::read_volatile(bottom.add(i)) } == 0)
+        .count();
+    ((words - untouched) * 4, words * 4)
+}
+
 pub fn heap_stats() -> ffi::HeapStats {
     let h = heap::heap_stats();
     let psram_free = h.free as u32;

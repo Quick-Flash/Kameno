@@ -20,7 +20,7 @@ use static_cell::ConstStaticCell;
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Core 1 runs the executor and any task stolen onto it (32 KiB, as under ESP-IDF).
-static APP_STACK: ConstStaticCell<Stack<32768>> = ConstStaticCell::new(Stack::new());
+static APP_STACK: ConstStaticCell<Stack<65536>> = ConstStaticCell::new(Stack::new());
 
 /// Supren app: platform start-up, core 1 executor, core 0 executor.
 #[cfg(not(any(feature = "bringup", feature = "sched-probe")))]
@@ -30,7 +30,14 @@ fn main() -> ! {
     let parts = platform_p4::init(peripherals);
     let mut cpu_control = CpuControl::new(parts.cpu_ctrl);
     let guard = cpu_control
-        .start_app_core(APP_STACK.take(), || supren_p4::core_entry(1))
+        .start_app_core(
+            {
+                let stack = APP_STACK.take();
+                platform_p4::set_core1_stack(stack as *mut _ as *mut u32, core::mem::size_of_val(stack));
+                stack
+            },
+            || supren_p4::core_entry(1),
+        )
         .expect("start core 1");
     core::mem::forget(guard);
     supren_p4::core_entry(0)
