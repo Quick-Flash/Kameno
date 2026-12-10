@@ -70,3 +70,5 @@ supren-gui, backup copy, git host).
 - [ ] **NES picture check.** Start Super Mario Bros. 3 (Games → NES) and
   play for a minute: the picture should be clean, without torn or garbled
   lines. It now runs at 60 fps; the scanline hand-off was rewritten for it.
+- [ ] **Photos check.** Let the slideshow run through a few photos from
+  /PHOTOS: colours right, not stretched, transitions clean.
