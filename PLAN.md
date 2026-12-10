@@ -195,7 +195,7 @@ tier tag and a **done when** check.
   no warnings.
 - [x] `[sonnet]` Make it log from both cores (esp-rtos second-core start)
   plus a 1 s timer tick. Done when: it builds.
-- [ ] `[haiku]` Flash and monitor for 20 s. Done when: the log shows
+- [x] `[haiku]` Flash and monitor for 20 s. Done when: the log shows
   `MILESTONE core0 alive`, `MILESTONE core1 alive` and at least 10 ticks.
   If it fails: `[lead]` debugs.
 - [x] `[sonnet]` Check esp-hal's P4 support for SDMMC, I2S, USB OTG,
@@ -203,7 +203,7 @@ tier tag and a **done when** check.
   Done when: `docs/esp-hal-p4-support.md` gives each one a yes/partial/no
   with links, and the table above is updated to match.
 
-**Milestone:** log lines from both cores over the serial link.
+**Milestone:** ✅ 2026-12-10: log lines from both cores over the serial link.
 
 ### 3. Executor and platform layer (`platform-p4`, replaces `platform-idf`)
 - [x] `[lead]` Decide between our SMP executor fork on bare esp-hal and
