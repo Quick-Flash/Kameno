@@ -109,7 +109,7 @@ pub struct AffineMatrix {
     pub pd: i32,
 }
 
-#[derive(Debug, Default, Copy, Clone)]
+#[derive(Debug, Default, Copy, Clone, PartialEq)]
 pub struct BgAffine {
     pub pa: i16, // dx
     pub pb: i16, // dmx
@@ -186,7 +186,7 @@ impl Palette {
 
 /// PPU registers that shape a scanline. The renderer receives a copy at
 /// each visible line, so it can run apart from the CPU.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct LineRegisters {
     pub vcount: usize,
     pub dispcnt: DisplayControl,
@@ -276,6 +276,12 @@ pub struct Gpu {
     lines_seen: u32,
     /// The renderer's palette must be copied whole at the next hand-off.
     palette_unsynced: bool,
+    /// Something the picture depends on (video memory, line registers)
+    /// changed since the last hand-off. Writes of the value already there
+    /// count as no change.
+    picture_changed: bool,
+    /// Each line's registers in the previous frame.
+    last_lines: Box<[LineRegisters]>,
     /// Per renderer slot: what the slot missed while the other one took
     /// frames.
     owed: [Owed; 2],
@@ -473,6 +479,8 @@ impl Gpu {
             oam_dirty: true,
             lines_seen: 0,
             palette_unsynced: true,
+            picture_changed: true,
+            last_lines: alloc::vec![regs; DISPLAY_HEIGHT].into_boxed_slice(),
             owed: [Owed::everything(), Owed::everything()],
         }
     }
@@ -481,6 +489,7 @@ impl Gpu {
     /// memory written since the last hand-off and swap in the recorded
     /// lines. Call at the end of each frame in [`RenderMode::Deferred`].
     pub fn hand_off(&mut self, target: &mut FrameRenderer) {
+        self.picture_changed = false;
         let (slot, other) = (target.slot & 1, !target.slot & 1);
         let dirty = core::mem::take(&mut self.vram_dirty);
         self.owed[other].vram |= dirty;
@@ -526,6 +535,7 @@ impl Gpu {
         if mode != self.mode {
             // A renderer starting now needs the whole palette once.
             self.palette_unsynced = true;
+            self.picture_changed = true;
         }
         self.mode = mode;
     }
@@ -534,6 +544,47 @@ impl Gpu {
     pub(crate) fn clear_palette(&mut self) {
         self.renderer.palette_ram.clear();
         self.palette_unsynced = true;
+        self.picture_changed = true;
+    }
+
+    /// Clear video RAM and OAM (the BIOS's RAM reset).
+    pub(crate) fn clear_vram_and_oam(&mut self, vram: bool, oam: bool) {
+        if vram {
+            self.renderer.vram.fill(0);
+            self.vram_dirty = u128::MAX;
+        }
+        if oam {
+            self.renderer.oam.fill(0);
+            self.oam_dirty = true;
+        }
+        self.picture_changed |= vram || oam;
+    }
+
+    /// Whether the frame that just ended can look different from the one
+    /// last handed off (see [`hand_off`](Self::hand_off)). If not, the
+    /// picture already drawn for that one is this frame's too.
+    pub fn picture_changed(&self) -> bool {
+        self.picture_changed
+    }
+
+    /// Store a palette entry, logging it for a deferred renderer if it
+    /// changes.
+    fn write_palette(&mut self, addr: u32, value: u16) {
+        if self.renderer.palette_ram.0[(addr as usize >> 1) & 511] != value {
+            self.picture_changed = true;
+            self.log_palette(addr, value);
+            self.renderer.palette_ram.write_16(addr & 0x3fe, value);
+        }
+    }
+
+    /// Store a halfword of video RAM at `ofs`, marking its page if it
+    /// changes.
+    fn write_vram(&mut self, ofs: u32, value: u16) {
+        if self.renderer.vram.read_16(ofs) != value {
+            self.vram_dirty |= 1 << (ofs >> 10);
+            self.picture_changed = true;
+            self.renderer.vram.write_16(ofs, value);
+        }
     }
 
     /// Record a palette write for a deferred renderer.
@@ -558,6 +609,12 @@ impl Gpu {
                 }
                 if let Some(slot) = self.recording.lines.get_mut(line) {
                     slot.copy_from(&self.regs);
+                }
+                if let Some(last) = self.last_lines.get_mut(line)
+                    && *last != self.regs
+                {
+                    last.copy_from(&self.regs);
+                    self.picture_changed = true;
                 }
                 self.lines_seen = self.lines_seen.wrapping_add(1);
             }
@@ -823,21 +880,20 @@ impl BusIO for Gpu {
     fn write_16(&mut self, addr: Addr, value: u16) {
         let page = (addr >> 24) as usize;
         match page {
-            PAGE_PALRAM => {
-                self.log_palette(addr, value);
-                self.renderer.palette_ram.write_16(addr & 0x3fe, value)
-            }
+            PAGE_PALRAM => self.write_palette(addr, value),
             PAGE_VRAM => {
                 let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
                 if ofs >= 0x18000 {
                     ofs -= 0x8000;
                 }
-                self.vram_dirty |= 1 << (ofs >> 10);
-                self.renderer.vram.write_16(ofs, value)
+                self.write_vram(ofs, value);
             }
             PAGE_OAM => {
-                self.oam_dirty = true;
-                self.renderer.oam.write_16(addr & 0x3fe, value)
+                if self.renderer.oam.read_16(addr & 0x3fe) != value {
+                    self.oam_dirty = true;
+                    self.picture_changed = true;
+                    self.renderer.oam.write_16(addr & 0x3fe, value)
+                }
             }
             _ => unreachable!(),
         }
@@ -850,18 +906,14 @@ impl BusIO for Gpu {
 
         let page = (addr >> 24) as usize;
         match page {
-            PAGE_PALRAM => {
-                self.log_palette(addr, expand_value(value));
-                self.renderer.palette_ram.write_16(addr & 0x3fe, expand_value(value))
-            }
+            PAGE_PALRAM => self.write_palette(addr, expand_value(value)),
             PAGE_VRAM => {
                 let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
                 if ofs >= 0x18000 {
                     ofs -= 0x8000;
                 }
                 if ofs < self.obj_tiles_start() {
-                    self.vram_dirty |= 1 << (ofs >> 10);
-                    self.renderer.vram.write_16(ofs & !1, expand_value(value));
+                    self.write_vram(ofs & !1, expand_value(value));
                 }
             }
             PAGE_OAM => { /* OAM can't be written with 8bit store */ }

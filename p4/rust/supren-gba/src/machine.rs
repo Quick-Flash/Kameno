@@ -313,6 +313,12 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         self.cpu.bus.video.hand_off(target);
     }
 
+    /// Whether the frame that just ended can look different from the one
+    /// last handed off; if not, there is no need to draw it.
+    pub fn picture_changed(&self) -> bool {
+        self.cpu.bus.video.picture_changed()
+    }
+
     /// 240×160 pixels in native GBA RGB555 order, least significant red.
     pub fn frame(&self) -> &[u16] {
         self.cpu.bus.video.get_frame_buffer()
@@ -1388,12 +1394,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I>
                 if flags & 4 != 0 {
                     self.video.clear_palette();
                 }
-                if flags & 8 != 0 {
-                    self.video.renderer.vram.fill(0);
-                }
-                if flags & 16 != 0 {
-                    self.video.renderer.oam.fill(0);
-                }
+                self.video.clear_vram_and_oam(flags & 8 != 0, flags & 16 != 0);
                 self.video.write_dispcnt(0x80);
             }
             2 | 3 => self.halted = true,

@@ -164,6 +164,9 @@ fn main() -> Result<(), Error> {
     let mut pcm = Vec::new();
     let mut chunk = [0i16; AUDIO_FRAME_SAMPLES];
     let start = Instant::now();
+    // The picture on screen: in deferred modes, as in the firmware, a frame
+    // that cannot look different from the last one drawn is not drawn.
+    let mut shown = vec![0u16; 240 * 160];
     for frame in 0..frames {
         let keys = script
             .iter()
@@ -184,16 +187,19 @@ fn main() -> Result<(), Error> {
         {
             core::mem::swap(first, second);
         }
-        if let Some(renderer) = &mut deferred {
+        if let Some(renderer) = &mut deferred
+            && machine.picture_changed()
+        {
             machine.hand_off_frame(renderer);
             let start = std::time::Instant::now();
             renderer.render();
             if render_times {
                 println!("render {frame} {} us", start.elapsed().as_micros());
             }
+            shown.copy_from_slice(renderer.frame());
         }
         if frame_log {
-            let pixels = deferred.as_ref().map_or(machine.frame(), FrameRenderer::frame);
+            let pixels = if deferred.is_some() { &shown[..] } else { machine.frame() };
             let hash = pixels.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &p| (h ^ u64::from(p)).wrapping_mul(0x100_0000_01b3));
             println!("frame {frame} cycles {} hash {hash:016x} {:x?}", machine.cycles(), machine.cpu_status().pc);
         }
@@ -204,7 +210,7 @@ fn main() -> Result<(), Error> {
         if dumps.contains(&frame) {
             let mut name: OsString = output.clone().into();
             name.push(format!(".{frame}"));
-            write_frame(&name.into(), deferred.as_ref().map_or(machine.frame(), FrameRenderer::frame))?;
+            write_frame(&name.into(), if deferred.is_some() { &shown } else { machine.frame() })?;
         }
     }
     #[cfg(feature = "render-profile")]
@@ -227,5 +233,5 @@ fn main() -> Result<(), Error> {
     if let Some(path) = audio_path {
         fs::write(path, pcm.iter().flat_map(|sample| sample.to_le_bytes()).collect::<Vec<_>>())?;
     }
-    write_frame(&output, deferred.as_ref().map_or(machine.frame(), FrameRenderer::frame))
+    write_frame(&output, if deferred.is_some() { &shown } else { machine.frame() })
 }
