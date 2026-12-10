@@ -47,11 +47,13 @@ pub async fn run() {
     // heap: the task future lives in internal RAM, which is short.
     let mut counts = [vec![(0u32, 0u32); SLOTS], vec![(0u32, 0u32); SLOTS]];
     let mut buffer = vec![0u32; 1024];
+    info!("PROF: tables ready, waiting for {WARMUP_FRAMES} frames");
     while frames() < WARMUP_FRAMES {
         Timer::after(Duration::from_millis(100)).await;
     }
 
     let mut seen = [0u32; 2];
+    info!("PROF: sampling");
     platform::profile::start(HZ);
     for tick in 0..SAMPLE_SECS * 10 {
         Timer::after(Duration::from_millis(100)).await;
