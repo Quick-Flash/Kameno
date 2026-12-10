@@ -125,14 +125,15 @@ Ways to keep token use down:
 | Part | Pure-Rust status | Plan |
 |---|---|---|
 | GPIO, UART, I2C, LEDC (backlight), SYSTIMER | In esp-hal | Use directly |
-| PSRAM, flash storage | esp-hal, `esp-storage` | `sequential-storage` unchanged |
+| PSRAM, flash storage | esp-hal; `esp_hal::flash` (unstable) or `esp-bootloader-esp-idf` `FlashRegion` (`esp-storage` is deprecated) | `sequential-storage` unchanged |
 | MIPI-DSI display | In esp-hal, partial | Known gaps (RGB666/YUV422, non-burst, APLL clock) don't matter: we need RGB565 burst mode |
 | Touch (GT911) | Small I2C driver | Write it (~100 lines) |
-| Audio (ES8311 codec + I2S) | Codec over I2C + I2S | Confirm esp-hal I2S works on P4 |
-| SD card | SDMMC host unconfirmed | Fallback: SPI-mode SD with `vendor/sdspi` |
-| USB protocol link | USB OTG HS unconfirmed | Start on the built-in USB-Serial-JTAG (full speed, under ~1 MB/s: fine for settings, slow for ROM and photo upload, which is the reason to move to OTG HS) |
+| Audio (ES8311 codec + I2S) | I2S with DMA in esp-hal, untested on P4 | Codec over I2C, our driver |
+| SD card | SDMMC in esp-hal (1/4/8-bit, DMA, async; P4 HIL test passes). Assumes LDO4 powers SD IO (esp-hal #6572) | Use it. Fallback: SPI-mode SD with `vendor/sdspi` |
+| USB protocol link | OTG HS device in esp-hal through `embassy-usb-synopsys-otg` (FIFO mode, no DMA) | Start on the built-in USB-Serial-JTAG (full speed, under ~1 MB/s: fine for settings, slow for ROM and photo upload, which is the reason to move to OTG HS) |
 | Wi-Fi/BLE (ESP32-C6) | No Rust version | Later: ESP-Hosted C with a small adapter to run under Embassy, plus an SDIO host driver |
-| Hardware JPEG, PPA (2D scale/blit) | No driver | Later: register-level drivers. Software decode and scaling until then |
+| PPA (2D scale/blit) | esp-hal has scale/rotate/mirror (SRM); no blend or fill | Use SRM for emulator and photo scaling from step 9. Blend/fill later |
+| Hardware JPEG | esp-hal: encode only | Software decode; a decode driver later |
 | Rescue app, OTA | IDF-based | Later |
 
 ## C still in use
@@ -197,7 +198,7 @@ tier tag and a **done when** check.
 - [ ] `[haiku]` Flash and monitor for 20 s. Done when: the log shows
   `MILESTONE core0 alive`, `MILESTONE core1 alive` and at least 10 ticks.
   If it fails: `[lead]` debugs.
-- [ ] `[sonnet]` Check esp-hal's P4 support for SDMMC, I2S, USB OTG,
+- [x] `[sonnet]` Check esp-hal's P4 support for SDMMC, I2S, USB OTG,
   MIPI-DSI and PPA/JPEG (source and open issues, not just the docs).
   Done when: `docs/esp-hal-p4-support.md` gives each one a yes/partial/no
   with links, and the table above is updated to match.
@@ -209,7 +210,7 @@ tier tag and a **done when** check.
   esp-rtos (Rust, not FreeRTOS; the spike uses it). Pick by the
   `sched_probe` numbers and record why here.
 - [ ] `[lead]` `__pender` and cross-core wake through esp-hal software
-  interrupts (in place of FreeRTOS task notifications; like SEV on the
+  interrupts (FROM_CPU_INTR2/3: esp-hal keeps 0 and 1 for its own IPC) (in place of FreeRTOS task notifications; like SEV on the
   RP2350).
 - [ ] `[sonnet]` embassy-time driver on SYSTIMER, esp-hal critical
   section, `mcycle` cycle counter, heap in PSRAM.
@@ -242,7 +243,7 @@ tier tag and a **done when** check.
 - [ ] `[sonnet]` Partition table with a storage partition. Flash it with
   `espflash --partition-table`. Done when: `espflash partition-table` shows it.
 - [ ] `[sonnet]` `sequential-storage` on that partition through
-  `esp-storage`. Done when: a boot counter increments across resets
+  `esp_hal::flash` or `FlashRegion` (not the deprecated `esp-storage`). Done when: a boot counter increments across resets
   (agent resets with `espflash reset`).
 
 **Milestone:** a setting survives a reboot (checked from the log).
@@ -255,8 +256,8 @@ tier tag and a **done when** check.
 loads settings.
 
 ### 7. SD card
-- [ ] `[sonnet]` SDMMC host if esp-hal has it (step 2 report), otherwise
-  SPI mode with `sdspi`. The `embedded-fatfs` stack stays the same.
+- [ ] `[sonnet]` esp-hal SDMMC, 4-bit (check SD power against the pin
+  table first: esp-hal assumes LDO4). SPI mode with `sdspi` only if it fails. The `embedded-fatfs` stack stays the same.
 
 **Milestone:** the log lists `/PHOTOS` and `/ROMS` (`[HUMAN]` puts a card
 in with those folders).
@@ -269,15 +270,15 @@ in with those folders).
 **Milestone:** `[HUMAN]` the boot chime plays.
 
 ### 9. Apps
-- [ ] `[sonnet]` Game Boy and NES with software scaling.
+- [ ] `[sonnet]` Game Boy and NES, scaled with the PPA (esp-hal SRM).
 - [ ] `[sonnet]` Photos with software JPEG decode (PNG already works).
 - [ ] `[lead]` Review both, and frame times against a budget of 16.7 ms.
 
 **Milestone:** `[HUMAN]` basic functionality done.
 
 ### Later, roughly by value
-1. PPA driver (register level); GBA JIT.
-2. Hardware JPEG driver.
+1. PPA blend/fill (register level); GBA JIT.
+2. Hardware JPEG decode driver.
 3. Wi-Fi/BLE: ESP-Hosted (C) under Embassy over a Rust SDIO host. Brings
    back wireless upload, the companion app, BLE gamepads and OTA.
 4. Rescue app and OTA in Rust.
