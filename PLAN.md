@@ -248,10 +248,12 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 - [x] `[sonnet]` GT911 driver (I2C, polled: INT isn't wired to a GPIO;
   reset GPIO23; mirror x and y). Done when:
   touch points are logged while the user touches the screen (`[HUMAN]`).
-- [ ] `[lead]` PSRAM throughput is ~3-4x below what 250 MHz hex should give
-  (above). Check the MSPI timing/dummy setup and the L1/L2 cache config
-  against ESP-IDF's `esp_psram` init; compare with esp-hal issues. Done
-  when: 4 MB sequential read is over 200 MB/s, or the cause is known.
+- [ ] `[lead]` PSRAM throughput may be low (above). esp-hal sets hex mode,
+  250 MHz from MPLL 500 MHz, and logs no clock error; no published P4
+  figure to compare (searched 2026-12-10). Next: run the same fill/read
+  benchmark under ESP-IDF on this board (a throwaway measurement, not
+  shipped), then compare MSPI timing and L2 cache setup. Done when: the
+  esp-hal number is within ~20 % of ESP-IDF's, or the gap's cause is known.
 
 **Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
 
