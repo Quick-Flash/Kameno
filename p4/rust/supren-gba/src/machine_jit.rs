@@ -183,6 +183,18 @@ unsafe extern "C" fn helper_load<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *m
         }
         LoadKind::Word | LoadKind::Raw32 => bus.load_32(addr, access),
     };
+    // A timer read limits idle-loop skips (see `skip_limit`): end this run
+    // there, moving the budget and the snapshot time (both counted from
+    // the budget) together. The limit stays for `skip_idle_loop`, which
+    // may run next (a loop exit); one already passed is dropped.
+    bus.expire_skip_limit();
+    let limit = bus.skip_limit;
+    let end = bus.cycles + u64::from(ctx.budget);
+    if limit < end {
+        let early = (end - limit) as u32;
+        ctx.budget = ctx.budget.wrapping_sub(early);
+        ctx.snap_cycles_left = ctx.snap_cycles_left.wrapping_sub(early as i32);
+    }
     sync_out(bus, ctx);
     u64::from(value)
 }
@@ -415,6 +427,15 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
 
         let start_ticks = self.cpu.bus.ticks;
         let bus = &mut self.cpu.bus;
+        // A pending idle-skip limit (see `skip_limit`) ends this run, as in
+        // `helper_load`: the loop may be checked before the next read.
+        bus.expire_skip_limit();
+        let limit = bus.skip_limit;
+        let budget = if limit < bus.cycles + u64::from(budget) {
+            (limit - bus.cycles) as u32
+        } else {
+            budget
+        };
         let memory = Memory {
             iwram: bus.iwram.as_mut_ptr(),
             ewram: bus.ewram.as_mut_ptr(),
@@ -499,7 +520,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
 
         let ctx = &jit.ctx;
         if ctx.snap_updated != 0 {
-            let ticks = budget.wrapping_sub(ctx.snap_cycles_left as u32);
+            let ticks = ctx.budget.wrapping_sub(ctx.snap_cycles_left as u32);
             let cycles = self.cpu.bus.cycles + u64::from(ticks);
             // In place: building a new snapshot zeroes or copies its
             // registers through the ROM's `memset`/`memcpy`.
@@ -517,7 +538,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         let cpsr = (self.cpu.cpsr.get() & 0x0fff_ffff) | ctx.cpsr_flags();
         self.cpu.cpsr.set(cpsr);
         let bus = &mut self.cpu.bus;
-        bus.ticks = budget.wrapping_sub(ctx.cycles_left as u32);
+        bus.ticks = ctx.budget.wrapping_sub(ctx.cycles_left as u32);
         bus.effects = ctx.effects;
         bus.last_branch = (ctx.last_target, ctx.last_effects);
         let size = if resume_thumb { 2 } else { 4 };
