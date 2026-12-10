@@ -12,7 +12,9 @@
 //! battery save when it exists and writes the final save back to it.
 //! `--audio` writes the interleaved stereo PCM as signed 16-bit little endian.
 //! `--deferred` draws each frame afterwards with a `FrameRenderer`, as the
-//! two-core firmware does, instead of at each scanline.
+//! two-core firmware does, instead of at each scanline. `--deferred-pair`
+//! does the same with two renderers taking frames in an irregular pattern,
+//! as the firmware's two renderers do; the frames must come out the same.
 //! `--time` sets the cartridge clock in Unix seconds (default 2004-09-17 12:00 UTC);
 //! it advances with emulated frames so runs stay deterministic.
 
@@ -74,6 +76,7 @@ fn main() -> Result<(), Error> {
     let mut save_path = None;
     let mut audio_path = None;
     let mut deferred = None;
+    let mut second = None;
     let mut clock: i64 = 1_095_422_400;
     let mut jit = false;
     let mut bench_input = false;
@@ -94,6 +97,10 @@ fn main() -> Result<(), Error> {
             Some("--save") => save_path = Some(PathBuf::from(value()?)),
             Some("--audio") => audio_path = Some(PathBuf::from(value()?)),
             Some("--deferred") => deferred = Some(FrameRenderer::new()),
+            Some("--deferred-pair") => {
+                deferred = Some(FrameRenderer::new());
+                second = Some(FrameRenderer::second());
+            }
             Some("--time") => clock = value()?.to_str().ok_or("invalid time")?.parse()?,
             Some("--jit") => jit = true,
             Some("--bench-input") => bench_input = true,
@@ -156,6 +163,11 @@ fn main() -> Result<(), Error> {
             if slices > 140 {
                 return Err(format!("frame {frame} did not complete within one refresh interval").into());
             }
+        }
+        if let (Some(first), Some(second)) = (&mut deferred, &mut second)
+            && frame % 5 < 2
+        {
+            core::mem::swap(first, second);
         }
         if let Some(renderer) = &mut deferred {
             machine.hand_off_frame(renderer);

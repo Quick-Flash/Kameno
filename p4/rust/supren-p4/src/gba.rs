@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
+use embassy_sync::channel::Channel;
 use alloc::boxed::Box;
 use log::{info, warn};
 use platform::gfx::PsramBuf;
@@ -72,9 +72,13 @@ pub fn benchmark_buttons(frame: u32) -> u16 {
 }
 
 /// Frames travel to the render task, which draws them on whichever core
-/// the emulator is not using, and come back for the next hand-off.
-static RENDER_JOB: Signal<CriticalSectionRawMutex, Box<FrameRenderer>> = Signal::new();
-static RENDER_DONE: Signal<CriticalSectionRawMutex, Box<FrameRenderer>> = Signal::new();
+/// the emulator is not using, and come back for the next hand-off. There
+/// are two renderers: a frame handed off while the other is still being
+/// drawn waits its turn instead of being dropped, so a frame that takes a
+/// little over the refresh interval to draw costs a little, not every
+/// other frame.
+static RENDER_JOB: Channel<CriticalSectionRawMutex, Box<FrameRenderer>, 2> = Channel::new();
+static RENDER_DONE: Channel<CriticalSectionRawMutex, Box<FrameRenderer>, 2> = Channel::new();
 /// Lines drawn per poll, so the render task shares its core with the
 /// display and input tasks.
 const LINES_PER_POLL: usize = 32;
@@ -90,7 +94,7 @@ async fn renderer() {
     let mut stats = (0u32, 0u64, 0u64);
     let mut work = (0u64, 0u64);
     loop {
-        let mut job = RENDER_JOB.wait().await;
+        let mut job = RENDER_JOB.receive().await;
         let start = platform::now_us();
         // Draw straight into a free display picture, in the panel's format.
         if let Some(mut drawing) = PICTURES.take_free() {
@@ -127,7 +131,7 @@ async fn renderer() {
             stats = (0, 0, 0);
             work = (0, 0);
         }
-        RENDER_DONE.signal(job);
+        RENDER_DONE.send(job).await;
     }
 }
 
@@ -364,7 +368,7 @@ pub async fn run(
         machine.jit_stats().unwrap_or_default()
     };
     // Drawing happens on the render task; frames go there at each VBlank.
-    let mut idle_renderer = Some(Box::new(FrameRenderer::new()));
+    let mut idle_renderers = alloc::vec![Box::new(FrameRenderer::new()), Box::new(FrameRenderer::second())];
     machine.set_render_mode(if option_env!("SUPREN_GBA_NO_RENDER").is_some() {
         RenderMode::Skip
     } else {
@@ -432,14 +436,15 @@ pub async fn run(
         }
         // The render task draws this frame while the next one is emulated.
         if option_env!("SUPREN_GBA_NO_RENDER").is_none() {
-            // If the renderer is still on the previous frame, this one is not
-            // drawn: emulation never waits for it. Video memory written
-            // meanwhile reaches the renderer with the next hand-off.
-            if let Some(mut job) = idle_renderer.take().or_else(|| RENDER_DONE.try_take()) {
+            // If both renderers are busy (one drawing, one waiting), this
+            // frame is not drawn: emulation never waits for them. Video
+            // memory written meanwhile reaches them with their next frames.
+            if let Some(mut job) = idle_renderers.pop().or_else(|| RENDER_DONE.try_receive().ok()) {
                 let handoff_start = platform::now_us();
                 machine.hand_off_frame(&mut job);
                 handoff_us += platform::now_us().wrapping_sub(handoff_start);
-                RENDER_JOB.signal(job);
+                // Room for both renderers: this never fails.
+                let _ = RENDER_JOB.try_send(job);
             } else {
                 waits.0 += 1;
             }
@@ -564,9 +569,9 @@ pub async fn run(
     if let Some(name) = &save {
         store_save(&mut machine, name, &mut clock, true).await;
     }
-    if idle_renderer.is_none() {
-        // Let the frame in flight finish before the renderer is dropped.
-        drop(RENDER_DONE.wait().await);
+    // Let the frames in flight finish before the renderers are dropped.
+    for _ in idle_renderers.len()..2 {
+        drop(RENDER_DONE.receive().await);
     }
     RUNNING.store(false, Ordering::Release);
     Ok(())

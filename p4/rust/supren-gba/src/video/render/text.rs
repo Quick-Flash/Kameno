@@ -158,6 +158,126 @@ fn text_bg_line(regs: &LineRegisters, vram: &[u8], palette: &Palette, bg: usize,
     }
 }
 
+/// The pixels of a line already painted, one bit per pixel (`x < 240`),
+/// for drawing backgrounds front to back.
+pub(in super::super) struct Covered([u32; 16]);
+
+impl Covered {
+    pub(in super::super) fn new() -> Self {
+        Covered([0; 16])
+    }
+
+    /// Bits for the 8 pixels from `x`.
+    #[inline(always)]
+    fn bits(&self, x: usize) -> u32 {
+        let (word, shift) = (x >> 5, x & 31);
+        let low = self.0[word & 15] >> shift;
+        if shift > 24 { low | self.0[(word + 1) & 15] << (32 - shift) } else { low }
+    }
+
+    /// Mark `bits` (8 pixels from `x`).
+    #[inline(always)]
+    fn set(&mut self, x: usize, bits: u32) {
+        let (word, shift) = (x >> 5, x & 31);
+        self.0[word & 15] |= bits << shift;
+        if shift > 24 {
+            self.0[(word + 1) & 15] |= bits >> (32 - shift);
+        }
+    }
+
+    /// Whether every pixel of the line is painted.
+    pub(in super::super) fn full(&self) -> bool {
+        self.0[..7].iter().all(|&w| w == u32::MAX) && self.0[7] & 0xffff == 0xffff
+    }
+}
+
+/// Text background `bg` on screen line `line` (no horizontal mosaic),
+/// behind the pixels `covered` already holds: call `put(x, color)` for each
+/// opaque pixel still uncovered, then mark them covered. Tiles hidden
+/// entirely are not fetched.
+#[inline(always)]
+pub(in super::super) fn text_bg_behind(
+    regs: &LineRegisters,
+    vram: &[u8],
+    palette: &Palette,
+    bg: usize,
+    line: u32,
+    covered: &mut Covered,
+    mut put: impl FnMut(usize, u16),
+) {
+    let control = &regs.bgcnt[bg];
+    let (width, height) = control.size_regular();
+    let char_base = control.char_block() as usize;
+    let map_base = control.screen_block() as usize;
+    let (_, format) = control.tile_format();
+    let y = (line + u32::from(regs.bg_vofs[bg])) & (height - 1);
+    let block_row = (y >> 8) * (width >> 8);
+    let mut x = u32::from(regs.bg_hofs[bg]) & (width - 1);
+
+    let mut screen_x = 0;
+    while screen_x < DISPLAY_WIDTH {
+        let first = (x % 8) as usize;
+        let count = (8 - first).min(DISPLAY_WIDTH - screen_x);
+        let all = (1u32 << count) - 1;
+        let hidden = covered.bits(screen_x) & all;
+        if hidden != all {
+            let block = block_row + (x >> 8);
+            let entry_addr = map_base + (block * SCREEN_BLOCK_SIZE + (y / 8 % 32 * 32 + x / 8 % 32) * 2) as usize;
+            let entry = TileMapEntry(read_vram_16(vram, entry_addr));
+            let row = if entry.y_flip() { 7 - y % 8 } else { y % 8 } as usize;
+            let tile = entry.tile_index() as usize;
+            match format {
+                PixelFormat::BPP4 => {
+                    let mut packed = read_vram_32(vram, char_base + tile * 32 + row * 4);
+                    if packed != 0 {
+                        if entry.x_flip() {
+                            packed = packed.swap_bytes();
+                            packed = ((packed & 0x0f0f_0f0f) << 4) | ((packed & 0xf0f0_f0f0) >> 4);
+                        }
+                        packed >>= first * 4;
+                        // One bit per nonzero nibble, gathered to bits 0..8.
+                        let mut opaque = (packed | packed >> 1 | packed >> 2 | packed >> 3) & 0x1111_1111;
+                        opaque = (opaque | opaque >> 3) & 0x0303_0303;
+                        opaque = (opaque | opaque >> 6) & 0x000f_000f;
+                        opaque = (opaque | opaque >> 12) & all;
+                        let bank = usize::from(entry.palette_bank()) * 16;
+                        let mut todo = opaque & !hidden;
+                        while todo != 0 {
+                            let i = todo.trailing_zeros();
+                            put(screen_x + i as usize, palette.color(bank + (packed >> (i * 4) & 15) as usize));
+                            todo &= todo - 1;
+                        }
+                        covered.set(screen_x, opaque);
+                    }
+                }
+                PixelFormat::BPP8 => {
+                    let start = char_base + tile * 64 + row * 8;
+                    let (low, high) = (read_vram_32(vram, start), read_vram_32(vram, start + 4));
+                    if low | high != 0 {
+                        let mut indices = (u64::from(high) << 32 | u64::from(low)).to_le_bytes();
+                        if entry.x_flip() {
+                            indices.reverse();
+                        }
+                        let mut opaque = 0;
+                        for (i, &index) in indices[first..first + count].iter().enumerate() {
+                            opaque |= u32::from(index != 0) << i;
+                        }
+                        let mut todo = opaque & !hidden;
+                        while todo != 0 {
+                            let i = todo.trailing_zeros() as usize;
+                            put(screen_x + i, palette.color(usize::from(indices[(first + i) & 7])));
+                            todo &= todo - 1;
+                        }
+                        covered.set(screen_x, opaque);
+                    }
+                }
+            }
+        }
+        screen_x += count;
+        x = ((x & !7) + 8) & (width - 1);
+    }
+}
+
 /// VRAM reads for the background fetches. Character data past the end of
 /// video RAM reads as zero.
 fn read_vram_16(vram: &[u8], offset: usize) -> u16 {

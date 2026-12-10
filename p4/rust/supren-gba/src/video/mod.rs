@@ -251,7 +251,33 @@ pub struct Gpu {
     lines_seen: u32,
     /// The renderer's palette must be copied whole at the next hand-off.
     palette_unsynced: bool,
+    /// Per renderer slot: what the slot missed while the other one took
+    /// frames.
+    owed: [Owed; 2],
 }
+
+/// What a renderer slot missed while frames went to the other one.
+struct Owed {
+    vram: u128,
+    oam: bool,
+    palette: bool,
+    /// Palette writes of the frames handed to the other slot. They are
+    /// older than any frame this slot gets next, so they apply before its
+    /// line 0.
+    palette_writes: Vec<(u32, u16, u16)>,
+}
+
+impl Owed {
+    /// A renderer that has never had a frame needs everything.
+    fn everything() -> Self {
+        Owed { vram: u128::MAX, oam: true, palette: true, palette_writes: Vec::new() }
+    }
+}
+
+/// Missed palette writes kept per slot before falling back to a whole
+/// palette copy (a slot that is never used would otherwise grow without
+/// bound).
+const OWED_PALETTE_WRITES_MAX: usize = 1024;
 
 /// What a [`FrameRenderer`] needs for one frame besides video memory.
 struct FrameLines {
@@ -284,13 +310,22 @@ impl FrameLines {
 pub struct FrameRenderer {
     renderer: Renderer,
     frame: FrameLines,
+    /// Which of a GPU's two renderer slots this is: the GPU tracks what
+    /// each slot has missed, so two renderers can take turns.
+    slot: usize,
 }
 
 impl FrameRenderer {
     pub fn new() -> Self {
         let renderer = Renderer::new(Gpu::initial_registers());
         let frame = FrameLines::new(renderer.regs);
-        Self { renderer, frame }
+        Self { renderer, frame, slot: 0 }
+    }
+
+    /// A second renderer for the same GPU, to draw one frame while the
+    /// first draws another.
+    pub fn second() -> Self {
+        Self { slot: 1, ..Self::new() }
     }
 
     /// Draw the frame handed over last; read it with [`frame`](Self::frame).
@@ -403,6 +438,7 @@ impl Gpu {
             oam_dirty: true,
             lines_seen: 0,
             palette_unsynced: true,
+            owed: [Owed::everything(), Owed::everything()],
         }
     }
 
@@ -410,7 +446,10 @@ impl Gpu {
     /// memory written since the last hand-off and swap in the recorded
     /// lines. Call at the end of each frame in [`RenderMode::Deferred`].
     pub fn hand_off(&mut self, target: &mut FrameRenderer) {
-        let mut pages = core::mem::take(&mut self.vram_dirty);
+        let (slot, other) = (target.slot & 1, !target.slot & 1);
+        let dirty = core::mem::take(&mut self.vram_dirty);
+        self.owed[other].vram |= dirty;
+        let mut pages = dirty | core::mem::take(&mut self.owed[slot].vram);
         while pages != 0 {
             let page = pages.trailing_zeros() as usize;
             pages &= pages - 1;
@@ -419,12 +458,29 @@ impl Gpu {
                 to.copy_from_slice(from);
             }
         }
-        if core::mem::take(&mut self.oam_dirty) {
+        let oam = core::mem::take(&mut self.oam_dirty);
+        self.owed[other].oam |= oam;
+        if oam | core::mem::take(&mut self.owed[slot].oam) {
             target.renderer.oam.copy_from_slice(&self.renderer.oam);
         }
-        if core::mem::take(&mut self.palette_unsynced) {
+        let unsynced = core::mem::take(&mut self.palette_unsynced);
+        let other_owed = &mut self.owed[other];
+        other_owed.palette |= unsynced || other_owed.palette_writes.len() + self.recording.palette_writes.len() > OWED_PALETTE_WRITES_MAX;
+        if other_owed.palette {
+            other_owed.palette_writes.clear();
+        } else {
+            other_owed.palette_writes.extend_from_slice(&self.recording.palette_writes);
+        }
+        let owed = &mut self.owed[slot];
+        if unsynced | core::mem::take(&mut owed.palette) {
             *target.renderer.palette_ram.0 = *self.renderer.palette_ram.0;
             self.recording.palette_writes.clear();
+            owed.palette_writes.clear();
+        } else if !owed.palette_writes.is_empty() {
+            // The writes this slot missed go first: they are older.
+            owed.palette_writes.extend_from_slice(&self.recording.palette_writes);
+            core::mem::swap(&mut owed.palette_writes, &mut self.recording.palette_writes);
+            owed.palette_writes.clear();
         }
         core::mem::swap(&mut self.recording, &mut target.frame);
         target.frame.applied = 0;
@@ -767,5 +823,33 @@ impl BusIO for Gpu {
             PAGE_OAM => { /* OAM can't be written with 8bit store */ }
             _ => unreachable!(),
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A palette write in a frame handed to one renderer reaches the other
+    /// renderer with its next frame.
+    #[test]
+    fn two_renderers_each_get_every_palette_write() {
+        let mut gpu = Gpu::new();
+        gpu.set_mode(RenderMode::Deferred);
+        let (mut a, mut b) = (FrameRenderer::new(), FrameRenderer::second());
+        gpu.hand_off(&mut a);
+        gpu.hand_off(&mut b);
+        gpu.write_16(0x0500_0002, 0x1234);
+        gpu.hand_off(&mut a);
+        a.render_lines(0..1);
+        gpu.write_16(0x0500_0004, 0x0567);
+        gpu.hand_off(&mut a);
+        a.render_lines(0..1);
+        gpu.hand_off(&mut b);
+        b.render_lines(0..1);
+        for renderer in [&a, &b] {
+            assert_eq!(renderer.renderer.palette_ram.color(1), 0x1234);
+            assert_eq!(renderer.renderer.palette_ram.color(2), 0x0567);
+        }
     }
 }
