@@ -1061,7 +1061,9 @@ async fn render(mut display: Display, spawner: Spawner) {
                     // The slot stays held across the PPA wait, which yields.
                     let frame = crate::nes::acquire_latest_frame();
                     if let Some(image) = frame.image() {
-                        fb.blit_region_scaled_async(image, region, (1024 - w) / 2, (600 - h) / 2, scale).await;
+                        // Even offsets: the PPA writes 2x2 blocks and refuses odd ones
+                        // (240 px wide scales to 630, centred at x = 197).
+                        fb.blit_region_scaled_async(image, region, ((1024 - w) / 2) & !1, ((600 - h) / 2) & !1, scale).await;
                     }
                 } else if gba_fit {
                     // 630x420 between the controls: nothing laid over it.

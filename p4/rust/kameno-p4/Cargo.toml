@@ -17,6 +17,7 @@ sched-probe = []
 # Forwarded to supren-p4.
 gba-jit = ["supren-p4/gba-jit"]
 gba-probe = ["supren-p4/gba-probe"]
+bench = ["supren-p4/bench"]
 pc-profile = ["supren-p4/pc-profile"]
 update-selftest = ["supren-p4/update-selftest"]
 
