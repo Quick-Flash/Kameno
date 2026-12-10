@@ -350,9 +350,8 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   all 100 % of frames in budget; GBA Emerald 28.31; 0 underruns. GB, NES
   and PICO-8 meet the target. GBA needs the translator and renderer work
   (user decision queued in HUMAN-QUEUE.md).
-  Follow-up: starting a game right after another can wait a few seconds
-  behind photo decodes in the SD owner (the slideshow refills 3 slots
-  before serving requests); serve pending requests between decodes.
+  The slideshow now serves waiting card requests before each photo
+  decode, so a new game waits at most one decode (~1.5 s) for its save.
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
