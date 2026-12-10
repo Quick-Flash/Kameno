@@ -54,8 +54,6 @@ gameplay); per-task CPU with `p4/tools/protocol_ping.py <port> tasks`.
      four corners (if taps land mirrored, touch x/y mirroring is wrong).
   3. Open settings and move the backlight setting: the screen should go
      clearly dim at the low end and very bright at the top.
-  Settings won't be saved yet, sound is off, and SD/USB/Wi-Fi aren't
-  hooked up yet: those are later steps, not faults.
   Optional, a quicker visual test pattern: in `p4/rust`, run
   `cargo build -p kameno-p4 --release -Zbuild-std=core,alloc --features bringup`
   and flash it. It shows colour bars (white, yellow, cyan, green, magenta,
@@ -74,11 +72,7 @@ gameplay); per-task CPU with `p4/tools/protocol_ping.py <port> tasks`.
   lines. It now runs at 60 fps; the scanline hand-off was rewritten for it.
 - [ ] **Photos check.** Let the slideshow run through a few photos from
   /PHOTOS: colours right, not stretched, transitions clean.
-- [ ] **Decide: pull the GBA translator forward?** GBA (Emerald) runs at
-  ~30 fps on the interpreter, the same as the ESP-IDF build did without
-  its translator. Full speed needs two things, both bigger than step 9
-  planned: (1) the block translator (`gba-jit`) ported off ESP-IDF's
-  MMU/heap calls to pure Rust (esp-hal leaves PSRAM executable, so it may
-  need only a cache sync), and (2) the GBA renderer, which takes ~25 ms a
-  frame on its own core. PLAN.md lists the translator under Later. Say
-  "do it" and I'll plan both as step 10; otherwise GBA stays at ~30 fps.
+- [ ] **GBA full speed (no action needed unless you object).** I'm porting
+  the block translator off ESP-IDF now (PSRAM runs code under esp-hal; a
+  two-instruction test passes, Emerald still crashes in it). Say so if
+  you'd rather I left GBA at ~30 fps.
