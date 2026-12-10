@@ -1650,6 +1650,7 @@ dependencies = [
  "embassy-time-driver",
  "embassy-time-queue-utils",
  "embedded-graphics-core",
+ "embedded-hal-async",
  "embedded-storage-async",
  "esp-alloc",
  "esp-bootloader-esp-idf",

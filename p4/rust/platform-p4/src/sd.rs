@@ -2,55 +2,209 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Stub: SD card as a `block-device-driver` device (PLAN.md step 7).
+//! SD card as a `block-device-driver` device (512-byte blocks) on esp-hal's
+//! SDMMC host (slot 0, 4-bit), so the same `embedded-fatfs` stack as the
+//! RP2350 firmware runs on top.
+//!
+//! The card protocol comes from the `sdio` crate; esp-hal provides its
+//! async bus. Transfers are interrupt + IDMAC driven, so the executor keeps
+//! running while the card is busy. `init` and `read_raw` are synchronous and
+//! spin on the same futures.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use alloc::boxed::Box;
+use core::cell::RefCell;
+use core::future::Future;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
 
 use aligned::{A4, Aligned};
 use block_device_driver::BlockDevice;
+use critical_section::Mutex;
+use embedded_hal_async::delay::DelayNs;
+use esp_hal::Async;
+use esp_hal::delay::Delay as BlockingDelay;
+use esp_hal::gpio::{Level, Output, OutputConfig};
+use esp_hal::peripherals::{GPIO39, GPIO40, GPIO41, GPIO42, GPIO43, GPIO44, GPIO45, SDHOST};
+use esp_hal::sdmmc::{Config, SdHostController, SlotConfig};
+use sdio::sd::Card;
+use sdio_block_device::BlockDevice as SdioBlockDevice;
+use sdio::{Addressable, MmcError};
 
 use crate::board::EspError;
 
 pub const BLOCK: usize = 512;
 
-/// `ESP_ERR_NOT_SUPPORTED`.
-const NOT_SUPPORTED: EspError = EspError(0x106);
+/// Card clock for data transfer. The `sdio` crate switches the card to high
+/// speed (CMD6) above 25 MHz.
+const HIGH_SPEED_HZ: u32 = 40_000_000;
+const DEFAULT_SPEED_HZ: u32 = 20_000_000;
 
-/// The card in the board's microSD slot (never constructed yet).
+const ESP_FAIL: i32 = -1;
+const ESP_ERR_INVALID_ARG: i32 = 0x102;
+const ESP_ERR_INVALID_STATE: i32 = 0x103;
+const ESP_ERR_TIMEOUT: i32 = 0x107;
+const ESP_ERR_INVALID_CRC: i32 = 0x109;
+
+/// The pins and peripheral the card slot uses (Waveshare 7B: slot 0, 4-bit,
+/// card power through a P-FET on GPIO45, low = on).
+pub struct SdPins {
+    pub sdhost: SDHOST<'static>,
+    pub clk: GPIO43<'static>,
+    pub cmd: GPIO44<'static>,
+    pub d0: GPIO39<'static>,
+    pub d1: GPIO40<'static>,
+    pub d2: GPIO41<'static>,
+    pub d3: GPIO42<'static>,
+    pub power: GPIO45<'static>,
+}
+
+static PINS: Mutex<RefCell<Option<SdPins>>> = Mutex::new(RefCell::new(None));
+
+/// Store the card's pins for [`SdCard::init`]. Call once.
+pub fn install(pins: SdPins) {
+    critical_section::with(|cs| *PINS.borrow(cs).borrow_mut() = Some(pins));
+}
+
+type Slot = esp_hal::sdmmc::Slot<'static, 0, Async>;
+type Device = sdio::BlockDevice<Card, Slot, Delay, BLOCK>;
+
+/// Busy-waiting delay. `block_on` polls with a no-op waker, which
+/// `embassy_time` timers reject, and the card only needs short waits.
+struct Delay;
+
+impl DelayNs for Delay {
+    async fn delay_ns(&mut self, ns: u32) {
+        BlockingDelay::new().delay(esp_hal::time::Duration::from_micros(u64::from(ns).div_ceil(1000)));
+    }
+}
+
+fn esp_error(e: MmcError) -> EspError {
+    log::warn!("sd: {e}");
+    EspError(match e {
+        MmcError::Timeout => ESP_ERR_TIMEOUT,
+        MmcError::Crc => ESP_ERR_INVALID_CRC,
+        _ => ESP_FAIL,
+    })
+}
+
+/// Poll `f` to completion on the calling core (the wakers are not needed:
+/// every poll re-checks the hardware and the clock).
+fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+/// The card in the board's microSD slot.
 pub struct SdCard {
+    dev: Device,
     sectors: u32,
+    /// Keeps the card power pin driven.
+    _power: Output<'static>,
 }
 
 impl SdCard {
-    /// Detect and initialize the card.
+    /// Power up, detect and initialize the card.
     pub fn init() -> Result<Self, EspError> {
-        static WARNED: AtomicBool = AtomicBool::new(false);
-        if !WARNED.swap(true, Ordering::Relaxed) {
-            log::warn!("sd: not implemented yet (PLAN.md step 7)");
+        let pins = critical_section::with(|cs| PINS.borrow(cs).borrow_mut().take())
+            .ok_or(EspError(ESP_ERR_INVALID_STATE))?;
+
+        // Low = card power on. The host controller then brings up LDO
+        // channel 4 (SD IO level); give the card time to settle.
+        let power = Output::new(pins.power, Level::Low, OutputConfig::default());
+        let controller = SdHostController::new(pins.sdhost, Config::default()).map_err(|e| {
+            log::warn!("sd: host: {e}");
+            EspError(ESP_FAIL)
+        })?;
+        BlockingDelay::new().delay_millis(20);
+        // The slot borrows the controller; the card lives for the program.
+        let controller: &'static SdHostController<'static> = Box::leak(Box::new(controller));
+        let slot = controller
+            .slot::<0>(SlotConfig::default())
+            .map_err(|e| {
+                log::warn!("sd: slot: {e}");
+                EspError(ESP_FAIL)
+            })?
+            .with_clk(pins.clk)
+            .with_cmd(pins.cmd)
+            .with_data0(pins.d0)
+            .with_data1(pins.d1)
+            .with_data2(pins.d2)
+            .with_data3(pins.d3)
+            .into_async();
+
+        let mut dev = Device::new_uninit(slot, Delay);
+        let mut result = block_on(dev.reacquire(HIGH_SPEED_HZ));
+        if let Err(e) = result {
+            log::warn!("sd: {HIGH_SPEED_HZ} Hz init failed ({e}), retrying at {DEFAULT_SPEED_HZ} Hz");
+            result = block_on(dev.reacquire(DEFAULT_SPEED_HZ));
         }
-        Err(NOT_SUPPORTED)
+        result.map_err(esp_error)?;
+        log::info!("sd: card clock {} Hz", dev.freq());
+        let sectors = u32::try_from(dev.card().capacity_bytes() / BLOCK as u64).unwrap_or(u32::MAX);
+        Ok(Self { dev, sectors, _power: power })
     }
 
     pub fn sectors(&self) -> u32 {
         self.sectors
     }
 
-    /// Read whole blocks into `buf` (any length that is a multiple of 512).
-    pub fn read_raw(&mut self, _lba: u32, _buf: &mut [u8]) -> Result<(), EspError> {
-        Err(NOT_SUPPORTED)
+    /// Read whole blocks into `buf` (a multiple of 512 bytes, 4-byte aligned).
+    pub fn read_raw(&mut self, lba: u32, buf: &mut [u8]) -> Result<(), EspError> {
+        // SAFETY: `Aligned<A4, [u8; 512]>` is 512 bytes with alignment 4 and
+        // no padding, valid for any bit pattern.
+        let (head, blocks, tail) = unsafe { buf.align_to_mut::<Aligned<A4, [u8; BLOCK]>>() };
+        if !head.is_empty() || !tail.is_empty() {
+            return Err(EspError(ESP_ERR_INVALID_ARG));
+        }
+        block_on(self.read_blocks(lba, blocks))
     }
+
+    async fn read_blocks(&mut self, lba: u32, blocks: &mut [Aligned<A4, [u8; BLOCK]>]) -> Result<(), EspError> {
+        let step = chunk_blocks(blocks.as_ptr() as usize);
+        let mut lba = lba;
+        for chunk in blocks.chunks_mut(step) {
+            SdioBlockDevice::read(&mut self.dev, lba, chunk).await.map_err(esp_error)?;
+            lba += chunk.len() as u32;
+        }
+        Ok(())
+    }
+
+    async fn write_blocks(&mut self, lba: u32, blocks: &[Aligned<A4, [u8; BLOCK]>]) -> Result<(), EspError> {
+        let step = chunk_blocks(blocks.as_ptr() as usize);
+        let mut lba = lba;
+        for chunk in blocks.chunks(step) {
+            SdioBlockDevice::write(&mut self.dev, lba, chunk).await.map_err(esp_error)?;
+            lba += chunk.len() as u32;
+        }
+        Ok(())
+    }
+}
+
+/// Blocks per card command. esp-hal's IDMAC ring holds 4 descriptors of 4 KiB
+/// and refills them from the interrupt handler, but it reads the descriptors
+/// through the CPU cache without invalidating them, so the refill never
+/// happens and longer transfers fail with a DMA error. Keep every transfer
+/// within the ring: 32 blocks if the buffer is cache-line aligned, else 16
+/// (an unaligned head and tail are bounced and take two descriptors).
+fn chunk_blocks(addr: usize) -> usize {
+    if addr % 64 == 0 { 32 } else { 16 }
 }
 
 impl BlockDevice<BLOCK> for SdCard {
     type Error = EspError;
     type Align = A4;
 
-    async fn read(&mut self, _block_address: u32, _data: &mut [Aligned<A4, [u8; BLOCK]>]) -> Result<(), Self::Error> {
-        Err(NOT_SUPPORTED)
+    async fn read(&mut self, block_address: u32, data: &mut [Aligned<A4, [u8; BLOCK]>]) -> Result<(), Self::Error> {
+        self.read_blocks(block_address, data).await
     }
 
-    async fn write(&mut self, _block_address: u32, _data: &[Aligned<A4, [u8; BLOCK]>]) -> Result<(), Self::Error> {
-        Err(NOT_SUPPORTED)
+    async fn write(&mut self, block_address: u32, data: &[Aligned<A4, [u8; BLOCK]>]) -> Result<(), Self::Error> {
+        self.write_blocks(block_address, data).await
     }
 
     async fn size(&mut self) -> Result<u64, Self::Error> {
