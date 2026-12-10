@@ -14,7 +14,23 @@ use embassy_time::{Duration, Timer};
 use log::info;
 
 const HZ: u32 = 2000;
-const WARMUP_FRAMES: u32 = 300;
+/// Frames to wait before sampling; `SUPREN_PROFILE_WARMUP` at build time
+/// sets it (to reach gameplay with scripted input, say).
+const WARMUP_FRAMES: u32 = match option_env!("SUPREN_PROFILE_WARMUP") {
+    Some(frames) => parse_u32(frames),
+    None => 300,
+};
+
+const fn parse_u32(text: &str) -> u32 {
+    let bytes = text.as_bytes();
+    let mut value = 0u32;
+    let mut i = 0;
+    while i < bytes.len() {
+        value = value * 10 + (bytes[i] - b'0') as u32;
+        i += 1;
+    }
+    value
+}
 const SAMPLE_SECS: u64 = 10;
 const SLOTS: usize = 8192;
 const TOP: usize = 40;

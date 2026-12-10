@@ -52,9 +52,20 @@ fn parse_script(script: &str) -> Result<Vec<Press>, Error> {
 }
 
 /// The P4 benchmark input (`supren-p4/src/gba.rs` with `SUPREN_BENCH_PLAY`).
-fn bench_buttons(frame: u32) -> u16 {
+/// The board's scripted input (`supren-p4` `benchmark_buttons`); `play`
+/// as with `SUPREN_BENCH_PLAY`: through the introduction, then walking.
+fn bench_buttons(frame: u32, play: bool) -> u16 {
     if (240..650).contains(&frame) && frame % 90 < 4 {
         1 << 3
+    } else if play {
+        match frame {
+            650..6400 if frame % 24 < 4 => 1,
+            6400..6600 if frame % 24 < 4 => 1 << 1,
+            6600.. if frame % 120 < 24 => {
+                if frame % 240 < 120 { 1 << 4 } else { 1 << 5 }
+            }
+            _ => 0,
+        }
     } else if (650..1250).contains(&frame) && frame % 90 < 4 {
         1
     } else if frame >= 1500 && frame % 120 < 24 {
@@ -82,6 +93,7 @@ fn main() -> Result<(), Error> {
     let mut bench_input = false;
     let mut frame_log = false;
     let mut render_times = false;
+    let mut bench_play = false;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{} needs a value", arg.display()));
@@ -105,12 +117,13 @@ fn main() -> Result<(), Error> {
             Some("--time") => clock = value()?.to_str().ok_or("invalid time")?.parse()?,
             Some("--jit") => jit = true,
             Some("--bench-input") => bench_input = true,
+            Some("--bench-play") => (bench_input, bench_play) = (true, true),
             Some("--frame-log") => frame_log = true,
             Some("--render-times") => render_times = true,
             _ => positional.push(arg),
         }
     }
-    let usage = "usage: headless ROM FRAMES OUTPUT [BIOS] [--keys SCRIPT] [--dump N,..] [--save FILE] [--audio FILE] [--time UNIX] [--render-times]";
+    let usage = "usage: headless ROM FRAMES OUTPUT [BIOS] [--keys SCRIPT] [--dump N,..] [--save FILE] [--audio FILE] [--time UNIX] [--render-times] [--bench-input] [--bench-play]";
     let (rom, frames, output, boot) = match positional.as_slice() {
         [rom, frames, output] => (rom, frames, output, Boot::Cartridge),
         [rom, frames, output, bios] => {
@@ -156,7 +169,7 @@ fn main() -> Result<(), Error> {
             .iter()
             .filter(|press| (press.first..=press.last).contains(&frame))
             .fold(0, |keys, press| keys | press.keys);
-        machine.set_keys(keys | if bench_input { bench_buttons(frame as u32) } else { 0 });
+        machine.set_keys(keys | if bench_input { bench_buttons(frame as u32, bench_play) } else { 0 });
         // About 59.73 frames per emulated second.
         machine.set_rtc_time(clock + (frame as i64 * 280_896 / 16_777_216));
         let mut slices = 0;

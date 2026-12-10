@@ -222,7 +222,9 @@ fn counters() -> (u32, u32) {
 fn render_bench(machine: &mut Machine, frame: u32) {
     machine.set_render_mode(RenderMode::Deferred);
     let mut job = Box::new(FrameRenderer::new());
-    for _ in 0..frame {
+    for n in 0..frame {
+        // The scripted input, so the bench reaches the scene a play run shows.
+        machine.set_keys(benchmark_buttons(n));
         while machine.run(SLICE_CYCLES) != RunResult::FrameReady {}
         machine.hand_off_frame(&mut job);
     }
