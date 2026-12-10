@@ -9,6 +9,10 @@ license.workspace = true
 edition.workspace = true
 description = "Kameno firmware for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (bare esp-hal)."
 
+[features]
+# Replace the bring-up app with the scheduler measurement probe.
+sched-probe = []
+
 [dependencies]
 platform-p4 = { path = "../platform-p4" }
 embassy-executor = { workspace = true }
