@@ -22,6 +22,7 @@ use block_device_driver::BlockDevice;
 use critical_section::Mutex;
 use embedded_hal_async::delay::DelayNs;
 use esp_hal::Async;
+use esp_hal::dma::aligned::DmaAlignedRef;
 use esp_hal::delay::Delay as BlockingDelay;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::peripherals::{GPIO39, GPIO40, GPIO41, GPIO42, GPIO43, GPIO44, GPIO45, SDHOST};
@@ -168,6 +169,12 @@ impl SdCard {
         let step = chunk_blocks(blocks.as_ptr() as usize);
         let mut lba = lba;
         for chunk in blocks.chunks_mut(step) {
+            // esp-hal invalidates an aligned destination only after the DMA.
+            // Write back lines the CPU dirtied first, or one evicted during
+            // the transfer overwrites the card's data (the first async read
+            // after boot returned zeros: "SD: no MBR" on some builds).
+            // SAFETY: a writeback only copies cached bytes to memory.
+            unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(chunk.as_ptr().cast::<u8>(), core::mem::size_of_val(chunk))) }.writeback();
             SdioBlockDevice::read(&mut self.dev, lba, chunk).await.map_err(esp_error)?;
             lba += chunk.len() as u32;
         }
