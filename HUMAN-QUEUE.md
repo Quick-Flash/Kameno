@@ -8,7 +8,7 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Stopped 2026-12-10: nothing unblocked left in PLAN.md.
+Paused 2026-12-10: board handed to you for the checks below.
 
 **Done (committed locally, not pushed):** steps 0–9 on pure Rust/esp-hal
 (no FreeRTOS, no ESP-IDF in the firmware, no new C).
@@ -27,11 +27,15 @@ Stopped 2026-12-10: nothing unblocked left in PLAN.md.
   - saves stalling games;
   - slideshow delaying game start.
 
-**Blocked on you:**
-- GBA full speed: needs the translator + renderer work (decision below).
-  It runs at ~28 fps now.
-- The checks below: screen/touch, sound, NES picture, photos,
-  supren-gui, backup copy, git host.
+**In progress, paused for your testing:** GBA full speed. The translator
+(`gba-jit`) now builds on pure esp-hal (committed, off by default): PSRAM
+runs code, and a boot test of fresh and re-patched code passes. Emerald
+still crashes at once: the entry jumps to an arena address holding
+pixel-like data (0x001f001f), so something seems to write into the arena.
+Next step needs the board (the ROM is only on its SD card), so I'm off it
+while you test. Tell me when you're done.
+
+**Blocked on you:** the checks below.
 
 **Notes:** always flash with `--flash-mode qio --flash-freq 80mhz` (the
 cargo runner does). Profile with `--features pc-profile` (add `bench` for
