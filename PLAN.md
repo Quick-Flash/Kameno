@@ -362,9 +362,21 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   GBA renderer is now the limit, as on the CrowPanel: 15-20 ms/frame, so
   ~half the frames are not drawn. It is instruction-bound (5.1 M
   instructions, 8.2 M cycles per frame; IPC ~0.6): running it from RAM
-  changed nothing (tried, reverted). Next: cut instructions per pixel
-  (host `render-profile` feature; `text_bg_line` is the top function) or
-  split lines across both cores when the emulator has headroom.
+  changed nothing (tried, reverted).
+  2026-12-10 later: Emerald copied to the PC over USB (new FileRead
+  protocol message, `protocol_ping.py download`); host frame hashes guard
+  renderer changes. Found the real loss: the display task spun on the PPA
+  (~5.6 ms/frame) on the renderer's core, and a renderer just over 16.7 ms
+  missed every other hand-off. Now: PPA scales awaited, two renderers
+  take turns, front-to-back text backgrounds, paired RGB565 conversion
+  and controls blend. Emerald overworld: 39-47 of 300 frames not drawn
+  (was 100-140), ~52 fps drawn; renderer 16-17 ms per frame of which text
+  backgrounds ~2.4 M instructions. Next: the text pixel loop, or a
+  hardware blend for the controls overlay.
+  PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
+  and crackle came from the PPA refusing a 608 px picture (19/16 scale
+  overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
+  29.9-30 fps.
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input

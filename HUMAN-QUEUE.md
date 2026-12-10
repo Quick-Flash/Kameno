@@ -8,7 +8,14 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Paused 2026-12-10: board handed to you for the checks below.
+Updated 2026-12-10 (evening). Working on: hardware JPEG decoding (your
+go-ahead). Since your last messages:
+- Emerald copied off the card over USB (new `download` command), no card
+  handling needed.
+- GBA: about 85-90 % of frames drawn now (was ~50 %). The display task
+  was spinning on the PPA on the renderer's core; plus two renderers,
+  faster text backgrounds and pixel loops.
+- Celeste stage 4: fixed (picture scale the PPA refused; 30 fps now).
 
 **Done (committed locally, not pushed):** steps 0–9 on pure Rust/esp-hal
 (no FreeRTOS, no ESP-IDF in the firmware, no new C).
@@ -27,10 +34,9 @@ Paused 2026-12-10: board handed to you for the checks below.
   - saves stalling games;
   - slideshow delaying game start.
 
-**GBA:** the translator now works on pure esp-hal and is on by default:
-Emerald emulates at ~60 fps (CrowPanel level). The renderer still drops
-about half the frames (as it did on the CrowPanel); that is the next
-optimization. Short audio pops remain at scene changes.
+**GBA:** the translator works on pure esp-hal and is on by default:
+Emerald emulates at ~60 fps (CrowPanel level) and ~85-90 % of frames are
+drawn. Short audio pops remain at scene changes.
 
 **Found in your testing, fixed (2026-12-10):** no chime and a dim screen
 (an old benchmark build had saved volume 0 / backlight 5; reset to 25 / 80
@@ -46,19 +52,6 @@ cargo runner does). Profile with `--features pc-profile` (add `bench` for
 gameplay); per-task CPU with `p4/tools/protocol_ping.py <port> tasks`.
 
 ## Open items
-
-- [ ] **Copy Emerald to the PC for renderer work.** Put
-  `Pokemon - Emerald Version _USA_ Europe_.gba` (from the SD card's /ROMS)
-  somewhere on this PC and tell me the path. The GBA renderer (which drops
-  about half the frames) can then be profiled and sped up on the PC with
-  the existing `render-profile` harness. Not committed to git.
-- [ ] **Celeste stage 4: slowdown and audio crackle.** I can't reach stage
-  4 myself. When you can, start Celeste, tell me, and play stage 4 for a
-  minute while I record the log.
-- [ ] **Decide: hardware JPEG decoding now?** Photos take ~1.5 s each to
-  decode in software. The P4's hardware decoder needs a new pure-Rust
-  driver (esp-hal has none); PLAN.md lists it under Later. Say "do it" to
-  pull it forward.
 
 - [ ] **Step 0: pick a git host** and add it as a remote. Skipped for now
   by choice; commits stay local.
