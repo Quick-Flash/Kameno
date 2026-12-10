@@ -282,11 +282,12 @@ impl FrameBuffer<'_> {
         self.blit_region_scaled(image, crate::gfx::Region::whole(image), x, y, scale)
     }
 
-    /// As [`Self::blit_scaled`]. There is no I/O thread here yet, so this
-    /// runs on the calling core and holds up its executor meanwhile.
+    /// As [`Self::blit_scaled`], yielding to other tasks while the PPA
+    /// runs (a GBA frame's scale takes ~5.6 ms, which held up the renderer
+    /// sharing this core).
     pub async fn blit_scaled_offloaded(&mut self, image: &crate::gfx::Image, x: u32, y: u32, scale: f32) -> bool {
         let start = crate::now_us();
-        let ok = self.blit_scaled(image, x, y, scale);
+        let ok = self.blit_region_scaled_async(image, crate::gfx::Region::whole(image), x, y, scale).await;
         PPA_SCALE_US.fetch_add(crate::now_us().wrapping_sub(start) as u32, Ordering::Relaxed);
         ok
     }
@@ -316,7 +317,8 @@ impl FrameBuffer<'_> {
     }
 
     /// [`Self::blit_scaled_offloaded`], then blend `blends` over the result.
-    /// False if the blit or a blend was rejected. Runs inline.
+    /// False if the blit or a blend was rejected. The scale yields while
+    /// the PPA runs; the blends run inline.
     pub async fn blit_scaled_blended_offloaded(
         &mut self,
         image: &crate::gfx::Image,
@@ -329,7 +331,7 @@ impl FrameBuffer<'_> {
             return false;
         }
         let start = crate::now_us();
-        let scaled = self.blit_scaled(image, x, y, scale);
+        let scaled = self.blit_region_scaled_async(image, crate::gfx::Region::whole(image), x, y, scale).await;
         let blended_at = crate::now_us();
         PPA_SCALE_US.fetch_add(blended_at.wrapping_sub(start) as u32, Ordering::Relaxed);
         let (width, height) = (u32::from(self.width), u32::from(self.height));

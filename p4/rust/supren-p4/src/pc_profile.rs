@@ -43,14 +43,15 @@ fn add(table: &mut [(u32, u32)], pc: u32) {
 
 #[embassy_executor::task]
 pub async fn run() {
+    // Allocated before a game starts and takes most of the heap. On the
+    // heap: the task future lives in internal RAM, which is short.
+    let mut counts = [vec![(0u32, 0u32); SLOTS], vec![(0u32, 0u32); SLOTS]];
+    let mut buffer = vec![0u32; 1024];
     while frames() < WARMUP_FRAMES {
         Timer::after(Duration::from_millis(100)).await;
     }
 
     let mut seen = [0u32; 2];
-    let mut counts = [vec![(0u32, 0u32); SLOTS], vec![(0u32, 0u32); SLOTS]];
-    // On the heap: the task future lives in internal RAM, which is short.
-    let mut buffer = vec![0u32; 1024];
     platform::profile::start(HZ);
     for tick in 0..SAMPLE_SECS * 10 {
         Timer::after(Duration::from_millis(100)).await;
