@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Supren protocol over USB CDC-ACM (the OTG port) and TCP (Wi-Fi), using
+//! Supren protocol over USB-Serial-JTAG (the board's "USB" port) and TCP (Wi-Fi), using
 //! the same `supren-protocol` crate as the RP2350 firmware and `supren-gui`.
 //! Each link has its own COBS decoder; requests are handled identically on
 //! both. TCP uses lwIP directly from Rust (`platform::net`).
@@ -19,8 +19,6 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::pipe::Pipe;
 use embassy_time::{Duration, Timer};
 use log::{info, warn};
 use platform::net::{TcpListener, TcpStream};
@@ -128,13 +126,10 @@ impl FrameTransport for Out<'_> {
 /// Latest per-core load, ×10 (`load_monitor` updates it once a second).
 pub static CPU_LOAD_X10: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
-type RxPipe = Pipe<CriticalSectionRawMutex, 2048>;
-static USB_RX: RxPipe = Pipe::new();
-
 /// TCP port the protocol listens on.
 pub const TCP_PORT: u16 = 5155;
 
-use platform::usb::{cdc_init, cdc_write};
+use platform::usb::cdc_init;
 
 /// Where replies go.
 enum Out<'a> {
@@ -143,40 +138,14 @@ enum Out<'a> {
 }
 
 impl Out<'_> {
-    async fn write_all(&mut self, mut bytes: &[u8]) {
+    async fn write_all(&mut self, bytes: &[u8]) {
         match self {
-            Out::Usb => {
-                while !bytes.is_empty() {
-                    let n = cdc_write(bytes);
-                    if n > 0 {
-                        bytes = bytes.get(n as usize..).unwrap_or(&[]);
-                    } else {
-                        Timer::after(Duration::from_millis(1)).await;
-                    }
-                }
-            }
+            Out::Usb => platform::usb::write_all(bytes).await,
             Out::Tcp(stream) => {
                 // A failed send means the client went away; its reader
                 // notices and drops the connection.
                 let _ = stream.write_all(bytes).await;
             }
-        }
-    }
-}
-
-/// Bytes from the USB host (TinyUSB task). Dropped if the pipe is full,
-/// as a lossy serial link would; the host retries.
-#[unsafe(no_mangle)]
-extern "C" fn supren_usb_rx(data: *const u8, len: u32) {
-    if data.is_null() {
-        return;
-    }
-    // SAFETY: TinyUSB passes a valid buffer for the call's duration.
-    let mut bytes = unsafe { core::slice::from_raw_parts(data, len as usize) };
-    while !bytes.is_empty() {
-        match USB_RX.try_write(bytes) {
-            Ok(n) => bytes = bytes.get(n..).unwrap_or(&[]),
-            Err(_) => return,
         }
     }
 }
@@ -617,7 +586,7 @@ pub async fn run_usb() {
     let mut session = Session::new();
     let mut buf = [0u8; 256];
     loop {
-        match select(USB_RX.read(&mut buf), Timer::after(EVENT_TICK)).await {
+        match select(platform::usb::read(&mut buf), Timer::after(EVENT_TICK)).await {
             Either::First(n) => feed(&mut decoder, &mut Out::Usb, &mut session, buf.get(..n).unwrap_or(&[])).await,
             Either::Second(()) => session.tick(&mut Out::Usb).await,
         }

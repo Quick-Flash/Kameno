@@ -19,4 +19,7 @@ ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
 kameno = "build -p kameno-p4 --release -Zbuild-std=core,alloc"
 
 [target.riscv32imafc-unknown-none-elf]
-runner = "espflash flash --monitor --chip esp32p4 --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:EC:20:6D-if00"
+# Flash over the "USB" port (USB-Serial-JTAG). Logs and panics are on UART0:
+# /dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00 (CH343,
+# 115200 8N1). The protocol link (protocol_ping.py) uses the JTAG port too.
+runner = "espflash flash --monitor --partition-table kameno-p4/partitions.csv --chip esp32p4 --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:EC:20:6D-if00"
