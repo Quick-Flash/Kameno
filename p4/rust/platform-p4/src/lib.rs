@@ -14,6 +14,7 @@ extern crate alloc;
 pub mod audio;
 pub mod backlight;
 pub mod board;
+pub mod code;
 pub mod display;
 pub mod dma;
 pub mod executor;
