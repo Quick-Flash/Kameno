@@ -417,6 +417,13 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   ~320-650 cycles) and clear VRAM with 49 k halfword DMA units (~60 ms).
   Tried without gain: per-frame translation budget from the previous
   frame's slack (starved translation: 46 % in budget).
+  Later: the translator gets three times its budget in frames already
+  slow (worst frame 101 -> 84 ms). Emerald's title and intro poll timer
+  3 (up to 5,600 reads a frame, loop at 0x082e6dcc): a counter read twice
+  with the same value no longer ends an idle-loop skip but bounds it at
+  the next count, so the loop sleeps until then (302 reads a frame).
+  Frame logs identical on the host (JIT and interpreter). BENCH: GBA
+  59.45 fps, 98.5 % in budget, 39 underruns, worst 83 ms.
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):

@@ -369,6 +369,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
     /// next scheduled event, such as polling a flag an interrupt sets.
     fn skip_idle_loop(&mut self, end: u64) {
         self.cpu.bus.sync_clock();
+        self.cpu.bus.expire_skip_limit();
         let bus = &self.cpu.bus;
         let (pc, cpsr, effects, cycles) = (self.cpu.get_next_pc(), self.cpu.cpsr.get(), bus.effects, bus.cycles);
         if let Some(previous) = &self.last_loop
@@ -377,9 +378,10 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             && cycles > previous.cycles
         {
             let period = cycles - previous.cycles;
-            let until = bus.next_event().min(end).saturating_sub(cycles);
+            let until = bus.next_event().min(end).min(bus.skip_limit).saturating_sub(cycles);
             self.cpu.bus.cycles += until / period * period;
         }
+        self.cpu.bus.skip_limit = u64::MAX;
         // In place, for the reason in `copy_registers`.
         let snapshot = self.last_loop.get_or_insert_with(|| LoopSnapshot {
             pc: 0,
@@ -528,6 +530,11 @@ struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     effects: u32,
     /// Target and `effects` at the most recent backward branch.
     last_branch: (u32, u32),
+    /// The last timer counter read, as `index << 16 | value`.
+    last_timer_read: u32,
+    /// Idle loops may be skipped only up to here: when a timer counter read
+    /// twice with the same value next changes.
+    skip_limit: u64,
     bios_wait: u16,
     unhandled_bios_call: Option<u8>,
     /// Work counters for diagnosing slow frames.
@@ -577,6 +584,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             loop_branch: false,
             effects: 0,
             last_branch: (0, 0),
+            last_timer_read: u32::MAX,
+            skip_limit: u64::MAX,
             bios_wait: 0,
             unhandled_bios_call: None,
             work: Work::default(),
@@ -738,6 +747,15 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
     }
 
+    /// A passed idle-skip limit (see `skip_limit`): the counter polled may
+    /// read differently now, so a loop polling it is no longer idle.
+    fn expire_skip_limit(&mut self) {
+        if self.skip_limit <= self.now() {
+            self.skip_limit = u64::MAX;
+            self.effects = self.effects.wrapping_add(1);
+        }
+    }
+
     /// Start the next line now if a put-off line end is due by `now`.
     fn catch_up_line_end(&mut self, now: u64) {
         if now >= self.line_end_at {
@@ -851,19 +869,30 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             }
             0x052 => self.video.regs.bldalpha.read(),
             offset @ 0x100..=0x10e => {
-                self.effects = self.effects.wrapping_add(1);
                 let index = ((offset - 0x100) / 4) as usize;
                 let now = self.now();
                 if offset & 2 != 0 {
-                    self.timers[index].control()
-                } else if now < self.next_overflow {
-                    // No timer overflows before `next_overflow`: work the
-                    // counter out without advancing them (games poll it).
-                    self.timers[index].counter_after(now - self.timers_at)
-                } else {
-                    self.advance_timers();
-                    self.timers[index].counter()
+                    self.effects = self.effects.wrapping_add(1);
+                    return self.timers[index].control();
                 }
+                if now >= self.next_overflow {
+                    self.advance_timers();
+                }
+                // No timer overflows before `next_overflow`: work the
+                // counter out without advancing them (games poll it).
+                let since = now - self.timers_at;
+                let value = self.timers[index].counter_after(since);
+                // A loop polling the counter is idle until it changes: the
+                // same value read again bounds the skip instead of ending it.
+                let read = (index as u32) << 16 | u32::from(value);
+                match self.timers[index].cycles_until_change(since) {
+                    Some(cycles) if read == self.last_timer_read => {
+                        self.skip_limit = self.skip_limit.min(now + cycles);
+                    }
+                    _ => self.effects = self.effects.wrapping_add(1),
+                }
+                self.last_timer_read = read;
+                value
             }
             0x130 => self.keyinput,
             0x132 => self.key_control,
@@ -1653,5 +1682,29 @@ mod tests {
         let (due, next_line) = (bus.line_end_at, bus.video.regs.vcount as u16 + 1);
         bus.write_io(0x0400_0004, 1 << 5 | next_line << 8);
         assert_eq!((bus.next_video, bus.line_end_at), (due, u64::MAX));
+    }
+
+    #[test]
+    fn timer_polled_without_change_bounds_idle_skips() {
+        let rom = [0xeaff_fffe; 0xc0 / 4]; // b .
+        let mut machine = GameBoyAdvance::new(rom, Boot::Bios(Box::new([0; BIOS_SIZE]))).unwrap();
+        let bus = &mut machine.cpu.bus;
+        bus.sync_clock();
+        bus.write_io(0x0400_010e, 0x81); // timer 3 on, 64 cycles a count
+        let effects = bus.effects;
+        let first = bus.read_io(0x0400_010c);
+        assert_eq!(bus.effects, effects + 1, "a new value is an effect");
+        assert_eq!(bus.skip_limit, u64::MAX);
+        let second = bus.read_io(0x0400_010c);
+        assert_eq!(second, first);
+        assert_eq!(bus.effects, effects + 1, "the same value again is not");
+        let limit = bus.skip_limit;
+        assert!(limit > bus.now() && limit <= bus.now() + 64);
+
+        // Past the limit the counter may differ: the loop is no longer idle.
+        bus.cycles = limit;
+        bus.expire_skip_limit();
+        assert_eq!((bus.skip_limit, bus.effects), (u64::MAX, effects + 2));
+        assert_eq!(bus.read_io(0x0400_010c), first.wrapping_add(1));
     }
 }

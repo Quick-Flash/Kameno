@@ -30,6 +30,7 @@ impl Timer {
         self.control & 0x40 != 0
     }
 
+    #[cfg(test)]
     pub(crate) fn counter(&self) -> u16 {
         self.counter
     }
@@ -75,6 +76,16 @@ impl Timer {
             return self.counter;
         }
         self.counter.wrapping_add(((self.phase + cycles) >> self.prescaler_shift()) as u16)
+    }
+
+    /// Cycles from `cycles` from now until the counter next changes, if it
+    /// counts cycles.
+    pub(crate) fn cycles_until_change(&self, cycles: u64) -> Option<u64> {
+        if !self.enabled() || self.cascades() {
+            return None;
+        }
+        let shift = self.prescaler_shift();
+        Some((1 << shift) - ((self.phase + cycles) & ((1 << shift) - 1)))
     }
 
     /// Advance by host-independent master cycles and preceding timer overflows.
