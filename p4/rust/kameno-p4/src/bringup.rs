@@ -104,6 +104,46 @@ pub async fn run(board: Board) {
     );
     drop(scratch);
 
+    // Hardware fill, copy and scale of a full screen, scanout still running
+    // (each averaged over 10 runs, in tenths of a millisecond).
+    {
+        let ptr = display.back_buffer().as_mut_ptr();
+        let t = platform_p4::now_us();
+        for i in 0..10u16 {
+            // SAFETY: the whole back buffer, which nothing else touches.
+            unsafe { platform_p4::dma::fill_rows(ptr, WIDTH, 0, WIDTH, 0, HEIGHT, 0x1234 + i) };
+        }
+        let fill_us = (platform_p4::now_us() - t) / 10;
+        let mut copy_us = 0;
+        if let Some(mut dst) = platform_p4::gfx::PsramBuf::for_dma(bytes) {
+            let mut copier = platform_p4::dma::DmaCopier::with_burst(128).unwrap_or_else(|_| unreachable!());
+            let t = platform_p4::now_us();
+            for _ in 0..10 {
+                // SAFETY: distinct PSRAM buffers of `bytes` bytes, untouched meanwhile.
+                let _ = unsafe { copier.copy(dst.as_mut_slice().as_mut_ptr(), ptr.cast::<u8>(), bytes) }.await;
+            }
+            copy_us = (platform_p4::now_us() - t) / 10;
+        }
+        let mut scale_us = 0;
+        if let Some(image) = platform_p4::gfx::Image::blank(256, 240) {
+            let t = platform_p4::now_us();
+            for _ in 0..10 {
+                // SAFETY: the whole back buffer, which nothing else touches.
+                unsafe { platform_p4::gfx::blit_fit_raw(&image, ptr, WIDTH as u32, HEIGHT as u32) };
+            }
+            scale_us = (platform_p4::now_us() - t) / 10;
+        }
+        info!(
+            "MILESTONE hw fill {}.{} ms copy {}.{} ms scale {}.{} ms",
+            fill_us / 1000,
+            fill_us % 1000 / 100,
+            copy_us / 1000,
+            copy_us % 1000 / 100,
+            scale_us / 1000,
+            scale_us % 1000 / 100
+        );
+    }
+
     // Backlight sweep for a human to see: 100 -> 10 -> 100 %.
     for p in (10..=100u8).rev().step_by(10).chain((10..=100u8).step_by(10)) {
         backlight.set(p);

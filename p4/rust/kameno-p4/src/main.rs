@@ -70,6 +70,8 @@ fn main() -> ! {
     core::mem::forget(guard);
 
     #[cfg(not(feature = "sched-probe"))]
+    platform_p4::dma::install(peripherals.DMA_AXI_CH0, peripherals.PPA, peripherals.DMA2D_TX_CH0, peripherals.DMA2D_RX_CH0);
+    #[cfg(not(feature = "sched-probe"))]
     let board = bringup::Board {
         dsi: peripherals.MIPI_DSI,
         vdma: peripherals.VDMA_CH0,

@@ -71,7 +71,7 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
         power: p.GPIO45,
     });
     audio::install(p.I2S0, p.DMA_CH2, p.GPIO13, p.GPIO12, p.GPIO10, p.GPIO9, p.GPIO53);
-    // [dma install]
+    dma::install(p.DMA_AXI_CH0, p.PPA, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
     PlatformParts { cpu_ctrl: p.CPU_CTRL }
 }
 
