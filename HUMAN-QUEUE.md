@@ -32,8 +32,9 @@ Paused 2026-12-10: board handed to you for the checks below.
 runs code, and a boot test of fresh and re-patched code passes. Emerald
 still crashes at once: the entry jumps to an arena address holding
 pixel-like data (0x001f001f), so something seems to write into the arena.
-Next step needs the board (the ROM is only on its SD card), so I'm off it
-while you test. Tell me when you're done.
+Both remaining GBA steps (the crash, and the ~25 ms renderer) need
+measuring on the board (the ROM is only on its SD card); host-side work
+is done. I'm off the board while you test. Tell me when you're done.
 
 **Blocked on you:** the checks below.
 
