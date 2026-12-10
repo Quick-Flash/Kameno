@@ -315,7 +315,10 @@ null list end if a descriptor is linked after the DMA fetched it; `audio.rs`
 restarts the stream when TX goes idle. Listening check queued for the human.
 
 ### 9. Apps
-- [ ] `[sonnet]` Game Boy and NES, scaled with the PPA (esp-hal SRM).
+- [x] `[sonnet]` Game Boy and NES, scaled with the PPA (esp-hal SRM).
+  ✅ 2026-12-10: GBC (Pokemon Crystal) 59.98 fps, NES (SMB3) 59.97 fps,
+  worst frame 15.6 ms. NES needed: line jobs built in place in a ring
+  (no channel copies), SRM awaited instead of spun.
 - [ ] `[sonnet]` GBA and PICO-8 (interpreters first; the GBA JIT is Later).
 - [ ] `[sonnet]` Photos with software JPEG decode (PNG already works).
 - [ ] `[sonnet]` Emulator benchmark mode: a build feature that boots each
