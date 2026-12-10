@@ -374,6 +374,18 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   fps); renderer 16-17 ms per frame of which text
   backgrounds ~2.4 M instructions. Next: the text pixel loop, or a
   hardware blend for the controls overlay.
+  2026-12-10 night: controls blend moved to the PPA blend engine (~0.6 ms
+  a frame, was ~2.2 ms on the CPU); margins rewritten only where a press
+  changed them; renderer: straight loop for full tile rows, partial
+  object-buffer clear, no divide per affine object pixel, and the
+  priority-only painter now takes uniform-window lines and effects on
+  objects. Host checks: `headless --bench-play` follows the board's
+  scripted play; hashes identical over 9000 frames; a random-line test
+  compares the fast painter with the general one. BENCH (scripted play):
+  GBA renderer 12.9-13.8 ms drawing, 4-15 of 300 frames not drawn (was
+  54-125); GBA 48.7 fps, 49.7 % in budget, ~1060 underruns: emulation on
+  core 0 now limits it (16.4-17.8 ms a frame, IPC ~0.32). NES 59.8,
+  GBC 60.05, PICO-8 30.00, all 100 % in budget.
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
