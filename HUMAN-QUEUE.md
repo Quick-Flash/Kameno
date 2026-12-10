@@ -39,3 +39,6 @@ Items from PLAN.md that need the user. Newest summary on top.
   Type-C (USB-Serial-JTAG, VID 303A PID 1001) into the PC, start
   `supren-gui`, and check that the settings page loads and a change sticks
   (`protocol_ping.py` already does this from a script).
+- [ ] **Step 8: listen.** Power-cycle the board: a short chime should play
+  at boot. Then start a game (Games → Pokemon Crystal) and check that the
+  sound is clean, without crackles.
