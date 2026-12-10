@@ -91,6 +91,8 @@ pub struct Audio {
     rate: u32,
     /// Bytes queued while stopped.
     prefilled: usize,
+    /// When the stream last started (µs).
+    started: u64,
 }
 
 impl Audio {
@@ -109,7 +111,7 @@ impl Audio {
         es8311::init(sample_rate)?;
         let buf = esp_hal::dma_tx_stream_buffer!(RING_BYTES, CHUNK_FRAMES * FRAME_BYTES);
         let amp = Output::new(parts.amp, Level::Low, OutputConfig::default());
-        Ok(Self { state: State::Stopped(tx, buf), amp, rate: sample_rate, prefilled: 0 })
+        Ok(Self { state: State::Stopped(tx, buf), amp, rate: sample_rate, prefilled: 0, started: 0 })
     }
 
     /// Change the sample rate (drops queued audio).
@@ -164,7 +166,13 @@ impl Audio {
     fn push(&mut self, frames: &[i16]) -> Result<usize, EspError> {
         match core::mem::replace(&mut self.state, State::Lost) {
             State::Running(mut transfer) => {
-                if transfer.available_bytes() < RING_BYTES {
+                let avail = transfer.available_bytes();
+                // The I2S going idle with audio still queued means the DMA
+                // halted: a descriptor linked behind one the DMA had already
+                // fetched is never followed. (The flag stays set for a
+                // moment after the start.)
+                let halted = transfer.is_done() && crate::now_us().wrapping_sub(self.started) > 2_000;
+                if avail < RING_BYTES && !halted {
                     let mut done = 0;
                     // The free space may wrap around the buffer's end: two pieces.
                     for _ in 0..2 {
@@ -178,7 +186,8 @@ impl Audio {
                     self.state = State::Running(transfer);
                     return Ok(done);
                 }
-                // Every descriptor is back with the CPU: the DMA ran dry and stopped.
+                // Every descriptor is back with the CPU (the ring ran dry
+                // and the DMA stopped), or the DMA halted with some queued.
                 UNDERRUNS.fetch_add(1, Ordering::Relaxed);
                 let (tx, buf) = transfer.stop();
                 self.prefilled = 0;
@@ -200,6 +209,7 @@ impl Audio {
         self.prefilled = 0;
         match tx.write(buf) {
             Ok(transfer) => {
+                self.started = crate::now_us();
                 self.state = State::Running(transfer);
                 Ok(bytes / 2)
             }
