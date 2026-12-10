@@ -10,3 +10,9 @@ target = "riscv32imafc-unknown-none-elf"
 # (firmware/components/supren_rust/CMakeLists.txt) rather than set here, so
 # host tests (`cargo test --target x86_64-unknown-linux-gnu`) use the
 # normal prebuilt std.
+
+[alias]
+kameno = "build -p kameno-p4 --release -Zbuild-std=core,alloc"
+
+[target.riscv32imafc-unknown-none-elf]
+runner = "espflash flash --monitor --chip esp32p4 --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:EC:20:6D-if00"

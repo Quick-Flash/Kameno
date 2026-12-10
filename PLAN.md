@@ -214,9 +214,9 @@ tier tag and a **done when** check.
 - [x] `[lead]` `__pender` and cross-core wake through esp-hal software
   interrupts (FROM_CPU_INTR2/3: esp-hal keeps 0 and 1 for its own IPC) (in place of FreeRTOS task notifications; like SEV on the
   RP2350).
-- [ ] `[sonnet]` embassy-time driver on SYSTIMER, esp-hal critical
+- [x] `[sonnet]` embassy-time driver on SYSTIMER, esp-hal critical
   section, `mcycle` cycle counter, heap in PSRAM.
-- [ ] `[sonnet]` Port `sched_probe` (`p4/rust/supren-p4/src/sched_probe.rs`)
+- [x] `[sonnet]` Port `sched_probe` (`p4/rust/supren-p4/src/sched_probe.rs`)
   so it runs on `platform-p4`. Done when: it builds and prints its report.
 - [ ] `[lead]` Keep the module interface of `board.rs` so `supren-p4`
   barely changes. Define the interface, then `[sonnet]` fills in modules.

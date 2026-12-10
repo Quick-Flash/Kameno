@@ -10,6 +10,9 @@
 #![no_std]
 
 pub mod executor;
+pub mod heap;
+pub mod logger;
+pub mod time;
 
 /// The core this code runs on (0 or 1).
 #[inline(always)]
