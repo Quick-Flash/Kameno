@@ -401,6 +401,22 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   failure). Scene loads interpret 50-100 k guest instructions at ~1 us
   each (80-120 ms frames). Tried without gain: a 12 ms translation budget,
   32-bit idle-loop divides.
+  2026-12-11: GBA fewer stops and less work per frame. Frames that cannot
+  look different (no video memory, palette, OAM or line register change)
+  are not drawn: 65-85 % of Emerald frames, so both cores now idle ~50 %.
+  Quiet line starts and sound-timer overflows that ask for no FIFO
+  refill are no longer events (applied late, in order): batches 765 ->
+  255 a frame. DMA runs on between events; untranslated straight runs
+  skip the block lookup. Emerald pictures unchanged on the host. BENCH:
+  GBA 57.4 fps, 96.4 % in budget, 75 underruns; emulation ~10 ms a frame.
+  What is left: frames that translate (scene loads). A cold translator is
+  2-6x slower than a warm one (code and data fetched from PSRAM through
+  a contended L2: 20-130 k cycles a block); linking it into internal RAM
+  helped only ~1 point and took 45 KB of core 0's stack, of which 52 KB
+  is used. Scene loads still interpret 50-100 k instructions (step
+  ~320-650 cycles) and clear VRAM with 49 k halfword DMA units (~60 ms).
+  Tried without gain: per-frame translation budget from the previous
+  frame's slack (starved translation: 46 % in budget).
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
