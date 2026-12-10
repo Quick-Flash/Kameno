@@ -137,7 +137,7 @@ Ways to keep token use down:
 | USB protocol link | OTG HS device in esp-hal through `embassy-usb-synopsys-otg` (FIFO mode, no DMA) | Start on the built-in USB-Serial-JTAG (full speed, under ~1 MB/s: fine for settings, slow for ROM and photo upload, which is the reason to move to OTG HS) |
 | Wi-Fi/BLE (ESP32-C6) | No Rust version | Later: ESP-Hosted C with a small adapter to run under Embassy, plus an SDIO host driver |
 | PPA (2D scale/blit) | esp-hal has scale/rotate/mirror (SRM); no blend or fill | Use SRM for emulator and photo scaling from step 9. Blend/fill later |
-| Hardware JPEG | esp-hal: encode only | Software decode; a decode driver later |
+| Hardware JPEG | esp-hal: encode only | Own decode driver (`platform-p4/src/jpeg.rs`), software fallback |
 | Rescue app, OTA | IDF-based | Later |
 
 ## C still in use
@@ -370,7 +370,8 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   missed every other hand-off. Now: PPA scales awaited, two renderers
   take turns, front-to-back text backgrounds, paired RGB565 conversion
   and controls blend. Emerald overworld: 39-47 of 300 frames not drawn
-  (was 100-140), ~52 fps drawn; renderer 16-17 ms per frame of which text
+  (was 100-140), ~52 fps drawn (default build: 11-37 of 300, ~55-58
+  fps); renderer 16-17 ms per frame of which text
   backgrounds ~2.4 M instructions. Next: the text pixel loop, or a
   hardware blend for the controls overlay.
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
@@ -384,7 +385,8 @@ responsive. Basic functionality done.
 
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.
-2. Hardware JPEG decode driver.
+2. ~~Hardware JPEG decode driver.~~ Done 2026-12-10: ~65 ms per 2 MP photo
+   (software ~1.5 s); progressive/grayscale still go to software.
 3. Wi-Fi/BLE: ESP-Hosted (C) under Embassy over a Rust SDIO host. Brings
    back wireless upload, the companion app, BLE gamepads and OTA.
 4. Rescue app and OTA in Rust.
