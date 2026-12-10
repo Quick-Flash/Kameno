@@ -99,25 +99,41 @@ fn publish(slot: usize) {
     });
 }
 
-/// Run `f` on the newest frame picture, if any.
-pub fn with_latest_frame<R>(f: impl FnOnce(&Image) -> R) -> Option<R> {
+/// The newest frame picture, held (the emulator cannot write its slot) until
+/// dropped, so it can be kept across an await. The pictures are out of the
+/// shared mutex meanwhile (a reader may wait on the PPA), so another reader
+/// finds none.
+pub struct LatestFrame {
+    slot: u8,
+    slots: Option<[Image; 3]>,
+}
+
+impl LatestFrame {
+    pub fn image(&self) -> Option<&Image> {
+        self.slots.as_ref()?.get(usize::from(self.slot))
+    }
+}
+
+impl Drop for LatestFrame {
+    fn drop(&mut self) {
+        if let Some(slots) = self.slots.take() {
+            SLOTS.lock(|s| *s.borrow_mut() = Some(slots));
+        }
+        SLOT_STATE.lock(|s| {
+            let (latest, _) = s.get();
+            s.set((latest, 3));
+        });
+    }
+}
+
+/// Hold the newest frame picture until the result is dropped.
+pub fn acquire_latest_frame() -> LatestFrame {
     let slot = SLOT_STATE.lock(|s| {
         let (latest, _) = s.get();
         s.set((latest, latest));
         latest
     });
-    // Take the pictures out of the mutex while `f` runs (it may wait on the
-    // PPA), then put them back.
-    let slots = SLOTS.lock(|s| s.borrow_mut().take());
-    let result = slots.as_ref().and_then(|imgs| imgs.get(usize::from(slot)).map(f));
-    if let Some(slots) = slots {
-        SLOTS.lock(|s| *s.borrow_mut() = Some(slots));
-    }
-    SLOT_STATE.lock(|s| {
-        let (latest, _) = s.get();
-        s.set((latest, 3));
-    });
-    result
+    LatestFrame { slot, slots: SLOTS.lock(|s| s.borrow_mut().take()) }
 }
 
 enum Line {

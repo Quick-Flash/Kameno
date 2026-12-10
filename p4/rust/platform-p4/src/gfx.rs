@@ -309,6 +309,63 @@ fn scale_into(
             return true;
         }
     }
+    scale_cpu(src, region, dst, dst_w, dst_h, x, y, scale16, turns_cw, mirror)
+}
+
+/// [`scale_into`], yielding to other tasks while the PPA runs.
+#[allow(clippy::too_many_arguments)]
+async fn scale_into_async(
+    src: &Image,
+    region: Region,
+    dst: &mut [u16],
+    dst_w: u32,
+    dst_h: u32,
+    x: u32,
+    y: u32,
+    scale16: u32,
+    turns_cw: u8,
+    mirror: bool,
+) -> bool {
+    let region = region.clipped(src);
+    let (rw, rh) = (region.width, region.height);
+    let sideways = turns_cw % 2 == 1;
+    let (uw, uh) = if sideways { (rh, rw) } else { (rw, rh) };
+    let scale16 = scale16.max(1);
+    let (ow, oh) = (uw * scale16 / 16, uh * scale16 / 16);
+    if ow == 0 || oh == 0 || x >= dst_w || y >= dst_h {
+        return false;
+    }
+    // The PPA takes whole rows of the source, so only regions that span the
+    // buffer's full width, and a destination it can write whole.
+    if region.x == 0 && region.width == src.pic_w {
+        let first = (region.y * src.pic_w) as usize;
+        let rows = &src.pixels()[first..first + (rh * src.pic_w) as usize];
+        if crate::dma::srm_scale_async(rows, (src.pic_w, rh), dst, (dst_w, dst_h), x, y, scale16, turns_cw, mirror).await {
+            return true;
+        }
+    }
+    scale_cpu(src, region, dst, dst_w, dst_h, x, y, scale16, turns_cw, mirror)
+}
+
+/// The software part of [`scale_into`]; `region` is clipped and `scale16` is
+/// at least 1.
+#[allow(clippy::too_many_arguments)]
+fn scale_cpu(
+    src: &Image,
+    region: Region,
+    dst: &mut [u16],
+    dst_w: u32,
+    dst_h: u32,
+    x: u32,
+    y: u32,
+    scale16: u32,
+    turns_cw: u8,
+    mirror: bool,
+) -> bool {
+    let (rw, rh) = (region.width, region.height);
+    let sideways = turns_cw % 2 == 1;
+    let (uw, uh) = if sideways { (rh, rw) } else { (rw, rh) };
+    let (ow, oh) = (uw * scale16 / 16, uh * scale16 / 16);
     let cols = ow.min(dst_w - x) as usize;
     let rows = oh.min(dst_h - y);
     // Source step per output pixel, 16.16 fixed point.
@@ -376,6 +433,27 @@ pub(crate) unsafe fn blit_region_scaled_raw(
     // SAFETY: per the caller's contract.
     let dst = unsafe { core::slice::from_raw_parts_mut(dst, (dst_w * dst_h) as usize) };
     scale_into(src, region, dst, dst_w, dst_h, x, y, scale_16ths(scale), 0, false)
+}
+
+/// [`blit_region_scaled_raw`], yielding to other tasks while the PPA runs.
+///
+/// # Safety
+///
+/// As [`blit_region_scaled_raw`], until the future completes or is dropped.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async unsafe fn blit_region_scaled_raw_async(
+    src: &Image,
+    region: Region,
+    dst: *mut u16,
+    dst_w: u32,
+    dst_h: u32,
+    x: u32,
+    y: u32,
+    scale: f32,
+) -> bool {
+    // SAFETY: per the caller's contract.
+    let dst = unsafe { core::slice::from_raw_parts_mut(dst, (dst_w * dst_h) as usize) };
+    scale_into_async(src, region, dst, dst_w, dst_h, x, y, scale_16ths(scale), 0, false).await
 }
 
 fn scale_16ths(scale: f32) -> u32 {
