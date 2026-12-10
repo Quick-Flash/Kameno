@@ -386,6 +386,21 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   54-125); GBA 48.7 fps, 49.7 % in budget, ~1060 underruns: emulation on
   core 0 now limits it (16.4-17.8 ms a frame, IPC ~0.32). NES 59.8,
   GBC 60.05, PICO-8 30.00, all 100 % in budget.
+  Later the same night: the ROM's mem* and 64-bit divides are slow and
+  were hot (this chip's ROM differs from espflash's rev300 ELF: memcpy
+  0x4fc1a42c, memmove 0x4fc1a4ea, memset 0x4fc1a558, __udivdi3
+  0x4fc159c8). Fixed: JIT register copies, idle-loop snapshots, line
+  register copies, timer prescaler divides; timer counter reads no
+  longer advance all timers (Emerald's intro polls them: 39.6 -> 23.8 ms
+  a frame); SWAR color blend. BENCH: GBA 56.2-56.4 fps, 70-74 % in
+  budget, 480-730 underruns (run-to-run spread +-150); renderer 12.2-12.5
+  ms, 3-11 frames of 300 not drawn. What is left: both cores are full in
+  the speech scene (emulation ~15.3-16.3 ms a frame against 16.7; the
+  renderer and display run on core 0 too when core 1 is busy, and
+  reserving core 0 for the emulator starved core 1 into an allocation
+  failure). Scene loads interpret 50-100 k guest instructions at ~1 us
+  each (80-120 ms frames). Tried without gain: a 12 ms translation budget,
+  32-bit idle-loop divides.
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
