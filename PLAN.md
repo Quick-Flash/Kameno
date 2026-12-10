@@ -160,7 +160,7 @@ tier tag and a **done when** check.
 - [x] `[haiku]` Install `espflash` (`cargo install espflash --locked`).
   Done when: `espflash --version` is 4.x or newer and lists `esp32p4`.
 - [x] `[HUMAN]` Plug the board in over USB.
-- [ ] `[haiku]` `espflash board-info --chip esp32p4`. Done when: it reports
+- [x] `[haiku]` `espflash board-info --chip esp32p4`. Done when: it reports
   chip revision v3.x; flash and PSRAM sizes recorded in
   `docs/waveshare7b-pins.md`. If it reports anything below v3, stop and ask.
 - [ ] `[haiku]` Back up the full factory flash: `espflash read-flash` of
@@ -174,7 +174,7 @@ tier tag and a **done when** check.
   `waveshare/esp32_p4_wifi6_touch_lcd_7b` (download, unpack), the
   schematic PDF, the wiki pinout page saved as text. Done when: the files
   are there with a `ref/waveshare7b/SOURCES.md` listing URLs and dates.
-- [ ] `[sonnet]` Write `docs/waveshare7b-pins.md` from those sources,
+- [x] `[sonnet]` Write `docs/waveshare7b-pins.md` from those sources,
   covering:
   - the panel controller, its init sequence, DSI lanes, lane rate and timing
   - backlight control (PWM or an I2C expander)
@@ -236,7 +236,8 @@ tier tag and a **done when** check.
 - [ ] `[lead]` Page flip on vsync. Measure PSRAM bandwidth with scanout
   running (each 1024×600 RGB565 buffer is ~1.2 MB) and pick two or three
   buffers from the numbers. Record them in `docs/esp-hal-p4-support.md`.
-- [ ] `[sonnet]` GT911 driver (I2C, interrupt pin, coordinates). Done when:
+- [ ] `[sonnet]` GT911 driver (I2C, polled: INT isn't wired to a GPIO;
+  reset GPIO23; mirror x and y). Done when:
   touch points are logged while the user touches the screen (`[HUMAN]`).
 
 **Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
