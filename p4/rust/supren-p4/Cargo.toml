@@ -23,7 +23,7 @@ gba-probe = []
 # through the upload path and install it with the rescue app (update.rs).
 update-selftest = []
 # Development: log a PC-sample histogram every ten seconds (pc_profile.rs).
-pc-profile = []
+pc-profile = ["platform/pc-profile"]
 
 [dependencies]
 app-image = { path = "../app-image" }

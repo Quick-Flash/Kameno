@@ -25,6 +25,8 @@ pub mod logger;
 pub mod net;
 pub mod offload;
 pub mod ota;
+#[cfg(feature = "pc-profile")]
+pub mod profile;
 pub mod sd;
 pub mod storage;
 pub mod time;
@@ -72,6 +74,8 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
     });
     audio::install(p.I2S0, p.DMA_CH2, p.GPIO13, p.GPIO12, p.GPIO10, p.GPIO9, p.GPIO53);
     dma::install(p.DMA_AXI_CH0, p.PPA, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
+    #[cfg(feature = "pc-profile")]
+    profile::install(p.TIMG0, p.TIMG1);
     PlatformParts { cpu_ctrl: p.CPU_CTRL }
 }
 

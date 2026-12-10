@@ -58,6 +58,8 @@ pub fn core_entry(core: u32) -> ! {
             .init(Executor::new_for_core(0))
             .run(|spawner| crate::task_stats::spawn(spawner, "boot", boot(spawner).unwrap()))
     } else {
+        #[cfg(feature = "pc-profile")]
+        platform::profile::bind_this_core();
         EXECUTOR1.init(Executor::new_for_core(1)).run(|_| {})
     }
 }

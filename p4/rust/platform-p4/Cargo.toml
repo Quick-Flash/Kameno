@@ -9,6 +9,10 @@ license.workspace = true
 edition.workspace = true
 description = "Kameno platform layer on bare esp-hal: SMP executor glue, time driver, heap, logging."
 
+[features]
+# Development PC sampler (profile.rs).
+pc-profile = []
+
 [dependencies]
 critical-section = { workspace = true }
 embassy-executor = { workspace = true }
