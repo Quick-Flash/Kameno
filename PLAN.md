@@ -304,11 +304,15 @@ through the L2 cache without invalidating, so transfers over 16 KiB fail;
 we split transfers to fit the ring. Worth an upstream issue.
 
 ### 8. Audio
-- [ ] `[sonnet]` ES8311 setup over I2C, I2S playback, amp enable.
+- [x] `[sonnet]` ES8311 setup over I2C, I2S playback, amp enable.
   Done when: the codec's ID registers read back right and I2S DMA runs
   with no underruns logged.
 
 **Milestone:** `[HUMAN]` the boot chime plays.
+✅ 2026-12-10 (log part): `ES8311 id 8311`, chime runs in real time (644 ms),
+GBC 59.98 fps with 0 underruns. esp-hal's `DmaTxStreamBuf` halts at its
+null list end if a descriptor is linked after the DMA fetched it; `audio.rs`
+restarts the stream when TX goes idle. Listening check queued for the human.
 
 ### 9. Apps
 - [ ] `[sonnet]` Game Boy and NES, scaled with the PPA (esp-hal SRM).
