@@ -10,6 +10,9 @@ edition.workspace = true
 description = "Kameno firmware for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (bare esp-hal)."
 
 [features]
+# The GBA block translator is on by default: the interpreter alone runs
+# Emerald at about 30 fps.
+default = ["gba-jit"]
 # Run the display/touch bring-up app instead of Supren.
 bringup = []
 # Run the scheduler measurement probe instead of Supren.

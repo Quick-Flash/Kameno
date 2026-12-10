@@ -121,6 +121,10 @@ pub struct Runtime {
     /// interpreter runs untranslated code until the next frame, so a burst
     /// of new code costs several frames a little instead of one frame a lot.
     pub frame_budget: u32,
+    /// Translation time allowed per frame in microseconds (0: no limit;
+    /// needs `clock`). Translating a scene change all at once can take a
+    /// few frames' worth.
+    pub frame_us_budget: u32,
     translated_this_frame: u32,
     /// Debug hook called with (key, exec address, words) for each new block.
     pub dump: Option<fn(u32, u32, &[u32])>,
@@ -166,6 +170,7 @@ impl Runtime {
             clock: None,
             translate_frame_us: 0,
             frame_budget: 0,
+            frame_us_budget: 0,
             translated_this_frame: 0,
             dump: None,
             trace: None,
@@ -502,7 +507,7 @@ impl Runtime {
         }
         // Out of translations for this frame: only the hash (cheap) counts,
         // since the interpreter asks again before every instruction.
-        if self.frame_budget != 0 && self.translated_this_frame >= self.frame_budget {
+        if self.over_budget() {
             self.stats.deferred += 1;
             return None;
         }
@@ -516,7 +521,7 @@ impl Runtime {
         if self.rejected.contains(&block_key) {
             return None;
         }
-        if self.frame_budget != 0 && self.translated_this_frame >= self.frame_budget {
+        if self.over_budget() {
             self.stats.deferred += 1;
             return None;
         }
@@ -855,8 +860,13 @@ impl Runtime {
     /// interpreter to ask before every instruction.
     #[inline]
     pub fn can_run(&self, block_key: u32) -> bool {
-        (self.frame_budget == 0 || self.translated_this_frame < self.frame_budget)
-            || self.hash[Self::slot(block_key)][0] == block_key
+        !self.over_budget() || self.hash[Self::slot(block_key)][0] == block_key
+    }
+
+    /// This frame's translation budget (blocks or time) is spent.
+    fn over_budget(&self) -> bool {
+        (self.frame_budget != 0 && self.translated_this_frame >= self.frame_budget)
+            || (self.frame_us_budget != 0 && self.translate_frame_us >= self.frame_us_budget)
     }
 
     /// A frame is done: the translation budget starts over.

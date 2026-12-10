@@ -283,6 +283,13 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         }
     }
 
+    /// Limit translation to `us` microseconds per frame (needs a clock).
+    pub fn set_jit_frame_time_budget(&mut self, us: u32) {
+        if let Some(jit) = self.jit.as_mut() {
+            jit.frame_us_budget = us;
+        }
+    }
+
     /// A microsecond clock, for translation time in the statistics.
     pub fn set_jit_clock(&mut self, clock: fn() -> u64) {
         if let Some(jit) = &mut self.jit {

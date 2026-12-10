@@ -140,6 +140,8 @@ async fn heartbeat() {
     let mut previous_us = platform::now_us();
     loop {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(10)).await;
+        #[cfg(feature = "pc-profile")]
+        platform::profile::alive();
         let now_us = platform::now_us();
         // Hundredths of a hertz: 60 Hz games want the panel at 60.0.
         let scanout_centi_hz = PANEL_CENTI_HZ.load(Relaxed);
