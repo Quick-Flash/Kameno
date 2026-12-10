@@ -3,3 +3,6 @@ supren.uf2
 memory.map
 # Blender save backups
 *.blend1
+
+# Factory flash dumps
+p4-backup/*.bin

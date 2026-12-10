@@ -4,7 +4,8 @@
 
 # KAMENO PLAN: Waveshare ESP32-P4 7B, pure Rust
 
-Written 2026-12-10. This is the working plan; update it as steps finish.
+Written 2026-12-10. This is the working plan. An agent working through it
+ticks off items as they finish (see "How to run this plan").
 
 ## Goal
 
@@ -12,6 +13,75 @@ Bring Kameno up on the **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (ESP32-P4
 chip revision v3) as a **pure-Rust** firmware (esp-hal + Embassy), and get the
 basic functions working: both cores, display, touch, settings that persist,
 the USB protocol, SD, audio, then the apps (photos, emulators, games).
+
+## How to run this plan
+
+Written so one instruction ("work through PLAN.md") can drive it. The main
+session acts as **lead**: it picks tasks, hands them out, checks results and
+ticks boxes. It writes code itself only for tasks tagged `[lead]`.
+
+### Loop
+
+1. Take the first unticked task in step order. Skip a task only if it is
+   blocked on a `[HUMAN]` task. Keep working on anything else that isn't.
+2. Run the task with the tagged model (table below). Give a subagent a
+   **self-contained brief**: the task line, the files to read, the
+   conventions that apply (MPL header, LF, no `libm`, no new `heapless`),
+   and the "done when" check. Subagents start cold, so a precise brief is
+   cheaper than letting them explore.
+3. Run the task's "done when" check yourself. Don't trust a subagent's
+   report on its own. If the check fails, retry once with the failure
+   output added to the brief. If it fails again, the lead takes over the
+   task (or moves it one tier up).
+4. Tick the box. Add any new facts (pins, register quirks, numbers) to
+   the doc the task names, not to this file. Commit:
+   one commit per finished task, message `P4 7B: <task>`.
+5. When a step's milestone passes, tick it and go on to the next step.
+
+### Stop and ask the user when
+
+- every remaining task is `[HUMAN]` or waits on one. Until then, add each
+  `[HUMAN]` item to `HUMAN-QUEUE.md` (what to do, what to look for) and
+  keep working, so the user handles them all at once.
+- a task would write the board's flash before the factory backup (step 0)
+  exists and is verified.
+- a decision changes this plan's **Decisions** section or the table of
+  replacements.
+- the same task has failed on the lead too.
+
+### Model tiers
+
+| Tag | Model | Use for |
+|---|---|---|
+| `[haiku]` | Haiku (via `Agent`, `model: haiku`) | Mechanical work: install tools, download and file reference material, build/flash/monitor and report the key log lines, renames, headers, collecting greps |
+| `[sonnet]` | Sonnet (via `Agent`, `model: sonnet`) | Well-specified code from a datasheet or an existing pattern: I2C drivers, storage glue, transports, ports of existing code to the new platform layer, docs from source material |
+| `[lead]` | the main session | Unclear or high-risk work: executor and interrupts, DSI bring-up, debugging on hardware, reviewing diffs from the other tiers |
+| `[HUMAN]` | the user | Anything that needs hands or eyes on the board, or a choice that belongs to the user |
+
+Ways to keep token use down:
+- Subagents return a report of at most ~15 lines: what changed, the check
+  result, open questions. No file dumps.
+- Filter build and serial output (`tail`, `grep -E 'error|warn|panic|<tag>'`)
+  before it enters any context.
+- Use `Explore` (or a haiku subagent) to find things in `p4/rust`, and
+  read only the excerpts it points to.
+- Independent subagent tasks in one step run in parallel.
+
+### Board access
+
+- The board is on USB and `espflash board-info` succeeds. If it doesn't,
+  that is a `[HUMAN]` stop ("plug in / press BOOT").
+- Always pass the port, or espflash may stop to ask which one (`ttyACM0`
+  is a headset). USB-Serial-JTAG:
+  `/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:EC:20:6D-if00`.
+  The board also has a CH343 UART bridge:
+  `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00`.
+  Use the by-id paths; the `ttyACM` numbers change.
+- Flash and log: `espflash flash --monitor --chip esp32p4 --port <above>`
+  (the spike's cargo runner). For unattended runs, cap the monitor time
+  (`timeout 20 espflash monitor ...`) and grep for the milestone's log line.
+- Each firmware prints one line per milestone check, tagged so it can be
+  grepped (e.g. `MILESTONE core1 alive`), so most checks need no human.
 
 ## Where we start
 
@@ -24,7 +94,10 @@ the USB protocol, SD, audio, then the apps (photos, emulators, games).
   `p4/firmware/components/supren_shim/include/supren_board.h`, with Rust
   bindings in `p4/rust/platform-idf/src/board.rs`. Everything above it is
   Rust: `supren-p4`, `frame-ui`, the emulators, protocol and settings.
-- `spikes/p4-hello` is an esp-hal 1.2.2 template that has not run on hardware.
+- `spikes/p4-hello` is an esp-hal 1.2.2 + esp-rtos template (already has
+  `esp-bootloader-esp-idf`) that has not run on hardware.
+- State on 2026-12-10: no git host remote (only `supren`, fetch only, and
+  `usb`, a USB-drive mirror). `espflash` is not installed. `probe-rs` is.
 
 ## Decisions
 
@@ -40,6 +113,12 @@ the USB protocol, SD, audio, then the apps (photos, emulators, games).
    (`supren-p4`, `supren_shim`, `supren_p4.signed.bin`, `SUPREN.BIN`). They
    are renamed during the restructure below. Shared crates
    (`supren-protocol`, `supren-core`, ...) keep their names for now.
+5. **Pure Rust is the target.** No FreeRTOS and no ESP-IDF in the running
+   firmware: esp-hal, Embassy and our own code only. C from Espressif
+   libraries is allowed only as a stopgap for a driver we can't write yet,
+   and each one goes in the "C still in use" table below with a plan to
+   remove it. Adding a C dependency that isn't in that table is a stop and
+   ask.
 
 ## What replaces the C layer
 
@@ -51,91 +130,150 @@ the USB protocol, SD, audio, then the apps (photos, emulators, games).
 | Touch (GT911) | Small I2C driver | Write it (~100 lines) |
 | Audio (ES8311 codec + I2S) | Codec over I2C + I2S | Confirm esp-hal I2S works on P4 |
 | SD card | SDMMC host unconfirmed | Fallback: SPI-mode SD with `vendor/sdspi` |
-| USB protocol link | USB OTG HS unconfirmed | Start on the built-in USB-Serial-JTAG |
+| USB protocol link | USB OTG HS unconfirmed | Start on the built-in USB-Serial-JTAG (full speed, under ~1 MB/s: fine for settings, slow for ROM and photo upload, which is the reason to move to OTG HS) |
 | Wi-Fi/BLE (ESP32-C6) | No Rust version | Later: ESP-Hosted C with a small adapter to run under Embassy, plus an SDIO host driver |
 | Hardware JPEG, PPA (2D scale/blit) | No driver | Later: register-level drivers. Software decode and scaling until then |
 | Rescue app, OTA | IDF-based | Later |
 
+## C still in use
+
+| C piece | Where | Why | How it goes away |
+|---|---|---|---|
+| ROM code | Chip mask ROM | First-stage boot, built into the chip | Never: it is silicon |
+| Second-stage bootloader | Prebuilt ESP-IDF bootloader that espflash writes | Loads the app from the partition table. The `esp-bootloader-esp-idf` crate is Rust; it only describes our app to this bootloader | Later: a Rust bootloader, if one supports the P4 or we write one |
+| ESP-Hosted (not yet added) | Wi-Fi/BLE through the C6 | Decision 2 | Later: a Rust ESP-Hosted host over our SDIO driver |
+
+The ESP-IDF build in `p4/firmware` and `p4/rust/platform-idf` stays until
+`platform-p4` does everything it does, then it is deleted (Later, item 5).
+
 ## Steps
 
-Each step ends with a milestone checked on the board.
+Each step ends with a milestone checked on the board. Tasks name their
+tier tag and a **done when** check.
 
 ### 0. Housekeeping
 - [x] Commit the spike work, move the repo to `~/dev/Kameno`, rename to Kameno.
 - [x] Freeze the CrowPanel build on `crowpanel-idf`.
-- [ ] Pick a git host and push.
-- [ ] Install `espflash`.
-- [ ] `espflash board-info`: confirm the board reports chip revision v3.x.
-- [ ] Back up the full factory flash into `p4-backup/` (as was done for the CrowPanel).
+- [ ] `[HUMAN]` Pick a git host and add it as a remote. Until then the lead
+  commits locally and does not push.
+- [ ] `[haiku]` Install `espflash` (`cargo install espflash --locked`).
+  Done when: `espflash --version` is 4.x or newer and lists `esp32p4`.
+- [ ] `[HUMAN]` Plug the board in over USB.
+- [ ] `[haiku]` `espflash board-info --chip esp32p4`. Done when: it reports
+  chip revision v3.x; flash and PSRAM sizes recorded in
+  `docs/waveshare7b-pins.md`. If it reports anything below v3, stop and ask.
+- [ ] `[haiku]` Back up the full factory flash: `espflash read-flash` of
+  the whole chip into `p4-backup/waveshare7b-factory.bin`, read twice.
+  Done when: both reads have the same SHA-256, recorded in
+  `p4-backup/README.md`. The `.bin` stays out of git (`.gitignore`).
+  **No flash writes before this.**
 
 ### 1. Board facts
-- [ ] Collect into `ref/waveshare7b/`: the BSP component
-  `waveshare/esp32_p4_wifi6_touch_lcd_7b`, the schematic, the wiki pinout.
-- [ ] Write a pin table in `docs/` covering:
+- [ ] `[haiku]` Collect into `ref/waveshare7b/`: the BSP component
+  `waveshare/esp32_p4_wifi6_touch_lcd_7b` (download, unpack), the
+  schematic PDF, the wiki pinout page saved as text. Done when: the files
+  are there with a `ref/waveshare7b/SOURCES.md` listing URLs and dates.
+- [ ] `[sonnet]` Write `docs/waveshare7b-pins.md` from those sources,
+  covering:
   - the panel controller, its init sequence, DSI lanes, lane rate and timing
   - backlight control (PWM or an I2C expander)
   - GT911 pins and address
   - ES8311 and ES7210 addresses, I2S pins including MCLK, amp enable
-  - SD pins
+  - SD pins (and whether they go to SDMMC slot 0 pins)
   - the C6's SDIO and enable pins
-- Community configs suggest display reset GPIO33, amp enable GPIO53,
-  I2S MCLK GPIO13. Check against the schematic before trusting them.
+  - USB ports: which connector is USB-Serial-JTAG, which is OTG HS, any UART bridge
+
+  Each fact cites file and line (BSP) or page (schematic). Community
+  configs suggest display reset GPIO33, amp enable GPIO53, I2S MCLK
+  GPIO13: confirm or correct them. Done when: every bullet has a cited
+  value or "not found".
 
 ### 2. First boot
-- [ ] Update `spikes/p4-hello` to current esp-hal and flash it.
-- [ ] UART log, timer, both cores running.
-- [ ] Check esp-hal's P4 support for SDMMC, I2S and USB OTG. This settles
-  the fallbacks in the table above.
+- [ ] `[haiku]` Update `spikes/p4-hello` to the current esp-hal,
+  esp-rtos and `esp-bootloader-esp-idf` releases. Done when: it builds with
+  no warnings.
+- [ ] `[sonnet]` Make it log from both cores (esp-rtos second-core start)
+  plus a 1 s timer tick. Done when: it builds.
+- [ ] `[haiku]` Flash and monitor for 20 s. Done when: the log shows
+  `MILESTONE core0 alive`, `MILESTONE core1 alive` and at least 10 ticks.
+  If it fails: `[lead]` debugs.
+- [ ] `[sonnet]` Check esp-hal's P4 support for SDMMC, I2S, USB OTG,
+  MIPI-DSI and PPA/JPEG (source and open issues, not just the docs).
+  Done when: `docs/esp-hal-p4-support.md` gives each one a yes/partial/no
+  with links, and the table above is updated to match.
 
-**Milestone:** log lines from both cores over UART.
+**Milestone:** log lines from both cores over the serial link.
 
 ### 3. Executor and platform layer (`platform-p4`, replaces `platform-idf`)
-- [ ] `__pender` and cross-core wake through esp-hal software interrupts
-  (in place of FreeRTOS task notifications; like SEV on the RP2350).
-- [ ] embassy-time driver on SYSTIMER, esp-hal critical section, `mcycle`
-  cycle counter, heap in PSRAM.
-- [ ] Keep the module interface of `board.rs` so `supren-p4` barely changes.
-- [ ] Drop the `offload` FreeRTOS thread. Use async DMA drivers, or a
-  dedicated executor where blocking can't be avoided.
+- [ ] `[lead]` Decide between our SMP executor fork on bare esp-hal and
+  esp-rtos (Rust, not FreeRTOS; the spike uses it). Pick by the
+  `sched_probe` numbers and record why here.
+- [ ] `[lead]` `__pender` and cross-core wake through esp-hal software
+  interrupts (in place of FreeRTOS task notifications; like SEV on the
+  RP2350).
+- [ ] `[sonnet]` embassy-time driver on SYSTIMER, esp-hal critical
+  section, `mcycle` cycle counter, heap in PSRAM.
+- [ ] `[sonnet]` Port `sched_probe` (`p4/rust/supren-p4/src/sched_probe.rs`)
+  so it runs on `platform-p4`. Done when: it builds and prints its report.
+- [ ] `[lead]` Keep the module interface of `board.rs` so `supren-p4`
+  barely changes. Define the interface, then `[sonnet]` fills in modules.
+- [ ] `[lead]` Drop the `offload` FreeRTOS thread. Use async DMA drivers,
+  or a dedicated executor where blocking can't be avoided.
 
 **Milestone:** `sched_probe` matches or beats the FreeRTOS numbers:
 0.3–0.6 % idle overhead per core, wake latency 6 µs same-core, 13 µs cross-core.
 
 ### 4. Display, touch, backlight
-- [ ] Two or three RGB565 frame buffers in PSRAM, panel init over DSI,
-  page flip on vsync.
-- [ ] GT911 driver.
+- [ ] `[sonnet]` Backlight (PWM through LEDC or the expander, per
+  `docs/waveshare7b-pins.md`). Done when: a brightness sweep runs and
+  `[HUMAN]` confirms it in the next batch.
+- [ ] `[lead]` Panel init over DSI, RGB565 burst mode, a test pattern from
+  one frame buffer in PSRAM. Done when: DSI status registers show no
+  errors in the log, then `[HUMAN]` confirms the pattern.
+- [ ] `[lead]` Page flip on vsync. Measure PSRAM bandwidth with scanout
+  running (each 1024×600 RGB565 buffer is ~1.2 MB) and pick two or three
+  buffers from the numbers. Record them in `docs/esp-hal-p4-support.md`.
+- [ ] `[sonnet]` GT911 driver (I2C, interrupt pin, coordinates). Done when:
+  touch points are logged while the user touches the screen (`[HUMAN]`).
 
-**Milestone:** the `frame-ui` settings screen works by touch.
+**Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
 
 ### 5. Storage and settings
-- [ ] `sequential-storage` on a flash partition through `esp-storage`.
-- [ ] `esp-bootloader-esp-idf` so the standard bootloader and `espflash`
-  partition tables keep working.
+- [ ] `[sonnet]` Partition table with a storage partition. Flash it with
+  `espflash --partition-table`. Done when: `espflash partition-table` shows it.
+- [ ] `[sonnet]` `sequential-storage` on that partition through
+  `esp-storage`. Done when: a boot counter increments across resets
+  (agent resets with `espflash reset`).
 
-**Milestone:** a setting survives a reboot.
+**Milestone:** a setting survives a reboot (checked from the log).
 
 ### 6. USB protocol
-- [ ] Protocol over USB-Serial-JTAG. Move to OTG HS later if it's worth it.
+- [ ] `[sonnet]` Protocol over USB-Serial-JTAG. Move to OTG HS later if
+  uploads need it.
 
-**Milestone:** `p4/tools/protocol_ping.py` and `supren-gui` load settings.
+**Milestone:** `p4/tools/protocol_ping.py` succeeds; `[HUMAN]` `supren-gui`
+loads settings.
 
 ### 7. SD card
-- [ ] SDMMC host if esp-hal has it, otherwise SPI mode with `sdspi`.
-  The `embedded-fatfs` stack stays the same.
+- [ ] `[sonnet]` SDMMC host if esp-hal has it (step 2 report), otherwise
+  SPI mode with `sdspi`. The `embedded-fatfs` stack stays the same.
 
-**Milestone:** list `/PHOTOS` and `/ROMS`.
+**Milestone:** the log lists `/PHOTOS` and `/ROMS` (`[HUMAN]` puts a card
+in with those folders).
 
 ### 8. Audio
-- [ ] ES8311 setup over I2C, I2S playback, amp enable.
+- [ ] `[sonnet]` ES8311 setup over I2C, I2S playback, amp enable.
+  Done when: the codec's ID registers read back right and I2S DMA runs
+  with no underruns logged.
 
-**Milestone:** the boot chime plays.
+**Milestone:** `[HUMAN]` the boot chime plays.
 
 ### 9. Apps
-- [ ] Game Boy and NES with software scaling.
-- [ ] Photos with software JPEG decode (PNG already works).
+- [ ] `[sonnet]` Game Boy and NES with software scaling.
+- [ ] `[sonnet]` Photos with software JPEG decode (PNG already works).
+- [ ] `[lead]` Review both, and frame times against a budget of 16.7 ms.
 
-**Milestone:** basic functionality done.
+**Milestone:** `[HUMAN]` basic functionality done.
 
 ### Later, roughly by value
 1. PPA driver (register level); GBA JIT.
@@ -143,10 +281,13 @@ Each step ends with a milestone checked on the board.
 3. Wi-Fi/BLE: ESP-Hosted (C) under Embassy over a Rust SDIO host. Brings
    back wireless upload, the companion app, BLE gamepads and OTA.
 4. Rescue app and OTA in Rust.
-5. Prune the inherited RP2350 radio code; rename the remaining `supren`
-   crates and files.
-6. Port the no-panic prover to RISC-V so it covers the whole firmware.
-7. New apps: recipe helper and more.
+5. Delete `p4/firmware` (ESP-IDF, FreeRTOS, the C shim) and
+   `platform-idf` once `platform-p4` covers them. Prune the inherited
+   RP2350 radio code; rename the remaining `supren` crates and files.
+6. Replace the C in the "C still in use" table (ESP-Hosted, then the
+   bootloader).
+7. Port the no-panic prover to RISC-V so it covers the whole firmware.
+8. New apps: recipe helper and more.
 
 ## Sources
 
