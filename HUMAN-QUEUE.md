@@ -8,32 +8,34 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Stopped 2026-12-10: usage limit reached (not out of work).
+Stopped 2026-12-10: nothing unblocked left in PLAN.md.
 
-**Done (committed locally, not pushed):** steps 0–8 on pure Rust/esp-hal.
-- Storage: settings survive a reset.
-- USB protocol: ping, settings, ls and start work.
-- SD: 4-bit 40 MHz, 14 MB/s.
-- Audio: ES8311.
-- DMA/PPA: fill 6.4 ms, copy 7.2 ms, scale 3.9 ms.
-- Boot crash fixed: core 1's stack overflowed; 64 KB now, 0/25 resets panic.
-- Rust `pc-profile` sampler.
-- NES 47.9 → 56.2 fps: line ring, SRM awaited instead of spun.
-- GBC 59.98 fps.
+**Done (committed locally, not pushed):** steps 0–9 on pure Rust/esp-hal
+(no FreeRTOS, no ESP-IDF in the firmware, no new C).
+- Storage/settings, USB protocol, SD (14 MB/s), ES8311 audio.
+- DMA/PPA blits.
+- Benchmark mode, verified on the board.
+- Emulators at full speed with sound, 60 s of scripted gameplay each:
+  NES 60.00 fps, GBC 59.98, PICO-8 30.00; all frames in budget; 0
+  underruns.
+- Fixed on the way:
+  - core-1 stack overflow;
+  - esp-hal SD cache bug ("no MBR");
+  - esp-hal I2S stream stall;
+  - flash in DIO 40 MHz → QIO 80 MHz;
+  - NES CPU-scaling fallback;
+  - saves stalling games;
+  - slideshow delaying game start.
 
-**Open (next for me):**
-- NES still short of 60 fps.
-  - The profile's top entry, `atomic_and::<u8>` at 14–18 % per core, is
-    probably the idle WFI loop. Disassemble the hot block to confirm.
-  - Then look at the remaining ROM memcpy (`0x4fc1a440`).
-- SD "no MBR" on some builds: deterministic per layout, no SD error
-  logged, and a post-DMA cache invalidate did not fix it. Next: a block-0
-  read stress test (sync/async, aligned/unaligned) to see whether a read
-  returns before its data lands. Default build is fine (6/6 resets).
-- Step 9 remainder: GBA, PICO-8, photos, benchmark mode, full-speed targets.
+**Blocked on you:**
+- GBA full speed: needs the translator + renderer work (decision below).
+  It runs at ~28 fps now.
+- The checks below: screen/touch, sound, NES picture, photos,
+  supren-gui, backup copy, git host.
 
-**Needs you:** the items below (screen/touch check, listen check,
-supren-gui, backup copy, git host).
+**Notes:** always flash with `--flash-mode qio --flash-freq 80mhz` (the
+cargo runner does). Profile with `--features pc-profile` (add `bench` for
+gameplay); per-task CPU with `p4/tools/protocol_ping.py <port> tasks`.
 
 ## Open items
 
