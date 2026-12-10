@@ -45,8 +45,14 @@ impl Audio {
         unsafe { supren_audio_amp(u32::from(on)) };
     }
 
-    /// Queue all of `frames` (interleaved L/R), awaiting DMA space.
-    pub async fn write(&mut self, mut frames: &[i16]) -> Result<(), EspError> {
+    /// Frames the DMA ring holds when full (8 descriptors of 240 frames,
+    /// see the board driver).
+    pub const RING_FRAMES: u32 = 8 * 240;
+
+    /// Queue all of `frames` (interleaved L/R), awaiting DMA space. Returns
+    /// whether it had to wait, which means the ring is now full.
+    pub async fn write(&mut self, mut frames: &[i16]) -> Result<bool, EspError> {
+        let mut waited = false;
         while !frames.is_empty() {
             TX_READY.reset();
             // SAFETY: pointer and byte length describe `frames`.
@@ -56,6 +62,7 @@ impl Audio {
             }
             frames = frames.get(n as usize / 2..).unwrap_or(&[]);
             if !frames.is_empty() {
+                waited = true;
                 // ESP-IDF calls on_sent before publishing the freed buffer.
                 // On the other core a retry can beat that publication.
                 let _ = embassy_time::with_timeout(
@@ -63,6 +70,6 @@ impl Audio {
                 ).await;
             }
         }
-        Ok(())
+        Ok(waited)
     }
 }

@@ -7,6 +7,8 @@
 ESP-IDF owns boot, FreeRTOS and the drivers; Supren's Rust runs on top as a
 `no_std` static library, with the SMP executor fork running one worker per
 core. Plan and measurements: `docs/esp32p4-port-plan.md`.
+See the [emulator expansion plan](../docs/p4-emulator-expansion.md) for GBA,
+PICO-8 and additional systems.
 
 ```
 p4/
@@ -79,6 +81,10 @@ Cargo features for `supren-p4` go through `SUPREN_P4_FEATURES` (comma-separated)
 `sched-probe` runs the scheduler measurement probe instead of the app;
 `update-selftest` uploads the running (unsigned) image once and checks that
 it is refused.
+`gba-jit` runs GBA games through the ARM/Thumb-to-RISC-V block translator
+(see `docs/p4-emulator-expansion.md`); `SUPREN_GBA_JIT_MB` sets the largest
+code arena tried (default 8), `SUPREN_GBA_JIT_AB` alternates interpreted and
+translated 600-frame windows from frame 1800 for measurements.
 
 ## Firmware updates
 
@@ -124,9 +130,13 @@ The OTG port enumerates as `Supren P4` (Espressif's TinyUSB VID/PID
 or `p4/tools/protocol_ping.py tcp:<device-ip>`; add `ls /PHOTOS` to list a
 directory, `settings` to run the GUI's settings load (schema, values,
 profiles), or `settings slide_seconds=12` to also set, sync and read back.
-Implemented: Hello, telemetry, the settings requests (schema, get/set,
-instances, defaults, sync, reset) and `FileList`. Subscriptions, task stats,
-file changes and RP2350-only requests answer `Error(UnknownMessage)`.
+The frame serves Hello, telemetry, settings (schema, get/set, instances,
+defaults, sync, reset), subscriptions, and SD file list, create-directory,
+rename and delete requests. The Supren GUI dashboard also receives per-task
+statistics. The P4 samples Embassy poll time once per second and reports the
+last core to poll each task, cumulative poll counts and the longest poll in
+the sample. Poll times include any FreeRTOS preemption during a poll.
+Deadline counters are untracked and sent as zero.
 
 Without Wi-Fi credentials, join `Supren-Frame` with password
 `supren-photos` and open `http://10.0.0.1/`. If your phone asks about

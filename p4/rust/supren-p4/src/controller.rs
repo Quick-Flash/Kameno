@@ -29,12 +29,24 @@ pub async fn run() {
             if let Some(state) = gamepad::state() {
                 let b = state.logical(&map);
                 let bits = [b.a, b.b, b.back, b.start, b.right, b.left, b.up, b.down];
-                let pressed = bits.iter().enumerate().fold(0u8, |acc, (i, &d)| acc | (u8::from(d) << i));
+                let pressed = bits
+                    .iter()
+                    .enumerate()
+                    .fold(0u8, |acc, (i, &d)| acc | (u8::from(d) << i));
                 crate::gameboy::JOYPAD.store(!pressed, Ordering::Relaxed);
                 crate::nes::BUTTONS.store(
-                    crate::nes::buttons_from(b.a, b.b, b.back, b.start, b.up, b.down, b.left, b.right),
+                    crate::nes::buttons_from(
+                        b.a, b.b, b.back, b.start, b.up, b.down, b.left, b.right,
+                    ),
                     Ordering::Relaxed,
                 );
+                let gba_pressed = [
+                    b.a, b.b, b.back, b.start, b.right, b.left, b.up, b.down, b.r, b.l,
+                ]
+                .iter()
+                .enumerate()
+                .fold(0u16, |acc, (i, &down)| acc | (u16::from(down) << i));
+                crate::gba::BUTTONS.store(gba_pressed, Ordering::Relaxed);
                 let home = b.center || (b.back && b.start);
                 if home && !was_home {
                     MODE_REQUEST.store(true, Ordering::Release);
@@ -71,7 +83,10 @@ pub async fn run() {
             loop {
                 match gamepad::next_event().await {
                     PadEvent::Connected { gamepad } => {
-                        info!("controller: connected ({})", if gamepad { "gamepad" } else { "not a gamepad" });
+                        info!(
+                            "controller: connected ({})",
+                            if gamepad { "gamepad" } else { "not a gamepad" }
+                        );
                     }
                     PadEvent::Disconnected => {
                         info!("controller: disconnected");

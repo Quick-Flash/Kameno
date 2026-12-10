@@ -10,7 +10,7 @@
 # a second board adds its component here behind a build option.
 set(SUPREN_BOARD_COMPONENT board_crowpanel7)
 
-idf_component_register(LDFRAGMENTS "linker.lf" REQUIRES supren_shim ${SUPREN_BOARD_COMPONENT} app_update esp_partition)
+idf_component_register(LDFRAGMENTS "linker.lf" REQUIRES supren_shim esp_mm ${SUPREN_BOARD_COMPONENT} app_update esp_partition)
 
 if(CMAKE_BUILD_EARLY_EXPANSION)
     return()
@@ -40,7 +40,7 @@ add_custom_target(supren_rust_build
     COMMENT "Building Supren Rust library"
 )
 
-add_prebuilt_library(supren_rust_lib "${RUST_LIB}" REQUIRES supren_shim ${SUPREN_BOARD_COMPONENT} app_update esp_partition)
+add_prebuilt_library(supren_rust_lib "${RUST_LIB}" REQUIRES supren_shim esp_mm ${SUPREN_BOARD_COMPONENT} app_update esp_partition)
 add_dependencies(supren_rust_lib supren_rust_build)
 target_link_libraries(${COMPONENT_LIB} INTERFACE supren_rust_lib)
 # The shim links after this archive and calls back into Rust; force those

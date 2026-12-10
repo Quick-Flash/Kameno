@@ -16,6 +16,8 @@ use log::{info, warn};
 use platform_idf::sd::{BLOCK, SdCard};
 use static_cell::StaticCell;
 
+use crate::files::{GameSystem, Kind, SaveName};
+
 type SdStream = block_device_adapters::BufStream<SdCard, BLOCK>;
 pub type FatStorage = block_device_adapters::StreamSlice<&'static mut SdStream>;
 pub type FatFs = embedded_fatfs::FileSystem<
@@ -32,6 +34,7 @@ static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
 pub static SUMMARY: Mutex<CriticalSectionRawMutex, core::cell::RefCell<Summary>> =
     Mutex::new(core::cell::RefCell::new(Summary::new()));
 
+#[derive(Clone, Copy)]
 pub struct Summary {
     buf: [u8; 96],
     len: usize,
@@ -68,9 +71,11 @@ fn set_summary(args: core::fmt::Arguments<'_>) {
 }
 
 pub fn spawn(spawner: Spawner) {
-    spawner.spawn(sd_probe().unwrap());
-    spawner.spawn(emulator().unwrap());
+    crate::task_stats::spawn(spawner, "sd_probe", sd_probe().unwrap());
+    crate::task_stats::spawn(spawner, "emulator", emulator().unwrap());
     crate::nes::spawn_scanline_worker(spawner);
+    crate::gba::spawn_renderer(spawner);
+    crate::pico8::spawn_screen_task(spawner);
 }
 
 #[embassy_executor::task]
@@ -148,18 +153,21 @@ async fn sd_probe() {
     }
     info!("SD: root has {} entries", entries);
     set_summary(format_args!("SD: {} MiB, raw {} KiB/s, FAT mounted, {} root entries", mb, kib_s, entries));
-    if let Some((rom, is_nes, save)) = load_first_rom(fs).await {
-        ROM_REQUEST.signal(RomRequest { rom, is_nes, show: false, save });
+    #[cfg(not(feature = "gba-probe"))]
+    if let Some((rom, system, save)) = load_first_rom(fs).await {
+        let bios = load_bios(fs, system).await;
+        let show = option_env!("SUPREN_BOOT_ROM").is_some();
+        ROM_REQUEST.signal(RomRequest { rom, system, show, save, bios });
     }
     crate::photo::run(fs).await;
 }
 
-/// Largest ROM loaded (MBC5 maximum).
-pub const MAX_ROM: u32 = 8 * 1024 * 1024;
 pub static SHOW_UPLOADED_GAME: AtomicBool = AtomicBool::new(false);
+pub static SHOW_LIBRARY: AtomicBool = AtomicBool::new(false);
 struct RomRequest {
     rom: platform_idf::gfx::PsramBuf,
-    is_nes: bool,
+    system: GameSystem,
+    bios: supren_gba::Boot,
     show: bool,
     /// Where its battery save lives.
     save: Option<crate::files::SaveName>,
@@ -200,14 +208,18 @@ pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind:
         crate::update::install_staged().await;
         return;
     }
-    start_rom(fs, name, crate::files::SaveName::for_rom(name), len, kind).await;
+    if let Some(system) = kind.game() {
+        start_rom(fs, name, SaveName::for_game(name, system), len, kind).await;
+    }
 }
 
 /// Load `/ROMS/<open_name>` and hand it to the emulator, shown.
 pub async fn start_rom(fs: &'static FatFs, open_name: &[u8], save: Option<crate::files::SaveName>, len: u32, kind: crate::files::Kind) {
     let Ok(name) = core::str::from_utf8(open_name) else { return };
-    if let Some(rom) = load_rom(fs, name, len).await {
-        ROM_REQUEST.signal(RomRequest { rom, is_nes: kind == crate::files::Kind::Nes, show: true, save });
+    let Some(system) = kind.game() else { return };
+    if let Some(rom) = load_rom(fs, name, len, system).await {
+        let bios = load_bios(fs, system).await;
+        ROM_REQUEST.signal(RomRequest { rom, system, show: true, save, bios });
         GAME_CHANGED.signal(());
     } else {
         warn!("rom: could not load /ROMS/{}", name);
@@ -215,46 +227,72 @@ pub async fn start_rom(fs: &'static FatFs, open_name: &[u8], save: Option<crate:
 }
 
 /// Load the first supported ROM in /ROMS at boot.
-async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramBuf, bool, Option<crate::files::SaveName>)> {
+#[cfg(not(feature = "gba-probe"))]
+async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramBuf, GameSystem, Option<SaveName>)> {
     let dir = fs.root_dir().open_dir("ROMS").await.ok()?;
     let mut iter = dir.iter();
-    let mut found: Option<([u8; 12], usize, u32, bool, Option<crate::files::SaveName>)> = None;
+    let mut found: Option<([u8; 12], usize, u32, GameSystem, Option<SaveName>)> = None;
     while let Some(Ok(entry)) = iter.next().await {
         let short = entry.short_file_name_as_bytes();
-        let upper = |s: &[u8], ext: &[u8]| {
-            s.len() >= ext.len() && s.iter().rev().zip(ext.iter().rev()).all(|(a, b)| a.to_ascii_uppercase() == *b)
-        };
-        let is_nes = upper(short, b".NES");
-        if !entry.is_dir() && (upper(short, b".GB") || upper(short, b".GBC") || is_nes) && entry.len() <= u64::from(MAX_ROM) {
+        // FAT aliases lose the `.p8` part of a PICO-8 PNG's extension.
+        let mut long = [0u8; 64];
+        let mut k = 0;
+        for &u in entry.long_file_name_as_ucs2_units().unwrap_or(&[]) {
+            let Some(slot) = long.get_mut(k) else { break };
+            *slot = if u < 0x80 { u as u8 } else { b'?' };
+            k += 1;
+        }
+        let name = if k > 0 { long.get(..k)? } else { short };
+        if let Some(system) = Kind::of(name).and_then(Kind::game)
+            && !entry.is_dir() && entry.len() <= u64::from(system.rom_limit())
+            && match option_env!("SUPREN_BOOT_ROM") {
+                Some("pico8") => system == GameSystem::Pico8,
+                Some(file) => short.eq_ignore_ascii_case(file.as_bytes()),
+                None => true,
+            }
+        {
             let mut name = [0u8; 12];
             let n = short.len().min(12);
             name.get_mut(..n)?.copy_from_slice(short.get(..n)?);
-            // The save is named after the long name, as from the library.
-            let mut long = [0u8; 64];
-            let mut k = 0;
-            for &u in entry.long_file_name_as_ucs2_units().unwrap_or(&[]) {
-                let Some(slot) = long.get_mut(k) else { break };
-                *slot = if u < 0x80 { u as u8 } else { b'?' };
-                k += 1;
-            }
-            let save = crate::files::SaveName::for_rom(if k > 0 { long.get(..k)? } else { short });
-            found = Some((name, n, entry.len() as u32, is_nes, save));
+            let save = SaveName::for_game(if k > 0 { long.get(..k)? } else { short }, system);
+            found = Some((name, n, entry.len() as u32, system, save));
             break;
         }
     }
-    let (name, n, len, is_nes, save) = found?;
+    let (name, n, len, system, save) = found?;
     let name = core::str::from_utf8(name.get(..n)?).ok()?;
-    Some((load_rom(fs, name, len).await?, is_nes, save))
+    Some((load_rom(fs, name, len, system).await?, system, save))
 }
 
-async fn load_rom(fs: &'static FatFs, name: &str, len: u32) -> Option<platform_idf::gfx::PsramBuf> {
+async fn load_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform_idf::gfx::PsramBuf> {
+    let rom = read_rom(fs, name, len, system).await;
+    if rom.is_none() {
+        // No game will start: give the slideshow its memory back.
+        crate::photo::resume();
+    }
+    rom
+}
+
+async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform_idf::gfx::PsramBuf> {
     use embedded_io_async::Read;
-    if len == 0 || len > MAX_ROM {
+    if len == 0 || len > system.rom_limit() {
         return None;
     }
     let dir = fs.root_dir().open_dir("ROMS").await.ok()?;
     let mut file = dir.open_file(name).await.ok()?;
-    let mut buf = platform_idf::gfx::PsramBuf::new(len as usize)?;
+    // The ROM needs one large block: free the slideshow's pictures first.
+    crate::photo::release_for_game().await;
+    let Some(mut buf) = platform_idf::gfx::PsramBuf::new(len as usize) else {
+        unsafe extern "C" {
+            fn heap_caps_get_free_size(caps: u32) -> usize;
+            fn heap_caps_get_largest_free_block(caps: u32) -> usize;
+        }
+        const SPIRAM: u32 = 1 << 10;
+        // SAFETY: plain heap statistics calls.
+        let (free, largest) = unsafe { (heap_caps_get_free_size(SPIRAM), heap_caps_get_largest_free_block(SPIRAM)) };
+        warn!("rom: no {} KiB block for /ROMS/{}: PSRAM free {} KiB, largest {} KiB", len / 1024, name, free / 1024, largest / 1024);
+        return None;
+    };
     let start = platform_idf::now_us();
     let mut pos = 0usize;
     while pos < len as usize {
@@ -267,22 +305,84 @@ async fn load_rom(fs: &'static FatFs, name: &str, len: u32) -> Option<platform_i
     Some(buf)
 }
 
+async fn load_bios(fs: &'static FatFs, system: GameSystem) -> supren_gba::Boot {
+    use embedded_io_async::Read;
+    if system == GameSystem::Gba
+        && let Ok(dir) = fs.root_dir().open_dir("BIOS").await
+        && let Ok(mut file) = dir.open_file("GBA.BIN").await
+    {
+        let mut bytes = alloc::vec![0; supren_gba::BIOS_SIZE].into_boxed_slice();
+        if file.read_exact(&mut bytes).await.is_ok()
+            && matches!(file.read(&mut [0]).await, Ok(0))
+            && let Ok(bytes) = bytes.try_into()
+        {
+            return supren_gba::Boot::Bios(bytes);
+        }
+        warn!("gba: /BIOS/GBA.BIN must be exactly 16 KiB");
+    }
+    supren_gba::Boot::Cartridge
+}
+
+static ROM_NAME: Mutex<CriticalSectionRawMutex, core::cell::Cell<Option<(GameSystem, SaveName)>>> =
+    Mutex::new(core::cell::Cell::new(None));
+
+pub fn running_rom() -> Option<(GameSystem, SaveName)> {
+    ROM_NAME.lock(|name| {
+        crate::screen_demo::game_running().then(|| name.get()).flatten()
+    })
+}
+
 #[embassy_executor::task]
 async fn emulator() {
     // SAFETY: this is the sole owner of emulator state. The driver and
     // framebuffer handles may move with the task.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     let mut audio = crate::chime::EmulatorAudio::new(crate::chime::take_audio().await);
-    loop {
-        let RomRequest { rom, is_nes, show, save } = ROM_REQUEST.wait().await;
-        if is_nes {
-            match crate::nes::run(rom, &mut audio, show, save).await {
-                Ok(()) => {}
-                Err(crate::nes::StartError::NoMemory) => warn!("nes: not started: out of memory"),
-                Err(crate::nes::StartError::Init(e)) => warn!("nes: cartridge rejected: {:?}", e),
-            }
-        } else if let Err(e) = crate::gameboy::run(rom, &mut audio, show, save).await {
-            warn!("gb: not started: {:?}", e);
+    #[cfg(feature = "gba-probe")]
+    {
+        let fixture = include_bytes!(env!("SUPREN_GBA_PROBE_ROM"));
+        if let Some(mut rom) = platform_idf::gfx::PsramBuf::new(fixture.len()) {
+            rom.as_mut_slice().copy_from_slice(fixture);
+            crate::gba::run(rom, supren_gba::Boot::Cartridge, &mut audio, true, None)
+                .await
+                .unwrap_or_else(|error| warn!("gba probe: {:?}", error));
         }
+    }
+    loop {
+        let RomRequest { rom, system, show, save, bios } = ROM_REQUEST.wait().await;
+        ROM_NAME.lock(|name| name.set(save.map(|save| (system, save))));
+        match system {
+            GameSystem::Nes => {
+                if let Err(error) = crate::nes::run(rom, &mut audio, show, save).await {
+                    match error {
+                        crate::nes::StartError::NoMemory => warn!("nes: not started: out of memory"),
+                        crate::nes::StartError::Init(e) => warn!("nes: cartridge rejected: {:?}", e),
+                    }
+                }
+            }
+            GameSystem::GameBoy => {
+                if let Err(e) = crate::gameboy::run(rom, &mut audio, show, save).await {
+                    warn!("gb: not started: {:?}", e);
+                }
+            }
+            GameSystem::Pico8 => {
+                if let Err(e) = crate::pico8::run(rom, &mut audio, show, save).await {
+                    match e {
+                        crate::pico8::StartError::NoMemory => warn!("pico8: not started: out of memory"),
+                        crate::pico8::StartError::BadCart(reason) => warn!("pico8: cartridge rejected: {:?}", reason),
+                    }
+                }
+            }
+            GameSystem::Gba => {
+                if let Err(e) = crate::gba::run(rom, bios, &mut audio, show, save).await {
+                    match e {
+                        crate::gba::StartError::NoMemory => warn!("gba: not started: out of memory"),
+                        crate::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
+                    }
+                }
+            }
+        }
+        // Back from the game (or it never started): photos may load again.
+        crate::photo::resume();
     }
 }

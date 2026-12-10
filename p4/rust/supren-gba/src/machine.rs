@@ -1,0 +1,1476 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use alloc::boxed::Box;
+
+use crate::arm7tdmi::{
+    Arm7tdmiCore,
+    memory::{Addr, BusIO, MemoryAccess, MemoryInterface},
+};
+use crate::audio::Audio;
+use crate::dma::{Channel, Trigger};
+use crate::ram::{Ram, Words, word_bytes, zeroed_words};
+use crate::rtc::{self, Rtc};
+use crate::save::{Save, SaveType};
+use crate::timer::Timer;
+use crate::video::{FrameRenderer, Gpu, GpuMemoryMappedIO, RenderMode, WindowFlags};
+
+pub const BIOS_SIZE: usize = 0x4000;
+pub const MAX_ROM_SIZE: usize = 32 * 1024 * 1024;
+pub const MASTER_CLOCK_HZ: u32 = 16_777_216;
+pub const AUDIO_RATE: u32 = 32_768;
+/// Interleaved stereo samples sufficient for one steady-state GBA frame.
+pub const AUDIO_FRAME_SAMPLES: usize = 1100;
+const AUDIO_CYCLES: u64 = (MASTER_CLOCK_HZ / AUDIO_RATE) as u64;
+
+const GAMEPAK: u32 = 0x0800_0000;
+const ROM_MASK: u32 = 0x01ff_ffff;
+const INTERRUPTS: u16 = 0x3fff;
+
+/// Minimal guest IRQ trampoline for high-level BIOS mode. The game supplies
+/// the ARM callback address at the top of mirrored internal work RAM.
+fn firmware_irq_byte(address: u32) -> u8 {
+    const IRQ: [u32; 6] = [
+        0xe92d_500f, // push {r0-r3,r12,lr}
+        0xe3a0_0301, // mov r0, #0x04000000
+        0xe1a0_e00f, // mov lr, pc
+        0xe510_f004, // ldr pc, [r0, #-4]
+        0xe8bd_500f, // pop {r0-r3,r12,lr}
+        0xe25e_f004, // subs pc, lr, #4
+    ];
+    let word = match address >> 2 {
+        6 => 0xea00_0038, // branch to 0x100
+        slot @ 64..=69 => IRQ[(slot - 64) as usize],
+        _ => 0xeaff_fffe, // unimplemented exception vector
+    };
+    (word >> ((address & 3) * 8)) as u8
+}
+
+// Quarter-wave 1.14 fixed-point sine for the BIOS affine services.
+const SINE_1_14: [i32; 65] = [
+    0, 402, 803, 1205, 1605, 2005, 2404, 2801, 3196, 3589, 3980, 4369, 4756, 5139, 5519, 5896,
+    6269, 6639, 7005, 7366, 7723, 8075, 8423, 8765, 9102, 9434, 9759, 10079, 10393, 10701, 11002,
+    11297, 11585, 11866, 12139, 12406, 12665, 12916, 13159, 13395, 13622, 13842, 14053, 14255,
+    14449, 14634, 14810, 14978, 15136, 15286, 15426, 15557, 15678, 15790, 15892, 15985, 16069,
+    16142, 16206, 16260, 16305, 16339, 16364, 16379, 16384,
+];
+
+fn sine(angle: u8) -> i32 {
+    let index = usize::from(angle & 63);
+    let value = SINE_1_14[if angle & 64 == 0 { index } else { 64 - index }];
+    if angle & 128 == 0 { value } else { -value }
+}
+
+/// Little-endian ROM words from cartridge bytes, zero-padded to a whole word.
+/// The emulator reads ROM as words; a host that already holds the ROM in
+/// 4-byte-aligned memory can view it as words instead of copying.
+pub fn rom_words(bytes: &[u8]) -> alloc::vec::Vec<u32> {
+    bytes
+        .chunks(4)
+        .map(|chunk| {
+            let mut word = [0; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            u32::from_le_bytes(word)
+        })
+        .collect()
+}
+
+/// Boot can start with a locally supplied BIOS or directly at the cartridge entry.
+pub enum Boot {
+    Bios(Box<[u8; BIOS_SIZE]>),
+    Cartridge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadError {
+    RomTooShort,
+    RomTooLarge,
+}
+
+/// A bounded run result. The frame remains readable until emulation resumes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunResult {
+    BudgetReached,
+    FrameReady,
+}
+
+/// Snapshot for the headless debugger and hardware test logs.
+#[derive(Debug, Clone, Copy)]
+pub struct CpuStatus {
+    pub pc: u32,
+    pub cpsr: u32,
+    pub next_opcode: u32,
+    pub irq_enabled: u16,
+    pub irq_pending: u16,
+    pub irq_master: bool,
+    pub irq_vector: u32,
+}
+
+/// Counts of emulation work since boot, for finding slow frames.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Work {
+    /// Instructions run by the interpreter inside batches.
+    pub interpreted: u32,
+    /// DMA transfer units.
+    pub dma_units: u32,
+    /// High-level BIOS calls, and the bus accesses they made.
+    pub bios_calls: u32,
+    pub bios_accesses: u32,
+    /// The most recent BIOS call.
+    pub last_bios_call: u8,
+}
+
+/// Words of internal work RAM (32 KiB), the GBA's fastest memory.
+pub const IWRAM_WORDS: usize = 0x2000;
+
+#[cfg(feature = "jit")]
+#[path = "machine_jit.rs"]
+mod jit_glue;
+
+pub struct GameBoyAdvance<R: AsRef<[u32]>, I: Words<IWRAM_WORDS> = Box<[u32; IWRAM_WORDS]>> {
+    cpu: Arm7tdmiCore<SystemBus<R, I>>,
+    /// State at the most recent loop branch, for idle-loop detection.
+    last_loop: Option<LoopSnapshot>,
+    /// Block translator, when enabled (see `enable_jit`).
+    #[cfg(feature = "jit")]
+    jit: Option<Box<crate::jit::runtime::Runtime>>,
+}
+
+/// Machine state at the end of a loop iteration. Two equal snapshots with
+/// no memory writes (or time-dependent reads) between them mean every later
+/// iteration is identical until a scheduled event changes something.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LoopSnapshot {
+    pc: u32,
+    cpsr: u32,
+    registers: [u32; 15],
+    effects: u32,
+    cycles: u64,
+}
+
+impl<R: AsRef<[u32]>> GameBoyAdvance<R> {
+    pub fn new(rom: R, boot: Boot) -> Result<Self, LoadError> {
+        let kind = SaveType::detect(word_bytes(rom.as_ref()));
+        Self::with_save_type(rom, boot, kind)
+    }
+
+    pub fn with_save_type(rom: R, boot: Boot, kind: SaveType) -> Result<Self, LoadError> {
+        Self::with_memory(rom, boot, kind, zeroed_words())
+    }
+}
+
+impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
+    /// Like [`new`](GameBoyAdvance::new), with internal work RAM in `iwram`,
+    /// which the host may place in faster memory. It is cleared first.
+    pub fn with_memory(rom: R, boot: Boot, kind: SaveType, iwram: I) -> Result<Self, LoadError> {
+        let size = rom.as_ref().len() * 4;
+        if size < 0xc0 {
+            return Err(LoadError::RomTooShort);
+        }
+        if size > MAX_ROM_SIZE {
+            return Err(LoadError::RomTooLarge);
+        }
+        let bios = match boot {
+            Boot::Bios(bytes) => Some(bytes),
+            Boot::Cartridge => None,
+        };
+        let mut cpu = Arm7tdmiCore::new(SystemBus::new(rom, bios, kind, iwram));
+        if cpu.bus.bios.is_none() {
+            cpu.bus.video.skip_bios();
+            cpu.cpsr.set(0x5f);
+            cpu.banks.gpr_banked_r13[2] = 0x0300_7fa0;
+            cpu.banks.gpr_banked_r13[3] = 0x0300_7fe0;
+            cpu.gpr[13] = 0x0300_7f00;
+            cpu.pc = GAMEPAK;
+        }
+        cpu.reload_pipeline32();
+        Ok(Self {
+            cpu,
+            last_loop: None,
+            #[cfg(feature = "jit")]
+            jit: None,
+        })
+    }
+
+    /// Bits use the native GBA order. Set bits mean pressed.
+    pub fn set_keys(&mut self, keys: u16) {
+        self.cpu.bus.keyinput = !keys & 0x03ff;
+        self.cpu.bus.update_key_irq();
+    }
+
+    /// Whether the cartridge has a real-time clock.
+    pub fn has_rtc(&self) -> bool {
+        self.cpu.bus.rtc.is_some()
+    }
+
+    /// Wall-clock time for the cartridge RTC, in Unix seconds. Call it at
+    /// least once a second while running; the guest latches it on each read.
+    pub fn set_rtc_time(&mut self, unix_seconds: i64) {
+        if let Some(rtc) = &mut self.cpu.bus.rtc {
+            rtc.set_time(unix_seconds);
+        }
+    }
+
+    pub fn save_type(&self) -> SaveType {
+        self.cpu.bus.save.kind()
+    }
+
+    pub fn save_data(&self) -> &[u8] {
+        self.cpu.bus.save.bytes()
+    }
+
+    pub fn load_save(&mut self, bytes: &[u8]) -> bool {
+        self.cpu.bus.save.load(bytes)
+    }
+
+    pub fn save_dirty(&self) -> bool {
+        self.cpu.bus.save.is_dirty()
+    }
+
+    /// Call once the current save bytes have been persisted.
+    pub fn mark_save_clean(&mut self) {
+        self.cpu.bus.save.mark_clean();
+    }
+
+    /// Copy the buffered native-rate PCM and clear the producer buffer.
+    pub fn copy_audio(&mut self, output: &mut [i16]) -> usize {
+        self.cpu.bus.catch_up_audio();
+        let samples = self.cpu.bus.audio_samples.min(output.len() & !1);
+        output[..samples].copy_from_slice(&self.cpu.bus.pcm[..samples]);
+        self.cpu.bus.audio_samples = 0;
+        samples
+    }
+
+    pub fn unhandled_bios_call(&self) -> Option<u8> {
+        self.cpu.bus.unhandled_bios_call
+    }
+
+    pub fn cpu_status(&self) -> CpuStatus {
+        let bus = &self.cpu.bus;
+        let irq_vector = bus.iwram.read_32(0x7ffc);
+        CpuStatus {
+            pc: self.cpu.get_next_pc(),
+            cpsr: self.cpu.cpsr.get(),
+            next_opcode: self.cpu.get_decoded_opcode(),
+            irq_enabled: bus.enabled_irq,
+            irq_pending: bus.irq_flags,
+            irq_master: bus.irq_master,
+            irq_vector,
+        }
+    }
+
+    /// Work counters since boot (see [`Work`]).
+    pub fn work(&self) -> Work {
+        self.cpu.bus.work
+    }
+
+    /// General registers r0-r14 (for host debugging tools).
+    pub fn registers(&self) -> [u32; 15] {
+        self.cpu.gpr
+    }
+
+    pub fn cycles(&self) -> u64 {
+        self.cpu.bus.now()
+    }
+
+    /// Draw (or skip drawing) the coming frames. A skipped frame leaves the
+    /// previous picture in [`frame`](Self::frame); emulation is unaffected.
+    pub fn set_rendering(&mut self, rendering: bool) {
+        self.set_render_mode(if rendering {
+            RenderMode::Inline
+        } else {
+            RenderMode::Skip
+        });
+    }
+
+    /// Choose where scanlines are drawn. In [`RenderMode::Deferred`], call
+    /// [`hand_off_frame`](Self::hand_off_frame) at each [`RunResult::FrameReady`].
+    pub fn set_render_mode(&mut self, mode: RenderMode) {
+        self.cpu.bus.video.set_mode(mode);
+    }
+
+    /// Give `target` the frame that just ended, to draw with
+    /// [`FrameRenderer::render`]. Only the video memory written since the
+    /// previous hand-off is copied.
+    pub fn hand_off_frame(&mut self, target: &mut FrameRenderer) {
+        self.cpu.bus.video.hand_off(target);
+    }
+
+    /// 240×160 pixels in native GBA RGB555 order, least significant red.
+    pub fn frame(&self) -> &[u16] {
+        self.cpu.bus.video.get_frame_buffer()
+    }
+
+    /// Fold identical unconditional branches in immutable ROM. Preserve the
+    /// branch's fetch-cycle grid and stop before DMA, timer, video or IRQ work.
+    fn advance_idle_branch(&mut self, end: u64) -> bool {
+        if !matches!(self.cpu.next_fetch_access(), MemoryAccess::Seq) {
+            return false;
+        }
+        let pc = self.cpu.get_next_pc();
+        let instruction = self.cpu.get_decoded_opcode();
+        let word = match self.cpu.get_cpu_state() {
+            crate::arm7tdmi::CpuState::ARM if instruction == 0xeaff_fffe => true,
+            crate::arm7tdmi::CpuState::THUMB if instruction == 0xe7fe => false,
+            _ => return false,
+        };
+        if !(8..=13).contains(&(pc >> 24)) {
+            return false;
+        }
+        let bus = &mut self.cpu.bus;
+        bus.sync_clock();
+        let width = if word { 4 } else { 2 };
+        let branch_cycles = u64::from(
+            bus.bus_cycles(pc + 2 * width, MemoryAccess::Seq, word)
+                + bus.bus_cycles(pc, MemoryAccess::NonSeq, word)
+                + bus.bus_cycles(pc + width, MemoryAccess::Seq, word),
+        );
+        let before_event = bus.next_event().min(end).saturating_sub(bus.cycles);
+        let skip = before_event / branch_cycles * branch_cycles;
+        bus.cycles += skip;
+        skip != 0
+    }
+
+    /// Skip whole iterations of a loop that cannot change state before the
+    /// next scheduled event, such as polling a flag an interrupt sets.
+    fn skip_idle_loop(&mut self, end: u64) {
+        self.cpu.bus.sync_clock();
+        let bus = &self.cpu.bus;
+        let now = LoopSnapshot {
+            pc: self.cpu.get_next_pc(),
+            cpsr: self.cpu.cpsr.get(),
+            registers: self.cpu.gpr,
+            effects: bus.effects,
+            cycles: bus.cycles,
+        };
+        if let Some(previous) = self.last_loop
+            && (LoopSnapshot {
+                cycles: now.cycles,
+                ..previous
+            }) == now
+            && now.cycles > previous.cycles
+        {
+            let period = now.cycles - previous.cycles;
+            let until = bus.next_event().min(end).saturating_sub(now.cycles);
+            self.cpu.bus.cycles += until / period * period;
+        }
+        self.last_loop = Some(LoopSnapshot {
+            cycles: self.cpu.bus.cycles,
+            ..now
+        });
+    }
+
+    /// Execute instructions until the next scheduled event, without the
+    /// per-instruction DMA, interrupt and halt checks. I/O writes that may
+    /// start DMA, raise or unmask an interrupt, or halt end the batch.
+    #[inline]
+    fn run_batch<const WAITING_IRQ: bool>(&mut self, end: u64) {
+        let bus = &mut self.cpu.bus;
+        bus.sync_clock();
+        // Count in 32 bits in the loop; events are never far apart.
+        let budget = bus
+            .next_event()
+            .min(end)
+            .saturating_sub(bus.cycles)
+            .min(u64::from(u32::MAX)) as u32;
+        while self.cpu.bus.ticks < budget
+            && !self.cpu.bus.batch_break
+            && (!WAITING_IRQ || self.cpu.cpsr.irq_disabled())
+        {
+            #[cfg(feature = "jit")]
+            if self.jit.is_some() && self.jit_try(budget) {
+                continue;
+            }
+            self.cpu.bus.work.interpreted = self.cpu.bus.work.interpreted.wrapping_add(1);
+            self.cpu.step();
+        }
+        self.cpu.bus.sync_clock();
+    }
+
+    /// Run until the start of VBlank or the caller's cycle budget. One CPU
+    /// instruction or DMA unit may finish past the budget.
+    pub fn run(&mut self, cycle_budget: u32) -> RunResult {
+        let end = self.cycles().saturating_add(u64::from(cycle_budget));
+        while self.cycles() < end {
+            if self.cpu.bus.advance_timing() {
+                #[cfg(feature = "jit")]
+                self.jit_new_frame();
+                return RunResult::FrameReady;
+            }
+            if self.cpu.bus.dma_step() {
+                continue;
+            }
+            let pending = self.cpu.bus.enabled_irq & self.cpu.bus.irq_flags != 0;
+            if pending {
+                if self.cpu.bus.bios_wait == 0
+                    || self.cpu.bus.bios_wait & self.cpu.bus.irq_flags != 0
+                {
+                    self.cpu.bus.bios_wait = 0;
+                    self.cpu.bus.halted = false;
+                }
+                if self.cpu.bus.irq_master {
+                    self.cpu.irq();
+                }
+            }
+            if self.cpu.bus.halted {
+                self.cpu.bus.sync_clock();
+                self.cpu.bus.cycles = self.cpu.bus.next_event().min(end);
+            } else if !self.advance_idle_branch(end) {
+                self.cpu.bus.batch_break = false;
+                self.cpu.step();
+                if !self.cpu.bus.batch_break {
+                    if pending && self.cpu.bus.irq_master {
+                        // An IRQ handler can execute many instructions before
+                        // acknowledging IF. Stop as soon as CPSR permits entry.
+                        self.run_batch::<true>(end);
+                    } else {
+                        self.run_batch::<false>(end);
+                    }
+                }
+                if self.cpu.bus.loop_branch {
+                    self.cpu.bus.loop_branch = false;
+                    self.skip_idle_loop(end);
+                }
+            }
+        }
+        if self.cpu.bus.advance_timing() {
+            #[cfg(feature = "jit")]
+            self.jit_new_frame();
+            RunResult::FrameReady
+        } else {
+            RunResult::BudgetReached
+        }
+    }
+}
+
+struct SystemBus<R, I: Words<IWRAM_WORDS>> {
+    rom: R,
+    bios: Option<Box<[u8; BIOS_SIZE]>>,
+    save: Save,
+    rtc: Option<Rtc>,
+    ewram: Ram<0x1_0000>,
+    iwram: Ram<IWRAM_WORDS, I>,
+    video: Gpu,
+    /// Bus clock: `cycles` plus the `ticks` the hot path has added since the
+    /// last [`sync_clock`](Self::sync_clock). 32-bit adds are cheaper on the
+    /// RV32 target than 64-bit ones.
+    cycles: u64,
+    ticks: u32,
+    next_video: u64,
+    dma: [Channel; 4],
+    dma_latch: u32,
+    dma_active: u8,
+    keyinput: u16,
+    key_control: u16,
+    key_irq_match: bool,
+    timers: [Timer; 4],
+    timers_at: u64,
+    next_timer: u64,
+    audio: Audio,
+    next_sample: u64,
+    audio_samples: usize,
+    pcm: [i16; AUDIO_FRAME_SAMPLES],
+    enabled_irq: u16,
+    irq_flags: u16,
+    irq_master: bool,
+    wait_control: u16,
+    /// Access cycles per 16 MiB region, indexed `[region][word][sequential]`,
+    /// derived from `wait_control`.
+    timing: [[[u8; 2]; 2]; 16],
+    post_boot: u16,
+    halted: bool,
+    /// Set by scheduling-relevant I/O writes and loop branches; ends a
+    /// [`GameBoyAdvance::run_batch`].
+    batch_break: bool,
+    /// A backward branch was taken (see [`GameBoyAdvance::skip_idle_loop`]).
+    loop_branch: bool,
+    /// Counts memory writes and reads whose value depends on time.
+    effects: u32,
+    /// Target and `effects` at the most recent backward branch.
+    last_branch: (u32, u32),
+    bios_wait: u16,
+    unhandled_bios_call: Option<u8>,
+    /// Work counters for diagnosing slow frames.
+    work: Work,
+    /// Translated work RAM code, for invalidation on writes.
+    #[cfg(feature = "jit")]
+    code: jit_glue::CodeTrack,
+}
+
+impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
+    fn new(rom: R, bios: Option<Box<[u8; BIOS_SIZE]>>, kind: SaveType, iwram: I) -> Self {
+        let video = Gpu::new();
+        Self {
+            rtc: Rtc::detect(word_bytes(rom.as_ref())).then(Rtc::new),
+            rom,
+            bios,
+            save: Save::new(kind),
+            ewram: Ram::new(),
+            iwram: Ram::with_storage(iwram),
+            next_video: video.initial_event_cycles() as u64,
+            video,
+            cycles: 0,
+            ticks: 0,
+            dma: core::array::from_fn(|_| Channel::default()),
+            dma_latch: 0,
+            dma_active: 0,
+            keyinput: 0x03ff,
+            key_control: 0,
+            key_irq_match: false,
+            timers: core::array::from_fn(|_| Timer::default()),
+            timers_at: 0,
+            next_timer: u64::MAX,
+            audio: Audio::new(),
+            next_sample: AUDIO_CYCLES,
+            audio_samples: 0,
+            pcm: [0; AUDIO_FRAME_SAMPLES],
+            enabled_irq: 0,
+            irq_flags: 0,
+            irq_master: false,
+            wait_control: 0,
+            timing: access_timing(0),
+            post_boot: 0,
+            halted: false,
+            batch_break: false,
+            loop_branch: false,
+            effects: 0,
+            last_branch: (0, 0),
+            bios_wait: 0,
+            unhandled_bios_call: None,
+            work: Work::default(),
+            #[cfg(feature = "jit")]
+            code: jit_glue::CodeTrack::new(),
+        }
+    }
+
+    /// The bus clock, including cycles not yet folded into `cycles`.
+    fn now(&self) -> u64 {
+        self.cycles + u64::from(self.ticks)
+    }
+
+    /// Fold `ticks` into `cycles`. Only between batches (see `run_batch`).
+    #[inline(always)]
+    fn sync_clock(&mut self) {
+        self.cycles += u64::from(core::mem::take(&mut self.ticks));
+    }
+
+    fn next_event(&self) -> u64 {
+        self.next_video.min(self.next_timer)
+    }
+
+    fn update_next_timer(&mut self) {
+        self.next_timer = self
+            .timers
+            .iter()
+            .filter_map(Timer::cycles_until_overflow)
+            .map(|cycles| self.timers_at + cycles)
+            .min()
+            .unwrap_or(u64::MAX);
+    }
+
+    fn advance_timers(&mut self) {
+        // Read the clock without folding `ticks`: this can run in the middle
+        // of a batch, whose budget counts `ticks`.
+        let now = self.now();
+        let elapsed = now - self.timers_at;
+        self.timers_at = now;
+        let mut overflows = 0;
+        let mut refill = 0;
+        for (index, timer) in self.timers.iter_mut().enumerate() {
+            overflows = timer.advance(elapsed, overflows);
+            if overflows != 0 {
+                if timer.irq_enabled() {
+                    self.irq_flags |= 1 << (3 + index);
+                }
+                if index < 2 {
+                    // Samples before the overflow hear the FIFO as it was.
+                    let now = self.cycles + u64::from(self.ticks);
+                    while self.next_sample < now {
+                        if let Some(pair) =
+                            self.pcm.get_mut(self.audio_samples..self.audio_samples + 2)
+                        {
+                            pair.copy_from_slice(&self.audio.sample());
+                            self.audio_samples += 2;
+                        }
+                        self.next_sample += AUDIO_CYCLES;
+                    }
+                    for _ in 0..overflows {
+                        refill |= self.audio.timer_overflow(index as u8);
+                    }
+                }
+            }
+        }
+        if refill != 0 {
+            for (index, channel) in self.dma.iter_mut().enumerate() {
+                channel.trigger_fifo(index, refill);
+            }
+            self.refresh_dma();
+        }
+        self.update_next_timer();
+    }
+
+    fn update_key_irq(&mut self) {
+        let selected = self.key_control & 0x03ff;
+        let pressed = !self.keyinput & selected;
+        let matches = if self.key_control & 0x8000 != 0 {
+            selected != 0 && pressed == selected
+        } else {
+            pressed != 0
+        };
+        if matches && !self.key_irq_match && self.key_control & 0x4000 != 0 {
+            self.irq_flags |= 1 << 12;
+        }
+        self.key_irq_match = matches;
+    }
+
+    /// Emit the samples due before now. Output depends only on the sound
+    /// state, so samples are produced lazily: before that state changes or
+    /// is read, and when the frame's audio is collected.
+    fn catch_up_audio(&mut self) {
+        let now = self.now();
+        while self.next_sample < now {
+            if let Some(pair) = self.pcm.get_mut(self.audio_samples..self.audio_samples + 2) {
+                pair.copy_from_slice(&self.audio.sample());
+                self.audio_samples += 2;
+            }
+            self.next_sample += AUDIO_CYCLES;
+        }
+    }
+
+    fn advance_timing(&mut self) -> bool {
+        self.sync_clock();
+        if self.cycles >= self.next_timer {
+            self.advance_timers();
+        }
+        while self.cycles >= self.next_video {
+            let video = self.video.advance();
+            self.next_video += video.next_cycles as u64;
+            self.irq_flags |= video.irq_mask;
+            if video.hblank_dma || video.vblank_dma {
+                let trigger = if video.hblank_dma {
+                    Trigger::HBlank
+                } else {
+                    Trigger::VBlank
+                };
+                for (index, channel) in self.dma.iter_mut().enumerate() {
+                    channel.trigger(index, trigger);
+                }
+                self.refresh_dma();
+            }
+            if video.frame_ready {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn refresh_dma_channel(&mut self, index: usize) {
+        let mask = 1 << index;
+        if self.dma[index].active() {
+            self.dma_active |= mask;
+        } else {
+            self.dma_active &= !mask;
+        }
+    }
+
+    fn refresh_dma(&mut self) {
+        for index in 0..self.dma.len() {
+            self.refresh_dma_channel(index);
+        }
+    }
+
+    fn dma_step(&mut self) -> bool {
+        if self.dma_active == 0 {
+            return false;
+        }
+        self.work.dma_units = self.work.dma_units.wrapping_add(1);
+        let index = self.dma_active.trailing_zeros() as usize;
+        let Some(transfer) = self.dma[index].transfer() else {
+            self.refresh_dma_channel(index);
+            return false;
+        };
+        let access = if transfer.sequential {
+            MemoryAccess::Seq
+        } else {
+            MemoryAccess::NonSeq
+        };
+        if !transfer.sequential {
+            self.ticks += 2;
+            if index == 3
+                && !transfer.word
+                && self.save.is_eeprom(transfer.destination, self.rom_len())
+            {
+                self.save.configure_eeprom_dma(transfer.remaining);
+            }
+        }
+        if transfer.word {
+            if transfer.source >= 0x0200_0000 {
+                self.dma_latch = self.load_32(transfer.source, access);
+            }
+            self.store_32(transfer.destination, self.dma_latch, access);
+        } else {
+            if transfer.source >= 0x0200_0000 {
+                let word = u32::from(self.load_16(transfer.source, access));
+                self.dma_latch = word | word << 16;
+            }
+            self.store_16(transfer.destination, self.dma_latch as u16, access);
+        }
+        if self.dma[index].finish(&transfer) {
+            self.irq_flags |= 1 << (8 + index);
+        }
+        self.refresh_dma_channel(index);
+        true
+    }
+
+    fn read_io(&mut self, address: Addr) -> u16 {
+        match address & 0x3fe {
+            0x000 => self.video.regs.dispcnt.read(),
+            0x004 => self.video.dispstat.read(),
+            0x006 => self.video.regs.vcount as u16,
+            0x008..=0x00e => self.video.regs.bgcnt[((address & 0x3fe) as usize - 8) / 2].read(),
+            0x0ba | 0x0c6 | 0x0d2 | 0x0de => {
+                self.dma[((address & 0x3fe) as usize - 0xba) / 12].control()
+            }
+            0x048 => self.video.regs.win0.flags.bits() | (self.video.regs.win1.flags.bits() << 8),
+            0x04a => {
+                self.video.regs.winout_flags.bits() | (self.video.regs.winobj_flags.bits() << 8)
+            }
+            0x050 => self.video.regs.bldcnt.read(),
+            0x060..=0x0a6 => {
+                self.catch_up_audio();
+                self.audio.read(address & !1)
+            }
+            0x052 => self.video.regs.bldalpha.read(),
+            offset @ 0x100..=0x10e => {
+                self.effects = self.effects.wrapping_add(1);
+                self.advance_timers();
+                let timer = &self.timers[((offset - 0x100) / 4) as usize];
+                if offset & 2 == 0 {
+                    timer.counter()
+                } else {
+                    timer.control()
+                }
+            }
+            0x130 => self.keyinput,
+            0x132 => self.key_control,
+            0x200 => self.enabled_irq,
+            0x202 => self.irq_flags,
+            0x204 => self.wait_control,
+            0x208 => u16::from(self.irq_master),
+            0x300 => self.post_boot,
+            _ => 0,
+        }
+    }
+
+    fn write_io(&mut self, address: Addr, value: u16) {
+        let offset = address & 0x3fe;
+        // Writes that can start DMA, move the next timer event, change bus
+        // timing, raise or unmask an interrupt, or halt end the batch.
+        // Graphics and sound registers cannot.
+        if matches!(offset, 0x0b0..=0x0de | 0x100..=0x10e | 0x132 | 0x200..=0x20a | 0x300) {
+            self.batch_break = true;
+        }
+        match offset {
+            0x000 => self.video.write_dispcnt(value),
+            0x004 => self.video.dispstat.write(value),
+            0x008..=0x00e => self.video.regs.bgcnt[(offset as usize - 8) / 2].write(value),
+            0x010..=0x01e => {
+                let bg = (offset as usize - 0x10) / 4;
+                let scroll = if offset & 2 == 0 {
+                    &mut self.video.regs.bg_hofs
+                } else {
+                    &mut self.video.regs.bg_vofs
+                };
+                scroll[bg] = value & 0x01ff;
+            }
+            0x020..=0x03e => {
+                let bg = &mut self.video.regs.bg_aff[(offset as usize - 0x20) / 16];
+                match offset & 0xf {
+                    0 => bg.pa = value as i16,
+                    2 => bg.pb = value as i16,
+                    4 => bg.pc = value as i16,
+                    6 => bg.pd = value as i16,
+                    reg => {
+                        let (reference, internal) = if reg < 12 {
+                            (&mut bg.x, &mut bg.internal_x)
+                        } else {
+                            (&mut bg.y, &mut bg.internal_y)
+                        };
+                        let combined = if reg & 2 == 0 {
+                            (*reference & !0xffff) | i32::from(value)
+                        } else {
+                            let high = (i32::from(value & 0x0fff) << 20) >> 4;
+                            (*reference & 0xffff) | high
+                        };
+                        (*reference, *internal) = (combined, combined);
+                    }
+                }
+            }
+            0x040 | 0x042 => {
+                let window = if offset == 0x040 {
+                    &mut self.video.regs.win0
+                } else {
+                    &mut self.video.regs.win1
+                };
+                [window.right, window.left] = value.to_le_bytes();
+            }
+            0x044 | 0x046 => {
+                let window = if offset == 0x044 {
+                    &mut self.video.regs.win0
+                } else {
+                    &mut self.video.regs.win1
+                };
+                [window.bottom, window.top] = value.to_le_bytes();
+            }
+            0x048 => {
+                self.video.regs.win0.flags = WindowFlags::from_bits_truncate(value & 0xff);
+                self.video.regs.win1.flags = WindowFlags::from_bits_truncate(value >> 8);
+            }
+            0x04a => {
+                self.video.regs.winout_flags = WindowFlags::from_bits_truncate(value & 0xff);
+                self.video.regs.winobj_flags = WindowFlags::from_bits_truncate(value >> 8);
+            }
+            0x04c => self.video.regs.mosaic.0 = value,
+            0x050 => self.video.regs.bldcnt.write(value),
+            0x052 => self.video.regs.bldalpha.write(value),
+            0x054 => self.video.regs.bldy = (value & 31).min(16),
+            0x060..=0x0a6 => {
+                self.catch_up_audio();
+                self.audio.write(address & !1, value)
+            }
+            0x0b0..=0x0de => {
+                let reg = offset - 0x0b0;
+                let channel = (reg / 12) as usize;
+                self.dma[channel].write(channel, reg % 12, value);
+                self.refresh_dma_channel(channel);
+            }
+            0x100..=0x10e => {
+                self.advance_timers();
+                let index = ((offset - 0x100) / 4) as usize;
+                if offset & 2 == 0 {
+                    self.timers[index].set_reload(value);
+                } else {
+                    self.timers[index].set_control(index, value);
+                    self.update_next_timer();
+                }
+            }
+            0x132 => {
+                self.key_control = value & 0xc3ff;
+                self.update_key_irq();
+            }
+            0x200 => self.enabled_irq = value & INTERRUPTS,
+            0x202 => self.irq_flags &= !value,
+            0x204 => {
+                self.wait_control = value & 0x5fff;
+                let timing = access_timing(self.wait_control);
+                // Translated blocks carry costs for the old wait states.
+                #[cfg(feature = "jit")]
+                if timing != self.timing {
+                    self.code.flush_all();
+                }
+                self.timing = timing;
+            }
+            0x208 => self.irq_master = value & 1 != 0,
+            0x300 => {
+                self.post_boot |= value & 1;
+                self.halted = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn copy_firmware(&mut self, source: u32, destination: u32, options: u32, fast: bool) {
+        use MemoryAccess::{NonSeq, Seq};
+        let word = fast || options & (1 << 26) != 0;
+        let width = if word { 4 } else { 2 };
+        let source = source & !(width - 1);
+        let destination = destination & !(width - 1);
+        let fill = options & (1 << 24) != 0;
+        let mut count = options & 0x1f_ffff;
+        if fast {
+            count = count.next_multiple_of(8);
+        }
+        // Internal work RAM is the largest supported transfer destination.
+        if count == 0 || source < 0x0200_0000 || count > 0x40000 / width {
+            return;
+        }
+        let mut value = 0;
+        for index in 0..count {
+            let offset = index * width;
+            let access = if index == 0 { NonSeq } else { Seq };
+            if index == 0 || !fill {
+                value = if word {
+                    self.load_32(source.wrapping_add(offset), access)
+                } else {
+                    u32::from(self.load_16(source.wrapping_add(offset), access))
+                };
+            }
+            if word {
+                self.store_32(destination.wrapping_add(offset), value, access);
+            } else {
+                self.store_16(destination.wrapping_add(offset), value as u16, access);
+            }
+        }
+    }
+
+    fn affine_firmware(&mut self, registers: &[u32; 15], objects: bool) {
+        use MemoryAccess::NonSeq;
+        let mut source = registers[0];
+        let mut destination = registers[1];
+        let stride = if objects { registers[3] } else { 2 };
+        for _ in 0..registers[2].min(128) {
+            let scale = source.wrapping_add(if objects { 0 } else { 12 });
+            let sx = self.load_16(scale, NonSeq) as i16 as i32;
+            let sy = self.load_16(scale.wrapping_add(2), NonSeq) as i16 as i32;
+            let angle = (self.load_16(scale.wrapping_add(4), NonSeq) >> 8) as u8;
+            let sin = sine(angle);
+            let cos = sine(angle.wrapping_add(64));
+            let matrix = [
+                (sx * cos) >> 14,
+                (-sx * sin) >> 14,
+                (sy * sin) >> 14,
+                (sy * cos) >> 14,
+            ];
+            for (i, value) in matrix.into_iter().enumerate() {
+                self.store_16(
+                    destination.wrapping_add(stride.wrapping_mul(i as u32)),
+                    value as u16,
+                    NonSeq,
+                );
+            }
+            if objects {
+                source = source.wrapping_add(8);
+                destination = destination.wrapping_add(stride.wrapping_mul(4));
+            } else {
+                let ox = self.load_32(source, NonSeq) as i32;
+                let oy = self.load_32(source.wrapping_add(4), NonSeq) as i32;
+                let cx = self.load_16(source.wrapping_add(8), NonSeq) as i16 as i32;
+                let cy = self.load_16(source.wrapping_add(10), NonSeq) as i16 as i32;
+                let x = ox.wrapping_sub(matrix[0] * cx + matrix[1] * cy);
+                let y = oy.wrapping_sub(matrix[2] * cx + matrix[3] * cy);
+                self.store_32(destination.wrapping_add(8), x as u32, NonSeq);
+                self.store_32(destination.wrapping_add(12), y as u32, NonSeq);
+                source = source.wrapping_add(20);
+                destination = destination.wrapping_add(16);
+            }
+        }
+    }
+
+    fn decompress_lz77(&mut self, mut source: u32, destination: u32, halfword_output: bool) {
+        use MemoryAccess::Seq;
+        let header = self.load_32(source, MemoryAccess::NonSeq);
+        let length = header >> 8;
+        if header as u8 != 0x10
+            || length > 0x40000
+            || !(0x02..=0x0d).contains(&(source >> 24))
+            || !matches!(destination >> 24, 2 | 3 | 5 | 6)
+        {
+            return;
+        }
+        source = source.wrapping_add(4);
+        let destination = if halfword_output {
+            destination & !1
+        } else {
+            destination
+        };
+        let mut written = 0;
+        let mut low = 0;
+        while written < length {
+            let flags = self.load_8(source, Seq);
+            source = source.wrapping_add(1);
+            for bit in (0..8).rev() {
+                if written == length {
+                    break;
+                }
+                let copy = flags & (1 << bit) != 0;
+                let encoded = self.load_8(source, Seq);
+                source = source.wrapping_add(1);
+                let (count, offset) = if copy {
+                    let tail = u32::from(self.load_8(source, Seq));
+                    source = source.wrapping_add(1);
+                    (
+                        u32::from(encoded >> 4) + 3,
+                        (u32::from(encoded & 15) << 8 | tail) + 1,
+                    )
+                } else {
+                    (1, 0)
+                };
+                if offset > written {
+                    return;
+                }
+                for _ in 0..count.min(length - written) {
+                    let addr = destination.wrapping_add(written);
+                    let byte = if !copy {
+                        encoded
+                    } else if halfword_output && written & 1 != 0 && offset == 1 {
+                        low
+                    } else {
+                        self.load_8(addr.wrapping_sub(offset), Seq)
+                    };
+                    if !halfword_output {
+                        self.store_8(addr, byte, Seq);
+                    } else if written & 1 == 0 {
+                        low = byte;
+                    } else {
+                        self.store_16(addr - 1, u16::from_le_bytes([low, byte]), Seq);
+                    }
+                    written += 1;
+                }
+            }
+        }
+        if halfword_output && written & 1 != 0 {
+            self.store_16(destination.wrapping_add(written - 1), u16::from(low), Seq);
+        }
+    }
+
+    /// Cartridge GPIO registers, when the RTC has made them readable.
+    #[inline]
+    fn gpio_read(&self, addr: Addr) -> Option<u16> {
+        let offset = addr & ROM_MASK & !1;
+        if offset.wrapping_sub(rtc::GPIO_DATA) > rtc::GPIO_CONTROL - rtc::GPIO_DATA {
+            return None;
+        }
+        self.rtc.as_ref()?.read(offset)
+    }
+
+    #[inline(always)]
+    fn bus_cycles(&self, address: Addr, access: MemoryAccess, word: bool) -> u32 {
+        let region = (address >> 24) as usize & 15;
+        // A cartridge burst restarts at each 128 KiB boundary.
+        let sequential =
+            matches!(access, MemoryAccess::Seq) && (region < 8 || address & 0x1ffff != 0);
+        u32::from(self.timing[region][usize::from(word)][usize::from(sequential)])
+    }
+}
+
+/// Bus cycles for each region and access kind under the `WAITCNT` value.
+const fn access_timing(wait_control: u16) -> [[[u8; 2]; 2]; 16] {
+    const NONSEQ: [u8; 4] = [4, 3, 2, 8];
+    let mut timing = [[[1; 2]; 2]; 16];
+    timing[2] = [[3, 3], [6, 6]];
+    timing[5][1] = [2, 2];
+    timing[6][1] = [2, 2];
+    let mut region = 8;
+    while region < 14 {
+        let bank = (region - 8) / 2;
+        let wait = wait_control >> (2 + 3 * bank);
+        let nonseq = NONSEQ[(wait & 3) as usize];
+        let seq = if wait & 4 == 0 { 2 << bank } else { 1 };
+        timing[region] = [[nonseq, seq], [nonseq + seq, seq + seq]];
+        region += 1;
+    }
+    let sram = NONSEQ[(wait_control & 3) as usize];
+    timing[14] = [[sram; 2]; 2];
+    timing[15] = [[sram; 2]; 2];
+    timing
+}
+
+impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
+    /// The cartridge ROM word holding `addr`, for the inline fast path. The
+    /// GPIO registers (0xC4-0xC9) and reads past the ROM take the full
+    /// decoder.
+    #[inline(always)]
+    fn rom_word(&self, addr: Addr) -> Option<u32> {
+        let offset = addr & ROM_MASK;
+        if offset & !0xf == 0xc0 {
+            return None;
+        }
+        self.rom.as_ref().get((offset >> 2) as usize).copied()
+    }
+
+    fn rom_len(&self) -> usize {
+        self.rom.as_ref().len() * 4
+    }
+
+    /// The ROM as bytes, for the full decoder.
+    fn rom_bytes(&self) -> &[u8] {
+        word_bytes(self.rom.as_ref())
+    }
+}
+
+impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
+    #[inline(never)]
+    fn read_8(&mut self, addr: Addr) -> u8 {
+        match addr >> 24 {
+            0 if addr < BIOS_SIZE as u32 => self
+                .bios
+                .as_ref()
+                .map_or_else(|| firmware_irq_byte(addr), |bios| bios[addr as usize]),
+            2 => self.ewram.read_8(addr),
+            3 => self.iwram.read_8(addr),
+            4 if addr <= 0x0400_03ff => (self.read_io(addr) >> (8 * (addr & 1))) as u8,
+            5..=7 => self.video.read_8(addr),
+            8..=13 => match self.gpio_read(addr) {
+                Some(value) => (value >> (8 * (addr & 1))) as u8,
+                None => self
+                    .rom_bytes()
+                    .get((addr & ROM_MASK) as usize)
+                    .copied()
+                    .unwrap_or_else(|| ((addr >> 1) >> (8 * (addr & 1))) as u8),
+            },
+            14 | 15 => self.save.read(addr as u16),
+            _ => 0,
+        }
+    }
+
+    #[inline(never)]
+    fn read_16(&mut self, addr: Addr) -> u16 {
+        match addr >> 24 {
+            4 if addr <= 0x0400_03ff => self.read_io(addr),
+            13 if self.save.is_eeprom(addr, self.rom_len()) => {
+                self.effects = self.effects.wrapping_add(1);
+                self.save.eeprom_read(self.now())
+            }
+            14 | 15 => u16::from(self.save.read(addr as u16)) * 0x0101,
+            2 => self.ewram.read_16(addr),
+            3 => self.iwram.read_16(addr),
+            8..=13 => {
+                if let Some(value) = self.gpio_read(addr) {
+                    return value;
+                }
+                let offset = (addr & ROM_MASK & !1) as usize;
+                self.rom_bytes()
+                    .get(offset..)
+                    .and_then(|bytes| bytes.first_chunk::<2>())
+                    .map(|bytes| u16::from_le_bytes(*bytes))
+                    .unwrap_or((addr >> 1) as u16)
+            }
+            _ => self.default_read_16(addr & !1),
+        }
+    }
+
+    #[inline(never)]
+    fn read_32(&mut self, addr: Addr) -> u32 {
+        let address = addr & !3;
+        match addr >> 24 {
+            2 => self.ewram.read_32(address),
+            3 => self.iwram.read_32(address),
+            8..=13 => {
+                let offset = (address & ROM_MASK) as usize;
+                if self.gpio_read(address).is_some() {
+                    return u32::from(self.read_16(address))
+                        | (u32::from(self.read_16(address + 2)) << 16);
+                }
+                if let Some(bytes) = self
+                    .rom_bytes()
+                    .get(offset..)
+                    .and_then(|bytes| bytes.first_chunk::<4>())
+                {
+                    return u32::from_le_bytes(*bytes);
+                }
+                u32::from(self.read_16(address)) | (u32::from(self.read_16(address + 2)) << 16)
+            }
+            14 | 15 => u32::from(self.save.read(addr as u16)) * 0x0101_0101,
+            _ => u32::from(self.read_16(address)) | (u32::from(self.read_16(address + 2)) << 16),
+        }
+    }
+
+    #[inline(never)]
+    fn write_8(&mut self, addr: Addr, value: u8) {
+        match addr >> 24 {
+            2 => self.ewram.write_8(addr, value),
+            3 => self.iwram.write_8(addr, value),
+            4 if addr == 0x0400_0300 => self.post_boot |= u16::from(value & 1),
+            4 if addr == 0x0400_0301 => {
+                self.halted = true;
+                self.batch_break = true;
+            }
+            4 if addr <= 0x0400_03ff => {
+                let shift = 8 * (addr & 1);
+                let previous = if addr & !1 == 0x0400_0202 {
+                    0
+                } else {
+                    self.read_io(addr)
+                };
+                self.write_io(
+                    addr,
+                    (previous & !(0xff << shift)) | (u16::from(value) << shift),
+                );
+            }
+            5..=7 => self.video.write_8(addr, value),
+            14 | 15 => self.save.write(addr as u16, value),
+            _ => {}
+        }
+    }
+
+    #[inline(never)]
+    fn write_16(&mut self, addr: Addr, value: u16) {
+        match addr >> 24 {
+            4 if addr <= 0x0400_03ff => self.write_io(addr, value),
+            5..=7 => self.video.write_16(addr & !1, value),
+            13 if self.save.is_eeprom(addr, self.rom_len()) => {
+                self.save.eeprom_write(self.now(), value)
+            }
+            8..=13 => {
+                if let Some(rtc) = &mut self.rtc {
+                    rtc.write(addr & ROM_MASK & !1, value);
+                }
+            }
+            14 | 15 => self
+                .save
+                .write(addr as u16, (value >> (8 * (addr & 1))) as u8),
+            _ => self.default_write_16(addr & !1, value),
+        }
+    }
+
+    #[inline(never)]
+    fn write_32(&mut self, addr: Addr, value: u32) {
+        if matches!(addr >> 24, 14 | 15) {
+            self.save
+                .write(addr as u16, (value >> (8 * (addr & 3))) as u8);
+        } else {
+            let addr = addr & !3;
+            self.write_16(addr, value as u16);
+            self.write_16(addr + 2, (value >> 16) as u16);
+        }
+    }
+}
+
+impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I> {
+    // Work RAM and cartridge ROM are decoded inline; everything else goes
+    // through the out-of-line `BusIO` decoder.
+
+    /// Thumb code runs from wait state 0 ROM almost always.
+    #[inline(always)]
+    fn fetch_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
+        if addr >> 24 == 8
+            && let Some(word) = self.rom_word(addr)
+        {
+            let sequential = matches!(access, MemoryAccess::Seq) && addr & 0x1ffff != 0;
+            self.ticks += u32::from(self.timing[8][0][usize::from(sequential)]);
+            return (word >> ((addr & 2) * 8)) as u16;
+        }
+        self.load_16(addr, access)
+    }
+
+    /// ARM code runs from internal work RAM or wait state 0 ROM.
+    #[inline(always)]
+    fn fetch_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
+        match addr >> 24 {
+            3 => {
+                self.ticks += u32::from(self.timing[3][1][0]);
+                self.iwram.read_32(addr)
+            }
+            8 => match self.rom_word(addr) {
+                Some(word) => {
+                    let sequential = matches!(access, MemoryAccess::Seq) && addr & 0x1ffff != 0;
+                    self.ticks += u32::from(self.timing[8][1][usize::from(sequential)]);
+                    word
+                }
+                None => self.load_32(addr, access),
+            },
+            _ => self.load_32(addr, access),
+        }
+    }
+
+    #[inline(always)]
+    fn load_8(&mut self, addr: u32, access: MemoryAccess) -> u8 {
+        self.ticks += self.bus_cycles(addr, access, false);
+        match addr >> 24 {
+            2 => self.ewram.read_8(addr),
+            3 => self.iwram.read_8(addr),
+            8..=13 => match self.rom_word(addr) {
+                Some(word) => (word >> ((addr & 3) * 8)) as u8,
+                None => self.read_8(addr),
+            },
+            _ => self.read_8(addr),
+        }
+    }
+
+    #[inline(always)]
+    fn load_16(&mut self, addr: u32, access: MemoryAccess) -> u16 {
+        self.ticks += self.bus_cycles(addr, access, false);
+        match addr >> 24 {
+            2 => self.ewram.read_16(addr),
+            3 => self.iwram.read_16(addr),
+            8..=13 => match self.rom_word(addr) {
+                Some(word) => (word >> ((addr & 2) * 8)) as u16,
+                None => self.read_16(addr),
+            },
+            _ => self.read_16(addr),
+        }
+    }
+
+    #[inline(always)]
+    fn load_32(&mut self, addr: u32, access: MemoryAccess) -> u32 {
+        self.ticks += self.bus_cycles(addr, access, true);
+        match addr >> 24 {
+            2 => self.ewram.read_32(addr),
+            3 => self.iwram.read_32(addr),
+            8..=13 => match self.rom_word(addr) {
+                Some(word) => word,
+                None => self.read_32(addr),
+            },
+            _ => self.read_32(addr),
+        }
+    }
+
+    #[inline(always)]
+    fn store_8(&mut self, addr: u32, value: u8, access: MemoryAccess) {
+        self.ticks += self.bus_cycles(addr, access, false);
+        self.effects = self.effects.wrapping_add(1);
+        match addr >> 24 {
+            2 => self.ewram.write_8(addr, value),
+            3 => self.iwram.write_8(addr, value),
+            _ => return self.write_8(addr, value),
+        }
+        #[cfg(feature = "jit")]
+        self.code.write(addr);
+    }
+
+    #[inline(always)]
+    fn store_16(&mut self, addr: u32, value: u16, access: MemoryAccess) {
+        self.ticks += self.bus_cycles(addr, access, false);
+        self.effects = self.effects.wrapping_add(1);
+        match addr >> 24 {
+            2 => self.ewram.write_16(addr, value),
+            3 => self.iwram.write_16(addr, value),
+            _ => return self.write_16(addr, value),
+        }
+        #[cfg(feature = "jit")]
+        self.code.write(addr);
+    }
+
+    #[inline(always)]
+    fn store_32(&mut self, addr: u32, value: u32, access: MemoryAccess) {
+        self.ticks += self.bus_cycles(addr, access, true);
+        self.effects = self.effects.wrapping_add(1);
+        match addr >> 24 {
+            2 => self.ewram.write_32(addr, value),
+            3 => self.iwram.write_32(addr, value),
+            _ => return self.write_32(addr, value),
+        }
+        #[cfg(feature = "jit")]
+        self.code.write(addr);
+    }
+
+    #[inline]
+    fn firmware_call(&mut self, number: u8, registers: &mut [u32; 15]) -> bool {
+        if self.bios.is_some() {
+            return false;
+        }
+        self.work.bios_calls = self.work.bios_calls.wrapping_add(1);
+        self.work.last_bios_call = number;
+        let effects_before = self.effects;
+        match number {
+            1 => {
+                let flags = registers[0];
+                if flags & 1 != 0 {
+                    self.ewram.clear(0..0x4_0000);
+                }
+                if flags & 2 != 0 {
+                    self.iwram.clear(0..0x7e00);
+                }
+                #[cfg(feature = "jit")]
+                if flags & 3 != 0 {
+                    self.code.flush_all();
+                }
+                if flags & 4 != 0 {
+                    self.video.clear_palette();
+                }
+                if flags & 8 != 0 {
+                    self.video.renderer.vram.fill(0);
+                }
+                if flags & 16 != 0 {
+                    self.video.renderer.oam.fill(0);
+                }
+                self.video.write_dispcnt(0x80);
+            }
+            2 | 3 => self.halted = true,
+            4 | 5 => {
+                let vblank = number == 5;
+                self.bios_wait = if vblank {
+                    1
+                } else {
+                    registers[1] as u16 & INTERRUPTS
+                };
+                if registers[0] != 0 || vblank {
+                    self.irq_flags &= !self.bios_wait;
+                }
+                self.irq_master = true;
+                self.halted = self.bios_wait != 0;
+            }
+            6 | 7 => {
+                let swapped = usize::from(number == 7);
+                let numerator = registers[swapped] as i32;
+                let denominator = registers[1 - swapped] as i32;
+                let (quotient, remainder) = if denominator == 0 {
+                    (if numerator < 0 { -1 } else { 1 }, numerator)
+                } else {
+                    (
+                        numerator.wrapping_div(denominator),
+                        numerator.wrapping_rem(denominator),
+                    )
+                };
+                registers[0] = quotient as u32;
+                registers[1] = remainder as u32;
+                registers[3] = quotient.unsigned_abs();
+            }
+            8 => registers[0] = registers[0].isqrt(),
+            0x0b | 0x0c => {
+                self.copy_firmware(registers[0], registers[1], registers[2], number == 0x0c)
+            }
+            0x0e | 0x0f => self.affine_firmware(registers, number == 0x0f),
+            0x11 | 0x12 => self.decompress_lz77(registers[0], registers[1], number == 0x12),
+            _ => {
+                self.unhandled_bios_call = Some(number);
+                return false;
+            }
+        }
+        self.work.bios_accesses = self.work.bios_accesses.wrapping_add(self.effects.wrapping_sub(effects_before));
+        // A service may halt or change interrupt state.
+        self.batch_break = true;
+        self.idle_cycle();
+        true
+    }
+
+    fn idle_cycle(&mut self) {
+        self.ticks += 1;
+    }
+
+    /// A loop is a candidate for [`GameBoyAdvance::skip_idle_loop`] only when
+    /// it returns to the same place without writing memory in between, so
+    /// loops doing real work stay in the fast batch loop.
+    #[inline(always)]
+    fn backward_branch(&mut self, target: u32) {
+        if (target, self.effects) == self.last_branch {
+            self.loop_branch = true;
+            self.batch_break = true;
+        } else {
+            self.last_branch = (target, self.effects);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_irq_stops_the_batch_when_cpsr_unmasks_it() {
+        let mut rom = [0; 0xc0 / 4];
+        rom[..3].copy_from_slice(&[
+            0xe1a0_0000, // mov r0, r0
+            0xe321_f05f, // msr cpsr_c, #0x5f
+            0xe3a0_0055, // mov r0, #0x55
+        ]);
+        let mut bios = Box::new([0; BIOS_SIZE]);
+        bios[0x18..0x1c].copy_from_slice(&0xeaff_fffeu32.to_le_bytes());
+        let mut machine = GameBoyAdvance::new(rom, Boot::Bios(bios)).unwrap();
+        machine.cpu.cpsr.set(0xdf);
+        machine.cpu.pc = GAMEPAK;
+        machine.cpu.reload_pipeline32();
+        machine.cpu.bus.enabled_irq = 1;
+        machine.cpu.bus.irq_flags = 1;
+        machine.cpu.bus.irq_master = true;
+
+        machine.run(100);
+
+        assert_eq!(machine.cpu.get_next_pc(), 0x18);
+        assert_eq!(
+            machine.cpu.gpr[0], 0,
+            "the IRQ must precede the next guest instruction"
+        );
+    }
+}

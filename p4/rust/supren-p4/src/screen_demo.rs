@@ -2,11 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Phase 0 display + touch bring-up screen.
-//!
-//! Draws color bars (checks RGB565 channel order), live statistics (frame
-//! rate, render time, per-core load), a moving block (checks tearing and
-//! pacing) and a marker under every touch contact.
+//! Frame renderer and touch navigation.
 
 use core::fmt::Write;
 
@@ -16,20 +12,33 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer, with_timeout};
 use embedded_graphics::mono_font::MonoTextStyle;
-use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_10X20};
-use embedded_graphics::pixelcolor::{Rgb565, RgbColor, WebColors};
+use embedded_graphics::mono_font::ascii::FONT_10X20;
+use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{Circle, PrimitiveStyle};
 use embedded_graphics::text::Text;
+use frame_ui::screens::{settings, status};
+use frame_ui::{Canvas, Rect};
 use log::{info, warn};
-use platform_idf::board::{Display, MAX_TOUCH_POINTS, Touch, TouchPoint};
+
+use crate::files::GameSystem;
+use platform_idf::board::{Display, FrameBuffer, MAX_TOUCH_POINTS, Touch, TouchPoint};
 
 /// Backlight percentage from settings.
 pub static BRIGHTNESS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(80);
 
 /// Latest touch contacts, shared from the touch task to the renderer.
-static CONTACTS: Mutex<CriticalSectionRawMutex, core::cell::Cell<([TouchPoint; MAX_TOUCH_POINTS], usize)>> =
-    Mutex::new(core::cell::Cell::new(([TouchPoint { x: 0, y: 0, strength: 0, id: 0 }; MAX_TOUCH_POINTS], 0)));
+static CONTACTS: Mutex<
+    CriticalSectionRawMutex,
+    core::cell::Cell<([TouchPoint; MAX_TOUCH_POINTS], usize)>,
+> = Mutex::new(core::cell::Cell::new((
+    [TouchPoint {
+        x: 0,
+        y: 0,
+        strength: 0,
+        id: 0,
+    }; MAX_TOUCH_POINTS],
+    0,
+)));
 
 static TOUCH_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
@@ -38,11 +47,13 @@ pub fn spawn(spawner: Spawner) {
         warn!("PPA unavailable; CPU fills");
     }
     match Display::init() {
-        Ok(display) => spawner.spawn(render(display, spawner).unwrap()),
+        Ok(display) => {
+            crate::task_stats::spawn(spawner, "render", render(display, spawner).unwrap())
+        }
         Err(e) => warn!("display init failed: {:?}", e),
     }
     match Touch::init() {
-        Ok(touch) => spawner.spawn(touch_poll(touch).unwrap()),
+        Ok(touch) => crate::task_stats::spawn(spawner, "touch_poll", touch_poll(touch).unwrap()),
         Err(e) => warn!("touch init failed: {:?}", e),
     }
 }
@@ -90,35 +101,635 @@ impl Mode {
 
 /// Whether an emulator is running (the Game screen has something to show).
 pub fn game_running() -> bool {
-    crate::gameboy::RUNNING.load(core::sync::atomic::Ordering::Acquire)
-        || crate::nes::RUNNING.load(core::sync::atomic::Ordering::Acquire)
+    running_system().is_some()
 }
 
-/// Fixed-capacity text line.
-struct Line<const N: usize> {
-    buf: [u8; N],
-    len: usize,
-}
-
-impl<const N: usize> Line<N> {
-    fn new() -> Self {
-        Self { buf: [0; N], len: 0 }
-    }
-
-    fn as_str(&self) -> &str {
-        core::str::from_utf8(self.buf.get(..self.len).unwrap_or(&[])).unwrap_or("")
+fn running_system() -> Option<GameSystem> {
+    use core::sync::atomic::Ordering::Acquire;
+    if crate::gba::RUNNING.load(Acquire) {
+        Some(GameSystem::Gba)
+    } else if crate::nes::RUNNING.load(Acquire) {
+        Some(GameSystem::Nes)
+    } else if crate::gameboy::RUNNING.load(Acquire) {
+        Some(GameSystem::GameBoy)
+    } else if crate::pico8::RUNNING.load(Acquire) {
+        Some(GameSystem::Pico8)
+    } else {
+        None
     }
 }
 
-impl<const N: usize> Write for Line<N> {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let take = s.len().min(N - self.len);
-        if let (Some(dst), Some(src)) = (self.buf.get_mut(self.len..self.len + take), s.as_bytes().get(..take)) {
-            dst.copy_from_slice(src);
-            self.len += take;
+fn canvas<'a>(fb: &'a mut FrameBuffer<'_>) -> Canvas<'a> {
+    let (width, height) = (i32::from(fb.width()), i32::from(fb.height()));
+    let (pixels, stride) = fb.pixels_mut();
+    Canvas::with_stride(pixels, width, height, stride)
+}
+
+/// The game controls drawn once into their own buffer whenever they change,
+/// kept as runs of visible pixels, and blended over each game frame at half
+/// opacity. Black is transparent.
+struct ControlsOverlay {
+    state: Option<(bool, u16)>,
+    /// (row, first column, start in `pixels`, length).
+    spans: alloc::vec::Vec<(u16, u16, u32, u16)>,
+    pixels: alloc::vec::Vec<u16>,
+    /// The controls occupy only the two 190 px margins. Keep persistent
+    /// cropped raster buffers there instead of allocating/scanning a full
+    /// 1024x600 surface on every held-button transition.
+    left: alloc::vec::Vec<u16>,
+    right: alloc::vec::Vec<u16>,
+    /// Whether the PPA blends like `composite_rgb565_span` (tested once).
+    hardware: Option<bool>,
+    /// What `left`/`right` hold on the PPA path (spans are not kept there),
+    /// and the row bands of each strip that cover the picture.
+    strip_state: Option<(bool, u16)>,
+    strip_bands: [[Option<(u32, u32)>; 4]; 2],
+}
+
+/// Development (`SUPREN_PPA_BENCH`): PPA blend cost by block shape, and a
+/// CPU blend of the same pixels, to choose how controls are laid over games.
+fn ppa_blend_bench() {
+    const W: u32 = 512;
+    const H: u32 = 256;
+    let Some(mut bg) = platform_idf::gfx::Image::blank(W, H) else { return };
+    let fg = alloc::vec![0x7befu16; (W * H) as usize];
+    let target = bg.pixels_mut().as_mut_ptr();
+    // Same 32768 pixels each: (width, height).
+    for (w, h) in [(512u32, 64u32), (256, 128), (128, 256), (64, 256)] {
+        let source = platform_idf::gfx::Foreground { pixels: fg.as_ptr(), pic_w: W, x: 0, w, h };
+        let start = platform_idf::now_us();
+        for _ in 0..4 {
+            // SAFETY: `bg` is a whole aligned picture and `fg` covers the block.
+            unsafe { platform_idf::gfx::blend_half_keyed_raw(target, W, H, 0, 0, source) };
         }
-        Ok(())
+        let us = platform_idf::now_us().wrapping_sub(start) / 4;
+        info!("ppa bench: blend {}x{} ({} px) {} us", w, h, w * h, us);
     }
+    let start = platform_idf::now_us();
+    {
+        let pixels = bg.pixels_mut();
+        for row in 0..256usize {
+            let base = row * W as usize;
+            composite_rgb565_span(&mut pixels[base..base + 128], &fg[base..base + 128], false);
+        }
+    }
+    info!("ppa bench: CPU blend 128x256 {} us", platform_idf::now_us().wrapping_sub(start));
+}
+
+/// Blend a test pattern on the PPA and compare with the CPU blend.
+fn hardware_blend_matches() -> bool {
+    const W: u32 = 64;
+    const H: u32 = 8;
+    let Some(mut bg) = platform_idf::gfx::Image::blank(W, H) else { return false };
+    let mut fg = alloc::vec![0u16; (W * H) as usize];
+    let mut expected = alloc::vec![0u16; (W * H) as usize];
+    {
+        let pixels = bg.pixels_mut();
+        for (i, (b, f)) in pixels.iter_mut().zip(fg.iter_mut()).enumerate() {
+            let hash = (i as u32).wrapping_mul(2_654_435_761);
+            *b = (hash >> 16) as u16;
+            *f = if i % 3 == 0 { 0 } else { (hash >> 3) as u16 | 1 };
+        }
+        for ((e, &b), &f) in expected.iter_mut().zip(pixels.iter()).zip(fg.iter()) {
+            *e = if f == 0 { b } else { ((f >> 1) & 0x7bef) + ((b >> 1) & 0x7bef) };
+        }
+    }
+    let target = bg.pixels_mut().as_mut_ptr();
+    let source = platform_idf::gfx::Foreground { pixels: fg.as_ptr(), pic_w: W, x: 0, w: W, h: H };
+    // SAFETY: `bg` is a whole aligned picture and `fg` matches the block.
+    if !unsafe { platform_idf::gfx::blend_half_keyed_raw(target, W, H, 0, 0, source) } {
+        return false;
+    }
+    let near = |a: u16, b: u16, shift: u16, mask: u16, slack: i32| {
+        (i32::from((a >> shift) & mask) - i32::from((b >> shift) & mask)).abs() <= slack
+    };
+    let matches = bg
+        .pixels_mut()
+        .iter()
+        .zip(&expected)
+        .all(|(&got, &want)| near(got, want, 11, 31, 1) && near(got, want, 5, 63, 2) && near(got, want, 0, 31, 1));
+    if !matches {
+        let got = bg.pixels_mut();
+        info!(
+            "gba display: PPA blend test differs: got {:04x} {:04x} {:04x}, want {:04x} {:04x} {:04x}",
+            got[0], got[1], got[2], expected[0], expected[1], expected[2]
+        );
+    }
+    matches
+}
+
+impl Default for ControlsOverlay {
+    fn default() -> Self {
+        let side_pixels = (frame_ui::screens::gamepad::SIDE * Self::HEIGHT) as usize;
+        Self {
+            state: None,
+            spans: alloc::vec::Vec::new(),
+            pixels: alloc::vec::Vec::new(),
+            left: alloc::vec![0; side_pixels],
+            right: alloc::vec![0; side_pixels],
+            hardware: None,
+            strip_state: None,
+            strip_bands: [[None; 4]; 2],
+        }
+    }
+}
+
+impl ControlsOverlay {
+    const WIDTH: i32 = 1024;
+    const HEIGHT: i32 = 600;
+
+    fn rebuild(&mut self, visible: bool, held: u16) {
+        let side = frame_ui::screens::gamepad::SIDE;
+        self.left.fill(0);
+        self.right.fill(0);
+        crate::game_controls::draw(
+            &mut Canvas::with_clip_stride(
+                &mut self.left,
+                Self::WIDTH,
+                Self::HEIGHT,
+                side as usize,
+                Rect::new(0, 0, side, Self::HEIGHT),
+            ),
+            visible,
+            held,
+            true,
+        );
+        crate::game_controls::draw(
+            &mut Canvas::with_clip_stride(
+                &mut self.right,
+                Self::WIDTH,
+                Self::HEIGHT,
+                side as usize,
+                Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT),
+            ),
+            visible,
+            held,
+            true,
+        );
+        self.spans.clear();
+        self.pixels.clear();
+        Self::append_spans(&mut self.spans, &mut self.pixels, &self.left, 0);
+        Self::append_spans(
+            &mut self.spans,
+            &mut self.pixels,
+            &self.right,
+            Self::WIDTH - side,
+        );
+        self.state = Some((visible, held));
+    }
+
+    fn append_spans(
+        spans: &mut alloc::vec::Vec<(u16, u16, u32, u16)>,
+        pixels: &mut alloc::vec::Vec<u16>,
+        surface: &[u16],
+        x_origin: i32,
+    ) {
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        for (row, line) in surface.chunks_exact(side).enumerate() {
+            let mut x = 0;
+            while x < line.len() {
+                let Some(start) = line[x..]
+                    .iter()
+                    .position(|&p| p != 0)
+                    .map(|offset| x + offset)
+                else {
+                    break;
+                };
+                let end = line[start..]
+                    .iter()
+                    .position(|&p| p == 0)
+                    .map_or(line.len(), |offset| start + offset);
+                let screen_x = x_origin as usize + start;
+                // Keep each RGB565 source run at the same 32-bit alignment
+                // parity as its framebuffer destination. The packed blend
+                // path can then process pairs after at most one scalar pixel.
+                if (pixels.len() ^ screen_x) & 1 != 0 {
+                    pixels.push(0);
+                }
+                spans.push((
+                    row as u16,
+                    screen_x as u16,
+                    pixels.len() as u32,
+                    (end - start) as u16,
+                ));
+                pixels.extend_from_slice(&line[start..end]);
+                x = end;
+            }
+        }
+    }
+
+    /// Widgets and the buttons they show, for redrawing only what a press
+    /// changed (see `GameMargins`, plus the GBA shoulder buttons).
+    const WIDGETS: [(u16, Rect); 7] = {
+        use frame_ui::screens::gamepad::{A, B, DOWN, L, LEFT, R, RIGHT, SELECT, START, UP};
+        [
+            ((UP | DOWN | LEFT | RIGHT) as u16, Rect::new(0, 276, 190, 192)),
+            (A as u16, Rect::new(928, 290, 96, 100)),
+            (B as u16, Rect::new(840, 360, 96, 96)),
+            (SELECT as u16, Rect::new(20, 528, 150, 50)),
+            (START as u16, Rect::new(854, 528, 150, 50)),
+            (L, Rect::new(60, 146, 68, 68)),
+            (R, Rect::new(896, 146, 68, 68)),
+        ]
+    };
+
+    /// Bring `left`/`right` up to date for the PPA path: everything when
+    /// the controls are shown or hidden, else only the pressed or released
+    /// widgets. Returns whether anything was drawn.
+    fn update_strips(&mut self, visible: bool, held: u16, picture_x: u32, picture_end: u32) -> bool {
+        let side = frame_ui::screens::gamepad::SIDE;
+        match self.strip_state {
+            Some((was_visible, old)) if was_visible == visible => {
+                let changed = old ^ held;
+                if changed == 0 || !visible {
+                    self.strip_state = Some((visible, held));
+                    return false;
+                }
+                for (mask, rect) in Self::WIDGETS {
+                    if changed & mask != 0 {
+                        let (surface, origin) =
+                            if rect.x < side { (&mut self.left, 0) } else { (&mut self.right, Self::WIDTH - side) };
+                        Self::redraw_rect(surface, origin, rect, visible, held);
+                    }
+                }
+            }
+            _ => {
+                self.left.fill(0);
+                self.right.fill(0);
+                Self::redraw_rect(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), visible, held);
+                Self::redraw_rect(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), visible, held);
+                let right_x = (Self::WIDTH - side) as u32;
+                self.strip_bands = [
+                    Self::strip_bands(&self.left, picture_x as usize..side as usize),
+                    Self::strip_bands(&self.right, 0..picture_end.saturating_sub(right_x) as usize),
+                ];
+            }
+        }
+        self.strip_state = Some((visible, held));
+        true
+    }
+
+    /// Clear `rect` of a strip and draw the controls clipped to it.
+    fn redraw_rect(surface: &mut [u16], x_origin: i32, rect: Rect, visible: bool, held: u16) {
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        let x = (rect.x - x_origin) as usize;
+        for y in rect.y as usize..rect.bottom() as usize {
+            let start = y * side + x;
+            if let Some(row) = surface.get_mut(start..start + rect.w as usize) {
+                row.fill(0);
+            }
+        }
+        let start = rect.y as usize * side + x;
+        let Some(surface) = surface.get_mut(start..) else { return };
+        crate::game_controls::draw(
+            &mut Canvas::with_clip_stride(surface, Self::WIDTH, Self::HEIGHT, side, rect),
+            visible,
+            held,
+            true,
+        );
+    }
+
+    /// Row bands of a strip with control pixels in `columns`, merging gaps
+    /// under 24 rows (at most four; the last absorbs any more).
+    fn strip_bands(strip: &[u16], columns: core::ops::Range<usize>) -> [Option<(u32, u32)>; 4] {
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        let mut bands: [Option<(u32, u32)>; 4] = [None; 4];
+        let mut count = 0;
+        for (row, line) in strip.chunks_exact(side).enumerate() {
+            if !line.get(columns.clone()).is_some_and(|cols| cols.iter().any(|&p| p != 0)) {
+                continue;
+            }
+            let row = row as u32;
+            match bands[..count].last_mut() {
+                Some(Some((first, rows))) if row < *first + *rows + 24 || count == 4 => {
+                    *rows = row + 1 - *first;
+                }
+                _ => {
+                    bands[count] = Some((row, 1));
+                    count += 1;
+                }
+            }
+        }
+        bands
+    }
+
+    /// The controls over the black margins (columns outside the picture),
+    /// at half brightness, straight from the strips.
+    fn write_margins(&self, fb: &mut FrameBuffer<'_>, picture_x: usize, picture_end: usize) {
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        let right_x = Self::WIDTH as usize - side;
+        let (target, stride) = fb.pixels_mut();
+        for row in 0..Self::HEIGHT as usize {
+            let (Some(out), Some(src)) = (target.get_mut(row * stride..row * stride + picture_x), self.left.get(row * side..row * side + picture_x)) else {
+                break;
+            };
+            for (d, &p) in out.iter_mut().zip(src) {
+                *d = (p >> 1) & 0x7bef;
+            }
+            let width = Self::WIDTH as usize - picture_end;
+            let from = row * side + (picture_end - right_x);
+            let (Some(out), Some(src)) = (target.get_mut(row * stride + picture_end..row * stride + picture_end + width), self.right.get(from..from + width)) else {
+                break;
+            };
+            for (d, &p) in out.iter_mut().zip(src) {
+                *d = (p >> 1) & 0x7bef;
+            }
+        }
+    }
+
+    /// Blend the controls over the picture on the PPA, in the row bands
+    /// that hold them. False: use the CPU.
+    /// The PPA blends for the controls over the picture: the strips' row
+    /// bands (with the controls hidden that is just the menu buttons).
+    fn blends(&self, picture_x: u32, picture_width: u32) -> ([platform_idf::board::Blend; 8], usize) {
+        let side = frame_ui::screens::gamepad::SIDE as u32;
+        let right_x = Self::WIDTH as u32 - side;
+        let picture_end = picture_x + picture_width;
+        let mut list = [platform_idf::board::Blend::EMPTY; 8];
+        let mut count = 0;
+        for (fg, bands, x, fg_x, w) in [
+            (&self.left, &self.strip_bands[0], picture_x, picture_x, side.saturating_sub(picture_x)),
+            (&self.right, &self.strip_bands[1], right_x, 0, picture_end.saturating_sub(right_x)),
+        ] {
+            if w == 0 {
+                continue;
+            }
+            for &(y, h) in bands.iter().flatten() {
+                if let Some(slot) = list.get_mut(count) {
+                    *slot = platform_idf::board::Blend { fg: fg.as_ptr(), fg_pic_w: side, x, fg_x, w, y, h };
+                    count += 1;
+                }
+            }
+        }
+        (list, count)
+    }
+
+    #[allow(dead_code)]
+    async fn blend_over_picture(&self, fb: &mut FrameBuffer<'_>, picture_x: u32, picture_width: u32) -> bool {
+        let side = frame_ui::screens::gamepad::SIDE as u32;
+        let right_x = Self::WIDTH as u32 - side;
+        let picture_end = picture_x + picture_width;
+        let mut ok = true;
+        for (fg, bands, x, fg_x, w) in [
+            (&self.left, &self.strip_bands[0], picture_x, picture_x, side.saturating_sub(picture_x)),
+            (&self.right, &self.strip_bands[1], right_x, 0, picture_end.saturating_sub(right_x)),
+        ] {
+            if w == 0 || !ok {
+                continue;
+            }
+            let mut blocks = [(0u32, 0u32, 0u32, 0u32, 0u32); 4];
+            let n = bands.iter().flatten().count();
+            for (slot, &(y, h)) in blocks.iter_mut().zip(bands.iter().flatten()) {
+                *slot = (x, fg_x, w, y, h);
+            }
+            ok = n == 0 || fb.blend_half_keyed_offloaded(fg, side, &blocks[..n]).await;
+        }
+        ok
+    }
+
+    fn draw_over(
+        &mut self,
+        fb: &mut FrameBuffer<'_>,
+        visible: bool,
+        held: u16,
+        picture_x: usize,
+        picture_width: usize,
+    ) {
+        if self.state != Some((visible, held)) {
+            self.rebuild(visible, held);
+        }
+        let (target, stride) = fb.pixels_mut();
+        for &(row, x, start, len) in &self.spans {
+            let x = usize::from(x);
+            let mut offset = 0;
+            let end = x + usize::from(len);
+            while offset < usize::from(len) {
+                let screen_x = x + offset;
+                let over_picture = (picture_x..picture_x + picture_width).contains(&screen_x);
+                let segment_end = if over_picture {
+                    end.min(picture_x + picture_width)
+                } else if screen_x < picture_x {
+                    end.min(picture_x)
+                } else {
+                    end
+                };
+                let segment_len = segment_end - screen_x;
+                let to = usize::from(row) * stride + screen_x;
+                let source_start = start as usize + offset;
+                let (Some(out), Some(source)) = (
+                    target.get_mut(to..to + segment_len),
+                    self.pixels.get(source_start..source_start + segment_len),
+                ) else {
+                    break;
+                };
+                composite_rgb565_span(out, source, !over_picture);
+                offset += segment_len;
+            }
+        }
+    }
+}
+
+/// Composite two RGB565 spans. The packed path preserves the renderer's
+/// original per-channel floor-half operation while doing two pixels per
+/// aligned load/store. `over_black` writes the exact 50%-over-black result.
+fn composite_rgb565_span(out: &mut [u16], source: &[u16], over_black: bool) {
+    const HALF_MASK: u32 = 0x7bef_7bef;
+    let len = out.len().min(source.len());
+    let mut i = 0;
+    let target_ptr = out.as_mut_ptr();
+    let source_ptr = source.as_ptr();
+    let same_alignment = (target_ptr as usize ^ source_ptr as usize) & 3 == 0;
+
+    if !cfg!(target_endian = "little") || !same_alignment {
+        for (dst, &src) in out.iter_mut().zip(source).take(len) {
+            *dst = if over_black {
+                (src >> 1) & 0x7bef
+            } else {
+                ((src >> 1) & 0x7bef) + ((*dst >> 1) & 0x7bef)
+            };
+        }
+        return;
+    }
+
+    if len > 0 && (target_ptr as usize & 3) != 0 {
+        let src = source[0];
+        out[0] = if over_black {
+            (src >> 1) & 0x7bef
+        } else {
+            ((src >> 1) & 0x7bef) + ((out[0] >> 1) & 0x7bef)
+        };
+        i = 1;
+    }
+
+    while i + 1 < len {
+        // Both spans have matching 32-bit alignment and i is aligned after
+        // the optional scalar head, so these two-word accesses are aligned.
+        let src = unsafe { source_ptr.add(i).cast::<u32>().read() };
+        let value = if over_black {
+            (src >> 1) & HALF_MASK
+        } else {
+            let dst = unsafe { target_ptr.add(i).cast::<u32>().read() };
+            ((src >> 1) & HALF_MASK) + ((dst >> 1) & HALF_MASK)
+        };
+        unsafe { target_ptr.add(i).cast::<u32>().write(value) };
+        i += 2;
+    }
+
+    if i < len {
+        let src = source[i];
+        out[i] = if over_black {
+            (src >> 1) & 0x7bef
+        } else {
+            ((src >> 1) & 0x7bef) + ((out[i] >> 1) & 0x7bef)
+        };
+    }
+}
+
+/// Cached, opaque controls for the PICO/GB/NES margins. Held-button changes
+/// rerasterize only the widget that changed; visibility changes rebuild both
+/// margins. Back buffers receive only the changed widget rectangles.
+struct GameMargins {
+    /// (controls shown, buttons held, GBA shoulder buttons).
+    state: Option<(bool, u16, bool)>,
+    left: alloc::vec::Vec<u16>,
+    right: alloc::vec::Vec<u16>,
+}
+
+impl Default for GameMargins {
+    fn default() -> Self {
+        let side_pixels = (frame_ui::screens::gamepad::SIDE * Self::HEIGHT) as usize;
+        Self {
+            state: None,
+            left: alloc::vec![0; side_pixels],
+            right: alloc::vec![0; side_pixels],
+        }
+    }
+}
+
+impl GameMargins {
+    const WIDTH: i32 = 1024;
+    const HEIGHT: i32 = 600;
+
+    fn update(&mut self, visible: bool, held: u16, shoulders: bool) {
+        match self.state {
+            Some((was_visible, old_held, had_shoulders)) if was_visible == visible && had_shoulders == shoulders => {
+                if visible {
+                    for (mask, rect) in ControlsOverlay::WIDGETS {
+                        if (old_held ^ held) & mask != 0 {
+                            self.redraw_rect(rect, visible, held, shoulders);
+                        }
+                    }
+                }
+            }
+            _ => self.redraw_all(visible, held, shoulders),
+        }
+        self.state = Some((visible, held, shoulders));
+    }
+
+    fn redraw_all(&mut self, visible: bool, held: u16, shoulders: bool) {
+        let side = frame_ui::screens::gamepad::SIDE;
+        self.left.fill(0);
+        self.right.fill(0);
+        Self::redraw_surface(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), visible, held, shoulders);
+        Self::redraw_surface(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), visible, held, shoulders);
+    }
+
+    fn redraw_rect(&mut self, rect: Rect, visible: bool, held: u16, shoulders: bool) {
+        let side = frame_ui::screens::gamepad::SIDE;
+        if rect.x < side {
+            Self::redraw_surface(&mut self.left, 0, rect, visible, held, shoulders);
+        } else {
+            Self::redraw_surface(&mut self.right, Self::WIDTH - side, rect, visible, held, shoulders);
+        }
+    }
+
+    fn redraw_surface(surface: &mut [u16], x_origin: i32, rect: Rect, visible: bool, held: u16, shoulders: bool) {
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        let x = (rect.x - x_origin) as usize;
+        for y in rect.y as usize..rect.bottom() as usize {
+            let start = y * side + x;
+            if let Some(row) = surface.get_mut(start..start + rect.w as usize) {
+                row.fill(0);
+            }
+        }
+        let start = rect.y as usize * side + x;
+        let Some(surface) = surface.get_mut(start..) else { return };
+        crate::game_controls::draw(
+            &mut Canvas::with_clip_stride(surface, Self::WIDTH, Self::HEIGHT, side, rect),
+            visible,
+            held,
+            shoulders,
+        );
+    }
+
+    fn copy_all(&self, fb: &mut FrameBuffer<'_>) {
+        let side = frame_ui::screens::gamepad::SIDE;
+        self.copy_rect(fb, Rect::new(0, 0, side, Self::HEIGHT));
+        self.copy_rect(fb, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT));
+    }
+
+    fn copy_changed(&self, fb: &mut FrameBuffer<'_>, changed: u16) {
+        for (mask, rect) in ControlsOverlay::WIDGETS {
+            if changed & mask != 0 {
+                self.copy_rect(fb, rect);
+            }
+        }
+    }
+
+    fn copy_rect(&self, fb: &mut FrameBuffer<'_>, rect: Rect) {
+        let (target, stride) = fb.pixels_mut();
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        let x_origin = if rect.x < side as i32 {
+            0
+        } else {
+            Self::WIDTH - side as i32
+        };
+        let source_surface = if x_origin == 0 {
+            &self.left
+        } else {
+            &self.right
+        };
+        let source_x = (rect.x - x_origin) as usize;
+        for row in rect.y as usize..rect.bottom() as usize {
+            let source = row * side + source_x;
+            let destination = row * stride + rect.x as usize;
+            let width = rect.w as usize;
+            target[destination..destination + width]
+                .copy_from_slice(&source_surface[source..source + width]);
+        }
+    }
+}
+
+fn draw_status(fb: &mut FrameBuffer<'_>) {
+    use crate::sd_probe::Summary;
+    use core::sync::atomic::Ordering::Relaxed;
+
+    let mut panel = Summary::new();
+    let rate = crate::PANEL_CENTI_HZ.load(Relaxed);
+    if rate == 0 {
+        panel.set(format_args!("Measuring"));
+    } else {
+        panel.set(format_args!("{}.{:02} Hz", rate / 100, rate % 100));
+    }
+    let loads = crate::protocol::CPU_LOAD_X10.each_ref().map(|load| {
+        let mut line = Summary::new();
+        let load = load.load(Relaxed);
+        let _ = write!(line, "{}.{}%", load / 10, load % 10);
+        line
+    });
+    let sd = crate::sd_probe::SUMMARY.lock(|s| *s.borrow());
+    let wifi = crate::wifi_probe::STATUS.lock(|s| *s.borrow());
+    let photo = crate::photo::CAPTION.lock(|s| *s.borrow());
+    status::draw(
+        &mut canvas(fb),
+        &status::Model {
+            panel_rate: panel.as_str(),
+            core_load: loads.each_ref().map(Summary::as_str),
+            sd: sd.as_str(),
+            wifi: wifi.as_str(),
+            photo: photo.as_str(),
+        },
+    );
 }
 
 #[embassy_executor::task]
@@ -131,33 +742,16 @@ async fn render(mut display: Display, spawner: Spawner) {
     let height = i32::from(display.height());
     info!("render: {}x{}", width, height);
 
-    let bars = [
-        Rgb565::RED,
-        Rgb565::GREEN,
-        Rgb565::BLUE,
-        Rgb565::WHITE,
-        Rgb565::CYAN,
-        Rgb565::MAGENTA,
-        Rgb565::YELLOW,
-        Rgb565::BLACK,
-    ];
-    let bar_names = ["RED", "GREEN", "BLUE", "WHITE", "CYAN", "MAGENTA", "YELLOW", "BLACK"];
     let big = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
-    let small = MonoTextStyle::new(&FONT_6X10, Rgb565::CSS_LIGHT_GRAY);
-    let label = MonoTextStyle::new(&FONT_10X20, Rgb565::CSS_GRAY);
-
-    let mut frame: u32 = 0;
-    let mut window_start = platform_idf::now_us();
-    let mut window_frames = 0u32;
-    let mut render_us_max = 0u32;
-    let mut fill_us_max = 0u32;
-    let mut fps = 0u32;
-    let mut render_ms_max = 0u32;
-    let mut load = [0u32; 2];
+    let mut status_drawn_at = None;
+    let mut settings_press = None;
+    let mut settings_preview = None;
     let mut applied_brightness = None;
-    // A tap cycles: status -> photo frame -> game (if a ROM runs).
-    // The photo viewer is the first app: start there.
-    let mut mode = if crate::tasks::storage::get_cached_app_cache().hardware_settings.start_in_photos == 1 {
+    let mut mode = if crate::tasks::storage::get_cached_app_cache()
+        .hardware_settings
+        .start_in_photos
+        == 1
+    {
         Mode::Photo
     } else {
         Mode::Status
@@ -167,12 +761,21 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut library_stale = true;
     let mut swallow_touch = false;
     let mut settings_seen = 0usize;
-    let mut game_controls = false;
+    let mut game_controls = option_env!("SUPREN_BENCH_PLAY").is_some();
+    if option_env!("SUPREN_PPA_BENCH").is_some() {
+        ppa_blend_bench();
+    }
+    let mut gba_overlay = ControlsOverlay::default();
+    let mut display_rebuilds = (0u32, 0u32);
+    let mut display_stats = (0u64, 0u64, 0u32);
+    let mut picture_stats = (0u32, 0u32);
+    let mut pico_display_stats = (0u32, 0u32);
     let mut game_last_draw = None;
     // Per frame buffer: its address and the overlay (controls shown, pressed
     // buttons, NES overscan crop) its margins were drawn for.
     let mut game_buffers = [(0, (false, 0, 0)); 3];
     let mut game_image: Option<platform_idf::gfx::Image> = None;
+    let mut game_margins = GameMargins::default();
     let mut touching = false;
     // Photo generation last drawn in photo mode (u32::MAX: none yet).
     let mut drawn_generation = u32::MAX;
@@ -208,6 +811,16 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut photo_manual = false;
 
     loop {
+        // An emulator is about to need the memory: free the decoded photos
+        // here, the only place that may (nothing is being copied from them
+        // between iterations).
+        if crate::photo::releasing() {
+            let freed = crate::photo::GALLERY.lock(|g| {
+                let mut g = g.borrow_mut();
+                (g.prev.take(), g.current.take(), g.next.take())
+            });
+            drop(freed);
+        }
         let brightness = BRIGHTNESS.load(core::sync::atomic::Ordering::Relaxed);
         if applied_brightness != Some(brightness) {
             match display.set_backlight(brightness) {
@@ -219,7 +832,8 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
         }
         let (points, mut n) = CONTACTS.lock(|c| c.get());
-        let pad_request = crate::controller::MODE_REQUEST.swap(false, core::sync::atomic::Ordering::AcqRel);
+        let pad_request =
+            crate::controller::MODE_REQUEST.swap(false, core::sync::atomic::Ordering::AcqRel);
         // In photo mode taps come from the gesture (a drag is not a tap).
         // A touch that caused a screen change belongs to the old screen:
         // ignore it until the finger lifts.
@@ -233,17 +847,39 @@ async fn render(mut display: Display, spawner: Spawner) {
         if crate::sd_probe::SHOW_UPLOADED_GAME.swap(false, core::sync::atomic::Ordering::AcqRel) {
             mode = Mode::Game;
         }
-        // In photo mode taps come from the gesture; in settings they hit
-        // buttons.
-        if n > 0 && !touching && mode == Mode::Settings {
-            touching = true;
-            match crate::settings_screen::tap(i32::from(points[0].x), i32::from(points[0].y)).await {
-                crate::settings_screen::Action::Done => mode = Mode::Photo,
-                crate::settings_screen::Action::Status => mode = Mode::Status,
-                crate::settings_screen::Action::Games => mode = Mode::Library,
-                crate::settings_screen::Action::None => {}
+        if crate::sd_probe::SHOW_LIBRARY.swap(false, core::sync::atomic::Ordering::AcqRel) {
+            mode = Mode::Library;
+        }
+        if mode == Mode::Settings {
+            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
+            let mut action = None;
+            if n > 0 && !touching {
+                settings_press = settings::target(x, y);
+                action = crate::settings_screen::hit(x, y);
+                if settings_press.is_some_and(|target| settings::slider_action(target, x).is_some())
+                {
+                    settings_preview = action.take();
+                }
+                settings_dirty = true;
+            } else if n > 0
+                && let Some(preview) =
+                    settings_press.and_then(|target| settings::slider_action(target, x))
+            {
+                settings_dirty |= settings_preview != Some(preview);
+                settings_preview = Some(preview);
+            } else if n == 0 && touching {
+                action = settings_preview.take();
+                settings_press = None;
+                settings_dirty = true;
             }
-            settings_dirty = true;
+            if let Some(action) = action {
+                match crate::settings_screen::apply(action).await {
+                    crate::settings_screen::Action::Done => mode = Mode::Photo,
+                    crate::settings_screen::Action::Status => mode = Mode::Status,
+                    crate::settings_screen::Action::Games => mode = Mode::Library,
+                    crate::settings_screen::Action::None => {}
+                }
+            }
         }
         if n > 0 && !touching && mode == Mode::Library {
             touching = true;
@@ -267,19 +903,49 @@ async fn render(mut display: Display, spawner: Spawner) {
                 None => {}
             }
         }
-        if (n > 0 && !touching && mode == Mode::Status) || pad_request {
+        if n > 0 && !touching && mode == Mode::Status {
+            match status::hit(i32::from(points[0].x), i32::from(points[0].y)) {
+                Some(status::Action::Settings) => mode = Mode::Settings,
+                Some(status::Action::Photos) => mode = Mode::Photo,
+                None => {}
+            }
+        }
+        if pad_request {
             mode = mode.next();
         }
         touching = n > 0;
-        crate::game_controls::update(if mode == Mode::Game && game_controls && !swallow_touch {
-            points.get(..n).unwrap_or(&[])
-        } else {
-            &[]
-        });
+        let system = running_system();
+        let shoulders = system == Some(GameSystem::Gba);
+        if system == Some(GameSystem::Pico8) && game_last_draw.is_none() {
+            pico_display_stats = (0, 0);
+        }
+        crate::game_controls::update(
+            if mode == Mode::Game && game_controls && !swallow_touch {
+                points.get(..n).unwrap_or(&[])
+            } else {
+                &[]
+            },
+            shoulders,
+        );
         if mode != previous_mode {
+            if previous_mode == Mode::Game
+                && mode != Mode::Game
+                && game_last_draw.is_some_and(|(previous, _, _)| previous == Some(GameSystem::Pico8))
+            {
+                info!(
+                    "Pico8 display final: {} pictures presented, {} superseded, {} pending",
+                    pico_display_stats.0,
+                    pico_display_stats.1,
+                    crate::pico8::PICTURES.pending_count(),
+                );
+            }
             crate::sd_probe::set_game_visible(mode == Mode::Game);
             drawn_generation = u32::MAX;
+            status_drawn_at = None;
+            settings_press = None;
+            settings_preview = None;
             game_last_draw = None;
+            picture_stats = (0, 0);
             game_buffers.fill((0, (false, 0, 0)));
             photo_frames = 0;
             settings_dirty = true;
@@ -294,21 +960,57 @@ async fn render(mut display: Display, spawner: Spawner) {
 
         if mode == Mode::Game {
             use core::sync::atomic::Ordering::Relaxed;
-            let is_nes = crate::nes::RUNNING.load(core::sync::atomic::Ordering::Acquire);
-            let frames = if is_nes { crate::nes::FRAMES.load(Relaxed) } else { crate::gameboy::FRAMES.load(Relaxed) };
+            let is_nes = system == Some(GameSystem::Nes);
+            let frames = match system {
+                Some(GameSystem::Nes) => crate::nes::FRAMES.load(Relaxed),
+                Some(GameSystem::GameBoy) => crate::gameboy::FRAMES.load(Relaxed),
+                Some(GameSystem::Gba) => crate::gba::PICTURES.generation().unwrap_or_default(),
+                Some(GameSystem::Pico8) => crate::pico8::PICTURES.generation().unwrap_or_default(),
+                None => {
+                    Timer::after(Duration::from_millis(16)).await;
+                    continue;
+                }
+            };
             // A crop change resizes the picture, so its margins are redrawn.
-            let overlay = (game_controls, crate::game_controls::pressed(), crate::nes::visible_region().width);
-            let frame_key = (is_nes, frames, overlay);
-            if game_last_draw == Some(frame_key) {
+            let region = crate::nes::visible_region();
+            let mut held = crate::game_controls::pressed_with_shoulders();
+            if option_env!("SUPREN_BENCH_PLAY").is_some() {
+                held |= match system {
+                    Some(GameSystem::Gba) => {
+                        crate::gba::benchmark_buttons(crate::gba::FRAMES.load(Relaxed))
+                    }
+                    Some(GameSystem::Pico8) => {
+                        crate::pico8::benchmark_buttons(crate::pico8::FRAMES.load(Relaxed))
+                    }
+                    _ => 0,
+                };
+            }
+            // GBA picture between the controls (smaller) instead of under them.
+            let gba_fit = shoulders && crate::tasks::storage::read_cached(|cache| cache.hardware_settings.gba_fit) == 1;
+            // A crop or layout change resizes the picture and redraws the margins.
+            let overlay = (game_controls, held, if is_nes { region.width } else { u32::from(gba_fit) });
+            let mut frame_key = (system, frames, overlay);
+            let deferred_picture = matches!(system, Some(GameSystem::Gba | GameSystem::Pico8));
+            // The game's next picture will carry any changed controls. An
+            // overlay-only update would scale the previous picture again and
+            // could hold the back buffer when the next picture arrives.
+            if game_last_draw.is_some_and(|(previous_system, previous_frame, previous_overlay)| {
+                previous_system == system
+                    && previous_frame == frames
+                    && (deferred_picture || previous_overlay == overlay)
+            }) {
                 Timer::after(Duration::from_millis(2)).await;
                 continue;
             }
-            if game_last_draw.is_some_and(|(was_nes, _, _)| was_nes != is_nes) {
+            if game_last_draw.is_some_and(|(previous, _, _)| previous != system) {
                 game_buffers.fill((0, (false, 0, 0)));
+                picture_stats = (0, 0);
             }
-            let start = platform_idf::now_us();
-            if game_image.is_none() {
-                game_image = platform_idf::gfx::Image::blank(crate::gameboy::WIDTH as u32, crate::gameboy::HEIGHT as u32);
+            if system == Some(GameSystem::GameBoy) && game_image.is_none() {
+                game_image = platform_idf::gfx::Image::blank(
+                    crate::gameboy::WIDTH as u32,
+                    crate::gameboy::HEIGHT as u32,
+                );
             }
             {
                 let mut fb = display.back_buffer();
@@ -316,24 +1018,154 @@ async fn render(mut display: Display, spawner: Spawner) {
                 let cached = game_buffers.iter().position(|(ptr, _)| *ptr == address);
                 let margins_dirty = cached.is_none_or(|i| game_buffers[i].1 != overlay);
                 if margins_dirty {
-                    fb.fill(0);
-                    if let Some(i) = cached.or_else(|| game_buffers.iter().position(|(ptr, _)| *ptr == 0)) {
+                    let crop_dirty = cached.is_none_or(|i| game_buffers[i].1.2 != overlay.2);
+                    let previous_overlay = cached.map(|i| game_buffers[i].1);
+                    if crop_dirty {
+                        fb.fill(0);
+                    } else if shoulders {
+                        let side = frame_ui::screens::gamepad::SIDE;
+                        fb.fill_rect(0, 0, side, height, 0);
+                        fb.fill_rect(width - side, 0, side, height, 0);
+                    }
+                    if shoulders && !gba_fit {
+                        // The GBA picture and the overlay pass cover all of
+                        // the controls once the PPA path runs.
+                        if gba_overlay.hardware != Some(true) {
+                            crate::game_controls::draw(&mut canvas(&mut fb), overlay.0, overlay.1, true);
+                        }
+                    } else {
+                        game_margins.update(overlay.0, overlay.1, shoulders);
+                        let redraw_all = crop_dirty
+                            || previous_overlay.is_none_or(|previous| previous.0 != overlay.0);
+                        if redraw_all {
+                            game_margins.copy_all(&mut fb);
+                        } else if let Some(previous) = previous_overlay {
+                            if previous.0 {
+                                game_margins.copy_changed(&mut fb, previous.1 ^ overlay.1);
+                            }
+                        }
+                    }
+                    if let Some(i) =
+                        cached.or_else(|| game_buffers.iter().position(|(ptr, _)| *ptr == 0))
+                    {
                         game_buffers[i] = (address, overlay);
                     }
                 }
                 if is_nes {
                     // The part a TV showed (see nes::visible_region), centered.
-                    let region = crate::nes::visible_region();
                     let scale = crate::nes::display_scale(region);
-                    let (w, h) = ((region.width as f32 * scale) as u32, (region.height as f32 * scale) as u32);
+                    let (w, h) = (
+                        (region.width as f32 * scale) as u32,
+                        (region.height as f32 * scale) as u32,
+                    );
                     crate::nes::with_latest_frame(|image| {
                         fb.blit_region_scaled(image, region, (1024 - w) / 2, (600 - h) / 2, scale)
                     });
+                } else if gba_fit {
+                    // 630x420 between the controls: nothing laid over it.
+                    const SCALE: f32 = 2.625;
+                    let picture_width = (crate::gba::WIDTH as f32 * SCALE) as u32;
+                    let picture_height = (crate::gba::HEIGHT as f32 * SCALE) as u32;
+                    let Some((generation, _)) = crate::gba::PICTURES
+                        .blit_latest_blended(&mut fb, (1024 - picture_width) / 2, (600 - picture_height) / 2, SCALE, &[])
+                        .await
+                    else {
+                        Timer::after(Duration::from_millis(2)).await;
+                        continue;
+                    };
+                    frame_key.1 = generation;
+                } else if shoulders {
+                    // The full panel height, 900x600, with the menu buttons
+                    // and any on-screen controls laid over the picture.
+                    const SCALE: f32 = 3.75;
+                    let picture_width = (crate::gba::WIDTH as f32 * SCALE) as u32;
+                    let picture_x = (1024 - picture_width) / 2;
+                    let hardware = *gba_overlay.hardware.get_or_insert_with(|| {
+                        let ok = hardware_blend_matches();
+                        info!("gba display: controls blended by the {}", if ok { "PPA" } else { "CPU" });
+                        ok
+                    });
+                    // Controls first (only what a press changed), then the
+                    // picture scaled and the controls blended over it in one
+                    // PPA job. The margins hold the same blend every frame:
+                    // they are written when this buffer's controls change.
+                    let picture_end = picture_x + picture_width;
+                    let mut blends = ([platform_idf::board::Blend::EMPTY; 8], 0);
+                    if hardware {
+                        let start = platform_idf::now_us();
+                        if gba_overlay.update_strips(overlay.0, overlay.1, picture_x, picture_end) {
+                            display_rebuilds.0 += 1;
+                            display_rebuilds.1 += platform_idf::now_us().wrapping_sub(start) as u32;
+                        }
+                        if margins_dirty {
+                            gba_overlay.write_margins(&mut fb, picture_x as usize, picture_end as usize);
+                        }
+                        blends = gba_overlay.blends(picture_x, picture_width);
+                        if display_rebuilds.0 == 1 && display_stats.2 < 3 {
+                            let px: u32 = blends.0[..blends.1].iter().map(|b| b.w * b.h).sum();
+                            info!("gba display: {} blend blocks, {} pixels", blends.1, px);
+                            for b in &blends.0[..blends.1] {
+                                info!("  blend x {} y {} {}x{}", b.x, b.y, b.w, b.h);
+                            }
+                        }
+                    }
+                    let blit_start = platform_idf::now_us();
+                    let Some((generation, blended)) = crate::gba::PICTURES
+                        .blit_latest_blended(&mut fb, picture_x, 0, SCALE, &blends.0[..blends.1])
+                        .await
+                    else {
+                        Timer::after(Duration::from_millis(2)).await;
+                        continue;
+                    };
+                    frame_key.1 = generation;
+                    let overlay_start = platform_idf::now_us();
+                    if !hardware || !blended {
+                        if gba_overlay.state != Some((overlay.0, overlay.1)) {
+                            let start = platform_idf::now_us();
+                            gba_overlay.rebuild(overlay.0, overlay.1);
+                            display_rebuilds.0 += 1;
+                            display_rebuilds.1 += platform_idf::now_us().wrapping_sub(start) as u32;
+                        }
+                        gba_overlay.draw_over(&mut fb, overlay.0, overlay.1, picture_x as usize, picture_width as usize);
+                    }
+                    let done = platform_idf::now_us();
+                    display_stats.0 += overlay_start.wrapping_sub(blit_start);
+                    display_stats.1 += done.wrapping_sub(overlay_start);
+                    display_stats.2 += 1;
+                    if display_stats.2 == 300 {
+                        use core::sync::atomic::Ordering::Relaxed as R;
+                        let (sync_us, ppa_us) = platform_idf::gfx::take_times();
+                        info!("gba display: cache write-back {} us, PPA operations {} us per frame", sync_us / 300, ppa_us / 300);
+                        info!(
+                            "gba display: blit avg {} us (PPA {}), overlay avg {} us (PPA {}); {} control rebuilds, {} us each",
+                            display_stats.0 / 300,
+                            platform_idf::board::PPA_SCALE_US.swap(0, R) / 300,
+                            display_stats.1 / 300,
+                            platform_idf::board::PPA_BLEND_US.swap(0, R) / 300,
+                            display_rebuilds.0,
+                            display_rebuilds.1 / display_rebuilds.0.max(1),
+                        );
+                        display_stats = (0, 0, 0);
+                        display_rebuilds = (0, 0);
+                    }
+                } else if system == Some(GameSystem::Pico8) {
+                    // 600x600, centered between the touch controls.
+                    let Some(generation) = crate::pico8::PICTURES
+                        .blit_next_pending(&mut fb, (1024 - 600) / 2, 0, crate::pico8::SCALE)
+                        .await
+                    else {
+                        Timer::after(Duration::from_millis(2)).await;
+                        continue;
+                    };
+                    frame_key.1 = generation;
                 } else if let Some(image) = game_image.as_mut() {
                     let pixels = image.pixels_mut();
                     crate::gameboy::with_latest_frame(|frame| {
                         let colors = crate::gameboy::frame_colors(frame);
-                        for (dst, src) in pixels.chunks_exact_mut(crate::gameboy::WIDTH).zip(frame.pixels.iter()) {
+                        for (dst, src) in pixels
+                            .chunks_exact_mut(crate::gameboy::WIDTH)
+                            .zip(frame.pixels.iter())
+                        {
                             for (d, &i) in dst.iter_mut().zip(src) {
                                 *d = colors.get(usize::from(i)).copied().unwrap_or(0);
                             }
@@ -342,13 +1174,35 @@ async fn render(mut display: Display, spawner: Spawner) {
                     // 4x: 640x576, centered.
                     let _ = fb.blit_scaled(image, (1024 - 640) / 2, (600 - 576) / 2, 4.0);
                 }
-                if margins_dirty {
-                    crate::game_controls::draw(&mut fb, game_controls);
-                }
             }
-            render_us_max = render_us_max.max(platform_idf::now_us().wrapping_sub(start) as u32);
             match display.present().await {
-                Ok(()) => game_last_draw = Some(frame_key),
+                Ok(()) => {
+                    if system == Some(GameSystem::Pico8) {
+                        crate::pico8::PICTURES.mark_presented(frame_key.1);
+                        pico_display_stats.0 += 1;
+                    }
+                    if deferred_picture
+                        && let Some((previous_system, previous_frame, _)) = game_last_draw
+                        && previous_system == system
+                        && previous_frame != frame_key.1
+                    {
+                        picture_stats.0 += 1;
+                        picture_stats.1 +=
+                            frame_key.1.wrapping_sub(previous_frame).saturating_sub(1);
+                        if system == Some(GameSystem::Pico8) {
+                            pico_display_stats.1 +=
+                                frame_key.1.wrapping_sub(previous_frame).saturating_sub(1);
+                        }
+                        if picture_stats.0 == 300 {
+                            info!(
+                                "{system:?} display: 300 new pictures presented, {} superseded",
+                                picture_stats.1
+                            );
+                            picture_stats = (0, 0);
+                        }
+                    }
+                    game_last_draw = Some(frame_key);
+                }
                 Err(e) => warn!("present failed: {:?}", e),
             }
             continue;
@@ -364,7 +1218,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                 settings_dirty = false;
                 {
                     let mut fb = display.back_buffer();
-                    crate::library::draw(&mut fb);
+                    crate::library::draw(&mut canvas(&mut fb));
                 }
                 if let Err(e) = display.present().await {
                     warn!("present failed: {:?}", e);
@@ -379,13 +1233,18 @@ async fn render(mut display: Display, spawner: Spawner) {
             touching = n > 0;
             // Redraw on entry, after a change, or when the registry changed
             // elsewhere (e.g. the GUI).
-            let updates = crate::tasks::storage::CACHE_UPDATE_COUNT.load(core::sync::atomic::Ordering::Acquire);
+            let updates = crate::tasks::storage::CACHE_UPDATE_COUNT
+                .load(core::sync::atomic::Ordering::Acquire);
             if settings_dirty || updates != settings_seen {
                 settings_dirty = false;
                 settings_seen = updates;
                 {
                     let mut fb = display.back_buffer();
-                    crate::settings_screen::draw(&mut fb);
+                    crate::settings_screen::draw(
+                        &mut canvas(&mut fb),
+                        settings_press,
+                        settings_preview,
+                    );
                 }
                 if let Err(e) = display.present().await {
                     warn!("present failed: {:?}", e);
@@ -420,7 +1279,10 @@ async fn render(mut display: Display, spawner: Spawner) {
                 let g = g.borrow();
                 (g.prev.is_some(), g.next.is_some())
             });
-            let slide_ms = crate::photo::SLIDE_SECONDS.load(core::sync::atomic::Ordering::Relaxed).max(1) * 1000;
+            let slide_ms = crate::photo::SLIDE_SECONDS
+                .load(core::sync::atomic::Ordering::Relaxed)
+                .max(1)
+                * 1000;
             if touch_x.is_some() || gesture.active() {
                 last_input_ms = now_ms;
             } else if now_ms.wrapping_sub(last_input_ms) > slide_ms && has.1 {
@@ -472,7 +1334,11 @@ async fn render(mut display: Display, spawner: Spawner) {
             let generation = crate::photo::GENERATION.load(core::sync::atomic::Ordering::Acquire);
             let position = (crate::viewer::quantize_dx(gesture.dx), gesture.dx == 0);
             let movement_finished = photo_frames > 0 && !gesture.active();
-            if position != drawn_position || redraw || generation != drawn_generation || movement_finished {
+            if position != drawn_position
+                || redraw
+                || generation != drawn_generation
+                || movement_finished
+            {
                 drawn_position = position;
                 drawn_generation = generation;
                 let start = platform_idf::now_us();
@@ -484,15 +1350,24 @@ async fn render(mut display: Display, spawner: Spawner) {
                     }
                     let ptr = fb.as_mut_ptr();
                     let drew = match dma.as_mut() {
-                        Some(dma) => crate::viewer::compose(ptr, view, position.0, dma, &mut rect).await,
+                        Some(dma) => {
+                            crate::viewer::compose(ptr, view, position.0, dma, &mut rect).await
+                        }
                         None => false,
                     };
                     if !drew {
-                        let _ = Text::new("Loading photos...", Point::new(width / 2 - 90, height / 2), big).draw(&mut fb);
+                        let _ = Text::new(
+                            "Loading photos...",
+                            Point::new(width / 2 - 90, height / 2),
+                            big,
+                        )
+                        .draw(&mut fb);
                     }
                     if position.1 {
                         crate::photo::CAPTION.lock(|c| {
-                            let _ = Text::new(c.borrow().as_str(), Point::new(16, height - 16), big).draw(&mut fb);
+                            let _ =
+                                Text::new(c.borrow().as_str(), Point::new(16, height - 16), big)
+                                    .draw(&mut fb);
                         });
                     }
                 }
@@ -549,94 +1424,15 @@ async fn render(mut display: Display, spawner: Spawner) {
             continue;
         }
 
-        let start = platform_idf::now_us();
-        {
-            let mut fb = display.back_buffer();
-            fb.fill(Rgb565::new(2, 4, 3).into_storage());
-            fill_us_max = fill_us_max.max(platform_idf::now_us().wrapping_sub(start) as u32);
-
-            let bar_w = width / bars.len() as i32;
-            for (i, (color, name)) in bars.iter().zip(bar_names).enumerate() {
-                let x = i as i32 * bar_w;
-                fb.fill_rect(x, 0, bar_w, 120, color.into_storage());
-                let _ = Text::new(name, Point::new(x + 8, 140), label).draw(&mut fb);
-            }
-
-            let _ = Text::new("Supren on ESP32-P4 - CrowPanel Advanced 7\"", Point::new(24, 200), big).draw(&mut fb);
-            let mut stats: Line<160> = Line::new();
-            let _ = write!(
-                stats,
-                "{} fps   render max {} ms   load c0 {}.{}%  c1 {}.{}%   frame {}",
-                fps,
-                render_ms_max,
-                load[0] / 10,
-                load[0] % 10,
-                load[1] / 10,
-                load[1] % 10,
-                frame
-            );
-            let _ = Text::new(stats.as_str(), Point::new(24, 236), big).draw(&mut fb);
-            let _ = Text::new(
-                "Tap to switch to the photo frame (/PHOTOS on the SD card). Executor: Supren SMP fork on FreeRTOS.",
-                Point::new(24, 266),
-                small,
-            )
-            .draw(&mut fb);
-            crate::sd_probe::SUMMARY.lock(|s| {
-                let _ = Text::new(s.borrow().as_str(), Point::new(24, 300), big).draw(&mut fb);
-            });
-            crate::wifi_probe::STATUS.lock(|s| {
-                let _ = Text::new(s.borrow().as_str(), Point::new(24, 330), big).draw(&mut fb);
-            });
-            crate::photo::CAPTION.lock(|c| {
-                let _ = Text::new(c.borrow().as_str(), Point::new(24, 360), big).draw(&mut fb);
-            });
-
-            // Moving block: smooth motion means steady pacing, no tearing.
-            let travel = (width - 80) as u32;
-            let pos = (frame * 6) % (2 * travel);
-            let x = if pos < travel { pos } else { 2 * travel - pos } as i32;
-            fb.fill_rect(x, height - 120, 80, 80, Rgb565::CSS_ORANGE.into_storage());
-
-            for p in points.iter().take(n) {
-                let center = Point::new(i32::from(p.x), i32::from(p.y));
-                let _ = Circle::with_center(center, 60)
-                    .into_styled(PrimitiveStyle::with_stroke(Rgb565::CSS_LIME, 4))
-                    .draw(&mut fb);
-                let mut coords: Line<24> = Line::new();
-                let _ = write!(coords, "{},{}", p.x, p.y);
-                let _ = Text::new(coords.as_str(), center + Point::new(36, -36), big).draw(&mut fb);
-            }
-        }
-        let render_us = platform_idf::now_us().wrapping_sub(start) as u32;
-        render_us_max = render_us_max.max(render_us);
-
-        if let Err(e) = display.present().await {
-            warn!("present failed: {:?}", e);
-        }
-        frame = frame.wrapping_add(1);
-        window_frames += 1;
         let now = platform_idf::now_us();
-        let elapsed = now.wrapping_sub(window_start);
-        if elapsed >= 1_000_000 {
-            fps = (u64::from(window_frames) * 1_000_000 / elapsed) as u32;
-            render_ms_max = render_us_max / 1000;
-            for (dst, src) in load.iter_mut().zip(&crate::protocol::CPU_LOAD_X10) {
-                *dst = src.load(core::sync::atomic::Ordering::Relaxed);
+        if status_drawn_at.is_none_or(|last| now.wrapping_sub(last) >= 1_000_000) {
+            draw_status(&mut display.back_buffer());
+            if let Err(e) = display.present().await {
+                warn!("present failed: {:?}", e);
+            } else {
+                status_drawn_at = Some(now);
             }
-            info!(
-                "screen: {} fps, render max {} us (fill {} us), load c0 {} c1 {} (permille), scanout frames {}",
-                fps,
-                render_us_max,
-                fill_us_max,
-                load[0],
-                load[1],
-                platform_idf::board::scanout_frames()
-            );
-            window_start = now;
-            window_frames = 0;
-            render_us_max = 0;
-            fill_us_max = 0;
         }
+        let _ = with_timeout(Duration::from_millis(16), TOUCH_CHANGED.wait()).await;
     }
 }

@@ -5,7 +5,7 @@
 //! `embassy-time` driver on `esp_timer` (64-bit microseconds since boot, so
 //! 1 MHz ticks, embassy-time's default rate). Timers use the executor's
 //! integrated queue; one `esp_timer` one-shot fires the earliest deadline.
-//! Its callback runs in ISR context (`ESP_TIMER_ISR` dispatch).
+//! Its callback runs in the ESP timer task so it can use flash-backed code.
 
 use core::cell::RefCell;
 use core::task::Waker;
@@ -66,7 +66,7 @@ impl Driver for IdfTimeDriver {
     }
 }
 
-/// Alarm callback from the shim (ISR context).
+/// Alarm callback from the ESP timer task.
 #[unsafe(no_mangle)]
 extern "C" fn supren_alarm_fired() {
     DRIVER.queue.lock(|queue| DRIVER.service(&mut queue.borrow_mut()));

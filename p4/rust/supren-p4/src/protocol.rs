@@ -12,8 +12,9 @@
 //! with [`P4App`] dispatching to the `extend_registry!` registry in
 //! `board_settings`. Handled here, as on the RP2350: `GetAllInstances`,
 //! telemetry (RP2350 IDs), subscriptions (events every 50 ms tick), and the
-//! SD file requests (list, delete, mkdir, rename). Task stats and RP2350-only
-//! requests (calibration, mass storage, games) answer
+//! SD file requests (list, delete, mkdir, rename, chunked upload), and
+//! `StartGame` with a `/ROMS` file name. RP2350-only requests (calibration,
+//! mass storage) answer
 //! `Error(UnknownMessage)`.
 
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -50,6 +51,14 @@ const TELEMETRY_ID_UPTIME_MS: u16 = 0x8001;
 const TELEMETRY_ID_FRAME_COUNT: u16 = 0x8002;
 const TELEMETRY_ID_CPU0_LOAD_X10: u16 = 0x8005;
 const TELEMETRY_ID_CPU1_LOAD_X10: u16 = 0x8006;
+/// P4 only: GBA frames emulated, and emulation time per frame (µs).
+const TELEMETRY_ID_GBA_FRAMES: u16 = 0x8010;
+const TELEMETRY_ID_GBA_US_AVG: u16 = 0x8011;
+const TELEMETRY_ID_GBA_US_MAX: u16 = 0x8012;
+/// PICO-8 frames run, and the average and worst time of one (us).
+const TELEMETRY_ID_PICO8_FRAMES: u16 = 0x8013;
+const TELEMETRY_ID_PICO8_US_AVG: u16 = 0x8014;
+const TELEMETRY_ID_PICO8_US_MAX: u16 = 0x8015;
 
 /// Device identity for `HelloResp`: "P4" + board 1 (CrowPanel 7").
 const DEVICE_ID: u32 = 0x5034_0001;
@@ -184,16 +193,48 @@ async fn send(out: &mut Out<'_>, msg: MessageType, seq: u8, payload: &[u8]) {
     }
 }
 
+async fn send_task_stats(link: &mut Out<'_>, seq: u8) {
+    use supren_protocol::codec::{TASK_STAT_FRAME_MAX_SIZE, encode_task_stat_frame};
+
+    let snapshot = crate::task_stats::snapshot();
+    let mut payload = [0; TASK_STAT_FRAME_MAX_SIZE];
+    let mut count = 0;
+    for (index, task) in snapshot.iter().enumerate().filter_map(|(index, task)| Some((index, task.as_ref()?))) {
+        // P4 tasks do not register deadlines. The wire format uses zero for
+        // untracked deadline counters, and tick values are in microseconds.
+        let n = encode_task_stat_frame(
+            index as u8, task.core, task.cpu_x10, task.run_count, 0, 0, task.max_poll_us,
+            task.name, &mut payload,
+        );
+        send(link, MessageType::TaskStatFrame, seq, &payload[..n]).await;
+        count += 1;
+    }
+    let n = encode_get_all_done(count, &mut payload);
+    send(link, MessageType::GetAllDone, seq, &payload[..n]).await;
+}
+
 async fn send_telemetry(link: &mut Out<'_>, seq: u8) {
     let uptime = ((platform_idf::now_us() / 1000) as u32).to_le_bytes();
     let frames = platform_idf::board::presented_frames().to_le_bytes();
     let cpu0 = CPU_LOAD_X10[0].load(Ordering::Relaxed).to_le_bytes();
     let cpu1 = CPU_LOAD_X10[1].load(Ordering::Relaxed).to_le_bytes();
-    let pairs: [(u16, &[u8]); 4] = [
+    let gba_frames = crate::gba::FRAMES.load(Ordering::Relaxed).to_le_bytes();
+    let gba_avg = crate::gba::EMULATION_US_AVG.load(Ordering::Relaxed).to_le_bytes();
+    let gba_max = crate::gba::EMULATION_US_MAX.load(Ordering::Relaxed).to_le_bytes();
+    let pico8_frames = crate::pico8::FRAMES.load(Ordering::Relaxed).to_le_bytes();
+    let pico8_avg = crate::pico8::FRAME_US_AVG.load(Ordering::Relaxed).to_le_bytes();
+    let pico8_max = crate::pico8::FRAME_US_MAX.load(Ordering::Relaxed).to_le_bytes();
+    let pairs: [(u16, &[u8]); 10] = [
         (TELEMETRY_ID_UPTIME_MS, &uptime),
         (TELEMETRY_ID_FRAME_COUNT, &frames),
         (TELEMETRY_ID_CPU0_LOAD_X10, &cpu0),
         (TELEMETRY_ID_CPU1_LOAD_X10, &cpu1),
+        (TELEMETRY_ID_GBA_FRAMES, &gba_frames),
+        (TELEMETRY_ID_GBA_US_AVG, &gba_avg),
+        (TELEMETRY_ID_GBA_US_MAX, &gba_max),
+        (TELEMETRY_ID_PICO8_FRAMES, &pico8_frames),
+        (TELEMETRY_ID_PICO8_US_AVG, &pico8_avg),
+        (TELEMETRY_ID_PICO8_US_MAX, &pico8_max),
     ];
     let mut payload = [0u8; VALUE_CHUNK_MAX_SIZE];
     let n = encode_value_chunk(&pairs, &mut payload);
@@ -202,7 +243,108 @@ async fn send_telemetry(link: &mut Out<'_>, seq: u8) {
     send(link, MessageType::GetAllDone, seq, payload.get(..n).unwrap_or(&[])).await;
 }
 
-async fn handle(link: &mut Out<'_>, subs: &mut Subs, msg_type: u8, seq: u8, payload: &[u8]) {
+/// An upload arriving in `FileUploadReq` chunks. It holds the SD owner, so
+/// [`UPLOAD_IDLE`] without a chunk abandons it.
+struct PendingUpload {
+    file: crate::files::Upload,
+    name: [u8; crate::files::UPLOAD_NAME_MAX],
+    name_len: usize,
+    total: u32,
+    next: u32,
+    last_chunk_us: u64,
+}
+
+const UPLOAD_IDLE: Duration = Duration::from_secs(5);
+
+/// A file name the SD side accepts: letters, digits, `.-_ `, a supported
+/// extension, and no leading dot or space.
+fn upload_name(name: &[u8]) -> Option<(&str, crate::files::Kind)> {
+    let safe = name.iter().all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b' '));
+    let leading = name.first().is_some_and(|&b| b == b'.' || b == b' ');
+    if !safe || leading || name.len() > crate::files::UPLOAD_NAME_MAX {
+        return None;
+    }
+    Some((core::str::from_utf8(name).ok()?, crate::files::Kind::of(name)?))
+}
+
+async fn receive_upload(state: &mut Option<PendingUpload>, payload: &[u8]) -> Result<(), ErrorCode> {
+    use supren_protocol::body::{FileUploadBody, decode_body};
+    let body: FileUploadBody = decode_body(payload).ok_or(ErrorCode::OutOfRange)?;
+    if body.offset == 0 {
+        if let Some(old) = state.take() {
+            old.file.abort().await;
+        }
+        let (name, kind) = upload_name(body.name).ok_or(ErrorCode::FileNotFound)?;
+        if body.total == 0 || body.total as usize > crate::upload::size_limit(Some(kind)) {
+            return Err(ErrorCode::OutOfRange);
+        }
+        let file = crate::files::upload(name).await.ok_or(ErrorCode::FileBusy)?;
+        let mut stored = [0; crate::files::UPLOAD_NAME_MAX];
+        stored.get_mut(..body.name.len()).ok_or(ErrorCode::PathTooLong)?.copy_from_slice(body.name);
+        info!("protocol: receiving {} ({} bytes)", name, body.total);
+        *state = Some(PendingUpload {
+            file,
+            name: stored,
+            name_len: body.name.len(),
+            total: body.total,
+            next: 0,
+            last_chunk_us: 0,
+        });
+    }
+    let Some(pending) = state.as_mut() else { return Err(ErrorCode::OffsetMismatch) };
+    let end = body.offset.checked_add(body.data.len() as u32);
+    let same_file = pending.name.get(..pending.name_len) == Some(body.name) && pending.total == body.total;
+    if !same_file || body.offset != pending.next || end.is_none_or(|end| end > pending.total) {
+        if let Some(old) = state.take() {
+            old.file.abort().await;
+        }
+        return Err(ErrorCode::OffsetMismatch);
+    }
+    pending.file.write(body.data).await;
+    pending.next += body.data.len() as u32;
+    pending.last_chunk_us = platform_idf::now_us();
+    if pending.next < pending.total {
+        return Ok(());
+    }
+    let Some(done) = state.take() else { return Ok(()) };
+    if done.file.finish().await { Ok(()) } else { Err(ErrorCode::StorageFailed) }
+}
+
+/// Start the `/ROMS` file whose long name is `name`.
+async fn start_rom(name: &[u8]) -> Result<(), ()> {
+    let mut request = crate::files::ListRequest { path: [0; supren_protocol::file_ops::FILE_PATH_MAX_LEN], path_len: 4, start_index: 0 };
+    request.path.get_mut(..4).ok_or(())?.copy_from_slice(b"ROMS");
+    loop {
+        let reply = crate::files::list(crate::files::ListRequest { ..request }).await.filter(|reply| reply.ok).ok_or(())?;
+        let found = reply.entries.iter().take(reply.count).find(|entry| entry.name.get(..usize::from(entry.name_len)) == Some(name));
+        if let Some(entry) = found {
+            return if crate::files::start_rom(entry).await { Ok(()) } else { Err(()) };
+        }
+        if !reply.has_more {
+            return Err(());
+        }
+        request.start_index = reply.next_start_index;
+    }
+}
+
+/// Abandon an upload whose sender went quiet, releasing the SD card.
+async fn expire_upload(state: &mut Option<PendingUpload>) {
+    let idle = state
+        .as_ref()
+        .is_some_and(|p| platform_idf::now_us().wrapping_sub(p.last_chunk_us) > UPLOAD_IDLE.as_micros());
+    if idle && let Some(old) = state.take() {
+        warn!("protocol: upload abandoned after {} of {} bytes", old.next, old.total);
+        old.file.abort().await;
+    }
+}
+
+async fn handle(link: &mut Out<'_>, session: &mut Session, msg_type: u8, seq: u8, payload: &[u8]) {
+    if msg_type == MessageType::FileUploadReq as u8 {
+        let result = receive_upload(&mut session.upload, payload).await;
+        file_status(link, MessageType::FileUploadResp, seq, result).await;
+        return;
+    }
+    let subs = &mut session.subs;
     let mut app = P4App;
     let mut buf = [0u8; 64];
     match decode_request(msg_type, payload) {
@@ -242,6 +384,7 @@ async fn handle(link: &mut Out<'_>, subs: &mut Subs, msg_type: u8, seq: u8, payl
             let _ = send_all_instances(link, seq).await;
         }
         Some(Request::GetAllTelemetry) => send_telemetry(link, seq).await,
+        Some(Request::GetTaskStats) => send_task_stats(link, seq).await,
         Some(Request::Subscribe { id, rate_hz }) => {
             let status = if !app.can_subscribe(id) {
                 if app.descriptors().iter().any(|d| d.id == id) { ErrorCode::NotSubscribable as u8 } else { ErrorCode::InvalidEntity as u8 }
@@ -278,6 +421,15 @@ async fn handle(link: &mut Out<'_>, subs: &mut Subs, msg_type: u8, seq: u8, payl
             let to = crate::files::Path { bytes: new_path, len: new_path_len };
             let r = crate::files::op(crate::files::FileOp::Rename(from, to)).await;
             file_status(link, MessageType::FileRenameResp, seq, r).await;
+        }
+        Some(Request::StartGame { arg, arg_len, .. }) => {
+            // The frame's games are ROM files: `arg` names one in /ROMS.
+            let status = match start_rom(arg.get(..arg_len).unwrap_or(&[])).await {
+                Ok(()) => 0,
+                Err(()) => 1,
+            };
+            let n = encode_file_status_resp(status, &mut buf);
+            send(link, MessageType::StartGameResp, seq, buf.get(..n).unwrap_or(&[])).await;
         }
         Some(Request::FileList { path, path_len, start_index }) => {
             let reply = crate::files::list(crate::files::ListRequest { path, path_len, start_index }).await;
@@ -400,6 +552,31 @@ async fn file_status(link: &mut Out<'_>, msg_type: MessageType, seq: u8, result:
     }
 }
 
+/// Per-link protocol state.
+struct Session {
+    subs: Subs,
+    upload: Option<PendingUpload>,
+}
+
+impl Session {
+    fn new() -> Self {
+        Self { subs: Subs::new(), upload: None }
+    }
+
+    /// Periodic work between requests.
+    async fn tick(&mut self, link: &mut Out<'_>) {
+        expire_upload(&mut self.upload).await;
+        send_events(link, &mut self.subs).await;
+    }
+
+    /// Drop link state when the client goes away.
+    async fn close(&mut self) {
+        if let Some(old) = self.upload.take() {
+            old.file.abort().await;
+        }
+    }
+}
+
 /// Send due subscription events (values that changed or whose rate is up).
 async fn send_events(link: &mut Out<'_>, subs: &mut Subs) {
     if subs.count() == 0 {
@@ -414,7 +591,7 @@ async fn send_events(link: &mut Out<'_>, subs: &mut Subs) {
 const EVENT_TICK: Duration = Duration::from_millis(50);
 
 /// Feed `bytes` through the decoder, answering every complete request.
-async fn feed(decoder: &mut CobsDecoder, out: &mut Out<'_>, subs: &mut Subs, bytes: &[u8]) {
+async fn feed(decoder: &mut CobsDecoder, out: &mut Out<'_>, session: &mut Session, bytes: &[u8]) {
     for &byte in bytes {
         if decoder.feed(byte).is_none() {
             continue;
@@ -429,7 +606,7 @@ async fn feed(decoder: &mut CobsDecoder, out: &mut Out<'_>, subs: &mut Subs, byt
         });
         decoder.clear();
         if let Ok((msg_type, seq, payload, len)) = frame {
-            handle(out, subs, msg_type, seq, payload.get(..len).unwrap_or(&[])).await;
+            handle(out, session, msg_type, seq, payload.get(..len).unwrap_or(&[])).await;
         }
     }
 }
@@ -442,12 +619,12 @@ pub async fn run_usb() {
         return;
     }
     let mut decoder = CobsDecoder::new();
-    let mut subs = Subs::new();
+    let mut session = Session::new();
     let mut buf = [0u8; 256];
     loop {
         match select(USB_RX.read(&mut buf), Timer::after(EVENT_TICK)).await {
-            Either::First(n) => feed(&mut decoder, &mut Out::Usb, &mut subs, buf.get(..n).unwrap_or(&[])).await,
-            Either::Second(()) => send_events(&mut Out::Usb, &mut subs).await,
+            Either::First(n) => feed(&mut decoder, &mut Out::Usb, &mut session, buf.get(..n).unwrap_or(&[])).await,
+            Either::Second(()) => session.tick(&mut Out::Usb).await,
         }
     }
 }
@@ -466,18 +643,19 @@ pub async fn run_tcp() {
         let mut stream = listener.accept().await;
         info!("protocol: TCP client connected");
         let mut decoder = CobsDecoder::new();
-        let mut subs = Subs::new();
+        let mut session = Session::new();
         let mut buf = [0u8; 512];
         loop {
             match select(stream.read(&mut buf), Timer::after(EVENT_TICK)).await {
                 Either::First(Ok(0) | Err(_)) => break,
                 Either::First(Ok(n)) => {
                     let mut out = Out::Tcp(&mut stream);
-                    feed(&mut decoder, &mut out, &mut subs, buf.get(..n).unwrap_or(&[])).await;
+                    feed(&mut decoder, &mut out, &mut session, buf.get(..n).unwrap_or(&[])).await;
                 }
-                Either::Second(()) => send_events(&mut Out::Tcp(&mut stream), &mut subs).await,
+                Either::Second(()) => session.tick(&mut Out::Tcp(&mut stream)).await,
             }
         }
+        session.close().await;
         info!("protocol: TCP client disconnected");
     }
 }

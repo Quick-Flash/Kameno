@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Settings: brightness, volume, photo time, start screen; and the way to
-//! the games and the status screen.
+//! Settings: brightness, volume, photo time, start screen, GBA picture
+//! size; and the way to the games and the status screen.
 
 use crate::fonts::LABEL;
 use crate::widgets::{self, Kind, theme};
@@ -16,6 +16,8 @@ pub struct Model {
     pub volume: u8,
     pub slide_seconds: u16,
     pub start_in_photos: bool,
+    /// GBA picture between the controls (smaller) instead of under them.
+    pub gba_fit: bool,
     /// The control under the finger.
     pub pressed: Option<Target>,
 }
@@ -29,6 +31,8 @@ pub enum Target {
     SlideMore,
     StartPhotos,
     StartStatus,
+    GbaLarge,
+    GbaFit,
     Games,
     Status,
     Done,
@@ -43,13 +47,14 @@ pub enum Action {
     /// One step shorter (false) or longer (true).
     SlideStep(bool),
     StartInPhotos(bool),
+    GbaFit(bool),
     Games,
     Status,
     Done,
 }
 
 const CARD: Rect = Rect::new(40, 124, 944, 352);
-const ROW_H: i32 = 88;
+const ROW_H: i32 = 70;
 
 fn row(i: i32) -> Rect {
     Rect::new(CARD.x, CARD.y + i * ROW_H, CARD.w, ROW_H)
@@ -74,19 +79,23 @@ fn target_rect(t: Target) -> Rect {
         }
         Target::StartPhotos => widgets::segment(widgets::setting_control(row(3), 340), 2, 0),
         Target::StartStatus => widgets::segment(widgets::setting_control(row(3), 340), 2, 1),
+        Target::GbaLarge => widgets::segment(widgets::setting_control(row(4), 340), 2, 0),
+        Target::GbaFit => widgets::segment(widgets::setting_control(row(4), 340), 2, 1),
         Target::Status => Rect::new(40, 506, 220, 64),
         Target::Games => Rect::new(552, 506, 220, 64),
         Target::Done => Rect::new(784, 506, 200, 64),
     }
 }
 
-const TARGETS: [Target; 9] = [
+const TARGETS: [Target; 11] = [
     Target::Brightness,
     Target::Volume,
     Target::SlideLess,
     Target::SlideMore,
     Target::StartPhotos,
     Target::StartStatus,
+    Target::GbaLarge,
+    Target::GbaFit,
     Target::Games,
     Target::Status,
     Target::Done,
@@ -99,7 +108,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
     widgets::background(c);
     widgets::header(c, "Settings", "Saved on the frame as you change them");
     widgets::card(c, CARD);
-    for i in 1..4 {
+    for i in 1..5 {
         c.fill_rect(Rect::new(CARD.x + 24, row(i).y, CARD.w - 48, 1), theme::LINE);
     }
     let mut buf = [0u8; 16];
@@ -126,6 +135,9 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
     widgets::setting_label(c, row(3), "Start in", "After power-on");
     widgets::segments(c, widgets::setting_control(row(3), 340), &["Photos", "Status"], if m.start_in_photos { 0 } else { 1 });
 
+    widgets::setting_label(c, row(4), "GBA picture", "Under the controls, or between");
+    widgets::segments(c, widgets::setting_control(row(4), 340), &["Large", "Fit"], if m.gba_fit { 1 } else { 0 });
+
     widgets::button(c, target_rect(Target::Status), "Status", Kind::Quiet, m.pressed == Some(Target::Status));
     widgets::button(c, target_rect(Target::Games), "Games", Kind::Normal, m.pressed == Some(Target::Games));
     widgets::button(c, target_rect(Target::Done), "Done", Kind::Primary, m.pressed == Some(Target::Done));
@@ -143,19 +155,31 @@ pub fn target(x: i32, y: i32) -> Option<Target> {
 
 /// What a tap (or a drag along a slider) at (x, y) does.
 pub fn hit(m: &Model, x: i32, y: i32) -> Option<Action> {
-    let to_percent = |t: Target| (widgets::slider_value(target_rect(t), x) * 100.0 + 0.5) as u8;
     Some(match target(x, y)? {
-        Target::Brightness => Action::Brightness(to_percent(Target::Brightness).max(5)),
-        Target::Volume => Action::Volume(to_percent(Target::Volume)),
+        Target::Brightness => slider_action(Target::Brightness, x)?,
+        Target::Volume => slider_action(Target::Volume, x)?,
         Target::SlideLess => Action::SlideStep(false),
         Target::SlideMore => Action::SlideStep(true),
         Target::StartPhotos => Action::StartInPhotos(true),
         Target::StartStatus => Action::StartInPhotos(false),
+        Target::GbaLarge => Action::GbaFit(false),
+        Target::GbaFit => Action::GbaFit(true),
         Target::Games => Action::Games,
         Target::Status => Action::Status,
         Target::Done => Action::Done,
     })
     .filter(|a| !matches!(a, Action::StartInPhotos(p) if *p == m.start_in_photos))
+    .filter(|a| !matches!(a, Action::GbaFit(f) if *f == m.gba_fit))
+}
+
+/// A captured slider continues to track horizontally outside its hit area.
+pub fn slider_action(target: Target, x: i32) -> Option<Action> {
+    let percent = (widgets::slider_value(target_rect(target), x) * 100.0 + 0.5) as u8;
+    match target {
+        Target::Brightness => Some(Action::Brightness(percent.max(5))),
+        Target::Volume => Some(Action::Volume(percent)),
+        _ => None,
+    }
 }
 
 /// The next slide time from `current`.
@@ -215,7 +239,7 @@ mod tests {
     use super::*;
 
     fn model() -> Model {
-        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, pressed: Some(Target::Done) }
+        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, gba_fit: false, pressed: Some(Target::Done) }
     }
 
     #[test]
@@ -237,6 +261,8 @@ mod tests {
         assert_eq!(hit(&m, x, y), Some(Action::StartInPhotos(false)));
         let (x, y) = target_rect(Target::StartPhotos).center();
         assert_eq!(hit(&m, x, y), None, "already selected");
+        let (x, y) = target_rect(Target::GbaFit).center();
+        assert_eq!(hit(&m, x, y), Some(Action::GbaFit(true)));
         assert_eq!(slide_step(8, true), 15);
         assert_eq!(slide_step(2, false), 2);
     }

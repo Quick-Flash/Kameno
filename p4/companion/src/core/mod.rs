@@ -57,7 +57,7 @@ impl Frame {
 pub enum FileKind {
     /// Any image the app can decode; sent as a JPEG.
     Photo,
-    /// Game Boy or NES ROM, sent as is.
+    /// Game Boy, NES, or GBA ROM, sent as is.
     Rom,
     /// A signed Supren update (`supren_p4.signed.bin`).
     Firmware,
@@ -68,7 +68,7 @@ impl FileKind {
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
         match ext.as_str() {
             "jpg" | "jpeg" | "png" | "webp" | "gif" => Some(FileKind::Photo),
-            "gb" | "gbc" | "nes" => Some(FileKind::Rom),
+            "gb" | "gbc" | "nes" | "gba" => Some(FileKind::Rom),
             "bin" => Some(FileKind::Firmware),
             _ => None,
         }
@@ -83,6 +83,7 @@ mod tests {
     fn kinds() {
         assert_eq!(FileKind::of("IMG_1.JPG"), Some(FileKind::Photo));
         assert_eq!(FileKind::of("smb3.nes"), Some(FileKind::Rom));
+        assert_eq!(FileKind::of("pokemon.gba"), Some(FileKind::Rom));
         assert_eq!(FileKind::of("supren_p4.signed.bin"), Some(FileKind::Firmware));
         assert_eq!(FileKind::of("notes.txt"), None);
         assert_eq!(FileKind::of("noext"), None);

@@ -46,12 +46,35 @@ pub struct ListReply {
 
 const EMPTY: Entry = Entry { name: [0; FILE_NAME_MAX_LEN], name_len: 0, is_dir: false, size: 0, short: [0; 12], short_len: 0 };
 
+/// The emulated system for a ROM file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameSystem {
+    Nes,
+    GameBoy,
+    Gba,
+    Pico8,
+}
+
+impl GameSystem {
+    pub const fn rom_limit(self) -> u32 {
+        match self {
+            Self::Gba => 16 * 1024 * 1024,
+            // A .p8 text cart with comments can exceed the 32 KiB image.
+            Self::Pico8 => 1024 * 1024,
+            Self::Nes | Self::GameBoy => 8 * 1024 * 1024,
+        }
+    }
+}
+
 /// What an uploaded file is, by extension, and where it goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Photo,
     GameBoy,
     Nes,
+    Gba,
+    /// A PICO-8 cartridge, `.p8.png` or `.p8`.
+    Pico8,
     /// A Supren app image (`.bin`), staged as `/UPDATE/SUPREN.BIN`.
     Firmware,
 }
@@ -59,12 +82,16 @@ pub enum Kind {
 impl Kind {
     pub fn of(name: &[u8]) -> Option<Self> {
         let ends = |ext: &[u8]| name.len() >= ext.len() && name.get(name.len() - ext.len()..).is_some_and(|e| e.eq_ignore_ascii_case(ext));
-        if ends(b".jpg") || ends(b".jpeg") {
+        if ends(b".p8.png") || ends(b".p8") {
+            Some(Kind::Pico8)
+        } else if ends(b".jpg") || ends(b".jpeg") {
             Some(Kind::Photo)
         } else if ends(b".gb") || ends(b".gbc") {
             Some(Kind::GameBoy)
         } else if ends(b".nes") {
             Some(Kind::Nes)
+        } else if ends(b".gba") {
+            Some(Kind::Gba)
         } else if ends(b".bin") {
             Some(Kind::Firmware)
         } else {
@@ -75,8 +102,18 @@ impl Kind {
     fn dir(self) -> &'static str {
         match self {
             Kind::Photo => "PHOTOS",
-            Kind::GameBoy | Kind::Nes => "ROMS",
+            Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 => "ROMS",
             Kind::Firmware => crate::update::DIR,
+        }
+    }
+
+    pub const fn game(self) -> Option<GameSystem> {
+        match self {
+            Self::GameBoy => Some(GameSystem::GameBoy),
+            Self::Nes => Some(GameSystem::Nes),
+            Self::Gba => Some(GameSystem::Gba),
+            Self::Pico8 => Some(GameSystem::Pico8),
+            _ => None,
         }
     }
 }
@@ -136,24 +173,62 @@ pub struct SaveName {
 impl SaveName {
     /// From a ROM file name. Characters a FAT long name cannot hold become `_`.
     pub fn for_rom(rom: &[u8]) -> Option<Self> {
-        let stem = rom.iter().rposition(|&c| c == b'.').map_or(rom, |dot| rom.get(..dot).unwrap_or(rom));
+        Self::with_suffix(rom, b".sav")
+    }
+
+    /// From a ROM file name; GBA names include `.gba` to avoid collisions.
+    pub fn for_game(rom: &[u8], system: GameSystem) -> Option<Self> {
+        match system {
+            GameSystem::Gba => {
+                let stem = rom
+                    .iter()
+                    .rposition(|&c| c == b'.')
+                    .map_or(rom, |dot| rom.get(..dot).unwrap_or(rom));
+                Self::from_stem(stem, b".gba.sav")
+            }
+            // Saved numbers (`cartdata`) of `name.p8.png` go to `name.p8.sav`.
+            GameSystem::Pico8 => {
+                let png = rom.len().checked_sub(4).and_then(|i| rom.get(i..)).is_some_and(|e| e.eq_ignore_ascii_case(b".png"));
+                Self::from_stem(if png { rom.get(..rom.len() - 4).unwrap_or(rom) } else { rom }, b".sav")
+            }
+            GameSystem::Nes | GameSystem::GameBoy => Self::for_rom(rom),
+        }
+    }
+
+    fn with_suffix(rom: &[u8], suffix: &[u8]) -> Option<Self> {
+        let stem = rom
+            .iter()
+            .rposition(|&c| c == b'.')
+            .map_or(rom, |dot| rom.get(..dot).unwrap_or(rom));
+        Self::from_stem(stem, suffix)
+    }
+
+    fn from_stem(stem: &[u8], suffix: &[u8]) -> Option<Self> {
         if stem.is_empty() {
             return None;
         }
         let mut out = SaveName { buf: [0; UPLOAD_NAME_MAX], len: 0 };
-        let room = UPLOAD_NAME_MAX - 4;
+        let room = UPLOAD_NAME_MAX - suffix.len();
         for (d, &c) in out.buf.iter_mut().zip(stem.iter().take(room)) {
             let ok = c.is_ascii_alphanumeric() || b" .-_()[]!&',+".contains(&c);
             *d = if ok { c } else { b'_' };
             out.len += 1;
         }
-        out.buf.get_mut(out.len..out.len + 4)?.copy_from_slice(b".sav");
-        out.len += 4;
+        out.buf.get_mut(out.len..out.len + suffix.len())?.copy_from_slice(suffix);
+        out.len += suffix.len();
         Some(out)
     }
 
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(self.buf.get(..self.len).unwrap_or(&[])).unwrap_or("save.sav")
+    }
+
+    /// The RTC clock-offset sidecar for a GBA save (`name.gba.rtc`).
+    pub fn rtc_sidecar(&self) -> Option<Self> {
+        let mut sidecar = *self;
+        let suffix_start = self.as_str().strip_suffix(".gba.sav")?.len();
+        sidecar.buf.get_mut(suffix_start..self.len)?.copy_from_slice(b".gba.rtc");
+        Some(sidecar)
     }
 }
 
@@ -253,15 +328,41 @@ pub async fn start_rom(entry: &Entry) -> bool {
     let Some(kind) = Kind::of(entry.name.get(..usize::from(entry.name_len)).unwrap_or(&[])) else {
         return false;
     };
-    if !READY.load(Ordering::Acquire) || !matches!(kind, Kind::GameBoy | Kind::Nes) {
+    let Some(system) = kind.game() else { return false; };
+    if !READY.load(Ordering::Acquire) {
         return false;
     }
-    let Some(name) = SaveName::for_rom(entry.name.get(..usize::from(entry.name_len)).unwrap_or(&[])) else {
+    let Some(name) = SaveName::for_game(entry.name.get(..usize::from(entry.name_len)).unwrap_or(&[]), system) else {
         return false;
     };
     let _guard = CLIENT.lock().await;
     REQUESTS.send(Request::StartRom { short: entry.short, short_len: entry.short_len, name, size: entry.size, kind }).await;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gba_kind_limit_and_save_name() {
+        assert_eq!(Kind::of(b"game.GBA"), Some(Kind::Gba));
+        assert_eq!(Kind::Gba.game(), Some(GameSystem::Gba));
+        assert_eq!(GameSystem::Gba.rom_limit(), 16 * 1024 * 1024);
+        assert_eq!(GameSystem::Nes.rom_limit(), 8 * 1024 * 1024);
+        assert_eq!(
+            SaveName::for_game(b"pokemon.gba", GameSystem::Gba)
+                .unwrap()
+                .as_str(),
+            "pokemon.gba.sav"
+        );
+        assert_eq!(
+            SaveName::for_game(b"pokemon.gbc", GameSystem::GameBoy)
+                .unwrap()
+                .as_str(),
+            "pokemon.sav"
+        );
+    }
 }
 
 /// Fill `buf` from the save `name`; false if there is none of exactly that
@@ -495,8 +596,21 @@ async fn serve_op(fs: &'static FatFs, op: FileOp) -> Result<(), supren_protocol:
 }
 
 async fn read_save(fs: &'static FatFs, name: &str, data: &mut [u8]) -> bool {
-    use embedded_io_async::Read;
     let Ok(dir) = fs.root_dir().open_dir("ROMS").await else { return false };
+    if is_recoverable_save(name) {
+        if read_exact_save(&dir, name, data).await {
+            return true;
+        }
+        let Some((_, backup)) = recovery_names(name) else { return false };
+        return read_exact_save(&dir, backup.as_str(), data).await;
+    }
+    read_exact_save(&dir, name, data).await
+}
+
+type SaveDir<'a> = embedded_fatfs::Dir<'a, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+
+async fn read_exact_save(dir: &SaveDir<'_>, name: &str, data: &mut [u8]) -> bool {
+    use embedded_io_async::Read;
     let Ok(mut file) = dir.open_file(name).await else { return false };
     let mut pos = 0;
     while pos < data.len() {
@@ -505,16 +619,124 @@ async fn read_save(fs: &'static FatFs, name: &str, data: &mut [u8]) -> bool {
             Ok(n) => pos += n,
         }
     }
-    // Exactly the size the cartridge declares, as on the RP2350.
     let mut probe = [0u8; 1];
     pos == data.len() && matches!(file.read(&mut probe).await, Ok(0))
 }
 
 async fn write_save(fs: &'static FatFs, name: &str, data: &[u8]) -> bool {
-    use embedded_io_async::Write;
     let Ok(dir) = fs.root_dir().open_dir("ROMS").await else { return false };
+    if is_recoverable_save(name) {
+        return write_staged_save(&dir, name, data).await;
+    }
+    write_plain_save(&dir, name, data).await
+}
+
+async fn write_plain_save(dir: &SaveDir<'_>, name: &str, data: &[u8]) -> bool {
+    use embedded_io_async::Write;
     let Ok(mut file) = dir.create_file(name).await else { return false };
     file.truncate().await.is_ok() && file.write_all(data).await.is_ok() && file.flush().await.is_ok()
+}
+
+fn is_recoverable_save(name: &str) -> bool {
+    name.ends_with(".gba.sav") || name.ends_with(".gba.rtc")
+}
+
+struct SiblingSaveName {
+    bytes: [u8; UPLOAD_NAME_MAX],
+    len: usize,
+}
+
+impl SiblingSaveName {
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(self.bytes.get(..self.len).unwrap_or(&[])).unwrap_or("")
+    }
+}
+
+fn sibling_save_name(name: &str, suffix: &[u8]) -> Option<SiblingSaveName> {
+    let prefix = name.get(..name.rfind('.')?)?.as_bytes();
+    let len = prefix.len().checked_add(suffix.len())?;
+    let mut result = SiblingSaveName { bytes: [0; UPLOAD_NAME_MAX], len };
+    result.bytes.get_mut(..prefix.len())?.copy_from_slice(prefix);
+    result.bytes.get_mut(prefix.len()..len)?.copy_from_slice(suffix);
+    Some(result)
+}
+
+async fn save_has_exact_len(dir: &SaveDir<'_>, name: &str, expected: usize) -> bool {
+    use embedded_io_async::Read;
+    let Ok(mut file) = dir.open_file(name).await else { return false };
+    let mut total = 0usize;
+    let mut scratch = [0u8; 128];
+    loop {
+        match file.read(&mut scratch).await {
+            Ok(0) => return total == expected,
+            Ok(n) => {
+                total = total.saturating_add(n);
+                if total > expected {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+async fn remove_save_if_present(dir: &SaveDir<'_>, name: &str) -> bool {
+    if dir.open_file(name).await.is_ok() {
+        dir.remove(name).await.is_ok()
+    } else {
+        true
+    }
+}
+
+fn recovery_names(name: &str) -> Option<(SiblingSaveName, SiblingSaveName)> {
+    let (temp_ext, backup_ext) = if name.ends_with(".gba.sav") {
+        (b".tmp" as &[u8], b".bak" as &[u8])
+    } else if name.ends_with(".gba.rtc") {
+        (b".rtm" as &[u8], b".rbk" as &[u8])
+    } else {
+        return None;
+    };
+    Some((sibling_save_name(name, temp_ext)?, sibling_save_name(name, backup_ext)?))
+}
+
+async fn write_staged_save(dir: &SaveDir<'_>, name: &str, data: &[u8]) -> bool {
+    let Some((temp, backup)) = recovery_names(name) else { return false };
+
+    // Finish an earlier fully flushed stage before replacing it. This also
+    // repairs the window after main -> backup if power failed before promotion.
+    if save_has_exact_len(dir, temp.as_str(), data.len()).await
+        && !promote_gba_stage(dir, name, temp.as_str(), backup.as_str(), data.len()).await
+    {
+        return false;
+    }
+
+    use embedded_io_async::Write;
+    let staged = {
+        let Ok(mut file) = dir.create_file(temp.as_str()).await else { return false };
+        file.truncate().await.is_ok()
+            && file.write_all(data).await.is_ok()
+            && file.flush().await.is_ok()
+    };
+    staged && promote_gba_stage(dir, name, temp.as_str(), backup.as_str(), data.len()).await
+}
+
+async fn promote_gba_stage(dir: &SaveDir<'_>, name: &str, temp: &str, backup: &str, expected: usize) -> bool {
+    if !save_has_exact_len(dir, temp, expected).await {
+        return false;
+    }
+    let main_valid = save_has_exact_len(dir, name, expected).await;
+    if main_valid {
+        // The main file is verified before it can replace any existing backup.
+        if !remove_save_if_present(dir, backup).await
+            || dir.rename(name, dir, backup).await.is_err()
+        {
+            return false;
+        }
+    } else if !remove_save_if_present(dir, name).await {
+        // A valid backup, if present, remains untouched when main is truncated.
+        return false;
+    }
+    dir.rename(temp, dir, name).await.is_ok()
 }
 
 async fn serve_list(fs: &'static FatFs, request: &ListRequest) {

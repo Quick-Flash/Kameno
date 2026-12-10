@@ -16,7 +16,7 @@ const CHUNK: usize = (RATE as usize / 100) * 2;
 
 pub fn spawn(spawner: Spawner) {
     match Audio::init(RATE) {
-        Ok(audio) => spawner.spawn(chime(audio).unwrap()),
+        Ok(audio) => crate::task_stats::spawn(spawner, "chime", chime(audio).unwrap()),
         Err(e) => {
             warn!("audio init failed: {:?}", e);
             AUDIO_READY.signal(None);
@@ -29,7 +29,7 @@ async fn chime(mut audio: Audio) {
     // SAFETY: the future holds only `Audio` (Send) and plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     let volume = crate::tasks::storage::read_cached(|cache| cache.global_settings.volume);
-    if volume != 0 {
+    if volume != 0 && option_env!("SUPREN_BENCH_MUTE").is_none() {
         audio.set_amp(true);
         play_chime(&mut audio, volume).await;
     }
@@ -85,10 +85,21 @@ pub const DISPLAY_HZ: f32 = 60.0;
 pub const DISPLAY_FRAME_US: u64 = 16_667;
 
 /// Emulator output with hardware mute and timed frames while the speaker is off.
+/// Audible gaps: writes that came after the queued audio had run out, and
+/// their total length in microseconds (counted while the speaker plays).
+pub static UNDERRUNS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static UNDERRUN_US: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 pub struct EmulatorAudio {
+    /// When the audio written so far finishes playing (µs), and the rate.
+    queued_until: Option<u64>,
+    rate: u32,
+    /// Stretched audio for rate control (reused).
+    stretched: alloc::vec::Vec<i16>,
     audio: Option<Audio>,
     amp_on: bool,
     ready: bool,
+    frame_deadline: Option<u64>,
     dc: [i32; 2],
     primed: bool,
     gain: i32,
@@ -96,10 +107,12 @@ pub struct EmulatorAudio {
 
 impl EmulatorAudio {
     pub fn new(audio: Option<Audio>) -> Self {
-        Self { audio, amp_on: false, ready: false, dc: [0; 2], primed: false, gain: 0 }
+        Self { queued_until: None, rate: 32_768, stretched: alloc::vec::Vec::new(), audio, amp_on: false, ready: false, frame_deadline: None, dc: [0; 2], primed: false, gain: 0 }
     }
 
     pub fn pause(&mut self) {
+        self.frame_deadline = None;
+        self.queued_until = None;
         if self.amp_on {
             if let Some(audio) = self.audio.as_mut() {
                 audio.set_amp(false);
@@ -119,6 +132,9 @@ impl EmulatorAudio {
     }
 
     pub fn set_rate(&mut self, rate: u32) -> Result<(), platform_idf::board::EspError> {
+        self.frame_deadline = None;
+        self.queued_until = None;
+        self.rate = rate.max(1);
         self.amp_on = false;
         self.primed = false;
         self.ready = false;
@@ -134,35 +150,109 @@ impl EmulatorAudio {
     pub async fn play_frame(
         &mut self, samples: &mut [i16], frame_start: u64, frame_us: u64,
     ) -> Result<(), platform_idf::board::EspError> {
-        let volume = crate::tasks::storage::read_cached(|cache| cache.global_settings.volume);
+        let stored_volume = crate::tasks::storage::read_cached(|cache| cache.global_settings.volume);
+        let volume = if option_env!("SUPREN_BENCH_PLAY").is_some() {
+            if stored_volume == 0 { 5 } else { stored_volume.min(5) }
+        } else if option_env!("SUPREN_BENCH_MUTE").is_some() {
+            0
+        } else {
+            stored_volume
+        };
         if volume == 0 && self.amp_on {
             self.pause();
             info!("emulator audio: muted");
         }
-        let audio = self.audio.as_mut().filter(|_| self.ready && volume != 0 && samples.len() >= 2);
-        let Some(audio) = audio else {
-            // A silent frame cannot wait on I2S, so keep time independently.
-            let elapsed = platform_idf::now_us().wrapping_sub(frame_start);
-            embassy_time::Timer::after_micros(frame_us.saturating_sub(elapsed).max(1)).await;
+        // With the speaker on, the I2S clock paces emulation: each write
+        // waits for room, so the DMA ring stays nearly full (about 58 ms) and
+        // the emulator runs at exactly the rate the speaker plays. Pacing on a
+        // timer as well would drift from that clock and slowly empty the
+        // ring. Muted, the timer keeps the GBA frame rate.
+        let base = self.frame_deadline
+            .filter(|&last| frame_start <= last.saturating_add(frame_us))
+            .unwrap_or(frame_start);
+        let deadline = base.saturating_add(frame_us);
+        self.frame_deadline = Some(deadline);
+        if let Some(audio) = self.audio.as_mut().filter(|_| self.ready && volume != 0 && samples.len() >= 2) {
+            if !self.primed {
+                self.dc = [i32::from(samples[0]) << 8, i32::from(samples[1]) << 8];
+                self.primed = true;
+            }
+            filter_pcm(samples, &mut self.dc, volume, &mut self.gain);
+            let now = platform_idf::now_us();
+            if let Some(until) = self.queued_until
+                && now > until + 1_000
+            {
+                use core::sync::atomic::Ordering::Relaxed;
+                UNDERRUNS.fetch_add(1, Relaxed);
+                UNDERRUN_US.fetch_add((now - until).min(u64::from(u32::MAX)) as u32, Relaxed);
+            }
+            let rate = u64::from(self.rate);
+            // Rate control: an emulator running just under real time would
+            // slowly empty the ring. Below 70% full, stretch this frame by up
+            // to 1% (inaudible), more the emptier the ring is.
+            let ring_us = u64::from(platform_idf::audio::Audio::RING_FRAMES) * 1_000_000 / rate;
+            let level_us = self.queued_until.map_or(0, |until| until.saturating_sub(now));
+            let low_us = ring_us * 7 / 10;
+            let stretch_ppm = low_us.saturating_sub(level_us) * 10_000 / low_us.max(1);
+            let samples: &[i16] = if stretch_ppm > 0 {
+                stretch(samples, stretch_ppm as u32, &mut self.stretched);
+                &self.stretched
+            } else {
+                samples
+            };
+            let duration = (samples.len() as u64 / 2) * 1_000_000 / rate;
+            let waited = match audio.write(samples).await {
+                Ok(waited) => waited,
+                Err(error) => {
+                    audio.set_amp(false);
+                    self.amp_on = false;
+                    self.ready = false;
+                    return Err(error);
+                }
+            };
+            // A write that waited left the ring full; otherwise add this
+            // frame to what was queued (the gap detector's estimate).
+            let after = platform_idf::now_us();
+            self.queued_until = Some(if waited {
+                after + u64::from(platform_idf::audio::Audio::RING_FRAMES) * 1_000_000 / rate
+            } else {
+                self.queued_until.unwrap_or(now).max(now) + duration
+            });
+            if !self.amp_on {
+                audio.set_amp(true);
+                self.amp_on = true;
+                info!("emulator audio: speaker enabled at {}%", volume);
+            }
+            self.frame_deadline = Some(after);
             return Ok(());
-        };
-        if !self.primed {
-            self.dc = [i32::from(samples[0]) << 8, i32::from(samples[1]) << 8];
-            self.primed = true;
         }
-        filter_pcm(samples, &mut self.dc, volume, &mut self.gain);
-        if let Err(error) = audio.write(samples).await {
-            audio.set_amp(false);
-            self.amp_on = false;
-            self.ready = false;
-            return Err(error);
-        }
-        if !self.amp_on {
-            audio.set_amp(true);
-            self.amp_on = true;
-            info!("emulator audio: speaker enabled");
-        }
+        embassy_time::Timer::at(embassy_time::Instant::from_micros(deadline)).await;
         Ok(())
+    }
+}
+
+/// Interleaved stereo `input` lengthened by `ppm` parts per million
+/// (linear interpolation) into `output`.
+fn stretch(input: &[i16], ppm: u32, output: &mut alloc::vec::Vec<i16>) {
+    let frames = input.len() / 2;
+    let out_frames = frames + (frames * ppm as usize).div_ceil(1_000_000);
+    output.clear();
+    if frames < 2 {
+        output.extend_from_slice(input);
+        return;
+    }
+    // Source position per output frame in 16.16 fixed point.
+    let step = ((frames - 1) << 16) / (out_frames - 1).max(1);
+    for i in 0..out_frames {
+        let pos = i * step;
+        let index = (pos >> 16).min(frames - 1);
+        let next = (index + 1).min(frames - 1);
+        let frac = (pos & 0xffff) as i32;
+        for channel in 0..2 {
+            let a = i32::from(input[index * 2 + channel]);
+            let b = i32::from(input[next * 2 + channel]);
+            output.push((a + ((b - a) * frac >> 16)) as i16);
+        }
     }
 }
 

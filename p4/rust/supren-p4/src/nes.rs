@@ -10,8 +10,7 @@
 //! line by a separate scanline worker, with PPUMASK applied. The display
 //! renderer only scales the completed frame (2.5x to 640x600).
 
-use core::cell::{RefCell, UnsafeCell};
-use core::mem::MaybeUninit;
+use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
@@ -136,7 +135,7 @@ static RENDER_QUEUE: Channel<CriticalSectionRawMutex, RenderRequest, 4> = Channe
 static RENDER_DONE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 pub fn spawn_scanline_worker(spawner: Spawner) {
-    spawner.spawn(scanline_worker().unwrap());
+    crate::task_stats::spawn(spawner, "scanline_worker", scanline_worker().unwrap());
 }
 
 #[embassy_executor::task]
@@ -284,10 +283,8 @@ impl Host for P4NesHost {
 }
 
 /// The machine and its host live for the rest of the program.
-struct MachineSlot(UnsafeCell<MaybeUninit<Nes<'static, P4NesHost>>>);
-// SAFETY: the emulator task is the only user of this storage.
-unsafe impl Sync for MachineSlot {}
-static NES_MACHINE: MachineSlot = MachineSlot(UnsafeCell::new(MaybeUninit::uninit()));
+/// The machine lives in the shared session region (see `session`).
+pub(crate) const MACHINE_BYTES: usize = core::mem::size_of::<Nes<'static, P4NesHost>>();
 static FRAMES_ALLOCATED: AtomicBool = AtomicBool::new(false);
 
 pub enum StartError {
@@ -328,7 +325,8 @@ pub async fn run(
     // SAFETY: the emulator task exclusively owns this uninitialized slot.
     // It holds the machine only until it is dropped below, before context
     // goes out of scope. The cast gives the slot that shorter lifetime.
-    let nes = unsafe { Nes::init_in_place(&mut *NES_MACHINE.0.get().cast(), &context) }.map_err(StartError::Init)?;
+    let nes = unsafe { Nes::init_in_place(&mut *crate::session::slot::<Nes<'static, P4NesHost>>().cast(), &context) }
+        .map_err(StartError::Init)?;
 
     // NTSC games run at 60.1 fps: locked to the 60 Hz panel (`locked_rate`).
     // PAL games keep their 50 fps.

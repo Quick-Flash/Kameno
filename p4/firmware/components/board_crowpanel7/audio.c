@@ -42,7 +42,10 @@ int32_t supren_audio_init(uint32_t sample_rate)
     gpio_set_level(AUDIO_AMP_EN, 1);
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
-    chan_cfg.dma_desc_num = 12;
+    /* 8 x 240 frames: about 58 ms at 32768 Hz. Emulators keep this nearly
+     * full (the I2S clock paces them), so it is both the cushion against
+     * slow frames and the added audio latency. */
+    chan_cfg.dma_desc_num = 8;
     chan_cfg.dma_frame_num = 240;
     chan_cfg.auto_clear_before_cb = true;
     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &s_tx, NULL), TAG, "channel");

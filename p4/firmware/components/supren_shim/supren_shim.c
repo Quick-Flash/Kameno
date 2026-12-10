@@ -128,7 +128,7 @@ uint64_t IRAM_ATTR supren_time_now_us(void)
     return (uint64_t)esp_timer_get_time();
 }
 
-static void IRAM_ATTR supren_alarm_cb(void *arg)
+static void supren_alarm_cb(void *arg)
 {
     (void)arg;
     supren_alarm_fired();
@@ -191,7 +191,9 @@ void supren_start(void)
 {
     const esp_timer_create_args_t alarm_args = {
         .callback = supren_alarm_cb,
-        .dispatch_method = ESP_TIMER_ISR,
+        /* The Rust alarm queue and its wake callbacks use flash code.
+         * Task dispatch defers them while a settings write suspends the cache. */
+        .dispatch_method = ESP_TIMER_TASK,
         .name = "supren_alarm",
         .skip_unhandled_events = false,
     };

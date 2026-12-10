@@ -20,9 +20,64 @@ unsafe extern "C" {
         h: u32,
         color: u16,
     ) -> i32;
+    fn supren_gfx_blend_half_keyed_rgb565(
+        buf: *mut u16,
+        buf_bytes: u32,
+        pic_w: u32,
+        pic_h: u32,
+        x: u32,
+        y: u32,
+        fg: *const u16,
+        fg_pic_w: u32,
+        fg_x: u32,
+        fg_w: u32,
+        fg_h: u32,
+    ) -> i32;
+}
+
+/// Where a foreground block comes from: a `pic_w`-wide RGB565 picture
+/// (black transparent), its `w x h` block at column `x`.
+#[derive(Clone, Copy)]
+pub struct Foreground {
+    pub pixels: *const u16,
+    pub pic_w: u32,
+    pub x: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Blend a foreground block at half opacity over the block at `x, y` of a
+/// picture, in place, on the PPA.
+///
+/// # Safety
+///
+/// `pixels` must be the whole cache-line-aligned picture of `pic_w * pic_h`
+/// pixels and `fg` describe live pixels, with no other access to either
+/// block during the call.
+pub unsafe fn blend_half_keyed_raw(pixels: *mut u16, pic_w: u32, pic_h: u32, x: u32, y: u32, fg: Foreground) -> bool {
+    if !READY.load(Ordering::Acquire) || x + fg.w > pic_w || y + fg.h > pic_h || fg.x + fg.w > fg.pic_w {
+        return false;
+    }
+    // SAFETY: per the caller's contract; the shim blocks until done.
+    unsafe {
+        supren_gfx_blend_half_keyed_rgb565(pixels, pic_w * pic_h * 2, pic_w, pic_h, x, y, fg.pixels, fg.pic_w, fg.x, fg.w, fg.h) == 0
+    }
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" {
+    fn supren_gfx_take_times(sync_us: *mut u32, ppa_us: *mut u32);
+}
+
+/// Microseconds in cache write-back and in PPA operations since the last
+/// call (both reset).
+pub fn take_times() -> (u32, u32) {
+    let (mut sync, mut ppa) = (0, 0);
+    // SAFETY: two valid out-pointers.
+    unsafe { supren_gfx_take_times(&mut sync, &mut ppa) };
+    (sync, ppa)
+}
 
 /// Register the PPA clients. Without it, fills fall back to the CPU.
 pub fn init() -> bool {
@@ -148,6 +203,15 @@ impl PsramBuf {
         unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
     }
 
+    /// The buffer as little-endian 32-bit words; a final partial word is
+    /// left out.
+    #[inline]
+    pub fn as_words(&self) -> &[u32] {
+        // SAFETY: the allocation is 128-byte aligned (see `new`), u32 has no
+        // invalid bit patterns, and the view stays within `len` bytes.
+        unsafe { core::slice::from_raw_parts(self.ptr.cast::<u32>(), self.len / 4) }
+    }
+
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
         // SAFETY: as above, uniquely borrowed.
         unsafe { core::slice::from_raw_parts_mut(self.ptr, self.len) }
@@ -185,6 +249,14 @@ impl Image {
         // SAFETY: the buffer holds at least `pic_w * pic_h` pixels and is
         // 128-byte aligned.
         unsafe { core::slice::from_raw_parts_mut(self.buf.ptr.cast::<u16>(), len) }
+    }
+
+    /// The pixels as words, two pixels each (the left one in the low half).
+    pub fn pixel_pairs_mut(&mut self) -> &mut [u32] {
+        let len = (self.pic_w * self.pic_h / 2) as usize;
+        // SAFETY: as for `pixels_mut`; the buffer is 128-byte aligned, so
+        // word aligned, and u32 has no invalid bit patterns.
+        unsafe { core::slice::from_raw_parts_mut(self.buf.ptr.cast::<u32>(), len) }
     }
 
     /// Raw pixels (`pic_w * pic_h`), for copies that outlive a borrow; the

@@ -11,12 +11,27 @@
 #include "esp_cache.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "supren_gfx.h"
 
 static const char *TAG = "supren_gfx";
 
+/* Microseconds in CPU cache write-back before PPA operations, and in the
+ * PPA operations themselves (driver cache maintenance included). */
+static volatile uint32_t s_sync_us;
+static volatile uint32_t s_ppa_us;
+
+void supren_gfx_take_times(uint32_t *sync_us, uint32_t *ppa_us)
+{
+    *sync_us = s_sync_us;
+    *ppa_us = s_ppa_us;
+    s_sync_us = 0;
+    s_ppa_us = 0;
+}
+
 static ppa_client_handle_t s_fill;
 static ppa_client_handle_t s_srm;
+static ppa_client_handle_t s_blend;
 static jpeg_decoder_handle_t s_jpeg;
 
 static esp_err_t writeback_rows(const uint16_t *buf, uint32_t pic_w, uint32_t y, uint32_t h);
@@ -33,6 +48,11 @@ int32_t supren_gfx_init(void)
         .max_pending_trans_num = 1,
     };
     ESP_RETURN_ON_ERROR(ppa_register_client(&srm_cfg, &s_srm), TAG, "PPA SRM client");
+    const ppa_client_config_t blend_cfg = {
+        .oper_type = PPA_OPERATION_BLEND,
+        .max_pending_trans_num = 1,
+    };
+    ESP_RETURN_ON_ERROR(ppa_register_client(&blend_cfg, &s_blend), TAG, "PPA blend client");
     const jpeg_decode_engine_cfg_t jpeg_cfg = {.timeout_ms = 2000};
     ESP_RETURN_ON_ERROR(jpeg_new_decoder_engine(&jpeg_cfg, &s_jpeg), TAG, "JPEG decoder");
     return ESP_OK;
@@ -42,13 +62,16 @@ int32_t supren_gfx_init(void)
  * operation's invalidation of those rows cannot discard CPU drawing. */
 static esp_err_t writeback_rows(const uint16_t *buf, uint32_t pic_w, uint32_t y, uint32_t h)
 {
+    int64_t t0 = esp_timer_get_time();
     uintptr_t start = (uintptr_t)(buf + (size_t)y * pic_w);
     uintptr_t end = (uintptr_t)(buf + (size_t)(y + h) * pic_w);
     const uintptr_t line = 128;
     start &= ~(line - 1);
     end = (end + line - 1) & ~(line - 1);
-    return esp_cache_msync((void *)start, end - start,
-                           ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    esp_err_t err = esp_cache_msync((void *)start, end - start,
+                                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    s_sync_us += (uint32_t)(esp_timer_get_time() - t0);
+    return err;
 }
 
 void *supren_psram_alloc(uint32_t size, uint32_t align)
@@ -136,7 +159,70 @@ int32_t supren_gfx_blit_scaled_rgb565(const supren_blit_t *b)
         .scale_y = b->scale_y,
         .mode = PPA_TRANS_MODE_BLOCKING,
     };
-    return ppa_do_scale_rotate_mirror(s_srm, &op);
+    int64_t t0 = esp_timer_get_time();
+    err = ppa_do_scale_rotate_mirror(s_srm, &op);
+    s_ppa_us += (uint32_t)(esp_timer_get_time() - t0);
+    return err;
+}
+
+int32_t supren_gfx_blend_half_keyed_rgb565(uint16_t *buf, uint32_t buf_bytes, uint32_t pic_w, uint32_t pic_h,
+                                          uint32_t x, uint32_t y, const uint16_t *fg, uint32_t fg_pic_w,
+                                          uint32_t fg_x, uint32_t fg_w, uint32_t fg_h)
+{
+    if (!s_blend) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (fg_w == 0 || fg_h == 0) {
+        return ESP_OK;
+    }
+    /* The driver invalidates the output rows; keep CPU drawing there. The
+     * foreground was drawn by the CPU too: write it back for the DMA. */
+    esp_err_t err = writeback_rows(buf, pic_w, y, fg_h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = writeback_rows(fg, fg_pic_w, 0, fg_h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    /* Hand the driver only the block's rows: it maintains the cache over
+     * the whole buffer it is given, which for a full frame buffer costs
+     * more than the blend. Rows are 2 KiB apart, so cache-line aligned. */
+    (void)buf_bytes;
+    (void)pic_h;
+    uint16_t *rows = buf + (size_t)y * pic_w;
+    const uint32_t rows_bytes = pic_w * fg_h * 2;
+    const ppa_blend_oper_config_t op = {
+        .in_bg = {
+            .buffer = rows, .pic_w = pic_w, .pic_h = fg_h,
+            .block_w = fg_w, .block_h = fg_h, .block_offset_x = x, .block_offset_y = 0,
+            .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+        },
+        .in_fg = {
+            .buffer = fg, .pic_w = fg_pic_w, .pic_h = fg_h,
+            .block_w = fg_w, .block_h = fg_h, .block_offset_x = fg_x,
+            .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+        },
+        .out = {
+            .buffer = rows, .buffer_size = rows_bytes, .pic_w = pic_w, .pic_h = fg_h,
+            .block_offset_x = x, .block_offset_y = 0,
+            .blend_cm = PPA_BLEND_COLOR_MODE_RGB565,
+        },
+        /* Foreground at half opacity over an opaque background; black
+         * foreground pixels are transparent (color key). */
+        .bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .bg_alpha_fix_val = 255,
+        .fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE,
+        .fg_alpha_fix_val = 128,
+        .fg_ck_en = true,
+        .fg_ck_rgb_low_thres = {.r = 0, .g = 0, .b = 0},
+        .fg_ck_rgb_high_thres = {.r = 0, .g = 0, .b = 0},
+        .mode = PPA_TRANS_MODE_BLOCKING,
+    };
+    int64_t t0 = esp_timer_get_time();
+    err = ppa_do_blend(s_blend, &op);
+    s_ppa_us += (uint32_t)(esp_timer_get_time() - t0);
+    return err;
 }
 
 int32_t supren_gfx_fill_rgb565(uint16_t *buf, uint32_t buf_bytes, uint32_t pic_w, uint32_t pic_h,

@@ -55,6 +55,7 @@ frame's `msg_type` says which. Firmware and host use the same types.
 | `FileListReq` | `FileListBody { path, start_index }` |
 | `FileDeleteReq`, `FileMkdirReq` | `PathBody { path }` |
 | `FileRenameReq` | `RenameBody { old_path, new_path }` |
+| `FileUploadReq` (P4) | `FileUploadBody { name, total, offset, data }`; acknowledged by `FileUploadResp` (`StatusBody`) |
 | `StartCalibrationReq` | `CalibrationBody { target }` |
 | `GroupInfo` | `GroupInfoBody { entity_group, name }` |
 | `EntityInfo`, `DescribeResp` | `EntityInfoBody { id, flags, entity_group, field_offset, constraints, name, variants }` |
@@ -62,6 +63,13 @@ frame's `msg_type` says which. Firmware and host use the same types.
 | `FileEntry` | `FileEntryBody { index, is_dir, size, name }` |
 | `FileListDone` | `FileListDoneBody { total_returned, has_more, next_start_index }` |
 | `TaskStatFrame` | `TaskStatBody { index, core, cpu_x10, run_count, missed_deadlines, max_lateness_ticks, max_poll_ticks, name }` |
+
+`FileUploadReq` sends a file in order: the chunk at offset 0 creates (or replaces) it, and
+the chunk that reaches `total` stores it. The P4 frame accepts photos, ROMs and firmware
+updates this way over USB (`p4/tools/protocol_ping.py … upload FILE`), at about 300 KiB/s
+with six chunks in flight. The RP2350 answers it with `Error(UnknownMessage)`; it moves
+bulk files through mass-storage mode instead. On the P4, `StartGameReq` with a `/ROMS`
+file name as its argument starts that game.
 
 List messages carry no count: each item is a whole body, one after another. Write them with
 `body::push_item` and read them with `body::Items` (check `is_malformed()` after the loop).

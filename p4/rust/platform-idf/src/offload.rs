@@ -32,7 +32,20 @@ unsafe extern "C" {
     ) -> i32;
     fn ulTaskGenericNotifyTake(index: u32, clear_on_exit: i32, ticks: u32) -> u32;
     fn xTaskGenericNotify(task: TaskHandle, index: u32, value: u32, action: u32, previous: *mut u32) -> i32;
+    fn xTaskCreatePinnedToCoreWithCaps(
+        code: extern "C" fn(*mut core::ffi::c_void),
+        name: *const u8,
+        stack_depth: u32,
+        param: *mut core::ffi::c_void,
+        priority: u32,
+        handle: *mut TaskHandle,
+        core: i32,
+        caps: u32,
+    ) -> i32;
 }
+
+/// `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT`.
+const CAPS_PSRAM: u32 = (1 << 10) | (1 << 2);
 
 /// FreeRTOS `eIncrement`.
 const NOTIFY_INCREMENT: u32 = 2;
@@ -55,6 +68,9 @@ struct Job {
 /// up fast I/O (SD, JPEG, PPA).
 pub struct Lane {
     name: &'static [u8],
+    /// Stack bytes, and whether the stack is in PSRAM.
+    stack: u32,
+    psram_stack: bool,
     job: UnsafeCell<Option<Job>>,
     thread: AtomicPtr<core::ffi::c_void>,
     started: AtomicUsize,
@@ -71,8 +87,14 @@ unsafe impl Sync for Lane {}
 
 impl Lane {
     const fn new(name: &'static [u8]) -> Self {
+        Self::with_stack(name, STACK, false)
+    }
+
+    const fn with_stack(name: &'static [u8], stack: u32, psram_stack: bool) -> Self {
         Self {
             name,
+            stack,
+            psram_stack,
             job: UnsafeCell::new(None),
             thread: AtomicPtr::new(core::ptr::null_mut()),
             started: AtomicUsize::new(0),
@@ -88,6 +110,9 @@ impl Lane {
 pub static IO: Lane = Lane::new(b"supren_io\0");
 /// Wi-Fi and Bluetooth calls through the co-processor link.
 pub static NET: Lane = Lane::new(b"supren_net\0");
+/// Interpreters that recurse deeply (the PICO-8 player): a large stack in
+/// PSRAM, made the first time it is used.
+pub static DEEP: Lane = Lane::with_stack(b"supren_deep\0", 256 * 1024, true);
 
 extern "C" fn lane_thread(arg: *mut core::ffi::c_void) {
     // SAFETY: `arg` is one of the static lanes (see `ensure_thread`).
@@ -109,17 +134,23 @@ extern "C" fn lane_thread(arg: *mut core::ffi::c_void) {
 fn ensure_thread(lane: &'static Lane) {
     if lane.started.swap(1, Ordering::AcqRel) == 0 {
         let mut handle: TaskHandle = core::ptr::null_mut();
+        let param = (lane as *const Lane).cast_mut().cast();
         // SAFETY: static entry point, name and lane.
         unsafe {
-            xTaskCreatePinnedToCore(
-                lane_thread,
-                lane.name.as_ptr(),
-                STACK,
-                (lane as *const Lane).cast_mut().cast(),
-                PRIORITY,
-                &mut handle,
-                NO_AFFINITY,
-            )
+            if lane.psram_stack {
+                xTaskCreatePinnedToCoreWithCaps(
+                    lane_thread,
+                    lane.name.as_ptr(),
+                    lane.stack,
+                    param,
+                    PRIORITY,
+                    &mut handle,
+                    NO_AFFINITY,
+                    CAPS_PSRAM,
+                )
+            } else {
+                xTaskCreatePinnedToCore(lane_thread, lane.name.as_ptr(), lane.stack, param, PRIORITY, &mut handle, NO_AFFINITY)
+            }
         };
         lane.thread.store(handle, Ordering::Release);
     }

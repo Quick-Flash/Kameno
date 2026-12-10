@@ -14,7 +14,6 @@
 //! - Input comes from [`JOYPAD`] (external controllers; see `hid-gamepad`).
 
 use core::cell::UnsafeCell;
-use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -51,7 +50,7 @@ pub struct GbFrame {
 /// published frame nor the one the renderer is reading. Only slot indices
 /// change hands under the lock; frame data is never copied inside it.
 struct FrameSlots {
-    slots: [UnsafeCell<GbFrame>; 3],
+    slots: &'static [UnsafeCell<GbFrame>; 3],
     /// (latest published slot, slot being read; 3 = none)
     state: Mutex<CriticalSectionRawMutex, core::cell::Cell<(u8, u8)>>,
 }
@@ -61,8 +60,20 @@ unsafe impl Sync for FrameSlots {}
 
 const EMPTY_FRAME: GbFrame = GbFrame { pixels: [[0; WIDTH]; HEIGHT], palettes: [[0; 64]; 2], cgb: false };
 
+struct SlotFrames([UnsafeCell<GbFrame>; 3]);
+
+// SAFETY: slot ownership is arbitrated through `FrameSlots::state`.
+unsafe impl Sync for SlotFrames {}
+
+/// The frames live in PSRAM: only the Game Boy uses them, and internal RAM
+/// is kept for whichever game is running (see `session`). They start zeroed,
+/// as `.bss` requires.
+#[unsafe(link_section = ".ext_ram.bss.gb_frames")]
+static SLOT_FRAMES: SlotFrames =
+    SlotFrames([UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME)]);
+
 static SLOTS: FrameSlots = FrameSlots {
-    slots: [UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME)],
+    slots: &SLOT_FRAMES.0,
     state: Mutex::new(core::cell::Cell::new((3, 3))),
 };
 
@@ -174,10 +185,8 @@ impl Host for P4Host {
 
 /// The machine is ~50 KB plus 48 KB of RAM arrays; keep it out of task
 /// stacks and futures.
-struct MachineSlot(UnsafeCell<MaybeUninit<Gb<P4Host>>>);
-// SAFETY: only the emulator task touches it.
-unsafe impl Sync for MachineSlot {}
-static MACHINE_SLOT: MachineSlot = MachineSlot(UnsafeCell::new(MaybeUninit::uninit()));
+/// The machine lives in the shared session region (see `session`).
+pub(crate) const MACHINE_BYTES: usize = core::mem::size_of::<Gb<P4Host>>();
 
 /// Cartridge battery RAM size reserved (largest MBC5 / MBC3 size).
 const CART_RAM: usize = 128 * 1024;
@@ -279,11 +288,11 @@ pub async fn run(
     let host = P4Host { rom, ram, slot: SLOTS.writer_slot(), ram_written: false };
     // SAFETY: this is called only by the emulator task, which runs one
     // machine at a time. The previous machine was dropped before returning.
-    let gb = Gb::init_in_place(unsafe { &mut *MACHINE_SLOT.0.get() }, host);
+    let gb = Gb::init_in_place(unsafe { &mut *crate::session::slot::<Gb<P4Host>>() }, host);
     let e = gb.init();
     if !matches!(e, GbInitError::NoError) {
         warn!("gb: cartridge rejected: {:?}", e as u8);
-        // SAFETY: initialization wrote a live Gb into MACHINE_SLOT.
+        // SAFETY: initialization wrote a live Gb into the session region.
         unsafe { core::ptr::drop_in_place(gb) };
         return Err(StartError::Unsupported);
     }

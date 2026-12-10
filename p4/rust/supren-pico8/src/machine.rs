@@ -1,0 +1,733 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! The PICO-8 machine: 64 KB of memory laid out as PICO-8's, the drawing
+//! primitives that work on it, buttons, and the random number generator.
+//!
+//! Draw state lives in memory where PICO-8 keeps it (palettes at 0x5f00,
+//! clip at 0x5f20, camera at 0x5f28, ...), so carts that poke it work.
+
+use alloc::boxed::Box;
+
+use crate::audio::Audio;
+use crate::cart::{Cart, ROM_SIZE};
+use crate::fix::Fix;
+
+pub const WIDTH: usize = 128;
+pub const SCREEN: usize = 0x6000;
+const DRAW_PALETTE: usize = 0x5f00;
+const SCREEN_PALETTE: usize = 0x5f10;
+const CLIP: usize = 0x5f20;
+const PEN: usize = 0x5f25;
+const CURSOR_X: usize = 0x5f26;
+const CURSOR_Y: usize = 0x5f27;
+const CAMERA: usize = 0x5f28;
+const FILL_PATTERN: usize = 0x5f31;
+const CART_DATA: usize = 0x5e00;
+const SPRITE_FLAGS: usize = 0x3000;
+
+/// The font: 16 glyphs per row in 8×8 cells, one bit per pixel, most
+/// significant bit leftmost.
+static FONT: &[u8; 1360] = include_bytes!("../data/font.bin");
+
+/// PICO-8's 16 colors and its 16 secondary colors, as RGB888.
+pub const PALETTE: [u32; 32] = [
+    0x000000, 0x1d2b53, 0x7e2553, 0x008751, 0xab5236, 0x5f574f, 0xc2c3c7, 0xfff1e8, 0xff004d, 0xffa300, 0xffec27, 0x00e436, 0x29adff,
+    0x83769c, 0xff77a8, 0xffccaa, 0x291814, 0x111d35, 0x422136, 0x125359, 0x742f29, 0x49333b, 0xa28879, 0xf3ef7d, 0xbe1250, 0xff6c24,
+    0xa8e72e, 0x00b543, 0x065ab5, 0x754665, 0xff6e59, 0xff9d81,
+];
+
+/// Frames before a held button repeats in `btnp`, then frames between.
+const REPEAT_DELAY: u8 = 15;
+const REPEAT_RATE: u8 = 4;
+
+pub struct Machine {
+    pub mem: Box<[u8; 0x10000]>,
+    rom: Box<[u8; ROM_SIZE]>,
+    /// Held buttons per player (bit per button), now and repeat state.
+    buttons: [u8; 8],
+    held_frames: [[u8; 8]; 8],
+    pressed: [u8; 8],
+    rng: (u32, u32),
+    /// Frames since the cart started, and the update rate.
+    pub frames: u32,
+    pub fps: u32,
+    /// Set by `cartdata` and `dset`: the cart's 64 numbers need saving.
+    pub cart_data_dirty: bool,
+    pub cart_data_id: Option<alloc::string::String>,
+    pub audio: Audio,
+}
+
+impl Machine {
+    pub fn new(cart: &Cart) -> Self {
+        let mut mem: Box<[u8; 0x10000]> = Box::new([0; 0x10000]);
+        mem[..ROM_SIZE].copy_from_slice(&cart.rom);
+        let mut machine = Machine {
+            mem,
+            rom: Box::new(cart.rom),
+            buttons: [0; 8],
+            held_frames: [[0; 8]; 8],
+            pressed: [0; 8],
+            rng: (0x2a6f_1b4d, 0x9e37_79b9),
+            frames: 0,
+            fps: 30,
+            cart_data_dirty: false,
+            cart_data_id: None,
+            audio: Audio::default(),
+        };
+        machine.reset_draw_state();
+        machine
+    }
+
+    /// Palettes, clip, pen, cursor, camera and fill pattern to defaults.
+    pub fn reset_draw_state(&mut self) {
+        for i in 0..16 {
+            self.mem[DRAW_PALETTE + i] = i as u8;
+            self.mem[SCREEN_PALETTE + i] = i as u8;
+        }
+        self.mem[DRAW_PALETTE] |= 0x10;
+        self.mem[CLIP..CLIP + 4].copy_from_slice(&[0, 0, 128, 128]);
+        self.mem[PEN] = 6;
+        self.mem[CURSOR_X] = 0;
+        self.mem[CURSOR_Y] = 0;
+        self.mem[CAMERA..CAMERA + 4].fill(0);
+        self.mem[FILL_PATTERN..FILL_PATTERN + 3].fill(0);
+    }
+
+    // ---- Memory ------------------------------------------------------------
+
+    pub fn peek(&self, address: u32) -> u8 {
+        self.mem.get(address as usize).copied().unwrap_or(0)
+    }
+
+    pub fn peek2(&self, address: u32) -> u16 {
+        u16::from(self.peek(address)) | u16::from(self.peek(address.wrapping_add(1))) << 8
+    }
+
+    pub fn peek4(&self, address: u32) -> u32 {
+        u32::from(self.peek2(address)) | u32::from(self.peek2(address.wrapping_add(2))) << 16
+    }
+
+    pub fn poke(&mut self, address: u32, value: u8) {
+        if let Some(byte) = self.mem.get_mut(address as usize) {
+            *byte = value;
+        }
+    }
+
+    pub fn poke2(&mut self, address: u32, value: u16) {
+        self.poke(address, value as u8);
+        self.poke(address.wrapping_add(1), (value >> 8) as u8);
+    }
+
+    pub fn poke4(&mut self, address: u32, value: u32) {
+        self.poke2(address, value as u16);
+        self.poke2(address.wrapping_add(2), (value >> 16) as u16);
+    }
+
+    pub fn memcpy(&mut self, to: u32, from: u32, len: u32) {
+        let (to, from, len) = (to as usize, from as usize, len as usize);
+        if from.max(to) + len <= self.mem.len() {
+            self.mem.copy_within(from..from + len, to);
+        }
+    }
+
+    pub fn memset(&mut self, to: u32, value: u8, len: u32) {
+        let (to, len) = (to as usize, len as usize);
+        if let Some(range) = self.mem.get_mut(to..to + len) {
+            range.fill(value);
+        }
+    }
+
+    /// Copy cartridge data back into memory (`reload`).
+    pub fn reload(&mut self, to: u32, from: u32, len: u32) {
+        let (to, from, len) = (to as usize, from as usize, len as usize);
+        if let (Some(dst), Some(src)) = (self.mem.get_mut(to..to + len), self.rom.get(from..from + len)) {
+            dst.copy_from_slice(src);
+        }
+    }
+
+    pub fn cart_data(&self, index: usize) -> Fix {
+        Fix(self.peek4((CART_DATA + index * 4) as u32) as i32)
+    }
+
+    pub fn set_cart_data(&mut self, index: usize, value: Fix) {
+        self.poke4((CART_DATA + index * 4) as u32, value.0 as u32);
+        self.cart_data_dirty = true;
+    }
+
+    /// The 256 bytes of saved numbers, to store and restore.
+    pub fn cart_data_bytes(&mut self) -> &mut [u8] {
+        &mut self.mem[CART_DATA..CART_DATA + 256]
+    }
+
+    // ---- Input -------------------------------------------------------------
+
+    /// Set this frame's held buttons for `player` (bits: left, right, up,
+    /// down, O, X) and update the `btnp` state.
+    pub fn set_buttons(&mut self, player: usize, held: u8) {
+        let Some(slot) = self.buttons.get_mut(player) else { return };
+        *slot = held;
+        let mut pressed = 0;
+        for (bit, frames) in self.held_frames[player].iter_mut().enumerate() {
+            if held >> bit & 1 == 0 {
+                *frames = 0;
+                continue;
+            }
+            let repeat = *frames == 0 || (*frames >= REPEAT_DELAY && (*frames - REPEAT_DELAY) % REPEAT_RATE == 0);
+            if repeat {
+                pressed |= 1 << bit;
+            }
+            *frames = frames.saturating_add(1).min(REPEAT_DELAY + REPEAT_RATE * 50);
+        }
+        self.pressed[player] = pressed;
+    }
+
+    pub fn btn(&self, button: Option<i32>, player: i32) -> Option<bool> {
+        let held = *self.buttons.get(usize::try_from(player).ok()?)?;
+        Some(held >> button? & 1 != 0)
+    }
+
+    /// All buttons of players 0 and 1 as a bitfield.
+    pub fn btn_bits(&self, pressed: bool) -> i32 {
+        let source = if pressed { &self.pressed } else { &self.buttons };
+        i32::from(source[0]) | i32::from(source[1]) << 8
+    }
+
+    pub fn btnp(&self, button: i32, player: i32) -> bool {
+        let Some(pressed) = usize::try_from(player).ok().and_then(|p| self.pressed.get(p)) else { return false };
+        (0..8).contains(&button) && pressed >> button & 1 != 0
+    }
+
+    // ---- Random numbers ----------------------------------------------------
+
+    /// A random 32-bit raw value (xorshift on two words).
+    pub fn random(&mut self) -> u32 {
+        let (mut hi, mut lo) = self.rng;
+        hi = hi.rotate_left(16).wrapping_add(lo);
+        lo = lo.wrapping_add(hi);
+        self.rng = (hi, lo);
+        hi
+    }
+
+    /// A number in `[0, limit)`.
+    pub fn rnd(&mut self, limit: Fix) -> Fix {
+        let raw = self.random();
+        if limit.0 <= 0 {
+            return Fix::ZERO;
+        }
+        Fix((raw % limit.0 as u32) as i32)
+    }
+
+    pub fn srand(&mut self, seed: Fix) {
+        let seed = seed.0 as u32;
+        self.rng = (if seed == 0 { 0x6000_9755 } else { seed ^ 0xbead_29ba }, 0x9e37_79b9);
+        for _ in 0..32 {
+            self.random();
+        }
+    }
+
+    // ---- Graphics ----------------------------------------------------------
+
+    pub fn camera(&self) -> (i32, i32) {
+        let x = i16::from_le_bytes([self.mem[CAMERA], self.mem[CAMERA + 1]]);
+        let y = i16::from_le_bytes([self.mem[CAMERA + 2], self.mem[CAMERA + 3]]);
+        (i32::from(x), i32::from(y))
+    }
+
+    pub fn set_camera(&mut self, x: i32, y: i32) {
+        self.mem[CAMERA..CAMERA + 2].copy_from_slice(&(x as i16).to_le_bytes());
+        self.mem[CAMERA + 2..CAMERA + 4].copy_from_slice(&(y as i16).to_le_bytes());
+    }
+
+    pub fn clip(&mut self, rect: Option<(i32, i32, i32, i32)>) {
+        let (x0, y0, x1, y1) = match rect {
+            Some((x, y, w, h)) => (x.clamp(0, 128), y.clamp(0, 128), (x + w).clamp(0, 128), (y + h).clamp(0, 128)),
+            None => (0, 0, 128, 128),
+        };
+        self.mem[CLIP..CLIP + 4].copy_from_slice(&[x0 as u8, y0 as u8, x1 as u8, y1 as u8]);
+    }
+
+    fn clip_rect(&self) -> (i32, i32, i32, i32) {
+        let c = &self.mem[CLIP..CLIP + 4];
+        (i32::from(c[0]), i32::from(c[1]), i32::from(c[2]), i32::from(c[3]))
+    }
+
+    pub fn pen(&self) -> u8 {
+        self.mem[PEN]
+    }
+
+    pub fn set_pen(&mut self, color: u8) {
+        self.mem[PEN] = color;
+    }
+
+    pub fn cursor(&self) -> (i32, i32) {
+        (i32::from(self.mem[CURSOR_X]), i32::from(self.mem[CURSOR_Y]))
+    }
+
+    pub fn set_cursor(&mut self, x: i32, y: i32) {
+        self.mem[CURSOR_X] = x as u8;
+        self.mem[CURSOR_Y] = y as u8;
+    }
+
+    /// `pal(c0, c1, p)`: p = 0 draw palette, 1 screen palette.
+    pub fn pal(&mut self, from: usize, to: u8, screen: bool) {
+        let base = if screen { SCREEN_PALETTE } else { DRAW_PALETTE };
+        let slot = &mut self.mem[base + (from & 15)];
+        *slot = if screen { to } else { (*slot & 0x10) | (to & 15) };
+    }
+
+    pub fn pal_reset(&mut self) {
+        for i in 0..16 {
+            self.mem[DRAW_PALETTE + i] = (self.mem[DRAW_PALETTE + i] & 0x10) | i as u8;
+            self.mem[SCREEN_PALETTE + i] = i as u8;
+        }
+        self.mem[FILL_PATTERN..FILL_PATTERN + 3].fill(0);
+    }
+
+    pub fn palt(&mut self, color: usize, transparent: bool) {
+        let slot = &mut self.mem[DRAW_PALETTE + (color & 15)];
+        *slot = (*slot & 0x0f) | if transparent { 0x10 } else { 0 };
+    }
+
+    pub fn palt_reset(&mut self) {
+        for i in 0..16 {
+            self.palt(i, i == 0);
+        }
+    }
+
+    pub fn fillp(&mut self, pattern: Fix) {
+        let bits = (pattern.0 >> 16) as u16;
+        self.mem[FILL_PATTERN..FILL_PATTERN + 2].copy_from_slice(&bits.to_le_bytes());
+        // Bit 0.5 of the pattern makes the pattern's set bits transparent.
+        self.mem[FILL_PATTERN + 2] = u8::from(pattern.0 & 0x8000 != 0);
+    }
+
+    /// Read a screen pixel.
+    pub fn pget(&self, x: i32, y: i32) -> u8 {
+        let (cx, cy) = self.camera();
+        let (x, y) = (x - cx, y - cy);
+        if !(0..128).contains(&x) || !(0..128).contains(&y) {
+            return 0;
+        }
+        let byte = self.mem[SCREEN + y as usize * 64 + x as usize / 2];
+        if x & 1 == 0 { byte & 15 } else { byte >> 4 }
+    }
+
+    /// Write a screen pixel in screen coordinates, inside the clip.
+    #[inline]
+    fn plot(&mut self, x: i32, y: i32, color: u8) {
+        let (x0, y0, x1, y1) = self.clip_rect();
+        if x < x0 || y < y0 || x >= x1 || y >= y1 {
+            return;
+        }
+        let byte = &mut self.mem[SCREEN + y as usize * 64 + x as usize / 2];
+        *byte = if x & 1 == 0 { (*byte & 0xf0) | (color & 15) } else { (*byte & 0x0f) | color << 4 };
+    }
+
+    /// A shape pixel in world coordinates with the color through the draw
+    /// palette and the fill pattern.
+    #[inline]
+    fn shape_pixel(&mut self, x: i32, y: i32, color: u8) {
+        let (cx, cy) = self.camera();
+        let (sx, sy) = (x - cx, y - cy);
+        let pattern = u16::from_le_bytes([self.mem[FILL_PATTERN], self.mem[FILL_PATTERN + 1]]);
+        let mut color = color;
+        if pattern != 0 && pattern >> (15 - ((sy & 3) * 4 + (sx & 3))) & 1 != 0 {
+            if self.mem[FILL_PATTERN + 2] != 0 {
+                return;
+            }
+            color >>= 4;
+        }
+        let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
+        self.plot(sx, sy, mapped);
+    }
+
+    /// The color argument of a shape call, or the pen; sets the pen.
+    pub fn shape_color(&mut self, color: Option<i32>) -> u8 {
+        if let Some(color) = color {
+            self.mem[PEN] = color as u8;
+        }
+        self.mem[PEN]
+    }
+
+    pub fn cls(&mut self, color: u8) {
+        let color = color & 15;
+        self.mem[SCREEN..SCREEN + 0x2000].fill(color | color << 4);
+        self.set_cursor(0, 0);
+    }
+
+    pub fn pset(&mut self, x: i32, y: i32, color: u8) {
+        self.shape_pixel(x, y, color);
+    }
+
+    pub fn rectfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+        let (x0, x1) = (x0.min(x1), x0.max(x1));
+        let (y0, y1) = (y0.min(y1), y0.max(y1));
+        let pattern = u16::from_le_bytes([self.mem[FILL_PATTERN], self.mem[FILL_PATTERN + 1]]);
+        if pattern != 0 {
+            // Patterned fills go pixel by pixel, within the screen.
+            let (cx, cy) = self.camera();
+            for y in y0.max(cy - 1)..=y1.min(cy + 128) {
+                for x in x0.max(cx - 1)..=x1.min(cx + 128) {
+                    self.shape_pixel(x, y, color);
+                }
+            }
+            return;
+        }
+        // Solid: clip once, then fill each row's span a byte at a time.
+        let (cx, cy) = self.camera();
+        let (clip_x0, clip_y0, clip_x1, clip_y1) = self.clip_rect();
+        let left = (x0 - cx).max(clip_x0);
+        let right = (x1 - cx + 1).min(clip_x1);
+        let top = (y0 - cy).max(clip_y0);
+        let bottom = (y1 - cy + 1).min(clip_y1);
+        if left >= right || top >= bottom {
+            return;
+        }
+        let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
+        for y in top..bottom {
+            self.fill_span(y, left, right, mapped);
+        }
+    }
+
+    /// Fill screen row `y` from `left` to `right` (exclusive), both already
+    /// inside the screen and clip.
+    fn fill_span(&mut self, y: i32, left: i32, right: i32, color: u8) {
+        let row = SCREEN + y as usize * 64;
+        let (mut x, right) = (left as usize, right as usize);
+        if x & 1 == 1 && x < right {
+            let byte = &mut self.mem[row + x / 2];
+            *byte = (*byte & 0x0f) | color << 4;
+            x += 1;
+        }
+        let whole = (right - x) / 2;
+        self.mem[row + x / 2..row + x / 2 + whole].fill(color | color << 4);
+        x += whole * 2;
+        if x < right {
+            let byte = &mut self.mem[row + x / 2];
+            *byte = (*byte & 0xf0) | color;
+        }
+    }
+
+    pub fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+        let (x0, x1) = (x0.min(x1), x0.max(x1));
+        let (y0, y1) = (y0.min(y1), y0.max(y1));
+        for x in x0..=x1 {
+            self.shape_pixel(x, y0, color);
+            self.shape_pixel(x, y1, color);
+        }
+        for y in y0 + 1..y1 {
+            self.shape_pixel(x0, y, color);
+            self.shape_pixel(x1, y, color);
+        }
+    }
+
+    pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+        let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
+        let (sx, sy) = ((x1 - x0).signum(), (y1 - y0).signum());
+        let (mut x, mut y, mut error) = (x0, y0, dx + dy);
+        for _ in 0..=dx.max(-dy).min(1024) {
+            self.shape_pixel(x, y, color);
+            if x == x1 && y == y1 {
+                break;
+            }
+            let doubled = 2 * error;
+            if doubled >= dy {
+                error += dy;
+                x += sx;
+            }
+            if doubled <= dx {
+                error += dx;
+                y += sy;
+            }
+        }
+    }
+
+    pub fn circ(&mut self, cx: i32, cy: i32, r: i32, color: u8, fill: bool) {
+        if r < 0 {
+            return;
+        }
+        let (mut x, mut y, mut error) = (r, 0, 1 - r);
+        while x >= y {
+            if fill {
+                for i in cx - x..=cx + x {
+                    self.shape_pixel(i, cy + y, color);
+                    self.shape_pixel(i, cy - y, color);
+                }
+                for i in cx - y..=cx + y {
+                    self.shape_pixel(i, cy + x, color);
+                    self.shape_pixel(i, cy - x, color);
+                }
+            } else {
+                for (px, py) in [(x, y), (y, x), (-y, x), (-x, y), (-x, -y), (-y, -x), (y, -x), (x, -y)] {
+                    self.shape_pixel(cx + px, cy + py, color);
+                }
+            }
+            y += 1;
+            if error < 0 {
+                error += 2 * y + 1;
+            } else {
+                x -= 1;
+                error += 2 * (y - x) + 1;
+            }
+        }
+    }
+
+    pub fn oval(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8, fill: bool) {
+        let (x0, x1) = (x0.min(x1), x0.max(x1));
+        let (y0, y1) = (y0.min(y1), y0.max(y1));
+        let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        let (rx, ry) = ((x1 - x0) as f32 / 2.0 + 0.5, (y1 - y0) as f32 / 2.0 + 0.5);
+        for y in y0..=y1 {
+            let dy = (y as f32 - cy) / ry;
+            let span = 1.0 - dy * dy;
+            if span < 0.0 {
+                continue;
+            }
+            let half = rx * sqrt_f32(span);
+            let (left, right) = ((cx - half + 0.5) as i32, (cx + half - 0.5) as i32);
+            if fill {
+                for x in left..=right {
+                    self.shape_pixel(x, y, color);
+                }
+            } else {
+                self.shape_pixel(left, y, color);
+                self.shape_pixel(right, y, color);
+            }
+        }
+    }
+
+    pub fn sget(&self, x: i32, y: i32) -> u8 {
+        if !(0..128).contains(&x) || !(0..128).contains(&y) {
+            return 0;
+        }
+        let byte = self.mem[y as usize * 64 + x as usize / 2];
+        if x & 1 == 0 { byte & 15 } else { byte >> 4 }
+    }
+
+    pub fn sset(&mut self, x: i32, y: i32, color: u8) {
+        if !(0..128).contains(&x) || !(0..128).contains(&y) {
+            return;
+        }
+        let byte = &mut self.mem[y as usize * 64 + x as usize / 2];
+        *byte = if x & 1 == 0 { (*byte & 0xf0) | (color & 15) } else { (*byte & 0x0f) | (color & 15) << 4 };
+    }
+
+    pub fn fget(&self, sprite: i32) -> u8 {
+        self.mem[SPRITE_FLAGS + (sprite as usize & 255)]
+    }
+
+    pub fn fset(&mut self, sprite: i32, flag: Option<i32>, value: bool) {
+        let slot = &mut self.mem[SPRITE_FLAGS + (sprite as usize & 255)];
+        match flag {
+            Some(bit) => {
+                let mask = 1u8 << (bit & 7);
+                *slot = if value { *slot | mask } else { *slot & !mask };
+            }
+            None => *slot = if value { 0xff } else { 0 },
+        }
+    }
+
+    /// Map cell address: rows 0-31 at 0x2000, rows 32-63 share the sprite
+    /// sheet's lower half.
+    fn map_address(x: i32, y: i32) -> Option<usize> {
+        if !(0..128).contains(&x) || !(0..64).contains(&y) {
+            return None;
+        }
+        let (x, y) = (x as usize, y as usize);
+        Some(if y < 32 { 0x2000 + y * 128 + x } else { 0x1000 + (y - 32) * 128 + x })
+    }
+
+    pub fn mget(&self, x: i32, y: i32) -> u8 {
+        Self::map_address(x, y).map_or(0, |a| self.mem[a])
+    }
+
+    pub fn mset(&mut self, x: i32, y: i32, value: u8) {
+        if let Some(a) = Self::map_address(x, y) {
+            self.mem[a] = value;
+        }
+    }
+
+    /// A sprite-sheet pixel drawn with the draw palette and transparency.
+    #[inline]
+    fn sprite_pixel(&mut self, x: i32, y: i32, color: u8) {
+        let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)];
+        if mapped & 0x10 == 0 {
+            self.plot(x, y, mapped & 15);
+        }
+    }
+
+    pub fn spr(&mut self, sprite: i32, x: i32, y: i32, w: Fix, h: Fix, flip_x: bool, flip_y: bool) {
+        let (cx, cy) = self.camera();
+        let (sx, sy) = ((sprite & 15) * 8, (sprite >> 4 & 15) * 8);
+        let width = (w.mul(Fix::from_int(8))).floor().clamp(0, 128);
+        let height = (h.mul(Fix::from_int(8))).floor().clamp(0, 128);
+        // Clip the sprite's rectangle once; pixels inside need no checks.
+        let (dx, dy) = (x - cx, y - cy);
+        let (clip_x0, clip_y0, clip_x1, clip_y1) = self.clip_rect();
+        let columns = (clip_x0 - dx).max(0)..(clip_x1 - dx).min(width);
+        let rows = (clip_y0 - dy).max(0)..(clip_y1 - dy).min(height);
+        if columns.is_empty() || rows.is_empty() {
+            return;
+        }
+        let palette: [u8; 16] = core::array::from_fn(|i| self.mem[DRAW_PALETTE + i]);
+        for row in rows {
+            let source_y = if flip_y { sy + height - 1 - row } else { sy + row };
+            if !(0..128).contains(&source_y) {
+                continue;
+            }
+            let source_row = source_y as usize * 64;
+            let out_row = SCREEN + (dy + row) as usize * 64;
+            for column in columns.clone() {
+                let source_x = if flip_x { sx + width - 1 - column } else { sx + column };
+                if !(0..128).contains(&source_x) {
+                    continue;
+                }
+                let byte = self.mem[source_row + source_x as usize / 2];
+                let color = if source_x & 1 == 0 { byte & 15 } else { byte >> 4 };
+                let mapped = palette[usize::from(color)];
+                if mapped & 0x10 != 0 {
+                    continue;
+                }
+                let out_x = (dx + column) as usize;
+                let out = &mut self.mem[out_row + out_x / 2];
+                *out = if out_x & 1 == 0 { (*out & 0xf0) | (mapped & 15) } else { (*out & 0x0f) | (mapped & 15) << 4 };
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sspr(&mut self, sx: i32, sy: i32, sw: i32, sh: i32, dx: i32, dy: i32, dw: i32, dh: i32, flip_x: bool, flip_y: bool) {
+        if dw <= 0 || dh <= 0 {
+            return;
+        }
+        let (cx, cy) = self.camera();
+        for row in 0..dh.min(512) {
+            let v = row * sh / dh;
+            let source_y = if flip_y { sy + sh - 1 - v } else { sy + v };
+            for column in 0..dw.min(512) {
+                let u = column * sw / dw;
+                let source_x = if flip_x { sx + sw - 1 - u } else { sx + u };
+                let color = self.sget(source_x, source_y);
+                self.sprite_pixel(dx - cx + column, dy - cy + row, color);
+            }
+        }
+    }
+
+    /// `map(cx, cy, sx, sy, w, h, layers)`: draw tiles whose flags include
+    /// all of `layers`; tile 0 is never drawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn map(&mut self, cell_x: i32, cell_y: i32, sx: i32, sy: i32, w: i32, h: i32, layers: u8) {
+        for ty in 0..h.min(64) {
+            for tx in 0..w.min(128) {
+                let tile = self.mget(cell_x + tx, cell_y + ty);
+                if tile == 0 || (layers != 0 && self.fget(i32::from(tile)) & layers != layers) {
+                    continue;
+                }
+                self.spr(i32::from(tile), sx + tx * 8, sy + ty * 8, Fix::ONE, Fix::ONE, false, false);
+            }
+        }
+    }
+
+    /// Draw text at a world position; returns the x after the last
+    /// character. Characters 128 and up are double width.
+    pub fn print(&mut self, text: &[u8], x: i32, y: i32, color: u8) -> i32 {
+        let (cx, cy) = self.camera();
+        let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
+        let (mut px, mut py) = (x, y);
+        for &c in text {
+            match c {
+                b'\n' => {
+                    px = x;
+                    py += 6;
+                    continue;
+                }
+                b'\r' => {
+                    px = x;
+                    continue;
+                }
+                _ => {}
+            }
+            let width = if c >= 128 { 8 } else { 4 };
+            let (gx, gy) = (usize::from(c % 16) * 8, usize::from(c / 16) * 8);
+            for row in 0..5 {
+                let Some(&bits) = FONT.get((gy + row) * 16 + gx / 8) else { continue };
+                for column in 0..width - 1 {
+                    if bits >> (7 - column) & 1 != 0 {
+                        self.plot(px - cx + column, py - cy + row as i32, mapped);
+                    }
+                }
+            }
+            px += width;
+        }
+        px
+    }
+
+    /// Print at the cursor and move it down a line, scrolling the screen
+    /// up when the text reaches the bottom.
+    pub fn print_cursor(&mut self, text: &[u8], color: u8) {
+        let (x, mut y) = self.cursor();
+        if y > 122 {
+            self.mem.copy_within(SCREEN + 6 * 64..SCREEN + 0x2000, SCREEN);
+            self.mem[SCREEN + 122 * 64..SCREEN + 0x2000].fill(0);
+            y = 116;
+        }
+        let lines = text.iter().filter(|&&c| c == b'\n').count() as i32 + 1;
+        let (cx, cy) = self.camera();
+        self.print(text, x + cx, y + cy, color);
+        self.set_cursor(x, y + 6 * lines);
+    }
+
+    /// The sixteen screen colors as RGB565, through the screen palette.
+    pub fn colors_rgb565(&self) -> [u16; 16] {
+        core::array::from_fn(|i| {
+            let entry = self.mem[SCREEN_PALETTE + i];
+            let rgb = PALETTE[usize::from(entry & 15) + if entry & 0x80 != 0 { 16 } else { 0 }];
+            ((rgb >> 8 & 0xf800) | (rgb >> 5 & 0x07e0) | (rgb >> 3 & 0x001f)) as u16
+        })
+    }
+
+    /// Screen rows of 64 bytes, two pixels each (low nibble left).
+    pub fn screen_rows(&self) -> &[[u8; 64]] {
+        self.mem[SCREEN..SCREEN + 0x2000].as_chunks::<64>().0
+    }
+
+    /// The screen as RGB565 through the screen palette.
+    pub fn screen_rgb565(&self, out: &mut [u16; WIDTH * WIDTH]) {
+        let colors = self.colors_rgb565();
+        for (pair, byte) in out.as_chunks_mut::<2>().0.iter_mut().zip(&self.mem[SCREEN..SCREEN + 0x2000]) {
+            *pair = [colors[usize::from(byte & 15)], colors[usize::from(byte >> 4)]];
+        }
+    }
+
+    /// The screen as RGB888 (for host tools).
+    pub fn screen_rgb888(&self) -> impl Iterator<Item = [u8; 3]> + '_ {
+        self.mem[SCREEN..SCREEN + 0x2000].iter().flat_map(move |&byte| {
+            [byte & 15, byte >> 4].map(|c| {
+                let entry = self.mem[SCREEN_PALETTE + usize::from(c)];
+                let rgb = PALETTE[usize::from(entry & 15) + if entry & 0x80 != 0 { 16 } else { 0 }];
+                [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]
+            })
+        })
+    }
+}
+
+/// Square root for f32 without std (Newton's method from a bit-level guess).
+pub fn sqrt_f32(value: f32) -> f32 {
+    if value <= 0.0 {
+        return 0.0;
+    }
+    let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
+    for _ in 0..3 {
+        guess = 0.5 * (guess + value / guess);
+    }
+    guess
+}
+
+impl Machine {
+    /// Mix the next `out.len()` samples of sound.
+    pub fn render_audio(&mut self, out: &mut [i16]) {
+        self.audio.render(&self.mem[..], out);
+    }
+}
