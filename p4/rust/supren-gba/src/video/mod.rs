@@ -80,7 +80,7 @@ pub mod consts {
     pub const VBLANK_LINES: usize = 68;
 
     pub(super) const CYCLES_PIXEL: usize = 4;
-    pub(super) const CYCLES_HDRAW: usize = 960 + 46;
+    pub(crate) const CYCLES_HDRAW: usize = 960 + 46;
     pub(super) const CYCLES_HBLANK: usize = 272 - 46;
     pub(super) const CYCLES_SCANLINE: usize = 1232;
     pub(super) const CYCLES_VDRAW: usize = 197120;
@@ -647,6 +647,17 @@ impl Gpu {
 
     pub fn initial_event_cycles(&self) -> usize {
         CYCLES_HDRAW
+    }
+
+    /// Whether the end of this HBlank (the next line's start) can wait:
+    /// it raises no interrupt, starts no DMA and ends no frame, so only a
+    /// read of DISPSTAT or VCOUNT can see when it happens.
+    pub(crate) fn line_end_quiet(&self) -> bool {
+        let next = self.regs.vcount + 1;
+        matches!(self.event, VideoEvent::HBlank)
+            && next != DISPLAY_HEIGHT
+            && next < DISPLAY_HEIGHT + VBLANK_LINES
+            && !(self.dispstat.vcount_irq_enable && next == self.dispstat.vcount_setting)
     }
 
     pub fn advance(&mut self) -> VideoTiming {
