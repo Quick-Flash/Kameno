@@ -14,6 +14,10 @@ use esp_hal::timer::timg::TimerGroup;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 
+use esp_hal::system::{Cpu, Stack};
+use esp_rtos::embassy::Executor;
+use static_cell::{ConstStaticCell, StaticCell};
+
 use log::info;
 
 use esp_backtrace as _;
@@ -24,6 +28,20 @@ extern crate alloc;
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
+
+static APP_STACK: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+static APP_EXECUTOR: StaticCell<Executor> = StaticCell::new();
+
+#[embassy_executor::task]
+async fn core1_task() {
+    info!("MILESTONE core1 alive (hart {})", Cpu::current() as usize);
+    let mut n: u32 = 0;
+    loop {
+        info!("tick {} core1", n);
+        n += 1;
+        Timer::after(Duration::from_secs(2)).await;
+    }
+}
 
 #[allow(
     clippy::large_stack_frames,
@@ -46,14 +64,19 @@ async fn main(spawner: Spawner) -> ! {
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0);
 
-    info!("Embassy initialized!");
+    esp_rtos::start_second_core(peripherals.CPU_CTRL, APP_STACK.take(), || {
+        let executor = APP_EXECUTOR.init(Executor::new());
+        executor.run(|spawner| {
+            spawner.spawn(core1_task().unwrap());
+        });
+    });
 
-
-    // TODO: Spawn some tasks
     let _ = spawner;
-
+    info!("MILESTONE core0 alive (hart {})", Cpu::current() as usize);
+    let mut n: u32 = 0;
     loop {
-        info!("Hello world!");
+        info!("tick {} core0", n);
+        n += 1;
         Timer::after(Duration::from_secs(1)).await;
     }
 
