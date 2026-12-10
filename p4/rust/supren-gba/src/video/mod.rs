@@ -1,0 +1,752 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2019 Michel Heily
+// Adapted from RustBoyAdvance-NG. See LICENSE-RustBoyAdvance.
+
+
+use alloc::{boxed::Box, vec, vec::Vec};
+
+use crate::arm7tdmi::memory::{Addr, BusIO};
+
+macro_rules! index2d {
+    ($x:expr, $y:expr, $w:expr) => {
+        $w * $y + $x
+    };
+    ($t:ty, $x:expr, $y:expr, $w:expr) => {
+        ($w as $t) * ($y as $t) + ($x as $t)
+    };
+}
+
+mod render;
+
+/// Host-only timing of renderer stages (`--features render-profile`).
+#[cfg(feature = "render-profile")]
+pub static STAGE_CYCLES: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+
+macro_rules! stage {
+    ($index:expr, $call:expr) => {{
+        #[cfg(feature = "render-profile")]
+        // SAFETY: reads the time stamp counter.
+        let start = unsafe { core::arch::x86_64::_rdtsc() };
+        let result = $call;
+        #[cfg(feature = "render-profile")]
+        STAGE_CYCLES[$index].fetch_add(unsafe { core::arch::x86_64::_rdtsc() } - start, core::sync::atomic::Ordering::Relaxed);
+        result
+    }};
+}
+
+use render::Point;
+
+mod rgb15;
+mod sfx;
+mod window;
+
+pub use rgb15::Rgb15;
+pub use window::*;
+
+pub mod regs;
+pub use regs::*;
+
+#[allow(unused)]
+pub mod consts {
+    pub const VRAM_ADDR: u32 = 0x0600_0000;
+    pub(super) const PAGE_PALRAM: usize = 5;
+    pub(super) const PAGE_VRAM: usize = 6;
+    pub(super) const PAGE_OAM: usize = 7;
+    pub const VIDEO_RAM_SIZE: usize = 128 * 1024;
+    pub const PALETTE_RAM_SIZE: usize = 1024;
+    pub const OAM_SIZE: usize = 1024;
+
+    pub const DISPLAY_WIDTH: usize = 240;
+    pub const DISPLAY_HEIGHT: usize = 160;
+    pub const VBLANK_LINES: usize = 68;
+
+    pub(super) const CYCLES_PIXEL: usize = 4;
+    pub(super) const CYCLES_HDRAW: usize = 960 + 46;
+    pub(super) const CYCLES_HBLANK: usize = 272 - 46;
+    pub(super) const CYCLES_SCANLINE: usize = 1232;
+    pub(super) const CYCLES_VDRAW: usize = 197120;
+    pub(super) const CYCLES_VBLANK: usize = 83776;
+
+    pub const CYCLES_FULL_REFRESH: usize = 280896;
+
+    pub const TILE_SIZE: u32 = 0x20;
+
+    pub(super) const VRAM_OBJ_TILES_START_TEXT: u32 = 0x1_0000;
+    pub(super) const VRAM_OBJ_TILES_START_BITMAP: u32 = 0x1_4000;
+}
+pub use self::consts::*;
+
+#[derive(Debug, Copy, Clone)]
+pub enum PixelFormat {
+    BPP4 = 0,
+    BPP8 = 1,
+}
+
+#[derive(Debug, Default, Copy, Clone)]
+pub struct AffineMatrix {
+    pub pa: i32,
+    pub pb: i32,
+    pub pc: i32,
+    pub pd: i32,
+}
+
+#[derive(Debug, Default, Copy, Clone)]
+pub struct BgAffine {
+    pub pa: i16, // dx
+    pub pb: i16, // dmx
+    pub pc: i16, // dy
+    pub pd: i16, // dmy
+    pub x: i32,
+    pub y: i32,
+    pub internal_x: i32,
+    pub internal_y: i32,
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct ObjBufferEntry {
+    pub(super) window: bool,
+    pub(super) alpha: bool,
+    pub(super) color: Rgb15,
+    pub(super) priority: u16,
+}
+
+impl Default for ObjBufferEntry {
+    fn default() -> ObjBufferEntry {
+        ObjBufferEntry {
+            window: false,
+            alpha: false,
+            color: Rgb15::TRANSPARENT,
+            priority: 4,
+        }
+    }
+}
+
+/// Where line `y`'s pixels go: its frame buffer row, or the single row
+/// buffer when drawing a line at a time.
+pub(super) fn output_row<'a>(
+    frame: &'a mut [u16],
+    row: &'a mut [u16; DISPLAY_WIDTH],
+    row_only: bool,
+    y: usize,
+) -> &'a mut [u16] {
+    if row_only {
+        row
+    } else {
+        frame.get_mut(y * DISPLAY_WIDTH..(y + 1) * DISPLAY_WIDTH).unwrap_or_default()
+    }
+}
+
+/// Palette RAM as 512 little-endian 15-bit colors: backgrounds, then
+/// objects. Kept as halfwords, since drawing reads whole colors.
+#[derive(Clone)]
+pub struct Palette(Box<[u16; 512]>);
+
+impl Palette {
+    fn new() -> Self {
+        Self(Box::new([0; 512]))
+    }
+
+    /// Color `index` (0..512), without the unused top bit.
+    #[inline(always)]
+    pub fn color(&self, index: usize) -> u16 {
+        self.0[index & 511] & 0x7fff
+    }
+
+    fn read_8(&self, addr: u32) -> u8 {
+        (self.0[(addr as usize >> 1) & 511] >> ((addr & 1) * 8)) as u8
+    }
+
+    fn write_16(&mut self, addr: u32, value: u16) {
+        self.0[(addr as usize >> 1) & 511] = value;
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.fill(0);
+    }
+}
+
+/// PPU registers that shape a scanline. The renderer receives a copy at
+/// each visible line, so it can run apart from the CPU.
+#[derive(Clone, Copy)]
+pub struct LineRegisters {
+    pub vcount: usize,
+    pub dispcnt: DisplayControl,
+    pub bgcnt: [BgControl; 4],
+    pub bg_vofs: [u16; 4],
+    pub bg_hofs: [u16; 4],
+    pub bg_aff: [BgAffine; 2],
+    pub win0: Window,
+    pub win1: Window,
+    pub winout_flags: WindowFlags,
+    pub winobj_flags: WindowFlags,
+    pub mosaic: RegMosaic,
+    pub bldcnt: BlendControl,
+    pub bldalpha: BlendAlpha,
+    pub bldy: u16,
+}
+
+/// Video memory and the scanline renderer.
+pub struct Renderer {
+    pub regs: LineRegisters,
+    pub palette_ram: Palette,
+    pub vram: Box<[u8]>,
+    pub oam: Box<[u8]>,
+    pub(super) obj_buffer: Box<[ObjBufferEntry; DISPLAY_WIDTH]>,
+    pub(super) frame_buffer: Box<[u16]>,
+    /// The current line, when drawing a line at a time into a caller's
+    /// buffer (`row_only`), so the full frame buffer is not touched.
+    pub(super) row: Box<[u16; DISPLAY_WIDTH]>,
+    pub(super) row_only: bool,
+    pub(super) bg_line: Box<[[Rgb15; DISPLAY_WIDTH]; 4]>,
+    /// A semi-transparent object pixel was drawn on this line.
+    pub(super) alpha_objects: bool,
+    /// Per line, the objects that cover it, when OAM is fixed for the frame.
+    pub(super) obj_line_masks: Option<Box<[u128; DISPLAY_HEIGHT]>>,
+}
+
+/// Where visible scanlines are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderMode {
+    /// At each line's end of HDraw, from live video memory.
+    Inline,
+    /// Recorded per line and drawn later by a [`FrameRenderer`], which may
+    /// run on another core. Video memory reaches it at the end of the frame.
+    Deferred,
+    /// Not drawn; emulation is unchanged.
+    Skip,
+}
+
+/// Display timing, status and registers; owns the [`Renderer`].
+pub struct Gpu {
+    event: VideoEvent,
+    pub(crate) mode: RenderMode,
+    pub dispstat: DisplayStatus,
+    pub regs: LineRegisters,
+    pub renderer: Renderer,
+    /// Deferred mode: this frame's line registers and palette snapshots.
+    recording: FrameLines,
+    /// VRAM pages (1 KiB) and OAM written since the last hand-off.
+    vram_dirty: u128,
+    oam_dirty: bool,
+    /// Visible lines drawn or recorded so far; tags palette writes.
+    lines_seen: u32,
+    /// The renderer's palette must be copied whole at the next hand-off.
+    palette_unsynced: bool,
+}
+
+/// What a [`FrameRenderer`] needs for one frame besides video memory.
+struct FrameLines {
+    lines: Box<[LineRegisters; DISPLAY_HEIGHT]>,
+    /// The `lines_seen` count at this frame's line 0.
+    first_line: u32,
+    /// Palette writes since the last hand-off, in order, as (count of
+    /// visible lines before the write, index, color). A write applies from
+    /// the line with that count onward, so raster palette effects survive
+    /// without copying the whole palette per line.
+    palette_writes: Vec<(u32, u16, u16)>,
+    /// Writes already applied by the renderer.
+    applied: usize,
+}
+
+impl FrameLines {
+    fn new(regs: LineRegisters) -> Self {
+        Self {
+            // Built on the heap: the array is too large for small task stacks.
+            lines: vec![regs; DISPLAY_HEIGHT].into_boxed_slice().try_into().unwrap_or_else(|_| unreachable!()),
+            first_line: 0,
+            palette_writes: Vec::new(),
+            applied: 0,
+        }
+    }
+}
+
+/// Draws whole frames from what a [`Gpu`] in [`RenderMode::Deferred`]
+/// recorded, with its own copy of video memory.
+pub struct FrameRenderer {
+    renderer: Renderer,
+    frame: FrameLines,
+}
+
+impl FrameRenderer {
+    pub fn new() -> Self {
+        let renderer = Renderer::new(Gpu::initial_registers());
+        let frame = FrameLines::new(renderer.regs);
+        Self { renderer, frame }
+    }
+
+    /// Draw the frame handed over last; read it with [`frame`](Self::frame).
+    pub fn render(&mut self) {
+        self.renderer.row_only = false;
+        self.render_lines(0..DISPLAY_HEIGHT);
+    }
+
+    /// Draw some lines of the frame handed over last, in order, so the work
+    /// can be split up. Lines must be drawn from 0 upward.
+    pub fn render_lines(&mut self, lines: core::ops::Range<usize>) {
+        for line in lines {
+            if line == 0 {
+                self.renderer.update_obj_lines();
+            }
+            let Some(regs) = self.frame.lines.get(line) else { break };
+            // Apply the palette writes made before this line was drawn.
+            let at = self.frame.first_line.wrapping_add(line as u32);
+            let pending = self.frame.palette_writes.get(self.frame.applied..).unwrap_or_default();
+            let due = pending.iter().take_while(|&&(when, _, _)| when.wrapping_sub(at) as i32 <= 0).count();
+            for &(_, index, color) in pending.iter().take(due) {
+                self.renderer.palette_ram.write_16(u32::from(index) * 2, color);
+            }
+            self.frame.applied += due;
+            self.renderer.regs = *regs;
+            self.renderer.render_scanline();
+        }
+    }
+
+    /// Draw `lines` like [`render_lines`](Self::render_lines) and store
+    /// them in `out` (240×160, row-major) as RGB565 with red in the high
+    /// bits, the usual display format, each row converted while it is hot.
+    pub fn render_lines_rgb565(&mut self, lines: core::ops::Range<usize>, out: &mut [u16]) {
+        // One row buffer stays in the cache; the full frame buffer is skipped.
+        self.renderer.row_only = true;
+        for line in lines {
+            self.render_lines(line..line + 1);
+            let Some(target) = out.get_mut(line * DISPLAY_WIDTH..(line + 1) * DISPLAY_WIDTH) else { break };
+            for (target, &color) in target.iter_mut().zip(self.renderer.row.iter()) {
+                let green = (color >> 5) & 31;
+                *target = (color & 31) << 11 | green << 6 | (green >> 4) << 5 | (color >> 10) & 31;
+            }
+        }
+    }
+
+    /// 240×160 pixels, RGB555 with red in the low bits.
+    pub fn frame(&self) -> &[u16] {
+        &self.renderer.frame_buffer
+    }
+}
+
+impl Default for FrameRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum VideoEvent {
+    HDraw,
+    HBlank,
+}
+
+/// Effects of the next scanline transition, consumed by the machine bus.
+#[derive(Clone, Copy, Debug)]
+pub struct VideoTiming {
+    pub next_cycles: usize,
+    pub irq_mask: u16,
+    pub hblank_dma: bool,
+    pub vblank_dma: bool,
+    pub frame_ready: bool,
+}
+
+impl Default for Gpu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Gpu {
+    fn initial_registers() -> LineRegisters {
+        LineRegisters {
+            vcount: 0,
+            dispcnt: DisplayControl::from(0x80),
+            bgcnt: Default::default(),
+            bg_vofs: [0; 4],
+            bg_hofs: [0; 4],
+            bg_aff: [BgAffine::default(); 2],
+            win0: Window::default(),
+            win1: Window::default(),
+            winout_flags: WindowFlags::from(0),
+            winobj_flags: WindowFlags::from(0),
+            mosaic: RegMosaic(0),
+            bldcnt: BlendControl::default(),
+            bldalpha: BlendAlpha::default(),
+            bldy: 0,
+        }
+    }
+
+    pub fn new() -> Self {
+        let regs = Self::initial_registers();
+        Gpu {
+            event: VideoEvent::HDraw,
+            mode: RenderMode::Inline,
+            dispstat: Default::default(),
+            regs,
+            renderer: Renderer::new(regs),
+            recording: FrameLines::new(regs),
+            vram_dirty: u128::MAX,
+            oam_dirty: true,
+            lines_seen: 0,
+            palette_unsynced: true,
+        }
+    }
+
+    /// Bring `target` up to the frame that just ended: copy the video
+    /// memory written since the last hand-off and swap in the recorded
+    /// lines. Call at the end of each frame in [`RenderMode::Deferred`].
+    pub fn hand_off(&mut self, target: &mut FrameRenderer) {
+        let mut pages = core::mem::take(&mut self.vram_dirty);
+        while pages != 0 {
+            let page = pages.trailing_zeros() as usize;
+            pages &= pages - 1;
+            let range = page * 1024..(page + 1) * 1024;
+            if let (Some(to), Some(from)) = (target.renderer.vram.get_mut(range.clone()), self.renderer.vram.get(range)) {
+                to.copy_from_slice(from);
+            }
+        }
+        if core::mem::take(&mut self.oam_dirty) {
+            target.renderer.oam.copy_from_slice(&self.renderer.oam);
+        }
+        if core::mem::take(&mut self.palette_unsynced) {
+            *target.renderer.palette_ram.0 = *self.renderer.palette_ram.0;
+            self.recording.palette_writes.clear();
+        }
+        core::mem::swap(&mut self.recording, &mut target.frame);
+        target.frame.applied = 0;
+        self.recording.palette_writes.clear();
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: RenderMode) {
+        if mode != self.mode {
+            // A renderer starting now needs the whole palette once.
+            self.palette_unsynced = true;
+        }
+        self.mode = mode;
+    }
+
+    /// Clear palette RAM (the BIOS's RAM reset).
+    pub(crate) fn clear_palette(&mut self) {
+        self.renderer.palette_ram.clear();
+        self.palette_unsynced = true;
+    }
+
+    /// Record a palette write for a deferred renderer.
+    fn log_palette(&mut self, addr: u32, value: u16) {
+        if self.mode == RenderMode::Deferred {
+            let index = ((addr >> 1) & 511) as u16;
+            self.recording.palette_writes.push((self.lines_seen, index, value));
+        }
+    }
+
+    /// The registers for this line, recorded or drawn per the mode.
+    fn draw_line(&mut self) {
+        match self.mode {
+            RenderMode::Inline => {
+                self.renderer.regs = self.regs;
+                self.renderer.render_scanline();
+            }
+            RenderMode::Deferred => {
+                let line = self.regs.vcount;
+                if line == 0 {
+                    self.recording.first_line = self.lines_seen;
+                }
+                if let Some(slot) = self.recording.lines.get_mut(line) {
+                    *slot = self.regs;
+                }
+                self.lines_seen = self.lines_seen.wrapping_add(1);
+            }
+            RenderMode::Skip => {}
+        }
+    }
+
+    #[inline]
+    pub fn write_dispcnt(&mut self, value: u16) {
+        self.regs.dispcnt.write(value);
+    }
+
+    /// Start of object tiles in VRAM: bitmap modes keep the low 80 KiB.
+    fn obj_tiles_start(&self) -> u32 {
+        if self.regs.dispcnt.mode >= 3 { VRAM_OBJ_TILES_START_BITMAP } else { VRAM_OBJ_TILES_START_TEXT }
+    }
+
+    pub fn skip_bios(&mut self) {
+        for affine in &mut self.regs.bg_aff {
+            affine.pa = 0x100;
+            affine.pb = 0;
+            affine.pc = 0;
+            affine.pd = 0x100;
+        }
+    }
+
+    pub fn get_frame_buffer(&self) -> &[u16] {
+        &self.renderer.frame_buffer
+    }
+
+    pub fn initial_event_cycles(&self) -> usize {
+        CYCLES_HDRAW
+    }
+
+    pub fn advance(&mut self) -> VideoTiming {
+        let mut effects = VideoTiming {
+            next_cycles: 0,
+            irq_mask: 0,
+            hblank_dma: false,
+            vblank_dma: false,
+            frame_ready: false,
+        };
+        match self.event {
+            VideoEvent::HDraw => {
+                if self.regs.vcount < DISPLAY_HEIGHT {
+                    self.draw_line();
+                    for bg in &mut self.regs.bg_aff {
+                        bg.internal_x += i32::from(bg.pb);
+                        bg.internal_y += i32::from(bg.pd);
+                    }
+                    effects.hblank_dma = true;
+                }
+                self.dispstat.hblank_flag = true;
+                if self.dispstat.hblank_irq_enable {
+                    effects.irq_mask |= 1 << 1;
+                }
+                self.event = VideoEvent::HBlank;
+                effects.next_cycles = CYCLES_HBLANK;
+            }
+            VideoEvent::HBlank => {
+                self.regs.vcount = (self.regs.vcount + 1) % (DISPLAY_HEIGHT + VBLANK_LINES);
+                self.dispstat.hblank_flag = false;
+                self.dispstat.vcount_flag = self.regs.vcount == self.dispstat.vcount_setting;
+                if self.dispstat.vcount_flag && self.dispstat.vcount_irq_enable {
+                    effects.irq_mask |= 1 << 2;
+                }
+                if self.regs.vcount == DISPLAY_HEIGHT {
+                    self.dispstat.vblank_flag = true;
+                    for bg in &mut self.regs.bg_aff {
+                        (bg.internal_x, bg.internal_y) = (bg.x, bg.y);
+                    }
+                    if self.dispstat.vblank_irq_enable {
+                        effects.irq_mask |= 1;
+                    }
+                    effects.vblank_dma = true;
+                    effects.frame_ready = true;
+                } else if self.regs.vcount == DISPLAY_HEIGHT + VBLANK_LINES - 1 {
+                    self.dispstat.vblank_flag = false;
+                }
+                self.event = VideoEvent::HDraw;
+                effects.next_cycles = CYCLES_HDRAW;
+            }
+        }
+        effects
+    }
+}
+
+impl Renderer {
+    fn new(regs: LineRegisters) -> Self {
+        Renderer {
+            regs,
+            palette_ram: Palette::new(),
+            vram: vec![0; VIDEO_RAM_SIZE].into_boxed_slice(),
+            oam: vec![0; OAM_SIZE].into_boxed_slice(),
+            obj_buffer: Box::new([ObjBufferEntry::default(); DISPLAY_WIDTH]),
+            frame_buffer: vec![0; DISPLAY_WIDTH * DISPLAY_HEIGHT].into_boxed_slice(),
+            row: Box::new([0; DISPLAY_WIDTH]),
+            row_only: false,
+            bg_line: Box::new([[Rgb15::TRANSPARENT; DISPLAY_WIDTH]; 4]),
+            alpha_objects: false,
+            obj_line_masks: None,
+        }
+    }
+
+    /// Start of object tiles in VRAM: bitmap modes keep the low 80 KiB.
+    fn obj_tiles_start(&self) -> u32 {
+        if self.regs.dispcnt.mode >= 3 { VRAM_OBJ_TILES_START_BITMAP } else { VRAM_OBJ_TILES_START_TEXT }
+    }
+
+    /// helper method that reads the palette index from a base address and x + y
+    pub fn read_pixel_index(&mut self, addr: u32, x: u32, y: u32, format: PixelFormat) -> usize {
+        match format {
+            PixelFormat::BPP4 => self.read_pixel_index_bpp4(addr, x, y),
+            PixelFormat::BPP8 => self.read_pixel_index_bpp8(addr, x, y),
+        }
+    }
+
+    #[inline]
+    pub fn read_pixel_index_bpp4(&mut self, addr: u32, x: u32, y: u32) -> usize {
+        let ofs = addr + index2d!(u32, x / 2, y, 4);
+        let ofs = ofs as usize;
+        let byte = self.vram.read_8(ofs as u32);
+        if x & 1 != 0 {
+            (byte >> 4) as usize
+        } else {
+            (byte & 0xf) as usize
+        }
+    }
+
+    #[inline]
+    pub fn read_pixel_index_bpp8(&mut self, addr: u32, x: u32, y: u32) -> usize {
+        let ofs = addr;
+        self.vram.read_8(ofs + index2d!(u32, x, y, 8)) as usize
+    }
+
+    #[inline(always)]
+    pub fn get_palette_color(&mut self, index: u32, palette_bank: u32, offset: u32) -> Rgb15 {
+        if index == 0 || (palette_bank != 0 && index.is_multiple_of(16)) {
+            return Rgb15::TRANSPARENT;
+        }
+        Rgb15(self.palette_ram.color(((offset + 2 * index + 0x20 * palette_bank) >> 1) as usize))
+    }
+
+    #[inline]
+    pub(super) fn obj_buffer_get(&self, x: usize) -> &ObjBufferEntry {
+        &self.obj_buffer[x]
+    }
+
+    #[inline]
+    pub(super) fn obj_buffer_get_mut(&mut self, x: usize) -> &mut ObjBufferEntry {
+        &mut self.obj_buffer[x]
+    }
+
+    pub fn get_ref_point(&self, bg: usize) -> Point {
+        assert!(bg == 2 || bg == 3);
+        (
+            self.regs.bg_aff[bg - 2].internal_x,
+            self.regs.bg_aff[bg - 2].internal_y,
+        )
+    }
+
+    fn render_scanline(&mut self) {
+        if self.regs.dispcnt.force_blank {
+            output_row(&mut self.frame_buffer, &mut self.row, self.row_only, self.regs.vcount).fill(Rgb15::WHITE.0);
+            return;
+        }
+
+        if self.regs.dispcnt.enable_obj {
+            self.obj_buffer.fill(ObjBufferEntry::default());
+            stage!(0, self.render_objs());
+        }
+        let affine = &self.regs.bg_aff[0];
+        if self.regs.dispcnt.mode == 3
+            && self.regs.dispcnt.enable_bg[2]
+            && !self.regs.dispcnt.enable_obj
+            && !self.regs.dispcnt.is_using_windows()
+            && self.regs.bldcnt.mode == BlendMode::BldNone
+            && affine.pa == 0x100
+            && affine.pc == 0
+            && affine.internal_x == 0
+            && (0..DISPLAY_HEIGHT as i32).contains(&(affine.internal_y >> 8))
+        {
+            let source = (affine.internal_y as usize >> 8) * DISPLAY_WIDTH * 2;
+            let row = &self.vram[source..source + DISPLAY_WIDTH * 2];
+            for (pixel, bytes) in output_row(&mut self.frame_buffer, &mut self.row, self.row_only, self.regs.vcount)
+                .iter_mut()
+                .zip(row.as_chunks::<2>().0)
+            {
+                *pixel = u16::from_le_bytes(*bytes) & 0x7fff;
+            }
+            return;
+        }
+        match self.regs.dispcnt.mode {
+            0 if self.priority_only() => stage!(1, self.paint_scanline()),
+            0 => stage!(3, self.blend_scanline()),
+            1 => {
+                if self.regs.dispcnt.enable_bg[2] {
+                    stage!(2, self.render_aff_bg(2));
+                }
+                if self.regs.dispcnt.enable_bg[1] {
+                    stage!(1, self.render_reg_bg(1));
+                }
+                if self.regs.dispcnt.enable_bg[0] {
+                    stage!(1, self.render_reg_bg(0));
+                }
+                stage!(3, self.finalize_scanline(0, 2));
+            }
+            2 => {
+                if self.regs.dispcnt.enable_bg[3] {
+                    stage!(2, self.render_aff_bg(3));
+                }
+                if self.regs.dispcnt.enable_bg[2] {
+                    stage!(2, self.render_aff_bg(2));
+                }
+                stage!(3, self.finalize_scanline(2, 3));
+            }
+            3 => {
+                stage!(4, self.render_mode3(2));
+                stage!(3, self.finalize_scanline(2, 2));
+            }
+            4 => {
+                stage!(4, self.render_mode4(2));
+                stage!(3, self.finalize_scanline(2, 2));
+            }
+            5 => {
+                stage!(4, self.render_mode5(2));
+                stage!(3, self.finalize_scanline(2, 2));
+            }
+            _ => self.finalize_scanline(1, 0),
+        }
+        // self.mosaic_sfx();
+    }
+
+}
+
+impl BusIO for Gpu {
+    fn read_8(&mut self, addr: Addr) -> u8 {
+        let page = (addr >> 24) as usize;
+        match page {
+            PAGE_PALRAM => self.renderer.palette_ram.read_8(addr & 0x3ff),
+            PAGE_VRAM => {
+                // complicated
+                let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
+                if ofs >= 0x18000 {
+                    ofs -= 0x8000;
+                }
+                self.renderer.vram.read_8(ofs)
+            }
+            PAGE_OAM => self.renderer.oam.read_8(addr & 0x3ff),
+            _ => unreachable!(),
+        }
+    }
+
+    fn write_16(&mut self, addr: Addr, value: u16) {
+        let page = (addr >> 24) as usize;
+        match page {
+            PAGE_PALRAM => {
+                self.log_palette(addr, value);
+                self.renderer.palette_ram.write_16(addr & 0x3fe, value)
+            }
+            PAGE_VRAM => {
+                let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
+                if ofs >= 0x18000 {
+                    ofs -= 0x8000;
+                }
+                self.vram_dirty |= 1 << (ofs >> 10);
+                self.renderer.vram.write_16(ofs, value)
+            }
+            PAGE_OAM => {
+                self.oam_dirty = true;
+                self.renderer.oam.write_16(addr & 0x3fe, value)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn write_8(&mut self, addr: Addr, value: u8) {
+        fn expand_value(value: u8) -> u16 {
+            (value as u16) * 0x101
+        }
+
+        let page = (addr >> 24) as usize;
+        match page {
+            PAGE_PALRAM => {
+                self.log_palette(addr, expand_value(value));
+                self.renderer.palette_ram.write_16(addr & 0x3fe, expand_value(value))
+            }
+            PAGE_VRAM => {
+                let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
+                if ofs >= 0x18000 {
+                    ofs -= 0x8000;
+                }
+                if ofs < self.obj_tiles_start() {
+                    self.vram_dirty |= 1 << (ofs >> 10);
+                    self.renderer.vram.write_16(ofs & !1, expand_value(value));
+                }
+            }
+            PAGE_OAM => { /* OAM can't be written with 8bit store */ }
+            _ => unreachable!(),
+        };
+    }
+}

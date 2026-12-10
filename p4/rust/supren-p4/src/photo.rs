@@ -50,6 +50,37 @@ pub static GALLERY: Mutex<CriticalSectionRawMutex, RefCell<Gallery>> =
     Mutex::new(RefCell::new(Gallery { prev: None, current: None, next: None, prev_index: 0, next_index: 0, index: 0, count: 0, jump_to: None }));
 /// The renderer rotated or cleared slots: the service refills them.
 pub static GALLERY_CHANGED: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> = embassy_sync::signal::Signal::new();
+/// Set while an emulator needs the memory: the renderer frees the decoded
+/// photos and the service does not refill them until `resume`.
+static RELEASE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn releasing() -> bool {
+    RELEASE.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// Before an emulator allocates its ROM: have the renderer free the three
+/// screen-sized photos (about 1.2 MiB each) and wait until it has.
+pub async fn release_for_game() {
+    RELEASE.store(true, core::sync::atomic::Ordering::Release);
+    for _ in 0..100 {
+        let empty = GALLERY.lock(|g| {
+            let g = g.borrow();
+            g.prev.is_none() && g.current.is_none() && g.next.is_none()
+        });
+        if empty {
+            return;
+        }
+        embassy_time::Timer::after(embassy_time::Duration::from_millis(10)).await;
+    }
+    warn!("photo: pictures still held after 1 s");
+}
+
+/// The emulator is done: photos may load again.
+pub fn resume() {
+    RELEASE.store(false, core::sync::atomic::Ordering::Release);
+    GALLERY_CHANGED.signal(());
+}
+
 /// Bumped whenever a slot is filled, so a still screen redraws only then.
 pub static GENERATION: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
@@ -223,7 +254,7 @@ pub async fn run(fs: &'static FatFs) {
         let want = GALLERY.lock(|g| {
             let g = g.borrow();
             let indexed = names.get(..count).unwrap_or(&[]);
-            if g.count == 0 || g.jump_to.is_some() {
+            if g.count == 0 || g.jump_to.is_some() || releasing() {
                 return None;
             }
             if g.current.is_none() && names.get(g.index).is_some_and(|name| !name.failed) {
@@ -274,7 +305,7 @@ pub async fn run(fs: &'static FatFs) {
                     Slot::Next => (neighbor(indexed, g.index, true), g.next.is_none()),
                     Slot::Prev => (neighbor(indexed, g.index, false), g.prev.is_none()),
                 };
-                if expected != Some(index) || g.jump_to.is_some() || !empty {
+                if expected != Some(index) || g.jump_to.is_some() || !empty || releasing() {
                     return image;
                 }
                 match slot {

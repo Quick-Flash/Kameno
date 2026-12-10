@@ -90,7 +90,11 @@ impl GamepadLayout {
             logical_min: 0,
             logical_max: 0,
         };
-        let mut layout = Self { elements: [empty; MAX_ELEMENTS], len: 0, uses_report_ids: false };
+        let mut layout = Self {
+            elements: [empty; MAX_ELEMENTS],
+            len: 0,
+            uses_report_ids: false,
+        };
 
         let mut globals = Globals::default();
         let mut stack = [Globals::default(); 4];
@@ -114,9 +118,14 @@ impl GamepadLayout {
                 3 => 4,
                 n => usize::from(n),
             };
-            let data = descriptor.get(i + 1..i + 1 + size).ok_or(ParseError::Truncated)?;
+            let data = descriptor
+                .get(i + 1..i + 1 + size)
+                .ok_or(ParseError::Truncated)?;
             i += 1 + size;
-            let unsigned = data.iter().rev().fold(0u32, |v, &b| (v << 8) | u32::from(b));
+            let unsigned = data
+                .iter()
+                .rev()
+                .fold(0u32, |v, &b| (v << 8) | u32::from(b));
             let signed = match size {
                 1 => i32::from(unsigned as u8 as i8),
                 2 => i32::from(unsigned as u16 as i16),
@@ -130,10 +139,16 @@ impl GamepadLayout {
                     let constant = unsigned & 0x01 != 0;
                     let variable = unsigned & 0x02 != 0;
                     let id = globals.report_id;
-                    let offset = match offsets.iter_mut().take(offset_count).find(|(r, _)| *r == id) {
+                    let offset = match offsets
+                        .iter_mut()
+                        .take(offset_count)
+                        .find(|(r, _)| *r == id)
+                    {
                         Some((_, o)) => o,
                         None => {
-                            let slot = offsets.get_mut(offset_count).ok_or(ParseError::TooManyReports)?;
+                            let slot = offsets
+                                .get_mut(offset_count)
+                                .ok_or(ParseError::TooManyReports)?;
                             *slot = (id, 0);
                             offset_count += 1;
                             &mut slot.1
@@ -155,7 +170,10 @@ impl GamepadLayout {
                             && globals.report_size <= 32
                             && is_gamepad_usage(page, usage)
                         {
-                            let slot = layout.elements.get_mut(layout.len).ok_or(ParseError::TooManyElements)?;
+                            let slot = layout
+                                .elements
+                                .get_mut(layout.len)
+                                .ok_or(ParseError::TooManyElements)?;
                             *slot = Element {
                                 report_id: id,
                                 bit_offset: *offset as u16,
@@ -184,7 +202,11 @@ impl GamepadLayout {
                 (1, 0x2) => {
                     // A positive maximum with the sign bit set is common
                     // (e.g. 0xFF in one byte); read it unsigned then.
-                    globals.logical_max = if globals.logical_min >= 0 { unsigned as i32 } else { signed };
+                    globals.logical_max = if globals.logical_min >= 0 {
+                        unsigned as i32
+                    } else {
+                        signed
+                    };
                 }
                 (1, 0x7) => globals.report_size = unsigned,
                 (1, 0x8) => {
@@ -207,14 +229,22 @@ impl GamepadLayout {
                     }
                 }
                 (2, 0x0) => {
-                    let page = if size == 4 { (unsigned >> 16) as u16 } else { globals.page };
+                    let page = if size == 4 {
+                        (unsigned >> 16) as u16
+                    } else {
+                        globals.page
+                    };
                     if let Some(slot) = usages.get_mut(usage_count) {
                         *slot = (page, unsigned as u16);
                         usage_count += 1;
                     }
                 }
                 (2, 0x1) => {
-                    let page = if size == 4 { (unsigned >> 16) as u16 } else { globals.page };
+                    let page = if size == 4 {
+                        (unsigned >> 16) as u16
+                    } else {
+                        globals.page
+                    };
                     usage_min = Some((page, unsigned as u16));
                 }
                 (2, 0x2) => usage_max = Some(unsigned as u16),
@@ -247,16 +277,29 @@ impl GamepadLayout {
         let mut buttons = state.buttons;
         let mut dpad = 0u8;
         let mut dpad_seen = false;
-        for e in self.elements.iter().take(self.len).filter(|e| e.report_id == id) {
+        for e in self
+            .elements
+            .iter()
+            .take(self.len)
+            .filter(|e| e.report_id == id)
+        {
             let Some(raw) = extract(payload, e.bit_offset, e.bit_size) else {
                 continue;
             };
             any = true;
-            let value = if e.logical_min < 0 { sign_extend(raw, e.bit_size) } else { raw as i32 };
+            let value = if e.logical_min < 0 {
+                sign_extend(raw, e.bit_size)
+            } else {
+                raw as i32
+            };
             match (e.page, e.usage) {
                 (PAGE_BUTTON, n @ 1..=32) => {
                     let bit = 1u32 << (n - 1);
-                    if value != 0 { buttons |= bit } else { buttons &= !bit }
+                    if value != 0 {
+                        buttons |= bit
+                    } else {
+                        buttons &= !bit
+                    }
                 }
                 (PAGE_GENERIC_DESKTOP, USAGE_X) => state.axes[0] = normalize(value, e),
                 (PAGE_GENERIC_DESKTOP, USAGE_Y) => state.axes[1] = normalize(value, e),
@@ -297,10 +340,12 @@ impl GamepadLayout {
 fn is_gamepad_usage(page: u16, usage: u16) -> bool {
     match page {
         PAGE_BUTTON => (1..=32).contains(&usage),
-        PAGE_GENERIC_DESKTOP => matches!(
-            usage,
-            USAGE_X | USAGE_Y | USAGE_Z | USAGE_RX | USAGE_RY | USAGE_RZ | USAGE_HAT
-        ) || (USAGE_DPAD_UP..=USAGE_DPAD_LEFT).contains(&usage),
+        PAGE_GENERIC_DESKTOP => {
+            matches!(
+                usage,
+                USAGE_X | USAGE_Y | USAGE_Z | USAGE_RX | USAGE_RY | USAGE_RZ | USAGE_HAT
+            ) || (USAGE_DPAD_UP..=USAGE_DPAD_LEFT).contains(&usage)
+        }
         _ => false,
     }
 }
@@ -386,6 +431,10 @@ pub struct ButtonMap {
     pub b: u8,
     pub x: u8,
     pub y: u8,
+    /// Left shoulder (GBA L on common DirectInput pads).
+    pub l: u8,
+    /// Right shoulder (GBA R on common DirectInput pads).
+    pub r: u8,
     pub back: u8,
     pub start: u8,
     pub center: u8,
@@ -395,7 +444,17 @@ impl ButtonMap {
     /// 8BitDo pads in DirectInput mode: A=2, B=1, X=4, Y=3, Select=11,
     /// Start=12, Home=13. Other pads need their own map (to be learned
     /// through a "press A" setup screen and stored in settings).
-    pub const DINPUT_8BITDO: Self = Self { a: 2, b: 1, x: 4, y: 3, back: 11, start: 12, center: 13 };
+    pub const DINPUT_8BITDO: Self = Self {
+        a: 2,
+        b: 1,
+        x: 4,
+        y: 3,
+        l: 4,
+        r: 3,
+        back: 11,
+        start: 12,
+        center: 13,
+    };
 }
 
 /// Logical buttons for Supren's games (`supren_games::input::RawButtons`).
@@ -410,6 +469,8 @@ pub struct LogicalButtons {
     pub b: bool,
     pub x: bool,
     pub y: bool,
+    pub l: bool,
+    pub r: bool,
     pub start: bool,
     pub back: bool,
 }
@@ -427,6 +488,8 @@ impl GamepadState {
             b: self.button(map.b),
             x: self.button(map.x),
             y: self.button(map.y),
+            l: self.button(map.l),
+            r: self.button(map.r),
             start: self.button(map.start),
             back: self.button(map.back),
         }
@@ -536,23 +599,46 @@ mod tests {
 
     #[test]
     fn keyboard_is_not_a_gamepad() {
-        let desc: &[u8] = &[0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0xC0];
-        assert_eq!(GamepadLayout::parse(desc).unwrap_err(), ParseError::NotAGamepad);
+        let desc: &[u8] = &[
+            0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x75, 0x01,
+            0x95, 0x08, 0x81, 0x02, 0xC0,
+        ];
+        assert_eq!(
+            GamepadLayout::parse(desc).unwrap_err(),
+            ParseError::NotAGamepad
+        );
     }
 
     #[test]
     fn truncated_descriptor() {
-        assert_eq!(GamepadLayout::parse(&[0x26, 0xFF]).unwrap_err(), ParseError::Truncated);
+        assert_eq!(
+            GamepadLayout::parse(&[0x26, 0xFF]).unwrap_err(),
+            ParseError::Truncated
+        );
     }
 
     #[test]
     fn logical_mapping() {
         let layout = GamepadLayout::parse(GENERIC).unwrap();
         let mut s = GamepadState::default();
-        layout.decode(&[0x80, 0x80, 0x80, 0x80, 0x0F, 0b0000_0010, 0b0000_1000], &mut s);
+        layout.decode(
+            &[0x80, 0x80, 0x80, 0x80, 0x0F, 0b0000_0010, 0b0000_1000],
+            &mut s,
+        );
         let b = s.logical(&ButtonMap::DINPUT_8BITDO);
         assert!(b.a); // button 2
         assert!(b.start); // button 12
         assert!(!b.b);
+    }
+
+    #[test]
+    fn directinput_x_y_are_gba_shoulders() {
+        let s = GamepadState {
+            buttons: (1 << 3) | (1 << 2),
+            ..GamepadState::default()
+        };
+        let b = s.logical(&ButtonMap::DINPUT_8BITDO);
+        assert!(b.l);
+        assert!(b.r);
     }
 }

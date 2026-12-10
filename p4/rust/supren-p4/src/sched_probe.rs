@@ -42,12 +42,12 @@ static SPIN_POLLS: [[AtomicU32; CORES]; SPINNERS] = [
 static SPIN_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub fn spawn(spawner: Spawner) {
-    spawner.spawn(report().unwrap());
-    spawner.spawn(ping().unwrap());
-    spawner.spawn(pong().unwrap());
-    spawner.spawn(load_phases().unwrap());
+    crate::task_stats::spawn(spawner, "report", report().unwrap());
+    crate::task_stats::spawn(spawner, "ping", ping().unwrap());
+    crate::task_stats::spawn(spawner, "pong", pong().unwrap());
+    crate::task_stats::spawn(spawner, "load_phases", load_phases().unwrap());
     for id in 0..SPINNERS {
-        spawner.spawn(spinner(id).unwrap());
+        crate::task_stats::spawn(spawner, if id == 0 { "spinner_0" } else { "spinner_1" }, spinner(id).unwrap());
     }
 }
 

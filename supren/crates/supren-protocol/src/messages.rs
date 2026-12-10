@@ -112,7 +112,14 @@ pub enum MessageType {
     FileDeleteReq = 0xBB,
     /// Payload: [status:u8]
     FileDeleteResp = 0xBC,
-    // 0xBE-0xBF reserved for future file-management messages.
+    /// Write part of a file, in order. Payload: postcard `FileUploadBody`.
+    /// The chunk at offset 0 creates the file (replacing one of that name);
+    /// the chunk that reaches `total` stores it. Devices that do not support
+    /// uploads answer `Error(UnknownMessage)`.
+    FileUploadReq = 0xBD,
+    /// Payload: [status:u8], sent once the chunk is accepted.
+    FileUploadResp = 0xBE,
+    // 0xBF reserved for future file-management messages.
     /// Reboot into mass-storage boot mode: the SD card mounts as a normal
     /// USB drive on the host. No payload.
     EnterMassStorageReq = 0xD0,
@@ -186,6 +193,8 @@ impl MessageType {
             0xB2 => Some(Self::FileListDone),
             0xBB => Some(Self::FileDeleteReq),
             0xBC => Some(Self::FileDeleteResp),
+            0xBD => Some(Self::FileUploadReq),
+            0xBE => Some(Self::FileUploadResp),
             0xD0 => Some(Self::EnterMassStorageReq),
             0xD1 => Some(Self::EnterMassStorageResp),
             0xD2 => Some(Self::ExitMassStorageReq),

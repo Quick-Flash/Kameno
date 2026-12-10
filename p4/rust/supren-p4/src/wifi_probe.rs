@@ -45,7 +45,7 @@ const AP_SSID: &str = "Supren-Frame";
 const AP_PASSWORD: &str = "supren-photos";
 
 pub fn spawn(spawner: Spawner) {
-    spawner.spawn(wifi_probe().unwrap());
+    crate::task_stats::spawn(spawner, "wifi_probe", wifi_probe().unwrap());
 }
 
 #[embassy_executor::task]
@@ -72,7 +72,7 @@ async fn wifi_probe() {
             Ok(()) => {
                 info!("Wi-Fi: access point {} (password {}), upload page http://{}", AP_SSID, AP_PASSWORD, AP_ADDRESS);
                 set_status(format_args!("Join Wi-Fi \"{}\" ({}) and open http://{}", AP_SSID, AP_PASSWORD, AP_ADDRESS));
-                spawner.spawn(upload_task(true).unwrap());
+                crate::task_stats::spawn(spawner, "upload_ap", upload_task(true).unwrap());
                 crate::start_tcp_protocol(spawner);
                 announce(true, [10, 0, 0, 1]);
             }
@@ -107,7 +107,7 @@ async fn wifi_probe() {
         return;
     }
     // Bluetooth controllers alongside the station.
-    spawner.spawn(controller_task().unwrap());
+    crate::task_stats::spawn(spawner, "controller_task", controller_task().unwrap());
     let mut tcp_started = false;
     loop {
         match wifi.next_event().await {
@@ -125,7 +125,7 @@ async fn wifi_probe() {
                 ));
                 if !tcp_started {
                     crate::start_tcp_protocol(spawner);
-                    spawner.spawn(upload_task(false).unwrap());
+                    crate::task_stats::spawn(spawner, "upload_wifi", upload_task(false).unwrap());
                     tcp_started = true;
                 }
             }

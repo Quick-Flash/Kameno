@@ -16,6 +16,15 @@ extern "C" {
 
 int32_t supren_gfx_init(void);
 /* Blocking hardware fill of a block of an RGB565 picture. */
+/* Blend the fg_w x fg_h block at column fg_x of fg (fg_pic_w wide, RGB565,
+ * black = transparent) at half opacity over the block at (x, y) of buf, in
+ * place. Blocks until done. */
+int32_t supren_gfx_blend_half_keyed_rgb565(uint16_t *buf, uint32_t buf_bytes, uint32_t pic_w, uint32_t pic_h,
+                                          uint32_t x, uint32_t y, const uint16_t *fg, uint32_t fg_pic_w,
+                                          uint32_t fg_x, uint32_t fg_w, uint32_t fg_h);
+/* Microseconds spent in cache write-back and in PPA operations since the
+ * last call (then reset). */
+void supren_gfx_take_times(uint32_t *sync_us, uint32_t *ppa_us);
 int32_t supren_gfx_fill_rgb565(uint16_t *buf, uint32_t buf_bytes, uint32_t pic_w, uint32_t pic_h,
                                uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t color);
 

@@ -13,14 +13,21 @@ description = "Supren firmware for ESP32-P4 HMI panels (Rust side, linked into E
 crate-type = ["staticlib"]
 
 [features]
+# Translate GBA ARM/Thumb code to RISC-V (supren-gba `jit`; executable PSRAM).
+gba-jit = ["supren-gba/jit"]
 # Replace the app with the scheduler measurement probe (sched_probe.rs).
 sched-probe = []
+# Boot a local test ROM for serial performance tests.
+gba-probe = []
 # Development: on the first boot with this build, stage the running image
 # through the upload path and install it with the rescue app (update.rs).
 update-selftest = []
+# Development: log a PC-sample histogram every ten seconds (pc_profile.rs).
+pc-profile = []
 
 [dependencies]
 app-image = { path = "../app-image" }
+frame-ui = { path = "../frame-ui" }
 frame-beacon = { path = "../frame-beacon" }
 image-meta = { path = "../image-meta" }
 # PNG photos copied to the card by hand (software decode; JPEG is hardware).
@@ -30,6 +37,8 @@ platform-idf = { path = "../platform-idf" }
 hid-gamepad = { path = "../hid-gamepad" }
 # Shared with the RP2350 firmware.
 supren-math = { path = "../../../supren/crates/supren-math" }
+supren-gba = { path = "../supren-gba" }
+supren-pico8 = { path = "../supren-pico8" }
 supren-gb = { path = "../../../supren/crates/supren-gb" }
 supren-protocol = { path = "../../../supren/crates/supren-protocol" }
 frame-settings = { path = "../frame-settings" }
@@ -38,7 +47,7 @@ heapless = "0.9.2"
 critical-section = { workspace = true }
 embedded-storage-async = { workspace = true }
 supren-nes = { path = "../../../supren/crates/supren-nes", default-features = false, features = ["mapper-all"] }
-embassy-executor = { workspace = true }
+embassy-executor = { workspace = true, features = ["trace"] }
 embassy-futures = "0.1.2"
 embassy-sync = { workspace = true }
 embassy-time = { workspace = true }

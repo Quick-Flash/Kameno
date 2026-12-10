@@ -59,6 +59,29 @@ extern "C" fn supren_display_vsync() {
     VSYNC.signal(());
 }
 
+/// A block of a foreground picture (`fg`, `fg_pic_w` wide, black
+/// transparent) to blend at half opacity at `x, y`: its `w x h` block at
+/// column `fg_x`, row `y`.
+#[derive(Clone, Copy)]
+pub struct Blend {
+    pub fg: *const u16,
+    pub fg_pic_w: u32,
+    pub x: u32,
+    pub fg_x: u32,
+    pub w: u32,
+    pub y: u32,
+    pub h: u32,
+}
+
+impl Blend {
+    pub const EMPTY: Self = Self { fg: core::ptr::null(), fg_pic_w: 0, x: 0, fg_x: 0, w: 0, y: 0, h: 0 };
+}
+
+/// Microseconds the PPA spent in offloaded scaled blits and blends (the
+/// I/O thread's view, without queueing), for display statistics.
+pub static PPA_SCALE_US: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static PPA_BLEND_US: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// Frames scanned out since boot (panel refreshes, not renders).
 pub fn scanout_frames() -> u32 {
     FRAMES.load(Ordering::Relaxed)
@@ -188,6 +211,11 @@ impl FrameBuffer<'_> {
         self.pixels.get_mut(start..start + usize::from(self.width))
     }
 
+    /// RGB565 storage and its row stride in pixels.
+    pub fn pixels_mut(&mut self) -> (&mut [u16], usize) {
+        (self.pixels, self.stride)
+    }
+
     /// Raw pixels, for copies that run while this borrow is held.
     pub fn as_mut_ptr(&mut self) -> *mut u16 {
         self.pixels.as_mut_ptr()
@@ -254,6 +282,121 @@ impl FrameBuffer<'_> {
     /// `x, y`, using the PPA.
     pub fn blit_scaled(&mut self, image: &crate::gfx::Image, x: u32, y: u32, scale: f32) -> bool {
         self.blit_region_scaled(image, crate::gfx::Region::whole(image), x, y, scale)
+    }
+
+    /// [`Self::blit_scaled`] on the I/O thread. The PPA driver blocks
+    /// until the transfer finishes; there it holds up only that thread, so
+    /// this core's executor keeps running other tasks meanwhile.
+    pub async fn blit_scaled_offloaded(&mut self, image: &crate::gfx::Image, x: u32, y: u32, scale: f32) -> bool {
+        struct Target(*mut u16, u32, u32);
+        struct Source(*const crate::gfx::Image);
+        // SAFETY: both borrows outlive the call, which completes before
+        // this function returns; nothing else touches them meanwhile.
+        unsafe impl Send for Target {}
+        unsafe impl Send for Source {}
+        if self.stride != usize::from(self.width) {
+            return false;
+        }
+        let target = Target(self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height));
+        let source = Source(image);
+        crate::offload::run(move || {
+            let (target, source) = (target, source);
+            let start = crate::now_us();
+            // SAFETY: see above; `pixels` is the whole aligned frame buffer.
+            let ok = unsafe {
+                let image = &*source.0;
+                crate::gfx::blit_region_scaled_raw(image, crate::gfx::Region::whole(image), target.0, target.1, target.2, x, y, scale)
+            };
+            PPA_SCALE_US.fetch_add(crate::now_us().wrapping_sub(start) as u32, Ordering::Relaxed);
+            ok
+        })
+        .await
+    }
+
+    /// Blend blocks of `fg` (`fg_pic_w` wide, black transparent) at half
+    /// opacity over this buffer, on the PPA from the I/O thread: each block
+    /// is (destination x, source column, width, first row, rows), at the
+    /// same rows in both. False if the PPA rejected one (blocks before it
+    /// are done).
+    pub async fn blend_half_keyed_offloaded(&mut self, fg: &[u16], fg_pic_w: u32, blocks: &[(u32, u32, u32, u32, u32)]) -> bool {
+        struct Target(*mut u16, u32, u32);
+        struct Source(*const u16);
+        // SAFETY: both borrows outlive the call, which completes before
+        // this function returns; nothing else touches them meanwhile.
+        unsafe impl Send for Target {}
+        unsafe impl Send for Source {}
+        if self.stride != usize::from(self.width) || fg_pic_w == 0 || blocks.len() > 4 {
+            return false;
+        }
+        let rows = ((fg.len() / fg_pic_w as usize) as u32).min(u32::from(self.height));
+        if blocks.iter().any(|&(_, _, _, y, h)| y + h > rows) {
+            return false;
+        }
+        let target = Target(self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height));
+        let source = Source(fg.as_ptr());
+        let mut list = [(0u32, 0u32, 0u32, 0u32, 0u32); 4];
+        list[..blocks.len()].copy_from_slice(blocks);
+        let count = blocks.len();
+        crate::offload::run(move || {
+            let (target, source) = (target, source);
+            let start = crate::now_us();
+            let ok = list[..count].iter().all(|&(x, fg_x, w, y, h)| {
+                // SAFETY: row `y` lies inside `fg` (checked above).
+                let pixels = unsafe { source.0.add((y * fg_pic_w) as usize) };
+                let fg = crate::gfx::Foreground { pixels, pic_w: fg_pic_w, x: fg_x, w, h };
+                // SAFETY: see above; `pixels` is the whole aligned frame buffer.
+                unsafe { crate::gfx::blend_half_keyed_raw(target.0, target.1, target.2, x, y, fg) }
+            });
+            PPA_BLEND_US.fetch_add(crate::now_us().wrapping_sub(start) as u32, Ordering::Relaxed);
+            ok
+        })
+        .await
+    }
+
+    /// [`Self::blit_scaled_offloaded`], then blend `blends` over the result,
+    /// all in one job on the I/O thread (one hand-off per frame instead of
+    /// one per operation). False if the PPA rejected the blit or a blend.
+    pub async fn blit_scaled_blended_offloaded(
+        &mut self,
+        image: &crate::gfx::Image,
+        x: u32,
+        y: u32,
+        scale: f32,
+        blends: &[Blend],
+    ) -> bool {
+        struct Job(*mut u16, u32, u32, *const crate::gfx::Image, [Blend; 8], usize);
+        // SAFETY: every borrow outlives the call, which completes before
+        // this function returns; nothing else touches them meanwhile.
+        unsafe impl Send for Job {}
+        if self.stride != usize::from(self.width) || blends.len() > 8 {
+            return false;
+        }
+        let mut list = [Blend::EMPTY; 8];
+        list[..blends.len()].copy_from_slice(blends);
+        let job = Job(self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height), image, list, blends.len());
+        crate::offload::run(move || {
+            let job = job;
+            let (target, width, height) = (job.0, job.1, job.2);
+            let start = crate::now_us();
+            // SAFETY: see above; `target` is the whole aligned frame buffer.
+            let scaled = unsafe {
+                let image = &*job.3;
+                crate::gfx::blit_region_scaled_raw(image, crate::gfx::Region::whole(image), target, width, height, x, y, scale)
+            };
+            let blended_at = crate::now_us();
+            PPA_SCALE_US.fetch_add(blended_at.wrapping_sub(start) as u32, Ordering::Relaxed);
+            let ok = scaled
+                && job.4[..job.5].iter().all(|blend| {
+                    // SAFETY: the caller's blocks lie inside their pictures.
+                    let pixels = unsafe { blend.fg.add((blend.y * blend.fg_pic_w) as usize) };
+                    let fg = crate::gfx::Foreground { pixels, pic_w: blend.fg_pic_w, x: blend.fg_x, w: blend.w, h: blend.h };
+                    // SAFETY: as above.
+                    unsafe { crate::gfx::blend_half_keyed_raw(target, width, height, blend.x, blend.y, fg) }
+                });
+            PPA_BLEND_US.fetch_add(crate::now_us().wrapping_sub(blended_at) as u32, Ordering::Relaxed);
+            ok
+        })
+        .await
     }
 
     /// [`Self::blit_scaled`] of only `region` of `image`.

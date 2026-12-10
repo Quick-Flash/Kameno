@@ -1,0 +1,472 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! The sound synthesizer: four channels playing sound effects from cart
+//! memory, and the music sequencer that starts them.
+//!
+//! Sound effects are 68 bytes at 0x3200: 32 notes of 16 bits (pitch 0-5,
+//! waveform 6-8, volume 9-11, effect 12-14, custom instrument 15), then
+//! editor mode, speed, loop start and loop end. Music patterns are four
+//! bytes at 0x3100: an sfx per channel (bit 6 disables it), with the loop
+//! start, loop end and stop flags in bit 7 of the first three.
+
+use crate::fix::Fix;
+
+pub const SAMPLE_RATE: u32 = 22050;
+/// Samples per note at speed 1.
+const SAMPLES_PER_TICK: u32 = 183;
+const SFX: usize = 0x3200;
+const MUSIC: usize = 0x3100;
+
+#[derive(Clone, Copy, Default)]
+struct Note {
+    pitch: u8,
+    waveform: u8,
+    volume: f32,
+    effect: u8,
+}
+
+impl Note {
+    fn read(memory: &[u8], sfx: usize, index: usize) -> Note {
+        let at = SFX + sfx * 68 + index * 2;
+        let bits = u16::from(memory[at]) | u16::from(memory[at + 1]) << 8;
+        Note {
+            pitch: (bits & 63) as u8,
+            waveform: (bits >> 6 & 7) as u8,
+            volume: f32::from((bits >> 9 & 7) as u8) / 7.0,
+            effect: (bits >> 12 & 7) as u8,
+        }
+    }
+}
+
+fn fill_notes(memory: &[u8], sfx: usize, notes: &mut [Note; 32]) {
+    for (index, note) in notes.iter_mut().enumerate() {
+        *note = Note::read(memory, sfx, index);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct SfxParams {
+    note_length: u32,
+    loop_start: usize,
+    loop_end: usize,
+}
+
+fn read_sfx_params(memory: &[u8], sfx: usize) -> SfxParams {
+    let base = SFX + sfx * 68;
+    let speed = u32::from(memory[base + 65]).max(1);
+    SfxParams {
+        note_length: speed * SAMPLES_PER_TICK,
+        loop_start: usize::from(memory[base + 66]),
+        loop_end: usize::from(memory[base + 67]),
+    }
+}
+
+/// One channel playing one sound effect.
+#[derive(Clone, Copy, Default)]
+struct Channel {
+    sfx: Option<usize>,
+    /// Note index and samples into it.
+    note: usize,
+    sample: u32,
+    end: usize,
+    /// Oscillator phase in [0, 1) and the previous note (for slides).
+    phase: f32,
+    previous: Note,
+    noise: u32,
+    noise_value: f32,
+    /// Started by the music player, not by `sfx`.
+    from_music: bool,
+    /// `sfx(-2)`: finish without looping again.
+    released: bool,
+    /// The last pitch played and its phase increment per sample.
+    pitch: f32,
+    increment: f32,
+}
+
+#[derive(Default)]
+pub struct Audio {
+    channels: [Channel; 4],
+    pattern: Option<usize>,
+    /// Channels the music may use, and the pattern's progress in samples.
+    music_mask: u8,
+    music_sample: u32,
+    pattern_length: u32,
+    music_volume: f32,
+    fade_step: f32,
+}
+
+impl Audio {
+    /// `sfx(n, channel, offset, length)`: -1 stops, -2 releases a loop;
+    /// channel -1 picks a free channel.
+    pub fn sfx(&mut self, n: i32, channel: i32, offset: i32, length: i32) {
+        if n < 0 {
+            let stop = |c: &mut Channel| {
+                if n == -1 {
+                    c.sfx = None;
+                } else {
+                    // Release: let the effect run to its end without looping.
+                    c.released = true;
+                }
+            };
+            match usize::try_from(channel)
+                .ok()
+                .and_then(|c| self.channels.get_mut(c))
+            {
+                Some(c) => stop(c),
+                None => self
+                    .channels
+                    .iter_mut()
+                    .filter(|c| !c.from_music)
+                    .for_each(stop),
+            }
+            return;
+        }
+        let sfx = (n & 63) as usize;
+        let index = match usize::try_from(channel).ok().filter(|&c| c < 4) {
+            Some(c) => c,
+            None => {
+                // Prefer a channel already playing this effect, then a
+                // free one, then one the music is not using.
+                let free = self
+                    .channels
+                    .iter()
+                    .position(|c| c.sfx == Some(sfx) && !c.from_music);
+                let free = free.or_else(|| self.channels.iter().position(|c| c.sfx.is_none()));
+                let free = free.or_else(|| {
+                    (0..4).find(|&c| self.music_mask >> c & 1 == 0 && !self.channels[c].from_music)
+                });
+                match free {
+                    Some(c) => c,
+                    None => return,
+                }
+            }
+        };
+        let offset = offset.clamp(0, 31) as usize;
+        self.channels[index] = Channel {
+            sfx: Some(sfx),
+            note: offset,
+            end: (offset + length.clamp(0, 32) as usize).min(32),
+            noise: self.channels[index].noise | 1,
+            ..Channel::default()
+        };
+    }
+
+    /// `music(n, fade, mask)`: -1 stops.
+    pub fn music(&mut self, memory: &[u8], n: i32, fade: i32, mask: i32) {
+        if n < 0 {
+            if fade > 0 {
+                self.fade_step = -1.0 / (fade as f32 * SAMPLE_RATE as f32 / 1000.0);
+            } else {
+                self.stop_music();
+            }
+            return;
+        }
+        self.music_mask = if mask == 0 { 15 } else { mask as u8 & 15 };
+        self.music_volume = if fade > 0 { 0.0 } else { 1.0 };
+        self.fade_step = if fade > 0 {
+            1.0 / (fade as f32 * SAMPLE_RATE as f32 / 1000.0)
+        } else {
+            0.0
+        };
+        self.start_pattern(memory, (n & 63) as usize);
+    }
+
+    fn stop_music(&mut self) {
+        self.pattern = None;
+        for channel in &mut self.channels {
+            if channel.from_music {
+                channel.sfx = None;
+                channel.from_music = false;
+            }
+        }
+    }
+
+    fn start_pattern(&mut self, memory: &[u8], pattern: usize) {
+        self.pattern = Some(pattern);
+        self.music_sample = 0;
+        let bytes = &memory[MUSIC + pattern * 4..MUSIC + pattern * 4 + 4];
+        let mut length = None;
+        let mut longest = 0;
+        for (index, &byte) in bytes.iter().enumerate() {
+            let channel = &mut self.channels[index];
+            if channel.from_music {
+                channel.sfx = None;
+                channel.from_music = false;
+            }
+            if byte & 0x40 != 0 {
+                continue;
+            }
+            let sfx = usize::from(byte & 63);
+            let speed = u32::from(memory[SFX + sfx * 68 + 65]).max(1);
+            let (loop_start, loop_end) = (memory[SFX + sfx * 68 + 66], memory[SFX + sfx * 68 + 67]);
+            let duration = speed * SAMPLES_PER_TICK * 32;
+            longest = longest.max(duration);
+            // The pattern lasts as long as its first channel that does not loop.
+            if length.is_none() && loop_end <= loop_start {
+                length = Some(duration);
+            }
+            *channel = Channel {
+                sfx: Some(sfx),
+                end: 32,
+                from_music: true,
+                noise: channel.noise | 1,
+                ..Channel::default()
+            };
+        }
+        self.pattern_length = length.unwrap_or(longest).max(SAMPLES_PER_TICK);
+    }
+
+    /// Advance the music to its next pattern at the end of this one.
+    fn next_pattern(&mut self, memory: &[u8]) {
+        let Some(pattern) = self.pattern else { return };
+        let flags = |p: usize, i: usize| memory[MUSIC + p * 4 + i] & 0x80 != 0;
+        if flags(pattern, 2) {
+            self.stop_music();
+            return;
+        }
+        let next = if flags(pattern, 1) {
+            // Back to the nearest loop start at or before this pattern.
+            (0..=pattern).rev().find(|&p| flags(p, 0)).unwrap_or(0)
+        } else if pattern + 1 < 64 {
+            pattern + 1
+        } else {
+            self.stop_music();
+            return;
+        };
+        // An empty pattern (all channels off) ends the music.
+        if (0..4).all(|i| memory[MUSIC + next * 4 + i] & 0x40 != 0) {
+            self.stop_music();
+            return;
+        }
+        self.start_pattern(memory, next);
+    }
+
+    pub fn channel_sfx(&self, channel: usize) -> Fix {
+        Fix::from_int(
+            self.channels
+                .get(channel)
+                .and_then(|c| c.sfx)
+                .map_or(-1, |s| s as i32),
+        )
+    }
+
+    pub fn channel_note(&self, channel: usize) -> Fix {
+        Fix::from_int(
+            self.channels
+                .get(channel)
+                .filter(|c| c.sfx.is_some())
+                .map_or(-1, |c| c.note as i32),
+        )
+    }
+
+    pub fn music_pattern(&self) -> Fix {
+        Fix::from_int(self.pattern.map_or(-1, |p| p as i32))
+    }
+
+    /// Mix `out.len()` mono samples at [`SAMPLE_RATE`].
+    pub fn render(&mut self, memory: &[u8], out: &mut [i16]) {
+        if out.is_empty() {
+            return;
+        }
+        let mut cached_sfx = [None; 4];
+        let mut notes = [[Note::default(); 32]; 4];
+        let mut params = [SfxParams::default(); 4];
+        for index in 0..4 {
+            if let Some(sfx) = self.channels[index].sfx {
+                fill_notes(memory, sfx, &mut notes[index]);
+                params[index] = read_sfx_params(memory, sfx);
+                cached_sfx[index] = Some(sfx);
+            }
+        }
+        for sample in out.iter_mut() {
+            if self.pattern.is_some() && self.fade_step != 0.0 {
+                self.music_volume = (self.music_volume + self.fade_step).clamp(0.0, 1.0);
+                if self.fade_step < 0.0 && self.music_volume <= 0.0 {
+                    self.stop_music();
+                    self.fade_step = 0.0;
+                }
+            }
+            let mut mix = 0.0;
+            for (index, channel) in self.channels.iter_mut().enumerate() {
+                let gain = if channel.from_music {
+                    self.music_volume
+                } else {
+                    1.0
+                };
+                mix += channel.step(params[index], &notes[index]) * gain;
+            }
+            *sample = (mix * 0.25 * 32767.0).clamp(-32767.0, 32767.0) as i16;
+            if self.pattern.is_some() {
+                self.music_sample += 1;
+                if self.music_sample >= self.pattern_length {
+                    self.next_pattern(memory);
+                    for index in 0..4 {
+                        let sfx = self.channels[index].sfx;
+                        if sfx != cached_sfx[index] {
+                            if let Some(sfx) = sfx {
+                                fill_notes(memory, sfx, &mut notes[index]);
+                                params[index] = read_sfx_params(memory, sfx);
+                            } else {
+                                params[index] = SfxParams::default();
+                            }
+                            cached_sfx[index] = sfx;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Frequency of a PICO-8 pitch: 33 is A4, 440 Hz.
+fn frequency(pitch: f32) -> f32 {
+    440.0 * exp2((pitch - 33.0) / 12.0)
+}
+
+fn exp2(x: f32) -> f32 {
+    let whole = x.floor_approx();
+    let fraction = x - whole;
+    // 2^f on [0, 1) by a cubic, max error about 1e-4.
+    let poly = 1.0 + fraction * (0.695_556_2 + fraction * (0.226_173_6 + fraction * 0.078_024_5));
+    poly * f32::from_bits(((whole as i32 + 127).clamp(1, 254) as u32) << 23)
+}
+
+trait FloorApprox {
+    fn floor_approx(self) -> f32;
+}
+
+impl FloorApprox for f32 {
+    fn floor_approx(self) -> f32 {
+        let truncated = self as i32 as f32;
+        if truncated > self {
+            truncated - 1.0
+        } else {
+            truncated
+        }
+    }
+}
+
+impl Channel {
+    /// The next sample of this channel, in [-1, 1].
+    fn step(&mut self, params: SfxParams, notes: &[Note; 32]) -> f32 {
+        if self.sfx.is_none() {
+            return 0.0;
+        }
+        let SfxParams {
+            note_length,
+            loop_start,
+            loop_end,
+        } = params;
+        if self.sample >= note_length {
+            self.sample = 0;
+            self.previous = notes[self.note];
+            self.note += 1;
+            if loop_end > loop_start && self.note >= loop_end && !self.released {
+                self.note = loop_start;
+            }
+            if self.note >= self.end || self.note >= 32 {
+                self.sfx = None;
+                return 0.0;
+            }
+        }
+        let note = notes[self.note];
+        let sample = self.sample;
+        self.sample += 1;
+        if note.volume == 0.0 {
+            return 0.0;
+        }
+        // Only pitch/envelope effects and waveform 7 use note progress.
+        // The other common effects avoid a divide on every sample.
+        let progress = if (1..=5).contains(&note.effect) || note.waveform == 7 {
+            sample as f32 / note_length as f32
+        } else {
+            0.0
+        };
+        let mut pitch = f32::from(note.pitch);
+        let mut volume = note.volume;
+        match note.effect {
+            1 => {
+                let previous = f32::from(self.previous.pitch);
+                pitch = previous + (pitch - previous) * progress;
+            }
+            2 => pitch += 0.25 * triangle(fraction_nonnegative(progress * 8.0)),
+            3 => pitch *= 1.0 - progress,
+            4 => volume *= progress,
+            5 => volume *= 1.0 - progress,
+            6 | 7 => {
+                // Arpeggio over the group of four notes this one is in.
+                let rate = if note.effect == 6 { 4.0 } else { 8.0 };
+                let group = self.note & !3;
+                let step = ((self.sample as f32 / (rate * SAMPLES_PER_TICK as f32)) as usize) & 3;
+                pitch = f32::from(notes[group + step].pitch);
+            }
+            _ => {}
+        }
+        if pitch != self.pitch || self.increment == 0.0 {
+            self.pitch = pitch;
+            self.increment = frequency(pitch) / SAMPLE_RATE as f32;
+        }
+        let increment = self.increment;
+        let previous_phase = self.phase;
+        self.phase = fraction_nonnegative(self.phase + increment);
+        let t = self.phase;
+        let wave = match note.waveform {
+            0 => triangle(t),
+            1 => {
+                // Tilted saw: rises for 7/8 of the period.
+                if t < 0.875 {
+                    t / 0.875 * 2.0 - 1.0
+                } else {
+                    (1.0 - t) / 0.125 * 2.0 - 1.0
+                }
+            }
+            2 => t * 2.0 - 1.0,
+            3 => {
+                if t < 0.5 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
+            4 => {
+                if t < 0.3125 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
+            5 => (triangle(t) + triangle(fraction_nonnegative(t * 2.0)) * 0.5) * 0.66,
+            6 => {
+                // Noise: a new random level each oscillator period.
+                if self.phase < previous_phase || self.noise_value == 0.0 {
+                    self.noise ^= self.noise << 13;
+                    self.noise ^= self.noise >> 17;
+                    self.noise ^= self.noise << 5;
+                    self.noise_value = (self.noise & 0xffff) as f32 / 32768.0 - 1.0;
+                }
+                self.noise_value
+            }
+            _ => (triangle(t) + triangle(fraction_nonnegative(t + progress * 0.25))) * 0.5,
+        };
+        wave * volume * 0.5
+    }
+}
+
+/// Fractional part for the small, nonnegative phase values used by the
+/// oscillators. The callers keep `value` below 8, so truncation is floor and
+/// this avoids the floating remainder helper emitted for `% 1.0`.
+#[inline(always)]
+fn fraction_nonnegative(value: f32) -> f32 {
+    value - (value as u32 as f32)
+}
+
+/// A triangle wave over phase [0, 1), in [-1, 1].
+fn triangle(t: f32) -> f32 {
+    if t < 0.5 {
+        t * 4.0 - 1.0
+    } else {
+        3.0 - t * 4.0
+    }
+}

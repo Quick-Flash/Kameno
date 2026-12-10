@@ -11,6 +11,8 @@
 
 #![no_std]
 
+extern crate alloc;
+
 #[cfg(feature = "sched-probe")]
 mod sched_probe;
 mod board_settings;
@@ -18,13 +20,22 @@ mod chime;
 mod controller;
 mod files;
 mod gameboy;
+mod gba;
 mod game_controls;
 mod library;
 mod nes;
 mod photo;
+mod pictures;
+mod pico8;
+#[cfg(feature = "pc-profile")]
+mod pc_profile;
+#[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
+mod jit_code;
 mod protocol;
 mod screen_demo;
+mod session;
 mod settings_screen;
+mod task_stats;
 mod tasks;
 mod sd_probe;
 mod update;
@@ -48,7 +59,7 @@ pub extern "C" fn supren_core_entry(core: u32) -> ! {
         info!("core 0 worker starting");
         EXECUTOR0
             .init(Executor::new_for_core(0))
-            .run(|spawner| spawner.spawn(boot(spawner).unwrap()))
+            .run(|spawner| crate::task_stats::spawn(spawner, "boot", boot(spawner).unwrap()))
     } else {
         EXECUTOR1.init(Executor::new_for_core(1)).run(|_| {})
     }
@@ -57,18 +68,29 @@ pub extern "C" fn supren_core_entry(core: u32) -> ! {
 #[embassy_executor::task]
 async fn boot(spawner: Spawner) {
     info!("Supren P4 boot on core {}", platform_idf::core_id());
-    spawner.spawn(heartbeat().unwrap());
-    spawner.spawn(load_monitor().unwrap());
+    crate::task_stats::spawn(spawner, "heartbeat", heartbeat().unwrap());
+    crate::task_stats::spawn(spawner, "load_monitor", load_monitor().unwrap());
     #[cfg(feature = "update-selftest")]
     update::selftest::spawn(spawner);
+    #[cfg(feature = "pc-profile")]
+    crate::task_stats::spawn(spawner, "pc_profile", pc_profile::run().unwrap());
     // Settings registry (same storage engine as the RP2350 firmware).
     match tasks::storage::init_storage().await {
         Ok(()) => info!("settings: registry loaded (schema hash {:08x})", board_settings::SCHEMA_HASH),
         Err(e) => log::warn!("settings: storage unavailable ({:?}); using defaults", e),
     }
-    spawner.spawn(storage_task().unwrap());
+    crate::task_stats::spawn(spawner, "storage_task", storage_task().unwrap());
+    if option_env!("SUPREN_BENCH_MUTE").is_some() {
+        let result = board_settings::update_and_queue_global_settings(|settings| {
+            settings.volume = 0;
+            settings.backlight = 5;
+        }).await;
+        if result.is_ok() && tasks::storage::wait_for_flash_queue_empty().await.is_ok() {
+            info!("benchmark settings saved: volume 0%, backlight 5%");
+        }
+    }
     apply_settings();
-    spawner.spawn(settings_watch().unwrap());
+    crate::task_stats::spawn(spawner, "settings_watch", settings_watch().unwrap());
     #[cfg(feature = "sched-probe")]
     sched_probe::spawn(spawner);
     #[cfg(not(feature = "sched-probe"))]
@@ -76,7 +98,7 @@ async fn boot(spawner: Spawner) {
         screen_demo::spawn(spawner);
         sd_probe::spawn(spawner);
         chime::spawn(spawner);
-        spawner.spawn(protocol_task().unwrap());
+        crate::task_stats::spawn(spawner, "protocol_task", protocol_task().unwrap());
         wifi_probe::spawn(spawner);
     }
 }
@@ -97,8 +119,10 @@ async fn protocol_tcp_task() {
 
 /// Start the TCP protocol listener (once Wi-Fi has an address).
 pub(crate) fn start_tcp_protocol(spawner: embassy_executor::Spawner) {
-    spawner.spawn(protocol_tcp_task().unwrap());
+    crate::task_stats::spawn(spawner, "protocol_tcp_task", protocol_tcp_task().unwrap());
 }
+
+static PANEL_CENTI_HZ: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Diagnostics: per-core worker wakes and offload progress every 10 s.
 #[embassy_executor::task]
@@ -107,23 +131,19 @@ async fn heartbeat() {
     unsafe { embassy_executor::raw::release_boot_pin().await };
     use core::sync::atomic::Ordering::Relaxed;
     let mut previous_game_frames = 0;
-    let mut previous_scanouts = platform_idf::board::scanout_frames();
     let mut previous_us = platform_idf::now_us();
     loop {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(10)).await;
         let now_us = platform_idf::now_us();
-        let scanouts = platform_idf::board::scanout_frames();
         // Hundredths of a hertz: 60 Hz games want the panel at 60.0.
-        let scanout_centi_hz = u64::from(scanouts.wrapping_sub(previous_scanouts)) * 100_000_000
-            / now_us.wrapping_sub(previous_us).max(1);
-        let game_frames = gameboy::FRAMES.load(Relaxed).wrapping_add(nes::FRAMES.load(Relaxed));
-        let game_hz = u64::from(game_frames.wrapping_sub(previous_game_frames)) * 1_000_000
+        let scanout_centi_hz = PANEL_CENTI_HZ.load(Relaxed);
+        let game_frames = gameboy::FRAMES.load(Relaxed).wrapping_add(nes::FRAMES.load(Relaxed)).wrapping_add(gba::FRAMES.load(Relaxed)).wrapping_add(pico8::FRAMES.load(Relaxed));
+        let game_centi_hz = u64::from(game_frames.wrapping_sub(previous_game_frames)) * 100_000_000
             / now_us.wrapping_sub(previous_us).max(1);
         previous_game_frames = game_frames;
-        previous_scanouts = scanouts;
         previous_us = now_us;
         info!(
-            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {}.{:02} Hz | game {} fps, worst frame {} us",
+            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {}.{:02} Hz | game {}.{:02} fps, worst frame {} us",
             platform_idf::core_id(),
             platform_idf::executor::sleeps(0),
             platform_idf::executor::sleeps(1),
@@ -131,8 +151,9 @@ async fn heartbeat() {
             platform_idf::offload::IO.started_jobs.load(Relaxed),
             scanout_centi_hz / 100,
             scanout_centi_hz % 100,
-            game_hz,
-            gameboy::FRAME_US_MAX.load(Relaxed).max(nes::FRAME_US_MAX.load(Relaxed)),
+            game_centi_hz / 100,
+            game_centi_hz % 100,
+            gameboy::FRAME_US_MAX.load(Relaxed).max(nes::FRAME_US_MAX.load(Relaxed)).max(gba::FRAME_US_MAX.load(Relaxed)).max(pico8::FRAME_US_MAX.load(Relaxed)),
         );
     }
 }
@@ -145,6 +166,7 @@ async fn load_monitor() {
     unsafe { embassy_executor::raw::release_boot_pin().await };
     use core::sync::atomic::Ordering::Relaxed;
     use platform_idf::executor::idle_us;
+    let mut previous_scanouts = platform_idf::board::scanout_frames();
     let mut last_idle = [idle_us(0), idle_us(1)];
     let mut last_us = platform_idf::now_us();
     loop {
@@ -152,6 +174,11 @@ async fn load_monitor() {
         let now_us = platform_idf::now_us();
         let elapsed = now_us.wrapping_sub(last_us).max(1);
         last_us = now_us;
+        let scanouts = platform_idf::board::scanout_frames();
+        let rate = u64::from(scanouts.wrapping_sub(previous_scanouts)) * 100_000_000 / elapsed;
+        PANEL_CENTI_HZ.store(rate as u32, Relaxed);
+        previous_scanouts = scanouts;
+        task_stats::sample(elapsed);
         for (core, (last, slot)) in last_idle.iter_mut().zip(&protocol::CPU_LOAD_X10).enumerate() {
             let idle = idle_us(core);
             let delta = u64::from(idle.wrapping_sub(*last)).min(elapsed);

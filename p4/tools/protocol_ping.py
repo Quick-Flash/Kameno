@@ -10,6 +10,8 @@ port (USB CDC-ACM) or TCP, to check a device's protocol link.
     protocol_ping.py /dev/ttyACM0 ls /PHOTOS   # also list an SD directory
     protocol_ping.py /dev/ttyACM0 settings     # schema + values (GUI load path)
     protocol_ping.py /dev/ttyACM0 settings slide_seconds=12   # Set, Sync, re-read
+    protocol_ping.py /dev/ttyACM0 upload game.gba   # store a photo, ROM or update
+    protocol_ping.py /dev/ttyACM0 start game.gba    # start a /ROMS game (P4)
 
 Frame: COBS([msg_type, seq, len_lo, len_hi, payload..., crc16_le]) + 0x00,
 CRC-16/CCITT-FALSE; payloads are postcard (varint integers).
@@ -21,11 +23,15 @@ import time
 HELLO_REQ, HELLO_RESP = 0x01, 0x02
 GET_ALL_TELEMETRY_REQ, VALUE_CHUNK, GET_ALL_DONE, ERROR = 0x71, 0x72, 0x73, 0xFF
 FILE_LIST_REQ, FILE_ENTRY, FILE_LIST_DONE = 0xB0, 0xB1, 0xB2
+FILE_UPLOAD_REQ, FILE_UPLOAD_RESP = 0xBD, 0xBE
 GET_SCHEMA_REQ, ENTITY_INFO, SCHEMA_DONE, GROUP_INFO = 0x10, 0x11, 0x12, 0x13
 SET_REQ, SET_RESP, SYNC_REQ, SYNC_RESP = 0x40, 0x41, 0x90, 0x91
 GET_ALL_SETTINGS_REQ, GET_ALL_INSTANCES_REQ, INSTANCE_CONTEXT = 0x70, 0x76, 0x77
 FLAG_UTF8 = 0x01
-TELEMETRY_NAMES = {0x8001: "uptime_ms", 0x8002: "frames", 0x8005: "cpu0_load_x10", 0x8006: "cpu1_load_x10"}
+START_GAME_REQ, START_GAME_RESP = 0xD6, 0xD7
+TELEMETRY_NAMES = {0x8001: "uptime_ms", 0x8002: "frames", 0x8005: "cpu0_load_x10", 0x8006: "cpu1_load_x10",
+                   0x8010: "gba_frames", 0x8011: "gba_emulation_us_avg", 0x8012: "gba_emulation_us_max",
+                   0x8013: "pico8_frames", 0x8014: "pico8_frame_us_avg", 0x8015: "pico8_frame_us_max"}
 
 
 def crc16(data):
@@ -115,6 +121,41 @@ def list_dir(link, path):
         if not has_more:
             return
         start = nxt
+
+
+def upload(link, path):
+    """Send a file in FileUpload chunks with a few acknowledgements outstanding."""
+    import os
+    import re
+    data = open(path, "rb").read()
+    stem, ext = os.path.splitext(os.path.basename(path))
+    # The frame's file-name rules: letters, digits and `.-_ `.
+    name = (re.sub(r"[^A-Za-z0-9._ -]", "_", stem).lstrip(". ") + ext)[-64:].encode()
+    room = 248 - (1 + len(name) + 5 + 5 + 2)
+    # The frame's 2 KiB USB receive pipe holds several frames, so keep a few
+    # chunks in flight; each is acknowledged in order.
+    window = 6
+    start = time.time()
+    sent = acked = seq = 0
+    outstanding = []
+    while acked < len(data):
+        while sent < len(data) and len(outstanding) < window:
+            chunk = data[sent:sent + room]
+            body = (encode_varint(len(name)) + name + encode_varint(len(data)) + encode_varint(sent)
+                    + encode_varint(len(chunk)) + chunk)
+            link.send(frame(FILE_UPLOAD_REQ, seq, body))
+            outstanding.append(len(chunk))
+            sent += len(chunk)
+            seq = (seq + 1) & 0xFF
+        t, _, payload = link.recv_frame(timeout=10)
+        if t != FILE_UPLOAD_RESP:
+            sys.exit(f"upload failed at {acked}: 0x{t:02x} {payload.hex()}")
+        before = acked
+        acked += outstanding.pop(0)
+        if acked >> 20 != before >> 20 or acked == len(data):
+            rate = acked / 1024 / max(time.time() - start, 1e-3)
+            print(f"  {acked // 1024}/{len(data) // 1024} KiB, {rate:.0f} KiB/s", flush=True)
+    print(f"Stored {name.decode()}")
 
 
 def varint(buf, i):
@@ -240,7 +281,8 @@ class Link:
                     return parse(raw)
                 continue
             try:
-                chunk = self.sock.recv(512) if self.sock else self.ser.read(512)
+                # Read what has arrived (at least one byte, or the timeout).
+                chunk = self.sock.recv(512) if self.sock else self.ser.read(max(1, self.ser.in_waiting))
             except socket.timeout:
                 chunk = b""
             self.buf += chunk
@@ -280,6 +322,15 @@ def main():
     if len(sys.argv) > 3 and sys.argv[2] == "ls":
         print(f"{sys.argv[3]}:")
         list_dir(link, sys.argv[3])
+    elif len(sys.argv) > 3 and sys.argv[2] == "upload":
+        upload(link, sys.argv[3])
+    elif len(sys.argv) > 3 and sys.argv[2] == "start":
+        arg = sys.argv[3].encode()
+        link.send(frame(START_GAME_REQ, 5, encode_varint(0) + encode_varint(len(arg)) + arg))
+        t, _, payload = link.recv_frame(timeout=10)
+        if t != START_GAME_RESP or payload != b"\x00":
+            sys.exit(f"start failed: 0x{t:02x} {payload.hex()}")
+        print(f"Started {sys.argv[3]}")
     elif len(sys.argv) > 2 and sys.argv[2] == "settings":
         settings(link, sys.argv[3:])
 

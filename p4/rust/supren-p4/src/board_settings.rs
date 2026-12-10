@@ -16,6 +16,9 @@ extend_registry! {
         slide_seconds: u16 = 8 in 2..=3600,
         /// Show the photo viewer at boot (1) or the status screen (0).
         start_in_photos: u8 = 1 in 0..=1,
+        /// GBA picture between the on-screen controls (1) or full height
+        /// under them (0).
+        gba_fit: u8 = 0 in 0..=1,
     }
     registry {
         hardware_settings: HardwareSettings,

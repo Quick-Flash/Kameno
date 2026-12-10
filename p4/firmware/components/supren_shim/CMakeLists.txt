@@ -3,7 +3,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 idf_component_register(
-    SRCS "supren_shim.c" "supren_gfx.c" "supren_storage.c"
+    SRCS "supren_shim.c" "supren_gfx.c" "supren_storage.c" "supren_profile.c"
     INCLUDE_DIRS "include"
-    REQUIRES esp_timer esp_hw_support esp_mm freertos log heap esp_driver_ppa esp_driver_jpeg esp_partition
+    REQUIRES esp_driver_gptimer esp_timer esp_hw_support esp_mm freertos log heap esp_driver_ppa esp_driver_jpeg esp_partition
 )

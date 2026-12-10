@@ -4,5 +4,5 @@
 
 idf_component_register(
     SRCS "app_main.c"
-    REQUIRES supren_shim supren_rust esp_system
+    REQUIRES supren_shim supren_rust esp_system esp_driver_uart
 )

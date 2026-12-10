@@ -122,7 +122,11 @@ pub fn find_supren_p4_port() -> Option<String> {
         serialport::SerialPortType::UsbPort(info)
             if info.vid == P4_USB_VID
                 && info.pid == P4_USB_PID
-                && (cfg!(windows) || info.product.as_deref().is_some_and(|name| name.contains(P4_USB_PRODUCT))) =>
+                && (cfg!(windows)
+                    || info
+                        .product
+                        .as_deref()
+                        .is_some_and(|name| name.contains(P4_USB_PRODUCT))) =>
         {
             Some(p.port_name)
         }

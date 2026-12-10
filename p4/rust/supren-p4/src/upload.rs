@@ -29,8 +29,8 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 .ok{color:#7c7}.err{color:#e77}
 </style></head><body>
 <h1>Send to the frame</h1>
-<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc) and NES (.nes) ROMs open in the emulator. A signed Supren firmware file (supren_p4.signed.bin) is checked, then installed; the frame restarts.</p>
+<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.bin" multiple></label>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. A signed Supren firmware file (supren_p4.signed.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <script>
@@ -85,7 +85,7 @@ picker.onchange=async()=>{
  for(const file of files){
   const row=document.createElement('div');log.prepend(row);
   try{
-   const photo=!/\.(gbc?|nes|bin)$/i.test(file.name);
+   const photo=!/\.(gbc?|nes|gba|bin)$/i.test(file.name);
    const name=photo&&!/\.jpe?g$/i.test(file.name)
     ? (file.name.replace(/\.[^.]+$/, '')||'Photo')+'.jpg' : file.name;
    row.textContent=file.name+(photo?' · preparing JPEG':' · connecting');
@@ -208,15 +208,10 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
             let name_len = file_name(target, &mut name);
             let kind = crate::files::Kind::of(name.get(..name_len).unwrap_or(&[]));
-            let limit = match kind {
-                Some(crate::files::Kind::Photo) => BODY_MAX,
-                Some(crate::files::Kind::Firmware) => platform_idf::ota::update_capacity() as usize,
-                Some(_) => crate::sd_probe::MAX_ROM as usize,
-                None => 0,
-            };
+            let limit = size_limit(kind);
             if content_length == 0 || content_length > limit {
                 warn!("upload: rejected invalid filename or content length ({})", content_length);
-                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, or NES ROM (up to 8 MiB), or a Supren firmware .bin").await;
+                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, or NES ROM (up to 8 MiB), a GBA ROM (up to 16 MiB), or a Supren firmware .bin").await;
                 return;
             }
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");
@@ -291,6 +286,16 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             let _ = with_timeout(IDLE, stream.write_all(&head.buf[..head.len])).await;
         }
         _ => respond(stream, "404 Not Found", "text/plain", b"not found").await,
+    }
+}
+
+/// The largest accepted upload of `kind`; zero for unsupported files.
+pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
+    match kind {
+        Some(crate::files::Kind::Photo) => BODY_MAX,
+        Some(crate::files::Kind::Firmware) => platform_idf::ota::update_capacity() as usize,
+        Some(kind) => kind.game().map_or(0, |game| game.rom_limit() as usize),
+        None => 0,
     }
 }
 

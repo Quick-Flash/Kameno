@@ -77,7 +77,7 @@ pub mod selftest {
     pub static START: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
     pub fn spawn(spawner: embassy_executor::Spawner) {
-        spawner.spawn(run().unwrap());
+        crate::task_stats::spawn(spawner, "update_selftest", run().unwrap());
     }
 
     #[embassy_executor::task]

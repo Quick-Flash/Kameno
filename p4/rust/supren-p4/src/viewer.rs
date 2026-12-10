@@ -93,8 +93,8 @@ async fn copier(id: usize) {
 }
 
 pub fn spawn_copiers(spawner: Spawner) {
-    spawner.spawn(copier(0).unwrap());
-    spawner.spawn(copier(1).unwrap());
+    crate::task_stats::spawn(spawner, "photo_copier_0", copier(0).unwrap());
+    crate::task_stats::spawn(spawner, "photo_copier_1", copier(1).unwrap());
 }
 
 /// Raw pixel addresses of the gallery's pictures, captured under its lock.

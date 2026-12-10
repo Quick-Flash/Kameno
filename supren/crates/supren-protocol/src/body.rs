@@ -149,6 +149,17 @@ pub struct RenameBody<'a> {
     pub new_path: &'a [u8],
 }
 
+/// `FileUpload`: `data` belongs at `offset` in the `total`-byte file `name`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileUploadBody<'a> {
+    #[serde(borrow)]
+    pub name: &'a [u8],
+    pub total: u32,
+    pub offset: u32,
+    #[serde(borrow)]
+    pub data: &'a [u8],
+}
+
 /// `StartCalibration`: `0` buttons, `1` sticks (see `CalibrationTarget`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalibrationBody {

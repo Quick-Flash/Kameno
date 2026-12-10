@@ -26,3 +26,14 @@ CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
 CONFIG_FREERTOS_HZ=1000
 
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# Quad I/O flash: code that misses the cache refills twice as fast as DIO.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+
+# Statics marked `.ext_ram.bss` (large, zero-initialized, used by one
+# activity) go to PSRAM, leaving internal RAM for the running game.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# 256 KiB L2: both cores and the display share it; internal RAM for it
+# comes from keeping per-game buffers in PSRAM and the session region.
+CONFIG_CACHE_L2_CACHE_256KB=y

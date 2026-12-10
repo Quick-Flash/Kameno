@@ -1,0 +1,107 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+#[derive(Default)]
+pub(crate) struct Timer {
+    reload: u16,
+    counter: u16,
+    control: u16,
+    /// Accumulated master cycles toward the next prescaler tick.
+    phase: u64,
+}
+
+impl Timer {
+    fn prescaler(&self) -> u64 {
+        [1, 64, 256, 1024][usize::from(self.control & 3)]
+    }
+
+    fn enabled(&self) -> bool {
+        self.control & 0x80 != 0
+    }
+
+    fn cascades(&self) -> bool {
+        self.control & 4 != 0
+    }
+
+    pub(crate) fn irq_enabled(&self) -> bool {
+        self.control & 0x40 != 0
+    }
+
+    pub(crate) fn counter(&self) -> u16 {
+        self.counter
+    }
+
+    pub(crate) fn control(&self) -> u16 {
+        self.control
+    }
+
+    pub(crate) fn set_reload(&mut self, value: u16) {
+        self.reload = value;
+    }
+
+    pub(crate) fn set_control(&mut self, index: usize, value: u16) {
+        let previously_enabled = self.enabled();
+        let previous_clock = self.control & 7;
+        self.control = value & if index == 0 { 0xc3 } else { 0xc7 };
+        if !previously_enabled && self.enabled() {
+            self.counter = self.reload;
+        }
+        if !previously_enabled || self.control & 7 != previous_clock {
+            self.phase = 0;
+        }
+    }
+
+    pub(crate) fn cycles_until_overflow(&self) -> Option<u64> {
+        (self.enabled() && !self.cascades())
+            .then(|| (0x1_0000 - u64::from(self.counter)) * self.prescaler() - self.phase)
+    }
+
+    /// Advance by host-independent master cycles and preceding timer overflows.
+    pub(crate) fn advance(&mut self, cycles: u64, preceding_overflows: u64) -> u64 {
+        if !self.enabled() {
+            return 0;
+        }
+        let ticks = if self.cascades() {
+            preceding_overflows
+        } else {
+            let prescaler = self.prescaler();
+            let total = self.phase + cycles;
+            self.phase = total % prescaler;
+            total / prescaler
+        };
+        let first = 0x1_0000 - u64::from(self.counter);
+        if ticks < first {
+            self.counter = self.counter.wrapping_add(ticks as u16);
+            return 0;
+        }
+        let remaining = ticks - first;
+        let period = 0x1_0000 - u64::from(self.reload);
+        self.counter = self.reload + (remaining % period) as u16;
+        1 + remaining / period
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overflow_reloads_and_clocks_a_cascaded_timer() {
+        let mut first = Timer::default();
+        first.set_reload(0xfffe);
+        first.set_control(0, 0xc1);
+        assert_eq!(first.cycles_until_overflow(), Some(128));
+        assert_eq!(first.advance(127, 0), 0);
+        assert_eq!(first.counter(), 0xffff);
+        assert_eq!(first.cycles_until_overflow(), Some(1));
+
+        let mut second = Timer::default();
+        second.set_reload(0xffff);
+        second.set_control(1, 0x84);
+        assert_eq!(second.cycles_until_overflow(), None);
+        assert_eq!(second.advance(1, first.advance(1, 0)), 1);
+        assert_eq!(first.counter(), 0xfffe);
+        assert_eq!(second.counter(), 0xffff);
+    }
+}

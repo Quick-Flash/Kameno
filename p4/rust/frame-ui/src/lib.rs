@@ -124,6 +124,8 @@ pub mod fonts {
 /// A screen-sized RGB565 surface.
 pub struct Canvas<'a> {
     px: &'a mut [u16],
+    stride: usize,
+    clip: Rect,
     pub w: i32,
     pub h: i32,
 }
@@ -131,28 +133,57 @@ pub struct Canvas<'a> {
 impl<'a> Canvas<'a> {
     /// `px` holds `w * h` pixels, row-major.
     pub fn new(px: &'a mut [u16], w: i32, h: i32) -> Self {
-        Canvas { px, w, h }
+        Self::with_stride(px, w, h, w as usize)
+    }
+
+    /// `stride` is the number of pixels between consecutive row starts.
+    pub fn with_stride(px: &'a mut [u16], w: i32, h: i32, stride: usize) -> Self {
+        Self::with_clip_stride(px, w, h, stride, Rect::new(0, 0, w, h))
+    }
+
+    /// Draw in full-surface coordinates while storing only `clip`.
+    ///
+    /// `px` stores the clipped rows separated by `stride` pixels (normally
+    /// `stride == clip.w`); geometry outside the clip is ignored. This lets
+    /// callers rasterize screen-space widgets into compact regions without
+    /// translating layouts.
+    pub fn with_clip_stride(px: &'a mut [u16], w: i32, h: i32, stride: usize, clip: Rect) -> Self {
+        Canvas { px, stride, clip, w, h }
     }
 
     #[inline]
     fn put(&mut self, x: i32, y: i32, c: Color, a: u32) {
-        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+        if x < self.clip.x || y < self.clip.y || x >= self.clip.right() || y >= self.clip.bottom()
+            || x < 0 || y < 0 || x >= self.w || y >= self.h
+        {
             return;
         }
-        if let Some(p) = self.px.get_mut((y * self.w + x) as usize) {
+        let i = (y - self.clip.y) as usize * self.stride + (x - self.clip.x) as usize;
+        if let Some(p) = self.px.get_mut(i) {
             *p = blend(*p, c, a);
         }
     }
 
+    /// `x0..x1` x `y0..y1` limited to the clip and the surface: shapes
+    /// iterate only pixels that can be stored (identical output, less work).
+    #[inline]
+    fn bounds(&self, x0: i32, x1: i32, y0: i32, y1: i32) -> (core::ops::Range<i32>, core::ops::Range<i32>) {
+        let xs = x0.max(self.clip.x).max(0)..x1.min(self.clip.right()).min(self.w);
+        let ys = y0.max(self.clip.y).max(0)..y1.min(self.clip.bottom()).min(self.h);
+        (xs, ys)
+    }
+
     pub fn fill(&mut self, c: Color) {
-        self.px.fill(c);
+        self.fill_rect(Rect::new(0, 0, self.w, self.h), c);
     }
 
     pub fn fill_rect(&mut self, r: Rect, c: Color) {
-        let (x0, x1) = (r.x.max(0), r.right().min(self.w));
-        for y in r.y.max(0)..r.bottom().min(self.h) {
-            let row = (y * self.w) as usize;
-            if let Some(span) = self.px.get_mut(row + x0 as usize..row + x1.max(x0) as usize) {
+        let (x0, x1) = (r.x.max(self.clip.x).max(0), r.right().min(self.clip.right()).min(self.w));
+        for y in r.y.max(self.clip.y).max(0)..r.bottom().min(self.clip.bottom()).min(self.h) {
+            let row = (y - self.clip.y) as usize * self.stride;
+            let start = row + (x0 - self.clip.x) as usize;
+            let end = row + (x1.max(x0) - self.clip.x) as usize;
+            if let Some(span) = self.px.get_mut(start..end) {
                 span.fill(c);
             }
         }
@@ -170,8 +201,9 @@ impl<'a> Canvas<'a> {
     pub fn round_rect(&mut self, r: Rect, radius: i32, c: Color, alpha: u32) {
         let rad = radius.min(r.w / 2).min(r.h / 2).max(0);
         let radf = rad as f32;
-        for y in r.y.max(0)..r.bottom().min(self.h) {
-            for x in r.x.max(0)..r.right().min(self.w) {
+        let (xs, ys) = self.bounds(r.x, r.right(), r.y, r.bottom());
+        for y in ys {
+            for x in xs.clone() {
                 // Distance into the corner circle, if in a corner square.
                 let cx = if x < r.x + rad { r.x + rad } else if x >= r.right() - rad { r.right() - rad - 1 } else { x };
                 let cy = if y < r.y + rad { r.y + rad } else if y >= r.bottom() - rad { r.bottom() - rad - 1 } else { y };
@@ -191,8 +223,9 @@ impl<'a> Canvas<'a> {
     pub fn round_outline(&mut self, r: Rect, radius: i32, width: i32, c: Color) {
         let rad = radius as f32;
         let wf = width as f32;
-        for y in r.y.max(0)..r.bottom().min(self.h) {
-            for x in r.x.max(0)..r.right().min(self.w) {
+        let (xs, ys) = self.bounds(r.x, r.right(), r.y, r.bottom());
+        for y in ys {
+            for x in xs.clone() {
                 // Signed distance to the rounded rectangle's edge (inside < 0).
                 let hx = (r.w as f32) / 2.0 - rad;
                 let hy = (r.h as f32) / 2.0 - rad;
@@ -210,8 +243,9 @@ impl<'a> Canvas<'a> {
     /// Filled circle, anti-aliased; `alpha` 0-255.
     pub fn circle(&mut self, cx: i32, cy: i32, radius: i32, c: Color, alpha: u32) {
         let r = radius as f32;
-        for y in (cy - radius - 1).max(0)..(cy + radius + 2).min(self.h) {
-            for x in (cx - radius - 1).max(0)..(cx + radius + 2).min(self.w) {
+        let (xs, ys) = self.bounds(cx - radius - 1, cx + radius + 2, cy - radius - 1, cy + radius + 2);
+        for y in ys {
+            for x in xs.clone() {
                 let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
                 let a = ((r - sqrt(dx * dx + dy * dy) + 0.5).clamp(0.0, 1.0) * 255.0) as u32;
                 self.put(x, y, c, a * alpha / 255);
@@ -222,8 +256,9 @@ impl<'a> Canvas<'a> {
     /// Ring (circle outline).
     pub fn ring(&mut self, cx: i32, cy: i32, radius: i32, width: i32, c: Color) {
         let (r, w) = (radius as f32, width as f32);
-        for y in (cy - radius - 1).max(0)..(cy + radius + 2).min(self.h) {
-            for x in (cx - radius - 1).max(0)..(cx + radius + 2).min(self.w) {
+        let (xs, ys) = self.bounds(cx - radius - 1, cx + radius + 2, cy - radius - 1, cy + radius + 2);
+        for y in ys {
+            for x in xs.clone() {
                 let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
                 let d = sqrt(dx * dx + dy * dy);
                 let a = (r - d + 0.5).clamp(0.0, 1.0) * (d - (r - w) + 0.5).clamp(0.0, 1.0);
@@ -240,8 +275,9 @@ impl<'a> Canvas<'a> {
         let (y0, y1) = (ys.iter().cloned().fold(f32::MAX, f32::min) as i32 - 1, ys.iter().cloned().fold(f32::MIN, f32::max) as i32 + 2);
         let area = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[2].0 - p[0].0) * (p[1].1 - p[0].1);
         let sign = if area < 0.0 { -1.0 } else { 1.0 };
-        for y in y0.max(0)..y1.min(self.h) {
-            for x in x0.max(0)..x1.min(self.w) {
+        let (xs, ys) = self.bounds(x0, x1, y0, y1);
+        for y in ys {
+            for x in xs.clone() {
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                 let mut cover: f32 = 1.0;
                 for i in 0..3 {
@@ -263,6 +299,13 @@ impl<'a> Canvas<'a> {
         let mut pen = x;
         for ch in text.chars() {
             let Some(g) = font.glyph(ch) else { continue };
+            // Skip glyphs entirely outside the clip.
+            let (gx0, gy0) = (pen + g.x, y + g.y);
+            let (xs, ys) = self.bounds(gx0, gx0 + g.w as i32, gy0, gy0 + g.h as i32);
+            if xs.is_empty() || ys.is_empty() {
+                pen += g.advance;
+                continue;
+            }
             for gy in 0..g.h {
                 for gx in 0..g.w {
                     let a = u32::from(font.bitmap.get(g.offset + gy * g.w + gx).copied().unwrap_or(0));

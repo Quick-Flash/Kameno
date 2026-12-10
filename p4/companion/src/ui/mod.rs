@@ -279,7 +279,7 @@ fn SendTab() -> impl IntoView {
             }
             column(class = "card") {
                 text(class = "section-title") {"Photos and games"}
-                text(class = "muted") {"Photos are turned upright and placed on the frame's screen before sending; you choose the crop. Game Boy and NES ROMs start in the emulator."}
+                text(class = "muted") {"Photos are turned upright and placed on the frame's screen before sending; you choose the crop. Game Boy, NES, and GBA ROMs start in the emulator."}
                 row(class = "actions") {
                     Button(disabled = Signal::derive_local(move || s.sending.get()), on:click = send_photos) {"Send photos"}
                     Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| send("*/*")) {"Send ROMs"}
@@ -307,9 +307,25 @@ fn send_one(frame: Frame, file: platform::Picked) -> String {
     let name = if file.name.is_empty() { "file".to_string() } else { file.name };
     let prepared = match FileKind::of(&name) {
         Some(FileKind::Photo) => photo::prepare(&name, &file.bytes),
-        Some(FileKind::Rom) => Ok((name.clone(), file.bytes)),
+        Some(FileKind::Rom) => {
+            let is_gba = name
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("gba"));
+            let limit = if is_gba {
+                16 * 1024 * 1024
+            } else {
+                8 * 1024 * 1024
+            };
+            if file.bytes.len() > limit {
+                return format!(
+                    "{name}: ROM exceeds the {} MiB limit",
+                    limit / (1024 * 1024)
+                );
+            }
+            Ok((name.clone(), file.bytes))
+        }
         Some(FileKind::Firmware) => firmware::check(&file.bytes).map(|_| (name.clone(), file.bytes)),
-        None => Err("not a photo, Game Boy/NES ROM or firmware file".into()),
+        None => Err("not a photo, Game Boy/NES/GBA ROM or firmware file".into()),
     };
     let (send_name, data) = match prepared {
         Ok(p) => p,
