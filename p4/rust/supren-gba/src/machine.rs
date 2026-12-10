@@ -489,7 +489,12 @@ struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     key_irq_match: bool,
     timers: [Timer; 4],
     timers_at: u64,
+    /// The next timer event: an overflow that raises an interrupt, clocks
+    /// a cascaded timer or asks for a sound FIFO refill. Other overflows
+    /// are applied late, in order (see `advance_timers`).
     next_timer: u64,
+    /// The next overflow of any timer.
+    next_overflow: u64,
     audio: Audio,
     next_sample: u64,
     audio_samples: usize,
@@ -545,6 +550,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             timers: core::array::from_fn(|_| Timer::default()),
             timers_at: 0,
             next_timer: u64::MAX,
+            next_overflow: u64::MAX,
             audio: Audio::new(),
             next_sample: AUDIO_CYCLES,
             audio_samples: 0,
@@ -584,42 +590,54 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     }
 
     fn update_next_timer(&mut self) {
-        self.next_timer = self
-            .timers
-            .iter()
-            .filter_map(Timer::cycles_until_overflow)
-            .map(|cycles| self.timers_at + cycles)
-            .min()
-            .unwrap_or(u64::MAX);
+        (self.next_timer, self.next_overflow) = (u64::MAX, u64::MAX);
+        for (index, timer) in self.timers.iter().enumerate() {
+            let Some(cycles) = timer.cycles_until_overflow() else {
+                continue;
+            };
+            let first = self.timers_at + cycles;
+            self.next_overflow = self.next_overflow.min(first);
+            let quiet = if timer.irq_enabled() || self.timers.get(index + 1).is_some_and(Timer::counts_overflows) {
+                0
+            } else if index < 2 {
+                self.audio.quiet_overflows(index as u8).min(1 << 16)
+            } else {
+                1 << 16
+            };
+            self.next_timer = self.next_timer.min(first + quiet * timer.period());
+        }
     }
 
     fn advance_timers(&mut self) {
         // Read the clock without folding `ticks`: this can run in the middle
         // of a batch, whose budget counts `ticks`.
         let now = self.now();
-        let elapsed = now - self.timers_at;
+        let before = self.timers_at;
+        let elapsed = now - before;
         self.timers_at = now;
         let mut overflows = 0;
         let mut refill = 0;
         for (index, timer) in self.timers.iter_mut().enumerate() {
+            let (first, period) = (timer.cycles_until_overflow().map(|cycles| before + cycles), timer.period());
             overflows = timer.advance(elapsed, overflows);
             if overflows != 0 {
                 if timer.irq_enabled() {
                     self.irq_flags |= 1 << (3 + index);
                 }
                 if index < 2 {
-                    // Samples before the overflow hear the FIFO as it was.
-                    let now = self.cycles + u64::from(self.ticks);
-                    while self.next_sample < now {
-                        if let Some(pair) =
-                            self.pcm.get_mut(self.audio_samples..self.audio_samples + 2)
-                        {
-                            pair.copy_from_slice(&self.audio.sample());
-                            self.audio_samples += 2;
+                    for overflow in 0..overflows {
+                        // Samples before each overflow hear the FIFO as it
+                        // was. A cascaded timer's overflows count as now.
+                        let at = first.map_or(now, |first| first + overflow * period);
+                        while self.next_sample < at {
+                            if let Some(pair) =
+                                self.pcm.get_mut(self.audio_samples..self.audio_samples + 2)
+                            {
+                                pair.copy_from_slice(&self.audio.sample());
+                                self.audio_samples += 2;
+                            }
+                            self.next_sample += AUDIO_CYCLES;
                         }
-                        self.next_sample += AUDIO_CYCLES;
-                    }
-                    for _ in 0..overflows {
                         refill |= self.audio.timer_overflow(index as u8);
                     }
                 }
@@ -653,6 +671,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     /// is read, and when the frame's audio is collected.
     fn catch_up_audio(&mut self) {
         let now = self.now();
+        if now >= self.next_overflow {
+            self.advance_timers();
+        }
         while self.next_sample < now {
             if let Some(pair) = self.pcm.get_mut(self.audio_samples..self.audio_samples + 2) {
                 pair.copy_from_slice(&self.audio.sample());
@@ -804,8 +825,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 let now = self.now();
                 if offset & 2 != 0 {
                     self.timers[index].control()
-                } else if now < self.next_timer {
-                    // No timer overflows before `next_timer`: work the
+                } else if now < self.next_overflow {
+                    // No timer overflows before `next_overflow`: work the
                     // counter out without advancing them (games poll it).
                     self.timers[index].counter_after(now - self.timers_at)
                 } else {
@@ -907,7 +928,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             0x054 => self.video.regs.bldy = (value & 31).min(16),
             0x060..=0x0a6 => {
                 self.catch_up_audio();
-                self.audio.write(address & !1, value)
+                self.audio.write(address & !1, value);
+                // A FIFO or routing change can bring a refill request
+                // closer.
+                let next_timer = self.next_timer;
+                self.update_next_timer();
+                if self.next_timer < next_timer {
+                    self.batch_break = true;
+                }
             }
             0x0b0..=0x0de => {
                 let reg = offset - 0x0b0;
@@ -922,8 +950,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                     self.timers[index].set_reload(value);
                 } else {
                     self.timers[index].set_control(index, value);
-                    self.update_next_timer();
                 }
+                self.update_next_timer();
             }
             0x132 => {
                 self.key_control = value & 0xc3ff;
@@ -1537,6 +1565,34 @@ mod tests {
             machine.cpu.gpr[0], 0,
             "the IRQ must precede the next guest instruction"
         );
+    }
+
+    #[test]
+    fn quiet_sound_timer_overflows_wait_for_the_refill_request() {
+        let rom = [0xeaff_fffe; 0xc0 / 4]; // b .
+        let mut machine = GameBoyAdvance::new(rom, Boot::Bios(Box::new([0; BIOS_SIZE]))).unwrap();
+        let bus = &mut machine.cpu.bus;
+        bus.write_io(0x0400_0084, 0x80); // sound on
+        bus.write_io(0x0400_0082, 0x4300); // FIFO A on both sides, timer 0; B on timer 1
+        for word in 0..8 {
+            bus.write_io(0x0400_00a0, word);
+            bus.write_io(0x0400_00a2, word);
+        }
+        bus.write_io(0x0400_0100, 0xff00); // an overflow every 256 cycles
+        bus.write_io(0x0400_0102, 0x80);
+        bus.sync_clock();
+        let start = bus.timers_at;
+        // 32 bytes: the 16th overflow leaves 16 and asks for more.
+        assert_eq!((bus.next_overflow, bus.next_timer), (start + 256, start + 16 * 256));
+
+        bus.cycles = start + 3 * 256 + 10;
+        assert_eq!(bus.read_io(0x0400_0100), 0xff0a);
+        assert_eq!(bus.audio.quiet_overflows(0), 32 - 3 - 17);
+        assert_eq!(bus.next_overflow, start + 4 * 256);
+
+        // A sixth word in the FIFO puts the request further off.
+        bus.write_io(0x0400_00a0, 0);
+        assert_eq!(bus.next_timer, start + 18 * 256);
     }
 
     #[test]

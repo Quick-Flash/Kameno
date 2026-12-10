@@ -169,6 +169,20 @@ impl Audio {
 
     /// Timer callback: returns bit 0 for A and bit 1 for B when DMA refill is due.
     /// Refill requests are raised after consumption reaches 16 bytes or fewer.
+    /// How many overflows of `timer` from now change nothing but the
+    /// samples heard: they request no FIFO refill.
+    pub(crate) fn quiet_overflows(&self, timer: u8) -> u64 {
+        if !self.enabled {
+            return u64::MAX;
+        }
+        self.channels
+            .iter()
+            .filter(|channel| channel.timer == timer)
+            .map(|channel| channel.fifo.len.saturating_sub(17) as u64)
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+
     pub(crate) fn timer_overflow(&mut self, timer: u8) -> u8 {
         if !self.enabled {
             return 0;
