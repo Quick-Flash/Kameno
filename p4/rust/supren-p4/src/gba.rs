@@ -365,6 +365,9 @@ pub async fn run(
                 // And at most ~4 ms of it: a scene change otherwise stalls a
                 // frame or more (audio gaps) at 0.1-0.6 ms per block.
                 machine.set_jit_frame_time_budget(4_000);
+                // Three times that in a frame that is slow anyway (a scene
+                // loading): translated, its loops cost far less.
+                machine.set_jit_slow_frame_factor(3);
                 info!("gba: block translator on, {} MiB code arena, {} new blocks per frame", chunks, budget);
             }
             None => warn!("gba: no executable PSRAM for the block translator; interpreting"),
