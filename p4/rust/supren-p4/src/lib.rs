@@ -140,7 +140,7 @@ async fn heartbeat() {
         previous_game_frames = game_frames;
         previous_us = now_us;
         info!(
-            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {}.{:02} Hz | game {}.{:02} fps, worst frame {} us",
+            "heartbeat: core {} | sleeps c0 {} c1 {} | offload {}/{} | panel {}.{:02} Hz | game {}.{:02} fps, worst frame {} us | core1 stack {}/{}",
             platform::core_id(),
             platform::executor::sleeps(0),
             platform::executor::sleeps(1),
@@ -151,6 +151,8 @@ async fn heartbeat() {
             game_centi_hz / 100,
             game_centi_hz % 100,
             gameboy::FRAME_US_MAX.load(Relaxed).max(nes::FRAME_US_MAX.load(Relaxed)).max(gba::FRAME_US_MAX.load(Relaxed)).max(pico8::FRAME_US_MAX.load(Relaxed)),
+            platform::core1_stack_used().0,
+            platform::core1_stack_used().1,
         );
     }
 }

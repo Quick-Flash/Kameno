@@ -265,6 +265,7 @@ class Link:
         else:
             import serial  # pyserial
             self.ser = serial.Serial(target, 115200, timeout=0.2)
+            self.ser.reset_input_buffer()  # drop bytes left from before we opened
             self.sock = None
         self.buf = bytearray()
 
@@ -278,7 +279,10 @@ class Link:
                 i = self.buf.index(0)
                 raw, self.buf = bytes(self.buf[:i]), self.buf[i + 1:]
                 if raw:
-                    return parse(raw)
+                    try:
+                        return parse(raw)
+                    except ValueError:
+                        pass  # partial frame from before we connected
                 continue
             try:
                 # Read what has arrived (at least one byte, or the timeout).
