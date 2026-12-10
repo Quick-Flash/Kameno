@@ -1058,9 +1058,11 @@ async fn render(mut display: Display, spawner: Spawner) {
                         (region.width as f32 * scale) as u32,
                         (region.height as f32 * scale) as u32,
                     );
-                    crate::nes::with_latest_frame(|image| {
-                        fb.blit_region_scaled(image, region, (1024 - w) / 2, (600 - h) / 2, scale)
-                    });
+                    // The slot stays held across the PPA wait, which yields.
+                    let frame = crate::nes::acquire_latest_frame();
+                    if let Some(image) = frame.image() {
+                        fb.blit_region_scaled_async(image, region, (1024 - w) / 2, (600 - h) / 2, scale).await;
+                    }
                 } else if gba_fit {
                     // 630x420 between the controls: nothing laid over it.
                     const SCALE: f32 = 2.625;
@@ -1172,7 +1174,8 @@ async fn render(mut display: Display, spawner: Spawner) {
                         }
                     });
                     // 4x: 640x576, centered.
-                    let _ = fb.blit_scaled(image, (1024 - 640) / 2, (600 - 576) / 2, 4.0);
+                    let whole = platform::gfx::Region::whole(image);
+                    let _ = fb.blit_region_scaled_async(image, whole, (1024 - 640) / 2, (600 - 576) / 2, 4.0).await;
                 }
             }
             match display.present().await {

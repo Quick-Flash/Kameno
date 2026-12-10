@@ -24,18 +24,21 @@ use core::cell::RefCell;
 use core::future::poll_fn;
 use core::ops::Deref;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering, compiler_fence};
 use core::task::Poll;
 
 use critical_section::Mutex;
+use embassy_sync::waitqueue::AtomicWaker;
+use embassy_time::{Duration, with_timeout};
 use esp_hal::Blocking;
 use esp_hal::dma::aligned::{DmaAlignedMut, DmaAlignedRef, InternalMemory};
 use esp_hal::dma::{
     AxiExternalBurst, AxiGdma, AxiGdmaConfig, AxiInternalBurst, BurstSize, DmaDescriptor, DmaRxBuffer, DmaTxBuffer,
     Mem2Mem, Mem2MemRx, Mem2MemRxTransfer, Mem2MemTx, Mem2MemTxTransfer, Preparation,
 };
-use esp_hal::peripherals::{DMA2D_RX_CH0, DMA2D_TX_CH0, DMA_AXI_CH0, PPA};
-use esp_hal::ppa::srm::{Config, Input, Offset, Output, PixelFormat, Rotation, Size, Srm};
+use esp_hal::interrupt::{InterruptHandler, Priority, bind_handler};
+use esp_hal::peripherals::{DMA2D, Interrupt, DMA2D_RX_CH0, DMA2D_TX_CH0, DMA_AXI_CH0, PPA};
+use esp_hal::ppa::srm::Srm;
 
 use crate::board::EspError;
 
@@ -657,56 +660,290 @@ fn count(i: usize) {
 
 static SRM: Mutex<RefCell<Option<Srm<'static, Blocking>>>> = Mutex::new(RefCell::new(None));
 
-/// Scale `src` (`src_size` RGB565 pixels), turn it `turns_cw` quarter turns
-/// clockwise, mirror it left to right if `mirror`, and write it into the
-/// `dst_size` RGB565 picture at `x, y`, on the PPA. `scale16` is the factor in
-/// 16ths. False if the PPA cannot do it (engine busy or missing, picture not
-/// aligned, overhangs the destination, factor out of range): nothing was
-/// drawn.
+/// SRM descriptors (tx, rx), alone in their cache lines.
+#[repr(C, align(128))]
+struct SrmDescs([[u32; 6]; 2]);
+static mut SRM_DESCS: SrmDescs = SrmDescs([[0; 6]; 2]);
+
+/// DMA2D channel pair the SRM uses (`install` hands out channel 0 of each).
+const SRM_CH: usize = 0;
+const SRM_TRIGGER: u8 = 1;
+const BURST_128_BYTES: u8 = 4;
+const MACRO_BLOCK_NONE: u8 = 3;
+/// Input block, in pixels: 34 for a 32-pixel SRM block.
+const SRM_BLOCK: u16 = 34;
+const SRM_RGB565: u8 = 2;
+/// DMA2D descriptor pixel size code for RGB565.
+const DSCR_RGB565: u32 = 3;
+
+static SRM_WAKER: AtomicWaker = AtomicWaker::new();
+
+/// The SRM's receive channel finished or failed: wake the waiting task, and
+/// mask the interrupt (the raw status stays set for `SrmJob::poll`).
+#[esp_hal::ram]
+extern "C" fn srm_done() {
+    // SAFETY: zero is a valid value (every interrupt masked).
+    DMA2D::regs().in_int_ena_ch(SRM_CH).write(|w| unsafe { w.bits(0) });
+    SRM_WAKER.wake();
+}
+
+/// Stop and reset the SRM's DMA2D channels and drop their interrupt flags
+/// (as esp-hal's `Channels::reset`).
+fn srm_channels_reset() {
+    let dma = DMA2D::regs();
+    dma.out_link_conf_ch(SRM_CH).modify(|_, w| w.outlink_stop_ch().set_bit());
+    dma.in_link_conf_ch(SRM_CH).modify(|_, w| w.inlink_stop_ch().set_bit());
+    dma.out_conf0_ch(SRM_CH).modify(|_, w| w.out_cmd_disable_ch().set_bit());
+    dma.in_conf0_ch(SRM_CH).modify(|_, w| w.in_cmd_disable_ch().set_bit());
+    // Outstanding AXI transactions must drain before the channels reset.
+    while !dma.out_state_ch(SRM_CH).read().out_reset_avail_ch().bit() || !dma.in_state_ch(SRM_CH).read().in_reset_avail_ch().bit() {
+        core::hint::spin_loop();
+    }
+    dma.out_conf0_ch(SRM_CH).modify(|_, w| w.out_rst_ch().set_bit());
+    dma.in_conf0_ch(SRM_CH).modify(|_, w| w.in_rst_ch().set_bit());
+    dma.out_conf0_ch(SRM_CH).modify(|_, w| w.out_rst_ch().clear_bit());
+    dma.in_conf0_ch(SRM_CH).modify(|_, w| w.in_rst_ch().clear_bit());
+    dma.out_conf0_ch(SRM_CH).reset();
+    dma.in_conf0_ch(SRM_CH).reset();
+    dma.out_color_convert_ch(SRM_CH).reset();
+    dma.out_scramble_ch(SRM_CH).reset();
+    dma.out_peri_sel_ch(SRM_CH).reset();
+    dma.in_peri_sel_ch(SRM_CH).reset();
+    // SAFETY: all bits of the clear registers are valid.
+    unsafe {
+        dma.out_int_clr_ch(SRM_CH).write(|w| w.bits(u32::MAX));
+        dma.in_int_clr_ch(SRM_CH).write(|w| w.bits(u32::MAX));
+    }
+}
+
+/// An SRM transfer in flight. Holds the engine (the `Srm` owns the PPA and
+/// both channels); dropping it stops the channels and gives the engine back.
+struct SrmJob {
+    srm: Option<Srm<'static, Blocking>>,
+    dst: (usize, usize),
+}
+
+impl SrmJob {
+    /// `Some(true)` when done, `Some(false)` on a hardware error.
+    fn poll(&self) -> Option<bool> {
+        let dma = DMA2D::regs();
+        let ppa = PPA::regs();
+        let rx = dma.in_int_raw_ch(SRM_CH).read();
+        let tx = dma.out_int_raw_ch(SRM_CH).read();
+        if rx.in_dscr_err_ch_int_raw().bit()
+            || rx.in_err_eof_ch_int_raw().bit()
+            || rx.in_dscr_empty_ch_int_raw().bit()
+            || tx.out_dscr_err_ch_int_raw().bit()
+            || ppa.srm_param_err_st().read().bits() != 0
+        {
+            return Some(false);
+        }
+        rx.in_suc_eof_ch_int_raw().bit().then_some(true)
+    }
+
+    /// Wait for the transfer, yielding to other tasks, then make the
+    /// destination visible to the CPU.
+    async fn wait(self) -> bool {
+        let done = poll_fn(|cx| {
+            // Register first, so a finish between the poll and the sleep wakes us.
+            SRM_WAKER.register(cx.waker());
+            self.poll().map_or(Poll::Pending, Poll::Ready)
+        });
+        let ok = with_timeout(Duration::from_micros(TIMEOUT_US), done).await.unwrap_or(false);
+        self.finish(ok)
+    }
+
+    fn wait_blocking(self) -> bool {
+        let t0 = crate::now_us();
+        let ok = loop {
+            match self.poll() {
+                Some(ok) => break ok,
+                None if crate::now_us().wrapping_sub(t0) >= TIMEOUT_US => break false,
+                None => core::hint::spin_loop(),
+            }
+        };
+        self.finish(ok)
+    }
+
+    fn finish(self, ok: bool) -> bool {
+        if ok {
+            // SAFETY: `srm_start` checked that the destination covers whole
+            // cache lines, and the DMA is done writing it.
+            unsafe {
+                DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(self.dst.0 as *const u8, self.dst.1)).invalidate();
+            }
+        }
+        ok
+    }
+}
+
+impl Drop for SrmJob {
+    fn drop(&mut self) {
+        srm_channels_reset();
+        if let Some(srm) = self.srm.take() {
+            critical_section::with(|cs| *SRM.borrow_ref_mut(cs) = Some(srm));
+        }
+    }
+}
+
+/// Validate and start scaling `src` (`src_size` RGB565 pixels), turned
+/// `turns_cw` quarter turns clockwise, mirrored left to right if `mirror`,
+/// into the `dst_size` RGB565 picture at `x, y`. `scale16` is the factor in
+/// 16ths. `None` if the PPA cannot do it (engine busy or missing, picture
+/// not aligned, overhangs the destination, factor out of range): nothing was
+/// drawn. The buffers must stay untouched until the job is waited on or
+/// dropped.
 ///
 /// The PPA writes back and then invalidates the whole of `dst`, so it must be
 /// a multiple of 128 bytes long at a 128-byte aligned address.
+fn srm_start(
+    src: &[u16], src_size: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8, mirror: bool,
+) -> Option<SrmJob> {
+    let (sw, sh) = src_size;
+    let (dw, dh) = dst_size;
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 || sw > 0x3fff || sh > 0x3fff || dw > 0x3fff || dh > 0x3fff {
+        return None;
+    }
+    if !(1..256 * 16).contains(&scale16) || src.len() < (sw * sh) as usize || dst.len() < (dw * dh) as usize {
+        return None;
+    }
+    let (uw, uh) = (sw * scale16 / 16, sh * scale16 / 16);
+    let (ow, oh) = if turns_cw % 2 == 1 { (uh, uw) } else { (uw, uh) };
+    // The PPA writes 2x2 blocks: an odd size or offset could spill a pixel
+    // past the region. Output sizes are 13 bits.
+    if (x | y | ow | oh) % 2 != 0 || ow == 0 || oh == 0 || ow > 0x1fff || oh > 0x1fff {
+        return None;
+    }
+    if x + ow > dw || y + oh > dh {
+        return None;
+    }
+    let (src_addr, src_bytes) = (src.as_ptr() as usize, src.len() * 2);
+    let (dst_addr, dst_bytes) = (dst.as_mut_ptr() as usize, dst.len() * 2);
+    if !dma_range(src_addr, src_bytes) || !dma_range(dst_addr, dst_bytes) || dst_addr % LINE != 0 || dst_bytes % LINE != 0 {
+        return None;
+    }
+    let srm = critical_section::with(|cs| SRM.borrow_ref_mut(cs).take())?;
+    // From here the job's drop gives the engine back.
+    let job = SrmJob { srm: Some(srm), dst: (dst_addr, dst_bytes) };
+    let angle = match turns_cw % 4 {
+        0 => 0,
+        1 => 3,
+        2 => 2,
+        _ => 1,
+    };
+    let dma = DMA2D::regs();
+    let ppa = PPA::regs();
+    srm_channels_reset();
+    ppa.srm_scal_rotate().modify(|_, w| w.scal_rotate_rst().set_bit());
+    ppa.srm_scal_rotate().modify(|_, w| w.scal_rotate_rst().clear_bit());
+    // SAFETY: every field written takes the values given (as esp-hal's
+    // `Srm::run`).
+    unsafe {
+        dma.out_peri_sel_ch(SRM_CH).modify(|_, w| w.out_peri_sel_ch().bits(SRM_TRIGGER));
+        dma.in_peri_sel_ch(SRM_CH).modify(|_, w| w.in_peri_sel_ch().bits(SRM_TRIGGER));
+        dma.out_conf0_ch(SRM_CH).modify(|_, w| {
+            w.out_dscr_port_en_ch().set_bit();
+            w.out_page_bound_en_ch().set_bit();
+            w.out_mem_burst_length_ch().bits(BURST_128_BYTES);
+            w.out_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+            w.outdscr_burst_en_ch().set_bit()
+        });
+        dma.in_conf0_ch(SRM_CH).modify(|_, w| {
+            w.in_dscr_port_en_ch().set_bit();
+            w.in_page_bound_en_ch().set_bit();
+            w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
+            w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+            w.indscr_burst_en_ch().set_bit()
+        });
+        dma.out_dscr_port_blk_ch(SRM_CH).write(|w| {
+            w.out_dscr_port_blk_h_ch().bits(SRM_BLOCK);
+            w.out_dscr_port_blk_v_ch().bits(SRM_BLOCK)
+        });
+        ppa.srm_byte_order().write(|w| w.srm_bk_size_sel().clear_bit());
+        ppa.srm_color_mode().write(|w| {
+            w.srm_rx_cm().bits(SRM_RGB565);
+            w.srm_tx_cm().bits(SRM_RGB565);
+            w.yuv_rx_range().clear_bit();
+            w.yuv2rgb_protocal().clear_bit();
+            w.yuv_tx_range().clear_bit();
+            w.rgb2yuv_protocal().clear_bit();
+            w.yuv422_rx_byte_order().bits(0)
+        });
+        ppa.srm_fix_alpha().reset();
+        ppa.rgb2gray().reset();
+        ppa.srm_scal_rotate().write(|w| {
+            w.srm_scal_x_int().bits((scale16 >> 4) as u8);
+            w.srm_scal_x_frag().bits((scale16 & 15) as u8);
+            w.srm_scal_y_int().bits((scale16 >> 4) as u8);
+            w.srm_scal_y_frag().bits((scale16 & 15) as u8);
+            w.srm_rotate_angle().bits(angle);
+            w.srm_mirror_x().bit(mirror);
+            w.srm_mirror_y().bit(false)
+        });
+    }
+    const DMA2D_MODE: u32 = 1 << 29;
+    const EOF: u32 = 1 << 30;
+    const OWNER: u32 = 1 << 31;
+    let descriptor = |buffer: usize, pic: (u32, u32), block: (u32, u32), offset: (u32, u32)| {
+        [
+            block.1 | (block.0 << 14) | DMA2D_MODE | EOF | OWNER,
+            pic.1 | (pic.0 << 14) | (DSCR_RGB565 << 28),
+            offset.1 | (offset.0 << 14),
+            buffer as u32,
+            0,
+            0,
+        ]
+    };
+    // SAFETY: the descriptors are only used here, by one job at a time (the
+    // job holds the engine), and the hardware is idle.
+    let descs = unsafe { &mut *(&raw mut SRM_DESCS) };
+    descs.0 = [descriptor(src_addr, src_size, src_size, (0, 0)), descriptor(dst_addr, dst_size, (2, 2), (x, y))];
+    // SAFETY: the buffers stay untouched until the job ends and the
+    // descriptors are alone in their cache lines; writing back only makes
+    // memory current.
+    unsafe {
+        DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(src_addr as *const u8, src_bytes)).writeback();
+        DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(dst_addr as *const u8, dst_bytes)).writeback();
+        DmaAlignedMut::new_unchecked(&mut descs.0).writeback();
+    }
+    compiler_fence(Ordering::SeqCst);
+    // SAFETY: the descriptors address valid buffers, as above.
+    unsafe {
+        dma.out_link_addr_ch(SRM_CH).write(|w| w.outlink_addr_ch().bits(&raw const descs.0[0] as u32));
+        dma.in_link_addr_ch(SRM_CH).write(|w| w.inlink_addr_ch().bits(&raw const descs.0[1] as u32));
+    }
+    dma.in_int_ena_ch(SRM_CH).write(|w| {
+        w.in_suc_eof_ch_int_ena().set_bit();
+        w.in_err_eof_ch_int_ena().set_bit();
+        w.in_dscr_err_ch_int_ena().set_bit();
+        w.in_dscr_empty_ch_int_ena().set_bit()
+    });
+    dma.out_link_conf_ch(SRM_CH).modify(|_, w| w.outlink_start_ch().set_bit());
+    dma.in_link_conf_ch(SRM_CH).modify(|_, w| w.inlink_start_ch().set_bit());
+    ppa.srm_scal_rotate().modify(|_, w| w.scal_rotate_start().set_bit());
+    Some(job)
+}
+
+/// Scale on the PPA, waiting for it on the CPU. See [`srm_start`]; false if
+/// nothing was drawn.
 pub(crate) fn srm_scale(
     src: &[u16], src_size: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
     mirror: bool,
 ) -> bool {
-    let Some(mut srm) = critical_section::with(|cs| SRM.borrow_ref_mut(cs).take()) else { return false };
-    let size = |(width, height): (u32, u32)| Size { width: width as usize, height: height as usize };
-    let rotation = match turns_cw % 4 {
-        0 => Rotation::Degrees0,
-        1 => Rotation::Degrees270,
-        2 => Rotation::Degrees180,
-        _ => Rotation::Degrees90,
+    let ok = srm_start(src, src_size, dst, dst_size, x, y, scale16, turns_cw, mirror).is_some_and(SrmJob::wait_blocking);
+    count(if ok { SRM_OK } else { SRM_FAIL });
+    ok
+}
+
+/// [`srm_scale`], yielding to other tasks while the PPA runs.
+pub(crate) async fn srm_scale_async(
+    src: &[u16], src_size: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
+    mirror: bool,
+) -> bool {
+    let ok = match srm_start(src, src_size, dst, dst_size, x, y, scale16, turns_cw, mirror) {
+        Some(job) => job.wait().await,
+        None => false,
     };
-    let scale = scale16 as f32 / 16.0;
-    let config = Config::default().with_rotation(rotation).with_scale_x(scale).with_scale_y(scale).with_mirror_x(mirror);
-    let ok = (|| {
-        let out = config.output_size(size(src_size)).ok()?;
-        // SAFETY: any `u16` slice is a valid, suitably aligned `u8` slice.
-        let (src, dst) = unsafe {
-            (
-                core::slice::from_raw_parts(src.as_ptr().cast::<u8>(), src.len() * 2),
-                core::slice::from_raw_parts_mut(dst.as_mut_ptr().cast::<u8>(), dst.len() * 2),
-            )
-        };
-        let offset = Offset { x: x as usize, y: y as usize };
-        // The PPA writes 2x2 blocks: an odd size or offset could spill a
-        // pixel past the region.
-        if (x | y) as usize % 2 != 0 || out.width % 2 != 0 || out.height % 2 != 0 {
-            return None;
-        }
-        if x as usize + out.width > dst_size.0 as usize || y as usize + out.height > dst_size.1 as usize {
-            return None;
-        }
-        srm.run(
-            Input { data: src, size: size(src_size), format: PixelFormat::Rgb565 },
-            Output { data: dst, size: size(dst_size), format: PixelFormat::Rgb565, offset },
-            config,
-        )
-        .ok()
-    })()
-    .is_some();
-    critical_section::with(|cs| *SRM.borrow_ref_mut(cs) = Some(srm));
     count(if ok { SRM_OK } else { SRM_FAIL });
     ok
 }
@@ -734,4 +971,5 @@ pub fn install(axi: DMA_AXI_CH0<'static>, ppa: PPA<'static>, srm_tx: DMA2D_TX_CH
         *ENGINE.borrow_ref_mut(cs) = Some(engine);
         *SRM.borrow_ref_mut(cs) = Some(Srm::new(ppa, srm_tx, srm_rx));
     });
+    bind_handler(Interrupt::DMA2D_IN_CH0, InterruptHandler::new(srm_done, Priority::Priority1));
 }

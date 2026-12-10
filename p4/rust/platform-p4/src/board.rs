@@ -345,6 +345,36 @@ impl FrameBuffer<'_> {
         ok
     }
 
+    /// [`Self::blit_region_scaled`], yielding to other tasks while the PPA
+    /// runs. `image` must stay untouched until this completes.
+    pub async fn blit_region_scaled_async(
+        &mut self,
+        image: &crate::gfx::Image,
+        region: crate::gfx::Region,
+        x: u32,
+        y: u32,
+        scale: f32,
+    ) -> bool {
+        if self.stride != usize::from(self.width) {
+            return false;
+        }
+        // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed
+        // for the whole call.
+        unsafe {
+            crate::gfx::blit_region_scaled_raw_async(
+                image,
+                region,
+                self.pixels.as_mut_ptr(),
+                u32::from(self.width),
+                u32::from(self.height),
+                x,
+                y,
+                scale,
+            )
+            .await
+        }
+    }
+
     /// [`Self::blit_scaled`] of only `region` of `image`.
     pub fn blit_region_scaled(
         &mut self,
