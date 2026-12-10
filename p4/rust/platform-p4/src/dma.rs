@@ -24,7 +24,7 @@ use core::cell::RefCell;
 use core::future::poll_fn;
 use core::ops::Deref;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicU32, Ordering, compiler_fence};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering, compiler_fence};
 use core::task::Poll;
 
 use critical_section::Mutex;
@@ -1004,4 +1004,209 @@ pub fn install(axi: DMA_AXI_CH0<'static>, ppa: PPA<'static>, srm_tx: DMA2D_TX_CH
         *SRM.borrow_ref_mut(cs) = Some(Srm::new(ppa, srm_tx, srm_rx));
     });
     bind_handler(Interrupt::DMA2D_IN_CH0, InterruptHandler::new(srm_done, Priority::Priority1));
+}
+
+/// The PPA blend engine's DMA2D channels: background in, foreground in,
+/// result out. Nothing else uses them.
+const BLEND_BG_CH: usize = 1;
+const BLEND_FG_CH: usize = 2;
+const BLEND_RX_CH: usize = 1;
+const BLEND_RX_TRIGGER: u8 = 2;
+const BLEND_BG_TRIGGER: u8 = 2;
+const BLEND_FG_TRIGGER: u8 = 3;
+const BLEND_RGB565: u8 = 2;
+
+static BLEND_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Blend descriptors (background, foreground, output), alone in their
+/// cache lines.
+#[repr(C, align(128))]
+struct BlendDescs([[u32; 6]; 3]);
+static mut BLEND_DESCS: BlendDescs = BlendDescs([[0; 6]; 3]);
+
+fn blend_channels_reset() {
+    let dma = DMA2D::regs();
+    for ch in [BLEND_BG_CH, BLEND_FG_CH] {
+        dma.out_link_conf_ch(ch).modify(|_, w| w.outlink_stop_ch().set_bit());
+        dma.out_conf0_ch(ch).modify(|_, w| w.out_cmd_disable_ch().set_bit());
+    }
+    dma.in_link_conf_ch(BLEND_RX_CH).modify(|_, w| w.inlink_stop_ch().set_bit());
+    dma.in_conf0_ch(BLEND_RX_CH).modify(|_, w| w.in_cmd_disable_ch().set_bit());
+    // Outstanding AXI transactions must drain before the channels reset.
+    while ![BLEND_BG_CH, BLEND_FG_CH].iter().all(|&ch| dma.out_state_ch(ch).read().out_reset_avail_ch().bit())
+        || !dma.in_state_ch(BLEND_RX_CH).read().in_reset_avail_ch().bit()
+    {
+        core::hint::spin_loop();
+    }
+    for ch in [BLEND_BG_CH, BLEND_FG_CH] {
+        dma.out_conf0_ch(ch).modify(|_, w| w.out_rst_ch().set_bit());
+        dma.out_conf0_ch(ch).modify(|_, w| w.out_rst_ch().clear_bit());
+        dma.out_conf0_ch(ch).reset();
+        dma.out_peri_sel_ch(ch).reset();
+        // SAFETY: all bits of the clear register are valid.
+        unsafe { dma.out_int_clr_ch(ch).write(|w| w.bits(u32::MAX)) };
+    }
+    dma.in_conf0_ch(BLEND_RX_CH).modify(|_, w| w.in_rst_ch().set_bit());
+    dma.in_conf0_ch(BLEND_RX_CH).modify(|_, w| w.in_rst_ch().clear_bit());
+    dma.in_conf0_ch(BLEND_RX_CH).reset();
+    dma.in_peri_sel_ch(BLEND_RX_CH).reset();
+    // SAFETY: all bits of the clear register are valid.
+    unsafe { dma.in_int_clr_ch(BLEND_RX_CH).write(|w| w.bits(u32::MAX)) };
+}
+
+/// Holds the blend engine; dropping it stops the channels and frees it.
+struct BlendJob;
+
+impl Drop for BlendJob {
+    fn drop(&mut self) {
+        PPA::regs().blend_trans_mode().modify(|_, w| w.blend_en().clear_bit());
+        blend_channels_reset();
+        BLEND_BUSY.store(false, Ordering::Release);
+    }
+}
+
+/// Blend the `w x h` block at `fg_x, fg_y` of the RGB565 picture `fg`
+/// (`fg_size`) at half opacity over the block at `x, y` of `dst`
+/// (`dst_size`, whose rows must be whole cache lines), in place, on the
+/// PPA, waiting for it on the CPU (a few hundred microseconds). Black
+/// foreground pixels leave `dst` as it is. False if the PPA cannot do it;
+/// nothing was drawn then.
+///
+/// # Safety
+///
+/// `fg` must point to `fg_size.0 * fg_size.1` live pixels that stay
+/// untouched until this returns.
+pub(crate) unsafe fn blend_half_keyed(
+    fg: *const u16, fg_size: (u32, u32), fg_x: u32, fg_y: u32, dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, w: u32, h: u32,
+) -> bool {
+    let (fw, fh) = fg_size;
+    let (dw, dh) = dst_size;
+    if w == 0 || h == 0 || [fw, fh, dw, dh].iter().any(|&v| v > 0x3fff) || fg_x + w > fw || fg_y + h > fh || x + w > dw || y + h > dh {
+        return false;
+    }
+    let (fg_addr, fg_bytes) = (fg as usize, (fw * fh * 2) as usize);
+    let row_bytes = dw as usize * 2;
+    if dst.len() < (dw * dh) as usize || row_bytes % LINE != 0 || dst.as_ptr() as usize % LINE != 0 {
+        return false;
+    }
+    // Only the block's rows of `dst` change.
+    let dst_addr = dst.as_mut_ptr() as usize;
+    let (rows_addr, rows_bytes) = (dst_addr + y as usize * row_bytes, h as usize * row_bytes);
+    if !dma_range(fg_addr, fg_bytes) || !dma_range(rows_addr, rows_bytes) {
+        return false;
+    }
+    if BLEND_BUSY.swap(true, Ordering::Acquire) {
+        return false;
+    }
+    let job = BlendJob;
+    blend_channels_reset();
+    let dma = DMA2D::regs();
+    let ppa = PPA::regs();
+    ppa.blend_trans_mode().modify(|_, w| w.blend_rst().set_bit());
+    ppa.blend_trans_mode().modify(|_, w| w.blend_rst().clear_bit());
+    // SAFETY: every field written takes the values given (as ESP-IDF's
+    // `ppa_do_blend`).
+    unsafe {
+        for (ch, trigger) in [(BLEND_BG_CH, BLEND_BG_TRIGGER), (BLEND_FG_CH, BLEND_FG_TRIGGER)] {
+            dma.out_peri_sel_ch(ch).write(|w| w.out_peri_sel_ch().bits(trigger));
+            dma.out_conf0_ch(ch).modify(|_, w| {
+                w.out_eof_mode_ch().set_bit();
+                w.out_page_bound_en_ch().set_bit();
+                w.out_mem_burst_length_ch().bits(BURST_128_BYTES);
+                w.out_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+                w.outdscr_burst_en_ch().set_bit()
+            });
+        }
+        dma.in_peri_sel_ch(BLEND_RX_CH).write(|w| w.in_peri_sel_ch().bits(BLEND_RX_TRIGGER));
+        dma.in_conf0_ch(BLEND_RX_CH).modify(|_, w| {
+            w.in_page_bound_en_ch().set_bit();
+            w.in_mem_burst_length_ch().bits(BURST_128_BYTES);
+            w.in_macro_block_size_ch().bits(MACRO_BLOCK_NONE);
+            w.indscr_burst_en_ch().set_bit()
+        });
+        ppa.blend_color_mode().write(|w| {
+            w.blend0_rx_cm().bits(BLEND_RGB565);
+            w.blend1_rx_cm().bits(BLEND_RGB565);
+            w.blend_tx_cm().bits(BLEND_RGB565)
+        });
+        ppa.blend_byte_order().reset();
+        // Background opaque, foreground at half: replace both alphas.
+        ppa.blend_fix_alpha().write(|w| {
+            w.blend0_rx_fix_alpha().bits(0xff);
+            w.blend0_rx_alpha_mod().bits(1);
+            w.blend1_rx_fix_alpha().bits(0x80);
+            w.blend1_rx_alpha_mod().bits(1)
+        });
+        ppa.blend_tx_size().write(|r| r.blend_hb().bits(w as u16).blend_vb().bits(h as u16));
+        // Black foreground is keyed out (shows the background); the
+        // background is never keyed (its range is empty).
+        ppa.ck_fg_low().write(|w| w.bits(0));
+        ppa.ck_fg_high().write(|w| w.bits(0));
+        ppa.ck_bg_low().write(|w| w.bits(0x00ff_ffff));
+        ppa.ck_bg_high().write(|w| w.bits(0));
+        ppa.ck_default().write(|w| w.bits(0));
+    }
+    const DMA2D_MODE: u32 = 1 << 29;
+    const EOF: u32 = 1 << 30;
+    const OWNER: u32 = 1 << 31;
+    let descriptor = |buffer: usize, pic: (u32, u32), offset: (u32, u32)| {
+        [h | (w << 14) | DMA2D_MODE | EOF | OWNER, pic.1 | (pic.0 << 14) | (DSCR_RGB565 << 28), offset.1 | (offset.0 << 14), buffer as u32, 0, 0]
+    };
+    // SAFETY: only this job (it holds `BLEND_BUSY`) uses the descriptors,
+    // and the hardware is idle.
+    let descs = unsafe { &mut *(&raw mut BLEND_DESCS) };
+    descs.0 = [
+        descriptor(dst_addr, dst_size, (x, y)),
+        descriptor(fg_addr, fg_size, (fg_x, fg_y)),
+        descriptor(dst_addr, dst_size, (x, y)),
+    ];
+    // SAFETY: the buffers stay untouched until the job ends and the
+    // descriptors are alone in their cache lines; writing back only makes
+    // memory current.
+    unsafe {
+        DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(fg_addr as *const u8, fg_bytes)).writeback();
+        DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(rows_addr as *const u8, rows_bytes)).writeback();
+        DmaAlignedMut::new_unchecked(&mut descs.0).writeback();
+    }
+    compiler_fence(Ordering::SeqCst);
+    // SAFETY: the descriptors address valid buffers, as above.
+    unsafe {
+        dma.out_link_addr_ch(BLEND_BG_CH).write(|w| w.outlink_addr_ch().bits(&raw const descs.0[0] as u32));
+        dma.out_link_addr_ch(BLEND_FG_CH).write(|w| w.outlink_addr_ch().bits(&raw const descs.0[1] as u32));
+        dma.in_link_addr_ch(BLEND_RX_CH).write(|w| w.inlink_addr_ch().bits(&raw const descs.0[2] as u32));
+    }
+    dma.out_link_conf_ch(BLEND_BG_CH).modify(|_, w| w.outlink_start_ch().set_bit());
+    dma.out_link_conf_ch(BLEND_FG_CH).modify(|_, w| w.outlink_start_ch().set_bit());
+    dma.in_link_conf_ch(BLEND_RX_CH).modify(|_, w| w.inlink_start_ch().set_bit());
+    // The mode bits first; `update` then latches them (as ESP-IDF; in one
+    // write the engine stays in bypass).
+    ppa.blend_trans_mode().modify(|_, w| {
+        w.blend_bypass().clear_bit();
+        w.blend_fix_pixel_fill_en().clear_bit();
+        w.blend_en().set_bit()
+    });
+    ppa.blend_trans_mode().modify(|_, w| w.update().set_bit());
+
+    // Spin: yielding would hand the core to a task that may keep it for a
+    // whole frame.
+    let start = crate::now_us();
+    let ok = loop {
+        let rx = dma.in_int_raw_ch(BLEND_RX_CH).read();
+        let errors = [BLEND_BG_CH, BLEND_FG_CH].iter().any(|&ch| dma.out_int_raw_ch(ch).read().out_dscr_err_ch_int_raw().bit());
+        if errors || rx.in_dscr_err_ch_int_raw().bit() || rx.in_err_eof_ch_int_raw().bit() || rx.in_dscr_empty_ch_int_raw().bit() {
+            break false;
+        }
+        if rx.in_suc_eof_ch_int_raw().bit() {
+            break true;
+        }
+        if crate::now_us().wrapping_sub(start) >= TIMEOUT_US {
+            break false;
+        }
+        core::hint::spin_loop();
+    };
+    drop(job);
+    // SAFETY: the rows are whole cache lines (checked above) and the DMA is
+    // done with them.
+    unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(rows_addr as *const u8, rows_bytes)).invalidate() };
+    ok
 }

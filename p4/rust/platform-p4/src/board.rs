@@ -6,8 +6,8 @@
 //! frame buffer drawing, shared I2C bus.
 //!
 //! Hardware here: DSI scanout (`display`), backlight PWM (`backlight`), GT911
-//! (`touch`). Fills use the AXI GDMA and scaling the PPA (see `dma`);
-//! blending still runs on the CPU: see `gfx` for the cost.
+//! (`touch`). Fills use the AXI GDMA, and scaling and the blends after a
+//! scale the PPA (see `dma`); other blending runs on the CPU (`gfx`).
 
 use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -318,7 +318,8 @@ impl FrameBuffer<'_> {
 
     /// [`Self::blit_scaled_offloaded`], then blend `blends` over the result.
     /// False if the blit or a blend was rejected. The scale yields while
-    /// the PPA runs; the blends run inline.
+    /// the PPA runs; the blends run on the PPA too (the CPU if it refuses),
+    /// waited for inline.
     pub async fn blit_scaled_blended_offloaded(
         &mut self,
         image: &crate::gfx::Image,
@@ -335,14 +336,24 @@ impl FrameBuffer<'_> {
         let blended_at = crate::now_us();
         PPA_SCALE_US.fetch_add(blended_at.wrapping_sub(start) as u32, Ordering::Relaxed);
         let (width, height) = (u32::from(self.width), u32::from(self.height));
-        let ok = scaled
-            && blends.iter().all(|blend| {
-                // SAFETY: the caller's blocks lie inside their pictures.
-                let pixels = unsafe { blend.fg.add((blend.y * blend.fg_pic_w) as usize) };
-                let fg = crate::gfx::Foreground { pixels, pic_w: blend.fg_pic_w, x: blend.fg_x, w: blend.w, h: blend.h };
-                // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
-                unsafe { crate::gfx::blend_half_keyed_raw(self.pixels.as_mut_ptr(), width, height, blend.x, blend.y, fg) }
-            });
+        let mut ok = scaled;
+        for blend in blends.iter().take_while(|_| scaled) {
+            let fg_size = (blend.fg_pic_w, blend.y + blend.h);
+            // SAFETY: the caller's foreground stays untouched meanwhile.
+            let hardware = unsafe {
+                crate::dma::blend_half_keyed(
+                    blend.fg, fg_size, blend.fg_x, blend.y, &mut self.pixels[..], (width, height), blend.x, blend.y, blend.w, blend.h,
+                )
+            };
+            if hardware {
+                continue;
+            }
+            // SAFETY: the caller's blocks lie inside their pictures.
+            let pixels = unsafe { blend.fg.add((blend.y * blend.fg_pic_w) as usize) };
+            let fg = crate::gfx::Foreground { pixels, pic_w: blend.fg_pic_w, x: blend.fg_x, w: blend.w, h: blend.h };
+            // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
+            ok &= unsafe { crate::gfx::blend_half_keyed_raw(self.pixels.as_mut_ptr(), width, height, blend.x, blend.y, fg) };
+        }
         PPA_BLEND_US.fetch_add(crate::now_us().wrapping_sub(blended_at) as u32, Ordering::Relaxed);
         ok
     }
