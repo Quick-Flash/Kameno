@@ -13,7 +13,7 @@ use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use log::{info, warn};
-use platform_idf::sd::{BLOCK, SdCard};
+use platform::sd::{BLOCK, SdCard};
 use static_cell::StaticCell;
 
 use crate::files::{GameSystem, Kind, SaveName};
@@ -94,10 +94,10 @@ async fn sd_probe() {
 
     // Raw sequential read: 4 MiB in 32 KiB transfers.
     let total_chunks = 128u32;
-    let start = platform_idf::now_us();
+    let start = platform::now_us();
     // SAFETY: this task owns the card and has not started the file service.
     let ok = unsafe { crate::files::read_benchmark(&mut card, total_chunks) };
-    let us = platform_idf::now_us().wrapping_sub(start).max(1);
+    let us = platform::now_us().wrapping_sub(start).max(1);
     let kib_s = if ok { (u64::from(total_chunks) * (crate::files::CHUNK / 1024) as u64 * 1_000_000 / us) as u32 } else { 0 };
     info!("SD: raw read {} KiB/s", kib_s);
 
@@ -165,7 +165,7 @@ async fn sd_probe() {
 pub static SHOW_UPLOADED_GAME: AtomicBool = AtomicBool::new(false);
 pub static SHOW_LIBRARY: AtomicBool = AtomicBool::new(false);
 struct RomRequest {
-    rom: platform_idf::gfx::PsramBuf,
+    rom: platform::gfx::PsramBuf,
     system: GameSystem,
     bios: supren_gba::Boot,
     show: bool,
@@ -228,7 +228,7 @@ pub async fn start_rom(fs: &'static FatFs, open_name: &[u8], save: Option<crate:
 
 /// Load the first supported ROM in /ROMS at boot.
 #[cfg(not(feature = "gba-probe"))]
-async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramBuf, GameSystem, Option<SaveName>)> {
+async fn load_first_rom(fs: &'static FatFs) -> Option<(platform::gfx::PsramBuf, GameSystem, Option<SaveName>)> {
     let dir = fs.root_dir().open_dir("ROMS").await.ok()?;
     let mut iter = dir.iter();
     let mut found: Option<([u8; 12], usize, u32, GameSystem, Option<SaveName>)> = None;
@@ -264,7 +264,7 @@ async fn load_first_rom(fs: &'static FatFs) -> Option<(platform_idf::gfx::PsramB
     Some((load_rom(fs, name, len, system).await?, system, save))
 }
 
-async fn load_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform_idf::gfx::PsramBuf> {
+async fn load_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform::gfx::PsramBuf> {
     let rom = read_rom(fs, name, len, system).await;
     if rom.is_none() {
         // No game will start: give the slideshow its memory back.
@@ -273,7 +273,7 @@ async fn load_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) 
     rom
 }
 
-async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform_idf::gfx::PsramBuf> {
+async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform::gfx::PsramBuf> {
     use embedded_io_async::Read;
     if len == 0 || len > system.rom_limit() {
         return None;
@@ -282,18 +282,12 @@ async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) 
     let mut file = dir.open_file(name).await.ok()?;
     // The ROM needs one large block: free the slideshow's pictures first.
     crate::photo::release_for_game().await;
-    let Some(mut buf) = platform_idf::gfx::PsramBuf::new(len as usize) else {
-        unsafe extern "C" {
-            fn heap_caps_get_free_size(caps: u32) -> usize;
-            fn heap_caps_get_largest_free_block(caps: u32) -> usize;
-        }
-        const SPIRAM: u32 = 1 << 10;
-        // SAFETY: plain heap statistics calls.
-        let (free, largest) = unsafe { (heap_caps_get_free_size(SPIRAM), heap_caps_get_largest_free_block(SPIRAM)) };
+    let Some(mut buf) = platform::gfx::PsramBuf::new(len as usize) else {
+        let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
         warn!("rom: no {} KiB block for /ROMS/{}: PSRAM free {} KiB, largest {} KiB", len / 1024, name, free / 1024, largest / 1024);
         return None;
     };
-    let start = platform_idf::now_us();
+    let start = platform::now_us();
     let mut pos = 0usize;
     while pos < len as usize {
         match file.read(buf.as_mut_slice().get_mut(pos..len as usize)?).await {
@@ -301,7 +295,7 @@ async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) 
             Ok(k) => pos += k,
         }
     }
-    info!("rom: loaded /ROMS/{} ({} KiB) in {} ms", name, pos / 1024, platform_idf::now_us().wrapping_sub(start) / 1000);
+    info!("rom: loaded /ROMS/{} ({} KiB) in {} ms", name, pos / 1024, platform::now_us().wrapping_sub(start) / 1000);
     Some(buf)
 }
 
@@ -341,7 +335,7 @@ async fn emulator() {
     #[cfg(feature = "gba-probe")]
     {
         let fixture = include_bytes!(env!("SUPREN_GBA_PROBE_ROM"));
-        if let Some(mut rom) = platform_idf::gfx::PsramBuf::new(fixture.len()) {
+        if let Some(mut rom) = platform::gfx::PsramBuf::new(fixture.len()) {
             rom.as_mut_slice().copy_from_slice(fixture);
             crate::gba::run(rom, supren_gba::Boot::Cartridge, &mut audio, true, None)
                 .await

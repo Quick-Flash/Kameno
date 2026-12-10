@@ -83,7 +83,7 @@ pub mod selftest {
     #[embassy_executor::task]
     async fn run() {
         START.wait().await;
-        let Some(len) = app_image::image_len(platform_idf::ota::read_running) else {
+        let Some(len) = app_image::image_len(platform::ota::read_running) else {
             warn!("update self-test: the running partition holds no image");
             return;
         };
@@ -104,7 +104,7 @@ pub mod selftest {
         while at < len {
             let spare = upload.spare();
             let n = spare.len().min((len - at) as usize);
-            if !platform_idf::ota::read_running(at, spare.get_mut(..n).unwrap_or(&mut [])) {
+            if !platform::ota::read_running(at, spare.get_mut(..n).unwrap_or(&mut [])) {
                 warn!("update self-test: flash read failed at {}", at);
                 upload.abort().await;
                 return;
@@ -125,6 +125,6 @@ pub mod selftest {
 pub async fn install_staged() {
     info!("update: image staged; restarting into the rescue app");
     Timer::after(Duration::from_millis(1500)).await;
-    platform_idf::ota::restart_into_rescue();
+    platform::ota::restart_into_rescue();
     warn!("update: no rescue app to install with (old partition layout?)");
 }

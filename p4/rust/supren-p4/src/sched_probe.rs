@@ -20,7 +20,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
 use log::info;
-use platform_idf::executor::{CORES, idle_us, sleeps};
+use platform::executor::{CORES, idle_us, sleeps};
 
 const SPINNERS: usize = 2;
 
@@ -56,8 +56,8 @@ async fn ping() {
     // SAFETY: the future is Send (statics + Copy locals), so it may move cores.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     loop {
-        let core = platform_idf::core_id();
-        PING.signal(platform_idf::now_us() << 1 | u64::from(core));
+        let core = platform::core_id();
+        PING.signal(platform::now_us() << 1 | u64::from(core));
         PONG.wait().await;
         Timer::after(Duration::from_millis(10)).await;
     }
@@ -69,8 +69,8 @@ async fn pong() {
     unsafe { embassy_executor::raw::release_boot_pin().await };
     loop {
         let sent = PING.wait().await;
-        let latency = platform_idf::now_us().wrapping_sub(sent >> 1) as u32;
-        if (sent & 1) as u8 != platform_idf::core_id() {
+        let latency = platform::now_us().wrapping_sub(sent >> 1) as u32;
+        if (sent & 1) as u8 != platform::core_id() {
             LAT_CROSS.fetch_add(1, Ordering::Relaxed);
         }
         LAT_MIN.fetch_min(latency, Ordering::Relaxed);
@@ -105,12 +105,12 @@ async fn spinner(id: usize) {
             Timer::after(Duration::from_millis(50)).await;
             continue;
         }
-        let until = platform_idf::now_us() + 2_000;
+        let until = platform::now_us() + 2_000;
         let mut x = 0u32;
-        while platform_idf::now_us() < until {
+        while platform::now_us() < until {
             x = core::hint::black_box(x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223));
         }
-        if let Some(core) = polls.and_then(|p| p.get(usize::from(platform_idf::core_id()))) {
+        if let Some(core) = polls.and_then(|p| p.get(usize::from(platform::core_id()))) {
             core.fetch_add(1, Ordering::Relaxed);
         }
         embassy_futures::yield_now().await;
@@ -119,12 +119,12 @@ async fn spinner(id: usize) {
 
 #[embassy_executor::task]
 async fn report() {
-    let mut last_t = platform_idf::now_us();
+    let mut last_t = platform::now_us();
     let mut last_idle = [idle_us(0), idle_us(1)];
     let mut last_sleeps = [sleeps(0), sleeps(1)];
     loop {
         Timer::after(Duration::from_secs(1)).await;
-        let now = platform_idf::now_us();
+        let now = platform::now_us();
         let elapsed = now.wrapping_sub(last_t).max(1) as u32;
         last_t = now;
 

@@ -15,8 +15,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use log::{info, warn};
-use platform_idf::gfx::PsramBuf;
-use platform_idf::offload;
+use platform::gfx::PsramBuf;
+use platform::offload;
 use supren_pico8::audio::SAMPLE_RATE;
 use supren_pico8::machine::WIDTH;
 use supren_pico8::{Cart, Player};
@@ -144,9 +144,9 @@ pub async fn run(
     // Calibrate outside the frame loop, then defer ordinary collections until
     // a frame boundary. Later budgets project high-water measured cost per
     // arena slot to the current heap size.
-    let gc_calibration_start = platform_idf::now_us();
+    let gc_calibration_start = platform::now_us();
     player.vm.collect_garbage();
-    let gc_calibration_us = platform_idf::now_us().wrapping_sub(gc_calibration_start);
+    let gc_calibration_us = platform::now_us().wrapping_sub(gc_calibration_start);
     let gc_calibration_slots = player
         .vm
         .heap
@@ -189,7 +189,7 @@ pub async fn run(
     let mut total_skipped_screens = 0u32;
     let mut last_slot_drops = 0u32;
     let mut last_pictures_published = 0u32;
-    let mut window = (platform_idf::now_us(), 0u32);
+    let mut window = (platform::now_us(), 0u32);
     loop {
         if !crate::sd_probe::game_visible()
             && let Some(name) = &save
@@ -199,7 +199,7 @@ pub async fn run(
         if !crate::sd_probe::wait_for_game(output).await {
             break;
         }
-        let start = platform_idf::now_us();
+        let start = platform::now_us();
         let mut held = buttons(
             crate::gba::BUTTONS.load(Ordering::Relaxed)
                 | crate::game_controls::pressed_with_shoulders(),
@@ -240,7 +240,7 @@ pub async fn run(
             }
             break;
         }
-        let interpreted = platform_idf::now_us().wrapping_sub(start) as u32;
+        let interpreted = platform::now_us().wrapping_sub(start) as u32;
         if interpreted > 30_000 {
             let collected = player.vm.heap.collections != collections;
             info!(
@@ -269,7 +269,7 @@ pub async fn run(
         for (pair, &sample) in pcm.as_chunks_mut::<2>().0.iter_mut().zip(mono.iter()) {
             *pair = [sample, sample];
         }
-        let mut elapsed = platform_idf::now_us().wrapping_sub(start) as u32;
+        let mut elapsed = platform::now_us().wrapping_sub(start) as u32;
         if player.vm.gc_pending() {
             let remaining = frame_us.saturating_sub(u64::from(elapsed));
             let slots = player
@@ -287,9 +287,9 @@ pub async fn run(
             // a fixed 2 ms for deadline jitter and frame handoff work.
             let required = gc_estimate_us.saturating_add(GC_FRAME_RESERVE_US);
             if remaining >= required {
-                let gc_start = platform_idf::now_us();
+                let gc_start = platform::now_us();
                 if player.vm.collect_pending_garbage() {
-                    let gc_elapsed = platform_idf::now_us().wrapping_sub(gc_start);
+                    let gc_elapsed = platform::now_us().wrapping_sub(gc_start);
                     gc_cost_per_slot_ns = gc_cost_per_slot_ns.max(
                         gc_elapsed
                             .saturating_mul(1_000)
@@ -300,7 +300,7 @@ pub async fn run(
                         "pico8: frame-boundary GC {} us (budget {} us, heap {} slots)",
                         gc_elapsed, required, slots
                     );
-                    elapsed = platform_idf::now_us().wrapping_sub(start) as u32;
+                    elapsed = platform::now_us().wrapping_sub(start) as u32;
                 }
             }
         }

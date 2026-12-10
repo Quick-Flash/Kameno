@@ -6,7 +6,7 @@
 
 use embassy_time::{Duration, with_timeout};
 use log::{info, warn};
-use platform_idf::net::{TcpListener, TcpStream};
+use platform::net::{TcpListener, TcpStream};
 
 const PORT: u16 = 80;
 /// Largest request head accepted.
@@ -215,7 +215,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
                 return;
             }
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");
-            let start = platform_idf::now_us();
+            let start = platform::now_us();
             info!("upload: receiving {} ({} bytes)", name, content_length);
             let Some(mut upload) = crate::files::upload(name).await else {
                 respond(stream, "503 Service Unavailable", "text/plain", b"SD card is unavailable").await;
@@ -225,9 +225,9 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             // Body bytes that arrived with the headers.
             let early = head.get(head_end..filled).unwrap_or(&[]);
             let mut received = early.len().min(content_length);
-            let write_start = platform_idf::now_us();
+            let write_start = platform::now_us();
             upload.write(early.get(..received).unwrap_or(&[])).await;
-            sd_wait_us += platform_idf::now_us().wrapping_sub(write_start);
+            sd_wait_us += platform::now_us().wrapping_sub(write_start);
             let mut next_progress = 256 * 1024;
             // Read straight into the upload buffers (no copy).
             while received < content_length {
@@ -241,9 +241,9 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
                         return;
                     }
                     Ok(Ok(n)) => {
-                        let write_start = platform_idf::now_us();
+                        let write_start = platform::now_us();
                         upload.commit(n).await;
-                        sd_wait_us += platform_idf::now_us().wrapping_sub(write_start);
+                        sd_wait_us += platform::now_us().wrapping_sub(write_start);
                         received += n;
                         if received >= next_progress {
                             info!("upload: {} {}/{} KiB, {} ms waiting on SD",
@@ -253,10 +253,10 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
                     }
                 }
             }
-            let finish_start = platform_idf::now_us();
+            let finish_start = platform::now_us();
             let ok = upload.finish().await;
-            info!("upload: {} SD finalize {} ms", name, platform_idf::now_us().wrapping_sub(finish_start) / 1000);
-            let ms = platform_idf::now_us().wrapping_sub(start) / 1000;
+            info!("upload: {} SD finalize {} ms", name, platform::now_us().wrapping_sub(finish_start) / 1000);
+            let ms = platform::now_us().wrapping_sub(start) / 1000;
             info!(
                 "upload: {} {} KiB in {} ms = {} KiB/s ({})",
                 name,
@@ -293,7 +293,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
 pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
     match kind {
         Some(crate::files::Kind::Photo) => BODY_MAX,
-        Some(crate::files::Kind::Firmware) => platform_idf::ota::update_capacity() as usize,
+        Some(crate::files::Kind::Firmware) => platform::ota::update_capacity() as usize,
         Some(kind) => kind.game().map_or(0, |game| game.rom_limit() as usize),
         None => 0,
     }

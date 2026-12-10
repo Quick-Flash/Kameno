@@ -7,7 +7,7 @@
 
 use embassy_executor::Spawner;
 use log::{info, warn};
-use platform_idf::audio::Audio;
+use platform::audio::Audio;
 
 /// The Game Boy core's output rate, so the emulator can reuse the driver.
 const RATE: u32 = supren_gb::apu::AUDIO_SAMPLE_RATE as u32;
@@ -41,7 +41,7 @@ async fn play_chime(audio: &mut Audio, volume: u8) {
     let notes_hz = [523.25f32, 659.25, 783.99, 1046.5];
     let note_ms = 140u32;
     let mut buf = [0i16; CHUNK];
-    let start = platform_idf::now_us();
+    let start = platform::now_us();
     for hz in notes_hz {
         let samples = RATE * note_ms / 1000;
         let step = 2.0 * core::f32::consts::PI * hz / RATE as f32;
@@ -66,7 +66,7 @@ async fn play_chime(audio: &mut Audio, volume: u8) {
     for _ in 0..10 {
         let _ = audio.write(&buf).await;
     }
-    info!("chime done in {} ms", platform_idf::now_us().wrapping_sub(start) / 1000);
+    info!("chime done in {} ms", platform::now_us().wrapping_sub(start) / 1000);
 }
 
 /// Report the speaker once boot initialization and the chime finish.
@@ -131,7 +131,7 @@ impl EmulatorAudio {
         (native_rate as f32 * DISPLAY_HZ / native_fps) as u32
     }
 
-    pub fn set_rate(&mut self, rate: u32) -> Result<(), platform_idf::board::EspError> {
+    pub fn set_rate(&mut self, rate: u32) -> Result<(), platform::board::EspError> {
         self.frame_deadline = None;
         self.queued_until = None;
         self.rate = rate.max(1);
@@ -149,7 +149,7 @@ impl EmulatorAudio {
 
     pub async fn play_frame(
         &mut self, samples: &mut [i16], frame_start: u64, frame_us: u64,
-    ) -> Result<(), platform_idf::board::EspError> {
+    ) -> Result<(), platform::board::EspError> {
         let stored_volume = crate::tasks::storage::read_cached(|cache| cache.global_settings.volume);
         let volume = if option_env!("SUPREN_BENCH_PLAY").is_some() {
             if stored_volume == 0 { 5 } else { stored_volume.min(5) }
@@ -178,7 +178,7 @@ impl EmulatorAudio {
                 self.primed = true;
             }
             filter_pcm(samples, &mut self.dc, volume, &mut self.gain);
-            let now = platform_idf::now_us();
+            let now = platform::now_us();
             if let Some(until) = self.queued_until
                 && now > until + 1_000
             {
@@ -190,7 +190,7 @@ impl EmulatorAudio {
             // Rate control: an emulator running just under real time would
             // slowly empty the ring. Below 70% full, stretch this frame by up
             // to 1% (inaudible), more the emptier the ring is.
-            let ring_us = u64::from(platform_idf::audio::Audio::RING_FRAMES) * 1_000_000 / rate;
+            let ring_us = u64::from(platform::audio::Audio::RING_FRAMES) * 1_000_000 / rate;
             let level_us = self.queued_until.map_or(0, |until| until.saturating_sub(now));
             let low_us = ring_us * 7 / 10;
             let stretch_ppm = low_us.saturating_sub(level_us) * 10_000 / low_us.max(1);
@@ -212,9 +212,9 @@ impl EmulatorAudio {
             };
             // A write that waited left the ring full; otherwise add this
             // frame to what was queued (the gap detector's estimate).
-            let after = platform_idf::now_us();
+            let after = platform::now_us();
             self.queued_until = Some(if waited {
-                after + u64::from(platform_idf::audio::Audio::RING_FRAMES) * 1_000_000 / rate
+                after + u64::from(platform::audio::Audio::RING_FRAMES) * 1_000_000 / rate
             } else {
                 self.queued_until.unwrap_or(now).max(now) + duration
             });

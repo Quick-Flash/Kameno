@@ -21,7 +21,7 @@ use frame_ui::{Canvas, Rect};
 use log::{info, warn};
 
 use crate::files::GameSystem;
-use platform_idf::board::{Display, FrameBuffer, MAX_TOUCH_POINTS, Touch, TouchPoint};
+use platform::board::{Display, FrameBuffer, MAX_TOUCH_POINTS, Touch, TouchPoint};
 
 /// Backlight percentage from settings.
 pub static BRIGHTNESS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(80);
@@ -43,7 +43,7 @@ static CONTACTS: Mutex<
 static TOUCH_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 pub fn spawn(spawner: Spawner) {
-    if !platform_idf::gfx::init() {
+    if !platform::gfx::init() {
         warn!("PPA unavailable; CPU fills");
     }
     match Display::init() {
@@ -151,21 +151,21 @@ struct ControlsOverlay {
 fn ppa_blend_bench() {
     const W: u32 = 512;
     const H: u32 = 256;
-    let Some(mut bg) = platform_idf::gfx::Image::blank(W, H) else { return };
+    let Some(mut bg) = platform::gfx::Image::blank(W, H) else { return };
     let fg = alloc::vec![0x7befu16; (W * H) as usize];
     let target = bg.pixels_mut().as_mut_ptr();
     // Same 32768 pixels each: (width, height).
     for (w, h) in [(512u32, 64u32), (256, 128), (128, 256), (64, 256)] {
-        let source = platform_idf::gfx::Foreground { pixels: fg.as_ptr(), pic_w: W, x: 0, w, h };
-        let start = platform_idf::now_us();
+        let source = platform::gfx::Foreground { pixels: fg.as_ptr(), pic_w: W, x: 0, w, h };
+        let start = platform::now_us();
         for _ in 0..4 {
             // SAFETY: `bg` is a whole aligned picture and `fg` covers the block.
-            unsafe { platform_idf::gfx::blend_half_keyed_raw(target, W, H, 0, 0, source) };
+            unsafe { platform::gfx::blend_half_keyed_raw(target, W, H, 0, 0, source) };
         }
-        let us = platform_idf::now_us().wrapping_sub(start) / 4;
+        let us = platform::now_us().wrapping_sub(start) / 4;
         info!("ppa bench: blend {}x{} ({} px) {} us", w, h, w * h, us);
     }
-    let start = platform_idf::now_us();
+    let start = platform::now_us();
     {
         let pixels = bg.pixels_mut();
         for row in 0..256usize {
@@ -173,14 +173,14 @@ fn ppa_blend_bench() {
             composite_rgb565_span(&mut pixels[base..base + 128], &fg[base..base + 128], false);
         }
     }
-    info!("ppa bench: CPU blend 128x256 {} us", platform_idf::now_us().wrapping_sub(start));
+    info!("ppa bench: CPU blend 128x256 {} us", platform::now_us().wrapping_sub(start));
 }
 
 /// Blend a test pattern on the PPA and compare with the CPU blend.
 fn hardware_blend_matches() -> bool {
     const W: u32 = 64;
     const H: u32 = 8;
-    let Some(mut bg) = platform_idf::gfx::Image::blank(W, H) else { return false };
+    let Some(mut bg) = platform::gfx::Image::blank(W, H) else { return false };
     let mut fg = alloc::vec![0u16; (W * H) as usize];
     let mut expected = alloc::vec![0u16; (W * H) as usize];
     {
@@ -195,9 +195,9 @@ fn hardware_blend_matches() -> bool {
         }
     }
     let target = bg.pixels_mut().as_mut_ptr();
-    let source = platform_idf::gfx::Foreground { pixels: fg.as_ptr(), pic_w: W, x: 0, w: W, h: H };
+    let source = platform::gfx::Foreground { pixels: fg.as_ptr(), pic_w: W, x: 0, w: W, h: H };
     // SAFETY: `bg` is a whole aligned picture and `fg` matches the block.
-    if !unsafe { platform_idf::gfx::blend_half_keyed_raw(target, W, H, 0, 0, source) } {
+    if !unsafe { platform::gfx::blend_half_keyed_raw(target, W, H, 0, 0, source) } {
         return false;
     }
     let near = |a: u16, b: u16, shift: u16, mask: u16, slack: i32| {
@@ -441,11 +441,11 @@ impl ControlsOverlay {
     /// that hold them. False: use the CPU.
     /// The PPA blends for the controls over the picture: the strips' row
     /// bands (with the controls hidden that is just the menu buttons).
-    fn blends(&self, picture_x: u32, picture_width: u32) -> ([platform_idf::board::Blend; 8], usize) {
+    fn blends(&self, picture_x: u32, picture_width: u32) -> ([platform::board::Blend; 8], usize) {
         let side = frame_ui::screens::gamepad::SIDE as u32;
         let right_x = Self::WIDTH as u32 - side;
         let picture_end = picture_x + picture_width;
-        let mut list = [platform_idf::board::Blend::EMPTY; 8];
+        let mut list = [platform::board::Blend::EMPTY; 8];
         let mut count = 0;
         for (fg, bands, x, fg_x, w) in [
             (&self.left, &self.strip_bands[0], picture_x, picture_x, side.saturating_sub(picture_x)),
@@ -456,7 +456,7 @@ impl ControlsOverlay {
             }
             for &(y, h) in bands.iter().flatten() {
                 if let Some(slot) = list.get_mut(count) {
-                    *slot = platform_idf::board::Blend { fg: fg.as_ptr(), fg_pic_w: side, x, fg_x, w, y, h };
+                    *slot = platform::board::Blend { fg: fg.as_ptr(), fg_pic_w: side, x, fg_x, w, y, h };
                     count += 1;
                 }
             }
@@ -774,7 +774,7 @@ async fn render(mut display: Display, spawner: Spawner) {
     // Per frame buffer: its address and the overlay (controls shown, pressed
     // buttons, NES overscan crop) its margins were drawn for.
     let mut game_buffers = [(0, (false, 0, 0)); 3];
-    let mut game_image: Option<platform_idf::gfx::Image> = None;
+    let mut game_image: Option<platform::gfx::Image> = None;
     let mut game_margins = GameMargins::default();
     let mut touching = false;
     // Photo generation last drawn in photo mode (u32::MAX: none yet).
@@ -782,13 +782,13 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut drawn_position = (0, false);
     let mut gesture = crate::viewer::Gesture::new();
     // AXI-GDMA copier for the viewer (128-byte bursts: ~9 ms per frame).
-    let mut dma = platform_idf::dma::DmaCopier::with_burst(128).ok();
+    let mut dma = platform::dma::DmaCopier::with_burst(128).ok();
     if dma.is_none() {
         warn!("render: no DMA copier; photo viewer disabled");
     }
     let mut rect = if option_env!("SUPREN_P4_COPY") != Some("axi") {
         // SAFETY: the renderer is the only owner of the 2D copy engine.
-        match unsafe { platform_idf::dma::RectCopier::new() } {
+        match unsafe { platform::dma::RectCopier::new() } {
             Ok(copier) => {
                 info!("viewer: direct 2D DMA enabled");
                 Some(copier)
@@ -1007,7 +1007,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                 picture_stats = (0, 0);
             }
             if system == Some(GameSystem::GameBoy) && game_image.is_none() {
-                game_image = platform_idf::gfx::Image::blank(
+                game_image = platform::gfx::Image::blank(
                     crate::gameboy::WIDTH as u32,
                     crate::gameboy::HEIGHT as u32,
                 );
@@ -1090,12 +1090,12 @@ async fn render(mut display: Display, spawner: Spawner) {
                     // PPA job. The margins hold the same blend every frame:
                     // they are written when this buffer's controls change.
                     let picture_end = picture_x + picture_width;
-                    let mut blends = ([platform_idf::board::Blend::EMPTY; 8], 0);
+                    let mut blends = ([platform::board::Blend::EMPTY; 8], 0);
                     if hardware {
-                        let start = platform_idf::now_us();
+                        let start = platform::now_us();
                         if gba_overlay.update_strips(overlay.0, overlay.1, picture_x, picture_end) {
                             display_rebuilds.0 += 1;
-                            display_rebuilds.1 += platform_idf::now_us().wrapping_sub(start) as u32;
+                            display_rebuilds.1 += platform::now_us().wrapping_sub(start) as u32;
                         }
                         if margins_dirty {
                             gba_overlay.write_margins(&mut fb, picture_x as usize, picture_end as usize);
@@ -1109,7 +1109,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                             }
                         }
                     }
-                    let blit_start = platform_idf::now_us();
+                    let blit_start = platform::now_us();
                     let Some((generation, blended)) = crate::gba::PICTURES
                         .blit_latest_blended(&mut fb, picture_x, 0, SCALE, &blends.0[..blends.1])
                         .await
@@ -1118,30 +1118,30 @@ async fn render(mut display: Display, spawner: Spawner) {
                         continue;
                     };
                     frame_key.1 = generation;
-                    let overlay_start = platform_idf::now_us();
+                    let overlay_start = platform::now_us();
                     if !hardware || !blended {
                         if gba_overlay.state != Some((overlay.0, overlay.1)) {
-                            let start = platform_idf::now_us();
+                            let start = platform::now_us();
                             gba_overlay.rebuild(overlay.0, overlay.1);
                             display_rebuilds.0 += 1;
-                            display_rebuilds.1 += platform_idf::now_us().wrapping_sub(start) as u32;
+                            display_rebuilds.1 += platform::now_us().wrapping_sub(start) as u32;
                         }
                         gba_overlay.draw_over(&mut fb, overlay.0, overlay.1, picture_x as usize, picture_width as usize);
                     }
-                    let done = platform_idf::now_us();
+                    let done = platform::now_us();
                     display_stats.0 += overlay_start.wrapping_sub(blit_start);
                     display_stats.1 += done.wrapping_sub(overlay_start);
                     display_stats.2 += 1;
                     if display_stats.2 == 300 {
                         use core::sync::atomic::Ordering::Relaxed as R;
-                        let (sync_us, ppa_us) = platform_idf::gfx::take_times();
+                        let (sync_us, ppa_us) = platform::gfx::take_times();
                         info!("gba display: cache write-back {} us, PPA operations {} us per frame", sync_us / 300, ppa_us / 300);
                         info!(
                             "gba display: blit avg {} us (PPA {}), overlay avg {} us (PPA {}); {} control rebuilds, {} us each",
                             display_stats.0 / 300,
-                            platform_idf::board::PPA_SCALE_US.swap(0, R) / 300,
+                            platform::board::PPA_SCALE_US.swap(0, R) / 300,
                             display_stats.1 / 300,
-                            platform_idf::board::PPA_BLEND_US.swap(0, R) / 300,
+                            platform::board::PPA_BLEND_US.swap(0, R) / 300,
                             display_rebuilds.0,
                             display_rebuilds.1 / display_rebuilds.0.max(1),
                         );
@@ -1258,7 +1258,7 @@ async fn render(mut display: Display, spawner: Spawner) {
         if mode == Mode::Photo {
             use crate::photo::{GALLERY, GALLERY_CHANGED};
             use crate::viewer::{Outcome, View};
-            let now_ms = (platform_idf::now_us() / 1000) as u32;
+            let now_ms = (platform::now_us() / 1000) as u32;
             let touch_x = (n > 0).then(|| i32::from(points[0].x));
 
             // A pending jump (e.g. a photo just uploaded) clears the slots.
@@ -1341,7 +1341,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             {
                 drawn_position = position;
                 drawn_generation = generation;
-                let start = platform_idf::now_us();
+                let start = platform::now_us();
                 {
                     let mut fb = display.back_buffer();
                     let view = GALLERY.lock(|g| View::of(&g.borrow()));
@@ -1371,12 +1371,12 @@ async fn render(mut display: Display, spawner: Spawner) {
                         });
                     }
                 }
-                let render_us = platform_idf::now_us().wrapping_sub(start) as u32;
-                let present_start = platform_idf::now_us();
+                let render_us = platform::now_us().wrapping_sub(start) as u32;
+                let present_start = platform::now_us();
                 if let Err(e) = display.present().await {
                     warn!("present failed: {:?}", e);
                 }
-                let present_us = platform_idf::now_us().wrapping_sub(present_start) as u32;
+                let present_us = platform::now_us().wrapping_sub(present_start) as u32;
                 // Per-movement statistics: from the first moving frame to
                 // the frame the photo comes to rest.
                 if gesture.active() {
@@ -1424,7 +1424,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             continue;
         }
 
-        let now = platform_idf::now_us();
+        let now = platform::now_us();
         if status_drawn_at.is_none_or(|last| now.wrapping_sub(last) >= 1_000_000) {
             draw_status(&mut display.back_buffer());
             if let Err(e) = display.present().await {

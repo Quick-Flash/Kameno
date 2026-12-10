@@ -29,9 +29,36 @@ pub mod sd;
 pub mod storage;
 pub mod time;
 pub mod touch;
+pub mod usb;
 pub mod wifi;
 
 mod task_runtime_hooks;
+
+/// What `init` leaves for the binary.
+pub struct PlatformParts {
+    /// Starts core 1.
+    pub cpu_ctrl: esp_hal::peripherals::CPU_CTRL<'static>,
+}
+
+/// Start-up: logger (Info), PSRAM heap, time driver (SYSTIMER alarm0), and
+/// the board peripherals for the drivers' `init()` calls. Call once on core 0.
+pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
+    logger::init(log::LevelFilter::Info);
+    heap::init(p.PSRAM);
+    time::init(esp_hal::timer::systimer::SystemTimer::new(p.SYSTIMER).alarm0);
+    board::install(board::BoardPins {
+        dsi: p.MIPI_DSI,
+        vdma: p.VDMA_CH0,
+        lcd_reset: p.GPIO33,
+        ledc: p.LEDC,
+        backlight: p.GPIO32,
+        i2c: p.I2C0,
+        sda: p.GPIO7,
+        scl: p.GPIO8,
+        touch_reset: p.GPIO23,
+    });
+    PlatformParts { cpu_ctrl: p.CPU_CTRL }
+}
 
 /// The core this code runs on (0 or 1).
 #[inline(always)]

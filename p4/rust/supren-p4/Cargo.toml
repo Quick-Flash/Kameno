@@ -10,7 +10,7 @@ edition.workspace = true
 description = "Kameno firmware for ESP32-P4 HMI panels (Rust side, linked into ESP-IDF)."
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib"]
 
 [features]
 # Translate GBA ARM/Thumb code to RISC-V (supren-gba `jit`; executable PSRAM).
@@ -33,7 +33,7 @@ image-meta = { path = "../image-meta" }
 # PNG photos copied to the card by hand (software decode; JPEG is hardware).
 zune-png = { version = "0.5.2", default-features = false }
 zune-core = { version = "0.5.3", default-features = false }
-platform-idf = { path = "../platform-idf" }
+platform = { package = "platform-p4", path = "../platform-p4" }
 hid-gamepad = { path = "../hid-gamepad" }
 # Shared with the RP2350 firmware.
 supren-math = { path = "../../../supren/crates/supren-math" }

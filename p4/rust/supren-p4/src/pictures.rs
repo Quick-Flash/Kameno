@@ -9,7 +9,7 @@
 use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
-use platform_idf::gfx::Image;
+use platform::gfx::Image;
 
 const MAX_PICTURES: usize = 4;
 
@@ -160,11 +160,11 @@ impl Pictures {
     /// [`Self::blit_latest`], then blend `blends` over it, in one job.
     pub async fn blit_latest_blended(
         &self,
-        fb: &mut platform_idf::board::FrameBuffer<'_>,
+        fb: &mut platform::board::FrameBuffer<'_>,
         x: u32,
         y: u32,
         scale: f32,
-        blends: &[platform_idf::board::Blend],
+        blends: &[platform::board::Blend],
     ) -> Option<(u32, bool)> {
         let (index, image, generation) = self.0.lock(|slots| {
             let mut slots = slots.borrow_mut();
@@ -178,7 +178,8 @@ impl Pictures {
 
     /// Scale the newest frame onto `fb` with the PPA, off the executor
     /// worker. The game cannot reuse that picture until this returns.
-    pub async fn blit_latest(&self, fb: &mut platform_idf::board::FrameBuffer<'_>, x: u32, y: u32, scale: f32) -> Option<u32> {
+    #[allow(dead_code)]
+    pub async fn blit_latest(&self, fb: &mut platform::board::FrameBuffer<'_>, x: u32, y: u32, scale: f32) -> Option<u32> {
         let (index, image, generation) = self.0.lock(|slots| {
             let mut slots = slots.borrow_mut();
             let index = slots.latest?;
@@ -192,7 +193,7 @@ impl Pictures {
     /// Scale the oldest completed frame after the last successful PICO presentation.
     pub async fn blit_next_pending(
         &self,
-        fb: &mut platform_idf::board::FrameBuffer<'_>,
+        fb: &mut platform::board::FrameBuffer<'_>,
         x: u32,
         y: u32,
         scale: f32,

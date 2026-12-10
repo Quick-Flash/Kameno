@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+#[cfg(all(feature = "bringup", not(feature = "sched-probe")))]
 mod bringup;
 #[cfg(feature = "sched-probe")]
 mod sched_probe;
@@ -14,17 +15,41 @@ mod sched_probe;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::system::{CpuControl, Stack};
-use esp_hal::timer::systimer::SystemTimer;
-use log::info;
-use platform_p4::executor::Executor;
-use static_cell::{ConstStaticCell, StaticCell};
+use static_cell::ConstStaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-static APP_STACK: ConstStaticCell<Stack<16384>> = ConstStaticCell::new(Stack::new());
+/// Core 1 runs the executor and any task stolen onto it (32 KiB, as under ESP-IDF).
+static APP_STACK: ConstStaticCell<Stack<32768>> = ConstStaticCell::new(Stack::new());
+
+/// Supren app: platform start-up, core 1 executor, core 0 executor.
+#[cfg(not(any(feature = "bringup", feature = "sched-probe")))]
+#[esp_hal::main]
+fn main() -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    let parts = platform_p4::init(peripherals);
+    let mut cpu_control = CpuControl::new(parts.cpu_ctrl);
+    let guard = cpu_control
+        .start_app_core(APP_STACK.take(), || supren_p4::core_entry(1))
+        .expect("start core 1");
+    core::mem::forget(guard);
+    supren_p4::core_entry(0)
+}
+
+// Feature unification turns on embassy-executor's `trace`; supren-p4 defines
+// the trace hooks, so link it even though these builds do not run it.
+#[cfg(any(feature = "bringup", feature = "sched-probe"))]
+use supren_p4 as _;
+#[cfg(any(feature = "bringup", feature = "sched-probe"))]
+use {embassy_executor as _, log::info, platform_p4::executor::Executor, static_cell::StaticCell};
+#[cfg(any(feature = "bringup", feature = "sched-probe"))]
+use esp_hal::timer::systimer::SystemTimer;
+#[cfg(any(feature = "bringup", feature = "sched-probe"))]
 static EXECUTOR0: StaticCell<Executor> = StaticCell::new();
+#[cfg(any(feature = "bringup", feature = "sched-probe"))]
 static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 
+#[cfg(any(feature = "bringup", feature = "sched-probe"))]
 #[esp_hal::main]
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));

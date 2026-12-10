@@ -1441,6 +1441,7 @@ dependencies = [
  "log",
  "platform-p4",
  "static_cell",
+ "supren-p4",
 ]
 
 [[package]]
@@ -2157,7 +2158,7 @@ dependencies = [
  "hid-gamepad",
  "image-meta",
  "log",
- "platform-idf",
+ "platform-p4",
  "postcard",
  "sequential-storage",
  "serde",
