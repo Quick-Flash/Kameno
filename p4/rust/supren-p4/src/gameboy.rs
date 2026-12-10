@@ -50,7 +50,6 @@ pub struct GbFrame {
 /// published frame nor the one the renderer is reading. Only slot indices
 /// change hands under the lock; frame data is never copied inside it.
 struct FrameSlots {
-    slots: &'static [UnsafeCell<GbFrame>; 3],
     /// (latest published slot, slot being read; 3 = none)
     state: Mutex<CriticalSectionRawMutex, core::cell::Cell<(u8, u8)>>,
 }
@@ -58,24 +57,29 @@ struct FrameSlots {
 // SAFETY: slot ownership is arbitrated through `state` (see above).
 unsafe impl Sync for FrameSlots {}
 
-const EMPTY_FRAME: GbFrame = GbFrame { pixels: [[0; WIDTH]; HEIGHT], palettes: [[0; 64]; 2], cgb: false };
+type SlotFrames = [UnsafeCell<GbFrame>; 3];
 
-struct SlotFrames([UnsafeCell<GbFrame>; 3]);
+/// The three frames (69 KB), allocated zeroed in PSRAM on first use: only
+/// the Game Boy needs them, and internal RAM is short (the core stacks).
+static SLOT_FRAMES: core::sync::atomic::AtomicPtr<SlotFrames> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
-// SAFETY: slot ownership is arbitrated through `FrameSlots::state`.
-unsafe impl Sync for SlotFrames {}
-
-/// The frames live in PSRAM: only the Game Boy uses them, and internal RAM
-/// is kept for whichever game is running (see `session`). They start zeroed,
-/// as `.bss` requires.
-// Internal RAM (.bss): 69 KB. esp-hal allows statics in PSRAM only when
-// code runs from PSRAM too, and the ESP-IDF build's `.ext_ram.bss` name
-// means nothing to esp-hal's linker script.
-static SLOT_FRAMES: SlotFrames =
-    SlotFrames([UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME), UnsafeCell::new(EMPTY_FRAME)]);
+fn slot_frames() -> Option<&'static SlotFrames> {
+    critical_section::with(|_| {
+        let mut ptr = SLOT_FRAMES.load(core::sync::atomic::Ordering::Acquire);
+        if ptr.is_null() {
+            let layout = core::alloc::Layout::new::<SlotFrames>();
+            // SAFETY: non-zero size layout; all-zero bytes are a valid
+            // `GbFrame` (byte arrays and `false`).
+            ptr = unsafe { alloc::alloc::alloc_zeroed(layout) }.cast();
+            SLOT_FRAMES.store(ptr, core::sync::atomic::Ordering::Release);
+        }
+        // SAFETY: allocated once, never freed; slot ownership is arbitrated
+        // through `FrameSlots::state`.
+        unsafe { ptr.as_ref() }
+    })
+}
 
 static SLOTS: FrameSlots = FrameSlots {
-    slots: &SLOT_FRAMES.0,
     state: Mutex::new(core::cell::Cell::new((3, 3))),
 };
 
@@ -103,7 +107,7 @@ pub fn with_latest_frame<R>(f: impl FnOnce(&GbFrame) -> R) -> Option<R> {
         s.set((latest, latest));
         latest
     });
-    let result = SLOTS.slots.get(usize::from(slot)).map(|cell| {
+    let result = slot_frames().and_then(|slots| slots.get(usize::from(slot))).map(|cell| {
         // SAFETY: `reading` == `slot`, so the writer never picks it.
         f(unsafe { &*cell.get() })
     });
@@ -169,7 +173,7 @@ impl Host for P4Host {
     }
 
     fn draw_line(&mut self, cgb: &CgbState, pixels: &[u8; 160], line: u8) {
-        let Some(cell) = SLOTS.slots.get(self.slot) else { return };
+        let Some(cell) = slot_frames().and_then(|slots| slots.get(self.slot)) else { return };
         // SAFETY: the writer slot is excluded from the renderer until
         // `publish` (see `FrameSlots`); only this host writes it.
         let frame = unsafe { &mut *cell.get() };
