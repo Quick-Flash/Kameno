@@ -22,8 +22,8 @@ use block_device_driver::BlockDevice;
 use critical_section::Mutex;
 use embedded_hal_async::delay::DelayNs;
 use esp_hal::Async;
-use esp_hal::dma::aligned::DmaAlignedRef;
 use esp_hal::delay::Delay as BlockingDelay;
+use esp_hal::dma::aligned::DmaAlignedRef;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::peripherals::{GPIO39, GPIO40, GPIO41, GPIO42, GPIO43, GPIO44, GPIO45, SDHOST};
 use esp_hal::sdmmc::{Config, SdHostController, SlotConfig};
@@ -69,13 +69,28 @@ pub fn install(pins: SdPins) {
 type Slot = esp_hal::sdmmc::Slot<'static, 0, Async>;
 type Device = sdio::BlockDevice<Card, Slot, Delay, BLOCK>;
 
-/// Busy-waiting delay. `block_on` polls with a no-op waker, which
-/// `embassy_time` timers reject, and the card only needs short waits.
+/// Delay that yields until a deadline. `embassy_time` timers reject
+/// `block_on`'s no-op waker, but a yield works under both: `block_on` polls
+/// again at once, and the executor runs other tasks meanwhile (the card's
+/// busy polling after a write took a core for ~1 s per save when this spun).
 struct Delay;
 
 impl DelayNs for Delay {
     async fn delay_ns(&mut self, ns: u32) {
-        BlockingDelay::new().delay(esp_hal::time::Duration::from_micros(u64::from(ns).div_ceil(1000)));
+        let deadline = crate::now_us() + u64::from(ns).div_ceil(1000);
+        while crate::now_us() < deadline {
+            // Yield once: pending now, ready on the next poll.
+            let mut yielded = false;
+            core::future::poll_fn(|cx| {
+                if yielded {
+                    return Poll::Ready(());
+                }
+                yielded = true;
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            })
+            .await;
+        }
     }
 }
 

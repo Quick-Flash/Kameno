@@ -14,7 +14,7 @@ use log::{info, warn};
 use crate::files::{Entry, Kind};
 
 /// Load and warm-up time before measuring.
-const WARMUP_MS: u32 = 5_000;
+const WARMUP_MS: u32 = 10_000;
 const MEASURE_MS: u32 = 60_000;
 const POLL_MS: u32 = 50;
 

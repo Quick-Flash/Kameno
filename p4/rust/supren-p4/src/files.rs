@@ -376,6 +376,22 @@ pub async fn store_save(name: &SaveName, data: &[u8]) -> bool {
     save_request(name, data.as_ptr().cast_mut(), data.len(), true).await
 }
 
+/// Start writing a save and return without waiting for the card (a write
+/// takes about a second, too long to stall a game). `data` must stay
+/// untouched until [`save_finished`] reports the result.
+pub async fn store_save_start(name: &SaveName, data: &[u8]) -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    REQUESTS.send(Request::Save { name: *name, buf: SaveBuf { ptr: data.as_ptr().cast_mut(), len: data.len() }, write: true }).await;
+    true
+}
+
+/// The result of the save from [`store_save_start`], once the card is done.
+pub fn save_finished() -> Option<bool> {
+    SAVE_DONE.try_receive().ok()
+}
+
 /// Carry out a file change on the card.
 pub async fn op(op: FileOp) -> Result<(), supren_protocol::messages::ErrorCode> {
     if !READY.load(Ordering::Acquire) {
