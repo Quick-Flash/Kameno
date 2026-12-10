@@ -10,12 +10,12 @@
 //! line by a separate scanline worker, with PPUMASK applied. The display
 //! renderer only scales the completed frame (2.5x to 640x600).
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell, UnsafeCell};
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use log::{info, warn};
@@ -125,14 +125,43 @@ enum Line {
     Pixels([u8; WIDTH as usize], u8),
 }
 
-enum RenderRequest {
-    Begin { slot: usize, region: Region },
-    Line(u16, Line),
-    Finish,
-}
+/// Visible lines in flight from the emulator to the scanline worker. A line
+/// job is about 1 KB, so the host writes each one straight into its slot and
+/// the worker reads it in place: moving it through a channel cost several
+/// copies per line (~15% of a core at 60 fps).
+const RING: usize = 8;
+struct LineRing([UnsafeCell<MaybeUninit<(u16, Line)>>; RING]);
+// SAFETY: a slot is written only by the emulator while it is outside
+// `LINE_TAIL..LINE_HEAD`, and read only by the worker while inside it; the
+// indices are published with Release and read with Acquire.
+unsafe impl Sync for LineRing {}
+static LINES: LineRing = LineRing([const { UnsafeCell::new(MaybeUninit::uninit()) }; RING]);
+/// Lines written (emulator) and lines drawn (worker), counted up and wrapping.
+static LINE_HEAD: AtomicU32 = AtomicU32::new(0);
+static LINE_TAIL: AtomicU32 = AtomicU32::new(0);
+/// A line was written / a slot was freed.
+static LINE_READY: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static LINE_FREED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// The picture slot and region of the frame being drawn. Set by the emulator
+/// only while the ring is empty.
+static FRAME_TARGET: Mutex<CriticalSectionRawMutex, Cell<(usize, Region)>> = Mutex::new(Cell::new((0, Region::Ntsc)));
 
-static RENDER_QUEUE: Channel<CriticalSectionRawMutex, RenderRequest, 4> = Channel::new();
-static RENDER_DONE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// Write the next line into the ring. The emulator made sure a slot is free.
+fn push_line(y: u16, write: impl FnOnce(&mut MaybeUninit<(u16, Line)>)) {
+    let head = LINE_HEAD.load(Ordering::Relaxed);
+    if head.wrapping_sub(LINE_TAIL.load(Ordering::Acquire)) as usize >= RING {
+        // Cannot happen: `run` waits for a free slot before each scanline.
+        warn!("nes: line ring full, line {} dropped", y);
+        return;
+    }
+    if let Some(slot) = LINES.0.get(head as usize % RING) {
+        // SAFETY: the slot is outside TAIL..HEAD, so the worker is not
+        // reading it (see `LineRing`).
+        write(unsafe { &mut *slot.get() });
+        LINE_HEAD.store(head.wrapping_add(1), Ordering::Release);
+        LINE_READY.signal(());
+    }
+}
 
 pub fn spawn_scanline_worker(spawner: Spawner) {
     crate::task_stats::spawn(spawner, "scanline_worker", scanline_worker().unwrap());
@@ -142,25 +171,29 @@ pub fn spawn_scanline_worker(spawner: Spawner) {
 async fn scanline_worker() {
     // SAFETY: requests own their data and the worker holds no core-local driver.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    let mut slot = 0;
     let mut region = Region::Ntsc;
     let mut lut = [0; 64];
     let mut lut_mask = None;
     let mut indices = [0; WIDTH as usize];
     loop {
-        match RENDER_QUEUE.receive().await {
-            RenderRequest::Begin { slot: next, region: next_region } => {
-                slot = next;
-                if next_region != region {
-                    region = next_region;
-                    lut_mask = None;
-                }
+        let tail = LINE_TAIL.load(Ordering::Relaxed);
+        if tail == LINE_HEAD.load(Ordering::Acquire) {
+            LINE_READY.wait().await;
+            continue;
+        }
+        {
+            let (slot, next_region) = FRAME_TARGET.lock(Cell::get);
+            if next_region != region {
+                region = next_region;
+                lut_mask = None;
             }
-            RenderRequest::Line(y, line) => {
-                if u32::from(y) >= HEIGHT {
-                    continue;
-                }
-                let (indices, mask) = match &line {
+            let Some(cell) = LINES.0.get(tail as usize % RING) else { continue };
+            // SAFETY: the slot is inside TAIL..HEAD: written and published
+            // by `push_line`, and not touched again until TAIL moves past it.
+            let (y, line) = unsafe { (*cell.get()).assume_init_ref() };
+            let y = *y;
+            if u32::from(y) < HEIGHT {
+                let (indices, mask) = match line {
                     Line::Job(job) => {
                         supren_nes::nes::render_line_job(job, &mut indices);
                         (&indices, job.mask)
@@ -186,8 +219,9 @@ async fn scanline_worker() {
                     *dst = lut[usize::from(index & 63)];
                 }
             }
-            RenderRequest::Finish => RENDER_DONE.signal(()),
         }
+        LINE_TAIL.store(tail.wrapping_add(1), Ordering::Release);
+        LINE_FREED.signal(());
     }
 }
 
@@ -199,7 +233,6 @@ struct P4NesHost {
     rom: PsramBuf,
     prg_ram: PsramBuf,
     chr_ram: PsramBuf,
-    line: Option<(u16, Line)>,
     /// PRG RAM was written since the last check (save timing).
     ram_written: bool,
 }
@@ -260,12 +293,16 @@ impl Host for P4NesHost {
     }
 
     fn draw_line_job(&mut self, y: u16, job: &LineJob) -> bool {
-        self.line = Some((y, Line::Job(*job)));
+        push_line(y, |slot| {
+            slot.write((y, Line::Job(*job)));
+        });
         true
     }
 
     fn draw_line(&mut self, y: u16, indices: &[u8; 256], mask: u8) {
-        self.line = Some((y, Line::Pixels(*indices, mask)));
+        push_line(y, |slot| {
+            slot.write((y, Line::Pixels(*indices, mask)));
+        });
     }
 
     fn audio(&mut self, samples: &[u8]) {
@@ -318,7 +355,6 @@ pub async fn run(
         rom,
         prg_ram: PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?,
         chr_ram: PsramBuf::new(32 * 1024).ok_or(StartError::NoMemory)?,
-        line: None,
         ram_written: false,
     };
     let context = HostContext::new(host);
@@ -382,21 +418,21 @@ pub async fn run(
         nes.set_buttons(BUTTONS.load(Ordering::Relaxed) | touch);
         let slot = writer_slot();
         let start = platform::now_us();
-        RENDER_QUEUE.send(RenderRequest::Begin { slot, region }).await;
+        // The ring is empty here (drained at the end of the last frame).
+        FRAME_TARGET.lock(|t| t.set((slot, region)));
         loop {
-            let done = nes.step_scanline();
-            // step_scanline emits at most one visible scanline. Take its
-            // snapshot out of the host before awaiting queue capacity.
-            let line = nes.host_mut().line.take();
-            if let Some((y, line)) = line {
-                RENDER_QUEUE.send(RenderRequest::Line(y, line)).await;
+            // step_scanline emits at most one visible scanline: make room
+            // for it first.
+            while LINE_HEAD.load(Ordering::Relaxed).wrapping_sub(LINE_TAIL.load(Ordering::Acquire)) as usize >= RING {
+                LINE_FREED.wait().await;
             }
-            if done {
+            if nes.step_scanline() {
                 break;
             }
         }
-        RENDER_QUEUE.send(RenderRequest::Finish).await;
-        RENDER_DONE.wait().await;
+        while LINE_TAIL.load(Ordering::Acquire) != LINE_HEAD.load(Ordering::Relaxed) {
+            LINE_FREED.wait().await;
+        }
         worst = worst.max(platform::now_us().wrapping_sub(start) as u32);
         publish(slot);
         FRAMES.fetch_add(1, Ordering::Relaxed);
