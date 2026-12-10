@@ -20,7 +20,7 @@ use static_cell::ConstStaticCell;
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Core 1 runs the executor and any task stolen onto it (32 KiB, as under ESP-IDF).
-static APP_STACK: ConstStaticCell<Stack<65536>> = ConstStaticCell::new(Stack::new());
+static APP_STACK: ConstStaticCell<Stack<98304>> = ConstStaticCell::new(Stack::new());
 
 /// Supren app: platform start-up, core 1 executor, core 0 executor.
 #[cfg(not(any(feature = "bringup", feature = "sched-probe")))]
