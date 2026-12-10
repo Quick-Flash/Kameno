@@ -323,8 +323,13 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   ✅ 2026-12-10: GBC (Pokemon Crystal) 59.98 fps, NES (SMB3) 59.97 fps,
   worst frame 15.6 ms. NES needed: line jobs built in place in a ring
   (no channel copies), SRM awaited instead of spun.
-- [ ] `[sonnet]` GBA and PICO-8 (interpreters first; the GBA JIT is Later).
-- [ ] `[sonnet]` Photos with software JPEG decode (PNG already works).
+- [x] `[sonnet]` GBA and PICO-8 (interpreters first; the GBA JIT is Later).
+  ✅ 2026-12-10: PICO-8 Celeste 30 fps (its rate), worst frame 6.1 ms. GBA
+  Emerald 29.8 fps, emulation 33 ms/frame, same as the ESP-IDF interpreter
+  (30-33 ms); full speed needs the translator (`gba-jit`, Later).
+- [x] `[sonnet]` Photos with software JPEG decode (PNG already works).
+  ✅ 2026-12-10: zune-jpeg; 7 JPEGs found in /PHOTOS, a 1024x600 test card
+  decodes in ~1.05 s. `[HUMAN]` look check queued.
 - [ ] `[sonnet]` Emulator benchmark mode: a build feature that boots each
   emulator straight into a ROM from `/ROMS` (or a test ROM built in, as
   `gba-probe` does) with scripted input (`benchmark_buttons`), runs 60 s,
