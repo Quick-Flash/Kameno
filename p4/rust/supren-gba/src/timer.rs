@@ -12,8 +12,10 @@ pub(crate) struct Timer {
 }
 
 impl Timer {
-    fn prescaler(&self) -> u64 {
-        [1, 64, 256, 1024][usize::from(self.control & 3)]
+    /// The prescaler as a shift (1, 64, 256 or 1024 cycles a tick): a
+    /// 64-bit divide is a call into the ROM on the 32-bit target.
+    fn prescaler_shift(&self) -> u32 {
+        [0, 6, 8, 10][usize::from(self.control & 3)]
     }
 
     fn enabled(&self) -> bool {
@@ -54,7 +56,7 @@ impl Timer {
 
     pub(crate) fn cycles_until_overflow(&self) -> Option<u64> {
         (self.enabled() && !self.cascades())
-            .then(|| (0x1_0000 - u64::from(self.counter)) * self.prescaler() - self.phase)
+            .then(|| ((0x1_0000 - u64::from(self.counter)) << self.prescaler_shift()) - self.phase)
     }
 
     /// Advance by host-independent master cycles and preceding timer overflows.
@@ -65,10 +67,10 @@ impl Timer {
         let ticks = if self.cascades() {
             preceding_overflows
         } else {
-            let prescaler = self.prescaler();
+            let shift = self.prescaler_shift();
             let total = self.phase + cycles;
-            self.phase = total % prescaler;
-            total / prescaler
+            self.phase = total & ((1 << shift) - 1);
+            total >> shift
         };
         let first = 0x1_0000 - u64::from(self.counter);
         if ticks < first {
@@ -77,6 +79,11 @@ impl Timer {
         }
         let remaining = ticks - first;
         let period = 0x1_0000 - u64::from(self.reload);
+        // Usually called before a second overflow: no divide then.
+        if remaining < period {
+            self.counter = self.reload + remaining as u16;
+            return 1;
+        }
         self.counter = self.reload + (remaining % period) as u16;
         1 + remaining / period
     }
