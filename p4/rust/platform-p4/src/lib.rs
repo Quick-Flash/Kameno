@@ -57,6 +57,12 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
         scl: p.GPIO8,
         touch_reset: p.GPIO23,
     });
+    // Each driver below takes its peripherals here (one line each):
+    // [storage install]
+    // [usb install]
+    // [sd install]
+    // [audio install]
+    // [dma install]
     PlatformParts { cpu_ctrl: p.CPU_CTRL }
 }
 

@@ -218,9 +218,9 @@ tier tag and a **done when** check.
   section, `mcycle` cycle counter, heap in PSRAM.
 - [x] `[sonnet]` Port `sched_probe` (`p4/rust/supren-p4/src/sched_probe.rs`)
   so it runs on `platform-p4`. Done when: it builds and prints its report.
-- [ ] `[lead]` Keep the module interface of `board.rs` so `supren-p4`
+- [x] `[lead]` Keep the module interface of `board.rs` so `supren-p4`
   barely changes. Define the interface, then `[sonnet]` fills in modules.
-- [ ] `[lead]` Drop the `offload` FreeRTOS thread. Use async DMA drivers,
+- [x] `[lead]` Drop the `offload` FreeRTOS thread. Use async DMA drivers,
   or a dedicated executor where blocking can't be avoided.
 
 **Milestone:** `sched_probe` matches or beats the FreeRTOS numbers:
@@ -275,8 +275,11 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 **Milestone:** a setting survives a reboot (checked from the log).
 
 ### 6. USB protocol
-- [ ] `[sonnet]` Protocol over USB-Serial-JTAG. Move to OTG HS later if
-  uploads need it.
+- [ ] `[sonnet]` Protocol over USB-Serial-JTAG (the "USB" Type-C). Logs
+  and panics move to UART0 (the CH343 Type-C,
+  `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00`) so the
+  two don't mix; flashing stays on USB-Serial-JTAG. The Type-A port is
+  OTG host (gamepads later), so there is no device-side OTG HS link.
 
 **Milestone:** `p4/tools/protocol_ping.py` succeeds; `[HUMAN]` `supren-gui`
 loads settings.
