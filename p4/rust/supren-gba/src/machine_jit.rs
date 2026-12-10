@@ -393,7 +393,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         jit.bind(&memory);
         {
             let ctx = &mut jit.ctx;
-            ctx.r[..15].copy_from_slice(&self.cpu.gpr);
+            copy_registers(&mut ctx.r[..15], &self.cpu.gpr);
             ctx.set_cpsr_flags(self.cpu.cpsr.get());
             ctx.budget = budget;
             ctx.cycles_left = budget.wrapping_sub(self.cpu.bus.ticks) as i32;
@@ -412,7 +412,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
                 ctx.snap_pc = snapshot.pc;
                 ctx.snap_cpsr = snapshot.cpsr;
                 ctx.snap_effects = snapshot.effects;
-                ctx.snap_r = snapshot.registers;
+                copy_registers(&mut ctx.snap_r, &snapshot.registers);
             }
         }
         let (resume_pc, resume_thumb, resume_seq) = loop {
@@ -467,15 +467,20 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         let ctx = &jit.ctx;
         if ctx.snap_updated != 0 {
             let ticks = budget.wrapping_sub(ctx.snap_cycles_left as u32);
-            self.last_loop = Some(super::LoopSnapshot {
-                pc: ctx.snap_pc,
-                cpsr: ctx.snap_cpsr,
-                registers: ctx.snap_r,
-                effects: ctx.snap_effects,
-                cycles: self.cpu.bus.cycles + u64::from(ticks),
+            let cycles = self.cpu.bus.cycles + u64::from(ticks);
+            // In place: building a new snapshot zeroes or copies its
+            // registers through the ROM's `memset`/`memcpy`.
+            let snapshot = self.last_loop.get_or_insert_with(|| super::LoopSnapshot {
+                pc: 0,
+                cpsr: 0,
+                registers: [0; 15],
+                effects: 0,
+                cycles: 0,
             });
+            (snapshot.pc, snapshot.cpsr, snapshot.effects, snapshot.cycles) = (ctx.snap_pc, ctx.snap_cpsr, ctx.snap_effects, cycles);
+            copy_registers(&mut snapshot.registers, &ctx.snap_r);
         }
-        self.cpu.gpr.copy_from_slice(&ctx.r[..15]);
+        copy_registers(&mut self.cpu.gpr, &ctx.r[..15]);
         let cpsr = (self.cpu.cpsr.get() & 0x0fff_ffff) | ctx.cpsr_flags();
         self.cpu.cpsr.set(cpsr);
         let bus = &mut self.cpu.bus;
@@ -491,4 +496,13 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         // budget-checked copy could not be made yet): let the interpreter step.
         !(resume_pc == pc && resume_thumb == thumb && self.cpu.bus.ticks == start_ticks)
     }
+}
+
+/// Copy 15 registers in two halves: a single 60-byte copy becomes a call
+/// to the ROM's `memcpy` on RISC-V (LLVM inlines at most 8 stores), and
+/// this runs at every entry to and exit from translated code.
+#[inline(always)]
+fn copy_registers(to: &mut [u32], from: &[u32]) {
+    to[..8].copy_from_slice(&from[..8]);
+    to[8..15].copy_from_slice(&from[8..15]);
 }
