@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Timer {
     reload: u16,
     counter: u16,
@@ -59,6 +59,14 @@ impl Timer {
             .then(|| ((0x1_0000 - u64::from(self.counter)) << self.prescaler_shift()) - self.phase)
     }
 
+    /// The counter `cycles` from now, if no timer overflows before then.
+    pub(crate) fn counter_after(&self, cycles: u64) -> u16 {
+        if !self.enabled() || self.cascades() {
+            return self.counter;
+        }
+        self.counter.wrapping_add(((self.phase + cycles) >> self.prescaler_shift()) as u16)
+    }
+
     /// Advance by host-independent master cycles and preceding timer overflows.
     pub(crate) fn advance(&mut self, cycles: u64, preceding_overflows: u64) -> u64 {
         if !self.enabled() {
@@ -92,6 +100,22 @@ impl Timer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counter_after_matches_advancing() {
+        for control in [0x80, 0x81, 0x82, 0x83] {
+            let mut timer = Timer::default();
+            timer.set_reload(0x1234);
+            timer.set_control(0, control);
+            assert_eq!(timer.advance(1000, 0), 0);
+            for cycles in [0, 1, 63, 64, 255, 1023, 1024, 5000] {
+                let mut advanced = timer;
+                if advanced.advance(cycles, 0) == 0 {
+                    assert_eq!(timer.counter_after(cycles), advanced.counter(), "control {control:#x}, {cycles} cycles");
+                }
+            }
+        }
+    }
 
     #[test]
     fn overflow_reloads_and_clocks_a_cascaded_timer() {

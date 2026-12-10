@@ -758,12 +758,17 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             0x052 => self.video.regs.bldalpha.read(),
             offset @ 0x100..=0x10e => {
                 self.effects = self.effects.wrapping_add(1);
-                self.advance_timers();
-                let timer = &self.timers[((offset - 0x100) / 4) as usize];
-                if offset & 2 == 0 {
-                    timer.counter()
+                let index = ((offset - 0x100) / 4) as usize;
+                let now = self.now();
+                if offset & 2 != 0 {
+                    self.timers[index].control()
+                } else if now < self.next_timer {
+                    // No timer overflows before `next_timer`: work the
+                    // counter out without advancing them (games poll it).
+                    self.timers[index].counter_after(now - self.timers_at)
                 } else {
-                    timer.control()
+                    self.advance_timers();
+                    self.timers[index].counter()
                 }
             }
             0x130 => self.keyinput,
