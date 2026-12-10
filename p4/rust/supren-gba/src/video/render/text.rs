@@ -242,6 +242,13 @@ pub(in super::super) fn text_bg_behind(
                         opaque = (opaque | opaque >> 12) & all;
                         let bank = usize::from(entry.palette_bank()) * 16;
                         let mut todo = opaque & !hidden;
+                        if todo == all {
+                            // The usual case: every pixel drawn, in order.
+                            for i in 0..count {
+                                put(screen_x + i, palette.color(bank + (packed >> (i * 4) & 15) as usize));
+                            }
+                            todo = 0;
+                        }
                         while todo != 0 {
                             let i = todo.trailing_zeros();
                             put(screen_x + i as usize, palette.color(bank + (packed >> (i * 4) & 15) as usize));
@@ -263,6 +270,12 @@ pub(in super::super) fn text_bg_behind(
                             opaque |= u32::from(index != 0) << i;
                         }
                         let mut todo = opaque & !hidden;
+                        if todo == all {
+                            for i in 0..count {
+                                put(screen_x + i, palette.color(usize::from(indices[(first + i) & 7])));
+                            }
+                            todo = 0;
+                        }
                         while todo != 0 {
                             let i = todo.trailing_zeros() as usize;
                             put(screen_x + i, palette.color(usize::from(indices[(first + i) & 7])));
