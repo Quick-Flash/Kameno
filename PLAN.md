@@ -193,7 +193,7 @@ tier tag and a **done when** check.
 - [x] `[haiku]` Update `spikes/p4-hello` to the current esp-hal,
   esp-rtos and `esp-bootloader-esp-idf` releases. Done when: it builds with
   no warnings.
-- [ ] `[sonnet]` Make it log from both cores (esp-rtos second-core start)
+- [x] `[sonnet]` Make it log from both cores (esp-rtos second-core start)
   plus a 1 s timer tick. Done when: it builds.
 - [ ] `[haiku]` Flash and monitor for 20 s. Done when: the log shows
   `MILESTONE core0 alive`, `MILESTONE core1 alive` and at least 10 ticks.
