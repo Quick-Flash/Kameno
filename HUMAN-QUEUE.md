@@ -8,11 +8,14 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Updated 2026-12-10 (evening). Working on: hardware JPEG decoding (your
-go-ahead). Since your last messages:
+Updated 2026-12-10 (evening). Since your last messages:
+- Hardware JPEG decoding works (own pure-Rust driver): photos ready in
+  ~130 ms instead of ~1.5 s, colours match the software decoder. Two of
+  your photos (IMG_1270, IMG_1405) are still skipped as too large
+  (decoded size over ~12.6 MP).
 - Emerald copied off the card over USB (new `download` command), no card
   handling needed.
-- GBA: about 85-90 % of frames drawn now (was ~50 %). The display task
+- GBA: about 88-96 % of frames drawn now (was ~50 %). The display task
   was spinning on the PPA on the renderer's core; plus two renderers,
   faster text backgrounds and pixel loops.
 - Celeste stage 4: fixed (picture scale the PPA refused; 30 fps now).
