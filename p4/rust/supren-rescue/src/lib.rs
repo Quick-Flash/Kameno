@@ -282,7 +282,7 @@ fn describe(e: app_image::Error) -> &'static str {
 }
 
 /// Install a pending update if there is one, then boot Supren. Returns only
-/// when there is no valid Supren image to boot; the caller retries later.
+/// when there is no valid Kameno image to boot; the caller retries later.
 #[unsafe(no_mangle)]
 pub extern "C" fn supren_rescue_run(sd_mounted: bool) {
     static mut BUF: [u8; CHUNK] = [0; CHUNK];
@@ -316,10 +316,10 @@ pub extern "C" fn supren_rescue_run(sd_mounted: bool) {
     // SAFETY: valid partition; IDF validates the image before selecting it.
     match unsafe { esp_ota_set_boot_partition(slot) } {
         0 => {
-            log!("booting Supren");
+            log!("booting Kameno");
             // SAFETY: plain reset.
             unsafe { esp_restart() }
         }
-        err => log!("no valid Supren image in ota_0 (error 0x{:x}); stage SUPREN.BIN and PENDING in /UPDATE", err),
+        err => log!("no valid Kameno image in ota_0 (error 0x{:x}); stage SUPREN.BIN and PENDING in /UPDATE", err),
     }
 }

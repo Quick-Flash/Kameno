@@ -14,10 +14,10 @@ pub const USB_VID: u16 = 0x16c0;
 pub const USB_PID: u16 = 0x27dd;
 const BOOTLOADER_TIMEOUT_MS: u64 = 100;
 /// The ESP32-P4 port enumerates with Espressif's TinyUSB VID/PID, which any
-/// TinyUSB device may use, so its product string must also say Supren.
+/// TinyUSB device may use, so its product string must also say Kameno.
 pub const P4_USB_VID: u16 = 0x303a;
 pub const P4_USB_PID: u16 = 0x4001;
-const P4_USB_PRODUCT: &str = "Supren";
+const P4_USB_PRODUCT: &str = "Kameno";
 
 fn is_rp2350_device(path: &Path) -> bool {
     let info_file = path.join("INFO_UF2.TXT");

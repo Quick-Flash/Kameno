@@ -27,7 +27,7 @@ void app_main(void)
     buffered_console();
     esp_chip_info_t chip;
     esp_chip_info(&chip);
-    ESP_LOGI(TAG, "Supren P4: %d cores, chip revision v%d.%d", chip.cores,
+    ESP_LOGI(TAG, "Kameno: %d cores, chip revision v%d.%d", chip.cores,
              chip.revision / 100, chip.revision % 100);
     ESP_LOGI(TAG, "Reset reason: %d", esp_reset_reason());
     supren_start();

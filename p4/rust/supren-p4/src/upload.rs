@@ -30,7 +30,7 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 </style></head><body>
 <h1>Send to the frame</h1>
 <label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. A signed Supren firmware file (supren_p4.signed.bin) is checked, then installed; the frame restarts.</p>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. A signed Kameno firmware file (supren_p4.signed.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <script>
@@ -211,7 +211,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             let limit = size_limit(kind);
             if content_length == 0 || content_length > limit {
                 warn!("upload: rejected invalid filename or content length ({})", content_length);
-                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, or NES ROM (up to 8 MiB), a GBA ROM (up to 16 MiB), or a Supren firmware .bin").await;
+                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, or NES ROM (up to 8 MiB), a GBA ROM (up to 16 MiB), or a Kameno firmware .bin").await;
                 return;
             }
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");
@@ -271,7 +271,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
                 (true, true) => respond(stream, "200 OK", "text/plain", b"installing").await,
                 (false, false) => respond(stream, "500 Internal Server Error", "text/plain", b"could not write the SD card").await,
                 (false, true) => {
-                    respond(stream, "422 Unprocessable Content", "text/plain", b"not a Supren update for this frame: use the signed build (supren_p4.signed.bin) for this chip revision").await
+                    respond(stream, "422 Unprocessable Content", "text/plain", b"not a Kameno update for this frame: use the signed build (supren_p4.signed.bin) for this chip revision").await
                 }
             }
         }

@@ -67,7 +67,7 @@ pub extern "C" fn supren_core_entry(core: u32) -> ! {
 
 #[embassy_executor::task]
 async fn boot(spawner: Spawner) {
-    info!("Supren P4 boot on core {}", platform_idf::core_id());
+    info!("Kameno boot on core {}", platform_idf::core_id());
     crate::task_stats::spawn(spawner, "heartbeat", heartbeat().unwrap());
     crate::task_stats::spawn(spawner, "load_monitor", load_monitor().unwrap());
     #[cfg(feature = "update-selftest")]

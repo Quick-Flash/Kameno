@@ -3,7 +3,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # Rescue app (factory partition): installs a staged Supren update from SD.
-# Built and flashed by p4/build.sh together with the Supren app.
+# Built and flashed by p4/build.sh together with the Kameno app.
 
 cmake_minimum_required(VERSION 3.22)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

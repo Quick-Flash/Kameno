@@ -5,7 +5,7 @@
 [package]
 name = "frame-settings"
 version = "0.1.0"
-description = "The settings registry base for Supren frames (ESP32-P4): only what a photo frame and game console uses, instead of the RC radio's supren_core::settings"
+description = "The settings registry base for Kameno (ESP32-P4): only what a photo frame and game console uses, instead of the RC radio's supren_core::settings"
 license.workspace = true
 edition.workspace = true
 

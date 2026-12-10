@@ -2,9 +2,9 @@
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 
-# Supren on ESP32-P4
+# Kameno on ESP32-P4 (ESP-IDF build)
 
-ESP-IDF owns boot, FreeRTOS and the drivers; Supren's Rust runs on top as a
+ESP-IDF owns boot, FreeRTOS and the drivers; Kameno's Rust runs on top as a
 `no_std` static library, with the SMP executor fork running one worker per
 core. Plan and measurements: `docs/esp32p4-port-plan.md`.
 See the [emulator expansion plan](../docs/p4-emulator-expansion.md) for GBA,
@@ -14,9 +14,9 @@ PICO-8 and additional systems.
 p4/
   build.sh                 build / flash helper
   env.sh                   puts cargo + ESP-IDF on PATH
-  firmware/                ESP-IDF project (Supren, in the ota_0 slot)
+  firmware/                ESP-IDF project (Kameno, in the ota_0 slot)
     partitions.csv         the flash layout written to the device
-    partitions-supren.csv  the same without the rescue slot (Supren's size check)
+    partitions-supren.csv  the same without the rescue slot (Kameno's size check)
     main/                  app_main: starts the executor workers
     components/
       supren_shim/         C glue the Rust platform layer needs; supren_board.h
@@ -26,7 +26,7 @@ p4/
                            SD, audio, Wi-Fi
     sdkconfig.defaults[.rev1|.rev3|.crowpanel7]
   rescue/                  ESP-IDF project for the rescue app (factory slot):
-                           installs a staged update from SD, then boots Supren
+                           installs a staged update from SD, then boots Kameno
   rust/                    Rust workspace (riscv32imafc, nightly + build-std)
     platform-idf/          executor glue, time driver, critical section,
                            logger, board/audio/sd/wifi/gfx/ota bindings
@@ -71,7 +71,7 @@ p4/build.sh auto crowpanel7 flash      # read the chip revision, then build + fl
 Images for v1.x do not boot on v3.x and vice versa; `auto` asks the chip
 (`espflash board-info`). Every build also builds the rescue app for the same
 revision, and flashing writes the bootloader, the partition table, the rescue
-app (0x10000) and Supren (`ota_0`, 0xa0000) with esptool. Do not use
+app (0x10000) and Kameno (`ota_0`, 0xa0000) with esptool. Do not use
 `idf.py flash` in `firmware/`: it would write the build-only partition table.
 
 Host tests of the hardware-free crates (any host target):
@@ -88,15 +88,15 @@ translated 600-frame windows from frame 1800 for measurements.
 
 ## Firmware updates
 
-Supren runs from `ota_0`; the rescue app in the `factory` slot installs
+Kameno runs from `ota_0`; the rescue app in the `factory` slot installs
 updates. Upload `supren_p4.signed.bin` from a build for this chip revision
 on the upload page (`curl --data-binary @supren_p4.signed.bin
-'http://<frame>/upload?name=supren.bin'` works too). Supren checks it while it is written to
+'http://<frame>/upload?name=supren.bin'` works too). Kameno checks it while it is written to
 `/UPDATE/SUPREN.BIN` (ESP32-P4 image, chip revision range, appended
 SHA-256, Ed25519 signature), marks it `PENDING` and restarts into the rescue app. The rescue
 app checks the file again, writes `ota_0`, verifies the written slot against
-the file's digest, and boots it; Supren then removes the staged image. A
-rejected or interrupted install leaves the running Supren in place, and a
+the file's digest, and boots it; Kameno then removes the staged image. A
+rejected or interrupted install leaves the running Kameno in place, and a
 power cut while writing resumes on the next boot (at most 3 attempts).
 
 Signing: `build.sh` appends a signature to every build
@@ -123,7 +123,7 @@ on two links:
 - **TCP port 5155** once Wi-Fi is connected (build-time credentials below);
   the upload page is then on the frame's LAN address too.
 
-The OTG port enumerates as `Supren P4` (Espressif's TinyUSB VID/PID
+The OTG port enumerates as `Kameno` (Espressif's TinyUSB VID/PID
 303a:4001), which `supren-gui` finds next to the RP2350's port.
 
 `tools/protocol_ping.py` checks either link: `p4/tools/protocol_ping.py /dev/ttyACM0`
@@ -138,8 +138,8 @@ last core to poll each task, cumulative poll counts and the longest poll in
 the sample. Poll times include any FreeRTOS preemption during a poll.
 Deadline counters are untracked and sent as zero.
 
-Without Wi-Fi credentials, join `Supren-Frame` with password
-`supren-photos` and open `http://10.0.0.1/`. If your phone asks about
+Without Wi-Fi credentials, join `Kameno` with password
+`kameno-photos` and open `http://10.0.0.1/`. If your phone asks about
 the lack of internet access, choose to stay connected. Use the regular
 browser if the Wi-Fi sign-in window cannot open the file picker.
 

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! The BLE beacon a Supren frame advertises (non-connectable, about every
+//! The BLE beacon a Kameno advertises (non-connectable, about every
 //! 150 ms) so the companion app can find it without knowing its address:
 //! manufacturer-specific data under [`COMPANY_ID`]:
 //!
@@ -24,8 +24,8 @@ pub const MAGIC: [u8; 4] = *b"SPRN";
 pub const VERSION: u8 = 1;
 pub const LEN: usize = 14;
 /// The frame's own access point, when [`Beacon::hotspot`] is set.
-pub const HOTSPOT_SSID: &str = "Supren-Frame";
-pub const HOTSPOT_PASSWORD: &str = "supren-photos";
+pub const HOTSPOT_SSID: &str = "Kameno";
+pub const HOTSPOT_PASSWORD: &str = "kameno-photos";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Beacon {

@@ -5,6 +5,6 @@
 [package]
 name = "frame-beacon"
 version = "0.1.0"
-description = "BLE advertisement a Supren frame sends so phones can find it (shared by firmware and the companion app)"
+description = "BLE advertisement a Kameno sends so phones can find it (shared by firmware and the companion app)"
 license.workspace = true
 edition.workspace = true

@@ -4,7 +4,16 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## What This Project Is
 
-Supren is embedded firmware for an RC radio transmitter, written in Rust using the [Embassy](https://embassy.dev/) async framework. It targets the Adafruit RP2350 Feather board (ARM Cortex-M33, `thumbv8m.main-none-eabihf`).
+Kameno is firmware for a touchscreen home screen (photo frame, games and
+emulators, recipe helper, more) on ESP32-P4 HMI panels. It is a fork of
+Supren, RC radio transmitter firmware. The ESP32-P4 build lives in `p4/` (see
+`p4/README.md`, `docs/esp32p4-port-plan.md`); the frozen CrowPanel (chip v1.3)
+ESP-IDF build is on branch `crowpanel-idf`. The direction is a mostly
+pure-Rust esp-hal build for chip v3 boards (Waveshare ESP32-P4-WIFI6-Touch-LCD-7B
+first).
+
+The rest of this file describes the inherited Supren radio firmware, which is
+still in the tree until it is pruned. Supren is embedded firmware for an RC radio transmitter, written in Rust using the [Embassy](https://embassy.dev/) async framework. It targets the Adafruit RP2350 Feather board (ARM Cortex-M33, `thumbv8m.main-none-eabihf`).
 
 Hardware: RP2350 + ST7789 240×320 RGB TFT display + 2× MCP23017 I2C GPIO expanders + NeoPixel LED + DFPlayer Mini audio module + USB.
 

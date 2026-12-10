@@ -41,8 +41,8 @@ pub static BEACON: embassy_sync::blocking_mutex::Mutex<
 fn announce(hotspot: bool, ip: [u8; 4]) {
     BEACON.lock(|b| b.set(frame_beacon::Beacon { hotspot, ip, ..b.get() }));
 }
-const AP_SSID: &str = "Supren-Frame";
-const AP_PASSWORD: &str = "supren-photos";
+const AP_SSID: &str = "Kameno";
+const AP_PASSWORD: &str = "kameno-photos";
 
 pub fn spawn(spawner: Spawner) {
     crate::task_stats::spawn(spawner, "wifi_probe", wifi_probe().unwrap());

@@ -181,10 +181,10 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         m.message
     } else if m.names.is_empty() {
         match m.tab {
-            Tab::Nes => "No NES games yet: send .nes files with the Supren app.",
-            Tab::GameBoy => "No Game Boy games yet: send .gb or .gbc files with the Supren app.",
-            Tab::Gba => "No GBA games yet: send .gba files with the Supren app.",
-            Tab::Pico8 => "No PICO-8 games yet: send .p8.png or .p8 carts with the Supren app.",
+            Tab::Nes => "No NES games yet: send .nes files with the Kameno app.",
+            Tab::GameBoy => "No Game Boy games yet: send .gb or .gbc files with the Kameno app.",
+            Tab::Gba => "No GBA games yet: send .gba files with the Kameno app.",
+            Tab::Pico8 => "No PICO-8 games yet: send .p8.png or .p8 carts with the Kameno app.",
         }
     } else {
         ""

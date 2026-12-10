@@ -19,7 +19,7 @@
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
   <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
   <uses-feature android:name="android.hardware.wifi" android:required="false" />
-  <application android:label="Supren" android:hasCode="true" android:debuggable="true" android:allowBackup="false"
+  <application android:label="Kameno" android:hasCode="true" android:debuggable="true" android:allowBackup="false"
       android:theme="@android:style/Theme.Material.NoActionBar" android:enableOnBackInvokedCallback="true">
     <activity android:name="dev.zgui.android.ZguiActivity" android:exported="true" android:launchMode="singleTop" android:resizeableActivity="true"
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">

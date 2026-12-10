@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Settings shared by every Supren frame, whatever its board. Boards add
+//! Settings shared by every Kameno screen, whatever its board. Boards add
 //! their own with `extend_registry!` (`base = frame_settings`),
 //! as the RP2350 radio does on `supren_core::settings`. The radio's stick,
 //! trim, channel-map, overclock and profile settings have no meaning here.

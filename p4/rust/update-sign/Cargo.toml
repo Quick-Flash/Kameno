@@ -5,7 +5,7 @@
 [package]
 name = "update-sign"
 version = "0.1.0"
-description = "Host tool: make the update signing key and sign Supren P4 images (see app-image)"
+description = "Host tool: make the update signing key and sign Kameno images (see app-image)"
 license.workspace = true
 edition.workspace = true
 
