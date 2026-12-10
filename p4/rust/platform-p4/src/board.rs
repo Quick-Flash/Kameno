@@ -6,8 +6,8 @@
 //! frame buffer drawing, shared I2C bus.
 //!
 //! Hardware here: DSI scanout (`display`), backlight PWM (`backlight`), GT911
-//! (`touch`). Everything the ESP-IDF build did on the PPA (fills, scaling,
-//! blending) runs on the CPU instead: see `gfx` for the cost.
+//! (`touch`). Fills use the AXI GDMA and scaling the PPA (see `dma`);
+//! blending still runs on the CPU: see `gfx` for the cost.
 
 use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -242,12 +242,23 @@ impl FrameBuffer<'_> {
         self.fill_rect(0, 0, i32::from(self.width), i32::from(self.height), color);
     }
 
-    /// Fill the clipped rectangle with `color`, on the CPU.
+    /// Fill the clipped rectangle with `color`: by DMA when it is large, else
+    /// (or if the DMA is unavailable) on the CPU.
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u16) {
         let x0 = x.clamp(0, i32::from(self.width)) as usize;
         let x1 = x.saturating_add(w).clamp(0, i32::from(self.width)) as usize;
         let y0 = y.clamp(0, i32::from(self.height));
         let y1 = y.saturating_add(h).clamp(0, i32::from(self.height));
+        if x1 > x0 && y1 > y0 && (x1 - x0) * (y1 - y0) as usize * 2 >= crate::dma::MIN_DMA_BYTES {
+            // SAFETY: the clipped rectangle lies inside this frame buffer,
+            // which is exclusively borrowed.
+            let done = unsafe {
+                crate::dma::fill_rows(self.pixels.as_mut_ptr(), self.stride, x0, x1, y0 as usize, y1 as usize, color)
+            };
+            if done {
+                return;
+            }
+        }
         for row in y0..y1 {
             if let Some(span) = self.row_mut(row as u16).and_then(|r| r.get_mut(x0..x1)) {
                 fill_span(span, color);

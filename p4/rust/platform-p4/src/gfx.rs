@@ -3,10 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Pictures, scaling and JPEG decoding with `platform-idf`'s `gfx`
-//! interface, all in software (no PPA, no JPEG engine yet).
+//! interface. Scaling runs on the PPA (`dma::srm_scale`) when it can and in
+//! software otherwise; there is no JPEG engine yet.
 //!
 //! Differences from the ESP-IDF build:
-//! - Scaling is nearest neighbour (the PPA interpolated), in 1/16 steps.
+//! - Software scaling is nearest neighbour (the PPA interpolates), in 1/16
+//!   steps.
 //! - JPEG decoding is `zune-jpeg` on the CPU: much slower than the hardware
 //!   decoder, but it also reads progressive files.
 //! - Blits clip to the destination instead of rejecting a picture that
@@ -298,6 +300,15 @@ fn scale_into(
     if ow == 0 || oh == 0 || x >= dst_w || y >= dst_h {
         return false;
     }
+    // The PPA takes whole rows of the source, so only regions that span the
+    // buffer's full width, and a destination it can write whole.
+    if region.x == 0 && region.width == src.pic_w {
+        let first = (region.y * src.pic_w) as usize;
+        let rows = &src.pixels()[first..first + (rh * src.pic_w) as usize];
+        if crate::dma::srm_scale(rows, (src.pic_w, rh), dst, (dst_w, dst_h), x, y, scale16, turns_cw, mirror) {
+            return true;
+        }
+    }
     let cols = ow.min(dst_w - x) as usize;
     let rows = oh.min(dst_h - y);
     // Source step per output pixel, 16.16 fixed point.
@@ -371,7 +382,12 @@ fn scale_16ths(scale: f32) -> u32 {
     (scale * 16.0 + 0.5) as u32
 }
 
-pub(crate) unsafe fn blit_fit_raw(src: &Image, dst: *mut u16, dst_w: u32, dst_h: u32) -> bool {
+/// Scale `src` to fit inside the `dst_w x dst_h` picture at `dst`, centered.
+///
+/// # Safety
+///
+/// As [`blit_region_scaled_raw`].
+pub unsafe fn blit_fit_raw(src: &Image, dst: *mut u16, dst_w: u32, dst_h: u32) -> bool {
     // SAFETY: per the caller's contract.
     unsafe { blit_fit_turned_raw(src, dst, dst_w, dst_h, 0, false) }
 }

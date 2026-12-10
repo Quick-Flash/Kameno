@@ -255,13 +255,16 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
   time and waits for each miss, so CPU loops are latency-bound, far below the
   ~1 GB/s bus. Fix as on the CrowPanel: bulk pixel work goes to DMA and PPA
   (next task).
-- [ ] `[sonnet]` Hardware copies and fills in `platform-p4`: `dma.rs`
+- [x] `[sonnet]` Hardware copies and fills in `platform-p4`: `dma.rs`
   (`DmaCopier`, `RectCopier`) on esp-hal's AXI-GDMA `Mem2Mem` (async), and
   `FrameBuffer` blits/scaling on the PPA SRM engine (`esp_hal::ppa`). esp-hal
   has no PPA fill: fill large areas by DMA, with every descriptor pointing at
   one pre-filled source block. Benchmark on the board against the CPU
   numbers above and the CrowPanel's (PPA fill 3.6 ms, DMA copy 8.9 ms).
   Done when: full-screen fill and copy each under 10 ms with scanout running.
+  ✅ 2026-12-10: fill 6.4 ms, copy 7.2 ms (AXI-GDMA, 128 B bursts), SRM
+  scale 256x240 to 640x600 3.9 ms, scanout running. CPU fallback for small
+  or odd-sized work; `dma::STATS` counts which path ran.
 
 **Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
 
