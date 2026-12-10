@@ -279,6 +279,14 @@ impl Owed {
 /// bound).
 const OWED_PALETTE_WRITES_MAX: usize = 1024;
 
+/// Two RGB555 colors (red in the low bits) packed in a word, as RGB565
+/// (red in the high bits, green's top bit repeated below it), both at once.
+#[inline(always)]
+fn rgb565_pair(colors: u32) -> u32 {
+    let green = (colors >> 5) & 0x001f_001f;
+    (colors & 0x001f_001f) << 11 | green << 6 | (green >> 4 & 0x0001_0001) << 5 | (colors >> 10) & 0x001f_001f
+}
+
 /// What a [`FrameRenderer`] needs for one frame besides video memory.
 struct FrameLines {
     lines: Box<[LineRegisters; DISPLAY_HEIGHT]>,
@@ -364,9 +372,10 @@ impl FrameRenderer {
         for line in lines {
             self.render_lines(line..line + 1);
             let Some(target) = out.get_mut(line * DISPLAY_WIDTH..(line + 1) * DISPLAY_WIDTH) else { break };
-            for (target, &color) in target.iter_mut().zip(self.renderer.row.iter()) {
-                let green = (color >> 5) & 31;
-                *target = (color & 31) << 11 | green << 6 | (green >> 4) << 5 | (color >> 10) & 31;
+            for (target, colors) in target.chunks_exact_mut(2).zip(self.renderer.row.chunks_exact(2)) {
+                let pair = rgb565_pair(u32::from(colors[0]) | u32::from(colors[1]) << 16);
+                target[0] = pair as u16;
+                target[1] = (pair >> 16) as u16;
             }
         }
     }
@@ -829,6 +838,19 @@ impl BusIO for Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgb565_pair_converts_each_color() {
+        let one = |color: u16| {
+            let green = (color >> 5) & 31;
+            (color & 31) << 11 | green << 6 | (green >> 4) << 5 | (color >> 10) & 31
+        };
+        for color in 0..0x8000u16 {
+            let other = color.wrapping_mul(0x9e37) & 0x7fff;
+            let pair = rgb565_pair(u32::from(color) | u32::from(other) << 16);
+            assert_eq!((pair as u16, (pair >> 16) as u16), (one(color), one(other)), "{color:#06x}");
+        }
+    }
 
     /// A palette write in a frame handed to one renderer reaches the other
     /// renderer with its next frame.

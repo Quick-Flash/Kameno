@@ -70,7 +70,20 @@ pub unsafe fn blend_half_keyed_raw(pixels: *mut u16, pic_w: u32, pic_h: u32, x: 
         let (Some(d), Some(s)) = (dst.get_mut(d0..d0 + fg.w as usize), src.get(s0..s0 + fg.w as usize)) else {
             return false;
         };
-        for (d, &s) in d.iter_mut().zip(s) {
+        // Two pixels per word; a black foreground pixel keeps its half.
+        let (mut d_pairs, mut s_pairs) = (d.chunks_exact_mut(2), s.chunks_exact(2));
+        for (d, s) in (&mut d_pairs).zip(&mut s_pairs) {
+            let fg = u32::from(s[0]) | u32::from(s[1]) << 16;
+            if fg == 0 {
+                continue;
+            }
+            let bg = u32::from(d[0]) | u32::from(d[1]) << 16;
+            let keep = if s[0] == 0 { 0xffff } else { 0 } | if s[1] == 0 { 0xffff_0000 } else { 0 };
+            let mixed = (((bg >> 1) & 0x7bef_7bef) + ((fg >> 1) & 0x7bef_7bef)) & !keep | bg & keep;
+            d[0] = mixed as u16;
+            d[1] = (mixed >> 16) as u16;
+        }
+        for (d, &s) in d_pairs.into_remainder().iter_mut().zip(s_pairs.remainder()) {
             if s != 0 {
                 *d = half(*d, s);
             }
