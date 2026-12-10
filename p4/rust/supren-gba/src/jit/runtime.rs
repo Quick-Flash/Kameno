@@ -51,8 +51,10 @@ struct Block {
     entry: u32,
     start: u32,
     end: u32,
-    /// Byte offset of the code in the arena, and its length.
+    /// Byte offset of the code in the arena, and its length (checked by
+    /// debug builds only).
     offset: u32,
+    #[cfg(debug_assertions)]
     len: u32,
     /// Debug: the words as translated.
     #[cfg(debug_assertions)]
@@ -591,7 +593,9 @@ impl Runtime {
             self.code.publish(offset, bytes);
             self.next += bytes;
             let entry = base;
-            self.blocks.insert(block_key, Block { entry, start: self.out.start, end: self.out.end, offset: offset as u32, len: bytes as u32,
+            self.blocks.insert(block_key, Block { entry, start: self.out.start, end: self.out.end, offset: offset as u32,
+                #[cfg(debug_assertions)]
+                len: bytes as u32,
                 #[cfg(debug_assertions)]
                 words: self.out.words.clone(),
             });
