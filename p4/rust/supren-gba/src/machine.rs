@@ -149,6 +149,22 @@ struct LoopSnapshot {
     cycles: u64,
 }
 
+/// Copy 15 registers in two halves: a single 60-byte copy becomes a call
+/// to the ROM's `memcpy` on RISC-V (LLVM inlines at most 8 stores), and
+/// this runs at every entry to and exit from translated code and at every
+/// idle-loop check.
+#[inline(always)]
+fn copy_registers(to: &mut [u32], from: &[u32]) {
+    to[..8].copy_from_slice(&from[..8]);
+    to[8..15].copy_from_slice(&from[8..15]);
+}
+
+/// Whether two register sets are equal, without the ROM's `memcmp`.
+#[inline(always)]
+fn same_registers(a: &[u32; 15], b: &[u32; 15]) -> bool {
+    a.iter().zip(b).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
+}
+
 impl<R: AsRef<[u32]>> GameBoyAdvance<R> {
     pub fn new(rom: R, boot: Boot) -> Result<Self, LoadError> {
         let kind = SaveType::detect(word_bytes(rom.as_ref()));
@@ -337,28 +353,26 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
     fn skip_idle_loop(&mut self, end: u64) {
         self.cpu.bus.sync_clock();
         let bus = &self.cpu.bus;
-        let now = LoopSnapshot {
-            pc: self.cpu.get_next_pc(),
-            cpsr: self.cpu.cpsr.get(),
-            registers: self.cpu.gpr,
-            effects: bus.effects,
-            cycles: bus.cycles,
-        };
-        if let Some(previous) = self.last_loop
-            && (LoopSnapshot {
-                cycles: now.cycles,
-                ..previous
-            }) == now
-            && now.cycles > previous.cycles
+        let (pc, cpsr, effects, cycles) = (self.cpu.get_next_pc(), self.cpu.cpsr.get(), bus.effects, bus.cycles);
+        if let Some(previous) = &self.last_loop
+            && (previous.pc, previous.cpsr, previous.effects) == (pc, cpsr, effects)
+            && same_registers(&previous.registers, &self.cpu.gpr)
+            && cycles > previous.cycles
         {
-            let period = now.cycles - previous.cycles;
-            let until = bus.next_event().min(end).saturating_sub(now.cycles);
+            let period = cycles - previous.cycles;
+            let until = bus.next_event().min(end).saturating_sub(cycles);
             self.cpu.bus.cycles += until / period * period;
         }
-        self.last_loop = Some(LoopSnapshot {
-            cycles: self.cpu.bus.cycles,
-            ..now
+        // In place, for the reason in `copy_registers`.
+        let snapshot = self.last_loop.get_or_insert_with(|| LoopSnapshot {
+            pc: 0,
+            cpsr: 0,
+            registers: [0; 15],
+            effects: 0,
+            cycles: 0,
         });
+        (snapshot.pc, snapshot.cpsr, snapshot.effects, snapshot.cycles) = (pc, cpsr, effects, self.cpu.bus.cycles);
+        copy_registers(&mut snapshot.registers, &self.cpu.gpr);
     }
 
     /// Execute instructions until the next scheduled event, without the

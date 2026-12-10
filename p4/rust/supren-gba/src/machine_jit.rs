@@ -393,7 +393,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         jit.bind(&memory);
         {
             let ctx = &mut jit.ctx;
-            copy_registers(&mut ctx.r[..15], &self.cpu.gpr);
+            super::copy_registers(&mut ctx.r[..15], &self.cpu.gpr);
             ctx.set_cpsr_flags(self.cpu.cpsr.get());
             ctx.budget = budget;
             ctx.cycles_left = budget.wrapping_sub(self.cpu.bus.ticks) as i32;
@@ -412,7 +412,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
                 ctx.snap_pc = snapshot.pc;
                 ctx.snap_cpsr = snapshot.cpsr;
                 ctx.snap_effects = snapshot.effects;
-                copy_registers(&mut ctx.snap_r, &snapshot.registers);
+                super::copy_registers(&mut ctx.snap_r, &snapshot.registers);
             }
         }
         let (resume_pc, resume_thumb, resume_seq) = loop {
@@ -478,9 +478,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
                 cycles: 0,
             });
             (snapshot.pc, snapshot.cpsr, snapshot.effects, snapshot.cycles) = (ctx.snap_pc, ctx.snap_cpsr, ctx.snap_effects, cycles);
-            copy_registers(&mut snapshot.registers, &ctx.snap_r);
+            super::copy_registers(&mut snapshot.registers, &ctx.snap_r);
         }
-        copy_registers(&mut self.cpu.gpr, &ctx.r[..15]);
+        super::copy_registers(&mut self.cpu.gpr, &ctx.r[..15]);
         let cpsr = (self.cpu.cpsr.get() & 0x0fff_ffff) | ctx.cpsr_flags();
         self.cpu.cpsr.set(cpsr);
         let bus = &mut self.cpu.bus;
@@ -496,13 +496,4 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         // budget-checked copy could not be made yet): let the interpreter step.
         !(resume_pc == pc && resume_thumb == thumb && self.cpu.bus.ticks == start_ticks)
     }
-}
-
-/// Copy 15 registers in two halves: a single 60-byte copy becomes a call
-/// to the ROM's `memcpy` on RISC-V (LLVM inlines at most 8 stores), and
-/// this runs at every entry to and exit from translated code.
-#[inline(always)]
-fn copy_registers(to: &mut [u32], from: &[u32]) {
-    to[..8].copy_from_slice(&from[..8]);
-    to[8..15].copy_from_slice(&from[8..15]);
 }
