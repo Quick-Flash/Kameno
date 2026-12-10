@@ -98,6 +98,26 @@ pub fn drain(core: usize, seen: &mut u32, out: &mut [u32]) -> usize {
     n
 }
 
+/// Last heartbeat (ms since boot); 0 until the first one.
+static ALIVE_MS: AtomicU32 = AtomicU32::new(0);
+static REPORTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Called by the heartbeat. If it stops for 15 s, core 0's sampler prints
+/// both cores' latest PCs once (tasks are stuck, so nothing else would).
+pub fn alive() {
+    ALIVE_MS.store((crate::now_us() / 1000) as u32, Ordering::Relaxed);
+}
+
+fn report_hang() {
+    for (core, ring) in RINGS.iter().enumerate() {
+        let head = ring.head.load(Ordering::Acquire);
+        esp_println::println!("HANG core {} samples {}", core, head);
+        for back in 1..=16u32 {
+            esp_println::println!("HANG core {} pc {:#010x}", core, ring.pcs[head.wrapping_sub(back) as usize % RING].load(Ordering::Relaxed));
+        }
+    }
+}
+
 #[esp_hal::ram]
 fn sample(core: usize) {
     let pc: u32;
@@ -111,6 +131,10 @@ fn sample(core: usize) {
     let head = ring.head.load(Ordering::Relaxed);
     ring.pcs[head as usize % RING].store(pc, Ordering::Relaxed);
     ring.head.store(head.wrapping_add(1), Ordering::Release);
+    let alive = ALIVE_MS.load(Ordering::Relaxed);
+    if core == 0 && alive != 0 && ((crate::now_us() / 1000) as u32).wrapping_sub(alive) > 15_000 && !REPORTED.swap(true, Ordering::Relaxed) {
+        report_hang();
+    }
 }
 
 #[esp_hal::ram]

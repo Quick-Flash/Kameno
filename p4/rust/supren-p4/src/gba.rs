@@ -346,6 +346,9 @@ pub async fn run(
                 let budget = option_env!("SUPREN_GBA_JIT_FRAME_BLOCKS").and_then(|n| n.parse().ok()).unwrap_or(64);
                 machine.set_jit_frame_budget(budget);
                 machine.set_jit_clock(platform::now_us);
+                // And at most ~4 ms of it: a scene change otherwise stalls a
+                // frame or more (audio gaps) at 0.1-0.6 ms per block.
+                machine.set_jit_frame_time_budget(4_000);
                 info!("gba: block translator on, {} MiB code arena, {} new blocks per frame", chunks, budget);
             }
             None => warn!("gba: no executable PSRAM for the block translator; interpreting"),

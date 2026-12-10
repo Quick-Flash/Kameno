@@ -38,6 +38,8 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 [patch.crates-io]
 embassy-executor = { path = "../../vendor/embassy-executor" }
 embassy-sync = { path = "../../vendor/embassy-sync" }
+# esp-hal 1.3.0 plus `kameno_sync_code` (locked I-cache invalidate) for the GBA translator.
+esp-hal = { path = "../../vendor/esp-hal" }
 
 [profile.release]
 opt-level = 3
