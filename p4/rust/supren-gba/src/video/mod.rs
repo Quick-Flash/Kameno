@@ -736,8 +736,10 @@ impl Renderer {
             return;
         }
         match self.regs.dispcnt.mode {
-            0 if self.priority_only() => stage!(1, self.paint_scanline()),
-            0 => stage!(3, self.blend_scanline()),
+            0 => match self.priority_layers() {
+                Some(layers) => stage!(1, self.paint_scanline(layers)),
+                None => stage!(3, self.blend_scanline()),
+            },
             1 => {
                 if self.regs.dispcnt.enable_bg[2] {
                     stage!(2, self.render_aff_bg(2));

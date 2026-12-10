@@ -145,24 +145,48 @@ impl Renderer {
         }
     }
 
-    /// Whether this line needs only priority to decide each pixel: no
-    /// windows, no color effects and no semi-transparent objects. Objects
-    /// must already be drawn.
-    pub(super) fn priority_only(&self) -> bool {
-        !self.regs.dispcnt.is_using_windows()
-            && self.regs.bldcnt.mode == BlendMode::BldNone
-            && !(self.regs.dispcnt.enable_obj && self.alpha_objects)
+    /// The layers (BLDCNT bits) this line shows when only priority decides
+    /// each pixel, else `None`. That is so when the window flags are the
+    /// same across the whole line (or there are no windows) and no color
+    /// effect can apply: effects off, out of the window, or without first
+    /// targets, and no semi-transparent objects. Objects must already be
+    /// drawn.
+    pub(super) fn priority_layers(&self) -> Option<u16> {
+        let flags = if self.regs.dispcnt.is_using_windows() { self.uniform_window_flags()? } else { 0x3f };
+        let effects = flags & SFX != 0 && self.regs.bldcnt.mode != BlendMode::BldNone && self.regs.bldcnt.target1.bits() != 0;
+        let alpha_objects = self.regs.dispcnt.enable_obj && self.alpha_objects && flags & OBJ != 0;
+        (!effects && !alpha_objects).then_some(flags)
     }
 
-    /// Draw a mode 0 line that is [`priority_only`](Self::priority_only):
-    /// text backgrounds paint their opaque pixels straight into the row,
-    /// back to front, then objects go over them by priority.
-    pub(super) fn paint_scanline(&mut self) {
+    /// The window flags of this line if they are the same at every pixel
+    /// (as [`window_flags`](Self::window_flags) would fill them).
+    fn uniform_window_flags(&self) -> Option<u16> {
+        if self.regs.dispcnt.enable_obj_window {
+            return None;
+        }
+        let mut flags = self.regs.winout_flags.bits();
+        let y = self.regs.vcount;
+        for (enabled, window) in [(self.regs.dispcnt.enable_window1, &self.regs.win1), (self.regs.dispcnt.enable_window0, &self.regs.win0)] {
+            if enabled && window.contains_y(y) && window.left() < window.right() {
+                if window.left() != 0 || window.right() != DISPLAY_WIDTH {
+                    return None;
+                }
+                flags = window.flags.bits();
+            }
+        }
+        Some(flags)
+    }
+
+    /// Draw a mode 0 line where only priority decides each pixel (see
+    /// [`priority_layers`](Self::priority_layers)), showing `layers`: text
+    /// backgrounds paint their opaque pixels straight into the row, then
+    /// objects go over them by priority.
+    pub(super) fn paint_scanline(&mut self, layers: u16) {
         let backdrop = self.palette_ram.color(0);
         let mut backgrounds = [(0u16, 0usize); 4];
         let mut count = 0;
         for bg in 0..4 {
-            if self.regs.dispcnt.enable_bg[bg] {
+            if self.regs.dispcnt.enable_bg[bg] && layers & 1 << bg != 0 {
                 backgrounds[count] = (self.regs.bgcnt[bg].priority, bg);
                 count += 1;
             }
@@ -174,7 +198,7 @@ impl Renderer {
         let mut front = [4u8; DISPLAY_WIDTH];
         let row = output_row(&mut self.frame_buffer, &mut self.row, self.row_only, y);
         row.fill(backdrop);
-        let objects = self.regs.dispcnt.enable_obj;
+        let objects = self.regs.dispcnt.enable_obj && layers & OBJ != 0;
         let horizontal_mosaic = self.regs.mosaic.bg_hsize() != 0;
         if backgrounds.iter().any(|&(_, bg)| self.regs.bgcnt[bg].mosaic && horizontal_mosaic) {
             for &(priority, bg) in backgrounds.iter().rev() {
@@ -326,7 +350,64 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
-    use super::blend;
+    use super::*;
+
+    /// Wherever `priority_layers` lets a line skip the general path, the
+    /// priority-only path draws it the same, windows and effects included.
+    #[test]
+    fn priority_path_matches_the_general_path() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u32
+        };
+        let mut renderer = Renderer::new(Gpu::new().regs);
+        for byte in renderer.vram.iter_mut() {
+            *byte = if next() % 4 == 0 { 0 } else { next() as u8 };
+        }
+        for index in 0..512 {
+            renderer.palette_ram.write_16(index * 2, next() as u16);
+        }
+        for byte in renderer.oam.iter_mut() {
+            *byte = next() as u8;
+        }
+        let (mut fast, mut hiding) = (0, 0);
+        for _ in 0..4000 {
+            let regs = &mut renderer.regs;
+            // Mode 0, all backgrounds, objects, windows as drawn.
+            regs.dispcnt.write(0x1f00 | (next() as u16 & 0xe040));
+            for bg in 0..4 {
+                regs.bgcnt[bg].write(next() as u16 & !0x40);
+                regs.bg_hofs[bg] = next() as u16 & 0x1ff;
+                regs.bg_vofs[bg] = next() as u16 & 0x1ff;
+            }
+            // Window 0 often the whole width; window 1 often off this line.
+            regs.win0 = Window { left: 0, right: 240, top: 0, bottom: 160, flags: WindowFlags::from_bits_truncate(next() as u16 & 0x3f) };
+            if next() % 3 == 0 {
+                (regs.win0.left, regs.win0.right) = (next() as u8, next() as u8);
+            }
+            regs.win1 = Window { left: next() as u8, right: next() as u8, top: 200, bottom: 210, flags: WindowFlags::from_bits_truncate(next() as u16) };
+            regs.winout_flags = WindowFlags::from_bits_truncate(next() as u16 & 0x3f);
+            regs.bldcnt.write(next() as u16 & if next() % 2 == 0 { 0x3fe0 } else { 0x3fff });
+            regs.bldalpha.write(next() as u16 & 0x1f1f);
+            regs.bldy = (next() as u16 & 31).min(16);
+            regs.vcount = (next() % 160) as usize;
+            // As `render_scanline` does before drawing objects.
+            renderer.obj_buffer.fill(ObjBufferEntry::default());
+            renderer.render_objs();
+            let Some(layers) = renderer.priority_layers() else { continue };
+            fast += 1;
+            hiding += usize::from(layers & 0x1f != 0x1f);
+            let line = renderer.regs.vcount * DISPLAY_WIDTH..(renderer.regs.vcount + 1) * DISPLAY_WIDTH;
+            renderer.paint_scanline(layers);
+            let painted = renderer.frame_buffer[line.clone()].to_vec();
+            renderer.blend_scanline();
+            assert_eq!(painted, &renderer.frame_buffer[line], "layers {layers:#x}");
+        }
+        assert!(fast > 100 && hiding > 50, "fast {fast}, hiding {hiding}");
+    }
 
     #[test]
     fn blend_saturates_each_channel() {
