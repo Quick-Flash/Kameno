@@ -145,17 +145,18 @@ impl Renderer {
         }
     }
 
-    /// The layers (BLDCNT bits) this line shows when only priority decides
-    /// each pixel, else `None`. That is so when the window flags are the
-    /// same across the whole line (or there are no windows) and no color
-    /// effect can apply: effects off, out of the window, or without first
-    /// targets, and no semi-transparent objects. Objects must already be
-    /// drawn.
+    /// The window flags of this line when [`paint_scanline`] can draw it,
+    /// else `None`: the flags must be the same across the whole line (or
+    /// there are no windows), and no color effect may apply to a background
+    /// or the backdrop on top (effects off, out of the window, or no such
+    /// first targets). Effects on objects on top are fine.
+    ///
+    /// [`paint_scanline`]: Self::paint_scanline
     pub(super) fn priority_layers(&self) -> Option<u16> {
         let flags = if self.regs.dispcnt.is_using_windows() { self.uniform_window_flags()? } else { 0x3f };
-        let effects = flags & SFX != 0 && self.regs.bldcnt.mode != BlendMode::BldNone && self.regs.bldcnt.target1.bits() != 0;
-        let alpha_objects = self.regs.dispcnt.enable_obj && self.alpha_objects && flags & OBJ != 0;
-        (!effects && !alpha_objects).then_some(flags)
+        let below_objects = self.regs.bldcnt.target1.bits() & !OBJ;
+        let effects = flags & SFX != 0 && self.regs.bldcnt.mode != BlendMode::BldNone && below_objects != 0;
+        (!effects).then_some(flags)
     }
 
     /// The window flags of this line if they are the same at every pixel
@@ -177,10 +178,10 @@ impl Renderer {
         Some(flags)
     }
 
-    /// Draw a mode 0 line where only priority decides each pixel (see
-    /// [`priority_layers`](Self::priority_layers)), showing `layers`: text
-    /// backgrounds paint their opaque pixels straight into the row, then
-    /// objects go over them by priority.
+    /// Draw a mode 0 line that [`priority_layers`](Self::priority_layers)
+    /// allows, with its window flags `layers`: text backgrounds paint their
+    /// opaque pixels straight into the row, then objects go over them by
+    /// priority, blended with the layer under them where an effect applies.
     pub(super) fn paint_scanline(&mut self, layers: u16) {
         let backdrop = self.palette_ram.color(0);
         let mut backgrounds = [(0u16, 0usize); 4];
@@ -195,7 +196,9 @@ impl Renderer {
         backgrounds.sort_unstable();
 
         let y = self.regs.vcount;
-        let mut front = [4u8; DISPLAY_WIDTH];
+        // The front layer at each pixel: priority, and the index of its
+        // layer bit above it (the backdrop, bit 5, at priority 4).
+        let mut front = [4 | 5 << 4; DISPLAY_WIDTH];
         let row = output_row(&mut self.frame_buffer, &mut self.row, self.row_only, y);
         row.fill(backdrop);
         let objects = self.regs.dispcnt.enable_obj && layers & OBJ != 0;
@@ -206,7 +209,7 @@ impl Renderer {
                     if let Some(pixel) = row.get_mut(x) {
                         *pixel = color;
                         if objects {
-                            front[x] = priority as u8;
+                            front[x] = priority as u8 | (bg as u8) << 4;
                         }
                     }
                 });
@@ -226,7 +229,7 @@ impl Renderer {
                     if let Some(pixel) = row.get_mut(x) {
                         *pixel = color;
                         if objects {
-                            front[x] = priority as u8;
+                            front[x] = priority as u8 | (bg as u8) << 4;
                         }
                     }
                 });
@@ -235,12 +238,39 @@ impl Renderer {
                 }
             }
         }
-        if objects {
+        if !objects {
+            return;
+        }
+        // Effects on objects on top, as in `blend_scanline`.
+        let mode = self.regs.bldcnt.mode;
+        let target2 = self.regs.bldcnt.target2.bits();
+        let (eva, evb, evy) = (self.regs.bldalpha.eva, self.regs.bldalpha.evb, self.regs.bldy);
+        let effects = layers & SFX != 0 && mode != BlendMode::BldNone && self.regs.bldcnt.target1.bits() & OBJ != 0;
+        if !effects && !self.alpha_objects {
             for ((pixel, &front), object) in row.iter_mut().zip(front.iter()).zip(self.obj_buffer.iter()) {
-                if object.color.0 != TRANSPARENT && object.priority as u8 <= front {
+                if object.color.0 != TRANSPARENT && object.priority as u8 <= front & 15 {
                     *pixel = object.color.0;
                 }
             }
+            return;
+        }
+        for ((pixel, &front), object) in row.iter_mut().zip(front.iter()).zip(self.obj_buffer.iter()) {
+            if object.color.0 == TRANSPARENT || object.priority as u8 > front & 15 {
+                continue;
+            }
+            let (color, below, below_bit) = (object.color.0, *pixel, 1u16 << (front >> 4));
+            *pixel = if object.alpha && target2 & below_bit != 0 {
+                blend(color, below, eva, evb)
+            } else if effects {
+                match mode {
+                    BlendMode::BldAlpha if target2 & below_bit != 0 => blend(color, below, eva, evb),
+                    BlendMode::BldWhite => blend(color, 0x7fff, 16 - evy, evy),
+                    BlendMode::BldBlack => blend(color, 0, 16 - evy, evy),
+                    _ => color,
+                }
+            } else {
+                color
+            };
         }
     }
 
@@ -373,7 +403,7 @@ mod tests {
         for byte in renderer.oam.iter_mut() {
             *byte = next() as u8;
         }
-        let (mut fast, mut hiding) = (0, 0);
+        let (mut fast, mut hiding, mut object_effects) = (0, 0, 0);
         for _ in 0..4000 {
             let regs = &mut renderer.regs;
             // Mode 0, all backgrounds, objects, windows as drawn.
@@ -390,7 +420,9 @@ mod tests {
             }
             regs.win1 = Window { left: next() as u8, right: next() as u8, top: 200, bottom: 210, flags: WindowFlags::from_bits_truncate(next() as u16) };
             regs.winout_flags = WindowFlags::from_bits_truncate(next() as u16 & 0x3f);
-            regs.bldcnt.write(next() as u16 & if next() % 2 == 0 { 0x3fe0 } else { 0x3fff });
+            // No first targets, objects only (with mode and second targets),
+            // or anything.
+            regs.bldcnt.write(next() as u16 & [0x3fe0, 0x3fd0, 0x3fff][next() as usize % 3]);
             regs.bldalpha.write(next() as u16 & 0x1f1f);
             regs.bldy = (next() as u16 & 31).min(16);
             regs.vcount = (next() % 160) as usize;
@@ -400,13 +432,15 @@ mod tests {
             let Some(layers) = renderer.priority_layers() else { continue };
             fast += 1;
             hiding += usize::from(layers & 0x1f != 0x1f);
+            let blending = renderer.regs.bldcnt.mode != BlendMode::BldNone && renderer.regs.bldcnt.target1.bits() & OBJ != 0;
+            object_effects += usize::from(renderer.alpha_objects || blending);
             let line = renderer.regs.vcount * DISPLAY_WIDTH..(renderer.regs.vcount + 1) * DISPLAY_WIDTH;
             renderer.paint_scanline(layers);
             let painted = renderer.frame_buffer[line.clone()].to_vec();
             renderer.blend_scanline();
             assert_eq!(painted, &renderer.frame_buffer[line], "layers {layers:#x}");
         }
-        assert!(fast > 100 && hiding > 50, "fast {fast}, hiding {hiding}");
+        assert!(fast > 100 && hiding > 50 && object_effects > 100, "fast {fast}, hiding {hiding}, object effects {object_effects}");
     }
 
     #[test]
