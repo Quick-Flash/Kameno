@@ -2,14 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Kameno firmware entry: both cores run an SMP executor worker on bare
-//! esp-hal.
-
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod bringup;
+#[cfg(feature = "sched-probe")]
 mod sched_probe;
 
 use esp_backtrace as _;
@@ -43,11 +42,26 @@ fn main() -> ! {
             })
         })
         .expect("start core 1");
-    // Dropping the guard would park core 1.
     core::mem::forget(guard);
+
+    #[cfg(not(feature = "sched-probe"))]
+    let board = bringup::Board {
+        dsi: peripherals.MIPI_DSI,
+        vdma: peripherals.VDMA_CH0,
+        lcd_reset: peripherals.GPIO33,
+        ledc: peripherals.LEDC,
+        backlight: peripherals.GPIO32,
+        i2c: peripherals.I2C0,
+        sda: peripherals.GPIO7,
+        scl: peripherals.GPIO8,
+        touch_reset: peripherals.GPIO23,
+    };
 
     EXECUTOR0.init(Executor::new_for_core(0)).run(|spawner| {
         info!("MILESTONE core0 alive");
+        #[cfg(feature = "sched-probe")]
         sched_probe::spawn(spawner);
+        #[cfg(not(feature = "sched-probe"))]
+        spawner.spawn(bringup::run(board).unwrap());
     })
 }

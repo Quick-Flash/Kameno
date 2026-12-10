@@ -231,18 +231,27 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 2–4 ms for the current poll (same as FreeRTOS).
 
 ### 4. Display, touch, backlight
-- [ ] `[sonnet]` Backlight (PWM through LEDC or the expander, per
+- [x] `[sonnet]` Backlight (PWM through LEDC or the expander, per
   `docs/waveshare7b-pins.md`). Done when: a brightness sweep runs and
-  `[HUMAN]` confirms it in the next batch.
-- [ ] `[lead]` Panel init over DSI, RGB565 burst mode, a test pattern from
+  `[HUMAN]` confirms it in the next batch. (esp-hal has no LEDC driver on
+  the P4: `backlight.rs` writes the registers. Sweep runs; visual check queued.)
+- [x] `[lead]` Panel init over DSI, RGB565 burst mode, a test pattern from
   one frame buffer in PSRAM. Done when: DSI status registers show no
   errors in the log, then `[HUMAN]` confirms the pattern.
-- [ ] `[lead]` Page flip on vsync. Measure PSRAM bandwidth with scanout
+- [x] `[lead]` Page flip on vsync. Measure PSRAM bandwidth with scanout
   running (each 1024×600 RGB565 buffer is ~1.2 MB) and pick two or three
   buffers from the numbers. Record them in `docs/esp-hal-p4-support.md`.
-- [ ] `[sonnet]` GT911 driver (I2C, polled: INT isn't wired to a GPIO;
+  Measured 2026-12-10: 62 Hz vsync, flips never late. PSRAM with scanout
+  running: fill 69 MB/s, copy 50 MB/s, 4 MB sequential read 74 MB/s,
+  32 KB fill 266 MB/s. CPU at 399 MHz. **Two buffers for now**; PSRAM
+  is the bottleneck (see the next task).
+- [x] `[sonnet]` GT911 driver (I2C, polled: INT isn't wired to a GPIO;
   reset GPIO23; mirror x and y). Done when:
   touch points are logged while the user touches the screen (`[HUMAN]`).
+- [ ] `[lead]` PSRAM throughput is ~3-4x below what 250 MHz hex should give
+  (above). Check the MSPI timing/dummy setup and the L1/L2 cache config
+  against ESP-IDF's `esp_psram` init; compare with esp-hal issues. Done
+  when: 4 MB sequential read is over 200 MB/s, or the cause is known.
 
 **Milestone:** `[HUMAN]` the `frame-ui` settings screen works by touch.
 

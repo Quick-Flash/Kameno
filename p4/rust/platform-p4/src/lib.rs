@@ -9,10 +9,15 @@
 
 #![no_std]
 
+extern crate alloc;
+
+pub mod backlight;
+pub mod display;
 pub mod executor;
 pub mod heap;
 pub mod logger;
 pub mod time;
+pub mod touch;
 
 /// The core this code runs on (0 or 1).
 #[inline(always)]
