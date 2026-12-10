@@ -160,6 +160,24 @@ pub struct FileUploadBody<'a> {
     pub data: &'a [u8],
 }
 
+/// `FileReadReq`: up to `len` bytes of the file at `path`, from `offset`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadBody<'a> {
+    #[serde(borrow)]
+    pub path: &'a [u8],
+    pub offset: u32,
+    pub len: u16,
+}
+
+/// `FileReadResp`: `data` read at `offset` of the `total`-byte file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadRespBody<'a> {
+    pub total: u32,
+    pub offset: u32,
+    #[serde(borrow)]
+    pub data: &'a [u8],
+}
+
 /// `StartCalibration`: `0` buttons, `1` sticks (see `CalibrationTarget`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalibrationBody {

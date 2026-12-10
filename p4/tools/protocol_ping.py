@@ -11,6 +11,7 @@ port (USB-Serial-JTAG on the Waveshare 7B, VID 303A PID 1001: /dev/serial/by-id/
     protocol_ping.py /dev/ttyACM0 settings     # schema + values (GUI load path)
     protocol_ping.py /dev/ttyACM0 settings slide_seconds=12   # Set, Sync, re-read
     protocol_ping.py /dev/ttyACM0 upload game.gba   # store a photo, ROM or update
+    protocol_ping.py /dev/ttyACM0 download /ROMS/game.gba out.gba  # copy a file off the card
     protocol_ping.py /dev/ttyACM0 start game.gba    # start a /ROMS game (P4)
 
 Frame: COBS([msg_type, seq, len_lo, len_hi, payload..., crc16_le]) + 0x00,
@@ -24,6 +25,7 @@ HELLO_REQ, HELLO_RESP = 0x01, 0x02
 GET_ALL_TELEMETRY_REQ, VALUE_CHUNK, GET_ALL_DONE, ERROR = 0x71, 0x72, 0x73, 0xFF
 FILE_LIST_REQ, FILE_ENTRY, FILE_LIST_DONE = 0xB0, 0xB1, 0xB2
 FILE_UPLOAD_REQ, FILE_UPLOAD_RESP = 0xBD, 0xBE
+FILE_READ_REQ, FILE_READ_RESP = 0xB3, 0xB4
 GET_SCHEMA_REQ, ENTITY_INFO, SCHEMA_DONE, GROUP_INFO = 0x10, 0x11, 0x12, 0x13
 SET_REQ, SET_RESP, SYNC_REQ, SYNC_RESP = 0x40, 0x41, 0x90, 0x91
 GET_ALL_SETTINGS_REQ, GET_ALL_INSTANCES_REQ, INSTANCE_CONTEXT = 0x70, 0x76, 0x77
@@ -122,6 +124,46 @@ def list_dir(link, path):
         if not has_more:
             return
         start = nxt
+
+
+def download(link, path, out):
+    """Read a file in FileRead chunks with a few requests outstanding."""
+    name = path.encode()
+    window, chunk = 6, 224
+    start = time.time()
+    data = bytearray()
+    total = None
+    asked = seq = 0
+    outstanding = 0
+    while total is None or len(data) < total:
+        while outstanding < window and (total is None and outstanding == 0 or total is not None and asked < total):
+            body = encode_varint(len(name)) + name + encode_varint(asked) + encode_varint(chunk)
+            link.send(frame(FILE_READ_REQ, seq, body))
+            asked += chunk
+            outstanding += 1
+            seq = (seq + 1) & 0xFF
+        t, _, payload = link.recv_frame(timeout=10)
+        if t != FILE_READ_RESP:
+            sys.exit(f"download failed at {len(data)}: 0x{t:02x} {payload.hex()}")
+        outstanding -= 1
+        size, i = varint(payload, 0)
+        offset, i = varint(payload, i)
+        n, i = varint(payload, i)
+        if offset != len(data):
+            sys.exit(f"download out of order: {offset} != {len(data)}")
+        before = len(data)
+        data += payload[i:i + n]
+        total = size
+        if n == 0 and len(data) < total:
+            sys.exit(f"download short at {len(data)} of {total}")
+        if len(data) >> 20 != before >> 20 or len(data) == total:
+            rate = len(data) / 1024 / max(time.time() - start, 1e-3)
+            print(f"  {len(data) // 1024}/{total // 1024} KiB, {rate:.0f} KiB/s", flush=True)
+    while outstanding:
+        link.recv_frame(timeout=10)
+        outstanding -= 1
+    open(out, "wb").write(data)
+    print(f"Saved {out}")
 
 
 def upload(link, path):
@@ -327,6 +369,8 @@ def main():
     if len(sys.argv) > 3 and sys.argv[2] == "ls":
         print(f"{sys.argv[3]}:")
         list_dir(link, sys.argv[3])
+    elif len(sys.argv) > 4 and sys.argv[2] == "download":
+        download(link, sys.argv[3], sys.argv[4])
     elif len(sys.argv) > 3 and sys.argv[2] == "upload":
         upload(link, sys.argv[3])
     elif len(sys.argv) > 3 and sys.argv[2] == "start":

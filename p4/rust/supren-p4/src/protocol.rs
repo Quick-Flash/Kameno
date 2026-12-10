@@ -309,6 +309,10 @@ async fn handle(link: &mut Out<'_>, session: &mut Session, msg_type: u8, seq: u8
         file_status(link, MessageType::FileUploadResp, seq, result).await;
         return;
     }
+    if msg_type == MessageType::FileReadReq as u8 {
+        send_file_read(link, seq, payload).await;
+        return;
+    }
     let subs = &mut session.subs;
     let mut app = P4App;
     let mut buf = [0u8; 64];
@@ -514,6 +518,29 @@ async fn file_status(link: &mut Out<'_>, msg_type: MessageType, seq: u8, result:
             let n = encode_error(code as u8, None, &mut buf);
             send(link, MessageType::Error, seq, buf.get(..n).unwrap_or(&[])).await;
         }
+    }
+}
+
+async fn send_file_read(link: &mut Out<'_>, seq: u8, payload: &[u8]) {
+    use supren_protocol::body::{FileReadBody, FileReadRespBody, decode_body, encode_body};
+    use supren_protocol::file_ops::FILE_PATH_MAX_LEN;
+    let reply = match decode_body::<FileReadBody>(payload) {
+        Some(body) if body.path.len() <= FILE_PATH_MAX_LEN => {
+            let mut path = crate::files::Path { bytes: [0; FILE_PATH_MAX_LEN], len: body.path.len() };
+            path.bytes.get_mut(..body.path.len()).unwrap_or(&mut []).copy_from_slice(body.path);
+            crate::files::read(path, body.offset).await.map(|reply| (reply, body.offset, usize::from(body.len)))
+        }
+        Some(_) => Err(ErrorCode::PathTooLong),
+        None => Err(ErrorCode::OutOfRange),
+    };
+    match reply {
+        Ok((reply, offset, len)) => {
+            let data = reply.data.get(..reply.len.min(len)).unwrap_or(&[]);
+            let mut buf = [0u8; MAX_FRAME_SIZE];
+            let n = encode_body(&FileReadRespBody { total: reply.total, offset, data }, &mut buf).unwrap_or(0);
+            send(link, MessageType::FileReadResp, seq, buf.get(..n).unwrap_or(&[])).await;
+        }
+        Err(code) => file_status(link, MessageType::FileReadResp, seq, Err(code)).await,
     }
 }
 
