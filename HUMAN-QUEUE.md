@@ -36,6 +36,13 @@ Both remaining GBA steps (the crash, and the ~25 ms renderer) need
 measuring on the board (the ROM is only on its SD card); host-side work
 is done. I'm off the board while you test. Tell me when you're done.
 
+**Found in your testing, fixed (2026-12-10):** no chime and a dim screen
+(an old benchmark build had saved volume 0 / backlight 5; reset to 25 / 80
+over USB); no photos (a hidden game preloaded at boot held the slideshow's
+memory; games now load only when started); taps all landing top-left
+(touch read one byte late). Log confirms chime, photos, and taps landing
+across the screen; NES ~59-60 fps while played.
+
 **Blocked on you:** the checks below.
 
 **Notes:** always flash with `--flash-mode qio --flash-freq 80mhz` (the
