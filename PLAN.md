@@ -206,10 +206,12 @@ tier tag and a **done when** check.
 **Milestone:** log lines from both cores over the serial link.
 
 ### 3. Executor and platform layer (`platform-p4`, replaces `platform-idf`)
-- [ ] `[lead]` Decide between our SMP executor fork on bare esp-hal and
-  esp-rtos (Rust, not FreeRTOS; the spike uses it). Pick by the
-  `sched_probe` numbers and record why here.
-- [ ] `[lead]` `__pender` and cross-core wake through esp-hal software
+- [x] `[lead]` Decide between our SMP executor fork on bare esp-hal and
+  esp-rtos (Rust, not FreeRTOS; the spike uses it). **Decided: our fork on
+  bare esp-hal.** `supren-p4` tasks move between cores
+  (`release_boot_pin`, `new_for_core`) and esp-rtos's embassy executor is
+  one per core, so it can't run them. esp-rtos stays only in the spike.
+- [x] `[lead]` `__pender` and cross-core wake through esp-hal software
   interrupts (FROM_CPU_INTR2/3: esp-hal keeps 0 and 1 for its own IPC) (in place of FreeRTOS task notifications; like SEV on the
   RP2350).
 - [ ] `[sonnet]` embassy-time driver on SYSTIMER, esp-hal critical

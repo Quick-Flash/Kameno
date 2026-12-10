@@ -7,7 +7,7 @@
 # workspace because it targets riscv32imafc and uses stable Rust.
 [workspace]
 resolver = "2"
-members = ["app-image", "frame-beacon", "frame-settings", "frame-ui", "image-meta", "hid-gamepad", "platform-idf", "supren-p4", "supren-gba", "supren-pico8", "supren-rescue", "update-sign"]
+members = ["app-image", "frame-beacon", "frame-settings", "frame-ui", "image-meta", "hid-gamepad", "platform-idf", "platform-p4", "supren-p4", "supren-gba", "supren-pico8", "supren-rescue", "update-sign"]
 
 [workspace.package]
 license = "MPL-2.0"
