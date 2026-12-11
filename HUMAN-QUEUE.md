@@ -28,6 +28,12 @@ target has failed on the lead after every cheap fix. Your call:**
   Also tried: translate a block only on its 3rd/8th/32nd entry (frame
   log exact; 12-40 % fewer blocks). Worst frame 88 -> 73 ms, but
   underruns unchanged (8-9). Reverted.
+  Profiled the counted gaps (frames 600-1250): a slow frame is ~40 ms
+  translating (the cap), 6-11 ms installing worker blocks, ~2 ms linking,
+  ~2 ms interpreting, ~25 ms running new (cold) code; the other core is
+  mostly drawing. Skipping drawing while behind, to give the worker that
+  core: no change (8-9). Reverted. Found and fixed on the way: a CPU JPEG
+  fallback that could only fail and ran the main stack to its limit.
 - Nothing else in PLAN.md is unblocked: step 9 is the last checklist
   task, and the "Later" list has no tasks yet (no tag, no done-when).
   If you want me to go on meanwhile, name one and I'll write it up as a
