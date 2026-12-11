@@ -469,19 +469,10 @@ pub async fn run(
                     slot.1.store(end, Ordering::Relaxed);
                 }
                 machine.enable_jit(Box::new(code));
-                // About 5 ms of translation per frame at most: new scenes
-                // interpret a little longer instead of freezing a frame.
-                let budget = option_env!("SUPREN_GBA_JIT_FRAME_BLOCKS").and_then(|n| n.parse().ok()).unwrap_or(64);
-                machine.set_jit_frame_budget(budget);
+                // New code is translated when first reached: deferring it to
+                // the interpreter under a per-frame budget made scene changes
+                // slower (BENCH worst frame 74 ms with it, 68 ms without).
                 machine.set_jit_clock(platform::now_us);
-                // And at most 2.5 ms of it: a scene change otherwise stalls a
-                // frame or more (audio gaps) at 0.1-0.6 ms per block, and
-                // frames near the budget stay under it.
-                machine.set_jit_frame_time_budget(2_500);
-                // Sixteen times that in a frame that is slow anyway (a scene
-                // loading): translated, its loops cost far less (BENCH: 1x
-                // 10 underruns, 4x 7, 8x 4-6, 16x 3-4).
-                machine.set_jit_slow_frame_factor(16);
                 // SAFETY: the ROM is a heap buffer that stays put while the
                 // machine lives, and dropping the machine stops the worker.
                 if let Some(worker) = unsafe { machine.jit_worker() }
@@ -489,7 +480,7 @@ pub async fn run(
                 {
                     warn!("gba: background translator busy");
                 }
-                info!("gba: block translator on, {} MiB code arena, {} new blocks per frame", chunks, budget);
+                info!("gba: block translator on, {} MiB code arena", chunks);
             }
             None => warn!("gba: no executable PSRAM for the block translator; interpreting"),
         }
@@ -636,13 +627,12 @@ pub async fn run(
             if let Some(next) = machine.jit_stats() {
                 let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
                 info!(
-                    "gba jit: PSRAM free {} KiB, largest {} KiB; translating {} us/frame, worst frame {} us, {} blocks/frame, {} deferred, installing {} us/frame, {} from the worker",
+                    "gba jit: PSRAM free {} KiB, largest {} KiB; translating {} us/frame, worst frame {} us, {} blocks/frame, installing {} us/frame, {} from the worker",
                     free / 1024,
                     largest / 1024,
                     next.translate_us.wrapping_sub(jit_stats.translate_us) / 300,
                     next.translate_frame_max_us,
                     next.blocks.wrapping_sub(jit_stats.blocks) / 300,
-                    next.deferred.wrapping_sub(jit_stats.deferred),
                     next.install_us.wrapping_sub(jit_stats.install_us) / 300,
                     next.background.wrapping_sub(jit_stats.background),
                 );

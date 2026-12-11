@@ -36,8 +36,6 @@ pub struct Stats {
     pub invalidated: u32,
     pub links: u32,
     pub entries: u32,
-    /// Translations put off to a later frame by `frame_budget`.
-    pub deferred: u32,
     /// Blocks translated by the background worker and installed.
     pub background: u32,
     /// Arena chunks reused (their blocks evicted) when the arena was full.
@@ -128,19 +126,6 @@ pub struct Runtime {
     /// Microsecond clock for translation statistics (none on the host).
     pub clock: Option<fn() -> u64>,
     translate_frame_us: u32,
-    /// New blocks translated per frame at most (0: no limit). Beyond it the
-    /// interpreter runs untranslated code until the next frame, so a burst
-    /// of new code costs several frames a little instead of one frame a lot.
-    pub frame_budget: u32,
-    /// Translation time allowed per frame in microseconds (0: no limit;
-    /// needs `clock`). Translating a scene change all at once can take a
-    /// few frames' worth.
-    pub frame_us_budget: u32,
-    /// Times `frame_us_budget` in a frame that is already slow (see
-    /// `extend_budget`): there, translating hot code beats interpreting it.
-    pub slow_frame_factor: u32,
-    extended: bool,
-    translated_this_frame: u32,
     /// Debug hook called with (key, exec address, words) for each new block.
     pub dump: Option<fn(u32, u32, &[u32])>,
     /// Debug hook called after each run: (entry, exit info, r15, cycles left).
@@ -194,11 +179,6 @@ impl Runtime {
             paused: false,
             clock: None,
             translate_frame_us: 0,
-            frame_budget: 0,
-            frame_us_budget: 0,
-            slow_frame_factor: 1,
-            extended: false,
-            translated_this_frame: 0,
             dump: None,
             trace: None,
             #[cfg(not(target_arch = "riscv32"))]
@@ -613,12 +593,6 @@ impl Runtime {
         if self.hash[slot][0] == block_key {
             return Some(self.hash[slot][1]);
         }
-        // Out of translations for this frame: only the hash (cheap) counts,
-        // since the interpreter asks again before every instruction.
-        if self.over_budget() {
-            self.stats.deferred += 1;
-            return None;
-        }
         if let Some(block) = self.blocks.get(&block_key) {
             let entry = block.entry;
             if block_key & super::CHECKED == 0 {
@@ -629,11 +603,6 @@ impl Runtime {
         if self.rejected.contains(&block_key) {
             return None;
         }
-        if self.over_budget() {
-            self.stats.deferred += 1;
-            return None;
-        }
-        self.translated_this_frame += 1;
         let started = self.clock.map(|clock| clock());
         let entry = self.translate_new(guest, block_key, iw_bitmap, ew_bitmap);
         if let (Some(clock), Some(started)) = (self.clock, started) {
@@ -985,36 +954,9 @@ impl Runtime {
         }
     }
 
-    /// Whether `block_key` could run now: it is in the hash table, or the
-    /// frame's translation budget allows translating it. Cheap, for the
-    /// interpreter to ask before every instruction.
-    #[inline]
-    pub fn can_run(&self, block_key: u32) -> bool {
-        !self.over_budget() || self.hash[Self::slot(block_key)][0] == block_key
-    }
-
-    /// This frame's translation budget (blocks or time) is spent.
-    fn over_budget(&self) -> bool {
-        let factor = if self.extended { self.slow_frame_factor } else { 1 };
-        (self.frame_budget != 0 && self.translated_this_frame >= self.frame_budget * factor)
-            || (self.frame_us_budget != 0 && self.translate_frame_us >= self.frame_us_budget * factor)
-    }
-
-    /// This frame is slow already (much code interpreted): allow it
-    /// `slow_frame_factor` times the translation.
-    pub fn extend_budget(&mut self) {
-        self.extended = true;
-    }
-
-    pub fn extended(&self) -> bool {
-        self.extended
-    }
-
-    /// A frame is done: the translation budget starts over.
+    /// A frame is done: its translation time starts over.
     pub fn new_frame(&mut self) {
-        self.translated_this_frame = 0;
         self.translate_frame_us = 0;
-        self.extended = false;
     }
 
     pub fn arena_used(&self) -> usize {

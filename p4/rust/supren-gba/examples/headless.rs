@@ -117,8 +117,8 @@ fn main() -> Result<(), Error> {
             }
             Some("--time") => clock = value()?.to_str().ok_or("invalid time")?.parse()?,
             Some("--jit") => jit = true,
-            // Translate deferred ROM code in a worker (run between slices
-            // here), with a budget of 4 blocks a frame to defer some.
+            // Translate requested ROM code in a worker (run between slices
+            // here).
             Some("--jit-worker") => (jit, jit_worker) = (true, true),
             Some("--bench-input") => bench_input = true,
             Some("--bench-play") => (bench_input, bench_play) = (true, true),
@@ -175,7 +175,6 @@ fn main() -> Result<(), Error> {
     }
     #[cfg(feature = "jit")]
     let mut worker = if jit_worker {
-        machine.set_jit_frame_budget(4);
         // SAFETY: `machine` stays in place until the end of `main`.
         unsafe { machine.jit_worker() }
     } else {
