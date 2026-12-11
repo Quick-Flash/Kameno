@@ -107,9 +107,8 @@ impl Channel {
         })
     }
 
-    /// Retire a transfer and return whether this channel raised its IRQ.
-    pub fn finish(&mut self, transfer: &Transfer) -> bool {
-        let width = if transfer.word { 4 } else { 2 };
+    /// How each unit of `transfer` moves its source and destination modes.
+    fn modes(&self, transfer: &Transfer) -> (u16, u16) {
         let src_mode = if transfer.source >= 0x0800_0000 && transfer.source < 0x0e00_0000 {
             0 // Game Pak ROM DMA increments the source.
         } else {
@@ -120,6 +119,30 @@ impl Channel {
         } else {
             (self.control >> 5) & 3
         };
+        (src_mode, dest_mode)
+    }
+
+    /// The source and destination steps of each unit of `transfer`.
+    pub fn steps(&self, transfer: &Transfer) -> (u32, u32) {
+        let width = if transfer.word { 4 } else { 2 };
+        let (src_mode, dest_mode) = self.modes(transfer);
+        (Self::advance_address(0, src_mode, width), Self::advance_address(0, dest_mode, width))
+    }
+
+    /// Retire `units` units of a transfer, not its last, that ended at
+    /// `source` and `destination`.
+    pub fn retire(&mut self, units: u32, source: u32, destination: u32) {
+        debug_assert!(units < self.remaining);
+        self.current_source = source;
+        self.current_destination = destination;
+        self.first = false;
+        self.remaining -= units;
+    }
+
+    /// Retire a transfer and return whether this channel raised its IRQ.
+    pub fn finish(&mut self, transfer: &Transfer) -> bool {
+        let width = if transfer.word { 4 } else { 2 };
+        let (src_mode, dest_mode) = self.modes(transfer);
         self.current_source = Self::advance_address(transfer.source, src_mode, width);
         self.current_destination = Self::advance_address(transfer.destination, dest_mode, width);
         self.first = false;

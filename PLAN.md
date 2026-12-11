@@ -424,6 +424,12 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   the next count, so the loop sleeps until then (302 reads a frame).
   Frame logs identical on the host (JIT and interpreter). BENCH: GBA
   59.45 fps, 98.5 % in budget, 39 underruns, worst 83 ms.
+  DMA between work RAM and work RAM or VRAM runs in bulk up to the next
+  event (same results, cycles included): scene-load VRAM clears 20 M ->
+  9 M cycles. Still ~165 cycles a halfword: the core averages ~2.3
+  cycles an instruction on emulator code (L1 data cache checked: 64 KB,
+  on, not bypassed). BENCH: GBA 59.5 fps, 98.7 % in budget, 36
+  underruns, worst 59 ms.
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
