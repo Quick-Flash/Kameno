@@ -9,3 +9,7 @@
 *(.gb_ramfunc .gb_ramfunc.*)
 *(.nes_ramfunc .nes_ramfunc.*)
 *(.data.ramfunc .data.ramfunc.*)
+/* The GBA block translator: run cold from PSRAM it took 2-3x as long, and
+   a scene change translates hundreds of blocks in a few frames. */
+*(.text.*supren_gba3jit9translate*)
+*(.text.*supren_gba3jit2rv*)
