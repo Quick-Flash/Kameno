@@ -8,7 +8,33 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Updated 2026-12-10 (evening). Since your last messages:
+Updated 2026-12-10 (night). **Stopped on step 9 (GBA), one decision for
+you.** This session (all local commits):
+- GBA BENCH (60 s Emerald gameplay): 59.7 fps, 99.0 % of frames in
+  budget, 15 audio underruns, worst frame 59 ms. Was 57.4 fps, 96.0 %,
+  84 underruns, 84 ms.
+- How: frames that can't look different are not drawn; quiet line ends
+  and sound-timer overflows are no longer stops; DMA runs in bulk, and
+  VRAM fills page by page; a polled timer no longer wakes idle loops;
+  translation budget retuned.
+- Fix for every emulator: the logger printed each line at once in a
+  critical section, stalling the logging core ~75 ms every 5 s. Logging
+  is now buffered. GBA's steady play has 0 audio gaps now.
+- NES 59.8 / GBC 60.0 / PICO-8 30.0 fps, 100 % in budget, 0-2 underruns.
+
+**What's left on step 9, and the decision:** GBA's remaining underruns
+all come from scene loads (a few frames of 30-60 ms: tens of thousands of
+interpreted instructions at ~1 us each while new code is translated).
+The audio ring holds 58 ms. Options:
+1. A deeper ring for all emulators, e.g. 88 ms (one constant). Would
+   likely remove most underruns; sound lags the picture ~30 ms more.
+2. Translate on the idle second core (both cores ~50 % idle in play): a
+   large redesign, days of work, uncertain gain.
+3. Accept GBA as is: brief pops only at scene changes.
+Tell me 1, 2 or 3 (I'd try 1 first: it's a one-line change and easy to
+undo if the lag is noticeable).
+
+Earlier (2026-12-10 evening):
 - Hardware JPEG decoding works (own pure-Rust driver): photos ready in
   ~130 ms instead of ~1.5 s, colours match the software decoder. Two of
   your photos (IMG_1270, IMG_1405) are still skipped as too large
