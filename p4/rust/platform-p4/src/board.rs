@@ -276,6 +276,32 @@ impl FrameBuffer<'_> {
         unsafe { crate::gfx::blit_fit_raw(image, self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height)) }
     }
 
+    /// Scale `image` by a whole `factor` with its top-left at `x, y`, each
+    /// pixel an exact square: the PPA always filters, which blurs pixel art.
+    /// Software. False (nothing drawn) if it would not fit.
+    pub fn blit_integer(&mut self, image: &crate::gfx::Image, x: u32, y: u32, factor: u32) -> bool {
+        let width = usize::from(self.width);
+        let (w, h, f) = (image.width as usize, image.height as usize, factor as usize);
+        let (x, y) = (x as usize, y as usize);
+        if self.stride != width || f == 0 || x + w * f > width || y + h * f > usize::from(self.height) {
+            return false;
+        }
+        for (sy, row) in image.pixels().chunks_exact(image.pic_w as usize).take(h).enumerate() {
+            let first = (y + sy * f) * width + x;
+            let Some(out) = self.pixels.get_mut(first..first + w * f) else {
+                return false;
+            };
+            for (block, &pixel) in out.chunks_exact_mut(f).zip(row) {
+                block.fill(pixel);
+            }
+            // The other rows of the block repeat it (in bounds: checked above).
+            for copy in 1..f {
+                self.pixels.copy_within(first..first + w * f, first + copy * width);
+            }
+        }
+        true
+    }
+
     /// Scale `image` by `scale` (a multiple of 1/16) with its top-left at
     /// `x, y`.
     pub fn blit_scaled(&mut self, image: &crate::gfx::Image, x: u32, y: u32, scale: f32) -> bool {

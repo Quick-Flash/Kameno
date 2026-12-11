@@ -1191,9 +1191,8 @@ async fn render(mut display: Display, spawner: Spawner) {
                             }
                         }
                     });
-                    // 4x: 640x576, centered.
-                    let whole = platform::gfx::Region::whole(image);
-                    let _ = fb.blit_region_scaled_async(image, whole, (1024 - 640) / 2, (600 - 576) / 2, 4.0).await;
+                    // 4x: 640x576, centered, square pixels.
+                    let _ = fb.blit_integer(image, (1024 - 640) / 2, (600 - 576) / 2, 4);
                 }
             }
             match display.present().await {
