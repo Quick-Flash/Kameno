@@ -430,6 +430,12 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   cycles an instruction on emulator code (L1 data cache checked: 64 KB,
   on, not bypassed). BENCH: GBA 59.5 fps, 98.7 % in budget, 36
   underruns, worst 59 ms.
+  The logger printed each line at once (115200 baud, in a critical
+  section): the emulators' 5 s statistics (~900 bytes) stalled their core
+  ~75 ms, one audio gap every window. Lines now wait in a 4 KB buffer that
+  the UART FIFO takes as it has room (a 5 ms drain task; a full buffer
+  waits, a panic flushes first). Steady GBA windows: 0 gaps. BENCH: GBA
+  59.64 fps, 98.7 % in budget, 21 underruns (left: scene loads).
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):

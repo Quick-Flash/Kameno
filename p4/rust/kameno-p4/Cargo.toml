@@ -33,7 +33,7 @@ embassy-executor = { workspace = true }
 embassy-futures = "0.1.2"
 embassy-sync = { workspace = true }
 embassy-time = { workspace = true, features = ["tick-hz-1_000_000"] }
-esp-backtrace = { version = "0.21.0", features = ["esp32p4", "panic-handler", "println"] }
+esp-backtrace = { version = "0.21.0", features = ["esp32p4", "panic-handler", "println", "custom-pre-backtrace"] }
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
 esp-hal = { version = "~1.3.0", features = ["esp32p4", "unstable"] }
 log = { workspace = true }
