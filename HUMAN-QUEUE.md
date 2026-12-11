@@ -21,8 +21,10 @@ Updated 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try
 - **Your choice:** every remaining GBA underrun is a scene-load frame of
   80-110 ms; steady play has none. The audio buffer holds 80 ms. Making
   it 120 ms (fits in RAM) should cover them, but sound would lag the
-  picture ~40 ms more. Say yes/no; the other way is slow, uncertain
-  translator speed-ups.
+  picture ~40 ms more. Measured: 120 ms gives 3 underruns (not 0),
+  59.55 fps. Say yes/no; it helps but does not finish the job alone.
+- Clean BENCH of current code (sharp 2x on): GBA 59.42 fps, 98.6-98.9 %
+  in budget, 7-8 underruns; sharp scaling costs nothing measurable.
 
 Earlier 2026-12-11 (latest). **Step 9 (GBA): waiting on your ears and the board.**
 - "Sounds very bad" after the looped ring: found and fixed. The DMA's
