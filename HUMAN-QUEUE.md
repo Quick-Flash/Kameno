@@ -8,7 +8,18 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Updated 2026-12-11 (latest). **Step 9 (GBA): waiting on your ears and the board.**
+Updated 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try it.**
+- GBA saves now write in the background (were a ~1 s stall each, often
+  several in a row). Please check a save survives leaving and reloading.
+- GBA picture sharper: 2x exact pixels, then the PPA scales the rest.
+  Tell me if it is still too soft (3x is sharper, costs ~4 ms PPA a frame).
+- The BENCH was not repeatable: wall-clock button presses mixed into the
+  GBA input script sent each run down its own path. Fixed; on the now
+  fixed path GBA is 59.4 fps, 98.7 % in budget, 7-8 underruns: the
+  done-when (59.7, 0 underruns) is further off than it looked.
+- Still need the board untouched ~4 min per BENCH run.
+
+Earlier 2026-12-11 (latest). **Step 9 (GBA): waiting on your ears and the board.**
 - "Sounds very bad" after the looped ring: found and fixed. The DMA's
   position register points one chunk ahead of what is playing, so new
   audio overwrote sound being played. Normal firmware with the fix is
