@@ -73,7 +73,11 @@ fn press(elapsed_ms: u32) {
     let a = (500..600).contains(&phase);
     crate::gameboy::JOYPAD.store(!(u8::from(a) | u8::from(start) << 3), Relaxed);
     crate::nes::BUTTONS.store(crate::nes::buttons_from(a, false, false, start, false, false, false, false), Relaxed);
-    crate::gba::BUTTONS.store(u16::from(a) | u16::from(start) << 3, Relaxed);
+    // A GBA input script (`SUPREN_GBA_BENCH_INPUT`) presses by emulated
+    // frame; wall-clock presses on top made each run take its own path.
+    if option_env!("SUPREN_GBA_BENCH_INPUT").is_none() {
+        crate::gba::BUTTONS.store(u16::from(a) | u16::from(start) << 3, Relaxed);
+    }
 }
 
 #[embassy_executor::task]
