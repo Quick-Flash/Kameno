@@ -30,8 +30,11 @@ target has failed on the lead after every cheap fix. Your call:**
   underruns unchanged (8-9). Reverted.
 - Nothing else in PLAN.md is unblocked: step 9 is the last checklist
   task, and the "Later" list has no tasks yet (no tag, no done-when).
-  If you want me to go on meanwhile, name one (e.g. 7: no-panic prover
-  on RISC-V, host-only work) and I'll write it up as a task and start.
+  If you want me to go on meanwhile, name one and I'll write it up as a
+  task and start. Scoped 7 (no-panic prover on RISC-V): the P4 firmware
+  uses only 10 `#[no_panic]` functions (supren-math, supren-protocol),
+  already proven on ARM, and no Kameno P4 path is in panic-policy.toml.
+  The port only pays off once you opt P4 code into the policy: your call.
 - Verified on the board: background GBA saves (forced test, 19 writes of
   ~1 s each, 0 failures, frames on budget as without saving) and sharp
   scaling (no measurable cost). Left for you: a save surviving a reload
