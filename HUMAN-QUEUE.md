@@ -34,6 +34,11 @@ target has failed on the lead after every cheap fix. Your call:**
   mostly drawing. Skipping drawing while behind, to give the worker that
   core: no change (8-9). Reverted. Found and fixed on the way: a CPU JPEG
   fallback that could only fail and ran the main stack to its limit.
+  Translation phases on the board (per 300 frames): decode 31 ms,
+  liveness 19, emit 151, finish 311 (compress loop 181), install 77:
+  the same shares as on the PC. Skipping compression altogether was
+  tried earlier with no underrun gain, so a faster translator won't fix
+  the gaps. No internal RAM left (<1 KB) to move its buffers.
 - Nothing else in PLAN.md is unblocked: step 9 is the last checklist
   task, and the "Later" list has no tasks yet (no tag, no done-when).
   If you want me to go on meanwhile, name one and I'll write it up as a
