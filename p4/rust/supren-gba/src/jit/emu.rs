@@ -136,7 +136,12 @@ impl Emu {
     fn step(&mut self, pc: u32) -> u32 {
         self.steps += 1;
         self.pc = pc;
-        let insn = self.read(pc, 4);
+        let half = self.read(pc, 2);
+        let (insn, size) = if half & 3 == 3 {
+            (self.read(pc, 4), 4)
+        } else {
+            (super::rv::expand(half as u16).expect("valid compressed instruction"), 2)
+        };
         let op = insn & 0x7f;
         let rd = ((insn >> 7) & 31) as usize;
         let f3 = (insn >> 12) & 7;
@@ -144,7 +149,7 @@ impl Emu {
         let rs2 = self.x[((insn >> 20) & 31) as usize];
         let f7 = insn >> 25;
         let imm_i = (insn as i32) >> 20;
-        let mut next = pc.wrapping_add(4);
+        let mut next = pc.wrapping_add(size);
         let value = match op {
             0x37 => Some(insn & 0xffff_f000),
             0x17 => Some(pc.wrapping_add(insn & 0xffff_f000)),
@@ -155,11 +160,11 @@ impl Emu {
                     | (((insn >> 21) & 0x3ff) << 1);
                 let imm = ((imm << 11) as i32) >> 11;
                 next = pc.wrapping_add(imm as u32);
-                Some(pc.wrapping_add(4))
+                Some(pc.wrapping_add(size))
             }
             0x67 => {
                 next = rs1.wrapping_add(imm_i as u32) & !1;
-                Some(pc.wrapping_add(4))
+                Some(pc.wrapping_add(size))
             }
             0x63 => {
                 let imm = (((insn >> 31) & 1) << 12)

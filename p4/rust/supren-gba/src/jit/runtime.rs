@@ -221,7 +221,7 @@ impl Runtime {
     fn build_routines(&mut self) {
         let mut asm = Asm::new();
         let mut words = Vec::new();
-        let guest = |r: usize| -> Reg { if r < 10 { 18 + r as Reg } else { 13 + (r - 10) as Reg } };
+        let guest = super::translate::host;
 
         // EXIT: t0 = r15, t1 = info, t2 = aux.
         asm.emit(sw(T0, S0, off::R + 60));
@@ -363,7 +363,7 @@ impl Runtime {
         asm.emit(sw(RA, SP, 12));
         asm.emit(sw(S1, S0, off::CYCLES));
         for r in 10..15 {
-            asm.emit(sw(13 + (r - 10) as Reg, S0, off::R + 4 * r));
+            asm.emit(sw(super::translate::host(r), S0, off::R + 4 * r as i32));
         }
         asm.emit(addi(A0, S0, 0));
         asm.li(A3, op);
@@ -371,7 +371,7 @@ impl Runtime {
         asm.emit(jalr(RA, T0, 0));
         asm.emit(lw(S1, S0, off::CYCLES));
         for r in 10..15 {
-            asm.emit(lw(13 + (r - 10) as Reg, S0, off::R + 4 * r));
+            asm.emit(lw(super::translate::host(r), S0, off::R + 4 * r as i32));
         }
         asm.emit(lw(T3, S0, off::IWRAM));
         asm.emit(lw(T4, S0, off::EWRAM));
