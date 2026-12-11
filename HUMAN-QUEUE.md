@@ -8,11 +8,19 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Updated 2026-12-11. **Working on step 9 (GBA), nothing blocked.** Since
-your answer (option 2) and your three reports (all local commits):
-- Loud pop on underrun: fixed. A nearly empty audio ring now gets a 2 ms
-  fade to silence instead of running dry (running dry stopped the I2S
-  clocks, which popped). Please listen for it in GBA scene changes.
+Updated 2026-12-11 (later). **Working on step 9 (GBA), nothing blocked.**
+- GBA pops, second fix: the audio DMA now loops over its ring and never
+  stops, so the stream no longer restarts (each restart stopped the I2S
+  clocks: the pop you still heard). BENCH GBA: 0-2 catch-ups (were 7-10
+  restarts), 2-5 underruns, all quiet fades. **Please listen to GBA scene
+  changes again** (normal firmware is flashed).
+- Remaining GBA gap to "done": underruns 2-5 instead of 0, from ~85 ms
+  scene-load frames (translation). Next: shorten those frames.
+
+Earlier 2026-12-11. Since your answer (option 2) and your three reports
+(all local commits):
+- Loud pop on underrun: first fix. A nearly empty audio ring gets a 2 ms
+  fade to silence instead of running dry.
 - Game Boy blur: fixed (exact 4x, square pixels, written by DMA). NES and
   GBA use uneven scales (2.625x, 3.75x); for them I'd suggest "sharp
   bilinear" (whole-number zoom first, then a small smooth step). Say if

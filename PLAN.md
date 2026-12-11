@@ -467,6 +467,14 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   x14/x15) and Zba/Zbb/Zbs/Zcb: 2.4-4 % less time per guest instruction.
   BENCH: GBA 59.68 fps, 99.2 % in budget, 4-9 underruns (fades, quiet),
   worst 46-85 ms; NES/GBC/PICO-8 100 %, 0-2 underruns.
+  Later 2026-12-11: the pop persisted because esp-hal's stream buffer
+  let the DMA stop (and restart, stopping the I2S clocks) at GBA scene
+  loads. The audio DMA now loops over a 9-descriptor ring; the writer
+  follows the current descriptor (`OUT_DSCR_BF0`) and `keep_fed` writes a
+  fade to silence ahead of it. GBA: 0-2 catch-ups (no restarts), 2-5
+  underruns. (A SYSTIMER alarm interrupt for the top-up hung the board
+  within minutes, cause unknown: it stays a task.) Worker installs cost
+  ~40 us a block; batching publishes did not change that.
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
