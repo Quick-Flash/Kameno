@@ -766,6 +766,8 @@ async fn render(mut display: Display, spawner: Spawner) {
         ppa_blend_bench();
     }
     let mut gba_overlay = ControlsOverlay::default();
+    // The GBA picture enlarged by a whole factor, for the PPA's last step.
+    let mut gba_sharp: Option<platform::gfx::Image> = None;
     let mut display_rebuilds = (0u32, 0u32);
     let mut display_stats = (0u64, 0u64, 0u32);
     let mut picture_stats = (0u32, 0u32);
@@ -1075,7 +1077,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                     let picture_width = (crate::gba::WIDTH as f32 * SCALE) as u32;
                     let picture_height = (crate::gba::HEIGHT as f32 * SCALE) as u32;
                     let Some((generation, _)) = crate::gba::PICTURES
-                        .blit_latest_blended(&mut fb, (1024 - picture_width) / 2, (600 - picture_height) / 2, SCALE, &[])
+                        .blit_latest_sharp_blended(&mut fb, (1024 - picture_width) / 2, (600 - picture_height) / 2, SCALE, &mut gba_sharp, &[])
                         .await
                     else {
                         Timer::after(Duration::from_millis(2)).await;
@@ -1130,7 +1132,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                     }
                     let blit_start = platform::now_us();
                     let Some((generation, blended)) = crate::gba::PICTURES
-                        .blit_latest_blended(&mut fb, picture_x, 0, SCALE, &blends.0[..blends.1])
+                        .blit_latest_sharp_blended(&mut fb, picture_x, 0, SCALE, &mut gba_sharp, &blends.0[..blends.1])
                         .await
                     else {
                         Timer::after(Duration::from_millis(2)).await;

@@ -220,6 +220,21 @@ impl Image {
         // SAFETY: the buffer holds `pic_w * pic_h` aligned pixels.
         unsafe { core::slice::from_raw_parts(self.pixels_ptr(), (self.pic_w * self.pic_h) as usize) }
     }
+
+    /// Draw `src` enlarged `factor` times, each pixel an exact square, as
+    /// this picture, which must be exactly that size. By DMA; false if the
+    /// DMA was busy or failed.
+    pub async fn upscale_from(&mut self, src: &Image, factor: u32) -> bool {
+        let (w, h, f) = (src.width as usize, src.height as usize, factor as usize);
+        if f == 0 || self.pic_w as usize != w * f || self.pic_h as usize != h * f {
+            return false;
+        }
+        let stride = self.pic_w as usize;
+        let dst = self.pixels_mut().as_mut_ptr();
+        // SAFETY: `self` is exclusively borrowed and exactly the enlarged
+        // size; `src` is borrowed, so unchanged, until this returns.
+        unsafe { crate::dma::integer_scale(dst, stride, 0, 0, src.pixels(), src.pic_w as usize, w, h, f) }.await
+    }
 }
 
 /// Why a JPEG could not be shown.
