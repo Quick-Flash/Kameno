@@ -307,22 +307,102 @@ fn bench(machine: &mut Machine) {
     }
 }
 
-/// Persist a changed save. The clock is written with it, and when `leaving`
-/// the game, rather than every emulated second.
-async fn store_save(machine: &mut Machine, name: &SaveName, clock: &mut Option<Clock>, leaving: bool) {
-    if option_env!("SUPREN_GBA_BENCH_INPUT").is_some() {
-        return;
+/// Writes the save in the background: a card write takes about a second,
+/// and a game saving changes its save over many frames, so waiting for the
+/// card stalled the game for seconds. The save is copied, the copy written
+/// while the game runs on, and the clock written after it.
+struct Saver {
+    /// The save as it is being written.
+    image: PsramBuf,
+    /// The clock reading being written.
+    clock: [u8; 8],
+    pending: Option<Pending>,
+    /// The last write failed: write again even if nothing changed.
+    retry: bool,
+}
+
+enum Pending {
+    Save,
+    Clock(i64),
+}
+
+impl Saver {
+    fn new(machine: &Machine) -> Option<Self> {
+        let image = PsramBuf::new(machine.save_data().len().max(1))?;
+        Some(Self { image, clock: [0; 8], pending: None, retry: false })
     }
-    let mut saved = false;
-    if machine.save_dirty() && crate::files::store_save(name, machine.save_data()).await {
+
+    /// Advance the background save: collect a finished write, then start
+    /// the next one (the clock after a save, or a changed save).
+    async fn poll(&mut self, machine: &mut Machine, name: &SaveName, clock: &mut Option<Clock>) {
+        if option_env!("SUPREN_GBA_BENCH_INPUT").is_some() {
+            return;
+        }
+        if let Some(pending) = self.pending.take() {
+            let Some(written) = crate::files::save_finished() else {
+                self.pending = Some(pending);
+                return;
+            };
+            match pending {
+                Pending::Save if written => {
+                    info!("gba: saved {}", name.as_str());
+                    if let Some(clock) = clock.as_ref()
+                        && clock.now() != clock.stored
+                        && let Some(sidecar) = name.rtc_sidecar()
+                    {
+                        let now = clock.now();
+                        self.clock = now.to_le_bytes();
+                        if crate::files::store_save_start(&sidecar, &self.clock).await {
+                            self.pending = Some(Pending::Clock(now));
+                        }
+                    }
+                }
+                Pending::Save => {
+                    warn!("gba: could not write {}", name.as_str());
+                    self.retry = true;
+                }
+                Pending::Clock(now) => {
+                    if let (true, Some(clock)) = (written, clock.as_mut()) {
+                        clock.stored = now;
+                    }
+                }
+            }
+            return;
+        }
+        if !machine.save_dirty() && !self.retry {
+            return;
+        }
+        let len = machine.save_data().len();
+        let Some(image) = self.image.as_mut_slice().get_mut(..len) else { return };
+        image.copy_from_slice(machine.save_data());
         machine.mark_save_clean();
-        info!("gba: saved {}", name.as_str());
-        saved = true;
+        self.retry = false;
+        let Some(image) = self.image.as_slice().get(..len) else { return };
+        if crate::files::store_save_start(name, image).await {
+            self.pending = Some(Pending::Save);
+        } else {
+            self.retry = true;
+        }
     }
-    if let Some(clock) = clock
-        && (saved || leaving)
-    {
-        clock.store(name).await;
+
+    /// Leaving the game: finish the background write, then write what is
+    /// left (save and clock) and wait for it.
+    async fn finish(&mut self, machine: &mut Machine, name: &SaveName, clock: &mut Option<Clock>) {
+        if option_env!("SUPREN_GBA_BENCH_INPUT").is_some() {
+            return;
+        }
+        while self.pending.is_some() {
+            embassy_time::Timer::after_millis(5).await;
+            self.poll(machine, name, clock).await;
+        }
+        if (machine.save_dirty() || self.retry) && crate::files::store_save(name, machine.save_data()).await {
+            machine.mark_save_clean();
+            self.retry = false;
+            info!("gba: saved {}", name.as_str());
+        }
+        if let Some(clock) = clock {
+            clock.store(name).await;
+        }
     }
 }
 
@@ -349,6 +429,7 @@ pub async fn run(
         true => Some(Clock::load(save.as_ref()).await),
         false => None,
     };
+    let mut saver = Saver::new(&machine).ok_or(StartError::NoMemory)?;
     if output.set_rate(AUDIO_RATE).is_err() {
         warn!("gba: could not configure the audio rate");
     }
@@ -431,7 +512,7 @@ pub async fn run(
         if let Some(name) = &save
             && !crate::sd_probe::game_visible()
         {
-            store_save(&mut machine, name, &mut clock, true).await;
+            saver.finish(&mut machine, name, &mut clock).await;
         }
         if !crate::sd_probe::wait_for_game(output).await {
             break;
@@ -599,7 +680,7 @@ pub async fn run(
         since_save += 1;
         if since_save >= SAVE_INTERVAL_FRAMES {
             if let Some(name) = &save {
-                store_save(&mut machine, name, &mut clock, false).await;
+                saver.poll(&mut machine, name, &mut clock).await;
             }
             since_save = 0;
         }
@@ -618,7 +699,7 @@ pub async fn run(
         }
     }
     if let Some(name) = &save {
-        store_save(&mut machine, name, &mut clock, true).await;
+        saver.finish(&mut machine, name, &mut clock).await;
     }
     // Let the frames in flight finish before the renderers are dropped.
     for _ in idle_renderers.len()..2 {
