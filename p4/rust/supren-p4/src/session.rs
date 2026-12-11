@@ -32,6 +32,9 @@ struct Region(UnsafeCell<MaybeUninit<[u8; SIZE]>>);
 // SAFETY: one task uses the region at a time (see the module notes).
 unsafe impl Sync for Region {}
 
+// In the RAM the second-stage boot loader ran from (60 KiB, free once the
+// app runs): internal RAM like the rest, and it needs no zeroing.
+#[unsafe(link_section = ".dram2_uninit")]
 static REGION: Region = Region(UnsafeCell::new(MaybeUninit::uninit()));
 
 /// The session region as storage for a `T`.
