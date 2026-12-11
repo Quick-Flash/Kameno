@@ -90,6 +90,7 @@ fn main() -> Result<(), Error> {
     let mut second = None;
     let mut clock: i64 = 1_095_422_400;
     let mut jit = false;
+    let mut jit_worker = false;
     let mut bench_input = false;
     let mut frame_log = false;
     let mut render_times = false;
@@ -116,6 +117,9 @@ fn main() -> Result<(), Error> {
             }
             Some("--time") => clock = value()?.to_str().ok_or("invalid time")?.parse()?,
             Some("--jit") => jit = true,
+            // Translate deferred ROM code in a worker (run between slices
+            // here), with a budget of 4 blocks a frame to defer some.
+            Some("--jit-worker") => (jit, jit_worker) = (true, true),
             Some("--bench-input") => bench_input = true,
             Some("--bench-play") => (bench_input, bench_play) = (true, true),
             Some("--frame-log") => frame_log = true,
@@ -161,6 +165,16 @@ fn main() -> Result<(), Error> {
         #[cfg(not(feature = "jit"))]
         return Err("built without the jit feature".into());
     }
+    #[cfg(feature = "jit")]
+    let mut worker = if jit_worker {
+        machine.set_jit_frame_budget(4);
+        // SAFETY: `machine` stays in place until the end of `main`.
+        unsafe { machine.jit_worker() }
+    } else {
+        None
+    };
+    #[cfg(not(feature = "jit"))]
+    let _ = jit_worker;
     let mut pcm = Vec::new();
     let mut chunk = [0i16; AUDIO_FRAME_SAMPLES];
     let start = Instant::now();
@@ -177,6 +191,10 @@ fn main() -> Result<(), Error> {
         machine.set_rtc_time(clock + (frame as i64 * 280_896 / 16_777_216));
         let mut slices = 0;
         while machine.run(2048) != RunResult::FrameReady {
+            #[cfg(feature = "jit")]
+            if let Some(worker) = &mut worker {
+                while worker.run() {}
+            }
             slices += 1;
             if slices > 140 {
                 return Err(format!("frame {frame} did not complete within one refresh interval").into());

@@ -370,6 +370,29 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         code.flush = false;
     }
 
+    /// Start translating deferred ROM code in a worker that another task
+    /// runs (see [`crate::jit::background`]).
+    ///
+    /// # Safety
+    ///
+    /// The worker reads the ROM in place: the machine must not move while
+    /// the worker exists (dropping the machine stops it first).
+    pub unsafe fn jit_worker(&mut self) -> Option<crate::jit::background::Worker> {
+        let rom = self.cpu.bus.rom.as_ref();
+        self.jit.as_mut().map(|jit| jit.worker(rom))
+    }
+
+    fn jit_install_ready(&mut self) {
+        let Some(jit) = self.jit.as_mut() else {
+            return;
+        };
+        let bus = &mut self.cpu.bus;
+        let (iw, ew) = (&mut bus.code.iw as *mut Box<[u32]>, &mut bus.code.ew as *mut Box<[u32]>);
+        let view = View(&self.cpu.bus);
+        // SAFETY: as in `jit_block`.
+        unsafe { jit.install_ready(&view, &mut *iw, &mut *ew) }
+    }
+
     fn jit_block(&mut self, jit: &mut Runtime, block_key: u32) -> Option<u32> {
         if !translatable(block_key & !crate::jit::CHECKED) {
             return None;
@@ -406,7 +429,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         if jit.paused {
             return false;
         }
+        if jit.ready() {
+            self.jit_install_ready();
+        }
+        let Some(jit) = self.jit.as_mut() else {
+            return false;
+        };
         if !jit.can_run(key(pc, thumb)) {
+            jit.request(key(pc, thumb), &self.cpu.bus.timing);
             let interpreted = self.cpu.bus.work.interpreted.wrapping_sub(self.jit_frame_interpreted);
             if interpreted < Self::SLOW_FRAME_INTERPRETED || jit.extended() {
                 self.jit_skip = pc.wrapping_add(size);

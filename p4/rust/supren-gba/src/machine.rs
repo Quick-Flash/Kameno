@@ -25,7 +25,7 @@ pub const AUDIO_FRAME_SAMPLES: usize = 1100;
 const AUDIO_CYCLES: u64 = (MASTER_CLOCK_HZ / AUDIO_RATE) as u64;
 
 const GAMEPAK: u32 = 0x0800_0000;
-const ROM_MASK: u32 = 0x01ff_ffff;
+pub(crate) const ROM_MASK: u32 = 0x01ff_ffff;
 const INTERRUPTS: u16 = 0x3fff;
 
 /// Minimal guest IRQ trampoline for high-level BIOS mode. The game supplies
@@ -129,12 +129,13 @@ pub const IWRAM_WORDS: usize = 0x2000;
 mod jit_glue;
 
 pub struct GameBoyAdvance<R: AsRef<[u32]>, I: Words<IWRAM_WORDS> = Box<[u32; IWRAM_WORDS]>> {
+    /// Block translator, when enabled (see `enable_jit`). First, so it is
+    /// dropped first: dropping it stops a background worker reading the ROM.
+    #[cfg(feature = "jit")]
+    jit: Option<Box<crate::jit::runtime::Runtime>>,
     cpu: Arm7tdmiCore<SystemBus<R, I>>,
     /// State at the most recent loop branch, for idle-loop detection.
     last_loop: Option<LoopSnapshot>,
-    /// Block translator, when enabled (see `enable_jit`).
-    #[cfg(feature = "jit")]
-    jit: Option<Box<crate::jit::runtime::Runtime>>,
     /// The next address of a straight run of code with no translation and
     /// none allowed this frame: stepping on through it skips the lookup.
     #[cfg(feature = "jit")]
