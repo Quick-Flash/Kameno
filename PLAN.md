@@ -438,6 +438,10 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   59.64 fps, 98.7 % in budget, 21 underruns (left: scene loads).
   DMA fills of VRAM (a fixed source, ~50 k units per scene load) compare
   and write a 1 KB page at a time: ~20 ms -> well under 1 ms.
+  Translation budget 2.5 ms a frame (was 4), 8x in slow frames (was 3x):
+  most frames over budget were 13 ms of emulation plus 4 ms of
+  translation. BENCH: GBA 59.69 fps, 99.0 % in budget, 15 underruns,
+  worst 59 ms (same build with the old budget: 98.6 %, 21).
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
