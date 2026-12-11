@@ -77,9 +77,18 @@ struct Insn {
 
 const MAX_INSNS: usize = 40;
 
+/// Host register of guest register `r` (r0-r14). All caller-saved beyond
+/// r0-r9 (x18-x27), so helper routines save r10-r14 around calls.
 #[inline]
-const fn host(r: usize) -> Reg {
-    if r < 10 { 18 + r as Reg } else { 13 + (r - 10) as Reg }
+pub(crate) const fn host(r: usize) -> Reg {
+    match r {
+        0..10 => 18 + r as Reg,
+        10 => 13,
+        11 => 5,
+        12 => 6,
+        13 => 16,
+        _ => 17,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -678,10 +687,8 @@ impl<'a> Translator<'a> {
     }
 
     fn link_key(&mut self, target_key: u32) {
-        let site = self.asm.here();
         let stub = self.asm.label();
-        self.asm.jump(stub);
-        self.asm.emit(NOP);
+        let site = self.asm.patchable_jump(stub);
         self.sites.push((site, target_key));
         let saved = self.asm.section;
         self.asm.section = Section::Cold;

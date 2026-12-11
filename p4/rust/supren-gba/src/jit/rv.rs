@@ -16,8 +16,10 @@ pub type Reg = u8;
 pub const ZERO: Reg = 0;
 pub const RA: Reg = 1;
 pub const SP: Reg = 2;
-pub const T0: Reg = 5;
-pub const T1: Reg = 6;
+// t0 and t1 live in x14/x15 (a4/a5) rather than x5/x6: compressed
+// instructions reach only x8-x15, and these two are the busiest temporaries.
+pub const T0: Reg = 14;
+pub const T1: Reg = 15;
 pub const T2: Reg = 7;
 pub const S0: Reg = 8;
 pub const S1: Reg = 9;
@@ -168,6 +170,160 @@ pub const fn sw(src: Reg, base: Reg, imm: i32) -> u32 {
 }
 
 pub const NOP: u32 = addi(ZERO, ZERO, 0);
+
+/// `c.nop`: two bytes of padding.
+pub const C_NOP: u16 = 0x0001;
+
+/// x8-x15 as the 3-bit register field of compressed instructions.
+const fn prime(r: u32) -> Option<u32> {
+    if r >= 8 && r < 16 { Some(r - 8) } else { None }
+}
+
+const fn fits6(v: i32) -> bool {
+    v >= -32 && v < 32
+}
+
+/// The RV32C instruction equal to `insn`, if one exists among the forms
+/// the translator produces (control transfers and anything patched later
+/// stay full size: see [`Asm::finish`]).
+pub fn compress(insn: u32) -> Option<u16> {
+    let rd = (insn >> 7) & 31;
+    let f3 = (insn >> 12) & 7;
+    let rs1 = (insn >> 15) & 31;
+    let rs2 = (insn >> 20) & 31;
+    let f7 = insn >> 25;
+    let imm = (insn as i32) >> 20;
+    // Q1/Q2 "rd, imm6" layout: imm[5] at 12, rd at 11:7, imm[4:0] at 6:2.
+    let ci = |f3: u32, rd: u32, imm: i32, op: u32| {
+        let imm = imm as u32;
+        (f3 << 13 | (imm >> 5 & 1) << 12 | rd << 7 | (imm & 31) << 2 | op) as u16
+    };
+    // Q1 "funct2 rd', imm6" arithmetic (c.srli, c.srai, c.andi).
+    let cb = |f2: u32, rd: u32, imm: i32| {
+        let imm = imm as u32;
+        (0b100 << 13 | (imm >> 5 & 1) << 12 | f2 << 10 | rd << 7 | (imm & 31) << 2 | 0b01) as u16
+    };
+    // Q1 two-register arithmetic (c.sub, c.xor, c.or, c.and).
+    let ca = |f2: u32, rd: u32, rs2: u32| (0b100_0_11 << 10 | rd << 7 | f2 << 5 | rs2 << 2 | 0b01) as u16;
+    let cr = |bit12: u32, rd: u32, rs2: u32| (0b100 << 13 | bit12 << 12 | rd << 7 | rs2 << 2 | 0b10) as u16;
+    match insn & 0x7f {
+        0x13 => match f3 {
+            0 if rd == 0 && rs1 == 0 && imm == 0 => Some(C_NOP),
+            0 if imm == 0 && rd != 0 && rs1 != 0 => Some(cr(0, rd, rs1)),
+            0 if rs1 == 0 && rd != 0 && fits6(imm) => Some(ci(0b010, rd, imm, 0b01)),
+            0 if rd == rs1 && rd != 0 && imm != 0 && fits6(imm) => Some(ci(0b000, rd, imm, 0b01)),
+            1 if f7 == 0 && rd == rs1 && rd != 0 && rs2 != 0 => Some(ci(0b000, rd, rs2 as i32, 0b10)),
+            5 if rd == rs1 && rs2 != 0 && (f7 == 0 || f7 == 0x20) => {
+                Some(cb(if f7 == 0 { 0b00 } else { 0b01 }, prime(rd)?, rs2 as i32))
+            }
+            7 if rd == rs1 && fits6(imm) => Some(cb(0b10, prime(rd)?, imm)),
+            _ => None,
+        },
+        0x37 => {
+            let value = (insn as i32) >> 12;
+            (rd != 0 && rd != 2 && value != 0 && fits6(value)).then(|| ci(0b011, rd, value, 0b01))
+        }
+        0x33 if rd != 0 => match (f7, f3) {
+            (0, 0) if rs1 == rd && rs2 != 0 => Some(cr(1, rd, rs2)),
+            (0, 0) if rs2 == rd && rs1 != 0 => Some(cr(1, rd, rs1)),
+            (0, 0) if rs1 == 0 && rs2 != 0 => Some(cr(0, rd, rs2)),
+            (0x20, 0) if rs1 == rd => Some(ca(0b00, prime(rd)?, prime(rs2)?)),
+            (0, 4 | 6 | 7) => {
+                let f2 = match f3 {
+                    4 => 0b01,
+                    6 => 0b10,
+                    _ => 0b11,
+                };
+                let other = if rs1 == rd { rs2 } else if rs2 == rd { rs1 } else { return None };
+                Some(ca(f2, prime(rd)?, prime(other)?))
+            }
+            _ => None,
+        },
+        0x03 if f3 == 2 && imm >= 0 && imm % 4 == 0 => {
+            let u = imm as u32;
+            if rs1 == 2 && rd != 0 && u < 256 {
+                Some((0b010 << 13 | (u >> 5 & 1) << 12 | rd << 7 | (u >> 2 & 7) << 4 | (u >> 6 & 3) << 2 | 0b10) as u16)
+            } else if u < 128 {
+                let (rd, rs1) = (prime(rd)?, prime(rs1)?);
+                Some((0b010 << 13 | (u >> 3 & 7) << 10 | rs1 << 7 | (u >> 2 & 1) << 6 | (u >> 6 & 1) << 5 | rd << 2) as u16)
+            } else {
+                None
+            }
+        }
+        0x23 if f3 == 2 => {
+            let off = ((insn as i32) >> 25) << 5 | (rd as i32);
+            if off < 0 || off % 4 != 0 {
+                return None;
+            }
+            let u = off as u32;
+            if rs1 == 2 && u < 256 {
+                Some((0b110 << 13 | (u >> 2 & 15) << 9 | (u >> 6 & 3) << 7 | rs2 << 2 | 0b10) as u16)
+            } else if u < 128 {
+                let (rs2, rs1) = (prime(rs2)?, prime(rs1)?);
+                Some((0b110 << 13 | (u >> 3 & 7) << 10 | rs1 << 7 | (u >> 2 & 1) << 6 | (u >> 6 & 1) << 5 | rs2 << 2) as u16)
+            } else {
+                None
+            }
+        }
+        0x67 if f3 == 0 && imm == 0 && rs1 != 0 && rd <= 1 => Some(cr(rd, rs1, 0)),
+        _ => None,
+    }
+}
+
+/// The 32-bit form of a compressed instruction of the kinds [`compress`]
+/// produces (`c.mv` and `c.add` as `add`); `None` for any other.
+pub fn expand(c: u16) -> Option<u32> {
+    let c = u32::from(c);
+    let f3 = c >> 13;
+    let rd = ((c >> 7) & 31) as Reg;
+    let rs2 = ((c >> 2) & 31) as Reg;
+    let rdp = ((c >> 7) & 7) as Reg + 8;
+    let rs2p = ((c >> 2) & 7) as Reg + 8;
+    // Sign-extended imm6 of the CI layout.
+    let imm6 = ((((c >> 12) & 1) << 5 | (c >> 2) & 31) as i32) << 26 >> 26;
+    let uimm_lw = (c >> 10 & 7) << 3 | (c >> 6 & 1) << 2 | (c >> 5 & 1) << 6;
+    match (c & 3, f3) {
+        (0b00, 0b010) => Some(lw(rs2p, rdp, uimm_lw as i32)),
+        (0b00, 0b110) => Some(sw(rs2p, rdp, uimm_lw as i32)),
+        (0b01, 0b000) => Some(addi(rd, rd, imm6)),
+        (0b01, 0b010) if rd != 0 => Some(addi(rd, ZERO, imm6)),
+        (0b01, 0b011) if rd != 0 && rd != 2 && imm6 != 0 => Some(lui(rd, imm6 as u32 & 0xf_ffff)),
+        (0b01, 0b100) => {
+            let shamt = u32::from(rs2);
+            match (c >> 10) & 3 {
+                0b00 if c >> 12 & 1 == 0 => Some(srli(rdp, rdp, shamt)),
+                0b01 if c >> 12 & 1 == 0 => Some(srai(rdp, rdp, shamt)),
+                0b10 => Some(andi(rdp, rdp, imm6)),
+                0b11 if c >> 12 & 1 == 0 => Some(match (c >> 5) & 3 {
+                    0b00 => sub(rdp, rdp, rs2p),
+                    0b01 => xor(rdp, rdp, rs2p),
+                    0b10 => or(rdp, rdp, rs2p),
+                    _ => and(rdp, rdp, rs2p),
+                }),
+                _ => None,
+            }
+        }
+        (0b10, 0b000) if c >> 12 & 1 == 0 && rd != 0 => Some(slli(rd, rd, u32::from(rs2))),
+        (0b10, 0b010) if rd != 0 => {
+            let u = (c >> 12 & 1) << 5 | (c >> 4 & 7) << 2 | (c >> 2 & 3) << 6;
+            Some(lw(rd, SP, u as i32))
+        }
+        (0b10, 0b100) => match (c >> 12 & 1, rd, rs2) {
+            (0, 0, _) => None,
+            (0, _, 0) => Some(jalr(ZERO, rd, 0)),
+            (0, _, _) => Some(add(rd, ZERO, rs2)),
+            (1, 0, _) => None,
+            (1, _, 0) => Some(jalr(RA, rd, 0)),
+            (1, _, _) => Some(add(rd, rd, rs2)),
+            _ => None,
+        },
+        (0b10, 0b110) => {
+            let u = (c >> 9 & 15) << 2 | (c >> 7 & 3) << 6;
+            Some(sw(rs2, SP, u as i32))
+        }
+        _ => None,
+    }
+}
 pub const FENCE_I: u32 = 0x0000_100f;
 
 /// RISC-V branch conditions (funct3 values).
@@ -242,6 +398,12 @@ pub struct Asm {
     fixups: Vec<Fixup>,
     /// Absolute calls: (section, index of auipc, absolute target address).
     calls: Vec<(Section, usize, u32, Reg)>,
+    /// Instructions kept full size and 4-byte aligned (runtime patches
+    /// them), besides fixups and calls.
+    pinned: Vec<(Section, usize)>,
+    /// After [`Self::finish`]: halfword offset of each instruction (hot,
+    /// then cold, then the end).
+    offsets: Vec<usize>,
 }
 
 impl Default for Asm {
@@ -259,6 +421,8 @@ impl Asm {
             labels: Vec::new(),
             fixups: Vec::new(),
             calls: Vec::new(),
+            pinned: Vec::new(),
+            offsets: Vec::new(),
         }
     }
 
@@ -269,6 +433,8 @@ impl Asm {
         self.labels.clear();
         self.fixups.clear();
         self.calls.clear();
+        self.pinned.clear();
+        self.offsets.clear();
     }
 
     fn words(&mut self) -> &mut Vec<u32> {
@@ -318,6 +484,17 @@ impl Asm {
         self.emit(0);
     }
 
+    /// A jump to `target` that the runtime may replace with a two-word far
+    /// jump: two full-size words, 4-byte aligned. Returns its label.
+    pub fn patchable_jump(&mut self, target: Label) -> Label {
+        let site = self.here();
+        self.pinned.push(self.pos());
+        self.jump(target);
+        self.pinned.push(self.pos());
+        self.emit(NOP);
+        site
+    }
+
     /// `rd` = exec address of `label` (two words).
     pub fn la(&mut self, rd: Reg, target: Label) {
         let (section, index) = self.pos();
@@ -326,7 +503,8 @@ impl Asm {
         self.emit(0);
     }
 
-    /// Final word index of a bound label (valid after `finish`).
+    /// Final word index of a bound, 4-byte aligned label (valid after
+    /// `finish`).
     pub fn label_position(&self, label: Label) -> usize {
         let (section, index) = self.labels[label.0 as usize].expect("label bound");
         self.placed(section, index)
@@ -375,21 +553,64 @@ impl Asm {
 
     /// Lay out hot then cold code, resolve labels and absolute calls for a
     /// block placed at `base`. Returns `None` if a branch is out of range.
+    ///
+    /// Instructions with a 16-bit form take it, except control transfers
+    /// (their offsets are resolved here) and what the runtime patches or
+    /// relocates (link sites and absolute calls), which stay full size and
+    /// 4-byte aligned. The block is padded to whole words.
     pub fn finish(&mut self, base: u32, out: &mut Vec<u32>) -> Option<()> {
-        out.clear();
-        out.extend_from_slice(&self.hot);
-        out.extend_from_slice(&self.cold);
         let hot_len = self.hot.len();
+        let count = hot_len + self.cold.len();
         let place = |section: Section, index: usize| match section {
             Section::Hot => index,
             Section::Cold => hot_len + index,
         };
+        // 0: compress if possible; 1: full size; 2: full size and aligned.
+        let mut kind = alloc::vec![0u8; count];
+        for fix in &self.fixups {
+            let at = place(fix.section, fix.index);
+            kind[at] = 1;
+            if let FixKind::Addr(_) = fix.kind {
+                kind[at + 1] = 1;
+            }
+        }
+        for &(section, index, _, _) in &self.calls {
+            let at = place(section, index);
+            kind[at] = 2;
+            kind[at + 1] = 1;
+        }
+        for &(section, index) in &self.pinned {
+            let at = place(section, index);
+            kind[at] = kind[at].max(1);
+            if self.pinned.contains(&(section, index.wrapping_sub(1))) {
+                continue;
+            }
+            kind[at] = 2;
+        }
+        let mut halves: Vec<u16> = Vec::with_capacity(count * 2);
+        let offsets = &mut self.offsets;
+        offsets.clear();
+        for (at, &word) in self.hot.iter().chain(&self.cold).enumerate() {
+            if kind[at] == 2 && halves.len() % 2 == 1 {
+                halves.push(C_NOP);
+            }
+            offsets.push(halves.len());
+            match compress(word).filter(|_| kind[at] == 0) {
+                Some(half) => halves.push(half),
+                None => halves.extend([word as u16, (word >> 16) as u16]),
+            }
+        }
+        offsets.push(halves.len());
+        let set = |halves: &mut Vec<u16>, at: usize, word: u32| {
+            halves[at] = word as u16;
+            halves[at + 1] = (word >> 16) as u16;
+        };
         for fix in &self.fixups {
             let (ls, li) = self.labels[fix.label.0 as usize]?;
-            let from = place(fix.section, fix.index);
-            let to = place(ls, li);
-            let offset = (to as i64 - from as i64) * 4;
-            out[from] = match fix.kind {
+            let from = offsets[place(fix.section, fix.index)];
+            let to = offsets[place(ls, li)];
+            let offset = (to as i64 - from as i64) * 2;
+            let word = match fix.kind {
                 FixKind::Branch(cond, a, b) => {
                     if !(-4096..4096).contains(&offset) {
                         return None;
@@ -404,19 +625,27 @@ impl Asm {
                 }
                 FixKind::Addr(rd) => {
                     let (hi, lo) = hi_lo(offset as u32);
-                    out[from + 1] = addi(rd, rd, lo);
+                    set(&mut halves, from + 2, addi(rd, rd, lo));
                     auipc(rd, hi)
                 }
             };
+            set(&mut halves, from, word);
         }
+        let all = |at: usize| if at < hot_len { self.hot[at] } else { self.cold[at - hot_len] };
         for &(section, index, target, link) in &self.calls {
-            let from = place(section, index);
-            let pc = base.wrapping_add(from as u32 * 4);
+            let at = place(section, index);
+            let from = offsets[at];
+            let pc = base.wrapping_add(from as u32 * 2);
             let (hi, lo) = hi_lo(target.wrapping_sub(pc));
-            let scratch = ((out[from] >> 7) & 31) as Reg;
-            out[from] = auipc(scratch, hi);
-            out[from + 1] = jalr(link, scratch, lo);
+            let scratch = ((all(at) >> 7) & 31) as Reg;
+            set(&mut halves, from, auipc(scratch, hi));
+            set(&mut halves, from + 2, jalr(link, scratch, lo));
         }
+        if halves.len() % 2 == 1 {
+            halves.push(C_NOP);
+        }
+        out.clear();
+        out.extend(halves.chunks_exact(2).map(|pair| u32::from(pair[0]) | u32::from(pair[1]) << 16));
         Some(())
     }
 
@@ -425,12 +654,15 @@ impl Asm {
         self.calls.iter().map(|&(section, index, target, _)| (self.placed(section, index), target))
     }
 
-    /// Final word index of a position after [`finish`](Self::finish).
+    /// Final word index of an aligned position after [`finish`](Self::finish).
     pub fn placed(&self, section: Section, index: usize) -> usize {
-        match section {
+        let at = match section {
             Section::Hot => index,
             Section::Cold => self.hot.len() + index,
-        }
+        };
+        let half = self.offsets[at];
+        debug_assert!(half % 2 == 0, "position not 4-byte aligned");
+        half / 2
     }
 }
 
@@ -479,5 +711,48 @@ mod tests {
         assert_eq!(jal(ZERO, -4), 0xffdf_f06f);
         assert_eq!(mul(A0, A1, A2), 0x02c5_8533);
         assert_eq!(srai(A0, A0, 31), 0x41f5_5513);
+    }
+
+    #[test]
+    fn compressed_encodings() {
+        // Checked against llvm-mc (riscv32, +c).
+        let known: [(u32, u16); 16] = [
+            (addi(A0, A0, 1), 0x0505),
+            (addi(A0, ZERO, 5), 0x4515),
+            (addi(A0, A1, 0), 0x852e),
+            (add(A0, A0, A1), 0x952e),
+            (lw(A0, A1, 4), 0x41c8),
+            (sw(A0, A1, 4), 0xc1c8),
+            (slli(A0, A0, 2), 0x050a),
+            (srli(A0, A0, 1), 0x8105),
+            (srai(A0, A0, 1), 0x8505),
+            (andi(A0, A0, 15), 0x893d),
+            (sub(A0, A0, A1), 0x8d0d),
+            (xor(A0, A0, A1), 0x8d2d),
+            (jalr(ZERO, RA, 0), 0x8082),
+            (lui(A0, 1), 0x6505),
+            (lw(A0, SP, 4), 0x4512),
+            (NOP, C_NOP),
+        ];
+        for (word, half) in known {
+            assert_eq!(compress(word), Some(half), "{word:08x}");
+        }
+        // Out of range or wrong registers: full size.
+        for word in [addi(A0, A0, 32), lw(5, S0, 4), sw(A0, A1, 128), lw(A0, A1, 2), sub(A0, A1, A0), slli(A0, A0, 0)] {
+            assert_eq!(compress(word), None, "{word:08x}");
+        }
+        // Every compressible form comes back as itself.
+        let regs: [Reg; 6] = [1, 2, 5, 8, 15, 31];
+        for &a in &regs {
+            for &b in &regs {
+                for imm in [-33, -32, -1, 1, 4, 31, 124, 252] {
+                    for word in [addi(a, b, imm), andi(a, b, imm), lw(a, b, imm), sw(a, b, imm), add(a, b, a), xor(a, a, b), srai(a, b, 3)] {
+                        if let Some(half) = compress(word) {
+                            assert_eq!(expand(half).and_then(compress), Some(half), "{word:08x}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }
