@@ -48,8 +48,13 @@ target has failed on the lead after every cheap fix. Your call:**
   The port only pays off once you opt P4 code into the policy: your call.
 - Verified on the board: background GBA saves (forced test, 19 writes of
   ~1 s each, 0 failures, frames on budget as without saving) and sharp
-  scaling (no measurable cost). Left for you: a save surviving a reload
-  in real play, and whether the picture looks sharp enough.
+  scaling (no measurable cost). Save round trip verified too: a test
+  build wrote marked copies in the background to a test file and the
+  next boot loaded exactly the last one written (same mark and
+  checksum). Your real save was not touched; the test left
+  `Pokemon - Emerald Version _USA_ Europe_.gba.tst` (128 KiB) beside the
+  real save on the card; safe to delete.
+  Left for you: whether the picture looks sharp enough.
 
 Earlier 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try it.**
 - GBA saves now write in the background (were a ~1 s stall each, often
