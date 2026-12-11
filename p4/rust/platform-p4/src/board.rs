@@ -278,8 +278,27 @@ impl FrameBuffer<'_> {
 
     /// Scale `image` by a whole `factor` with its top-left at `x, y`, each
     /// pixel an exact square: the PPA always filters, which blurs pixel art.
-    /// Software. False (nothing drawn) if it would not fit.
-    pub fn blit_integer(&mut self, image: &crate::gfx::Image, x: u32, y: u32, factor: u32) -> bool {
+    /// The DMA writes the rows out, yielding while it runs; the CPU does it
+    /// all if the DMA is busy. False (nothing drawn) if it would not fit.
+    pub async fn blit_integer(&mut self, image: &crate::gfx::Image, x: u32, y: u32, factor: u32) -> bool {
+        let width = usize::from(self.width);
+        let (w, h, f) = (image.width as usize, image.height as usize, factor as usize);
+        if self.stride != width || f == 0 || x as usize + w * f > width || y as usize + h * f > usize::from(self.height) {
+            return false;
+        }
+        // SAFETY: the rectangle fits (checked above) in the frame buffer,
+        // exclusively borrowed for the call, and `image` is borrowed too.
+        let done = unsafe {
+            crate::dma::integer_scale(
+                self.pixels.as_mut_ptr(), width, x as usize, y as usize, image.pixels(), image.pic_w as usize, w, h, f,
+            )
+        }
+        .await;
+        done || self.blit_integer_cpu(image, x, y, factor)
+    }
+
+    /// [`Self::blit_integer`] on the CPU.
+    fn blit_integer_cpu(&mut self, image: &crate::gfx::Image, x: u32, y: u32, factor: u32) -> bool {
         let width = usize::from(self.width);
         let (w, h, f) = (image.width as usize, image.height as usize, factor as usize);
         let (x, y) = (x as usize, y as usize);

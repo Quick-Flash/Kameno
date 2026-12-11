@@ -1210,3 +1210,75 @@ pub(crate) unsafe fn blend_half_keyed(
     unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(rows_addr as *const u8, rows_bytes)).invalidate() };
     ok
 }
+
+/// Pixels of [`ROWS`]: 8 rows of a 640-pixel picture.
+const ROWS_PIXELS: usize = 5120;
+
+#[repr(C, align(128))]
+struct Rows([u16; ROWS_PIXELS]);
+
+/// Rows of an integer scale, widened by the CPU and copied out by the DMA.
+/// Only touched while holding the engine's [`Lease`]. In the RAM the boot
+/// loader ran from (left after `session`'s region): internal, so the CPU
+/// widens without reading PSRAM, and needs no zeroing.
+#[unsafe(link_section = ".dram2_uninit")]
+static mut ROWS: core::mem::MaybeUninit<Rows> = core::mem::MaybeUninit::uninit();
+
+/// Scale the `width x height` RGB565 picture at `src` (`src_stride` pixels
+/// per row) by a whole `factor` into the picture at `dst` (`dst_stride`
+/// pixels per row) with its top-left at `x, y`: each pixel an exact square.
+/// The CPU widens rows into internal RAM and the DMA writes each one out
+/// `factor` times, so the PSRAM destination is written once and never read
+/// (a CPU store into PSRAM first reads the cache line). False if the DMA
+/// was busy or failed; then any part may have been drawn.
+///
+/// # Safety
+///
+/// Both pictures are valid, the scaled picture lies inside `dst`, nothing
+/// else touches `dst`'s rectangle until the future completes, and `src`
+/// stays unchanged until then.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async unsafe fn integer_scale(
+    dst: *mut u16, dst_stride: usize, x: usize, y: usize, src: &[u16], src_stride: usize, width: usize, height: usize,
+    factor: usize,
+) -> bool {
+    let row = width * factor;
+    if factor == 0 || row == 0 || row > ROWS_PIXELS || !dma_range(dst as usize, dst_stride * 2 * (y + height * factor)) {
+        return false;
+    }
+    let Some(mut lease) = Lease::acquire() else { return false };
+    // SAFETY: the lease is held, so no other call uses `ROWS`; any bit
+    // pattern is a valid `Rows`.
+    let rows = unsafe { (*(&raw mut ROWS)).assume_init_mut() };
+    let per_batch = ROWS_PIXELS / row;
+    let mut sy = 0;
+    while sy < height {
+        let batch = per_batch.min(height - sy);
+        for (i, out) in rows.0.chunks_exact_mut(row).take(batch).enumerate() {
+            let first = (sy + i) * src_stride;
+            let Some(line) = src.get(first..first + width) else { return false };
+            for (block, &pixel) in out.chunks_exact_mut(factor).zip(line) {
+                block.fill(pixel);
+            }
+        }
+        for i in 0..batch {
+            let from = rows.0.as_ptr().wrapping_add(i * row).cast::<u8>();
+            for copy in 0..factor {
+                let dy = y + (sy + i) * factor + copy;
+                // SAFETY: inside `dst` (caller); `ROWS` and `dst` are distinct.
+                let to = unsafe { dst.add(dy * dst_stride + x) }.cast::<u8>();
+                // SAFETY: as above; a full batch runs and frees the queue.
+                while !unsafe { queue_copy(&mut lease, to, from, row * 2) } {
+                    if !lease.run().await {
+                        return false;
+                    }
+                }
+            }
+        }
+        if !lease.run().await {
+            return false;
+        }
+        sy += batch;
+    }
+    true
+}
