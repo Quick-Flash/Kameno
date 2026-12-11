@@ -6,7 +6,7 @@
 //! 16-bit stereo PCM to the ES8311 codec (`es8311`) and NS4150B amplifier.
 //!
 //! I2S0 is the master (BCLK 12, WS 10, DOUT 9, MCLK 13 = 256 x fs), Philips
-//! format, 16-bit stereo, fed by an AHB GDMA channel from a ring of 9
+//! format, 16-bit stereo, fed by an AHB GDMA channel from a ring of 13
 //! descriptors of 240 frames in internal RAM linked in a loop, so the DMA
 //! never stops while the stream runs.
 //!
@@ -40,8 +40,11 @@ const ESP_ERR_INVALID_STATE: i32 = 0x103;
 
 /// Bytes per stereo frame.
 const FRAME_BYTES: usize = 4;
-/// One more than the frames writable at once: the DMA reads one.
-const DESCRIPTORS: usize = 9;
+/// Two more than the chunks writable at once: the one playing and the one
+/// the DMA has fetched next.
+const DESCRIPTORS: usize = 13;
+/// Chunks the writer keeps off: playing and fetched.
+const BUSY: u64 = 2 * CHUNK_BYTES as u64;
 const CHUNK_FRAMES: usize = 240;
 const CHUNK_BYTES: usize = CHUNK_FRAMES * FRAME_BYTES;
 const RING_BYTES: usize = DESCRIPTORS * CHUNK_BYTES;
@@ -52,9 +55,9 @@ const DMA_CHANNEL: usize = 2;
 const FADE_FRAMES: usize = 64;
 /// The timer tops the ring up when less than this is queued past the chunk
 /// the DMA is reading (µs)...
-const LOW_US: u64 = 22_000;
+const LOW_US: u64 = 12_000;
 /// ...to this.
-const TOP_UP_US: u64 = 32_000;
+const TOP_UP_US: u64 = 20_000;
 
 static UNDERRUNS: AtomicU32 = AtomicU32::new(0);
 static DRY_OUTS: AtomicU32 = AtomicU32::new(0);
@@ -158,13 +161,15 @@ fn writeback(offset: usize, len: usize) {
     }
 }
 
-/// The descriptor the DMA is reading, if it is one of the ring's.
-fn current_chunk() -> Option<usize> {
+/// The chunk playing, if the DMA is in the ring. The DMA's current
+/// descriptor (`OUT_DSCR_BF0`) is already the next one: it fetches ahead
+/// while the I2S plays the one before.
+fn playing_chunk() -> Option<usize> {
     let addr = DMA::regs().ch(DMA_CHANNEL).out_dscr_bf0().read().bits() as usize;
     let start = (&raw const DESCS) as usize;
     let offset = addr.checked_sub(start)?;
     let size = core::mem::size_of::<DmaDescriptor>();
-    (offset % size == 0 && offset / size < DESCRIPTORS).then_some(offset / size)
+    (offset % size == 0 && offset / size < DESCRIPTORS).then_some((offset / size + DESCRIPTORS - 1) % DESCRIPTORS)
 }
 
 type Transfer = I2sTxDmaTransfer<'static, Blocking, Ring>;
@@ -209,9 +214,10 @@ pub struct Audio {
 }
 
 impl Audio {
-    /// Frames queued when the ring is full (8 descriptors of 240 frames
-    /// besides the one the DMA reads).
-    pub const RING_FRAMES: u32 = ((DESCRIPTORS - 1) * CHUNK_FRAMES) as u32;
+    /// Frames queued when the ring is full (11 descriptors of 240 frames
+    /// besides the one playing and the one fetched next): 80 ms at the GBA's 32 kHz, enough
+    /// for a scene change's slowest frames.
+    pub const RING_FRAMES: u32 = ((DESCRIPTORS - 2) * CHUNK_FRAMES) as u32;
 
     pub fn init(sample_rate: u32) -> Result<Self, EspError> {
         let parts = critical_section::with(|cs| PARTS.borrow(cs).borrow_mut().take())
@@ -286,9 +292,15 @@ impl Audio {
 #[embassy_executor::task]
 pub async fn keep_fed() {
     loop {
-        with_stream(Stream::top_up);
+        top_up();
         embassy_time::Timer::after_millis(4).await;
     }
+}
+
+/// What [`keep_fed`] does every 4 ms, for a busy loop that may keep it
+/// from running.
+pub fn top_up() {
+    with_stream(Stream::top_up);
 }
 
 impl Stream {
@@ -303,8 +315,8 @@ impl Stream {
         };
     }
 
-    /// Start a stopped stream on a silent ring; the first chunk stays
-    /// silent, written audio follows it.
+    /// Start a stopped stream on a silent ring; the first two chunks stay
+    /// silent, written audio follows them.
     fn start(&mut self) -> Result<(), EspError> {
         if !matches!(self.state, State::Stopped(..)) {
             return Ok(());
@@ -316,7 +328,7 @@ impl Stream {
         unsafe { core::ptr::write_bytes((&raw mut RING).cast::<u8>(), 0, RING_BYTES) };
         self.played = 0;
         self.chunk = 0;
-        self.written = CHUNK_BYTES as u64;
+        self.written = BUSY;
         self.silent = RING_BYTES;
         self.last = [0; 2];
         self.faded = true;
@@ -335,12 +347,12 @@ impl Stream {
     /// Follow the DMA. If it caught up with the written audio, skip ahead
     /// and silence the ring (it would replay old audio).
     fn advance(&mut self) {
-        if let Some(chunk) = current_chunk() {
+        if let Some(chunk) = playing_chunk() {
             let moved = (chunk + DESCRIPTORS - self.chunk) % DESCRIPTORS;
             self.played += (moved * CHUNK_BYTES) as u64;
             self.chunk = chunk;
         }
-        let next = self.played + CHUNK_BYTES as u64;
+        let next = self.played + BUSY;
         if self.written < next {
             UNDERRUNS.fetch_add(1, Ordering::Relaxed);
             DRY_OUTS.fetch_add(1, Ordering::Relaxed);
@@ -353,7 +365,7 @@ impl Stream {
         }
     }
 
-    /// Bytes that can be written: up to the chunk the DMA is reading.
+    /// Frames that can be written: up to the chunk playing.
     fn free(&self) -> usize {
         (self.played + RING_BYTES as u64).saturating_sub(self.written) as usize / FRAME_BYTES
     }
@@ -386,7 +398,7 @@ impl Stream {
         }
         self.advance();
         let bytes_per_us = u64::from(self.rate) * FRAME_BYTES as u64;
-        let ahead = self.written - self.played - CHUNK_BYTES as u64;
+        let ahead = self.written - self.played - BUSY;
         if ahead * 1_000_000 >= LOW_US * bytes_per_us {
             return;
         }
