@@ -105,6 +105,11 @@ async fn jit_worker() {
         while !worker.stopped() {
             // A block takes 0.05-0.3 ms: let other tasks in between.
             if worker.run() {
+                // During a scene load the emulator's core is in one long
+                // poll and this core always has work queued, so neither
+                // runs the audio top-up task (woken on the busy core, and
+                // taken over only by an idle one): top up here.
+                platform::audio::top_up();
                 yield_now().await;
             } else {
                 embassy_time::Timer::after_millis(1).await;
@@ -392,9 +397,10 @@ pub async fn run(
                 // frame or more (audio gaps) at 0.1-0.6 ms per block, and
                 // frames near the budget stay under it.
                 machine.set_jit_frame_time_budget(2_500);
-                // Eight times that in a frame that is slow anyway (a scene
-                // loading): translated, its loops cost far less.
-                machine.set_jit_slow_frame_factor(8);
+                // Sixteen times that in a frame that is slow anyway (a scene
+                // loading): translated, its loops cost far less (BENCH: 1x
+                // 10 underruns, 4x 7, 8x 4-6, 16x 3-4).
+                machine.set_jit_slow_frame_factor(16);
                 // SAFETY: the ROM is a heap buffer that stays put while the
                 // machine lives, and dropping the machine stops the worker.
                 if let Some(worker) = unsafe { machine.jit_worker() }
