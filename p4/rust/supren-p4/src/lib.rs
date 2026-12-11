@@ -75,6 +75,7 @@ pub fn core_entry(core: u32) -> ! {
 async fn boot(spawner: Spawner) {
     info!("Kameno boot on core {}", platform::core_id());
     crate::task_stats::spawn(spawner, "log_drain", platform::logger::drain().unwrap());
+    crate::task_stats::spawn(spawner, "audio_keep_fed", platform::audio::keep_fed().unwrap());
     crate::task_stats::spawn(spawner, "heartbeat", heartbeat().unwrap());
     crate::task_stats::spawn(spawner, "load_monitor", load_monitor().unwrap());
     #[cfg(feature = "update-selftest")]
