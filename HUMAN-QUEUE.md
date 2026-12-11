@@ -23,6 +23,7 @@ Updated 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try
   it 120 ms (fits in RAM) should cover them, but sound would lag the
   picture ~40 ms more. Measured: 120 ms gives 3 underruns (not 0),
   59.55 fps. Say yes/no; it helps but does not finish the job alone.
+  More translation in slow frames (32x) did not help (6-9 underruns).
 - Clean BENCH of current code (sharp 2x on): GBA 59.42 fps, 98.6-98.9 %
   in budget, 7-8 underruns; sharp scaling costs nothing measurable.
 
