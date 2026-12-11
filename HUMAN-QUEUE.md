@@ -18,6 +18,11 @@ Updated 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try
   fixed path GBA is 59.4 fps, 98.7 % in budget, 7-8 underruns: the
   done-when (59.7, 0 underruns) is further off than it looked.
 - Still need the board untouched ~4 min per BENCH run.
+- **Your choice:** every remaining GBA underrun is a scene-load frame of
+  80-110 ms; steady play has none. The audio buffer holds 80 ms. Making
+  it 120 ms (fits in RAM) should cover them, but sound would lag the
+  picture ~40 ms more. Say yes/no; the other way is slow, uncertain
+  translator speed-ups.
 
 Earlier 2026-12-11 (latest). **Step 9 (GBA): waiting on your ears and the board.**
 - "Sounds very bad" after the looped ring: found and fixed. The DMA's
