@@ -25,8 +25,9 @@ fn custom_pre_backtrace() {
     platform_p4::logger::flush();
 }
 
-/// Core 1 runs the executor and any task stolen onto it (32 KiB, as under ESP-IDF).
-static APP_STACK: ConstStaticCell<Stack<98304>> = ConstStaticCell::new(Stack::new());
+/// Core 1 runs the executor and any task stolen onto it. 72 KiB: it peaks
+/// at ~38 KiB, and the GBA task (~52 KiB on core 0) fits if stolen.
+static APP_STACK: ConstStaticCell<Stack<73728>> = ConstStaticCell::new(Stack::new());
 
 /// Supren app: platform start-up, core 1 executor, core 0 executor.
 #[cfg(not(any(feature = "bringup", feature = "sched-probe")))]
