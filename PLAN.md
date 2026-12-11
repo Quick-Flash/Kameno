@@ -436,6 +436,8 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   the UART FIFO takes as it has room (a 5 ms drain task; a full buffer
   waits, a panic flushes first). Steady GBA windows: 0 gaps. BENCH: GBA
   59.64 fps, 98.7 % in budget, 21 underruns (left: scene loads).
+  DMA fills of VRAM (a fixed source, ~50 k units per scene load) compare
+  and write a 1 KB page at a time: ~20 ms -> well under 1 ms.
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):

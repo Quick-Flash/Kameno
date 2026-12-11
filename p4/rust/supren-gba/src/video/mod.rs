@@ -587,6 +587,29 @@ impl Gpu {
         }
     }
 
+    /// Fill `bytes` bytes of VRAM from offset `start` (below the mirrored
+    /// top, 0x18000) with `value`'s little-endian bytes repeated, as that
+    /// many writes of it would.
+    pub(crate) fn fill_vram(&mut self, start: u32, bytes: u32, value: u32) {
+        let pattern = value.to_le_bytes();
+        let (start, end) = (start as usize, (start + bytes) as usize);
+        let mut at = start;
+        while at < end {
+            let page_end = (((at >> 10) + 1) << 10).min(end);
+            if let Some(run) = self.renderer.vram.get_mut(at..page_end) {
+                let base = at - start;
+                if run.iter().enumerate().any(|(i, &byte)| byte != pattern[(base + i) % 4]) {
+                    for (i, byte) in run.iter_mut().enumerate() {
+                        *byte = pattern[(base + i) % 4];
+                    }
+                    self.vram_dirty |= 1 << (at >> 10);
+                    self.picture_changed = true;
+                }
+            }
+            at = page_end;
+        }
+    }
+
     /// Record a palette write for a deferred renderer.
     fn log_palette(&mut self, addr: u32, value: u16) {
         if self.mode == RenderMode::Deferred {

@@ -838,6 +838,34 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         if units == 0 || source_end >> 24 != source || destination_end >> 24 != destination {
             return false;
         }
+        let (from, mut to) = (transfer.source, transfer.destination);
+        let width = if word { 4 } else { 2 };
+        // A fill (a fixed source) of VRAM forwards, short of the mirror.
+        let offset = to & 0x1_ffff;
+        if destination == 6 && source_step == 0 && destination_step == width && offset + units * width <= 0x1_8000 {
+            let value = if word {
+                if source == 2 { self.ewram.read_32(from) } else { self.iwram.read_32(from) }
+            } else {
+                let half = u32::from(if source == 2 { self.ewram.read_16(from) } else { self.iwram.read_16(from) });
+                half | half << 16
+            };
+            self.video.fill_vram(offset, units * width, value);
+            self.dma_latch = value;
+            to = to.wrapping_add(units * width);
+        } else {
+            to = self.dma_copy(transfer, units, source_step, destination_step);
+        }
+        let from = from.wrapping_add(source_step.wrapping_mul(units));
+        self.ticks += units * cost;
+        self.effects = self.effects.wrapping_add(units);
+        self.work.dma_units = self.work.dma_units.wrapping_add(units);
+        self.dma[index].retire(units, from, to);
+        true
+    }
+
+    /// `dma_bulk`'s units one at a time; returns the next destination.
+    fn dma_copy(&mut self, transfer: &Transfer, units: u32, source_step: u32, destination_step: u32) -> u32 {
+        let (source, destination, word) = (transfer.source >> 24, transfer.destination >> 24, transfer.word);
         let (mut from, mut to) = (transfer.source, transfer.destination);
         for _ in 0..units {
             if word {
@@ -867,11 +895,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             from = from.wrapping_add(source_step);
             to = to.wrapping_add(destination_step);
         }
-        self.ticks += units * cost;
-        self.effects = self.effects.wrapping_add(units);
-        self.work.dma_units = self.work.dma_units.wrapping_add(units);
-        self.dma[index].retire(units, from, to);
-        true
+        to
     }
 
     fn dma_unit(&mut self, index: usize, transfer: &Transfer) {
@@ -1721,6 +1745,25 @@ mod tests {
         assert_eq!(bus.dma_latch, 0x5a5a_5a5a);
         assert_ne!(bus.irq_flags & 1 << 11, 0);
         assert_eq!(bus.dma_active, 0);
+
+        // A fill: words from a fixed source over the whole of VRAM below its
+        // mirror (0x6000 units, in runs up to each event).
+        bus.iwram.write_32(0x0300_7000, 0x1234_abcd);
+        bus.sync_clock();
+        let start = bus.now();
+        bus.write_io(0x0400_00d4, 0x7000);
+        bus.write_io(0x0400_00d6, 0x0300);
+        bus.write_io(0x0400_00d8, 0);
+        bus.write_io(0x0400_00da, 0x0600);
+        bus.write_io(0x0400_00dc, 0x6000);
+        bus.write_io(0x0400_00de, 0x8000 | 0x400 | 0x100);
+        while bus.dma_step() {}
+        for offset in (0..0x1_8000).step_by(4) {
+            assert_eq!(bus.video.renderer.vram.read_32(offset), 0x1234_abcd, "offset {offset:#x}");
+        }
+        // A word: one cycle from IWRAM, two into VRAM (16-bit bus).
+        assert_eq!(bus.now() - start, 2 + 3 * 0x6000);
+        assert_eq!(bus.work.dma_units, UNITS + 0x6000);
     }
 
     #[test]
