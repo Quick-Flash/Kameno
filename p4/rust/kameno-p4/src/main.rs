@@ -19,6 +19,12 @@ use static_cell::ConstStaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+/// Send buffered log lines before esp-backtrace prints a panic.
+#[unsafe(no_mangle)]
+fn custom_pre_backtrace() {
+    platform_p4::logger::flush();
+}
+
 /// Core 1 runs the executor and any task stolen onto it (32 KiB, as under ESP-IDF).
 static APP_STACK: ConstStaticCell<Stack<98304>> = ConstStaticCell::new(Stack::new());
 
@@ -92,6 +98,7 @@ fn main() -> ! {
     };
 
     EXECUTOR0.init(Executor::new_for_core(0)).run(|spawner| {
+        spawner.spawn(platform_p4::logger::drain().unwrap());
         info!("MILESTONE core0 alive");
         #[cfg(feature = "sched-probe")]
         sched_probe::spawn(spawner);
