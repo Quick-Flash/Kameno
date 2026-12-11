@@ -6,33 +6,28 @@
 //! 16-bit stereo PCM to the ES8311 codec (`es8311`) and NS4150B amplifier.
 //!
 //! I2S0 is the master (BCLK 12, WS 10, DOUT 9, MCLK 13 = 256 x fs), Philips
-//! format, 16-bit stereo, fed by an AHB GDMA channel from a ring of
-//! [`Audio::RING_FRAMES`] frames in internal RAM (esp-hal's stream buffer:
-//! 8 descriptors of 240 frames).
+//! format, 16-bit stereo, fed by an AHB GDMA channel from a ring of 9
+//! descriptors of 240 frames in internal RAM linked in a loop, so the DMA
+//! never stops while the stream runs.
 //!
-//! The stream buffer is not a hardware loop: the descriptor chain ends where
-//! the CPU has not yet queued data, so a ring that runs dry stops the DMA.
-//! `write` notices that (every descriptor back with the CPU), counts an
-//! underrun and restarts the stream from the new data. A stopped stream
-//! (start-up, after an underrun, after `set_amp(false)`) collects data
-//! first and starts once half the ring is queued, so a sound shorter than
-//! half the ring (about 29 ms at 32 kHz) stays queued until more follows.
-//!
-//! A ring that runs dry also stops the I2S clocks (esp-hal sets
-//! `TX_STOP_EN`), which makes the codec pop loudly. So [`keep_fed`] tops a
-//! nearly empty ring up with a short fade to silence, and the next samples
-//! fade back in: a late producer only makes the sound dip.
-
-use core::sync::atomic::{AtomicU32, Ordering};
+//! The DMA's current descriptor tells how far it has read; `write` fills the
+//! ring ahead of it. A producer that falls behind (an emulator frame running
+//! long) would let the DMA replay old audio, so every 4 ms [`keep_fed`] tops
+//! a nearly empty ring up with a short fade to silence, and the next samples
+//! fade back in: a late producer only makes the sound dip. (esp-hal's stream buffer, used before, ends its chain where
+//! the data ends: the DMA stopped whenever it caught up, sometimes with data
+//! still queued, and every restart stopped the I2S clocks, which pops.)
 
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use critical_section::Mutex;
 use esp_hal::Blocking;
-use esp_hal::dma::DmaTxStreamBuf;
+use esp_hal::dma::aligned::{DmaAlignedRef, InternalMemory};
+use esp_hal::dma::{DmaDescriptor, DmaTxBuffer, Preparation};
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::i2s::master::{I2s, I2sTx, I2sTxDmaTransfer, TdmConfig, UnitConfig};
-use esp_hal::peripherals::{DMA_CH2, GPIO9, GPIO10, GPIO12, GPIO13, GPIO53, I2S0};
+use esp_hal::peripherals::{DMA, DMA_CH2, GPIO9, GPIO10, GPIO12, GPIO13, GPIO53, I2S0};
 use esp_hal::time::Rate;
 
 use crate::board::EspError;
@@ -45,18 +40,35 @@ const ESP_ERR_INVALID_STATE: i32 = 0x103;
 
 /// Bytes per stereo frame.
 const FRAME_BYTES: usize = 4;
-const DESCRIPTORS: usize = 8;
+/// One more than the frames writable at once: the DMA reads one.
+const DESCRIPTORS: usize = 9;
 const CHUNK_FRAMES: usize = 240;
-const RING_BYTES: usize = DESCRIPTORS * CHUNK_FRAMES * FRAME_BYTES;
-/// A stopped stream starts once this much is queued.
-const START_BYTES: usize = RING_BYTES / 2;
+const CHUNK_BYTES: usize = CHUNK_FRAMES * FRAME_BYTES;
+const RING_BYTES: usize = DESCRIPTORS * CHUNK_BYTES;
+/// The AHB GDMA channel `DMA_CH2` is.
+const DMA_CHANNEL: usize = 2;
+
+/// Frames of a fade to or from silence (2 ms at 32 kHz).
+const FADE_FRAMES: usize = 64;
+/// The timer tops the ring up when less than this is queued past the chunk
+/// the DMA is reading (µs)...
+const LOW_US: u64 = 22_000;
+/// ...to this.
+const TOP_UP_US: u64 = 32_000;
 
 static UNDERRUNS: AtomicU32 = AtomicU32::new(0);
+static DRY_OUTS: AtomicU32 = AtomicU32::new(0);
 
 /// Times the producer fell behind while playing: the ring was topped up
-/// with silence (see [`keep_fed`]) or ran dry and the stream restarted.
+/// with a fade to silence (see [`keep_fed`]) or the DMA caught up.
 pub fn underruns() -> u32 {
     UNDERRUNS.load(Ordering::Relaxed)
+}
+
+/// Times the DMA caught up with the written audio (it replays old audio
+/// for a moment).
+pub fn dry_outs() -> u32 {
+    DRY_OUTS.load(Ordering::Relaxed)
 }
 
 /// The peripherals the speaker uses, handed to [`install`] once.
@@ -81,31 +93,101 @@ pub fn install(
     critical_section::with(|cs| *PARTS.borrow(cs).borrow_mut() = Some(parts));
 }
 
-type Transfer = I2sTxDmaTransfer<'static, Blocking, DmaTxStreamBuf>;
+static mut DESCS: InternalMemory<[DmaDescriptor; DESCRIPTORS]> =
+    InternalMemory::new([DmaDescriptor::EMPTY; DESCRIPTORS]);
+
+#[repr(C, align(128))]
+struct RingBytes([u8; RING_BYTES]);
+static mut RING: RingBytes = RingBytes([0; RING_BYTES]);
+
+/// The looped descriptor chain over `RING`. Only one exists (held by the
+/// stream), so it alone reaches `DESCS` and `RING`.
+struct Ring;
+
+// SAFETY: the descriptors and buffer are statics in internal RAM that only
+// the one `Ring` reaches; the CPU writes the buffer only where the DMA is
+// not reading (`Stream::free`) and writes each piece back from the cache.
+unsafe impl DmaTxBuffer for Ring {
+    type View = Self;
+    type Final = Self;
+
+    fn prepare(&mut self) -> Preparation {
+        // SAFETY: the DMA is stopped while a transfer is prepared, and only
+        // this `Ring` reaches `DESCS`.
+        let descs = unsafe { &mut *(&raw mut DESCS) };
+        let mut descs = descs.get_mut();
+        let start = descs.as_mut_ptr();
+        let ring = (&raw mut RING).cast::<u8>();
+        for (i, d) in descs.iter_mut().enumerate() {
+            // SAFETY: `i < DESCRIPTORS`: inside `RING` and `DESCS`.
+            d.buffer = unsafe { ring.add(i * CHUNK_BYTES) };
+            d.set_size(CHUNK_BYTES);
+            d.set_length(CHUNK_BYTES);
+            d.reset_for_tx(false);
+            // SAFETY: as above; the last links back to the first.
+            d.next = unsafe { start.add((i + 1) % DESCRIPTORS) };
+        }
+        descs.writeback();
+        writeback(0, RING_BYTES);
+        Preparation {
+            start,
+            accesses_psram: false,
+            burst_align: None,
+            // A loop: the owner bits are never handed back.
+            check_owner: Some(false),
+            auto_write_back: false,
+        }
+    }
+
+    fn into_view(self) -> Self {
+        self
+    }
+
+    fn from_view(view: Self) -> Self {
+        view
+    }
+}
+
+/// Write the ring's bytes `offset..offset + len` back from the cache.
+fn writeback(offset: usize, len: usize) {
+    // SAFETY: the range is inside `RING`; the CPU is its only writer, so
+    // writing back whole cache lines only makes memory current.
+    unsafe {
+        let ptr = (&raw const RING).cast::<u8>().add(offset);
+        DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(ptr, len)).writeback();
+    }
+}
+
+/// The descriptor the DMA is reading, if it is one of the ring's.
+fn current_chunk() -> Option<usize> {
+    let addr = DMA::regs().ch(DMA_CHANNEL).out_dscr_bf0().read().bits() as usize;
+    let start = (&raw const DESCS) as usize;
+    let offset = addr.checked_sub(start)?;
+    let size = core::mem::size_of::<DmaDescriptor>();
+    (offset % size == 0 && offset / size < DESCRIPTORS).then_some(offset / size)
+}
+
+type Transfer = I2sTxDmaTransfer<'static, Blocking, Ring>;
 
 enum State {
-    /// Not streaming; `Stream::prefilled` bytes are queued in the buffer.
-    Stopped(I2sTx<'static, Blocking>, DmaTxStreamBuf),
+    Stopped(I2sTx<'static, Blocking>, Ring),
     Running(Transfer),
     /// Only while a transition is in progress (or one failed for good).
     Lost,
 }
 
-/// Frames of a fade to or from silence (2 ms at 32 kHz).
-const FADE_FRAMES: usize = 64;
-/// [`keep_fed`] tops the ring up when less than this is queued (µs)...
-const LOW_US: u64 = 12_000;
-/// ...to this.
-const TOP_UP_US: u64 = 20_000;
-
 /// The stream, shared by [`Audio`] and [`keep_fed`].
 struct Stream {
     state: State,
     rate: u32,
-    /// Bytes queued while stopped.
-    prefilled: usize,
-    /// When the stream last started (µs).
-    started: u64,
+    /// Bytes written since the start, and bytes before the chunk the DMA is
+    /// reading (`chunk`).
+    written: u64,
+    played: u64,
+    chunk: usize,
+    /// Silence written since the last samples (the whole ring is silent
+    /// past `RING_BYTES`).
+    silent: usize,
     /// The last frame queued, where a fade to silence starts.
     last: [i16; 2],
     /// Silence was queued: the next samples fade in from it.
@@ -127,8 +209,9 @@ pub struct Audio {
 }
 
 impl Audio {
-    /// Frames the DMA ring holds when full (8 descriptors of 240 frames).
-    pub const RING_FRAMES: u32 = (DESCRIPTORS * CHUNK_FRAMES) as u32;
+    /// Frames queued when the ring is full (8 descriptors of 240 frames
+    /// besides the one the DMA reads).
+    pub const RING_FRAMES: u32 = ((DESCRIPTORS - 1) * CHUNK_FRAMES) as u32;
 
     pub fn init(sample_rate: u32) -> Result<Self, EspError> {
         let parts = critical_section::with(|cs| PARTS.borrow(cs).borrow_mut().take())
@@ -140,9 +223,17 @@ impl Audio {
         let tx = i2s.i2s_tx.with_bclk(parts.bclk).with_ws(parts.ws).with_dout(parts.dout).build();
         // MCLK runs from here on; the codec needs it to accept its clock setup.
         es8311::init(sample_rate)?;
-        let buf = esp_hal::dma_tx_stream_buffer!(RING_BYTES, CHUNK_FRAMES * FRAME_BYTES);
         let amp = Output::new(parts.amp, Level::Low, OutputConfig::default());
-        let stream = Stream { state: State::Stopped(tx, buf), rate: sample_rate, prefilled: 0, started: 0, last: [0; 2], faded: false };
+        let stream = Stream {
+            state: State::Stopped(tx, Ring),
+            rate: sample_rate,
+            written: 0,
+            played: 0,
+            chunk: 0,
+            silent: 0,
+            last: [0; 2],
+            faded: true,
+        };
         critical_section::with(|cs| *STREAM.borrow(cs).borrow_mut() = Some(stream));
         Ok(Self { amp })
     }
@@ -188,10 +279,10 @@ impl Audio {
     }
 }
 
-/// Keep a playing stream from running dry while its producer is late (an
-/// emulator frame running long): top the ring up with a short fade to
-/// silence. Run dry, the I2S stops its clocks and the codec pops loudly;
-/// faded, the sound only dips. Runs on whichever core is free.
+/// Keep a playing stream ahead of the DMA while its producer is late (an
+/// emulator frame running long): every 4 ms, top a nearly empty ring up with
+/// a short fade to silence. Runs on whichever core is free. (A SYSTIMER
+/// alarm interrupt instead hung the board within minutes; cause unknown.)
 #[embassy_executor::task]
 pub async fn keep_fed() {
     loop {
@@ -205,50 +296,117 @@ impl Stream {
     fn stop(&mut self) {
         self.state = match core::mem::replace(&mut self.state, State::Lost) {
             State::Running(transfer) => {
-                let (tx, buf) = transfer.stop();
-                self.prefilled = 0;
-                State::Stopped(tx, buf)
+                let (tx, ring) = transfer.stop();
+                State::Stopped(tx, ring)
             }
             other => other,
         };
     }
 
+    /// Start a stopped stream on a silent ring; the first chunk stays
+    /// silent, written audio follows it.
+    fn start(&mut self) -> Result<(), EspError> {
+        if !matches!(self.state, State::Stopped(..)) {
+            return Ok(());
+        }
+        let State::Stopped(tx, ring) = core::mem::replace(&mut self.state, State::Lost) else {
+            return Ok(());
+        };
+        // SAFETY: the DMA is stopped; only the stream reaches `RING`.
+        unsafe { core::ptr::write_bytes((&raw mut RING).cast::<u8>(), 0, RING_BYTES) };
+        self.played = 0;
+        self.chunk = 0;
+        self.written = CHUNK_BYTES as u64;
+        self.silent = RING_BYTES;
+        self.last = [0; 2];
+        self.faded = true;
+        match tx.write(ring) {
+            Ok(transfer) => {
+                self.state = State::Running(transfer);
+                Ok(())
+            }
+            Err((_, tx, ring)) => {
+                self.state = State::Stopped(tx, ring);
+                Err(EspError(ESP_ERR_INVALID_STATE))
+            }
+        }
+    }
+
+    /// Follow the DMA. If it caught up with the written audio, skip ahead
+    /// and silence the ring (it would replay old audio).
+    fn advance(&mut self) {
+        if let Some(chunk) = current_chunk() {
+            let moved = (chunk + DESCRIPTORS - self.chunk) % DESCRIPTORS;
+            self.played += (moved * CHUNK_BYTES) as u64;
+            self.chunk = chunk;
+        }
+        let next = self.played + CHUNK_BYTES as u64;
+        if self.written < next {
+            UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+            DRY_OUTS.fetch_add(1, Ordering::Relaxed);
+            self.written = next;
+            self.last = [0; 2];
+            self.faded = true;
+            self.silent = 0;
+            let free = self.free();
+            self.put(free, |_| [0; 2]);
+        }
+    }
+
+    /// Bytes that can be written: up to the chunk the DMA is reading.
+    fn free(&self) -> usize {
+        (self.played + RING_BYTES as u64).saturating_sub(self.written) as usize / FRAME_BYTES
+    }
+
+    /// Write `count` frames (`frame(i)` each) at the write position.
+    fn put(&mut self, count: usize, mut frame: impl FnMut(usize) -> [i16; 2]) {
+        let mut i = 0;
+        while i < count {
+            let offset = (self.written % RING_BYTES as u64) as usize;
+            let n = ((RING_BYTES - offset) / FRAME_BYTES).min(count - i);
+            // SAFETY: `offset + n * FRAME_BYTES <= RING_BYTES`, a range the
+            // DMA is not reading (`free`); only the stream writes `RING`.
+            let dst = unsafe { core::slice::from_raw_parts_mut((&raw mut RING).cast::<u8>().add(offset), n * FRAME_BYTES) };
+            for (j, out) in dst.chunks_exact_mut(FRAME_BYTES).enumerate() {
+                let [left, right] = frame(i + j);
+                out[..2].copy_from_slice(&left.to_le_bytes());
+                out[2..].copy_from_slice(&right.to_le_bytes());
+            }
+            writeback(offset, n * FRAME_BYTES);
+            self.written += (n * FRAME_BYTES) as u64;
+            i += n;
+        }
+    }
+
     /// Queue silence (after a fade from the last frame) if a running ring
     /// is nearly empty.
     fn top_up(&mut self) {
-        let State::Running(transfer) = &mut self.state else {
-            return;
-        };
-        let bytes_per_us = u64::from(self.rate) * FRAME_BYTES as u64;
-        let queued = RING_BYTES.saturating_sub(transfer.available_bytes()) as u64;
-        if queued * 1_000_000 >= LOW_US * bytes_per_us {
+        if !matches!(self.state, State::Running(_)) {
             return;
         }
-        let mut frames = (TOP_UP_US * bytes_per_us / 1_000_000 - queued) as usize / FRAME_BYTES;
+        self.advance();
+        let bytes_per_us = u64::from(self.rate) * FRAME_BYTES as u64;
+        let ahead = self.written - self.played - CHUNK_BYTES as u64;
+        if ahead * 1_000_000 >= LOW_US * bytes_per_us {
+            return;
+        }
+        let want = (TOP_UP_US * bytes_per_us / 1_000_000 - ahead) as usize / FRAME_BYTES;
+        let count = want.min(self.free());
         if !self.faded {
             // The producer fell behind: as good as an underrun, if quieter.
             UNDERRUNS.fetch_add(1, Ordering::Relaxed);
         }
-        let mut fade = if self.faded { FADE_FRAMES } else { 0 };
-        let last = self.last;
-        // The free space may wrap around the buffer's end: two pieces.
-        for _ in 0..2 {
-            let pushed = transfer.push_with(|dst| {
-                let count = (dst.len() / FRAME_BYTES).min(frames);
-                for frame in dst.chunks_exact_mut(FRAME_BYTES).take(count) {
-                    let gain = FADE_FRAMES.saturating_sub(fade) as i32;
-                    fade += 1;
-                    for (out, sample) in frame.chunks_exact_mut(2).zip(last) {
-                        let value = (i32::from(sample) * gain / FADE_FRAMES as i32) as i16;
-                        out.copy_from_slice(&value.to_le_bytes());
-                    }
-                }
-                count * FRAME_BYTES
-            }) / FRAME_BYTES;
-            frames -= pushed.min(frames);
-            if frames == 0 || pushed == 0 {
-                break;
-            }
+        if self.silent >= RING_BYTES {
+            // The whole ring is silence already.
+            self.written += (count * FRAME_BYTES) as u64;
+        } else {
+            let last = self.last;
+            let fade = if self.faded { FADE_FRAMES } else { 0 };
+            self.put(count, |i| {
+                let gain = FADE_FRAMES.saturating_sub(fade + i) as i32;
+                last.map(|sample| (i32::from(sample) * gain / FADE_FRAMES as i32) as i16)
+            });
+            self.silent += count * FRAME_BYTES;
         }
         self.last = [0; 2];
         self.faded = true;
@@ -256,95 +414,28 @@ impl Stream {
 
     /// Queue as many of `frames` as fit now. Returns the samples queued.
     fn push(&mut self, frames: &[i16]) -> Result<usize, EspError> {
-        // After silence, fade the first frames in.
-        let mut ramp = [0i16; FADE_FRAMES * 2];
-        let ramped = if self.faded {
-            let count = (frames.len() / 2).min(FADE_FRAMES);
-            for (i, (out, &sample)) in ramp.iter_mut().zip(frames).take(count * 2).enumerate() {
-                *out = (i32::from(sample) * (i / 2) as i32 / FADE_FRAMES as i32) as i16;
-            }
-            ramp.get(..count * 2).unwrap_or(&[])
-        } else {
-            frames
-        };
-        let queued = self.push_now(ramped)?;
-        if self.faded && queued != ramped.len() {
-            // Part of the ramp only: the rest fades in next time.
-            return Ok(queued);
+        self.start()?;
+        self.advance();
+        let count = (frames.len() / 2).min(self.free());
+        if count == 0 {
+            return Ok(0);
         }
+        // After silence, fade the first frames in.
+        let ramp = if self.faded { FADE_FRAMES } else { 0 };
+        self.put(count, |i| {
+            let left = frames.get(2 * i).copied().unwrap_or(0);
+            let right = frames.get(2 * i + 1).copied().unwrap_or(0);
+            if i < ramp {
+                [left, right].map(|sample| (i32::from(sample) * i as i32 / FADE_FRAMES as i32) as i16)
+            } else {
+                [left, right]
+            }
+        });
         self.faded = false;
-        if let Some(&[left, right]) = frames.get(queued.saturating_sub(2)..queued) {
+        self.silent = 0;
+        if let Some(&[left, right]) = frames.get(2 * count - 2..2 * count) {
             self.last = [left, right];
         }
-        Ok(queued)
+        Ok(count * 2)
     }
-
-    fn push_now(&mut self, frames: &[i16]) -> Result<usize, EspError> {
-        match core::mem::replace(&mut self.state, State::Lost) {
-            State::Running(mut transfer) => {
-                let avail = transfer.available_bytes();
-                // The I2S going idle with audio still queued means the DMA
-                // halted: a descriptor linked behind one the DMA had already
-                // fetched is never followed. (The flag stays set for a
-                // moment after the start.)
-                let halted = transfer.is_done() && crate::now_us().wrapping_sub(self.started) > 2_000;
-                if avail < RING_BYTES && !halted {
-                    let mut done = 0;
-                    // The free space may wrap around the buffer's end: two pieces.
-                    for _ in 0..2 {
-                        let rest = frames.get(done..).unwrap_or(&[]);
-                        let bytes = transfer.push_with(|dst| copy_samples(dst, rest));
-                        if bytes == 0 {
-                            break;
-                        }
-                        done += bytes / 2;
-                    }
-                    self.state = State::Running(transfer);
-                    return Ok(done);
-                }
-                // Every descriptor is back with the CPU (the ring ran dry
-                // and the DMA stopped), or the DMA halted with some queued.
-                UNDERRUNS.fetch_add(1, Ordering::Relaxed);
-                let (tx, buf) = transfer.stop();
-                self.prefilled = 0;
-                self.faded = true;
-                self.fill(tx, buf, frames)
-            }
-            State::Stopped(tx, buf) => self.fill(tx, buf, frames),
-            State::Lost => Err(EspError(ESP_ERR_INVALID_STATE)),
-        }
-    }
-
-    /// Queue `frames` into a stopped stream and start it once enough is queued.
-    fn fill(&mut self, tx: I2sTx<'static, Blocking>, mut buf: DmaTxStreamBuf, frames: &[i16]) -> Result<usize, EspError> {
-        let bytes = buf.push_with(|dst| copy_samples(dst, frames));
-        self.prefilled += bytes;
-        if self.prefilled < START_BYTES {
-            self.state = State::Stopped(tx, buf);
-            return Ok(bytes / 2);
-        }
-        self.prefilled = 0;
-        match tx.write(buf) {
-            Ok(transfer) => {
-                self.started = crate::now_us();
-                self.state = State::Running(transfer);
-                Ok(bytes / 2)
-            }
-            Err((_, tx, buf)) => {
-                self.state = State::Stopped(tx, buf);
-                Err(EspError(ESP_ERR_INVALID_STATE))
-            }
-        }
-    }
-}
-
-/// Copy whole frames of `src` as little-endian bytes into `dst`. Returns the
-/// bytes written.
-fn copy_samples(dst: &mut [u8], src: &[i16]) -> usize {
-    let frames = (dst.len() / FRAME_BYTES).min(src.len() / 2);
-    let bytes = frames * FRAME_BYTES;
-    for (out, sample) in dst.chunks_exact_mut(2).zip(src).take(frames * 2) {
-        out.copy_from_slice(&sample.to_le_bytes());
-    }
-    bytes
 }

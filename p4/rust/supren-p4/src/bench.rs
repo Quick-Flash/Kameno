@@ -99,6 +99,7 @@ pub async fn run() {
         let frames_start = emulator.frames.load(Relaxed);
         let over_start = emulator.over_budget.load(Relaxed);
         let underruns_start = platform::audio::underruns();
+        let dry_start = platform::audio::dry_outs();
         let time_start = platform::now_us();
         // The game publishes its worst frame once a second; polling faster
         // sees every window.
@@ -112,11 +113,12 @@ pub async fn run() {
         let frames = emulator.frames.load(Relaxed).wrapping_sub(frames_start);
         let over = emulator.over_budget.load(Relaxed).wrapping_sub(over_start);
         let underruns = platform::audio::underruns().wrapping_sub(underruns_start);
+        let dry = platform::audio::dry_outs().wrapping_sub(dry_start);
         let micros = platform::now_us().wrapping_sub(time_start).max(1);
         let centi_fps = u64::from(frames) * 100_000_000 / micros;
         let within_deci_pct = u64::from(frames.saturating_sub(over)) * 1000 / u64::from(frames.max(1));
         info!(
-            "BENCH {} fps {}.{:02} worst_frame_us {} within_budget_pct {}.{} audio_underruns {}",
+            "BENCH {} fps {}.{:02} worst_frame_us {} within_budget_pct {}.{} audio_underruns {} audio_dry {}",
             emulator.name,
             centi_fps / 100,
             centi_fps % 100,
@@ -124,6 +126,7 @@ pub async fn run() {
             within_deci_pct / 10,
             within_deci_pct % 10,
             underruns,
+            dry,
         );
     }
     press(200); // release all buttons
