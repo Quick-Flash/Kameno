@@ -46,6 +46,8 @@ pub struct Stats {
     /// clock from `Runtime::clock`).
     pub translate_us: u32,
     pub translate_frame_max_us: u32,
+    /// Microseconds spent installing the worker's blocks.
+    pub install_us: u32,
     /// Exits by reason (`Exit` order).
     pub exits: [u32; 6],
 }
@@ -559,6 +561,11 @@ impl Runtime {
         let Some(shared) = &self.background else {
             return;
         };
+        let started = self.clock.map(|clock| clock());
+        // Published a run of neighbours at a time: each publish costs tens
+        // of microseconds whatever its length, and a scene change brings
+        // hundreds of blocks. Nothing runs until this returns.
+        let mut unpublished: Option<(usize, usize)> = None;
         for done in shared.take_done() {
             let key = done.request.key;
             self.requested.remove(&key);
@@ -570,9 +577,27 @@ impl Runtime {
                 && current
                 && !self.blocks.contains_key(&key)
             {
-                self.install(guest, key, &mut out, 0, iw_bitmap, ew_bitmap);
+                if self.install(guest, key, &mut out, 0, iw_bitmap, ew_bitmap, false).is_some() {
+                    let end = self.next;
+                    let start = end - out.words.len() * 4;
+                    unpublished = match unpublished {
+                        Some((first, last)) if last == start => Some((first, end)),
+                        Some((first, last)) => {
+                            self.code.publish(first, last - first);
+                            Some((start, end))
+                        }
+                        None => Some((start, end)),
+                    };
+                }
                 self.stats.background += 1;
             }
+        }
+        if let Some((first, last)) = unpublished {
+            self.code.publish(first, last - first);
+        }
+        if let (Some(clock), Some(started)) = (self.clock, started) {
+            let us = clock().saturating_sub(started) as u32;
+            self.stats.install_us = self.stats.install_us.wrapping_add(us);
         }
     }
 
@@ -637,7 +662,7 @@ impl Runtime {
             return None;
         }
         let mut out = core::mem::take(&mut self.out);
-        let entry = self.install(guest, block_key, &mut out, base, iw_bitmap, ew_bitmap);
+        let entry = self.install(guest, block_key, &mut out, base, iw_bitmap, ew_bitmap, true);
         self.out = out;
         entry
     }
@@ -652,6 +677,7 @@ impl Runtime {
         mut base: u32,
         iw_bitmap: &mut [u32],
         ew_bitmap: &mut [u32],
+        publish: bool,
     ) -> Option<u32> {
         let bytes = out.words.len() * 4;
         for _ in 0..3 {
@@ -697,7 +723,9 @@ impl Runtime {
                     *word = block_key;
                 }
             }
-            self.code.publish(offset, bytes);
+            if publish {
+                self.code.publish(offset, bytes);
+            }
             self.next += bytes;
             let entry = base;
             self.blocks.insert(block_key, Block { entry, start: out.start, end: out.end, offset: offset as u32,

@@ -549,13 +549,15 @@ pub async fn run(
             if let Some(next) = machine.jit_stats() {
                 let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
                 info!(
-                    "gba jit: PSRAM free {} KiB, largest {} KiB; translating {} us/frame, worst frame {} us, {} blocks/frame, {} deferred",
+                    "gba jit: PSRAM free {} KiB, largest {} KiB; translating {} us/frame, worst frame {} us, {} blocks/frame, {} deferred, installing {} us/frame, {} from the worker",
                     free / 1024,
                     largest / 1024,
                     next.translate_us.wrapping_sub(jit_stats.translate_us) / 300,
                     next.translate_frame_max_us,
                     next.blocks.wrapping_sub(jit_stats.blocks) / 300,
                     next.deferred.wrapping_sub(jit_stats.deferred),
+                    next.install_us.wrapping_sub(jit_stats.install_us) / 300,
+                    next.background.wrapping_sub(jit_stats.background),
                 );
                 machine.reset_jit_translate_peak();
                 info!(
