@@ -801,12 +801,76 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                         && matches!(next.source >> 24, 2 | 3 | 5..=0xc)
                         && matches!(next.destination >> 24, 2 | 3 | 5..=7) =>
                 {
-                    transfer = next
+                    if self.dma_bulk(index, &next) {
+                        match self.dma[index].transfer() {
+                            Some(next) => transfer = next,
+                            None => break,
+                        }
+                    } else {
+                        transfer = next;
+                    }
                 }
                 _ => break,
             }
         }
         self.refresh_dma_channel(index);
+        true
+    }
+
+    /// Run the units `dma_step` would run next one at a time, but in one
+    /// go: work RAM to work RAM or VRAM, all before the next event and the
+    /// transfer's last unit (which `dma_unit` retires). Whether it ran any.
+    fn dma_bulk(&mut self, index: usize, transfer: &Transfer) -> bool {
+        let (source, destination) = (transfer.source >> 24, transfer.destination >> 24);
+        if !transfer.sequential || !matches!(source, 2 | 3) || !matches!(destination, 2 | 3 | 6) {
+            return false;
+        }
+        let word = transfer.word;
+        let cost = self.bus_cycles(transfer.source, MemoryAccess::Seq, word)
+            + self.bus_cycles(transfer.destination, MemoryAccess::Seq, word);
+        // Units start while the time is before the next event.
+        let until = self.next_event().saturating_sub(self.now());
+        let units = until.div_ceil(u64::from(cost)).min(u64::from(transfer.remaining - 1)) as u32;
+        let (source_step, destination_step) = self.dma[index].steps(transfer);
+        let source_end = transfer.source.wrapping_add(source_step.wrapping_mul(units));
+        let destination_end = transfer.destination.wrapping_add(destination_step.wrapping_mul(units));
+        // Both sides stay in their regions (the last unit's addresses too).
+        if units == 0 || source_end >> 24 != source || destination_end >> 24 != destination {
+            return false;
+        }
+        let (mut from, mut to) = (transfer.source, transfer.destination);
+        for _ in 0..units {
+            if word {
+                let value = if source == 2 { self.ewram.read_32(from) } else { self.iwram.read_32(from) };
+                match destination {
+                    2 => self.ewram.write_32(to, value),
+                    3 => self.iwram.write_32(to, value),
+                    _ => {
+                        self.video.write_16(to, value as u16);
+                        self.video.write_16(to + 2, (value >> 16) as u16);
+                    }
+                }
+                self.dma_latch = value;
+            } else {
+                let value = if source == 2 { self.ewram.read_16(from) } else { self.iwram.read_16(from) };
+                match destination {
+                    2 => self.ewram.write_16(to, value),
+                    3 => self.iwram.write_16(to, value),
+                    _ => self.video.write_16(to, value),
+                }
+                self.dma_latch = u32::from(value) | u32::from(value) << 16;
+            }
+            #[cfg(feature = "jit")]
+            if destination != 6 {
+                self.code.write(to);
+            }
+            from = from.wrapping_add(source_step);
+            to = to.wrapping_add(destination_step);
+        }
+        self.ticks += units * cost;
+        self.effects = self.effects.wrapping_add(units);
+        self.work.dma_units = self.work.dma_units.wrapping_add(units);
+        self.dma[index].retire(units, from, to);
         true
     }
 
@@ -1625,6 +1689,38 @@ mod tests {
             machine.cpu.gpr[0], 0,
             "the IRQ must precede the next guest instruction"
         );
+    }
+
+    #[test]
+    fn dma_runs_in_bulk_as_a_unit_at_a_time() {
+        let rom = [0xeaff_fffe; 0xc0 / 4]; // b .
+        let mut machine = GameBoyAdvance::new(rom, Boot::Bios(Box::new([0; BIOS_SIZE]))).unwrap();
+        let bus = &mut machine.cpu.bus;
+        const UNITS: u32 = 3000;
+        for i in 0..UNITS {
+            bus.iwram.write_16(0x0300_0000 + 2 * i, i as u16 ^ 0x5a5a);
+        }
+        bus.sync_clock();
+        let start = bus.now();
+        // DMA 3: halfwords from the end of the table backwards into VRAM,
+        // now, with an interrupt at the end.
+        bus.write_io(0x0400_00d4, (2 * (UNITS - 1)) as u16);
+        bus.write_io(0x0400_00d6, 0x0300);
+        bus.write_io(0x0400_00d8, 0);
+        bus.write_io(0x0400_00da, 0x0600);
+        bus.write_io(0x0400_00dc, UNITS as u16);
+        bus.write_io(0x0400_00de, 0x8000 | 0x4000 | 0x80);
+        while bus.dma_step() {}
+        for i in 0..UNITS {
+            assert_eq!(bus.video.renderer.vram.read_16(2 * i), (UNITS - 1 - i) as u16 ^ 0x5a5a, "unit {i}");
+        }
+        // The first unit is non-sequential (2 extra cycles); each reads
+        // IWRAM and writes VRAM in a cycle apiece.
+        assert_eq!(bus.now() - start, 2 + 2 * u64::from(UNITS));
+        assert_eq!(bus.work.dma_units, UNITS);
+        assert_eq!(bus.dma_latch, 0x5a5a_5a5a);
+        assert_ne!(bus.irq_flags & 1 << 11, 0);
+        assert_eq!(bus.dma_active, 0);
     }
 
     #[test]
