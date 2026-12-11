@@ -256,6 +256,14 @@ pub fn decode_jpeg(input: &PsramBuf, len: usize) -> Result<Image, JpegError> {
     let data = input.as_slice().get(..len).ok_or(JpegError::Header(-1))?;
     match decode_jpeg_hardware(data) {
         Ok(image) => return Ok(image),
+        // No memory for the picture, or over the size limit: the CPU needs
+        // that memory and more, and has the same limit, so it would fail
+        // too (after its decoder took the main stack to its limit).
+        Err(crate::jpeg::Error::Buffer | crate::jpeg::Error::Unsupported("too large")) => {
+            let header = crate::jpeg::parse(data).map(|header| header.info());
+            let (width, height) = header.map_or((0, 0), |info| (info.width, info.height));
+            return Err(JpegError::TooLarge { width, height });
+        }
         Err(e) => log::info!("jpeg: decoding on the CPU ({e:?})"),
     }
     decode_jpeg_software(data)
