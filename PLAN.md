@@ -451,6 +451,22 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
   29.9-30 fps.
+  2026-12-11 (user chose "translate on the idle core"): ROM code put off
+  by the translation budget is translated by a worker task on whichever
+  core is free; slow frames interpret 5-8k instructions instead of ~25k.
+  The translator (2.5-3x faster) and 56 KiB of the interpreter (machine,
+  bus, Thumb, shared CPU paths) run from internal RAM; the 49 KiB session
+  region moved to the boot loader's RAM to make room (core stacks 72 KiB
+  each: 60 KiB for core 1 overflowed when Pico-8 started). Underruns no
+  longer pop: a nearly dry ring is topped up with a 2 ms fade to silence
+  (I2S stops its clocks when it runs dry; the codec popped). Game Boy at
+  an exact 4x by DMA (the PPA always filters, so it looked soft). Steady
+  GBA profile: each core ~45 % idle; JIT code ~38 % of emulation time and
+  touches ~150 KiB of code a frame (L1 I-cache 16 KiB), so the JIT now
+  emits RVC (35 % of executed instructions are 16-bit; t0/t1 moved to
+  x14/x15) and Zba/Zbb/Zbs/Zcb: 2.4-4 % less time per guest instruction.
+  BENCH: GBA 59.68 fps, 99.2 % in budget, 4-9 underruns (fades, quiet),
+  worst 46-85 ms; NES/GBC/PICO-8 100 %, 0-2 underruns.
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input

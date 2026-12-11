@@ -8,31 +8,27 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Updated 2026-12-10 (night). **Stopped on step 9 (GBA), one decision for
-you.** This session (all local commits):
-- GBA BENCH (60 s Emerald gameplay): 59.7 fps, 99.0 % of frames in
-  budget, 15 audio underruns, worst frame 59 ms. Was 57.4 fps, 96.0 %,
-  84 underruns, 84 ms.
-- How: frames that can't look different are not drawn; quiet line ends
-  and sound-timer overflows are no longer stops; DMA runs in bulk, and
-  VRAM fills page by page; a polled timer no longer wakes idle loops;
-  translation budget retuned.
-- Fix for every emulator: the logger printed each line at once in a
-  critical section, stalling the logging core ~75 ms every 5 s. Logging
-  is now buffered. GBA's steady play has 0 audio gaps now.
-- NES 59.8 / GBC 60.0 / PICO-8 30.0 fps, 100 % in budget, 0-2 underruns.
+Updated 2026-12-11. **Working on step 9 (GBA), nothing blocked.** Since
+your answer (option 2) and your three reports (all local commits):
+- Loud pop on underrun: fixed. A nearly empty audio ring now gets a 2 ms
+  fade to silence instead of running dry (running dry stopped the I2S
+  clocks, which popped). Please listen for it in GBA scene changes.
+- Game Boy blur: fixed (exact 4x, square pixels, written by DMA). NES and
+  GBA use uneven scales (2.625x, 3.75x); for them I'd suggest "sharp
+  bilinear" (whole-number zoom first, then a small smooth step). Say if
+  you want it.
+- GBA speed: put-off ROM code is translated on the idle core; translator
+  and interpreter hot paths run from internal RAM; the JIT emits
+  compressed (RVC) and Zb* instructions. BENCH: 59.68 fps, 99.2 % in
+  budget, 4-9 underruns (now quiet dips), worst frame 46-85 ms.
+- Of the four speed ideas you OK'd: 1 (interpreter in RAM), 3 (RVC/Zb)
+  done. 2 (an internal-RAM tier for hot translated code): no RAM left
+  for it (the 256 KiB L2 cache is already that tier). 4 (relaxed timing)
+  not started: it gives up the exact frame-log checks that make each
+  change safe; I'd hold it until a game needs it.
 
-**What's left on step 9, and the decision:** GBA's remaining underruns
-all come from scene loads (a few frames of 30-60 ms: tens of thousands of
-interpreted instructions at ~1 us each while new code is translated).
-The audio ring holds 58 ms. Options:
-1. A deeper ring for all emulators, e.g. 88 ms (one constant). Would
-   likely remove most underruns; sound lags the picture ~30 ms more.
-2. Translate on the idle second core (both cores ~50 % idle in play): a
-   large redesign, days of work, uncertain gain.
-3. Accept GBA as is: brief pops only at scene changes.
-Tell me 1, 2 or 3 (I'd try 1 first: it's a one-line change and easy to
-undo if the lag is noticeable).
+Earlier (2026-12-10 night): GBA 59.7 fps, 99.0 %, 15 underruns; logger
+buffered (GBA steady play: 0 gaps); asked options 1/2/3 (you chose 2).
 
 Earlier (2026-12-10 evening):
 - Hardware JPEG decoding works (own pure-Rust driver): photos ready in
