@@ -288,28 +288,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         self.jit.as_ref().is_some_and(|jit| jit.paused)
     }
 
-    /// Translate at most `blocks` new blocks per frame (0: no limit).
-    pub fn set_jit_frame_budget(&mut self, blocks: u32) {
-        if let Some(jit) = &mut self.jit {
-            jit.frame_budget = blocks;
-        }
-    }
-
-    /// Limit translation to `us` microseconds per frame (needs a clock).
-    pub fn set_jit_frame_time_budget(&mut self, us: u32) {
-        if let Some(jit) = self.jit.as_mut() {
-            jit.frame_us_budget = us;
-        }
-    }
-
-    /// Allow `factor` times the translation budget in a frame that has
-    /// already interpreted much code (a scene loading).
-    pub fn set_jit_slow_frame_factor(&mut self, factor: u32) {
-        if let Some(jit) = self.jit.as_mut() {
-            jit.slow_frame_factor = factor;
-        }
-    }
-
     /// A microsecond clock, for translation time in the statistics.
     pub fn set_jit_clock(&mut self, clock: fn() -> u64) {
         if let Some(jit) = &mut self.jit {
@@ -328,12 +306,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         if let Some(jit) = &mut self.jit {
             jit.new_frame();
         }
-        self.jit_frame_interpreted = self.cpu.bus.work.interpreted;
     }
-
-    /// Translation budget for a slow frame: this many instructions
-    /// interpreted in it.
-    const SLOW_FRAME_INTERPRETED: u32 = 3_000;
 
     pub fn disable_jit(&mut self) {
         self.jit = None;
@@ -413,13 +386,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         }
         let pc = self.cpu.get_next_pc();
         let thumb = self.cpu.cpsr.state() == CpuState::THUMB;
-        let size = if thumb { 2 } else { 4 };
-        if pc == self.jit_skip {
-            // Still in that straight run. A block starting inside it is
-            // entered after the next branch instead.
-            self.jit_skip = pc.wrapping_add(size);
-            return false;
-        }
         if !translatable(pc) {
             return false;
         }
@@ -431,20 +397,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         }
         if jit.ready() {
             self.jit_install_ready();
-        }
-        let Some(jit) = self.jit.as_mut() else {
-            return false;
-        };
-        if !jit.can_run(key(pc, thumb)) {
-            jit.request(key(pc, thumb), &self.cpu.bus.timing);
-            let interpreted = self.cpu.bus.work.interpreted.wrapping_sub(self.jit_frame_interpreted);
-            if interpreted < Self::SLOW_FRAME_INTERPRETED || jit.extended() {
-                self.jit_skip = pc.wrapping_add(size);
-                return false;
-            }
-            if let Some(jit) = self.jit.as_mut() {
-                jit.extend_budget();
-            }
         }
         let Some(mut jit) = self.jit.take() else {
             return false;

@@ -136,13 +136,6 @@ pub struct GameBoyAdvance<R: AsRef<[u32]>, I: Words<IWRAM_WORDS> = Box<[u32; IWR
     cpu: Arm7tdmiCore<SystemBus<R, I>>,
     /// State at the most recent loop branch, for idle-loop detection.
     last_loop: Option<LoopSnapshot>,
-    /// The next address of a straight run of code with no translation and
-    /// none allowed this frame: stepping on through it skips the lookup.
-    #[cfg(feature = "jit")]
-    jit_skip: u32,
-    /// `work.interpreted` when this frame began.
-    #[cfg(feature = "jit")]
-    jit_frame_interpreted: u32,
 }
 
 /// Machine state at the end of a loop iteration. Two equal snapshots with
@@ -214,10 +207,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             last_loop: None,
             #[cfg(feature = "jit")]
             jit: None,
-            #[cfg(feature = "jit")]
-            jit_skip: 1,
-            #[cfg(feature = "jit")]
-            jit_frame_interpreted: 0,
         })
     }
 

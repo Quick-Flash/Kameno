@@ -57,9 +57,6 @@ fn main() -> Result<(), Error> {
     if env::var("JIT_TRACE").is_ok() {
         b.set_jit_trace(|entry, info, r15, cycles| println!("    run {entry:08x} -> exit {:#x} at {r15:08x}, {cycles} cycles left", info));
     }
-    if let Some(blocks) = env::var("JIT_BUDGET").ok().and_then(|n| n.parse().ok()) {
-        b.set_jit_frame_budget(blocks);
-    }
     if !args.iter().any(|arg| arg == "--liveness") {
         b.set_jit_flag_liveness(false);
     }
