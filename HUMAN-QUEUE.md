@@ -25,6 +25,9 @@ target has failed on the lead after every cheap fix. Your call:**
   bytes) shrank code 7.4 %, frame log exact on the host, but on the
   board translation time was unchanged, underruns the same (7), and one
   of two runs crashed in translated code. Reverted.
+  Also tried: translate a block only on its 3rd/8th/32nd entry (frame
+  log exact; 12-40 % fewer blocks). Worst frame 88 -> 73 ms, but
+  underruns unchanged (8-9). Reverted.
 - Nothing else in PLAN.md is unblocked: step 9 is the last checklist
   task, and the "Later" list has no tasks yet (no tag, no done-when).
   If you want me to go on meanwhile, name one (e.g. 7: no-panic prover
