@@ -442,6 +442,11 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   most frames over budget were 13 ms of emulation plus 4 ms of
   translation. BENCH: GBA 59.69 fps, 99.0 % in budget, 15 underruns,
   worst 59 ms (same build with the old budget: 98.6 %, 21).
+  Underruns left are all scene loads (frames of 30-60 ms; the ring holds
+  58 ms; a stall restarts with half the ring, so slow frames in a row
+  stall again). Tried: restarting with 3/4 of the ring (9 underruns but
+  59.48 fps and GBC worse; reverted). Open: deeper ring (latency) vs
+  translating on the idle core vs accepting; asked in HUMAN-QUEUE.md.
   PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
