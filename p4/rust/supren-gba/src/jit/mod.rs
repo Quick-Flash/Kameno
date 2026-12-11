@@ -16,6 +16,7 @@
 //! Generated code runs natively on RV32 and in [`emu`] on other hosts, so
 //! the same translator is tested on the host against the interpreter.
 
+pub mod background;
 pub mod code;
 #[cfg(not(target_arch = "riscv32"))]
 pub mod emu;

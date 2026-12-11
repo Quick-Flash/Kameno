@@ -10,6 +10,9 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
+use alloc::sync::Arc;
+
+use super::background::{self, Shared, Worker};
 use super::code::CodeMemory;
 use super::rv::{self, *};
 use super::translate::{Guest, Output, Tramps, Translator};
@@ -35,6 +38,8 @@ pub struct Stats {
     pub entries: u32,
     /// Translations put off to a later frame by `frame_budget`.
     pub deferred: u32,
+    /// Blocks translated by the background worker and installed.
+    pub background: u32,
     /// Arena chunks reused (their blocks evicted) when the arena was full.
     pub evictions: u32,
     /// Microseconds spent translating, and the most in one frame (with a
@@ -104,6 +109,10 @@ pub struct Runtime {
     /// may now hold other code.
     epoch: u32,
     rejected: BTreeSet<u32>,
+    /// Translation on another core (see `background`), once started.
+    background: Option<Arc<Shared>>,
+    /// Keys queued there and not yet back.
+    requested: BTreeSet<u32>,
     hash: Box<[[u32; 4]; HASH_ENTRIES]>,
     out: Output,
     /// The translator's buffers, kept between blocks.
@@ -138,6 +147,14 @@ pub struct Runtime {
     emu: super::emu::Emu,
 }
 
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        if let Some(shared) = &self.background {
+            shared.stop();
+        }
+    }
+}
+
 // SAFETY: the runtime is owned by one emulator, which uses it from one task
 // at a time; generated code is never modified while it runs.
 unsafe impl Send for Runtime {}
@@ -163,6 +180,8 @@ impl Runtime {
             owner: Vec::new(),
             epoch: 0,
             rejected: BTreeSet::new(),
+            background: None,
+            requested: BTreeSet::new(),
             // Built on the heap: a 64 KiB temporary would overflow task stacks.
             hash: vec![[EMPTY, 0, 0, 0]; HASH_ENTRIES].into_boxed_slice().try_into().unwrap_or_else(|_| unreachable!()),
             out: Output::default(),
@@ -499,6 +518,64 @@ impl Runtime {
         ((key >> 1) as usize) & (HASH_ENTRIES - 1)
     }
 
+    /// Start translating deferred ROM blocks in a [`Worker`] that another
+    /// task runs. `rom` must outlive the runtime (which stops the worker
+    /// when dropped).
+    pub fn worker(&mut self, rom: &[u32]) -> Worker {
+        let shared = Arc::new(Shared::new());
+        self.background = Some(shared.clone());
+        Worker::new(shared, rom)
+    }
+
+    /// Queue `block_key` for the worker if it is untranslated ROM code
+    /// (called when the budget defers it). `timing`: the bus's now.
+    pub fn request(&mut self, block_key: u32, timing: &background::Timing) {
+        let Some(shared) = &self.background else {
+            return;
+        };
+        if block_key & super::CHECKED != 0
+            || !matches!(block_key >> 24, 8..=13)
+            || self.shared_timing.as_ref() != Some(timing)
+            || self.requested.len() >= background::MAX_REQUESTS
+            || self.requested.contains(&block_key)
+            || self.blocks.contains_key(&block_key)
+            || self.rejected.contains(&block_key)
+        {
+            return;
+        }
+        self.requested.insert(block_key);
+        shared.request(background::Request { key: block_key, timing: *timing, tramps: self.tramps, liveness: self.liveness });
+    }
+
+    /// Whether the worker has blocks to install (see `install_ready`).
+    #[inline]
+    pub fn ready(&self) -> bool {
+        self.background.as_ref().is_some_and(|shared| shared.ready())
+    }
+
+    /// Put the worker's finished blocks in place. Those made for other wait
+    /// states (or shared routines) are dropped.
+    pub fn install_ready(&mut self, guest: &dyn Guest, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
+        let Some(shared) = &self.background else {
+            return;
+        };
+        for done in shared.take_done() {
+            let key = done.request.key;
+            self.requested.remove(&key);
+            let current = self.shared_timing.as_ref() == Some(guest.timing())
+                && done.request.timing == *guest.timing()
+                && done.request.tramps == self.tramps
+                && done.request.liveness == self.liveness;
+            if let Some(mut out) = done.out
+                && current
+                && !self.blocks.contains_key(&key)
+            {
+                self.install(guest, key, &mut out, 0, iw_bitmap, ew_bitmap);
+                self.stats.background += 1;
+            }
+        }
+    }
+
     /// Entry of the block for `key`, translating it if needed.
     pub fn block(
         &mut self,
@@ -547,23 +624,42 @@ impl Runtime {
         if self.shared_timing.as_ref() != Some(guest.timing()) {
             self.build_shared(guest, iw_bitmap, ew_bitmap);
         }
-        for _ in 0..3 {
-            let base = self.exec(self.next);
-            let mut translator = Translator::with_scratch(guest, self.tramps, core::mem::take(&mut self.scratch));
-            translator.liveness = self.liveness;
-            let result = translator.translate(block_key, base, &mut self.out);
-            self.scratch = translator.into_scratch();
-            match result {
-                Ok(()) => {}
-                Err(fail) => {
-                    if let Some(trace) = self.trace {
-                        trace(u32::MAX, fail as u32, block_key, 0);
-                    }
-                    self.rejected.insert(block_key);
-                    return None;
-                }
+        let base = self.exec(self.next);
+        let mut translator = Translator::with_scratch(guest, self.tramps, core::mem::take(&mut self.scratch));
+        translator.liveness = self.liveness;
+        let result = translator.translate(block_key, base, &mut self.out);
+        self.scratch = translator.into_scratch();
+        if let Err(fail) = result {
+            if let Some(trace) = self.trace {
+                trace(u32::MAX, fail as u32, block_key, 0);
             }
-            let bytes = self.out.words.len() * 4;
+            self.rejected.insert(block_key);
+            return None;
+        }
+        let mut out = core::mem::take(&mut self.out);
+        let entry = self.install(guest, block_key, &mut out, base, iw_bitmap, ew_bitmap);
+        self.out = out;
+        entry
+    }
+
+    /// Place a translated block, laid out for exec address `base`, in the
+    /// arena and make it reachable.
+    fn install(
+        &mut self,
+        guest: &dyn Guest,
+        block_key: u32,
+        out: &mut Output,
+        mut base: u32,
+        iw_bitmap: &mut [u32],
+        ew_bitmap: &mut [u32],
+    ) -> Option<u32> {
+        let bytes = out.words.len() * 4;
+        for _ in 0..3 {
+            let at = self.exec(self.next);
+            if at != base {
+                rv::relocate(&mut out.words, &out.calls, at);
+                base = at;
+            }
             let run = self.code.contiguous();
             // Reached the next chunk exactly at its start (the last block
             // ended on the boundary): it still has to be evicted first.
@@ -576,7 +672,7 @@ impl Runtime {
             if self.next % run + bytes > run || self.next + bytes > self.code.capacity() {
                 // Doesn't fit the rest of this chunk: continue in the next
                 // one, wrapping around to the oldest, whose blocks are
-                // evicted (the rest stay). Translated again for the address.
+                // evicted (the rest stay). Moved there below.
                 let mut start = self.next.next_multiple_of(run);
                 if start + bytes > self.code.capacity() {
                     start = 0;
@@ -590,33 +686,33 @@ impl Runtime {
             }
             let offset = self.next;
             if let Some(dump) = self.dump {
-                dump(block_key, base, &self.out.words);
+                dump(block_key, base, &out.words);
             }
-            self.code.write(offset, &self.out.words);
+            self.code.write(offset, &out.words);
             #[cfg(debug_assertions)]
             {
                 let words = self.code.capacity() / 4;
                 self.owner.resize(words, u32::MAX);
-                for word in &mut self.owner[offset / 4..offset / 4 + self.out.words.len()] {
+                for word in &mut self.owner[offset / 4..offset / 4 + out.words.len()] {
                     *word = block_key;
                 }
             }
             self.code.publish(offset, bytes);
             self.next += bytes;
             let entry = base;
-            self.blocks.insert(block_key, Block { entry, start: self.out.start, end: self.out.end, offset: offset as u32,
+            self.blocks.insert(block_key, Block { entry, start: out.start, end: out.end, offset: offset as u32,
                 #[cfg(debug_assertions)]
                 len: bytes as u32,
                 #[cfg(debug_assertions)]
-                words: self.out.words.clone(),
+                words: out.words.clone(),
             });
-            mark(self.out.start, self.out.end, iw_bitmap, ew_bitmap, true);
-            self.mark_pages(self.out.start, self.out.end);
+            mark(out.start, out.end, iw_bitmap, ew_bitmap, true);
+            self.mark_pages(out.start, out.end);
             if block_key & super::CHECKED == 0 {
                 self.insert_hash(guest, block_key, entry);
             }
             self.stats.blocks += 1;
-            self.stats.guest_insns += self.out.guest_insns as u32;
+            self.stats.guest_insns += out.guest_insns as u32;
             self.stats.bytes += bytes as u32;
             return Some(entry);
         }

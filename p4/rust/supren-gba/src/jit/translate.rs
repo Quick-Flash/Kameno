@@ -27,7 +27,7 @@ pub trait Guest {
 }
 
 /// Exec addresses of the shared routines (see `runtime`).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Tramps {
     pub exit: u32,
     pub shared_load: [[u32; 2]; super::LOAD_KINDS],
@@ -45,6 +45,8 @@ pub struct Output {
     pub words: Vec<u32>,
     /// Link sites: word index of the two-word jump and the target key.
     pub sites: Vec<(usize, u32)>,
+    /// Absolute calls: word index and target (see [`super::rv::relocate`]).
+    pub calls: Vec<(usize, u32)>,
     /// Guest bytes covered, `[start, end)`.
     pub start: u32,
     pub end: u32,
@@ -560,6 +562,8 @@ impl<'a> Translator<'a> {
             }
         }
         self.asm.finish(base, &mut out.words).ok_or(Fail::TooLong)?;
+        out.calls.clear();
+        out.calls.extend(self.asm.call_sites());
         out.sites.clear();
         for &(label, target) in &self.sites {
             let index = self.label_index(label);

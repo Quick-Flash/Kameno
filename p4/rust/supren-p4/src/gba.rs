@@ -85,6 +85,32 @@ const LINES_PER_POLL: usize = 32;
 
 pub fn spawn_renderer(spawner: embassy_executor::Spawner) {
     crate::task_stats::spawn(spawner, "gba_renderer", renderer().unwrap());
+    #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
+    crate::task_stats::spawn(spawner, "gba_jit_worker", jit_worker().unwrap());
+}
+
+/// The running machine's background translator (see `jit_worker`).
+#[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
+static JIT_WORKER: Channel<CriticalSectionRawMutex, supren_gba::jit::background::Worker, 1> = Channel::new();
+
+/// Translates ROM code the emulator put off, on whichever core is free
+/// (both are about half idle in play): new scenes then interpret less.
+#[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
+#[embassy_executor::task]
+async fn jit_worker() {
+    // SAFETY: the worker owns its data and the task holds no core-local driver.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    loop {
+        let mut worker = JIT_WORKER.receive().await;
+        while !worker.stopped() {
+            // A block takes 0.05-0.3 ms: let other tasks in between.
+            if worker.run() {
+                yield_now().await;
+            } else {
+                embassy_time::Timer::after_millis(1).await;
+            }
+        }
+    }
 }
 
 #[embassy_executor::task]
@@ -369,6 +395,13 @@ pub async fn run(
                 // Eight times that in a frame that is slow anyway (a scene
                 // loading): translated, its loops cost far less.
                 machine.set_jit_slow_frame_factor(8);
+                // SAFETY: the ROM is a heap buffer that stays put while the
+                // machine lives, and dropping the machine stops the worker.
+                if let Some(worker) = unsafe { machine.jit_worker() }
+                    && JIT_WORKER.try_send(worker).is_err()
+                {
+                    warn!("gba: background translator busy");
+                }
                 info!("gba: block translator on, {} MiB code arena, {} new blocks per frame", chunks, budget);
             }
             None => warn!("gba: no executable PSRAM for the block translator; interpreting"),

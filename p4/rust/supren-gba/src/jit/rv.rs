@@ -420,12 +420,33 @@ impl Asm {
         Some(())
     }
 
+    /// Final word index and target of each absolute call, for [`relocate`].
+    pub fn call_sites(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
+        self.calls.iter().map(|&(section, index, target, _)| (self.placed(section, index), target))
+    }
+
     /// Final word index of a position after [`finish`](Self::finish).
     pub fn placed(&self, section: Section, index: usize) -> usize {
         match section {
             Section::Hot => index,
             Section::Cold => self.hot.len() + index,
         }
+    }
+}
+
+/// Move code that [`Asm::finish`] laid out to exec address `base`: only its
+/// absolute calls (`calls`, from [`Asm::call_sites`]) depend on where it is.
+pub fn relocate(words: &mut [u32], calls: &[(usize, u32)], base: u32) {
+    for &(index, target) in calls {
+        let (Some(&first), Some(&second)) = (words.get(index), words.get(index + 1)) else {
+            continue;
+        };
+        let pc = base.wrapping_add(index as u32 * 4);
+        let (hi, lo) = hi_lo(target.wrapping_sub(pc));
+        let scratch = ((first >> 7) & 31) as Reg;
+        let link = ((second >> 7) & 31) as Reg;
+        words[index] = auipc(scratch, hi);
+        words[index + 1] = jalr(link, scratch, lo);
     }
 }
 
