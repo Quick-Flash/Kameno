@@ -531,8 +531,8 @@ impl<'a> Translator<'a> {
         // the checked copy (a separate block, translated on first use).
         let checked_entry = self.asm.label();
         if !checked_only {
-            self.asm.emit(0);
-            self.asm.emit(0);
+            self.asm.emit_full(0);
+            self.asm.emit_full(0);
             self.asm.branch(Cond::Lt, S1, T0, checked_entry);
         }
         {
@@ -562,8 +562,8 @@ impl<'a> Translator<'a> {
             if !checked {
                 let worst = self.worst;
                 let (hi, lo) = hi_lo(worst);
-                self.asm.hot[0] = lui(T0, hi);
-                self.asm.hot[1] = addi(T0, T0, lo);
+                self.asm.patch((Section::Hot, 0), lui(T0, hi));
+                self.asm.patch((Section::Hot, 2), addi(T0, T0, lo));
                 // The checked copy is reached through a patchable link site.
                 self.asm.section = Section::Cold;
                 self.asm.bind(checked_entry);
