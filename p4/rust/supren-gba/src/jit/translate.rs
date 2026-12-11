@@ -944,8 +944,7 @@ impl<'a> Translator<'a> {
                     asm.emit(sw(T2, S0, off::C));
                 }
                 if live & V != 0 {
-                    asm.emit(xor(T0, a, b));
-                    asm.emit(xori(T0, T0, -1));
+                    asm.emit(xnor(T0, a, b));
                     asm.emit(xor(T2, b, T1));
                     asm.emit(and(T0, T0, T2));
                     asm.emit(srli(T0, T0, 31));
@@ -1240,12 +1239,10 @@ impl<'a> Translator<'a> {
     fn word_check(&mut self, bitmap: i32, hit: Label) {
         self.asm.emit(lw(T2, S0, bitmap));
         self.asm.emit(srli(T0, T1, 7));
-        self.asm.emit(slli(T0, T0, 2));
-        self.asm.emit(add(T2, T2, T0));
+        self.asm.emit(sh2add(T2, T0, T2));
         self.asm.emit(lw(T2, T2, 0));
         self.asm.emit(srli(T0, T1, 2));
-        self.asm.emit(srl(T2, T2, T0));
-        self.asm.emit(andi(T2, T2, 1));
+        self.asm.emit(bext(T2, T2, T0));
         self.asm.branch(Cond::Ne, T2, ZERO, hit);
     }
 
@@ -1617,8 +1614,7 @@ impl<'a> Translator<'a> {
             (0, 0) => a.mv(dst, src),
             (0, n) => {
                 if carry {
-                    a.emit(srli(T2, src, 32 - n));
-                    a.emit(andi(T2, T2, 1));
+                    a.emit(bexti(T2, src, 32 - n));
                     a.emit(sw(T2, S0, off::C));
                 }
                 a.emit(slli(dst, src, n));
@@ -1632,8 +1628,7 @@ impl<'a> Translator<'a> {
             }
             (1, n) => {
                 if carry {
-                    a.emit(srli(T2, src, n - 1));
-                    a.emit(andi(T2, T2, 1));
+                    a.emit(bexti(T2, src, n - 1));
                     a.emit(sw(T2, S0, off::C));
                 }
                 a.emit(srli(dst, src, n));
@@ -1647,8 +1642,7 @@ impl<'a> Translator<'a> {
             }
             (2, n) => {
                 if carry {
-                    a.emit(srli(T2, src, n - 1));
-                    a.emit(andi(T2, T2, 1));
+                    a.emit(bexti(T2, src, n - 1));
                     a.emit(sw(T2, S0, off::C));
                 }
                 a.emit(srai(dst, src, n));
@@ -1665,9 +1659,7 @@ impl<'a> Translator<'a> {
                 a.emit(or(dst, T1, T0));
             }
             (_, n) => {
-                a.emit(srli(T1, src, n));
-                a.emit(slli(T0, src, 32 - n));
-                a.emit(or(dst, T1, T0));
+                a.emit(rori(dst, src, n));
                 if carry {
                     a.emit(srli(T2, dst, 31));
                     a.emit(sw(T2, S0, off::C));
@@ -1740,10 +1732,7 @@ impl<'a> Translator<'a> {
                 }
             }
             12 => logic(self, or(out, d, s), true),
-            14 => {
-                self.asm.emit(xori(T0, s, -1));
-                logic(self, and(out, d, T0), true);
-            }
+            14 => logic(self, andn(out, d, s), true),
             15 => logic(self, xori(out, s, -1), true),
             2 | 3 | 4 | 7 => {
                 let kind = match alu_op {
@@ -1931,20 +1920,10 @@ impl<'a> Translator<'a> {
         if want_carry {
             let a = &mut self.asm;
             match (kind, amount) {
-                (0, n) => {
-                    a.emit(srli(T2, val, 32 - n));
-                    a.emit(andi(T2, T2, 1));
-                }
+                (0, n) => a.emit(bexti(T2, val, 32 - n)),
                 (1 | 2, 0) => a.emit(srli(T2, val, 31)),
-                (1 | 2, n) => {
-                    a.emit(srli(T2, val, n - 1));
-                    a.emit(andi(T2, T2, 1));
-                }
+                (1 | 2, n) | (_, n @ 1..) => a.emit(bexti(T2, val, n - 1)),
                 (_, 0) => a.emit(andi(T2, val, 1)),
-                (_, n) => {
-                    a.emit(srli(T2, val, n - 1));
-                    a.emit(andi(T2, T2, 1));
-                }
             }
         }
         // Without a carry request shift_imm only uses T0 and T1.

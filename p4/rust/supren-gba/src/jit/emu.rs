@@ -211,8 +211,13 @@ impl Emu {
                     2 => u32::from((rs1 as i32) < imm_i),
                     3 => u32::from(rs1 < imm_i as u32),
                     4 => rs1 ^ imm_i as u32,
-                    5 if f7 & 0x20 != 0 => ((rs1 as i32) >> sh) as u32,
-                    5 => rs1 >> sh,
+                    5 => match f7 {
+                        0 => rs1 >> sh,
+                        0x20 => ((rs1 as i32) >> sh) as u32,
+                        0x30 => rs1.rotate_right(sh),
+                        0x24 => (rs1 >> sh) & 1,
+                        _ => panic!("bad shift {insn:#x}"),
+                    },
                     6 => rs1 | imm_i as u32,
                     _ => rs1 & imm_i as u32,
                 })
@@ -228,6 +233,13 @@ impl Emu {
             0x33 => {
                 let sh = rs2 & 31;
                 Some(match (f3, f7) {
+                    (4, 0x10) => (rs1 << 2).wrapping_add(rs2),
+                    (7, 0x20) => rs1 & !rs2,
+                    (4, 0x20) => !(rs1 ^ rs2),
+                    (5, 0x24) => (rs1 >> sh) & 1,
+                    (_, 0x10 | 0x20 | 0x24 | 0x30 | 0x14 | 0x34 | 0x04 | 0x05) if !(f3 == 0 || (f3 == 5 && f7 == 0x20)) => {
+                        panic!("unsupported bit-manipulation op {insn:#x}")
+                    }
                     (0, 0) => rs1.wrapping_add(rs2),
                     (0, _) => rs1.wrapping_sub(rs2),
                     (1, _) => rs1 << sh,

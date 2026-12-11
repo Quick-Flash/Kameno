@@ -140,6 +140,25 @@ pub const fn mulh(rd: Reg, a: Reg, b: Reg) -> u32 {
 pub const fn mulhu(rd: Reg, a: Reg, b: Reg) -> u32 {
     r(0x33, rd, 3, a, b, 1)
 }
+// Zba, Zbb and Zbs (the ESP32-P4 v3 core has them; v1 traps on them).
+pub const fn sh2add(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 4, a, b, 0x10)
+}
+pub const fn andn(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 7, a, b, 0x20)
+}
+pub const fn xnor(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 4, a, b, 0x20)
+}
+pub const fn bext(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 5, a, b, 0x24)
+}
+pub const fn rori(rd: Reg, rs1: Reg, sh: u32) -> u32 {
+    i(0x13, rd, 5, rs1, (0x600 | sh) as i32)
+}
+pub const fn bexti(rd: Reg, rs1: Reg, bit: u32) -> u32 {
+    i(0x13, rd, 5, rs1, (0x480 | bit) as i32)
+}
 pub const fn divu(rd: Reg, a: Reg, b: Reg) -> u32 {
     r(0x33, rd, 5, a, b, 1)
 }
@@ -216,12 +235,18 @@ pub fn compress(insn: u32) -> Option<u16> {
             5 if rd == rs1 && rs2 != 0 && (f7 == 0 || f7 == 0x20) => {
                 Some(cb(if f7 == 0 { 0b00 } else { 0b01 }, prime(rd)?, rs2 as i32))
             }
+            7 if rd == rs1 && imm == 0xff => Some(zcb_unary(prime(rd)?, 0b000)),
             7 if rd == rs1 && fits6(imm) => Some(cb(0b10, prime(rd)?, imm)),
+            4 if rd == rs1 && imm == -1 => Some(zcb_unary(prime(rd)?, 0b101)),
             _ => None,
         },
         0x37 => {
             let value = (insn as i32) >> 12;
             (rd != 0 && rd != 2 && value != 0 && fits6(value)).then(|| ci(0b011, rd, value, 0b01))
+        }
+        0x33 if f7 == 1 && f3 == 0 => {
+            let other = if rs1 == rd { rs2 } else if rs2 == rd { rs1 } else { return None };
+            Some((0b100_111 << 10 | prime(rd)? << 7 | 0b10 << 5 | prime(other)? << 2 | 0b01) as u16)
         }
         0x33 if rd != 0 => match (f7, f3) {
             (0, 0) if rs1 == rd && rs2 != 0 => Some(cr(1, rd, rs2)),
@@ -239,6 +264,15 @@ pub fn compress(insn: u32) -> Option<u16> {
             }
             _ => None,
         },
+        // Zcb byte and halfword loads.
+        0x03 if f3 == 4 && (0..4).contains(&imm) => {
+            let u = imm as u32;
+            Some((0b100_000 << 10 | prime(rs1)? << 7 | (u & 1) << 6 | (u >> 1) << 5 | prime(rd)? << 2) as u16)
+        }
+        0x03 if (f3 == 5 || f3 == 1) && (imm == 0 || imm == 2) => {
+            let signed = u32::from(f3 == 1);
+            Some((0b100_001 << 10 | prime(rs1)? << 7 | signed << 6 | (imm as u32 >> 1) << 5 | prime(rd)? << 2) as u16)
+        }
         0x03 if f3 == 2 && imm >= 0 && imm % 4 == 0 => {
             let u = imm as u32;
             if rs1 == 2 && rd != 0 && u < 256 {
@@ -249,6 +283,16 @@ pub fn compress(insn: u32) -> Option<u16> {
             } else {
                 None
             }
+        }
+        0x23 if f3 == 0 || f3 == 1 => {
+            let off = ((insn as i32) >> 25) << 5 | (rd as i32);
+            let ok = if f3 == 0 { (0..4).contains(&off) } else { off == 0 || off == 2 };
+            if !ok {
+                return None;
+            }
+            let u = off as u32;
+            let low = if f3 == 0 { (u & 1) << 6 | (u >> 1) << 5 } else { (u >> 1) << 5 };
+            Some(((0b100_010 | f3) << 10 | prime(rs1)? << 7 | low | prime(rs2)? << 2) as u16)
         }
         0x23 if f3 == 2 => {
             let off = ((insn as i32) >> 25) << 5 | (rd as i32);
@@ -270,6 +314,11 @@ pub fn compress(insn: u32) -> Option<u16> {
     }
 }
 
+/// Zcb `c.zext.b` (0b000) or `c.not` (0b101) of `rd'`.
+const fn zcb_unary(rd: u32, op: u32) -> u16 {
+    (0b100_111 << 10 | rd << 7 | 0b11 << 5 | op << 2 | 0b01) as u16
+}
+
 /// The 32-bit form of a compressed instruction of the kinds [`compress`]
 /// produces (`c.mv` and `c.add` as `add`); `None` for any other.
 pub fn expand(c: u16) -> Option<u32> {
@@ -283,6 +332,27 @@ pub fn expand(c: u16) -> Option<u32> {
     let imm6 = ((((c >> 12) & 1) << 5 | (c >> 2) & 31) as i32) << 26 >> 26;
     let uimm_lw = (c >> 10 & 7) << 3 | (c >> 6 & 1) << 2 | (c >> 5 & 1) << 6;
     match (c & 3, f3) {
+        (0b00, 0b100) => {
+            let (rs1p, rdp2) = (rdp, rs2p);
+            let u1 = c >> 5 & 1;
+            match (c >> 10) & 7 {
+                0b000 => Some(lbu(rdp2, rs1p, (u1 << 1 | c >> 6 & 1) as i32)),
+                0b001 if c >> 6 & 1 == 0 => Some(lhu(rdp2, rs1p, (u1 << 1) as i32)),
+                0b001 => Some(lh(rdp2, rs1p, (u1 << 1) as i32)),
+                0b010 => Some(sb(rdp2, rs1p, (u1 << 1 | c >> 6 & 1) as i32)),
+                0b011 if c >> 6 & 1 == 0 => Some(sh(rdp2, rs1p, (u1 << 1) as i32)),
+                _ => None,
+            }
+        }
+        (0b01, 0b100) if (c >> 10) & 7 == 0b111 => match (c >> 5) & 3 {
+            0b11 => match (c >> 2) & 7 {
+                0b000 => Some(andi(rdp, rdp, 0xff)),
+                0b101 => Some(xori(rdp, rdp, -1)),
+                _ => None,
+            },
+            0b10 => Some(mul(rdp, rdp, rs2p)),
+            _ => None,
+        },
         (0b00, 0b010) => Some(lw(rs2p, rdp, uimm_lw as i32)),
         (0b00, 0b110) => Some(sw(rs2p, rdp, uimm_lw as i32)),
         (0b01, 0b000) => Some(addi(rd, rd, imm6)),
@@ -737,6 +807,28 @@ mod tests {
         for (word, half) in known {
             assert_eq!(compress(word), Some(half), "{word:08x}");
         }
+        // Zcb, checked against llvm-mc.
+        let zcb: [(u32, u16); 8] = [
+            (lhu(A0, A1, 2), 0x85a8),
+            (lh(A0, A1, 2), 0x85e8),
+            (sb(A0, A1, 3), 0x89e8),
+            (sh(A0, A1, 2), 0x8da8),
+            (lbu(A0, A1, 1), 0x81c8),
+            (xori(A0, A0, -1), 0x9d75),
+            (andi(A0, A0, 0xff), 0x9d61),
+            (mul(A0, A0, A1), 0x9d4d),
+        ];
+        for (word, half) in zcb {
+            assert_eq!(compress(word), Some(half), "{word:08x}");
+            assert_eq!(expand(half), Some(word), "{half:04x}");
+        }
+        // Zba/Zbb/Zbs encoders, checked against llvm-mc.
+        assert_eq!(sh2add(T2, T0, T2), 0x2077_43b3);
+        assert_eq!(andn(A0, A1, A2), 0x40c5_f533);
+        assert_eq!(xnor(A0, A1, A2), 0x40c5_c533);
+        assert_eq!(bext(T2, T2, T0), 0x48e3_d3b3);
+        assert_eq!(rori(A0, A1, 7), 0x6075_d513);
+        assert_eq!(bexti(T2, 18, 31), 0x49f9_5393);
         // Out of range or wrong registers: full size.
         for word in [addi(A0, A0, 32), lw(5, S0, 4), sw(A0, A1, 128), lw(A0, A1, 2), sub(A0, A1, A0), slli(A0, A0, 0)] {
             assert_eq!(compress(word), None, "{word:08x}");
