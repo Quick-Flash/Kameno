@@ -46,6 +46,15 @@ target has failed on the lead after every cheap fix. Your call:**
   uses only 10 `#[no_panic]` functions (supren-math, supren-protocol),
   already proven on ARM, and no Kameno P4 path is in panic-policy.toml.
   The port only pays off once you opt P4 code into the policy: your call.
+- "Later" list, item by item: 1 (PPA blend, GBA JIT) and 2 (hardware
+  JPEG) done; 3 (Wi-Fi/BLE) needs ESP-Hosted C, so your OK; 4 (rescue
+  app, OTA) and 6 (replace C) build on 3; 5 (delete ESP-IDF code) waits
+  until platform-p4 covers Wi-Fi (3); 7 (RISC-V no-panic prover) covers
+  nothing new until you opt P4 code into the policy; 8 (new apps) needs
+  your design. None is unblocked.
+- Steps 3-8 still work: today's BENCH runs exercise the SMP executor,
+  display/touch, SD, saves and audio on every emulator (NES, GBC,
+  PICO-8 at 100 % in budget, 0 underruns).
 - Verified on the board: background GBA saves (forced test, 19 writes of
   ~1 s each, 0 failures, frames on budget as without saving) and sharp
   scaling (no measurable cost). Save round trip verified too: a test
