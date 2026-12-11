@@ -1073,11 +1073,14 @@ async fn render(mut display: Display, spawner: Spawner) {
                     }
                 } else if gba_fit {
                     // 630x420 between the controls: nothing laid over it.
+                    // Even offsets: the PPA refuses x = 197 and the CPU
+                    // scaled every frame instead.
                     const SCALE: f32 = 2.625;
                     let picture_width = (crate::gba::WIDTH as f32 * SCALE) as u32;
                     let picture_height = (crate::gba::HEIGHT as f32 * SCALE) as u32;
+                    let (x, y) = (((1024 - picture_width) / 2) & !1, ((600 - picture_height) / 2) & !1);
                     let Some((generation, _)) = crate::gba::PICTURES
-                        .blit_latest_sharp_blended(&mut fb, (1024 - picture_width) / 2, (600 - picture_height) / 2, SCALE, &mut gba_sharp, &[])
+                        .blit_latest_sharp_blended(&mut fb, x, y, SCALE, &mut gba_sharp, &[])
                         .await
                     else {
                         Timer::after(Duration::from_millis(2)).await;
