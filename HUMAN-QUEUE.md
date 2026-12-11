@@ -52,7 +52,9 @@ target has failed on the lead after every cheap fix. Your call:**
   until platform-p4 covers Wi-Fi (3); 7 (RISC-V no-panic prover) covers
   nothing new until you opt P4 code into the policy; 8 (new apps) needs
   your design. None is unblocked.
-- Steps 3-8 still work: today's BENCH runs exercise the SMP executor,
+- Steps 3-8 still work: protocol_ping.py passes over USB (step 6; the
+  first request after boot still gets no reply, as known), and today's
+  BENCH runs exercise the SMP executor,
   display/touch, SD, saves and audio on every emulator (NES, GBC,
   PICO-8 at 100 % in budget, 0 underruns).
 - Verified on the board: background GBA saves (forced test, 19 writes of
