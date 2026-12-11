@@ -21,7 +21,10 @@ target has failed on the lead after every cheap fix. Your call:**
   384 bytes each): ~30 % is cold exit stubs (5 per block, ~22 bytes);
   compacting them saves ~18 % of code, est. 10-15 % translation time.
   For scale, 4x more translation time took underruns only 7 -> 3-4, so
-  this alone won't reach 0. Not started; say if you want it anyway.
+  this alone won't reach 0. Tried: shared exit tails (stubs 22 -> 8
+  bytes) shrank code 7.4 %, frame log exact on the host, but on the
+  board translation time was unchanged, underruns the same (7), and one
+  of two runs crashed in translated code. Reverted.
 - Nothing else in PLAN.md is unblocked before step 9 except `[HUMAN]` items.
 
 Earlier 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try it.**
