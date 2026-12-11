@@ -15,7 +15,7 @@ mod sched_probe;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::system::{CpuControl, Stack};
-use static_cell::ConstStaticCell;
+use core::mem::MaybeUninit;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -25,9 +25,22 @@ fn custom_pre_backtrace() {
     platform_p4::logger::flush();
 }
 
-/// Core 1 runs the executor and any task stolen onto it. 72 KiB: it peaks
-/// at ~38 KiB, and the GBA task (~52 KiB on core 0) fits if stolen.
-static APP_STACK: ConstStaticCell<Stack<73728>> = ConstStaticCell::new(Stack::new());
+/// Core 1 runs the executor and any task stolen onto it. It peaks at ~39
+/// KiB, and the GBA task (~52 KiB on core 0) fits if stolen. It lives in
+/// the RAM the second-stage boot loader ran from (60 KiB, free once the app
+/// runs), which leaves the main RAM for code that must run fast.
+const APP_STACK_SIZE: usize = 0xF000;
+
+#[unsafe(link_section = ".dram2_uninit")]
+static mut APP_STACK: MaybeUninit<Stack<APP_STACK_SIZE>> = MaybeUninit::uninit();
+
+/// Core 1's stack, zeroed (the boot loader's leftovers would hide how deep
+/// it gets: see `platform_p4::core1_stack_used`). Call once.
+fn app_stack() -> &'static mut Stack<APP_STACK_SIZE> {
+    // SAFETY: called once, before core 1 starts, so this is the only
+    // reference; all-zero bytes are a valid `Stack`.
+    unsafe { (*(&raw mut APP_STACK)).write(core::mem::zeroed()) }
+}
 
 /// Supren app: platform start-up, core 1 executor, core 0 executor.
 #[cfg(not(any(feature = "bringup", feature = "sched-probe")))]
@@ -39,7 +52,7 @@ fn main() -> ! {
     let guard = cpu_control
         .start_app_core(
             {
-                let stack = APP_STACK.take();
+                let stack = app_stack();
                 platform_p4::set_core1_stack(stack as *mut _ as *mut u32, core::mem::size_of_val(stack));
                 stack
             },
@@ -75,7 +88,7 @@ fn main() -> ! {
 
     let mut cpu_control = CpuControl::new(peripherals.CPU_CTRL);
     let guard = cpu_control
-        .start_app_core(APP_STACK.take(), || {
+        .start_app_core(app_stack(), || {
             EXECUTOR1.init(Executor::new_for_core(1)).run(|_spawner| {
                 info!("MILESTONE core1 alive");
             })

@@ -13,3 +13,19 @@
    a scene change translates hundreds of blocks in a few frames. */
 *(.text.*supren_gba3jit9translate*)
 *(.text.*supren_gba3jit2rv*)
+/* The GBA interpreter, less its large per-opcode ARM families (ldr/str,
+   data processing, ldm/stm: 280 KB of copies): the machine and bus, the
+   Thumb instructions and the shared CPU paths, 56 KB. A scene change
+   interprets 20k+ instructions of not-yet-translated ROM code in a frame;
+   from PSRAM that cost up to three frames' time. */
+*(.text.*supren_gba7machine*)
+*(.text.*supren_gba8arm7tdmi3cpu*)
+*(.text.*supren_gba8arm7tdmi3alu*)
+*(.text.*supren_gba8arm7tdmi6memory*)
+*(.text.*supren_gba8arm7tdmi9exception*)
+*(.text.*supren_gba8arm7tdmi*exec_thumb*)
+*(.text.*supren_gba8arm7tdmi*branch_exchange*)
+*(.text.*supren_gba8arm7tdmi*exec_arm_b_bl*)
+*(.text.*supren_gba8arm7tdmi*exec_arm_mul*)
+*(.text.*supren_gba8arm7tdmi*exec_arm_swp*)
+*(.text.*supren_gba8arm7tdmi*exec_arm_transfer_to_status*)
