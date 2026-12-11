@@ -17,7 +17,11 @@ target has failed on the lead after every cheap fix. Your call:**
   guest instruction and spends ~12k instructions translating a block
   (measured: 0.37 instructions/cycle, so it is CPU work, not stalls).
   Smaller code would speed both translating and running, but that's
-  days of work with no sure payoff.
+  days of work with no sure payoff. Analysed (host dump, 8462 blocks,
+  384 bytes each): ~30 % is cold exit stubs (5 per block, ~22 bytes);
+  compacting them saves ~18 % of code, est. 10-15 % translation time.
+  For scale, 4x more translation time took underruns only 7 -> 3-4, so
+  this alone won't reach 0. Not started; say if you want it anyway.
 - Nothing else in PLAN.md is unblocked before step 9 except `[HUMAN]` items.
 
 Earlier 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try it.**
