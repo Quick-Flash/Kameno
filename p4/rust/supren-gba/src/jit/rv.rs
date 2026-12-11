@@ -460,20 +460,16 @@ pub struct Site {
     pub index: usize,
 }
 
+/// Positions count halfwords: an instruction with a 16-bit form takes it
+/// as it is emitted.
 pub struct Asm {
-    pub hot: Vec<u32>,
-    pub cold: Vec<u32>,
+    hot: Vec<u16>,
+    cold: Vec<u16>,
     pub section: Section,
     labels: Vec<Option<(Section, usize)>>,
     fixups: Vec<Fixup>,
-    /// Absolute calls: (section, index of auipc, absolute target address).
+    /// Absolute calls: (section, halfword of auipc, absolute target address).
     calls: Vec<(Section, usize, u32, Reg)>,
-    /// Instructions kept full size and 4-byte aligned (runtime patches
-    /// them), besides fixups and calls.
-    pinned: Vec<(Section, usize)>,
-    /// After [`Self::finish`]: halfword offset of each instruction (hot,
-    /// then cold, then the end).
-    offsets: Vec<usize>,
 }
 
 impl Default for Asm {
@@ -491,8 +487,6 @@ impl Asm {
             labels: Vec::new(),
             fixups: Vec::new(),
             calls: Vec::new(),
-            pinned: Vec::new(),
-            offsets: Vec::new(),
         }
     }
 
@@ -503,11 +497,9 @@ impl Asm {
         self.labels.clear();
         self.fixups.clear();
         self.calls.clear();
-        self.pinned.clear();
-        self.offsets.clear();
     }
 
-    fn words(&mut self) -> &mut Vec<u32> {
+    fn halves(&mut self) -> &mut Vec<u16> {
         match self.section {
             Section::Hot => &mut self.hot,
             Section::Cold => &mut self.cold,
@@ -521,9 +513,36 @@ impl Asm {
         }
     }
 
+    /// Emit `word`, in its 16-bit form if it has one.
     #[inline]
     pub fn emit(&mut self, word: u32) {
-        self.words().push(word);
+        match compress(word) {
+            Some(half) => self.halves().push(half),
+            None => self.emit_full(word),
+        }
+    }
+
+    /// Emit `word` full size (resolved or patched later).
+    #[inline]
+    pub fn emit_full(&mut self, word: u32) {
+        self.halves().extend([word as u16, (word >> 16) as u16]);
+    }
+
+    /// Pad to a 4-byte boundary (what the runtime patches must be aligned).
+    fn align(&mut self) {
+        if self.halves().len() % 2 == 1 {
+            self.halves().push(C_NOP);
+        }
+    }
+
+    /// Replace the full-size word emitted at `at` (a [`Self::pos`] index).
+    pub fn patch(&mut self, (section, at): (Section, usize), word: u32) {
+        let halves = match section {
+            Section::Hot => &mut self.hot,
+            Section::Cold => &mut self.cold,
+        };
+        halves[at] = word as u16;
+        halves[at + 1] = (word >> 16) as u16;
     }
 
     pub fn label(&mut self) -> Label {
@@ -545,23 +564,22 @@ impl Asm {
     pub fn branch(&mut self, cond: Cond, a: Reg, b: Reg, target: Label) {
         let (section, index) = self.pos();
         self.fixups.push(Fixup { section, index, label: target, kind: FixKind::Branch(cond, a, b) });
-        self.emit(0);
+        self.emit_full(0);
     }
 
     pub fn jump(&mut self, target: Label) {
         let (section, index) = self.pos();
         self.fixups.push(Fixup { section, index, label: target, kind: FixKind::Jal(ZERO) });
-        self.emit(0);
+        self.emit_full(0);
     }
 
     /// A jump to `target` that the runtime may replace with a two-word far
     /// jump: two full-size words, 4-byte aligned. Returns its label.
     pub fn patchable_jump(&mut self, target: Label) -> Label {
+        self.align();
         let site = self.here();
-        self.pinned.push(self.pos());
         self.jump(target);
-        self.pinned.push(self.pos());
-        self.emit(NOP);
+        self.emit_full(NOP);
         site
     }
 
@@ -569,8 +587,8 @@ impl Asm {
     pub fn la(&mut self, rd: Reg, target: Label) {
         let (section, index) = self.pos();
         self.fixups.push(Fixup { section, index, label: target, kind: FixKind::Addr(rd) });
-        self.emit(0);
-        self.emit(0);
+        self.emit_full(0);
+        self.emit_full(0);
     }
 
     /// Final word index of a bound, 4-byte aligned label (valid after
@@ -582,10 +600,11 @@ impl Asm {
 
     /// `auipc rd`/`jalr link, rd` to an absolute address (any distance).
     pub fn far(&mut self, link: Reg, scratch: Reg, target: u32) {
+        self.align();
         let (section, index) = self.pos();
         self.calls.push((section, index, target, link));
-        self.emit(auipc(scratch, 0));
-        self.emit(jalr(link, scratch, 0));
+        self.emit_full(auipc(scratch, 0));
+        self.emit_full(jalr(link, scratch, 0));
     }
 
     pub fn li(&mut self, rd: Reg, value: u32) {
@@ -624,62 +643,28 @@ impl Asm {
     /// Lay out hot then cold code, resolve labels and absolute calls for a
     /// block placed at `base`. Returns `None` if a branch is out of range.
     ///
-    /// Instructions with a 16-bit form take it, except control transfers
-    /// (their offsets are resolved here) and what the runtime patches or
-    /// relocates (link sites and absolute calls), which stay full size and
-    /// 4-byte aligned. The block is padded to whole words.
+    /// Instructions took their 16-bit forms as emitted, except control
+    /// transfers (their offsets are resolved here) and what the runtime
+    /// patches or relocates (link sites and absolute calls), which are full
+    /// size and 4-byte aligned. The block is padded to whole words.
     pub fn finish(&mut self, base: u32, out: &mut Vec<u32>) -> Option<()> {
+        // Cold code starts on a word: its aligned positions stay aligned.
+        if self.hot.len() % 2 == 1 {
+            self.hot.push(C_NOP);
+        }
+        if self.cold.len() % 2 == 1 {
+            self.cold.push(C_NOP);
+        }
         let hot_len = self.hot.len();
-        let count = hot_len + self.cold.len();
         let place = |section: Section, index: usize| match section {
             Section::Hot => index,
             Section::Cold => hot_len + index,
         };
-        // 0: compress if possible; 1: full size; 2: full size and aligned.
-        let mut kind = alloc::vec![0u8; count];
-        for fix in &self.fixups {
-            let at = place(fix.section, fix.index);
-            kind[at] = 1;
-            if let FixKind::Addr(_) = fix.kind {
-                kind[at + 1] = 1;
-            }
-        }
-        for &(section, index, _, _) in &self.calls {
-            let at = place(section, index);
-            kind[at] = 2;
-            kind[at + 1] = 1;
-        }
-        for &(section, index) in &self.pinned {
-            let at = place(section, index);
-            kind[at] = kind[at].max(1);
-            if self.pinned.contains(&(section, index.wrapping_sub(1))) {
-                continue;
-            }
-            kind[at] = 2;
-        }
-        let mut halves: Vec<u16> = Vec::with_capacity(count * 2);
-        let offsets = &mut self.offsets;
-        offsets.clear();
-        for (at, &word) in self.hot.iter().chain(&self.cold).enumerate() {
-            if kind[at] == 2 && halves.len() % 2 == 1 {
-                halves.push(C_NOP);
-            }
-            offsets.push(halves.len());
-            match compress(word).filter(|_| kind[at] == 0) {
-                Some(half) => halves.push(half),
-                None => halves.extend([word as u16, (word >> 16) as u16]),
-            }
-        }
-        offsets.push(halves.len());
-        let set = |halves: &mut Vec<u16>, at: usize, word: u32| {
-            halves[at] = word as u16;
-            halves[at + 1] = (word >> 16) as u16;
-        };
-        for fix in &self.fixups {
+        for i in 0..self.fixups.len() {
+            let fix = self.fixups[i];
             let (ls, li) = self.labels[fix.label.0 as usize]?;
-            let from = offsets[place(fix.section, fix.index)];
-            let to = offsets[place(ls, li)];
-            let offset = (to as i64 - from as i64) * 2;
+            let offset = (place(ls, li) as i64 - place(fix.section, fix.index) as i64) * 2;
+            let at = (fix.section, fix.index);
             let word = match fix.kind {
                 FixKind::Branch(cond, a, b) => {
                     if !(-4096..4096).contains(&offset) {
@@ -695,27 +680,27 @@ impl Asm {
                 }
                 FixKind::Addr(rd) => {
                     let (hi, lo) = hi_lo(offset as u32);
-                    set(&mut halves, from + 2, addi(rd, rd, lo));
+                    self.patch((fix.section, fix.index + 2), addi(rd, rd, lo));
                     auipc(rd, hi)
                 }
             };
-            set(&mut halves, from, word);
+            self.patch(at, word);
         }
-        let all = |at: usize| if at < hot_len { self.hot[at] } else { self.cold[at - hot_len] };
-        for &(section, index, target, link) in &self.calls {
-            let at = place(section, index);
-            let from = offsets[at];
-            let pc = base.wrapping_add(from as u32 * 2);
+        for i in 0..self.calls.len() {
+            let (section, index, target, link) = self.calls[i];
+            let pc = base.wrapping_add(place(section, index) as u32 * 2);
             let (hi, lo) = hi_lo(target.wrapping_sub(pc));
-            let scratch = ((all(at) >> 7) & 31) as Reg;
-            set(&mut halves, from, auipc(scratch, hi));
-            set(&mut halves, from + 2, jalr(link, scratch, lo));
-        }
-        if halves.len() % 2 == 1 {
-            halves.push(C_NOP);
+            let first = match section {
+                Section::Hot => self.hot[index],
+                Section::Cold => self.cold[index],
+            };
+            let scratch = ((first >> 7) & 31) as Reg;
+            self.patch((section, index), auipc(scratch, hi));
+            self.patch((section, index + 2), jalr(link, scratch, lo));
         }
         out.clear();
-        out.extend(halves.chunks_exact(2).map(|pair| u32::from(pair[0]) | u32::from(pair[1]) << 16));
+        out.reserve((hot_len + self.cold.len()) / 2);
+        out.extend(self.hot.chunks_exact(2).chain(self.cold.chunks_exact(2)).map(|pair| u32::from(pair[0]) | u32::from(pair[1]) << 16));
         Some(())
     }
 
@@ -726,11 +711,10 @@ impl Asm {
 
     /// Final word index of an aligned position after [`finish`](Self::finish).
     pub fn placed(&self, section: Section, index: usize) -> usize {
-        let at = match section {
+        let half = match section {
             Section::Hot => index,
             Section::Cold => self.hot.len() + index,
         };
-        let half = self.offsets[at];
         debug_assert!(half % 2 == 0, "position not 4-byte aligned");
         half / 2
     }

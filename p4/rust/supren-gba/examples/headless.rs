@@ -154,6 +154,14 @@ fn main() -> Result<(), Error> {
         #[cfg(feature = "jit")]
         {
             machine.enable_jit(Box::new(supren_gba::jit::code::HeapCode::new(4 << 20, supren_gba::jit::emu::CODE_BASE)));
+            // Translation time in the stats, counted in nanoseconds here.
+            fn host_ns() -> u64 {
+                static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+                START.get_or_init(Instant::now).elapsed().as_nanos() as u64
+            }
+            if env::var_os("JIT_NS").is_some() {
+                machine.set_jit_clock(host_ns);
+            }
             if env::var_os("JIT_DUMP").is_some() {
                 machine.set_jit_dump(|key, base, words| {
                     let dir = env::var("JIT_DUMP").unwrap_or_default();
