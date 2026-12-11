@@ -157,13 +157,19 @@ impl Pictures {
         })
     }
 
-    /// [`Self::blit_latest`], then blend `blends` over it, in one job.
-    pub async fn blit_latest_blended(
+    /// [`Self::blit_latest`], then blend `blends` over it, in one job. The
+    /// PPA always smooths, which blurs pixel art enlarged 2.6-3.75 times, so
+    /// the picture is first enlarged by the whole part of `scale` (exact
+    /// squares, by DMA) into `sharp`, and the PPA only scales the rest: just
+    /// the squares' edges soften. Without memory for `sharp`, the plain
+    /// scale.
+    pub async fn blit_latest_sharp_blended(
         &self,
         fb: &mut platform::board::FrameBuffer<'_>,
         x: u32,
         y: u32,
         scale: f32,
+        sharp: &mut Option<Image>,
         blends: &[platform::board::Blend],
     ) -> Option<(u32, bool)> {
         let (index, image, generation) = self.0.lock(|slots| {
@@ -171,8 +177,29 @@ impl Pictures {
             let index = slots.latest?;
             Some((index, slots.pictures[index].take()?, slots.generation))
         })?;
-        let success = fb.blit_scaled_blended_offloaded(&image, x, y, scale, blends).await;
-        self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
+        // At most 2x: a 3x copy (720x480) took the PPA 13 ms a frame, not 9.
+        let factor = (scale as u32).min(2);
+        let (w, h) = (image.width * factor, image.height * factor);
+        if factor > 1 && sharp.as_ref().is_none_or(|sharp| sharp.pic_w != w || sharp.pic_h != h) {
+            *sharp = None;
+            *sharp = Image::blank(w, h);
+        }
+        let enlarged = match sharp.as_mut() {
+            Some(sharp) if factor > 1 => sharp.upscale_from(&image, factor).await,
+            _ => false,
+        };
+        let success = if enlarged {
+            // The game may reuse its picture while the PPA scales the copy.
+            self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
+            match sharp.as_ref() {
+                Some(sharp) => fb.blit_scaled_blended_offloaded(sharp, x, y, scale / factor as f32, blends).await,
+                None => false,
+            }
+        } else {
+            let success = fb.blit_scaled_blended_offloaded(&image, x, y, scale, blends).await;
+            self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
+            success
+        };
         Some((generation, success))
     }
 
