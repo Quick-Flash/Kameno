@@ -475,6 +475,15 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   underruns. (A SYSTIMER alarm interrupt for the top-up hung the board
   within minutes, cause unknown: it stays a task.) Worker installs cost
   ~40 us a block; batching publishes did not change that.
+  2026-12-11, final: the BENCH GBA input was made repeatable (frame-based
+  only). On that path: NES 59.89 fps, GBC 60.06, PICO-8 29.99 (all 100 %
+  in budget, 0 underruns); GBA 59.42-59.56 fps, 98.6-98.9 %, 3-8
+  underruns, all during scene loads (slow frames: 40 ms translating,
+  6-11 ms installing, ~25 ms running new code). Tried without gain:
+  slow-frame factor 32, shared exit stubs, hotness threshold, skipping
+  drawing while behind; a 120 ms audio buffer gives 3 underruns.
+  **Blocked on `[HUMAN]`:** accept these GBA numbers (tick), or take the
+  120 ms buffer, or fund a redesign (see HUMAN-QUEUE.md).
 
 **Milestone:** every emulator at full speed per the log (`BENCH` lines),
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
