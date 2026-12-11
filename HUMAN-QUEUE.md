@@ -8,7 +8,18 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Updated 2026-12-11 (later). **Working on step 9 (GBA), nothing blocked.**
+Updated 2026-12-11 (latest). **Step 9 (GBA): waiting on your ears and the board.**
+- "Sounds very bad" after the looped ring: found and fixed. The DMA's
+  position register points one chunk ahead of what is playing, so new
+  audio overwrote sound being played. Normal firmware with the fix is
+  flashed: **please listen again (any emulator, GBA scene changes).**
+- GBA underruns: 1-2 per BENCH run (were 2-5); the ring now holds 80 ms
+  at 32 kHz (audio latency up ~20 ms), the JIT worker tops audio up
+  during scene loads, and slow frames translate more.
+- I need the board free (no touching) for ~6 min per BENCH run to
+  re-measure with the fix; your touches during the last run spoiled it.
+
+Earlier 2026-12-11 (later). **Working on step 9 (GBA), nothing blocked.**
 - GBA pops, second fix: the audio DMA now loops over its ring and never
   stops, so the stream no longer restarts (each restart stopped the I2S
   clocks: the pop you still heard). BENCH GBA: 0-2 catch-ups (were 7-10
