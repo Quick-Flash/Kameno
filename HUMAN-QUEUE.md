@@ -25,7 +25,10 @@ target has failed on the lead after every cheap fix. Your call:**
   bytes) shrank code 7.4 %, frame log exact on the host, but on the
   board translation time was unchanged, underruns the same (7), and one
   of two runs crashed in translated code. Reverted.
-- Nothing else in PLAN.md is unblocked before step 9 except `[HUMAN]` items.
+- Nothing else in PLAN.md is unblocked: step 9 is the last checklist
+  task, and the "Later" list has no tasks yet (no tag, no done-when).
+  If you want me to go on meanwhile, name one (e.g. 7: no-panic prover
+  on RISC-V, host-only work) and I'll write it up as a task and start.
 - Verified on the board: background GBA saves (forced test, 19 writes of
   ~1 s each, 0 failures, frames on budget as without saving) and sharp
   scaling (no measurable cost). Left for you: a save surviving a reload
