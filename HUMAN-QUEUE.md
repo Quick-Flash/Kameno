@@ -8,7 +8,19 @@ Items from PLAN.md that need the user. Newest summary on top.
 
 ## Summary
 
-Updated 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try it.**
+Updated 2026-12-11 (final). **Step 9 stopped per PLAN's rule: the GBA
+target has failed on the lead after every cheap fix. Your call:**
+- (a) Accept GBA at 59.4-59.6 fps, ~98.7 % in budget, 3-8 underruns per
+  BENCH (all during scene loads), tick step 9 and move on; or
+- (b) a 120 ms audio buffer (3 underruns, +40 ms audio lag); or
+- (c) a longer project: the translator emits ~47 bytes of RISC-V per
+  guest instruction and spends ~12k instructions translating a block
+  (measured: 0.37 instructions/cycle, so it is CPU work, not stalls).
+  Smaller code would speed both translating and running, but that's
+  days of work with no sure payoff.
+- Nothing else in PLAN.md is unblocked before step 9 except `[HUMAN]` items.
+
+Earlier 2026-12-11 (newest). **Step 9 (GBA): normal firmware flashed, please try it.**
 - GBA saves now write in the background (were a ~1 s stall each, often
   several in a row). Please check a save survives leaving and reloading.
 - GBA picture sharper: 2x exact pixels, then the PPA scales the rest.
