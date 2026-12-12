@@ -205,7 +205,23 @@ impl Runtime {
         let mut words = Vec::new();
         let guest = super::translate::host;
 
-        // EXIT: t0 = r15, t1 = info, t2 = aux.
+        // LINK_DATA, EXIT_DATA: the arguments in the words at RA (see
+        // `Tramps::exit_data`), then EXIT: t0 = r15, t1 = info, t2 = aux.
+        let (link_data, exit_data, exit) = (asm.label(), asm.label(), asm.label());
+        asm.bind(link_data);
+        asm.emit(lw(T0, RA, 0));
+        asm.emit(lw(T2, RA, 4));
+        asm.emit(add(T2, T2, RA));
+        asm.emit(addi(T2, T2, 4));
+        asm.emit(addi(T1, ZERO, (super::Exit::Link as u32 | super::EXIT_SEQ) as i32));
+        asm.jump(exit);
+        asm.align();
+        asm.bind(exit_data);
+        asm.emit(lw(T0, RA, 0));
+        asm.emit(lw(T1, RA, 4));
+        asm.emit(addi(T2, ZERO, 0));
+        asm.align();
+        asm.bind(exit);
         asm.emit(sw(T0, S0, off::R + 60));
         asm.emit(sw(T1, S0, off::EXIT_INFO));
         asm.emit(sw(T2, S0, off::EXIT_AUX));
@@ -220,7 +236,10 @@ impl Runtime {
         asm.emit(lw(S0, SP, 0));
         asm.emit(addi(SP, SP, FRAME));
         asm.emit(jalr(ZERO, RA, 0));
-        self.tramps.exit = self.place(&mut asm, &mut words);
+        let base = self.place(&mut asm, &mut words);
+        self.tramps.link_data = base + 4 * asm.label_position(link_data) as u32;
+        self.tramps.exit_data = base + 4 * asm.label_position(exit_data) as u32;
+        self.tramps.exit = base + 4 * asm.label_position(exit) as u32;
 
         // ENTER: a0 = ctx, a1 = block entry.
         asm.clear();

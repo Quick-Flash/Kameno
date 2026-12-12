@@ -30,6 +30,11 @@ pub trait Guest {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Tramps {
     pub exit: u32,
+    /// `exit` with its arguments in the two words after the call (RA):
+    /// r15 and info, or (`link_data`) the target key and the link site
+    /// relative to the second word.
+    pub exit_data: u32,
+    pub link_data: u32,
     pub shared_load: [[u32; 2]; super::LOAD_KINDS],
     pub shared_store: [[u32; 2]; super::STORE_WIDTHS],
     pub loop_check: u32,
@@ -667,10 +672,9 @@ impl<'a> Translator<'a> {
     }
 
     fn exit_tail(&mut self, pc: u32, info: u32) {
-        self.asm.li(T0, pc);
-        self.asm.li(T1, info);
-        self.asm.li(T2, 0);
-        self.asm.far(ZERO, RA, self.tramps.exit);
+        self.asm.far(RA, RA, self.tramps.exit_data);
+        self.asm.emit_full(pc);
+        self.asm.emit_full(info);
     }
 
     /// Leave from the current position (after flushing pending cycles).
@@ -699,11 +703,11 @@ impl<'a> Translator<'a> {
         self.sites.push((site, target_key));
         let saved = self.asm.section;
         self.asm.section = Section::Cold;
+        self.asm.align();
         self.asm.bind(stub);
-        self.asm.li(T0, target_key);
-        self.asm.li(T1, self.info(Exit::Link, true));
-        self.asm.la(T2, site);
-        self.asm.far(ZERO, RA, self.tramps.exit);
+        self.asm.far(RA, RA, self.tramps.link_data);
+        self.asm.emit_full(target_key);
+        self.asm.offset_word(site);
         self.asm.section = saved;
     }
 

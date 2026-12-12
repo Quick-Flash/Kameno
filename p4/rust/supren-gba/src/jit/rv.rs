@@ -442,6 +442,8 @@ enum FixKind {
     Jal(Reg),
     /// `auipc rd`/`addi rd, rd`: the label's address.
     Addr(Reg),
+    /// A data word: the label's address minus the word's own.
+    Offset,
 }
 
 #[derive(Clone, Copy)]
@@ -529,7 +531,7 @@ impl Asm {
     }
 
     /// Pad to a 4-byte boundary (what the runtime patches must be aligned).
-    fn align(&mut self) {
+    pub fn align(&mut self) {
         if self.halves().len() % 2 == 1 {
             self.halves().push(C_NOP);
         }
@@ -588,6 +590,13 @@ impl Asm {
         let (section, index) = self.pos();
         self.fixups.push(Fixup { section, index, label: target, kind: FixKind::Addr(rd) });
         self.emit_full(0);
+        self.emit_full(0);
+    }
+
+    /// A data word holding `target`'s address relative to the word.
+    pub fn offset_word(&mut self, target: Label) {
+        let (section, index) = self.pos();
+        self.fixups.push(Fixup { section, index, label: target, kind: FixKind::Offset });
         self.emit_full(0);
     }
 
@@ -683,6 +692,7 @@ impl Asm {
                     self.patch((fix.section, fix.index + 2), addi(rd, rd, lo));
                     auipc(rd, hi)
                 }
+                FixKind::Offset => offset as u32,
             };
             self.patch(at, word);
         }
