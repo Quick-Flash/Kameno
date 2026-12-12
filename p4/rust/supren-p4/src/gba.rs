@@ -524,6 +524,10 @@ pub async fn run(
             machine.set_rtc_time(clock.now());
             clock.frames += 1;
         }
+        // Bench runs repeat: the same cartridge clock as the headless runner,
+        // 2004-09-17 12:00 UTC plus emulated time.
+        #[cfg(feature = "bench")]
+        machine.set_rtc_time(1_095_422_400 + i64::from(frame) * 280_896 / 16_777_216);
         let work_before = machine.work();
         #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
         let translated_before = machine.jit_stats().map_or((0, 0), |s| (s.blocks, s.translate_us));
