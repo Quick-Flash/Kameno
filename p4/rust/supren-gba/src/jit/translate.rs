@@ -1018,6 +1018,10 @@ impl<'a> Translator<'a> {
     /// Shared load routine: A0 = address, T2 = pending cycles; returns the
     /// value in A0.
     /// Preserves A2 and guest registers.
+    // Built once at startup: kept in flash, out of the internal RAM the
+    // translator's own code is linked to (kameno-p4/rwtext_hook.x).
+    #[inline(never)]
+    #[unsafe(link_section = ".text.jit_shared_routines")]
     pub fn shared_load_routine(&mut self, kind: LoadKind, seq: bool) {
         let word = kind.word();
         let align = match kind {
@@ -1166,6 +1170,10 @@ impl<'a> Translator<'a> {
 
     /// Shared store routine: A0 = address, A1 = value, T2 = pending
     /// cycles; returns the helper status (0 on the fast paths) in A0. Preserves A2 and guest registers.
+    // Built once at startup: kept in flash, out of the internal RAM the
+    // translator's own code is linked to (kameno-p4/rwtext_hook.x).
+    #[inline(never)]
+    #[unsafe(link_section = ".text.jit_shared_routines")]
     pub fn shared_store_routine(&mut self, width: usize, seq: bool) {
         let word = width == 2;
         let align = 1u32 << width;
