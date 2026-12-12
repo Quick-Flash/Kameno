@@ -410,8 +410,11 @@ pub struct Translator<'a> {
     /// this one before it emits anything).
     nz_reg: Option<(Reg, u8)>,
     nz_in: Option<(Reg, u8)>,
-    /// Skip flags no later instruction reads (off: compute every flag).
-    pub liveness: bool,
+    /// Compute every flag and stop at the exact cycle the budget runs out
+    /// (for state comparisons). Otherwise flags no later instruction reads
+    /// are skipped, and a block entered with budget left runs to its end:
+    /// events then start up to one block late.
+    pub exact: bool,
 }
 
 impl<'a> Translator<'a> {
@@ -458,7 +461,7 @@ impl<'a> Translator<'a> {
             bl_prefix: None,
             nz_reg: None,
             nz_in: None,
-            liveness: true,
+            exact: false,
         }
     }
 
@@ -503,7 +506,7 @@ impl<'a> Translator<'a> {
         let last = *self.insns.last().unwrap();
         let fallthrough = last.pc.wrapping_add(size);
         // Liveness: flags live after the block, then backwards.
-        let mut live = if !self.liveness {
+        let mut live = if self.exact {
             ALL
         } else if last.ends {
             let mut live = 0;
@@ -522,18 +525,22 @@ impl<'a> Translator<'a> {
         for index in (0..self.insns.len()).rev() {
             self.live_out[index] = live;
             let insn = self.insns[index];
-            live = if self.liveness { insn.reads | (live & !insn.writes) } else { ALL };
+            live = if self.exact { ALL } else { insn.reads | (live & !insn.writes) };
         }
 
         self.asm.clear();
         self.sites.clear();
-        // Entry: run the unchecked body only if the worst case fits, else
-        // the checked copy (a separate block, translated on first use).
+        // Entry, exact: run the unchecked body only if the worst case fits,
+        // else the checked copy (a separate block, translated on first use).
+        // Otherwise: leave only if the budget is already spent.
         let checked_entry = self.asm.label();
-        if !checked_only {
+        if self.exact && !checked_only {
             self.asm.emit_full(0);
             self.asm.emit_full(0);
             self.asm.branch(Cond::Lt, S1, T0, checked_entry);
+        } else if !self.exact {
+            let spent = self.cold_exit(0, start, Exit::Budget, true);
+            self.asm.branch(Cond::Ge, ZERO, S1, spent);
         }
         {
             let checked = checked_only;
@@ -559,7 +566,7 @@ impl<'a> Translator<'a> {
                     None => self.exit_now(fallthrough, Exit::Interp, false),
                 }
             }
-            if !checked {
+            if self.exact && !checked {
                 let worst = self.worst;
                 let (hi, lo) = hi_lo(worst);
                 self.asm.patch((Section::Hot, 0), lui(T0, hi));

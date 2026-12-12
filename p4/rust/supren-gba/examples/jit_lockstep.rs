@@ -5,7 +5,7 @@
 //! Runs the interpreter and the block translator side by side in small
 //! cycle slices and reports the first slice where their states differ.
 //!
-//! `jit_lockstep ROM FRAMES [SLICE] [--bench-input]`
+//! `jit_lockstep ROM FRAMES [SLICE] [--bench-input] [--inexact]`
 
 use std::{env, fs};
 use supren_gba::{Boot, GameBoyAdvance, RunResult, jit, rom_words};
@@ -57,8 +57,8 @@ fn main() -> Result<(), Error> {
     if env::var("JIT_TRACE").is_ok() {
         b.set_jit_trace(|entry, info, r15, cycles| println!("    run {entry:08x} -> exit {:#x} at {r15:08x}, {cycles} cycles left", info));
     }
-    if !args.iter().any(|arg| arg == "--liveness") {
-        b.set_jit_flag_liveness(false);
+    if !args.iter().any(|arg| arg == "--inexact") {
+        b.set_jit_exact(true);
     }
     let mut history = std::collections::VecDeque::new();
     let mut slices = 0u64;

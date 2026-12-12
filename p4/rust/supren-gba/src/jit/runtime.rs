@@ -119,8 +119,8 @@ pub struct Runtime {
     scratch: super::translate::Scratch,
     helpers: [Helper; HELPER_SLOTS],
     pub stats: Stats,
-    /// Flag liveness (off for exact state comparisons in tests).
-    pub liveness: bool,
+    /// Exact flags and budget stops (see `Translator::exact`).
+    pub exact: bool,
     /// Interpret instead (translations are kept).
     pub paused: bool,
     /// Microsecond clock for translation statistics (none on the host).
@@ -175,7 +175,7 @@ impl Runtime {
             scratch: Default::default(),
             helpers,
             stats: Stats::default(),
-            liveness: true,
+            exact: false,
             paused: false,
             clock: None,
             translate_frame_us: 0,
@@ -526,7 +526,7 @@ impl Runtime {
             return;
         }
         self.requested.insert(block_key);
-        shared.request(background::Request { key: block_key, timing: *timing, tramps: self.tramps, liveness: self.liveness });
+        shared.request(background::Request { key: block_key, timing: *timing, tramps: self.tramps, exact: self.exact });
     }
 
     /// Whether the worker has blocks to install (see `install_ready`).
@@ -552,7 +552,7 @@ impl Runtime {
             let current = self.shared_timing.as_ref() == Some(guest.timing())
                 && done.request.timing == *guest.timing()
                 && done.request.tramps == self.tramps
-                && done.request.liveness == self.liveness;
+                && done.request.exact == self.exact;
             if let Some(mut out) = done.out
                 && current
                 && !self.blocks.contains_key(&key)
@@ -620,7 +620,7 @@ impl Runtime {
         }
         let base = self.exec(self.next);
         let mut translator = Translator::with_scratch(guest, self.tramps, core::mem::take(&mut self.scratch));
-        translator.liveness = self.liveness;
+        translator.exact = self.exact;
         let result = translator.translate(block_key, base, &mut self.out);
         self.scratch = translator.into_scratch();
         if let Err(fail) = result {
