@@ -1146,6 +1146,58 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             self.video.fill_vram(offset, count * width, value);
             return;
         }
+        // Work RAM to work RAM or video memory, each side inside one
+        // mirror (the per-frame sprite copy to OAM, buffer copies): the
+        // same stores without the bus decode per access.
+        let inside = |addr: u32| {
+            let (mirror, size) = match addr >> 24 {
+                2 => (0x4_0000, 0x4_0000),
+                3 => (0x8000, 0x8000),
+                5 | 7 => (0x400, 0x400),
+                6 => (0x2_0000, 0x1_8000),
+                _ => return false,
+            };
+            (addr & (mirror - 1)) + count * width <= size
+        };
+        if matches!(source >> 24, 2 | 3) && inside(source) && inside(destination) {
+            let to = destination >> 24;
+            self.ticks += self.bus_cycles(source, NonSeq, word)
+                + if fill { 0 } else { (count - 1) * self.bus_cycles(source, Seq, word) }
+                + self.bus_cycles(destination, NonSeq, word)
+                + (count - 1) * self.bus_cycles(destination, Seq, word);
+            self.effects = self.effects.wrapping_add(count);
+            let mut value = 0;
+            for index in 0..count {
+                let (from, at) = (source + index * width, destination + index * width);
+                if index == 0 || !fill {
+                    value = match (source >> 24 == 2, word) {
+                        (true, true) => self.ewram.read_32(from),
+                        (true, false) => u32::from(self.ewram.read_16(from)),
+                        (false, true) => self.iwram.read_32(from),
+                        (false, false) => u32::from(self.iwram.read_16(from)),
+                    };
+                }
+                match to {
+                    2 | 3 => {
+                        match (to == 2, word) {
+                            (true, true) => self.ewram.write_32(at, value),
+                            (true, false) => self.ewram.write_16(at, value as u16),
+                            (false, true) => self.iwram.write_32(at, value),
+                            (false, false) => self.iwram.write_16(at, value as u16),
+                        }
+                        #[cfg(feature = "jit")]
+                        self.code.write(at);
+                    }
+                    _ => {
+                        self.video.write_16(at, value as u16);
+                        if word {
+                            self.video.write_16(at + 2, (value >> 16) as u16);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let mut value = 0;
         for index in 0..count {
             let offset = index * width;
