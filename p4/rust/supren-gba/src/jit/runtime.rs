@@ -6,7 +6,7 @@
 //! hash table, direct-branch links and invalidation of overwritten code.
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -14,6 +14,7 @@ use alloc::sync::Arc;
 
 use super::background::{self, Shared, Worker};
 use super::code::CodeMemory;
+use super::map::KeyMap;
 use super::rv::{self, *};
 use super::translate::{Guest, Output, Tramps, Translator};
 use super::{HELPER_LOAD, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LOAD_KINDS, STORE_WIDTHS, off, reload_cycles};
@@ -99,7 +100,7 @@ pub struct Runtime {
     next: usize,
     /// The arena chunk being filled; entering another evicts it first.
     filling: usize,
-    blocks: BTreeMap<u32, Block>,
+    blocks: KeyMap<Block>,
     links: Vec<Link>,
     /// Debug: which block key wrote each arena word.
     #[cfg(debug_assertions)]
@@ -160,7 +161,7 @@ impl Runtime {
             shared_timing: None,
             next: 0,
             filling: 0,
-            blocks: BTreeMap::new(),
+            blocks: KeyMap::new(),
             links: Vec::new(),
             #[cfg(debug_assertions)]
             owner: Vec::new(),
@@ -468,7 +469,7 @@ impl Runtime {
         for entry in self.hash.iter() {
             assert!(entry[0] == EMPTY || !(lo..hi).contains(&entry[1]), "hash {:#x} -> {:#x} in evicted {lo:#x}..{hi:#x}", entry[0], entry[1]);
         }
-        for (key, block) in &self.blocks {
+        for (key, block) in self.blocks.iter() {
             assert!(!(lo..hi).contains(&block.entry), "block {key:#x} at {:#x} in evicted range", block.entry);
         }
         for link in &self.links {
@@ -920,7 +921,7 @@ impl Runtime {
         assert!(self.blocks.values().any(|b| b.entry == entry), "entering {entry:#x}, not a live block");
         #[cfg(debug_assertions)]
         if self.stats.entries % 512 == 0 {
-            for (key, block) in &self.blocks {
+            for (key, block) in self.blocks.iter() {
                 for (i, &want) in block.words.iter().enumerate() {
                     let offset = block.offset as usize + i * 4;
                     let at = self.exec(offset);
