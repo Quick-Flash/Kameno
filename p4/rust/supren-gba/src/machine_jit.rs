@@ -255,10 +255,11 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         self.cpu.bus.code.flush_all();
     }
 
-    /// Compute every flag (exact intermediate states, for comparisons).
-    pub fn set_jit_flag_liveness(&mut self, enabled: bool) {
+    /// Compute every flag and stop at the exact cycle the budget runs out
+    /// (exact intermediate states, for comparisons).
+    pub fn set_jit_exact(&mut self, exact: bool) {
         if let Some(jit) = &mut self.jit {
-            jit.liveness = enabled;
+            jit.exact = exact;
             self.cpu.bus.code.flush_all();
         }
     }

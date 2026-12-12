@@ -32,7 +32,7 @@ pub(crate) struct Request {
     pub key: u32,
     pub timing: Timing,
     pub tramps: Tramps,
-    pub liveness: bool,
+    pub exact: bool,
 }
 
 pub(crate) struct Done {
@@ -179,7 +179,7 @@ impl Worker {
         };
         let guest = RomGuest { rom: self.rom, words: self.words, timing: request.timing };
         let mut translator = Translator::with_scratch(&guest, request.tramps, core::mem::take(&mut self.scratch));
-        translator.liveness = request.liveness;
+        translator.exact = request.exact;
         let mut out = Output::default();
         let result = translator.translate(request.key, 0, &mut out);
         self.scratch = translator.into_scratch();
