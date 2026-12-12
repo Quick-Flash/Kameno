@@ -403,6 +403,9 @@ pub struct Translator<'a> {
     thumb: bool,
     checked: bool,
     pending: u32,
+    /// `pending` before the current instruction's fetch (exits to the
+    /// interpreter that run the instruction again).
+    insn_pending: u32,
     worst: u32,
     prev_seq: bool,
     sites: Vec<(Label, u32)>,
@@ -458,6 +461,7 @@ impl<'a> Translator<'a> {
             thumb: false,
             checked: false,
             pending: 0,
+            insn_pending: 0,
             worst: 0,
             prev_seq: true,
             sites: Vec::new(),
@@ -1313,6 +1317,7 @@ impl<'a> Translator<'a> {
         let size = self.size();
         let fetch = insn.pc.wrapping_add(2 * size);
         let fetch_seq = bus_cycles(&self.timing, fetch, self.prev_seq, !self.thumb);
+        self.insn_pending = self.pending;
         self.cost(fetch_seq);
         let needed = insn.writes & live;
         if self.thumb {
@@ -1794,25 +1799,68 @@ impl<'a> Translator<'a> {
         let op = insn.op;
         let rlist = op & 0xff;
         let extra = op & 0x100 != 0;
+        let pop = op & 0x0800 != 0;
         let sp = host(13);
         let count = rlist.count_ones() + u32::from(extra);
-        if op & 0x0800 != 0 {
-            let mut seq = false;
-            let mut index = 0;
-            for r in 0..8 {
-                if rlist >> r & 1 != 0 {
-                    self.asm.emit(addi(A0, sp, 4 * index));
-                    self.asm.emit(andi(A0, A0, -4));
-                    self.load(LoadKind::Raw32, seq, host(r), &[]);
-                    seq = true;
-                    index += 1;
-                }
+        // Registers in address order (A1 stands for PC or LR).
+        let mut regs = [ZERO; 9];
+        let mut n = 0;
+        if !pop && extra {
+            regs[n] = host(14);
+            n += 1;
+        }
+        for r in (0..8).rev() {
+            if rlist >> r & 1 != 0 {
+                regs[n] = host(r);
+                n += 1;
             }
-            if extra {
-                self.asm.emit(addi(A0, sp, 4 * index));
-                self.asm.emit(andi(A0, A0, -4));
-                self.load(LoadKind::Raw32, true, A1, &[]);
-            }
+        }
+        if pop && extra {
+            regs[n] = A1;
+            n += 1;
+        }
+        let regs = &mut regs[..n];
+        if !pop {
+            regs.reverse();
+        } else {
+            regs[..n - usize::from(extra)].reverse();
+        }
+        // Lowest address; the whole range must sit in one 32 KiB mirror of
+        // internal work RAM (and, for a push, hold no translated code), else
+        // the interpreter runs the instruction.
+        let interp = self.cold_exit(self.insn_pending, insn.pc, Exit::Interp, self.prev_seq);
+        let low = if pop { 0 } else { -4 * count as i32 };
+        self.asm.emit(addi(A0, sp, low));
+        self.asm.emit(andi(A0, A0, -4));
+        self.asm.emit(srli(T1, A0, 24));
+        self.asm.emit(addi(T1, T1, -3));
+        self.asm.branch(Cond::Ne, T1, ZERO, interp);
+        self.ram_offset(15, 1);
+        self.asm.emit(addi(T0, T1, 4 * (count as i32 - 1)));
+        self.asm.emit(srli(T2, T0, 15));
+        self.asm.branch(Cond::Ne, T2, ZERO, interp);
+        if !pop {
+            self.asm.emit(lw(T2, S0, off::IW_PAGES));
+            self.asm.emit(srli(T0, T0, 10));
+            self.asm.emit(bext(T0, T2, T0));
+            self.asm.branch(Cond::Ne, T0, ZERO, interp);
+            self.asm.emit(srli(T0, T1, 10));
+            self.asm.emit(bext(T0, T2, T0));
+            self.asm.branch(Cond::Ne, T0, ZERO, interp);
+        }
+        self.asm.emit(add(T1, T1, T3));
+        for (index, &reg) in regs.iter().enumerate() {
+            let at = 4 * index as i32;
+            self.asm.emit(if pop { lw(reg, T1, at) } else { sw(reg, T1, at) });
+        }
+        if !pop {
+            self.effects();
+        }
+        let n_cost = u32::from(self.timing[3][1][0]);
+        let s_cost = u32::from(self.timing[3][1][1]);
+        self.worst += self.max_cost[1] * count;
+        self.sub_cycles(n_cost + s_cost * (count - 1));
+        if pop {
             self.asm.addi_any(sp, sp, 4 * count as i32, T0);
             self.cost(1);
             if extra {
@@ -1820,23 +1868,6 @@ impl<'a> Translator<'a> {
                 self.dispatch();
             }
         } else {
-            let mut seq = false;
-            let mut index = 0;
-            let mut push = |t: &mut Self, reg: Reg| {
-                index += 1;
-                t.asm.emit(addi(A0, sp, -4 * index));
-                t.asm.emit(andi(A0, A0, -4));
-                t.store(2, seq, reg, &[], None);
-                seq = true;
-            };
-            if extra {
-                push(self, host(14));
-            }
-            for r in (0..8).rev() {
-                if rlist >> r & 1 != 0 {
-                    push(self, host(r));
-                }
-            }
             self.asm.addi_any(sp, sp, -4 * count as i32, T0);
             self.status_check(insn.pc.wrapping_add(2), false);
         }
