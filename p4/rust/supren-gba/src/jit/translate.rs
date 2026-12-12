@@ -1781,8 +1781,9 @@ impl<'a> Translator<'a> {
             regs[..n - usize::from(extra)].reverse();
         }
         // Lowest address; the whole range must sit in one 32 KiB mirror of
-        // internal work RAM (and, for a push, hold no translated code), else
-        // the interpreter runs the instruction.
+        // internal work RAM, else the interpreter runs the instruction. So
+        // must a push when any page from its first up holds translated code
+        // (stacks sit above code, so one shift checks the whole range).
         let interp = self.cold_exit(self.insn_pending, insn.pc, Exit::Interp, self.prev_seq);
         let low = if pop { 0 } else { -4 * count as i32 };
         self.asm.emit(addi(A0, sp, low));
@@ -1796,12 +1797,9 @@ impl<'a> Translator<'a> {
         self.asm.branch(Cond::Ne, T2, ZERO, interp);
         if !pop {
             self.asm.emit(lw(T2, S0, off::IW_PAGES));
-            self.asm.emit(srli(T0, T0, 10));
-            self.asm.emit(bext(T0, T2, T0));
-            self.asm.branch(Cond::Ne, T0, ZERO, interp);
             self.asm.emit(srli(T0, T1, 10));
-            self.asm.emit(bext(T0, T2, T0));
-            self.asm.branch(Cond::Ne, T0, ZERO, interp);
+            self.asm.emit(srl(T2, T2, T0));
+            self.asm.branch(Cond::Ne, T2, ZERO, interp);
         }
         self.asm.emit(add(T1, T1, T3));
         for (index, &reg) in regs.iter().enumerate() {
@@ -1813,8 +1811,10 @@ impl<'a> Translator<'a> {
         }
         let n_cost = u32::from(self.timing[3][1][0]);
         let s_cost = u32::from(self.timing[3][1][1]);
+        // Left pending: the next flush or call subtracts it. The inline
+        // path calls no helper, so a push has no status to check.
         self.worst += self.max_cost[1] * count;
-        self.sub_cycles(n_cost + s_cost * (count - 1));
+        self.pending += n_cost + s_cost * (count - 1);
         if pop {
             self.asm.addi_any(sp, sp, 4 * count as i32, T0);
             self.cost(1);
@@ -1824,7 +1824,6 @@ impl<'a> Translator<'a> {
             }
         } else {
             self.asm.addi_any(sp, sp, -4 * count as i32, T0);
-            self.status_check(insn.pc.wrapping_add(2), false);
         }
     }
 
