@@ -66,12 +66,11 @@ struct Block {
     words: Vec<u32>,
 }
 
-/// A patched direct branch: site address, its original first word, and
-/// the key of the block it now jumps to.
+/// A patched direct branch: site address and the key of the block it now
+/// jumps to. Unpatched, the site calls `Tramps::link_data`.
 #[derive(Clone, Copy)]
 struct Link {
     site: u32,
-    original: u32,
     target: u32,
     /// The block holding the site (debug ownership checks).
     #[cfg(debug_assertions)]
@@ -210,9 +209,7 @@ impl Runtime {
         let (link_data, exit_data, exit) = (asm.label(), asm.label(), asm.label());
         asm.bind(link_data);
         asm.emit(lw(T0, RA, 0));
-        asm.emit(lw(T2, RA, 4));
-        asm.emit(add(T2, T2, RA));
-        asm.emit(addi(T2, T2, 4));
+        asm.emit(addi(T2, RA, -8));
         asm.emit(addi(T1, ZERO, (super::Exit::Link as u32 | super::EXIT_SEQ) as i32));
         asm.jump(exit);
         asm.align();
@@ -425,6 +422,7 @@ impl Runtime {
             }
         }
         let code = &mut self.code;
+        let link_data = self.tramps.link_data;
         #[cfg(debug_assertions)]
         let owner = &self.owner;
         self.links.retain(|link| {
@@ -435,7 +433,7 @@ impl Runtime {
             if victims.contains(&link.target) {
                 #[cfg(debug_assertions)]
                 assert_eq!(owner[site / 4], link.source, "evict unpatch: site {:#x} now owned by {:#x}, link from {:#x}", link.site, owner[site / 4], link.source);
-                code.write(site, &[link.original, NOP]);
+                code.write(site, &rv::far_call(link.site, link_data));
                 code.publish(site, 8);
                 return false;
             }
@@ -761,11 +759,11 @@ impl Runtime {
             self.blocks.values().any(|b| (b.offset..b.offset + b.len).contains(&(offset as u32))),
             "link site {site:#x} is not in a live block"
         );
-        // An unpatched site still holds its jump to the exit stub.
-        let original = self.code.read(offset);
         #[cfg(debug_assertions)]
         {
-            assert_eq!(original & 0x7f, 0x6f, "site {site:#x} already patched ({original:#010x})");
+            // An unpatched site starts with `auipc ra`, a patched one `auipc t0`.
+            let first = self.code.read(offset);
+            assert_eq!(first & 0xfff, 0x097, "site {site:#x} already patched ({first:#010x})");
             assert_eq!(self.blocks.get(&target).map(|b| b.entry), Some(entry), "stale entry for {target:#x}");
             assert!(!self.links.iter().any(|l| l.site == site), "site {site:#x} linked twice");
         }
@@ -773,7 +771,6 @@ impl Runtime {
         let source = self.owner[offset / 4];
         self.links.push(Link {
             site,
-            original,
             target,
             #[cfg(debug_assertions)]
             source,
@@ -804,7 +801,7 @@ impl Runtime {
                 if let Some(offset) = self.code.offset_of(link.site) {
                     #[cfg(debug_assertions)]
                     assert_eq!(self.owner[offset / 4], link.source, "invalidate unpatch: site {:#x} now owned by {:#x}, link from {:#x}", link.site, self.owner[offset / 4], link.source);
-                    self.code.write(offset, &[link.original, NOP]);
+                    self.code.write(offset, &rv::far_call(link.site, self.tramps.link_data));
                     self.code.publish(offset, 8);
                 }
                 self.links.swap_remove(index);

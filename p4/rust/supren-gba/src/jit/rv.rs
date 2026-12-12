@@ -442,8 +442,6 @@ enum FixKind {
     Jal(Reg),
     /// `auipc rd`/`addi rd, rd`: the label's address.
     Addr(Reg),
-    /// A data word: the label's address minus the word's own.
-    Offset,
 }
 
 #[derive(Clone, Copy)]
@@ -575,16 +573,6 @@ impl Asm {
         self.emit_full(0);
     }
 
-    /// A jump to `target` that the runtime may replace with a two-word far
-    /// jump: two full-size words, 4-byte aligned. Returns its label.
-    pub fn patchable_jump(&mut self, target: Label) -> Label {
-        self.align();
-        let site = self.here();
-        self.jump(target);
-        self.emit_full(NOP);
-        site
-    }
-
     /// `rd` = exec address of `label` (two words).
     pub fn la(&mut self, rd: Reg, target: Label) {
         let (section, index) = self.pos();
@@ -593,12 +581,6 @@ impl Asm {
         self.emit_full(0);
     }
 
-    /// A data word holding `target`'s address relative to the word.
-    pub fn offset_word(&mut self, target: Label) {
-        let (section, index) = self.pos();
-        self.fixups.push(Fixup { section, index, label: target, kind: FixKind::Offset });
-        self.emit_full(0);
-    }
 
     /// Final word index of a bound, 4-byte aligned label (valid after
     /// `finish`).
@@ -692,7 +674,6 @@ impl Asm {
                     self.patch((fix.section, fix.index + 2), addi(rd, rd, lo));
                     auipc(rd, hi)
                 }
-                FixKind::Offset => offset as u32,
             };
             self.patch(at, word);
         }
@@ -744,6 +725,12 @@ pub fn relocate(words: &mut [u32], calls: &[(usize, u32)], base: u32) {
         words[index] = auipc(scratch, hi);
         words[index + 1] = jalr(link, scratch, lo);
     }
+}
+
+/// Encode a two-word `auipc ra`/`jalr ra` call from `pc` to `target`.
+pub fn far_call(pc: u32, target: u32) -> [u32; 2] {
+    let (hi, lo) = hi_lo(target.wrapping_sub(pc));
+    [auipc(RA, hi), jalr(RA, RA, lo)]
 }
 
 /// Encode a two-word `auipc t0`/`jalr zero` jump from `pc` to `target`.

@@ -30,9 +30,8 @@ pub trait Guest {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Tramps {
     pub exit: u32,
-    /// `exit` with its arguments in the two words after the call (RA):
-    /// r15 and info, or (`link_data`) the target key and the link site
-    /// relative to the second word.
+    /// `exit` with its arguments in the words after the call (RA): r15 and
+    /// info, or (`link_data`, called from a link site) the target key.
     pub exit_data: u32,
     pub link_data: u32,
     pub shared_load: [[u32; 2]; super::LOAD_KINDS],
@@ -701,18 +700,15 @@ impl<'a> Translator<'a> {
         self.link_key(key(target, self.thumb));
     }
 
+    /// The site calls `link_data` with the key in the word after it;
+    /// linking turns the call into a jump to the target block.
     fn link_key(&mut self, target_key: u32) {
-        let stub = self.asm.label();
-        let site = self.asm.patchable_jump(stub);
-        self.sites.push((site, target_key));
-        let saved = self.asm.section;
-        self.asm.section = Section::Cold;
+        let site = self.asm.label();
         self.asm.align();
-        self.asm.bind(stub);
+        self.asm.bind(site);
         self.asm.far(RA, RA, self.tramps.link_data);
         self.asm.emit_full(target_key);
-        self.asm.offset_word(site);
-        self.asm.section = saved;
+        self.sites.push((site, target_key));
     }
 
     /// Flush and jump through the dispatcher with the target key in A0.
