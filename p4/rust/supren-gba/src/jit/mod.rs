@@ -20,6 +20,7 @@ pub mod background;
 pub mod code;
 #[cfg(not(target_arch = "riscv32"))]
 pub mod emu;
+mod map;
 pub mod rv;
 pub mod runtime;
 pub mod translate;

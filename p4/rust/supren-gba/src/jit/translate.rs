@@ -397,6 +397,8 @@ pub struct Translator<'a> {
     guest: &'a dyn Guest,
     tramps: Tramps,
     timing: [[[u8; 2]; 2]; 16],
+    /// Highest access cost (halfword, word) for `worst`: exact mode only,
+    /// set on its first block.
     max_cost: [u32; 2],
     asm: Asm,
     thumb: bool,
@@ -443,19 +445,11 @@ impl<'a> Translator<'a> {
 
     pub fn new(guest: &'a dyn Guest, tramps: Tramps) -> Self {
         let timing = *guest.timing();
-        let mut max_cost = [0u32; 2];
-        for region in &timing {
-            for (word, costs) in region.iter().enumerate() {
-                for &cost in costs {
-                    max_cost[word] = max_cost[word].max(u32::from(cost));
-                }
-            }
-        }
         Self {
             guest,
             tramps,
             timing,
-            max_cost,
+            max_cost: [0; 2],
             asm: Asm::new(),
             thumb: false,
             checked: false,
@@ -487,6 +481,15 @@ impl<'a> Translator<'a> {
     fn translate_limited(&mut self, block_key: u32, base: u32, limit: usize, out: &mut Output) -> Result<(), Fail> {
         self.thumb = block_key & 1 != 0;
         let checked_only = block_key & CHECKED != 0;
+        if self.exact && self.max_cost == [0; 2] {
+            for region in &self.timing {
+                for (word, costs) in region.iter().enumerate() {
+                    for &cost in costs {
+                        self.max_cost[word] = self.max_cost[word].max(u32::from(cost));
+                    }
+                }
+            }
+        }
         let start = block_key & !1 & !CHECKED;
         let size = self.size();
         // Decode until control flow, an interpreter-only instruction, or the limit.
