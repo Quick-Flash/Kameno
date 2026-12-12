@@ -1006,47 +1006,18 @@ impl<'a> Translator<'a> {
         }
     }
 
-    /// Load from the address in A0 into `dst` (a guest register, A1 or A2).
-    /// Internal work RAM is inline; other memory goes through a shared
-    /// routine. A2 is preserved across it.
+    /// Load from the address in A0 into `dst` (a guest register, A1 or A2)
+    /// through a shared routine: a call is smaller than an inline path.
+    /// A2 is preserved across it.
     fn load(&mut self, kind: LoadKind, seq: bool, dst: Reg, _save: &[Reg]) {
-        let word = kind.word();
-        let align = match kind {
-            LoadKind::U16 | LoadKind::S16 => 2,
-            LoadKind::Word => 4,
-            _ => 1,
-        };
-        let mask_align = if kind == LoadKind::Raw32 { 4 } else { 1 };
-        let iw_cost = u32::from(self.timing[3][usize::from(word)][usize::from(seq)]);
-        self.worst += self.max_cost[usize::from(word)];
-        let other = self.asm.label();
-        let done = self.asm.label();
-
-        self.asm.emit(srli(T0, A0, 24));
-        self.asm.emit(addi(T1, T0, -3));
-        self.asm.branch(Cond::Ne, T1, ZERO, other);
-        if align > 1 {
-            self.asm.emit(andi(T1, A0, align - 1));
-            self.asm.branch(Cond::Ne, T1, ZERO, other);
-        }
-        self.ram_offset(15, mask_align);
-        self.asm.emit(add(T1, T1, T3));
-        self.asm.emit(Self::load_op(kind, dst, T1, 0));
-        self.sub_cycles(iw_cost);
-        self.asm.bind(done);
-
-        let saved = self.asm.section;
-        self.asm.section = Section::Cold;
-        self.asm.bind(other);
+        self.worst += self.max_cost[usize::from(kind.word())];
         self.asm.li(T2, self.pending);
         self.asm.far(RA, RA, self.tramps.shared_load[kind as usize][usize::from(seq)]);
         self.asm.mv(dst, A0);
-        self.asm.jump(done);
-        self.asm.section = saved;
     }
 
-    /// Shared routine for loads outside internal work RAM (and misaligned
-    /// ones): A0 = address, T2 = pending cycles; returns the value in A0.
+    /// Shared load routine: A0 = address, T2 = pending cycles; returns the
+    /// value in A0.
     /// Preserves A2 and guest registers.
     pub fn shared_load_routine(&mut self, kind: LoadKind, seq: bool) {
         let word = kind.word();
@@ -1056,15 +1027,30 @@ impl<'a> Translator<'a> {
             _ => 1,
         };
         let mask_align = if kind == LoadKind::Raw32 { 4 } else { 1 };
+        let iw_cost = u32::from(self.timing[3][usize::from(word)][usize::from(seq)]);
         let ew_cost = u32::from(self.timing[2][usize::from(word)][usize::from(seq)]);
         let rom_n = u32::from(self.timing[8][usize::from(word)][0]);
         let rom_s = u32::from(self.timing[8][usize::from(word)][1]);
+        let not_iw = self.asm.label();
         let not_ew = self.asm.label();
         let slow = self.asm.label();
         self.asm.section = Section::Hot;
         self.pending = 0;
 
         self.asm.emit(srli(T0, A0, 24));
+        self.asm.emit(addi(T1, T0, -3));
+        self.asm.branch(Cond::Ne, T1, ZERO, not_iw);
+        if align > 1 {
+            self.asm.emit(andi(T1, A0, align - 1));
+            self.asm.branch(Cond::Ne, T1, ZERO, slow);
+        }
+        self.ram_offset(15, mask_align);
+        self.asm.emit(add(T1, T1, T3));
+        self.asm.emit(Self::load_op(kind, A0, T1, 0));
+        self.sub_cycles(iw_cost);
+        self.asm.emit(jalr(ZERO, RA, 0));
+
+        self.asm.bind(not_iw);
         self.asm.emit(addi(T1, T0, -2));
         self.asm.branch(Cond::Ne, T1, ZERO, not_ew);
         if align > 1 {
@@ -1159,42 +1145,16 @@ impl<'a> Translator<'a> {
 
     /// Store `val` (a guest register, A1 or A2) to the address in A0. With
     /// `exit_after`, leave straight to `exit_after` when the helper reports
-    /// a status (single stores that end their instruction). Internal work
-    /// RAM without translated code is inline; the rest uses a shared routine.
+    /// a status (single stores that end their instruction). Goes through a
+    /// shared routine, like `load`.
     fn store(&mut self, width: usize, seq: bool, val: Reg, _save: &[Reg], exit_after: Option<Label>) {
-        let word = width == 2;
-        let align = 1u32 << width;
-        let iw_cost = u32::from(self.timing[3][usize::from(word)][usize::from(seq)]);
-        self.worst += self.max_cost[usize::from(word)];
-        let other = self.asm.label();
-        let done = self.asm.label();
-
-        self.asm.emit(srli(T0, A0, 24));
-        self.asm.emit(addi(T1, T0, -3));
-        self.asm.branch(Cond::Ne, T1, ZERO, other);
-        self.ram_offset(15, align);
-        self.asm.emit(lw(T2, S0, off::IW_PAGES));
-        self.asm.emit(srli(T0, T1, 10));
-        self.asm.emit(srl(T2, T2, T0));
-        self.asm.emit(andi(T2, T2, 1));
-        self.asm.branch(Cond::Ne, T2, ZERO, other);
-        self.asm.emit(add(T1, T1, T3));
-        self.asm.emit(Self::store_op(width, val));
-        self.effects();
-        self.sub_cycles(iw_cost);
-        self.asm.bind(done);
-
-        let saved = self.asm.section;
-        self.asm.section = Section::Cold;
-        self.asm.bind(other);
+        self.worst += self.max_cost[usize::from(width == 2)];
         self.asm.mv(A1, val);
         self.asm.li(T2, self.pending);
         self.asm.far(RA, RA, self.tramps.shared_store[width][usize::from(seq)]);
         if let Some(exit) = exit_after {
             self.asm.branch(Cond::Ne, A0, ZERO, exit);
         }
-        self.asm.jump(done);
-        self.asm.section = saved;
     }
 
     fn store_op(width: usize, val: Reg) -> u32 {
@@ -1205,9 +1165,8 @@ impl<'a> Translator<'a> {
         }
     }
 
-    /// Shared routine for stores the inline path doesn't take: A0 =
-    /// address, A1 = value, T2 = pending cycles; returns the helper status
-    /// (0 on the fast paths) in A0. Preserves A2 and guest registers.
+    /// Shared store routine: A0 = address, A1 = value, T2 = pending
+    /// cycles; returns the helper status (0 on the fast paths) in A0. Preserves A2 and guest registers.
     pub fn shared_store_routine(&mut self, width: usize, seq: bool) {
         let word = width == 2;
         let align = 1u32 << width;
