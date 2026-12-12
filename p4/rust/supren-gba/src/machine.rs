@@ -1131,6 +1131,21 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         if count == 0 || source < 0x0200_0000 || count > 0x40000 / width {
             return;
         }
+        // A fill of VRAM short of the mirror (scene changes clear all of
+        // it): in bulk, as `count` stores would.
+        let offset = destination & 0x1_ffff;
+        if fill && destination >> 24 == 6 && offset + count * width <= 0x1_8000 {
+            let value = if word {
+                self.load_32(source, NonSeq)
+            } else {
+                let half = u32::from(self.load_16(source, NonSeq));
+                half | half << 16
+            };
+            self.ticks += self.bus_cycles(destination, NonSeq, word) + (count - 1) * self.bus_cycles(destination, Seq, word);
+            self.effects = self.effects.wrapping_add(count);
+            self.video.fill_vram(offset, count * width, value);
+            return;
+        }
         let mut value = 0;
         for index in 0..count {
             let offset = index * width;
@@ -1210,6 +1225,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         } else {
             destination
         };
+        // Halfwords to VRAM short of the mirror (most graphics): read back
+        // and store there directly, with the same cycles and effects.
+        let vram = halfword_output && destination >> 24 == 6 && (destination & 0x1_ffff) + length <= 0x1_8000;
         let mut written = 0;
         let mut low = 0;
         while written < length {
@@ -1241,6 +1259,10 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                         encoded
                     } else if halfword_output && written & 1 != 0 && offset == 1 {
                         low
+                    } else if vram {
+                        let back = addr.wrapping_sub(offset);
+                        self.ticks += self.bus_cycles(back, Seq, false);
+                        self.video.vram_8(back & 0x1_ffff)
                     } else {
                         self.load_8(addr.wrapping_sub(offset), Seq)
                     };
@@ -1248,6 +1270,10 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                         self.store_8(addr, byte, Seq);
                     } else if written & 1 == 0 {
                         low = byte;
+                    } else if vram {
+                        self.ticks += self.bus_cycles(addr - 1, Seq, false);
+                        self.effects = self.effects.wrapping_add(1);
+                        self.video.write_vram((addr - 1) & 0x1_ffff, u16::from_le_bytes([low, byte]));
                     } else {
                         self.store_16(addr - 1, u16::from_le_bytes([low, byte]), Seq);
                     }

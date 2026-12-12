@@ -577,9 +577,14 @@ impl Gpu {
         }
     }
 
+    /// The byte of video RAM at `ofs` (below the mirrored top, 0x18000).
+    pub(crate) fn vram_8(&self, ofs: u32) -> u8 {
+        self.renderer.vram[ofs as usize]
+    }
+
     /// Store a halfword of video RAM at `ofs`, marking its page if it
     /// changes.
-    fn write_vram(&mut self, ofs: u32, value: u16) {
+    pub(crate) fn write_vram(&mut self, ofs: u32, value: u16) {
         if self.renderer.vram.read_16(ofs) != value {
             self.vram_dirty |= 1 << (ofs >> 10);
             self.picture_changed = true;
@@ -591,17 +596,30 @@ impl Gpu {
     /// top, 0x18000) with `value`'s little-endian bytes repeated, as that
     /// many writes of it would.
     pub(crate) fn fill_vram(&mut self, start: u32, bytes: u32, value: u32) {
-        let pattern = value.to_le_bytes();
+        // The byte for each offset modulo 4: offset `start` gets the first.
+        let pattern = value.rotate_left(8 * (start & 3)).to_le_bytes();
         let (start, end) = (start as usize, (start + bytes) as usize);
         let mut at = start;
         while at < end {
             let page_end = (((at >> 10) + 1) << 10).min(end);
             if let Some(run) = self.renderer.vram.get_mut(at..page_end) {
-                let base = at - start;
-                if run.iter().enumerate().any(|(i, &byte)| byte != pattern[(base + i) % 4]) {
-                    for (i, byte) in run.iter_mut().enumerate() {
-                        *byte = pattern[(base + i) % 4];
+                // Whole aligned words word by word (pages start aligned).
+                let changed = if at % 4 == 0 && run.len() % 4 == 0 {
+                    let changed = run.chunks_exact(4).any(|word| word != pattern);
+                    if changed {
+                        run.chunks_exact_mut(4).for_each(|word| word.copy_from_slice(&pattern));
                     }
+                    changed
+                } else {
+                    let changed = run.iter().enumerate().any(|(i, &byte)| byte != pattern[(at + i) % 4]);
+                    if changed {
+                        for (i, byte) in run.iter_mut().enumerate() {
+                            *byte = pattern[(at + i) % 4];
+                        }
+                    }
+                    changed
+                };
+                if changed {
                     self.vram_dirty |= 1 << (at >> 10);
                     self.picture_changed = true;
                 }
@@ -993,6 +1011,22 @@ mod tests {
         for renderer in [&a, &b] {
             assert_eq!(renderer.renderer.palette_ram.color(1), 0x1234);
             assert_eq!(renderer.renderer.palette_ram.color(2), 0x0567);
+        }
+    }
+
+    /// A fill leaves VRAM as the same halfword writes would, from any
+    /// halfword start and across page boundaries.
+    #[test]
+    fn fill_vram_matches_halfword_writes() {
+        for (start, bytes) in [(0, 0x800), (2, 0x7fc), (0x3fe, 6), (0x402, 2)] {
+            let (mut filled, mut written) = (Gpu::new(), Gpu::new());
+            filled.fill_vram(start, bytes, 0x5678_1234);
+            for at in (start..start + bytes).step_by(2) {
+                let half = if (at - start) % 4 == 0 { 0x1234 } else { 0x5678 };
+                written.write_vram(at, half);
+            }
+            assert!(filled.renderer.vram == written.renderer.vram, "start {start:#x} bytes {bytes:#x}");
+            assert_eq!(filled.vram_dirty, written.vram_dirty, "start {start:#x} bytes {bytes:#x}");
         }
     }
 }
