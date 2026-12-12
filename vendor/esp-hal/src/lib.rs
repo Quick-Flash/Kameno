@@ -872,18 +872,24 @@ pub fn init(config: Config) -> Peripherals {
 }
 
 /// Kameno patch: make code written at run time visible to instruction fetch
-/// (the GBA block translator). Writes the data caches back and invalidates
-/// both L1 instruction caches (and L2) over `addr..addr + size`, each under
-/// esp-hal's cross-core cache lock: the cores share the cache operation
-/// registers, so an unlocked operation can be lost to the other core's.
+/// (the GBA block translator). Writes the L1 data cache back and invalidates
+/// both L1 instruction caches over `addr..addr + size`, under esp-hal's
+/// cross-core cache lock: the cores share the cache operation registers, so
+/// an unlocked operation can be lost to the other core's. The L2 cache backs
+/// instruction and data fetches alike, so it needs neither.
 ///
 /// # Safety
 /// The range must be memory the caller owns.
 #[cfg(esp32p4)]
 #[doc(hidden)]
 pub unsafe fn kameno_sync_code(addr: u32, size: u32) {
-    unsafe {
-        crate::soc::cache_writeback_addr(addr, size);
-        crate::soc::cache_invalidate_icache_addr(addr, size);
+    unsafe extern "C" {
+        fn Cache_WriteBack_Addr(bus: u32, addr: u32, size: u32);
+        fn Cache_Invalidate_Addr(bus: u32, addr: u32, size: u32);
     }
+    use crate::soc::{CACHE_MAP_L1_DCACHE, CACHE_MAP_L1_ICACHE_0, CACHE_MAP_L1_ICACHE_1};
+    crate::soc::CACHE_SYNC_LOCK.lock(|| unsafe {
+        Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, addr, size);
+        Cache_Invalidate_Addr(CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1, addr, size);
+    });
 }
