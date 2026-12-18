@@ -1,0 +1,25 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "kameno-rescue"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+description = "Kameno rescue app (factory slot): installs a staged update from SD into ota_0, then boots it."
+
+[dependencies]
+app-image = { path = "../app-image" }
+platform-p4 = { path = "../platform-p4" }
+block-device-adapters = { workspace = true }
+embassy-futures = "0.1.2"
+embedded-fatfs = { workspace = true }
+embedded-io-async = "0.7.0"
+embedded-partitions = { workspace = true }
+esp-backtrace = { version = "0.21.0", features = ["esp32p4", "panic-handler", "println", "custom-pre-backtrace"] }
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
+esp-hal = { version = "~1.3.0", features = ["esp32p4", "unstable"] }
+log = { workspace = true }
+sha2 = { version = "0.10.9", default-features = false }
+static_cell = "2.1.1"

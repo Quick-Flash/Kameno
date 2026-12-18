@@ -1442,6 +1442,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "kameno-rescue"
+version = "0.1.0"
+dependencies = [
+ "app-image",
+ "block-device-adapters",
+ "embassy-futures",
+ "embedded-fatfs",
+ "embedded-io-async 0.7.0",
+ "embedded-partitions",
+ "esp-backtrace",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "log",
+ "platform-p4",
+ "sha2 0.10.9",
+ "static_cell",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -2,14 +2,18 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Partition table for Kameno on the 32 MB Waveshare ESP32-P4 7B (flashed by
-# the cargo runner, see .cargo/config.toml). "storage" holds the settings
-# (sequential-storage key-value map), same label and size as the ESP-IDF
-# build (subtype "undefined": espflash rejects the raw 0x40 IDF used).
-# 0x810000..0x2000000 is free; OTA slots (otadata + ota_0/ota_1) go
-# there later, converting "factory" to ota_0.
+# Partition table for Kameno on the 32 MB Waveshare ESP32-P4 7B. The rescue
+# app (kameno-rescue) is the factory app; Kameno runs from ota_0 (the cargo
+# runner flashes it there, see .cargo/config.toml). Blank otadata boots the
+# rescue app, which installs a staged update from SD and selects ota_0.
+# "storage" holds the settings (sequential-storage key-value map) at the
+# same offset as before the rescue slot existed, so they survive the change
+# (subtype "undefined": espflash rejects the raw 0x40 IDF used).
+# 0x112000..0x810000 is free.
 # Name,     Type, SubType,  Offset,    Size
 nvs,        data, nvs,      0x9000,    0x6000
 phy_init,   data, phy,      0xf000,    0x1000
-factory,    app,  factory,  0x10000,   0x800000
+factory,    app,  factory,  0x10000,   0x100000
+otadata,    data, ota,      0x110000,  0x2000
 storage,    data, undefined, 0x810000, 0x10000
+ota_0,      app,  ota_0,    0x820000,  0x800000

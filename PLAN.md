@@ -489,13 +489,67 @@ restarts the stream when TX goes idle. Listening check queued for the human.
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
 responsive. Basic functionality done.
 
+### 11. Updates from a phone
+
+Goal: a CI build reaches the frame without a PC. CI
+(`.github/workflows/ci.yml`) already publishes a `build-N` prerelease per
+push to `main`, with `kameno-update.bin` signed by the key in the
+`KAMENO_UPDATE_KEY` secret (private copy: `~/.config/supren/p4-update.key`;
+public half in `app-image/src/update_key.rs`). The app side (upload,
+`app_image::Verifier`, staging in `/UPDATE`, `update::after_boot`) is
+supren-p4 and already runs on `main`; the platform hooks in
+`platform-p4/src/ota.rs` are stubs, and there is no Rust rescue app yet.
+Design as the IDF build (`docs/esp32p4-port-plan.md`, "Wireless firmware
+updates"): a rescue app in the factory slot installs `/UPDATE/SUPREN.BIN`
+into `ota_0`.
+
+- [x] `[lead]` Flash layout: factory = rescue (1 MiB at `0x10000`),
+  otadata at `0x110000`, `storage` stays at `0x810000` so settings survive,
+  `ota_0` 8 MiB at `0x820000`. The cargo runner flashes Kameno to `ota_0`
+  (espflash `--target-app-partition`). Done when: the board boots Kameno
+  from `ota_0` with its settings intact.
+- [x] `[sonnet]` `platform-p4/src/ota.rs`: `update_capacity` (size of
+  `ota_0` from the partition table, `esp-bootloader-esp-idf`),
+  `read_running`, `restart_into_rescue` (otadata selects factory, then
+  reset). Done when: the `update-selftest` build stages itself and restarts.
+- [x] `[lead]` `kameno-rescue`: esp-hal binary for the factory slot, porting
+  `supren-rescue` off IDF/newlib (SD through `platform-p4` `sd`, FAT,
+  `app_image::Verifier`, flash write and otadata through
+  `esp-bootloader-esp-idf`, slot SHA-256 check, then select `ota_0`). Done
+  when: a CI release's `kameno-update.bin` staged on SD installs, `PENDING`
+  becomes `DONE`, and Kameno logs that the installed firmware booted.
+
+✅ 2026-12-17: one-time move with `espflash flash --partition-table
+kameno-p4/partitions.csv --target-app-partition factory --erase-parts
+otadata` (rescue), then `cargo run`/espflash to `ota_0`; settings kept
+(backup in `~/kameno-settings-backup-2026-12-17.bin`). A signed build sent
+with `protocol_ping.py PORT upload kameno-update.bin` over USB: staged,
+rescue installed and verified it in ~14 s, Kameno booted and removed the
+staged file. An unsigned image is refused at upload ("Unsigned"). The
+flash driver is shared between settings and OTA (`storage::with_flash`,
+a spin flag, not a critical section). Rescue is 335 KiB of its 1 MiB.
+- [ ] `[sonnet]` Phone upload over USB-C OTG to the board's USB port: the
+  supren-p4 upload request over the USB-Serial-JTAG protocol link, plus an
+  Android sender (small app, or a web page if Android Chrome's Web Serial
+  or WebUSB reaches USB-Serial-JTAG: check first). Done when: a phone sends
+  a release file and the frame installs it.
+- [ ] `[lead]` After Wi-Fi (Later 3): the phone app checks GitHub releases
+  (as Roamlog's `src/updates.rs`) and pushes the file to the frame over the
+  LAN, so the frame needs no TLS. The frame checking GitHub itself (HTTPS on
+  the device) comes after.
+
+**Milestone:** `[HUMAN]` copy `kameno-update.bin` from the newest GitHub
+release onto the SD card as `/UPDATE/SUPREN.BIN` with an empty
+`/UPDATE/PENDING`, reboot: the frame runs that build. Then the same from a
+phone over USB.
+
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.
 2. ~~Hardware JPEG decode driver.~~ Done 2026-12-10: ~65 ms per 2 MP photo
    (software ~1.5 s); progressive/grayscale still go to software.
 3. Wi-Fi/BLE: ESP-Hosted (C) under Embassy over a Rust SDIO host. Brings
    back wireless upload, the companion app, BLE gamepads and OTA.
-4. Rescue app and OTA in Rust.
+4. ~~Rescue app and OTA in Rust.~~ Now step 11.
 5. Delete `p4/firmware` (ESP-IDF, FreeRTOS, the C shim) and
    `platform-idf` once `platform-p4` covers them. Prune the inherited
    RP2350 radio code; rename the remaining `supren` crates and files.
