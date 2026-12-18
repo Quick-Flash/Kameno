@@ -1,0 +1,101 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Kameno firmware (p4/rust): host tests and the ESP32-P4 build on every push;
+# on main, a signed update file published as a GitHub prerelease.
+name: Firmware checks and releases
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: p4/rust
+env:
+  ESPFLASH_VERSION: v4.7.0
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      # rust-toolchain.toml picks the nightly, rust-src and the RISC-V target.
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: p4/rust
+      - name: Host tests
+        run: >
+          cargo test --locked --target x86_64-unknown-linux-gnu
+          -p app-image -p image-meta -p frame-settings -p frame-ui -p frame-beacon
+          -p hid-gamepad -p supren-gba -p supren-pico8 -p update-sign
+      - name: Build firmware
+        run: cargo kameno --locked
+      - name: Install espflash
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/espflash.zip" "https://github.com/esp-rs/espflash/releases/download/$ESPFLASH_VERSION/espflash-x86_64-unknown-linux-gnu.zip"
+          unzip -o "$RUNNER_TEMP/espflash.zip" -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: App image
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          espflash save-image --chip esp32p4 --flash-mode qio --flash-freq 80mhz \
+            target/riscv32imafc-unknown-none-elf/release/kameno-p4 dist/kameno.bin
+          cp target/riscv32imafc-unknown-none-elf/release/kameno-p4 dist/kameno-p4.elf
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firmware
+          path: p4/rust/dist/*
+          if-no-files-found: error
+
+  release:
+    needs: firmware
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: p4/rust
+          key: release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firmware
+          path: p4/rust/dist
+      - name: Sign update file
+        env:
+          UPDATE_KEY: ${{ secrets.KAMENO_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$UPDATE_KEY" || { echo '::error::Set the KAMENO_UPDATE_KEY secret (base64 of the update-sign key) before releasing'; exit 1; }
+          printf '%s' "$UPDATE_KEY" | base64 --decode > "$RUNNER_TEMP/update.key"
+          chmod 600 "$RUNNER_TEMP/update.key"
+          SUPREN_UPDATE_KEY="$RUNNER_TEMP/update.key" cargo run --locked --target x86_64-unknown-linux-gnu -p update-sign -- \
+            sign dist/kameno.bin dist/kameno-update.bin
+          rm -f "$RUNNER_TEMP/update.key"
+          (cd dist && sha256sum kameno.bin kameno-update.bin kameno-p4.elf > SHA256SUMS)
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          build="$(git rev-list --count HEAD)"
+          tag="build-${build}"
+          printf 'Automatic ESP32-P4 build %s from %s.\n\nkameno-update.bin: signed update file (stage on SD as /UPDATE/SUPREN.BIN).\nkameno.bin: app image for espflash (USB).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Kameno build ${build}" --notes-file notes.md --prerelease
