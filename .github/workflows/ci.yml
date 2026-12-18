@@ -63,6 +63,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+    outputs:
+      released: ${{ steps.publish.outputs.released }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -95,21 +97,29 @@ jobs:
           path: p4/rust/dist/kameno-update.bin
           if-no-files-found: error
       - name: Publish prerelease
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Release only the newest commit. Tagging an older one after a newer
+          # commit changed this workflow is refused (HTTP 403: the token may
+          # not write workflow files), and a superseded build is not wanted.
+          head="$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)"
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "Superseded by $head; not released."; exit 0; fi
           build="$(git rev-list --count HEAD)"
           tag="build-${build}"
           printf 'Automatic ESP32-P4 build %s from %s.\n\nkameno-update.bin: signed update file; send it with p4/tools/protocol_ping.py PORT upload kameno-update.bin.\nkameno.bin: app image for espflash (USB, --target-app-partition ota_0).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
           gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Kameno build ${build}" --notes-file notes.md --prerelease
+          echo "released=true" >> "$GITHUB_OUTPUT"
 
   # The phone updater (p4/updater) and the newest signed build, on GitHub
   # Pages: one origin, so the page can fetch the file (release downloads
   # send no CORS headers).
   pages:
     needs: release
+    if: needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

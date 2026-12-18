@@ -124,11 +124,22 @@ async function openSerial() {
   };
 }
 
-/** Frames from the link, one at a time, with a timeout. */
+/** Frames from the link, one at a time, with a timeout. A read is always in
+    flight: the frame drops its replies if the host stops reading for 50 ms. */
 function framer(link) {
   let buf = [];
-  let pending = null;
-  return async function next(ms) {
+  let wake = null;
+  let failed = null;
+  let open = true;
+  (async () => {
+    while (open) {
+      let got;
+      try { got = await link.read(); } catch (e) { failed = e; return; }
+      buf.push(...got);
+      if (wake) wake();
+    }
+  })();
+  async function next(ms) {
     const deadline = Date.now() + ms;
     for (;;) {
       const end = buf.indexOf(0);
@@ -141,20 +152,20 @@ function framer(link) {
         if (crc16(body) !== (data[data.length - 2] | data[data.length - 1] << 8)) continue;
         return { type: body[0], payload: body.slice(4, 4 + (body[2] | body[3] << 8)) };
       }
+      if (failed) throw failed;
       const left = deadline - Date.now();
       if (left <= 0) throw new Error("the frame did not answer");
-      pending ??= link.read();
-      const got = await Promise.race([pending, new Promise((r) => setTimeout(() => r(null), left))]);
-      if (got === null) continue;
-      pending = null;
-      buf.push(...got);
+      await new Promise((r) => { wake = r; setTimeout(r, left); });
+      wake = null;
     }
-  };
+  }
+  next.stop = () => { open = false; };
+  return next;
 }
 
 async function update() {
   $("go").disabled = true;
-  let link;
+  let link, next;
   try {
     const image = new Uint8Array(await (await fetch("kameno-update.bin", { cache: "no-store" })).arrayBuffer());
     const android = /Android/i.test(navigator.userAgent);
@@ -164,7 +175,7 @@ async function update() {
     } else {
       link = await openSerial();
     }
-    const next = framer(link);
+    next = framer(link);
     // The first request after a boot sometimes goes unanswered: ask twice.
     let hello = false;
     for (let i = 0; i < 3 && !hello; i++) {
@@ -194,6 +205,7 @@ async function update() {
   } catch (e) {
     log("Failed: " + e.message);
   } finally {
+    next?.stop();
     if (link) await link.close();
     $("go").disabled = false;
   }

@@ -3,7 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Host protocol link over USB-Serial-JTAG (the board's "USB" port, GPIO24
-//! D- / GPIO25 D+). Async read and write. The controller drops output when
+//! D- / GPIO25 D+). Async read and write.
+//!
+//! The FIFO is one register (`EP1`) for both directions. A read on one core
+//! and a write on the other at the same moment ended in a store access fault
+//! on `EP1` (seen while a WebUSB host streamed an upload), so every FIFO
+//! access takes [`fifo`], and the halves poll the FIFO state on a timer
+//! instead of esp-hal's interrupt futures (whose FIFO access would be
+//! outside the lock). The controller drops output when
 //! no host reads it, so a write that stalls for [`WRITE_TIMEOUT`] drops its
 //! data and later writes are dropped at once until the host sends a byte
 //! again.
@@ -12,7 +19,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use embassy_time::{Duration, with_timeout};
+use embassy_time::{Duration, Instant, Timer};
 use esp_hal::Async;
 use esp_hal::peripherals::{GPIO24, GPIO25, USB_DEVICE};
 use esp_hal::usb::usb_serial_jtag::{Config, UsbSerialJtag, UsbSerialJtagRx, UsbSerialJtagTx};
@@ -30,6 +37,13 @@ static RX: Mutex<CriticalSectionRawMutex, Option<Half<UsbSerialJtagRx<'static, A
 static TX: Mutex<CriticalSectionRawMutex, Option<Half<UsbSerialJtagTx<'static, Async>>>> = Mutex::new(None);
 /// A write timed out and the host has not sent anything since.
 static STALLED: AtomicBool = AtomicBool::new(false);
+/// How often the halves check the FIFO while waiting.
+const POLL: Duration = Duration::from_micros(250);
+
+/// Run `f` with no other FIFO access on either core.
+fn fifo<R>(f: impl FnOnce() -> R) -> R {
+    critical_section::with(|_| f())
+}
 
 /// Take the peripheral and split it into the read and write halves.
 pub(crate) fn install(usb: USB_DEVICE<'static>, dp: GPIO25<'static>, dm: GPIO24<'static>) {
@@ -58,14 +72,18 @@ pub fn cdc_init() -> i32 {
 
 /// Wait for bytes from the host. Cancellation safe. Returns 0 only if `buf` is empty.
 pub async fn read(buf: &mut [u8]) -> usize {
+    if buf.is_empty() {
+        return 0;
+    }
     let mut guard = RX.lock().await;
     let Some(Half(rx)) = guard.as_mut() else { return core::future::pending().await };
-    match rx.read_async(buf).await {
-        Ok(n) => {
+    loop {
+        let n = fifo(|| rx.read_buffered(buf).unwrap_or(0));
+        if n > 0 {
             STALLED.store(false, Ordering::Relaxed);
-            n
+            return n;
         }
-        Err(_) => 0,
+        Timer::after(POLL).await;
     }
 }
 
@@ -76,15 +94,20 @@ pub async fn write_all(mut data: &[u8]) {
     }
     let mut guard = TX.lock().await;
     let Some(Half(tx)) = guard.as_mut() else { return };
+    let mut waiting_since = Instant::now();
     while !data.is_empty() {
-        match with_timeout(WRITE_TIMEOUT, tx.write_async(data)).await {
-            Ok(Ok(n)) => data = data.get(n..).unwrap_or(&[]),
-            _ => {
-                STALLED.store(true, Ordering::Relaxed);
-                return;
-            }
+        let n = fifo(|| if tx.write_ready() { tx.write(data).unwrap_or(0) } else { 0 });
+        if n > 0 {
+            data = data.get(n..).unwrap_or(&[]);
+            waiting_since = Instant::now();
+            continue;
         }
+        if waiting_since.elapsed() > WRITE_TIMEOUT {
+            STALLED.store(true, Ordering::Relaxed);
+            return;
+        }
+        Timer::after(POLL).await;
     }
     // Send a partial packet without waiting for the host to take it.
-    tx.try_flush();
+    fifo(|| tx.try_flush());
 }
