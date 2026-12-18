@@ -175,8 +175,12 @@ gameplay); per-task CPU with `p4/tools/protocol_ping.py <port> tasks`.
 
 ## Open items
 
-- [ ] **Step 0: pick a git host** and add it as a remote. Skipped for now
-  by choice; commits stay local.
+- [ ] **Step 11: update the frame from your phone** (a few minutes).
+  Connect an Android phone to the frame's **USB** port (USB-C OTG cable),
+  open <https://quick-flash.github.io/Kameno/> in Chrome, tap **Update
+  frame** and pick the Espressif device. Done when the page says "Sent"
+  and the frame restarts within about 30 s with the photo frame back. If
+  it fails, tell me the page's last line.
 - [ ] **Copy the factory flash backup somewhere safe.**
   `p4-backup/waveshare7b-factory.bin` (32 MB, not in git). See
   `p4-backup/README.md` for its hash and how to restore it.

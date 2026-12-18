@@ -528,7 +528,7 @@ rescue installed and verified it in ~14 s, Kameno booted and removed the
 staged file. An unsigned image is refused at upload ("Unsigned"). The
 flash driver is shared between settings and OTA (`storage::with_flash`,
 a spin flag, not a critical section). Rescue is 335 KiB of its 1 MiB.
-- [ ] `[sonnet]` Phone upload over USB-C OTG to the board's USB port: the
+- [x] `[sonnet]` Phone upload over USB-C OTG to the board's USB port: the
   supren-p4 upload request over the USB-Serial-JTAG protocol link, plus an
   Android sender (small app, or a web page if Android Chrome's Web Serial
   or WebUSB reaches USB-Serial-JTAG: check first). Done when: a phone sends
@@ -539,23 +539,33 @@ a spin flag, not a critical section). Rescue is 335 KiB of its 1 MiB.
   (release downloads send no CORS headers, so the file sits next to the
   page). WebUSB on Android (Chrome has no wired Web Serial there), Web
   Serial on desktop. Its frames match `protocol_ping.py` byte for byte.
-  Not yet tried from a phone (`[HUMAN]`).
-- [ ] `[lead]` After Wi-Fi (Later 3): the phone app checks GitHub releases
-  (as Roamlog's `src/updates.rs`) and pushes the file to the frame over the
-  LAN, so the frame needs no TLS. The frame checking GitHub itself (HTTPS on
-  the device) comes after.
 
-**Milestone:** `[HUMAN]` copy `kameno-update.bin` from the newest GitHub
-release onto the SD card as `/UPDATE/SUPREN.BIN` with an empty
-`/UPDATE/PENDING`, reboot: the frame runs that build. Then the same from a
-phone over USB.
+  ✅ 2026-12-17 (PC part): the page's own script, run under Node with
+  node-usb's WebUSB API (the API Android Chrome has), installed builds
+  over USB 6 times in a row, ~9-16 s per upload. Two bugs found on the
+  way: the page let the frame's replies wait while it wrote (the frame
+  drops replies after 50 ms unread), so it now keeps a read in flight;
+  and the frame crashed (store access fault on the USB FIFO register,
+  core 1) when a read and a write hit the FIFO from both cores at once,
+  so `platform-p4/src/usb.rs` now does every FIFO access under one lock
+  and polls instead of using esp-hal's interrupt futures. The phone
+  itself is the milestone below.
+
+**Milestone:** `[HUMAN]` open <https://quick-flash.github.io/Kameno/> in
+Chrome on an Android phone connected to the frame's USB port, tap Update
+frame: the frame installs the newest build (HUMAN-QUEUE.md). Updates over
+Wi-Fi moved to Later 3, which they need.
 
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.
 2. ~~Hardware JPEG decode driver.~~ Done 2026-12-10: ~65 ms per 2 MP photo
    (software ~1.5 s); progressive/grayscale still go to software.
 3. Wi-Fi/BLE: ESP-Hosted (C) under Embassy over a Rust SDIO host. Brings
-   back wireless upload, the companion app, BLE gamepads and OTA.
+   back wireless upload, the companion app, BLE gamepads and OTA. Then
+   updates without a cable: the updater page or a phone app checks GitHub
+   releases (as Roamlog's `src/updates.rs`) and sends the file to the frame
+   over the LAN with the same upload request, so the frame needs no TLS;
+   the frame checking GitHub itself (HTTPS on the device) comes after.
 4. ~~Rescue app and OTA in Rust.~~ Now step 11.
 5. Delete `p4/firmware` (ESP-IDF, FreeRTOS, the C shim) and
    `platform-idf` once `platform-p4` covers them. Prune the inherited
