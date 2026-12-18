@@ -36,7 +36,7 @@ jobs:
           -p app-image -p image-meta -p frame-settings -p frame-ui -p frame-beacon
           -p hid-gamepad -p supren-gba -p supren-pico8 -p update-sign
       - name: Build firmware
-        run: cargo kameno --locked
+        run: cargo kameno --locked && cargo rescue --locked
       - name: Install espflash
         run: |
           set -euo pipefail
@@ -97,5 +97,5 @@ jobs:
           set -euo pipefail
           build="$(git rev-list --count HEAD)"
           tag="build-${build}"
-          printf 'Automatic ESP32-P4 build %s from %s.\n\nkameno-update.bin: signed update file (stage on SD as /UPDATE/SUPREN.BIN).\nkameno.bin: app image for espflash (USB).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
+          printf 'Automatic ESP32-P4 build %s from %s.\n\nkameno-update.bin: signed update file; send it with p4/tools/protocol_ping.py PORT upload kameno-update.bin.\nkameno.bin: app image for espflash (USB, --target-app-partition ota_0).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
           gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Kameno build ${build}" --notes-file notes.md --prerelease
