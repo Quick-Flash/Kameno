@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- Kameno updater: sends the newest signed build (kameno-update.bin, put
+     next to this page by CI) to the frame over USB, with the same
+     FileUpload frames as p4/tools/protocol_ping.py. Android Chrome uses
+     WebUSB (Chrome has no wired Web Serial there); desktop Chrome uses Web
+     Serial, since the OS's serial driver holds the device from WebUSB. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kameno updater</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 32rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  button { font-size: 1.1rem; padding: 0.8rem 1.4rem; border-radius: 0.5rem; width: 100%; }
+  progress { width: 100%; height: 1.2rem; }
+  #log { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<h1>Kameno updater</h1>
+<p id="build">Looking for the newest build…</p>
+<ol>
+  <li>Connect the phone to the frame's <b>USB</b> port (USB-C OTG cable).</li>
+  <li>Tap <b>Update frame</b> and pick the Espressif device.</li>
+  <li>Leave the cable in until the frame restarts (about 30 s after sending).</li>
+</ol>
+<button id="go" disabled>Update frame</button>
+<p><progress id="bar" value="0" max="1"></progress></p>
+<div id="log"></div>
+<script>
+"use strict";
+const ESPRESSIF = 0x303a;
+const HELLO_REQ = 0x01, HELLO_RESP = 0x02, UPLOAD_REQ = 0xbd, UPLOAD_RESP = 0xbe;
+const NAME = new TextEncoder().encode("kameno-update.bin");
+const WINDOW = 6;
+const $ = (id) => document.getElementById(id);
+const log = (text) => { $("log").textContent += text + "\n"; };
+
+function crc16(data) {
+  let crc = 0xffff;
+  for (const b of data) {
+    crc ^= b << 8;
+    for (let i = 0; i < 8; i++) crc = ((crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1) & 0xffff;
+  }
+  return crc;
+}
+
+function cobsEncode(data) {
+  const out = [];
+  let block = [];
+  for (const b of data) {
+    if (b === 0) { out.push(block.length + 1, ...block); block = []; }
+    else {
+      block.push(b);
+      if (block.length === 254) { out.push(255, ...block); block = []; }
+    }
+  }
+  out.push(block.length + 1, ...block);
+  return out;
+}
+
+function cobsDecode(data) {
+  const out = [];
+  let i = 0;
+  while (i < data.length) {
+    const code = data[i];
+    out.push(...data.slice(i + 1, i + code));
+    i += code;
+    if (code !== 0xff && i < data.length) out.push(0);
+  }
+  return out;
+}
+
+function frame(type, seq, payload) {
+  const body = [type, seq, payload.length & 0xff, payload.length >> 8, ...payload];
+  const crc = crc16(body);
+  return new Uint8Array([...cobsEncode([...body, crc & 0xff, crc >> 8]), 0]);
+}
+
+function varint(value) {
+  const out = [];
+  do {
+    const b = value & 0x7f;
+    value = Math.floor(value / 128);
+    out.push(b | (value ? 0x80 : 0));
+  } while (value);
+  return out;
+}
+
+/** WebUSB: the CDC data interface's bulk endpoints. No line-state requests:
+    DTR/RTS changes can reset the chip on its USB-Serial-JTAG port. */
+async function openUsb() {
+  const dev = await navigator.usb.requestDevice({ filters: [{ vendorId: ESPRESSIF }] });
+  await dev.open();
+  if (!dev.configuration) await dev.selectConfiguration(1);
+  for (const iface of dev.configuration.interfaces) {
+    const alt = iface.alternates[0];
+    if (alt.interfaceClass !== 0x0a) continue;
+    const ep = (dir) => alt.endpoints.find((e) => e.direction === dir && e.type === "bulk");
+    await dev.claimInterface(iface.interfaceNumber);
+    const inEp = ep("in").endpointNumber, outEp = ep("out").endpointNumber;
+    return {
+      write: (bytes) => dev.transferOut(outEp, bytes),
+      read: async () => new Uint8Array((await dev.transferIn(inEp, 512)).data.buffer),
+      close: () => dev.close().catch(() => {}),
+    };
+  }
+  throw new Error("no serial data interface on this device");
+}
+
+async function openSerial() {
+  const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: ESPRESSIF }] });
+  await port.open({ baudRate: 115200 });
+  const writer = port.writable.getWriter();
+  const reader = port.readable.getReader();
+  return {
+    write: (bytes) => writer.write(bytes),
+    read: async () => (await reader.read()).value ?? new Uint8Array(),
+    close: async () => { reader.releaseLock(); writer.releaseLock(); await port.close().catch(() => {}); },
+  };
+}
+
+/** Frames from the link, one at a time, with a timeout. */
+function framer(link) {
+  let buf = [];
+  let pending = null;
+  return async function next(ms) {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const end = buf.indexOf(0);
+      if (end >= 0) {
+        const raw = buf.slice(0, end);
+        buf = buf.slice(end + 1);
+        if (!raw.length) continue;
+        const data = cobsDecode(raw);
+        const body = data.slice(0, -2);
+        if (crc16(body) !== (data[data.length - 2] | data[data.length - 1] << 8)) continue;
+        return { type: body[0], payload: body.slice(4, 4 + (body[2] | body[3] << 8)) };
+      }
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error("the frame did not answer");
+      pending ??= link.read();
+      const got = await Promise.race([pending, new Promise((r) => setTimeout(() => r(null), left))]);
+      if (got === null) continue;
+      pending = null;
+      buf.push(...got);
+    }
+  };
+}
+
+async function update() {
+  $("go").disabled = true;
+  let link;
+  try {
+    const image = new Uint8Array(await (await fetch("kameno-update.bin", { cache: "no-store" })).arrayBuffer());
+    const android = /Android/i.test(navigator.userAgent);
+    if (android || !("serial" in navigator)) {
+      if (!("usb" in navigator)) throw new Error("this browser has no WebUSB or Web Serial: use Chrome");
+      link = await openUsb();
+    } else {
+      link = await openSerial();
+    }
+    const next = framer(link);
+    // The first request after a boot sometimes goes unanswered: ask twice.
+    let hello = false;
+    for (let i = 0; i < 3 && !hello; i++) {
+      await link.write(frame(HELLO_REQ, i, []));
+      try { hello = (await next(3000)).type === HELLO_RESP; } catch { /* retry */ }
+    }
+    if (!hello) throw new Error("no answer from the frame: is it on, and on the USB port?");
+    log(`Sending ${image.length} bytes…`);
+    const room = 248 - (1 + NAME.length + 5 + 5 + 2);
+    const outstanding = [];
+    let sent = 0, acked = 0, seq = 0;
+    while (acked < image.length) {
+      while (sent < image.length && outstanding.length < WINDOW) {
+        const chunk = image.subarray(sent, sent + room);
+        const body = [...varint(NAME.length), ...NAME, ...varint(image.length), ...varint(sent), ...varint(chunk.length), ...chunk];
+        await link.write(frame(UPLOAD_REQ, seq, body));
+        outstanding.push(chunk.length);
+        sent += chunk.length;
+        seq = (seq + 1) & 0xff;
+      }
+      const reply = await next(10000);
+      if (reply.type !== UPLOAD_RESP) throw new Error(`the frame refused the file at byte ${acked} (signature or size?)`);
+      acked += outstanding.shift();
+      $("bar").value = acked / image.length;
+    }
+    log("Sent. The frame checks the file, restarts and installs it; it shows the photo frame again when done.");
+  } catch (e) {
+    log("Failed: " + e.message);
+  } finally {
+    if (link) await link.close();
+    $("go").disabled = false;
+  }
+}
+
+fetch("build.json", { cache: "no-store" })
+  .then((r) => r.json())
+  .then((b) => {
+    $("build").textContent = `Newest build: ${b.build} (${b.commit.slice(0, 7)}, ${b.date}).`;
+    $("go").disabled = false;
+  })
+  .catch(() => { $("build").textContent = "No build found next to this page."; });
+$("go").onclick = update;
+</script>
+</body>
+</html>
