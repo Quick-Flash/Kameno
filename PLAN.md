@@ -533,6 +533,13 @@ a spin flag, not a critical section). Rescue is 335 KiB of its 1 MiB.
   Android sender (small app, or a web page if Android Chrome's Web Serial
   or WebUSB reaches USB-Serial-JTAG: check first). Done when: a phone sends
   a release file and the frame installs it.
+
+  Written 2026-12-17: `p4/updater/index.html`, deployed by CI to
+  <https://quick-flash.github.io/Kameno/> with the newest signed build
+  (release downloads send no CORS headers, so the file sits next to the
+  page). WebUSB on Android (Chrome has no wired Web Serial there), Web
+  Serial on desktop. Its frames match `protocol_ping.py` byte for byte.
+  Not yet tried from a phone (`[HUMAN]`).
 - [ ] `[lead]` After Wi-Fi (Later 3): the phone app checks GitHub releases
   (as Roamlog's `src/updates.rs`) and pushes the file to the frame over the
   LAN, so the frame needs no TLS. The frame checking GitHub itself (HTTPS on
