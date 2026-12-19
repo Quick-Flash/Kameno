@@ -40,7 +40,7 @@ use core::{
 
 use embassy_sync::{mutex::MutexGuard, waitqueue::WakerRegistration};
 use esp_sync::{NonReentrantMutex, RawMutex};
-use portable_atomic::AtomicBool;
+use portable_atomic::{AtomicBool, AtomicU32};
 use procmacros::{BuilderLite, handler};
 use sdio::{self as _, MmcError};
 
@@ -1180,8 +1180,14 @@ fn slot_info(id: SlotId) -> &'static SlotInfo {
 /// Interrupt mask kept armed while idle: card-detect plus the SDIO card
 /// interrupt of any slot that is listening. Preserves listening across
 /// transfers (the transfer paths OR their bits onto this base).
+/// Card-interrupt bits a waiter has asked for. They stay unmasked from then
+/// on: an edge between waits is latched in `io_pending`, and no waiter
+/// read-modify-writes `intmask` while a transfer (maybe on the other core)
+/// owns it, which could drop the transfer's completion bits.
+static IO_ENABLED: AtomicU32 = AtomicU32::new(0);
+
 fn idle_intmask() -> u32 {
-    SDHOST::regs().intmask().read().bits() & (EVT_IO_SLOT0 | EVT_IO_SLOT1) | INTMASK_IDLE
+    IO_ENABLED.load(Ordering::Acquire) | INTMASK_IDLE
 }
 
 /// Arms `TRANSFER` for a new operation and clears stale status.
@@ -2401,9 +2407,15 @@ impl Future for WaitForInterruptFuture {
         // Register before consuming so an edge racing the check wakes us.
         SLOT_STATE[self.slot].io_waker.register(cx.waker());
 
-        SDHOST::regs()
-            .intmask()
-            .modify(|rd, w| unsafe { w.bits(rd.bits() | self.bit) });
+        if IO_ENABLED.fetch_or(self.bit, Ordering::AcqRel) & self.bit == 0 {
+            // First wait: unmask now unless a transfer holds the engine; its
+            // end writes `idle_intmask()`, which has the bit.
+            if let Ok(_session) = ENGINE.try_lock() {
+                SDHOST::regs()
+                    .intmask()
+                    .write(|w| unsafe { w.bits(idle_intmask()) });
+            }
+        }
 
         if SLOT_STATE[self.slot]
             .io_pending
@@ -2416,10 +2428,3 @@ impl Future for WaitForInterruptFuture {
     }
 }
 
-impl Drop for WaitForInterruptFuture {
-    fn drop(&mut self) {
-        SDHOST::regs()
-            .intmask()
-            .modify(|rd, w| unsafe { w.bits(rd.bits() & !self.bit) });
-    }
-}

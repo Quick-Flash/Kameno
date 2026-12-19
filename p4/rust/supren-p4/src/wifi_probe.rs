@@ -23,8 +23,10 @@ fn set_status(args: core::fmt::Arguments<'_>) {
     STATUS.lock(|s| s.borrow_mut().set(args));
 }
 
-/// Access point the phone joins when no Wi-Fi network is configured.
-pub const AP_ADDRESS: &str = "10.0.0.1";
+/// Access point the phone joins when no Wi-Fi network is configured; a
+/// range home networks rarely use.
+pub const AP_ADDRESS: &str = "192.168.4.1";
+const AP_IP: [u8; 4] = [192, 168, 4, 1];
 
 /// What the BLE beacon announces (see `frame-beacon`); the controller task
 /// advertises it.
@@ -74,12 +76,20 @@ async fn wifi_probe() {
                 set_status(format_args!("Join Wi-Fi \"{}\" ({}) and open http://{}", AP_SSID, AP_PASSWORD, AP_ADDRESS));
                 crate::task_stats::spawn(spawner, "upload_ap", upload_task(true).unwrap());
                 crate::start_tcp_protocol(spawner);
-                announce(true, [10, 0, 0, 1]);
+                announce(true, AP_IP);
             }
-            Err(e) => warn!("Wi-Fi: access point failed: {:?}", e),
+            Err(e) => {
+                warn!("Wi-Fi: access point failed: {:?}", e);
+                set_status(format_args!("Wi-Fi: access point failed ({})", e.0));
+                crate::controller::run().await;
+                return;
+            }
         }
-        crate::controller::run().await;
-        return;
+        crate::task_stats::spawn(spawner, "controller_task", controller_task().unwrap());
+        // Move frames for the access point.
+        loop {
+            let _ = wifi.next_event().await;
+        }
     };
     let mut aps = [AccessPoint::EMPTY; MAX_APS];
     match wifi.scan(&mut aps).await {

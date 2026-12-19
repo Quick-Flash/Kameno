@@ -10,13 +10,15 @@ pub mod editor;
 pub mod platform;
 
 use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use zgui::prelude::*;
 use zgui_ui::prelude::*;
 use zgui_ui_tokens::prelude::*;
 
 use crate::core::link::{Link, Settings};
-use crate::core::{FileKind, Frame, firmware, http, photo};
+use crate::core::{FileKind, Frame, firmware, http, photo, update};
 #[allow(unused_imports, reason = "the view macro names the component through its props type")]
 use editor::{Editor, EditorProps};
 use platform::Found;
@@ -37,6 +39,11 @@ pub struct State {
     settings: RwSignal<Option<Settings>>,
     settings_status: RwSignal<String>,
     editor: editor::Queue,
+    /// The newest published build, downloaded at start.
+    newest: RwSignal<Option<Arc<update::Build>>>,
+    /// Build the selected frame reported (0: a local build).
+    frame_build: RwSignal<Option<u32>>,
+    update_status: RwSignal<String>,
 }
 
 impl State {
@@ -54,6 +61,9 @@ impl State {
             settings: RwSignal::new(None),
             settings_status: RwSignal::new(String::new()),
             editor: editor::Queue::new(),
+            newest: RwSignal::new(None),
+            frame_build: RwSignal::new(None),
+            update_status: RwSignal::new("Checking for the newest build...".into()),
         }
     }
 
@@ -211,7 +221,8 @@ fn use_frame(s: State, frame: Frame) {
     in_background(
         move || Link::connect(frame.protocol()).and_then(|mut link| link.hello()),
         move |hello| match hello {
-            Ok(_) => {
+            Ok(hello) => {
+                s.frame_build.set(Some(hello.fw_version));
                 s.frame.set(Some(frame));
                 s.settings.set(None);
                 s.find_status.set(format!("Connected to {}.", describe(&frame)));
@@ -287,8 +298,13 @@ fn SendTab() -> impl IntoView {
             }
             column(class = "card") {
                 text(class = "section-title") {"Update the frame"}
-                text(class = "muted") {"Pick supren_p4.signed.bin. It is checked here and on the frame; the frame restarts to install it."}
-                Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| send("*/*")) {"Send firmware"}
+                text(class = "muted") {{move || update_line(s)}}
+                row(class = "actions") {
+                    Button(disabled = Signal::derive_local(move || !can_install(s)), on:click = move |_| install(s)) {
+                        {move || s.newest.get().map_or("Install".to_string(), |b| format!("Install build {}", b.number))}
+                    }
+                    Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| send("*/*")) {"Send a firmware file"}
+                }
             }
             column(class = "card") {
                 text(class = "section-title") {{move || if s.sending.get() { "Sending..." } else { "Activity" }}}
@@ -300,6 +316,101 @@ fn SendTab() -> impl IntoView {
             }
         }
     }
+}
+
+/// Download the newest build (or find it in the cache) while the phone
+/// still has internet.
+fn check_for_update(s: State) {
+    in_background(
+        || update::newest(&platform::cache_dir()),
+        move |result| match result {
+            Ok(build) => {
+                s.update_status.set(String::new());
+                s.newest.set(Some(Arc::new(build)));
+            }
+            Err(e) => s.update_status.set(e),
+        },
+    );
+}
+
+fn update_line(s: State) -> String {
+    let Some(newest) = s.newest.get() else { return s.update_status.get() };
+    let n = newest.number;
+    let line = match (s.frame.get(), s.frame_build.get()) {
+        (None, _) | (_, None) => format!("Build {n} is ready. Find a frame to install it."),
+        (_, Some(0)) => format!("The frame runs a local build; build {n} is ready."),
+        (_, Some(b)) if b == n => format!("The frame runs the newest build ({n})."),
+        (_, Some(b)) if b > n => format!("The frame runs build {b}, newer than the published {n}."),
+        (_, Some(b)) => format!("The frame runs build {b}; build {n} is ready."),
+    };
+    match s.update_status.get() {
+        status if status.is_empty() => line,
+        status => format!("{line} {status}"),
+    }
+}
+
+fn can_install(s: State) -> bool {
+    let newest = s.newest.get().map(|b| b.number);
+    s.frame.get().is_some() && newest.is_some() && s.frame_build.get() != newest && !s.sending.get()
+}
+
+/// Send the newest build, then wait for the frame to come back on it.
+fn install(s: State) {
+    let (Some(frame), Some(build)) = (s.frame.get_untracked(), s.newest.get_untracked()) else { return };
+    s.sending.set(true);
+    s.update_status.set("Sending...".into());
+    let ui = ui();
+    std::thread::spawn(move || {
+        let total = build.bytes.len().max(1);
+        let mut shown = 0;
+        let progress_ui = ui.clone();
+        let sent = http::upload(frame.http(), "supren_p4.signed.bin", &build.bytes, move |done| {
+            let percent = done * 100 / total;
+            if percent >= shown + 5 {
+                shown = percent;
+                progress_ui.post(move || s.update_status.set(format!("Sending... {percent}%")));
+            }
+        });
+        let result = match sent {
+            Ok(reply) if reply.ok() => {
+                ui.post(move || s.update_status.set("Installing; the frame restarts...".into()));
+                wait_for_build(frame, build.number)
+            }
+            Ok(reply) => Err(reply.body),
+            Err(e) => Err(e),
+        };
+        ui.post(move || {
+            s.sending.set(false);
+            match result {
+                Ok(()) => {
+                    s.frame_build.set(Some(build.number));
+                    s.update_status.set(String::new());
+                    s.log(format!("Updated the frame to build {}", build.number));
+                }
+                Err(e) => {
+                    s.update_status.set(e.clone());
+                    s.log(e);
+                }
+            }
+        });
+    });
+}
+
+/// Ask the frame its build until it reports `number` (install and restart
+/// take well under a minute).
+fn wait_for_build(frame: Frame, number: u32) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    // Give it time to go down first, so the old build doesn't answer.
+    std::thread::sleep(Duration::from_secs(10));
+    while Instant::now() < deadline {
+        if let Ok(hello) = Link::connect(frame.protocol()).and_then(|mut link| link.hello())
+            && hello.fw_version == number
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    Err("The frame took the build but has not come back yet. Find it again in a minute.".into())
 }
 
 /// Prepare and upload one picked file; the line to show.
@@ -447,6 +558,7 @@ fn SettingRow(id: u16) -> impl IntoView {
 #[component]
 pub fn App() -> impl IntoView {
     let s = State::current();
+    check_for_update(s);
     view! {
         ThemeProvider(scheme = Signal::derive_local(|| ColorScheme::System)) {
             column(class = "app") {

@@ -22,6 +22,7 @@ pub mod ffi;
 pub mod gamepad;
 pub mod gfx;
 pub mod heap;
+pub mod hosted;
 pub mod jpeg;
 pub mod logger;
 pub mod net;
@@ -64,8 +65,8 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
     // Each driver below takes its peripherals here (one line each):
     storage::install(p.FLASH);
     usb::install(p.USB_DEVICE, p.GPIO25, p.GPIO24);
+    sd::install_host(p.SDHOST);
     sd::install(sd::SdPins {
-        sdhost: p.SDHOST,
         clk: p.GPIO43,
         cmd: p.GPIO44,
         d0: p.GPIO39,
@@ -73,6 +74,15 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
         d2: p.GPIO41,
         d3: p.GPIO42,
         power: p.GPIO45,
+    });
+    hosted::install(hosted::HostedPins {
+        clk: p.GPIO18,
+        cmd: p.GPIO19,
+        d0: p.GPIO14,
+        d1: p.GPIO15,
+        d2: p.GPIO16,
+        d3: p.GPIO17,
+        reset: p.GPIO54,
     });
     audio::install(p.I2S0, p.DMA_CH2, p.GPIO13, p.GPIO12, p.GPIO10, p.GPIO9, p.GPIO53);
     dma::install(p.DMA_AXI_CH0, p.PPA, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);

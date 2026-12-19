@@ -4,12 +4,14 @@
 
 //! Everything the app does that is not UI, testable on the host: sending
 //! files to the frame's upload page, the Supren protocol over TCP, photo
-//! preparation, and the same update checks the frame runs.
+//! preparation, the same update checks the frame runs, and fetching the
+//! newest published build.
 
 pub mod firmware;
 pub mod http;
 pub mod link;
 pub mod photo;
+pub mod update;
 
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -35,7 +37,7 @@ impl Frame {
 
     /// The frame's hotspot address, for when no beacon was seen.
     pub fn hotspot() -> Self {
-        Frame { ip: Ipv4Addr::new(10, 0, 0, 1), tcp_port: 5155, http_port: 80, hotspot: true }
+        Frame { ip: Ipv4Addr::new(192, 168, 4, 1), tcp_port: 5155, http_port: 80, hotspot: true }
     }
 
     /// A frame on the LAN at `ip`, default ports.

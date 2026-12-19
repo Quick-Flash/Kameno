@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let b = Beacon { hotspot: true, ip: [10, 0, 0, 1], tcp_port: 5155, http_port: 80 };
+        let b = Beacon { hotspot: true, ip: [192, 168, 4, 1], tcp_port: 5155, http_port: 80 };
         assert_eq!(Beacon::decode(&b.encode()), Some(b));
         let mut longer = b.encode().to_vec();
         longer.push(9);
