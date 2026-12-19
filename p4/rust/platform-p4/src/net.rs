@@ -2,52 +2,481 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Stub: TCP (PLAN.md Later).
+//! TCP over the C6's Wi-Fi: smoltcp, with a DHCP client on a station, or a
+//! fixed address and a small DHCP server on the frame's own access point.
+//!
+//! The whole stack sits behind one critical section, so tasks on either
+//! core can use sockets while the Wi-Fi pump (`wifi::Wifi::next_event`)
+//! moves frames between it and the C6. Socket calls signal [`WAKE`] so the
+//! pump polls the stack again.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use alloc::collections::VecDeque;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+use core::future::poll_fn;
+use core::task::Poll;
+
+use critical_section::Mutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
+use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
+use smoltcp::socket::{dhcpv4, tcp, udp};
+use smoltcp::time::Instant;
+use smoltcp::wire::{
+    DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, HardwareAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
+};
 
 /// Socket-level failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NetError(pub i32);
 
-/// `ENOSYS`.
+/// `ENOSYS`: no network yet.
 const NOT_SUPPORTED: NetError = NetError(88);
+/// `ECONNRESET`.
+const RESET: NetError = NetError(104);
 
-/// A listening TCP socket (never constructed yet).
-pub struct TcpListener(());
+const MTU: usize = 1514;
+/// Receive window: room for a Wi-Fi round trip of uploads.
+const RX_BUFFER: usize = 64 * 1024;
+const TX_BUFFER: usize = 16 * 1024;
+/// Listening sockets kept per port, so a second client can connect while
+/// the first is being served.
+const BACKLOG: usize = 2;
+
+/// Wakes the Wi-Fi pump: a socket has something to send or more room.
+pub(crate) static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+struct Net {
+    iface: Interface,
+    sockets: SocketSet<'static>,
+    /// DHCP client (station) or server (access point).
+    dhcp: Dhcp,
+    rx: VecDeque<Vec<u8>>,
+    tx: VecDeque<Vec<u8>>,
+    /// Sockets dropped by their owner, removed once closed.
+    closing: Vec<SocketHandle>,
+}
+
+enum Dhcp {
+    Client(SocketHandle),
+    Server(Server),
+}
+
+static NET: Mutex<RefCell<Option<Net>>> = Mutex::new(RefCell::new(None));
+
+fn now() -> Instant {
+    Instant::from_micros(crate::now_us() as i64)
+}
+
+fn with<R>(f: impl FnOnce(&mut Net) -> R) -> Option<R> {
+    critical_section::with(|cs| NET.borrow(cs).borrow_mut().as_mut().map(f))
+}
+
+/// Frame queues as a smoltcp device.
+struct Queues<'a> {
+    rx: &'a mut VecDeque<Vec<u8>>,
+    tx: &'a mut VecDeque<Vec<u8>>,
+}
+
+struct Rx(Vec<u8>);
+struct Tx<'a>(&'a mut VecDeque<Vec<u8>>);
+
+impl RxToken for Rx {
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        f(&self.0)
+    }
+}
+
+impl TxToken for Tx<'_> {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
+        let mut frame = vec![0; len];
+        let r = f(&mut frame);
+        self.0.push_back(frame);
+        r
+    }
+}
+
+impl Device for Queues<'_> {
+    type RxToken<'a>
+        = Rx
+    where
+        Self: 'a;
+    type TxToken<'a>
+        = Tx<'a>
+    where
+        Self: 'a;
+
+    fn receive(&mut self, _: Instant) -> Option<(Rx, Tx<'_>)> {
+        let frame = self.rx.pop_front()?;
+        Some((Rx(frame), Tx(self.tx)))
+    }
+
+    fn transmit(&mut self, _: Instant) -> Option<Tx<'_>> {
+        Some(Tx(self.tx))
+    }
+
+    fn capabilities(&self) -> DeviceCapabilities {
+        let mut caps = DeviceCapabilities::default();
+        caps.medium = Medium::Ethernet;
+        caps.max_transmission_unit = MTU;
+        caps
+    }
+}
+
+fn install(mac: [u8; 6], setup: impl FnOnce(&mut Interface, &mut SocketSet<'static>) -> Dhcp) {
+    let mut rx = VecDeque::new();
+    let mut tx = VecDeque::new();
+    let config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
+    let mut iface = Interface::new(config, &mut Queues { rx: &mut rx, tx: &mut tx }, now());
+    let mut sockets = SocketSet::new(Vec::new());
+    let dhcp = setup(&mut iface, &mut sockets);
+    let net = Net { iface, sockets, dhcp, rx, tx, closing: Vec::new() };
+    critical_section::with(|cs| *NET.borrow(cs).borrow_mut() = Some(net));
+}
+
+/// Start the stack on the station's MAC address and ask for a lease.
+pub(crate) fn start(mac: [u8; 6]) {
+    install(mac, |_, sockets| Dhcp::Client(sockets.add(dhcpv4::Socket::new())));
+}
+
+/// Start the stack at `ip`/24 on the access point's MAC address, handing
+/// out the rest of the /24 to clients.
+pub(crate) fn start_access_point(mac: [u8; 6], ip: [u8; 4]) {
+    install(mac, |iface, sockets| {
+        iface.update_ip_addrs(|a| {
+            let _ = a.push(IpCidr::Ipv4(Ipv4Cidr::new(Ipv4Address::from(ip), 24)));
+        });
+        let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0; 2048]);
+        let mut socket = udp::Socket::new(buffer(), buffer());
+        let _ = socket.bind(DHCP_SERVER_PORT);
+        Dhcp::Server(Server { socket: sockets.add(socket), ip, leases: [None; LEASES], next: 0 })
+    });
+}
+
+/// Queue a frame the C6 received.
+pub(crate) fn receive(frame: &[u8]) {
+    with(|n| n.rx.push_back(frame.to_vec()));
+}
+
+/// Next frame for the C6 to send.
+pub(crate) fn transmit() -> Option<Vec<u8>> {
+    with(|n| n.tx.pop_front()).flatten()
+}
+
+/// What a poll found.
+pub(crate) enum Lease {
+    Got([u8; 4]),
+    Lost,
+}
+
+/// Run the stack; returns a DHCP change, if any, and how long until the
+/// stack wants polling again.
+pub(crate) fn poll() -> (Option<Lease>, Option<embassy_time::Duration>) {
+    with(|n| {
+        let t = now();
+        let mut dev = Queues { rx: &mut n.rx, tx: &mut n.tx };
+        n.iface.poll(t, &mut dev, &mut n.sockets);
+        let lease = match &mut n.dhcp {
+            Dhcp::Client(h) => client_poll(&mut n.iface, &mut n.sockets, *h),
+            Dhcp::Server(server) => {
+                if server.serve(&mut n.sockets) {
+                    // Send the reply now, not at the next timer.
+                    n.iface.poll(now(), &mut Queues { rx: &mut n.rx, tx: &mut n.tx }, &mut n.sockets);
+                }
+                None
+            }
+        };
+        let closing = &mut n.closing;
+        let sockets = &mut n.sockets;
+        closing.retain(|&h| {
+            let closed = sockets.get::<tcp::Socket>(h).state() == tcp::State::Closed;
+            if closed {
+                sockets.remove(h);
+            }
+            !closed
+        });
+        let delay = n.iface.poll_delay(now(), &n.sockets).map(|d| embassy_time::Duration::from_micros(d.total_micros()));
+        (lease, delay)
+    })
+    .unwrap_or((None, None))
+}
+
+fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: SocketHandle) -> Option<Lease> {
+    match sockets.get_mut::<dhcpv4::Socket>(h).poll() {
+        Some(dhcpv4::Event::Configured(c)) => {
+            iface.update_ip_addrs(|a| {
+                a.clear();
+                let _ = a.push(IpCidr::Ipv4(c.address));
+            });
+            match c.router {
+                Some(r) => {
+                    let _ = iface.routes_mut().add_default_ipv4_route(r);
+                }
+                None => {
+                    iface.routes_mut().remove_default_ipv4_route();
+                }
+            }
+            Some(Lease::Got(c.address.address().octets()))
+        }
+        Some(dhcpv4::Event::Deconfigured) => {
+            iface.update_ip_addrs(|a| a.clear());
+            iface.routes_mut().remove_default_ipv4_route();
+            Some(Lease::Lost)
+        }
+        None => None,
+    }
+}
+
+/// The stack's IPv4 address, if it has one.
+pub(crate) fn address() -> Option<[u8; 4]> {
+    with(|n| n.iface.ipv4_addr().map(|a| a.octets())).flatten()
+}
+
+/// The station lost its access point: drop the address, ask again later.
+pub(crate) fn link_down() {
+    with(|n| {
+        if let Dhcp::Client(h) = &n.dhcp {
+            let h = *h;
+            n.sockets.get_mut::<dhcpv4::Socket>(h).reset();
+            n.iface.update_ip_addrs(|a| a.clear());
+        }
+    });
+}
+
+fn listen(n: &mut Net, port: u16) -> Result<SocketHandle, NetError> {
+    let rx = tcp::SocketBuffer::new(vec![0; RX_BUFFER]);
+    let tx = tcp::SocketBuffer::new(vec![0; TX_BUFFER]);
+    let mut s = tcp::Socket::new(rx, tx);
+    s.listen(port).map_err(|_| NetError(22))?;
+    Ok(n.sockets.add(s))
+}
+
+/// A listening TCP socket.
+pub struct TcpListener {
+    port: u16,
+    handles: RefCell<[SocketHandle; BACKLOG]>,
+}
 
 impl TcpListener {
     /// Listen on `port` on all interfaces.
-    pub fn bind(_port: u16) -> Result<Self, NetError> {
-        static WARNED: AtomicBool = AtomicBool::new(false);
-        if !WARNED.swap(true, Ordering::Relaxed) {
-            log::warn!("net: not implemented yet (PLAN.md Later)");
-        }
-        Err(NOT_SUPPORTED)
+    pub fn bind(port: u16) -> Result<Self, NetError> {
+        let handles = with(|n| -> Result<_, NetError> { Ok([listen(n, port)?, listen(n, port)?]) }).ok_or(NOT_SUPPORTED)??;
+        WAKE.signal(());
+        Ok(Self { port, handles: RefCell::new(handles) })
     }
 
     /// Wait for the next client.
     pub async fn accept(&self) -> TcpStream {
-        core::future::pending().await
+        poll_fn(|cx| {
+            let taken = with(|n| {
+                let mut handles = self.handles.borrow_mut();
+                for h in handles.iter_mut() {
+                    let s = n.sockets.get_mut::<tcp::Socket>(*h);
+                    if s.is_active() && s.state() != tcp::State::SynReceived {
+                        let fresh = listen(n, self.port).ok()?;
+                        return Some(core::mem::replace(h, fresh));
+                    }
+                    s.register_recv_waker(cx.waker());
+                }
+                None
+            })
+            .flatten();
+            match taken {
+                Some(handle) => {
+                    WAKE.signal(());
+                    Poll::Ready(TcpStream { handle })
+                }
+                None => Poll::Pending,
+            }
+        })
+        .await
     }
 }
 
-/// A connected TCP socket (never constructed yet).
-pub struct TcpStream(());
+/// A connected TCP socket.
+pub struct TcpStream {
+    handle: SocketHandle,
+}
 
 impl TcpStream {
+    fn socket<R>(&mut self, f: impl FnOnce(&mut tcp::Socket<'static>) -> R) -> Result<R, NetError> {
+        let h = self.handle;
+        with(|n| f(n.sockets.get_mut::<tcp::Socket>(h))).ok_or(RESET)
+    }
+
     /// Read some bytes; `Ok(0)` means the peer closed.
-    pub async fn read(&mut self, _buf: &mut [u8]) -> Result<usize, NetError> {
-        Err(NOT_SUPPORTED)
+    pub async fn read(&mut self, buf: &mut [u8]) -> Result<usize, NetError> {
+        let r = poll_fn(|cx| {
+            let r = self.socket(|s| {
+                if s.can_recv() {
+                    Poll::Ready(s.recv_slice(buf).map_err(|_| RESET))
+                } else if !s.may_recv() {
+                    Poll::Ready(Ok(0))
+                } else {
+                    s.register_recv_waker(cx.waker());
+                    Poll::Pending
+                }
+            });
+            match r {
+                Ok(p) => p,
+                Err(e) => Poll::Ready(Err(e)),
+            }
+        })
+        .await;
+        // The window opened: let the pump send an update.
+        WAKE.signal(());
+        r
     }
 
     /// Queue what fits right now; returns bytes accepted (0 if full).
-    pub fn try_write(&mut self, _bytes: &[u8]) -> Result<usize, NetError> {
-        Err(NOT_SUPPORTED)
+    pub fn try_write(&mut self, bytes: &[u8]) -> Result<usize, NetError> {
+        let r = self.socket(|s| if s.may_send() { s.send_slice(bytes).map_err(|_| RESET) } else { Err(RESET) })?;
+        WAKE.signal(());
+        r
     }
 
     /// Send all of `bytes`.
-    pub async fn write_all(&mut self, _bytes: &[u8]) -> Result<(), NetError> {
-        Err(NOT_SUPPORTED)
+    pub async fn write_all(&mut self, mut bytes: &[u8]) -> Result<(), NetError> {
+        while !bytes.is_empty() {
+            let n = poll_fn(|cx| {
+                let r = self.socket(|s| {
+                    if !s.may_send() {
+                        Poll::Ready(Err(RESET))
+                    } else if s.can_send() {
+                        Poll::Ready(s.send_slice(bytes).map_err(|_| RESET))
+                    } else {
+                        s.register_send_waker(cx.waker());
+                        Poll::Pending
+                    }
+                });
+                match r {
+                    Ok(p) => p,
+                    Err(e) => Poll::Ready(Err(e)),
+                }
+            })
+            .await?;
+            WAKE.signal(());
+            bytes = bytes.get(n..).unwrap_or(&[]);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TcpStream {
+    fn drop(&mut self) {
+        let h = self.handle;
+        with(|n| {
+            n.sockets.get_mut::<tcp::Socket>(h).close();
+            n.closing.push(h);
+        });
+        WAKE.signal(());
+    }
+}
+
+impl Drop for TcpListener {
+    fn drop(&mut self) {
+        let handles = *self.handles.borrow();
+        with(|n| {
+            for h in handles {
+                n.sockets.remove(h);
+            }
+        });
+    }
+}
+
+const DHCP_SERVER_PORT: u16 = 67;
+const DHCP_CLIENT_PORT: u16 = 68;
+/// Clients remembered; past this the oldest address is handed out again.
+const LEASES: usize = 8;
+const LEASE_SECS: u32 = 2 * 60 * 60;
+
+/// DHCP server for the access point: client `i` gets `.(2 + i)`.
+struct Server {
+    socket: SocketHandle,
+    ip: [u8; 4],
+    leases: [Option<EthernetAddress>; LEASES],
+    next: usize,
+}
+
+impl Server {
+    fn address(&mut self, mac: EthernetAddress) -> Ipv4Address {
+        let i = match self.leases.iter().position(|l| *l == Some(mac)) {
+            Some(i) => i,
+            None => {
+                let i = self.next;
+                self.leases[i] = Some(mac);
+                self.next = (i + 1) % LEASES;
+                i
+            }
+        };
+        let [a, b, c, _] = self.ip;
+        Ipv4Address::new(a, b, c, 2 + i as u8)
+    }
+
+    /// Answer waiting requests; true if any reply was queued.
+    fn serve(&mut self, sockets: &mut SocketSet<'static>) -> bool {
+        let mut sent = false;
+        let mut buf = [0u8; 600];
+        loop {
+            let socket = sockets.get_mut::<udp::Socket>(self.socket);
+            let Ok((len, _)) = socket.recv_slice(&mut buf) else { break };
+            let Ok(packet) = DhcpPacket::new_checked(&buf[..len]) else { continue };
+            let Ok(request) = DhcpRepr::parse(&packet) else { continue };
+            let mac = request.client_hardware_address;
+            let offer = self.address(mac);
+            let server = Ipv4Address::from(self.ip);
+            let message_type = match request.message_type {
+                DhcpMessageType::Discover => DhcpMessageType::Offer,
+                DhcpMessageType::Request => {
+                    let asked = request.requested_ip.unwrap_or(request.client_ip);
+                    let for_us = request.server_identifier.is_none_or(|s| s == server);
+                    if !for_us {
+                        continue;
+                    }
+                    if asked == offer { DhcpMessageType::Ack } else { DhcpMessageType::Nak }
+                }
+                _ => continue,
+            };
+            let nak = message_type == DhcpMessageType::Nak;
+            let reply = DhcpRepr {
+                message_type,
+                transaction_id: request.transaction_id,
+                secs: 0,
+                client_hardware_address: mac,
+                client_ip: Ipv4Address::UNSPECIFIED,
+                your_ip: if nak { Ipv4Address::UNSPECIFIED } else { offer },
+                server_ip: server,
+                router: (!nak).then_some(server),
+                subnet_mask: (!nak).then_some(Ipv4Address::new(255, 255, 255, 0)),
+                relay_agent_ip: Ipv4Address::UNSPECIFIED,
+                broadcast: true,
+                requested_ip: None,
+                client_identifier: None,
+                server_identifier: Some(server),
+                parameter_request_list: None,
+                dns_servers: None,
+                max_size: None,
+                lease_duration: (!nak).then_some(LEASE_SECS),
+                renew_duration: None,
+                rebind_duration: None,
+                additional_options: &[],
+            };
+            let mut out = [0u8; 600];
+            let Some(out) = out.get_mut(..reply.buffer_len()) else { continue };
+            if reply.emit(&mut DhcpPacket::new_unchecked(&mut *out)).is_err() {
+                continue;
+            }
+            let to = IpEndpoint::new(Ipv4Address::BROADCAST.into(), DHCP_CLIENT_PORT);
+            let socket = sockets.get_mut::<udp::Socket>(self.socket);
+            if socket.send_slice(out, to).is_ok() {
+                if !nak {
+                    log::info!("net: DHCP {:?} {} to {}", message_type, offer, mac);
+                }
+                sent = true;
+            }
+        }
+        sent
     }
 }

@@ -556,11 +556,78 @@ Chrome on an Android phone connected to the frame's USB port, tap Update
 frame: the frame installs the newest build (HUMAN-QUEUE.md). Updates over
 Wi-Fi moved to Later 3, which they need.
 
+### 12. Updates over Wi-Fi
+
+The C6 already runs ESP-Hosted-MCU slave firmware (no version TLV, so an
+old one; SDIO checksums off). Instead of porting the C host, a small Rust
+host speaks its SDIO transport and RPC directly.
+
+- [x] SDIO link to the C6 (`platform-p4/src/hosted.rs`): CHIP_PU reset on
+  GPIO54, slot 1 (CLK 18, CMD 19, D0-D3 14-17) at 40 MHz on the SDMMC
+  controller the SD card shares, boot event parsed.
+  ✅ 2026-12-18: card init, boot event (chip 0x0d = C6), RPC ready.
+- [x] Wi-Fi station over RPC (`platform-p4/src/wifi.rs`): init, mode,
+  start, MAC, scan, connect, connect/disconnect events.
+  ✅ 2026-12-18: 18 networks scanned; a wrong password gives reason 15
+  and the probe retries.
+- [x] TCP/IP (`platform-p4/src/net.rs`): smoltcp with DHCP behind one
+  critical section (tasks use sockets from either core), behind the
+  existing `TcpListener`/`TcpStream` API, so the protocol (port 5155) and
+  the upload page (port 80) run unchanged.
+- [x] Join the home network (credentials at build time for now:
+  `SUPREN_WIFI_SSID`, `SUPREN_WIFI_PASSWORD`), get a lease.
+  ✅ 2026-12-18: associated in ~3 s, DHCP lease ~8 s later.
+- [x] From the PC: `protocol_ping.py tcp:<IP> upload kameno-update.bin`
+  stages the signed build; the frame installs it and boots it.
+  ✅ 2026-12-18: 2.7 MB in 62 s (44 KiB/s), rescue installed and
+  verified it in 15 s, Kameno booted and rejoined. ICMP ping gets no
+  reply (TCP is fine).
+- [x] Throughput and stalls. ✅ 2026-12-19: the C6 queues packets back to
+  back, so the link reads its whole queue (up to 8 KiB per CMD53) and
+  splits it; interrupts are cleared before PACKET_LEN is re-read; the
+  esp-hal SDMMC driver no longer read-modify-writes `intmask` from the
+  card-interrupt waiter (it raced the SD card's transfer on the other
+  core and hung both: the "dropped off Wi-Fi" after 14 h); 64 KiB TCP
+  receive window. HTTP upload of the 2.7 MB build: 3.4-8 s (was 21 s),
+  10 of 10 in a row; `protocol_ping.py` over TCP: 15 s (was 62 s; TCP
+  now NODELAY, 64 chunks in flight). Left: a rare `bad header` drop (the
+  4-byte-rounded last read; TCP resends).
+- [x] Link recovery: 3 link errors in a row, a pump stuck 5 s, or a boot
+  event from a C6 that restarted on its own resets the C6 and brings back
+  the station (rejoins) or the access point (same address and sockets).
+  ✅ 2026-12-19: a C6 reset injected at 60 s: station back on the same
+  address in ~18 s and uploads fine; access point back, lease and a
+  4.4 s upload.
+- [x] Companion "Update frame": the frame reports its CI build number
+  (`KAMENO_BUILD`) in Hello; the app downloads `build.json` and the
+  newest signed build from Pages at start (cached, for the hotspot where
+  there is no internet), shows the frame's build against it, sends it and
+  waits for the frame to come back on it. zgui branch
+  `supren/android-wifi-ble` recreated (Wi-Fi join, BLE manufacturer data,
+  multi-file picker); the app repeats zgui's `[patch]` of
+  `accesskit_android` (without it the app aborted when the frame went
+  away mid-update).
+  ✅ 2026-12-19: Android emulator, local site, frame on home Wi-Fi: "frame
+  runs build 901; build 902 is ready" → Install → sent in 6.0 s, rescue
+  installed it, app showed "Updated the frame to build 902".
+- [x] The frame's own network (access point) when it knows no home
+  network: AP mode over RPC, AP interface frames, a small DHCP server
+  (`net.rs`), `Kameno` / `kameno-photos` at 192.168.4.1.
+  ✅ 2026-12-19: the PC joined, got 192.168.4.2, opened the page and
+  uploaded the signed build in 4.2 s; it installed. No DNS server yet,
+  so phones need the address typed (no captive-portal pop-up).
+- [ ] Credentials set from the frame or the companion app instead of the
+  build.
+- [ ] BLE (HCI over the same link), for the phone app.
+
+**Milestone:** a signed build sent over Wi-Fi from the PC installs itself.
+✅ 2026-12-18. The phone app (tested first in an Android emulator) comes after.
+
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.
 2. ~~Hardware JPEG decode driver.~~ Done 2026-12-10: ~65 ms per 2 MP photo
    (software ~1.5 s); progressive/grayscale still go to software.
-3. Wi-Fi/BLE: ESP-Hosted (C) under Embassy over a Rust SDIO host. Brings
+3. Wi-Fi/BLE: Wi-Fi is now step 12 (a Rust ESP-Hosted host). Brings
    back wireless upload, the companion app, BLE gamepads and OTA. Then
    updates without a cable: the updater page or a phone app checks GitHub
    releases (as Roamlog's `src/updates.rs`) and sends the file to the frame

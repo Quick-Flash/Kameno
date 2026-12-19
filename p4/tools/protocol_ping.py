@@ -176,8 +176,8 @@ def upload(link, path):
     name = (re.sub(r"[^A-Za-z0-9._ -]", "_", stem).lstrip(". ") + ext)[-64:].encode()
     room = 248 - (1 + len(name) + 5 + 5 + 2)
     # The frame's 2 KiB USB receive pipe holds several frames, so keep a few
-    # chunks in flight; each is acknowledged in order.
-    window = 6
+    # chunks in flight; each is acknowledged in order. TCP buffers far more.
+    window = 64 if link.sock else 6
     start = time.time()
     sent = acked = seq = 0
     outstanding = []
@@ -304,6 +304,8 @@ class Link:
             if ":" in host:
                 host, port = host.rsplit(":", 1)
             self.sock = socket.create_connection((host, int(port)), timeout=3)
+            # Small frames, each answered: don't hold them for an ACK.
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self.ser = None
         else:
             import serial  # pyserial

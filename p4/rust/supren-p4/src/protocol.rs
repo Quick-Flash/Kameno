@@ -60,7 +60,23 @@ const TELEMETRY_ID_PICO8_US_MAX: u16 = 0x8015;
 
 /// Device identity for `HelloResp`: "P4" + board 1 (CrowPanel 7").
 const DEVICE_ID: u32 = 0x5034_0001;
-const FW_VERSION: u32 = 0x0001_0000;
+/// The CI build number (`KAMENO_BUILD`, commits on main), which the
+/// companion compares with the newest published build; 0 for local builds.
+const FW_VERSION: u32 = build_number(option_env!("KAMENO_BUILD"));
+
+const fn build_number(text: Option<&str>) -> u32 {
+    let Some(text) = text else { return 0 };
+    let bytes = text.as_bytes();
+    let mut n = 0u32;
+    let mut i = 0;
+    while i < bytes.len() {
+        let d = bytes[i];
+        assert!(d.is_ascii_digit(), "KAMENO_BUILD must be a number");
+        n = n * 10 + (d - b'0') as u32;
+        i += 1;
+    }
+    n
+}
 
 fn storage_err_to_code(e: StorageError) -> ErrorCode {
     // Same mapping as the RP2350 firmware's protocol_handler.

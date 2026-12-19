@@ -36,7 +36,8 @@ jobs:
           -p app-image -p image-meta -p frame-settings -p frame-ui -p frame-beacon
           -p hid-gamepad -p supren-gba -p supren-pico8 -p update-sign
       - name: Build firmware
-        run: cargo kameno --locked && cargo rescue --locked
+        # The build number the frame reports; matches build.json on Pages.
+        run: KAMENO_BUILD="$(git rev-list --count HEAD)" cargo kameno --locked && cargo rescue --locked
       - name: Install espflash
         run: |
           set -euo pipefail

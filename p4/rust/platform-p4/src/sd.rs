@@ -46,10 +46,9 @@ const ESP_ERR_INVALID_STATE: i32 = 0x103;
 const ESP_ERR_TIMEOUT: i32 = 0x107;
 const ESP_ERR_INVALID_CRC: i32 = 0x109;
 
-/// The pins and peripheral the card slot uses (Waveshare 7B: slot 0, 4-bit,
-/// card power through a P-FET on GPIO45, low = on).
+/// The pins the card slot uses (Waveshare 7B: slot 0, 4-bit, card power
+/// through a P-FET on GPIO45, low = on).
 pub struct SdPins {
-    pub sdhost: SDHOST<'static>,
     pub clk: GPIO43<'static>,
     pub cmd: GPIO44<'static>,
     pub d0: GPIO39<'static>,
@@ -60,6 +59,29 @@ pub struct SdPins {
 }
 
 static PINS: Mutex<RefCell<Option<SdPins>>> = Mutex::new(RefCell::new(None));
+static HOST: Mutex<RefCell<Option<SDHOST<'static>>>> = Mutex::new(RefCell::new(None));
+static CONTROLLER: Mutex<RefCell<Option<&'static SdHostController<'static>>>> = Mutex::new(RefCell::new(None));
+
+/// Store the SDMMC host for [`controller`]. Call once.
+pub(crate) fn install_host(sdhost: SDHOST<'static>) {
+    critical_section::with(|cs| *HOST.borrow(cs).borrow_mut() = Some(sdhost));
+}
+
+/// The SDMMC host controller, shared by the card (slot 0) and the C6 (slot
+/// 1, `hosted`); made on first use.
+pub(crate) fn controller() -> Option<&'static SdHostController<'static>> {
+    critical_section::with(|cs| {
+        let mut slot = CONTROLLER.borrow(cs).borrow_mut();
+        if slot.is_none() {
+            let host = HOST.borrow(cs).borrow_mut().take()?;
+            match SdHostController::new(host, Config::default()) {
+                Ok(c) => *slot = Some(Box::leak(Box::new(c))),
+                Err(e) => log::warn!("sd: host: {e}"),
+            }
+        }
+        *slot
+    })
+}
 
 /// Store the card's pins for [`SdCard::init`]. Call once.
 pub fn install(pins: SdPins) {
@@ -73,7 +95,7 @@ type Device = sdio::BlockDevice<Card, Slot, Delay, BLOCK>;
 /// `block_on`'s no-op waker, but a yield works under both: `block_on` polls
 /// again at once, and the executor runs other tasks meanwhile (the card's
 /// busy polling after a write took a core for ~1 s per save when this spun).
-struct Delay;
+pub(crate) struct Delay;
 
 impl DelayNs for Delay {
     async fn delay_ns(&mut self, ns: u32) {
@@ -132,13 +154,8 @@ impl SdCard {
         // Low = card power on. The host controller then brings up LDO
         // channel 4 (SD IO level); give the card time to settle.
         let power = Output::new(pins.power, Level::Low, OutputConfig::default());
-        let controller = SdHostController::new(pins.sdhost, Config::default()).map_err(|e| {
-            log::warn!("sd: host: {e}");
-            EspError(ESP_FAIL)
-        })?;
+        let controller = controller().ok_or(EspError(ESP_FAIL))?;
         BlockingDelay::new().delay_millis(20);
-        // The slot borrows the controller; the card lives for the program.
-        let controller: &'static SdHostController<'static> = Box::leak(Box::new(controller));
         let slot = controller
             .slot::<0>(SlotConfig::default())
             .map_err(|e| {

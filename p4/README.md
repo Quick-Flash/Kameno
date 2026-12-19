@@ -139,7 +139,7 @@ the sample. Poll times include any FreeRTOS preemption during a poll.
 Deadline counters are untracked and sent as zero.
 
 Without Wi-Fi credentials, join `Kameno` with password
-`kameno-photos` and open `http://10.0.0.1/`. If your phone asks about
+`kameno-photos` and open `http://192.168.4.1/`. If your phone asks about
 the lack of internet access, choose to stay connected. Use the regular
 browser if the Wi-Fi sign-in window cannot open the file picker.
 

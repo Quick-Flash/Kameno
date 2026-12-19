@@ -33,6 +33,7 @@ frame-beacon = { path = "../rust/frame-beacon" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 tracing = { version = "0.1.44", optional = true }
 tracing-subscriber = { version = "0.3", optional = true }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 
 [features]
 # The zgui interface. Host tests of `core` run without it
@@ -46,3 +47,10 @@ zgui-tokio = { path = "../../../zgui/crates/zgui-tokio" }
 [profile.release]
 lto = "thin"
 opt-level = 3
+
+# zgui's own patches; a [patch] applies only in the workspace that declares
+# it, so the app repeats them (accesskit_android: no panic when the view is
+# detached, which crashed the app mid-update).
+[patch.crates-io]
+accesskit_android = { path = "../../../zgui/vendor/accesskit_android" }
+fontique = { path = "../../../zgui/vendor/fontique" }
