@@ -34,6 +34,9 @@ pc-profile = ["platform/pc-profile"]
 [dependencies]
 app-image = { path = "../app-image" }
 frame-ui = { path = "../frame-ui" }
+# MP3 decoding for the music player (no_std, no allocation, no libm). Exact
+# version: the player resets it with `__private::init` (`mp3dec_init`).
+nanomp3-core = { version = "=0.2.0", default-features = false }
 frame-beacon = { path = "../frame-beacon" }
 image-meta = { path = "../image-meta" }
 # PNG photos copied to the card by hand (software decode; JPEG is hardware).

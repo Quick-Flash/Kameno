@@ -7,5 +7,6 @@
 
 pub mod gamepad;
 pub mod library;
+pub mod overlay;
 pub mod settings;
 pub mod status;

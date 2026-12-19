@@ -1,0 +1,242 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Controls a tap brings up over the photo: the music player along the top,
+//! screen brightness on the right.
+
+use crate::fonts::{LABEL, SMALL};
+use crate::widgets::theme;
+use crate::{Canvas, Color, Rect};
+
+/// What the music player is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Music {
+    /// No MP3s in /MUSIC.
+    Empty,
+    Paused,
+    Playing,
+}
+
+/// What the overlay shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Model<'a> {
+    pub brightness: u8,
+    /// Speaker volume, percent.
+    pub volume: u8,
+    pub music: Music,
+    /// The track's name.
+    pub title: &'a str,
+    /// The control under the finger.
+    pub pressed: Option<Target>,
+}
+
+/// Something on the overlay a tap can hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Previous,
+    PlayPause,
+    Next,
+    Brightness,
+    Volume,
+}
+
+/// What a tap asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Previous,
+    PlayPause,
+    Next,
+    /// Percent.
+    Brightness(u8),
+    /// Percent.
+    Volume(u8),
+}
+
+const BAR: Rect = Rect::new(0, 0, 1024, 104);
+const BUTTON_Y: i32 = 52;
+const BUTTON_R: i32 = 32;
+const PLAY_R: i32 = 38;
+const PREVIOUS_X: i32 = 760;
+const PLAY_X: i32 = 856;
+const NEXT_X: i32 = 952;
+
+/// The slider panels: brightness at the edge, volume beside it.
+const PANEL: Rect = Rect::new(924, 136, 84, 420);
+const VOLUME_PANEL: Rect = Rect::new(828, 136, 84, 420);
+/// A slider's travel within its panel: 100% at the top.
+const TRACK_TOP: i32 = 176;
+const TRACK_H: i32 = 300;
+
+fn track(panel: Rect) -> Rect {
+    Rect::new(panel.x + panel.w / 2 - 4, TRACK_TOP, 8, TRACK_H)
+}
+
+fn button(cx: i32, r: i32) -> Rect {
+    // Wider than the circle: a finger misses small round targets.
+    Rect::new(cx - r - 8, BUTTON_Y - r - 8, 2 * r + 16, 2 * r + 16)
+}
+
+fn target_rect(t: Target) -> Rect {
+    match t {
+        Target::Previous => button(PREVIOUS_X, BUTTON_R),
+        Target::PlayPause => button(PLAY_X, PLAY_R),
+        Target::Next => button(NEXT_X, BUTTON_R),
+        Target::Brightness => PANEL,
+        Target::Volume => VOLUME_PANEL,
+    }
+}
+
+/// Whether (x, y) is on the overlay's bar or panel (a touch there is not a
+/// swipe of the photo).
+pub fn covers(x: i32, y: i32) -> bool {
+    BAR.contains(x, y) || PANEL.contains(x, y) || VOLUME_PANEL.contains(x, y)
+}
+
+/// Opaque: blending would read the frame buffer back, slowly (PSRAM) and
+/// possibly stale (the photo under it was written by DMA, not the CPU).
+pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
+    c.fill_rect(BAR, theme::BG_BOTTOM);
+    if m.music == Music::Empty {
+        c.text(&LABEL, 32, 62, theme::MUTED, "No music: put MP3s in /MUSIC");
+    } else {
+        c.text(&SMALL, 32, 40, theme::MUTED, if m.music == Music::Playing { "Playing" } else { "Paused" });
+        c.text_fit(&LABEL, 32, 76, PREVIOUS_X - BUTTON_R - 64, theme::TEXT, m.title);
+        round(c, PREVIOUS_X, BUTTON_R, m.pressed == Some(Target::Previous), theme::CARD_HI, |c, x, y, color| {
+            skip(c, x, y, color, false)
+        });
+        round(c, PLAY_X, PLAY_R, m.pressed == Some(Target::PlayPause), theme::ACCENT, |c, x, y, _| {
+            if m.music == Music::Playing {
+                c.fill_rect(Rect::new(x - 11, y - 14, 8, 28), theme::ON_ACCENT);
+                c.fill_rect(Rect::new(x + 3, y - 14, 8, 28), theme::ON_ACCENT);
+            } else {
+                let (x, y) = (x as f32, y as f32);
+                c.triangle([(x - 9.0, y - 16.0), (x - 9.0, y + 16.0), (x + 15.0, y)], theme::ON_ACCENT);
+            }
+        });
+        round(c, NEXT_X, BUTTON_R, m.pressed == Some(Target::Next), theme::CARD_HI, |c, x, y, color| {
+            skip(c, x, y, color, true)
+        });
+    }
+
+    slider(c, VOLUME_PANEL, m.volume, m.pressed == Some(Target::Volume));
+    speaker(c, VOLUME_PANEL.x + VOLUME_PANEL.w / 2, VOLUME_PANEL.bottom() - 34, theme::TEXT, m.volume == 0);
+    slider(c, PANEL, m.brightness, m.pressed == Some(Target::Brightness));
+    sun(c, PANEL.x + PANEL.w / 2, PANEL.bottom() - 34, theme::TEXT);
+}
+
+/// A vertical slider at `percent` in its panel.
+fn slider(c: &mut Canvas<'_>, panel: Rect, percent: u8, pressed: bool) {
+    c.round_rect(panel, 24, theme::BG_BOTTOM, 255);
+    let track = track(panel);
+    let level = track.h * i32::from(percent.min(100)) / 100;
+    c.round_rect(track, 4, theme::LINE, 255);
+    c.round_rect(Rect::new(track.x, track.bottom() - level, track.w, level.max(8)), 4, theme::ACCENT, 255);
+    let (cx, knob_y) = (track.x + track.w / 2, track.bottom() - level);
+    c.circle(cx, knob_y, if pressed { 19 } else { 15 }, theme::TEXT, 255);
+    c.circle(cx, knob_y, 7, theme::ACCENT, 255);
+}
+
+/// Volume symbol: a speaker, crossed out when muted.
+fn speaker(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color, muted: bool) {
+    c.fill_rect(Rect::new(cx - 12, cy - 5, 7, 10), color);
+    let (x, y) = (cx as f32, cy as f32);
+    c.triangle([(x - 6.0, y - 5.0), (x + 3.0, y - 13.0), (x + 3.0, y + 13.0)], color);
+    c.triangle([(x - 6.0, y - 5.0), (x + 3.0, y + 13.0), (x - 6.0, y + 5.0)], color);
+    if muted {
+        c.fill_rect(Rect::new(cx + 7, cy - 1, 9, 3), color);
+    } else {
+        c.fill_rect(Rect::new(cx + 7, cy - 4, 3, 8), color);
+        c.fill_rect(Rect::new(cx + 13, cy - 8, 3, 16), color);
+    }
+}
+
+/// A round button of `face` with a symbol; pressed buttons light up.
+fn round(c: &mut Canvas<'_>, cx: i32, r: i32, pressed: bool, face: Color, symbol: impl FnOnce(&mut Canvas<'_>, i32, i32, Color)) {
+    let face = if pressed { crate::mix(face, theme::TEXT, 90) } else { face };
+    c.circle(cx, BUTTON_Y, r, face, 255);
+    symbol(c, cx, BUTTON_Y, theme::TEXT);
+}
+
+/// Skip to the next (|>|) or previous (|<|) track.
+fn skip(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color, forward: bool) {
+    let (x, y) = (cx as f32, cy as f32);
+    if forward {
+        c.triangle([(x - 10.0, y - 12.0), (x - 10.0, y + 12.0), (x + 7.0, y)], color);
+        c.fill_rect(Rect::new(cx + 7, cy - 12, 4, 24), color);
+    } else {
+        c.triangle([(x + 10.0, y - 12.0), (x + 10.0, y + 12.0), (x - 7.0, y)], color);
+        c.fill_rect(Rect::new(cx - 11, cy - 12, 4, 24), color);
+    }
+}
+
+/// Brightness symbol: a disc with eight rays.
+fn sun(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
+    c.circle(cx, cy, 7, color, 255);
+    for (dx, dy) in [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)] {
+        let d = if dx != 0 && dy != 0 { 9 } else { 12 };
+        c.circle(cx + dx * d, cy + dy * d, 2, color, 255);
+    }
+}
+
+/// The control at (x, y); music buttons only when there is music.
+pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
+    [Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume]
+        .into_iter()
+        .filter(|&t| matches!(t, Target::Brightness | Target::Volume) || m.music != Music::Empty)
+        .find(|&t| target_rect(t).contains(x, y))
+}
+
+/// What a touch at (x, y) does, for the control it started on (`pressed`):
+/// the slider keeps tracking the finger anywhere.
+pub fn action(pressed: Target, y: i32) -> Action {
+    match pressed {
+        Target::Previous => Action::Previous,
+        Target::PlayPause => Action::PlayPause,
+        Target::Next => Action::Next,
+        Target::Brightness => Action::Brightness(slider_percent(y).max(5)),
+        Target::Volume => Action::Volume(slider_percent(y)),
+    }
+}
+
+fn slider_percent(y: i32) -> u8 {
+    ((TRACK_TOP + TRACK_H - y) * 100 / TRACK_H).clamp(0, 100) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(music: Music) -> Model<'static> {
+        Model { brightness: 70, volume: 40, music, title: "Clair de lune - Claude Debussy", pressed: Some(Target::PlayPause) }
+    }
+
+    #[test]
+    fn snapshot() {
+        let mut px = [0u16; 1024 * 600];
+        let mut c = Canvas::new(&mut px, 1024, 600);
+        c.gradient(Rect::new(0, 0, 1024, 600), crate::rgb(120, 160, 200), crate::rgb(200, 150, 90));
+        draw(&mut c, &model(Music::Playing));
+        crate::snapshot::save("overlay", &px, 1024, 600);
+        let mut c = Canvas::new(&mut px, 1024, 600);
+        c.gradient(Rect::new(0, 0, 1024, 600), crate::rgb(120, 160, 200), crate::rgb(200, 150, 90));
+        draw(&mut c, &model(Music::Empty));
+        crate::snapshot::save("overlay-empty", &px, 1024, 600);
+    }
+
+    #[test]
+    fn taps() {
+        let m = model(Music::Paused);
+        assert_eq!(target(&m, PLAY_X, BUTTON_Y), Some(Target::PlayPause));
+        assert_eq!(target(&m, NEXT_X, BUTTON_Y), Some(Target::Next));
+        assert_eq!(target(&m, PREVIOUS_X, BUTTON_Y), Some(Target::Previous));
+        assert_eq!(target(&m, 500, 300), None);
+        assert_eq!(target(&model(Music::Empty), PLAY_X, BUTTON_Y), None);
+        assert_eq!(target(&m, 960, 300), Some(Target::Brightness));
+        assert_eq!(target(&m, 870, 300), Some(Target::Volume));
+        assert_eq!(action(Target::Brightness, TRACK_TOP), Action::Brightness(100));
+        assert_eq!(action(Target::Brightness, TRACK_TOP + TRACK_H + 50), Action::Brightness(5));
+        assert_eq!(action(Target::Volume, TRACK_TOP + TRACK_H + 50), Action::Volume(0));
+        assert!(covers(10, 10) && covers(960, 300) && !covers(500, 300));
+    }
+}

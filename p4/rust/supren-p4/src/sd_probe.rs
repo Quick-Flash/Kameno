@@ -73,6 +73,7 @@ fn set_summary(args: core::fmt::Arguments<'_>) {
 pub fn spawn(spawner: Spawner) {
     crate::task_stats::spawn(spawner, "sd_probe", sd_probe().unwrap());
     crate::task_stats::spawn(spawner, "emulator", emulator().unwrap());
+    crate::task_stats::spawn(spawner, "music_reader", crate::music::reader().unwrap());
     crate::nes::spawn_scanline_worker(spawner);
     crate::gba::spawn_renderer(spawner);
     crate::pico8::spawn_screen_task(spawner);
@@ -166,6 +167,18 @@ async fn sd_probe() {
     crate::photo::run(fs).await;
 }
 
+/// Await `f`, polling it in a stack frame of its own rather than inlined
+/// into the caller's poll function (whose frame then stays small).
+pub async fn apart<F: core::future::Future>(f: F) -> F::Output {
+    let mut f = core::pin::pin!(f);
+    core::future::poll_fn(|cx| poll_apart(f.as_mut(), cx)).await
+}
+
+#[inline(never)]
+fn poll_apart<F: core::future::Future>(f: core::pin::Pin<&mut F>, cx: &mut core::task::Context<'_>) -> core::task::Poll<F::Output> {
+    f.poll(cx)
+}
+
 pub static SHOW_UPLOADED_GAME: AtomicBool = AtomicBool::new(false);
 pub static SHOW_LIBRARY: AtomicBool = AtomicBool::new(false);
 struct RomRequest {
@@ -195,14 +208,23 @@ pub fn set_game_visible(visible: bool) {
 }
 
 pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
+    // Called every frame: nothing to do while the game is on screen.
+    if GAME_VISIBLE.load(Ordering::Acquire) && !ROM_REQUEST.signaled() {
+        return true;
+    }
+    // The game waits off screen: the slideshow may have its pictures back
+    // (the game's own memory stays put), and music may play.
+    crate::photo::resume();
     while !ROM_REQUEST.signaled() {
         if GAME_VISIBLE.load(Ordering::Acquire) {
+            crate::photo::release_for_game().await;
             return true;
         }
         audio.pause();
-        GAME_CHANGED.wait().await;
+        embassy_futures::select::select(GAME_CHANGED.wait(), crate::music::play(audio)).await;
     }
     audio.pause();
+    // A new game is asked for: loading it frees the pictures first.
     false
 }
 
@@ -210,6 +232,10 @@ pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
 pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind: crate::files::Kind) {
     if kind == crate::files::Kind::Firmware {
         crate::update::install_staged().await;
+        return;
+    }
+    if kind == crate::files::Kind::Music {
+        crate::music::rescan();
         return;
     }
     if let Some(system) = kind.game() {
@@ -347,7 +373,12 @@ async fn emulator() {
         }
     }
     loop {
-        let RomRequest { rom, system, show, save, bios } = ROM_REQUEST.wait().await;
+        // No game: music may play until one is asked for.
+        let request = embassy_futures::select::select(ROM_REQUEST.wait(), crate::music::play(&mut audio)).await;
+        let RomRequest { rom, system, show, save, bios } = match request {
+            embassy_futures::select::Either::First(request) => request,
+            embassy_futures::select::Either::Second(never) => match never {},
+        };
         ROM_NAME.lock(|name| name.set(save.map(|save| (system, save))));
         match system {
             GameSystem::Nes => {

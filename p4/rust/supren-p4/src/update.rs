@@ -123,7 +123,8 @@ pub mod selftest {
 /// A verified image is staged: give the HTTP reply time to leave, then
 /// restart into the rescue app to install it.
 pub async fn install_staged() {
-    info!("update: image staged; restarting into the rescue app");
+    let (used, size) = platform::core0_stack_used();
+    info!("update: image staged; restarting into the rescue app (core 0 stack peak {used}/{size})");
     Timer::after(Duration::from_millis(1500)).await;
     platform::ota::restart_into_rescue();
     warn!("update: no rescue app to install with (old partition layout?)");

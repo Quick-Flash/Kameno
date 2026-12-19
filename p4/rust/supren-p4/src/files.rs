@@ -77,6 +77,8 @@ pub enum Kind {
     Pico8,
     /// A Kameno app image (`.bin`), staged as `/UPDATE/SUPREN.BIN`.
     Firmware,
+    /// An MP3 for the music player, `/MUSIC`.
+    Music,
 }
 
 impl Kind {
@@ -94,6 +96,8 @@ impl Kind {
             Some(Kind::Gba)
         } else if ends(b".bin") {
             Some(Kind::Firmware)
+        } else if ends(b".mp3") {
+            Some(Kind::Music)
         } else {
             None
         }
@@ -104,6 +108,7 @@ impl Kind {
             Kind::Photo => "PHOTOS",
             Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 => "ROMS",
             Kind::Firmware => crate::update::DIR,
+            Kind::Music => MUSIC_DIR,
         }
     }
 
@@ -139,6 +144,12 @@ pub enum Request {
     Op(FileOp),
     /// Read part of a file (the protocol's file reads).
     Read { path: Path, offset: u32 },
+    /// List the MP3s in `/MUSIC` into the requester's [`Tracks`], which stays
+    /// borrowed until it receives the answer on `TRACKS_DONE`.
+    Tracks(LentTracks),
+    /// Read up to a block of a file into the requester's [`ReadBlock`],
+    /// which stays borrowed until it receives the answer on `READ_INTO_DONE`.
+    ReadInto { path: LentPath, offset: u32, buf: SaveBuf },
 }
 
 /// Most bytes one `read` returns: what fits a protocol frame.
@@ -255,6 +266,42 @@ pub struct SaveBuf {
 // (`load_save` / `store_save` await `SAVE_DONE`), so one task uses it at a time.
 unsafe impl Send for SaveBuf {}
 
+pub const MUSIC_DIR: &str = "MUSIC";
+/// Most tracks the player knows.
+pub const MAX_TRACKS: usize = 256;
+
+/// A track's file name in `/MUSIC`.
+#[derive(Clone, Copy)]
+pub struct TrackName {
+    bytes: [u8; UPLOAD_NAME_MAX],
+    len: u8,
+}
+
+impl TrackName {
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(self.bytes.get(..usize::from(self.len)).unwrap_or(&[])).unwrap_or("")
+    }
+}
+
+/// The MP3s in `/MUSIC`, sorted by name.
+pub struct Tracks {
+    pub names: [TrackName; MAX_TRACKS],
+    pub count: usize,
+}
+
+/// A track list lent to the owner until it answers.
+pub struct LentTracks(*mut Tracks);
+
+// SAFETY: `tracks` awaits TRACKS_DONE before touching the list again.
+unsafe impl Send for LentTracks {}
+
+/// A path the requester keeps unchanged until the owner answers.
+pub struct LentPath(*const Path);
+
+// SAFETY: as for `SaveBuf`: `read_into` awaits READ_INTO_DONE before the
+// path may change.
+unsafe impl Send for LentPath {}
+
 /// A filled upload buffer handed to the SD owner.
 #[derive(Clone, Copy)]
 struct Chunk {
@@ -321,6 +368,8 @@ static FREE_INIT: AtomicBool = AtomicBool::new(false);
 static UPLOAD_RESULT: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static REPLIES: Channel<CriticalSectionRawMutex, ListReply, 1> = Channel::new();
 static SAVE_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
+static TRACKS_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
+static READ_INTO_DONE: Channel<CriticalSectionRawMutex, Result<(u32, usize), supren_protocol::messages::ErrorCode>, 1> = Channel::new();
 static READ_DONE: Channel<CriticalSectionRawMutex, Result<ReadReply, supren_protocol::messages::ErrorCode>, 1> = Channel::new();
 static OP_DONE: Channel<CriticalSectionRawMutex, Result<(), supren_protocol::messages::ErrorCode>, 1> = Channel::new();
 /// One request in flight at a time (USB and TCP may both ask).
@@ -417,6 +466,30 @@ pub async fn op(op: FileOp) -> Result<(), supren_protocol::messages::ErrorCode> 
 }
 
 /// Read up to `READ_MAX` bytes of the file at `path` from `offset`.
+/// List the MP3s in `/MUSIC` into `out` (none without the folder). False:
+/// the card is not ready.
+pub async fn tracks(out: &mut Tracks) -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let _guard = CLIENT.lock().await;
+    REQUESTS.send(Request::Tracks(LentTracks(out))).await;
+    TRACKS_DONE.receive().await
+}
+
+/// Read the file at `path` from `offset` into `block` (as much as fits):
+/// the file's size and the bytes read. For HTTP downloads, which want more
+/// than a protocol frame at a time.
+pub async fn read_into(path: &Path, offset: u32, block: &mut ReadBlock) -> Result<(u32, usize), supren_protocol::messages::ErrorCode> {
+    if !READY.load(Ordering::Acquire) {
+        return Err(supren_protocol::messages::ErrorCode::StorageFailed);
+    }
+    let _guard = CLIENT.lock().await;
+    let buf = SaveBuf { ptr: block.0.as_mut_ptr(), len: block.0.len() };
+    REQUESTS.send(Request::ReadInto { path: LentPath(path), offset, buf }).await;
+    READ_INTO_DONE.receive().await
+}
+
 pub async fn read(path: Path, offset: u32) -> Result<ReadReply, supren_protocol::messages::ErrorCode> {
     if !READY.load(Ordering::Acquire) {
         return Err(supren_protocol::messages::ErrorCode::StorageFailed);
@@ -525,7 +598,7 @@ pub fn try_next_request() -> Option<Request> {
 
 /// The owner's side: carry out `request` on `fs`.
 pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
-    if !matches!(request, Request::Read { .. }) {
+    if !matches!(request, Request::Read { .. } | Request::ReadInto { .. }) {
         // Anything else may change the card under the read-ahead block.
         *READ_CACHE.lock().await = None;
     }
@@ -548,6 +621,8 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             Served::Nothing
         }
         Request::Op(op) => {
+            // A track may have been deleted or renamed.
+            crate::music::rescan();
             OP_DONE.send(serve_op(fs, op).await).await;
             Served::Nothing
         }
@@ -555,7 +630,82 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             READ_DONE.send(serve_read(fs, &path, offset).await).await;
             Served::Nothing
         }
+        Request::Tracks(out) => {
+            // SAFETY: the requester lent the list and waits for TRACKS_DONE.
+            let out = unsafe { &mut *out.0 };
+            TRACKS_DONE.send(serve_tracks(fs, out).await).await;
+            Served::Nothing
+        }
+        Request::ReadInto { path, offset, buf } => {
+            // SAFETY: the requester lent the path and `len` bytes at `ptr`,
+            // and waits for READ_INTO_DONE before using them again.
+            let (path, data) = unsafe { (&*path.0, core::slice::from_raw_parts_mut(buf.ptr, buf.len)) };
+            READ_INTO_DONE.send(serve_read_into(fs, path, offset, data).await).await;
+            Served::Nothing
+        }
     }
+}
+
+async fn serve_tracks(fs: &'static FatFs, out: &mut Tracks) -> bool {
+    out.count = 0;
+    let Ok(dir) = fs.root_dir().open_dir(MUSIC_DIR).await else { return true };
+    let mut iter = dir.iter();
+    while let Some(entry) = iter.next().await {
+        let Ok(entry) = entry else { break };
+        if entry.is_dir() || out.count == MAX_TRACKS {
+            continue;
+        }
+        let mut name = TrackName { bytes: [0; UPLOAD_NAME_MAX], len: 0 };
+        // The long name when it is ASCII (and fits); else the 8.3 name.
+        let mut n = 0;
+        let mut ascii = true;
+        if let Some(units) = entry.long_file_name_as_ucs2_units() {
+            ascii = units.len() <= UPLOAD_NAME_MAX;
+            for (slot, &u) in name.bytes.iter_mut().zip(units) {
+                ascii &= u < 0x80;
+                *slot = u as u8;
+                n += 1;
+            }
+        }
+        if n == 0 || !ascii {
+            let short = entry.short_file_name_as_bytes();
+            n = short.len().min(UPLOAD_NAME_MAX);
+            name.bytes.get_mut(..n).unwrap_or(&mut []).copy_from_slice(short.get(..n).unwrap_or(&[]));
+        }
+        name.len = n as u8;
+        if Kind::of(name.bytes.get(..n).unwrap_or(&[])) == Some(Kind::Music)
+            && let Some(slot) = out.names.get_mut(out.count)
+        {
+            *slot = name;
+            out.count += 1;
+        }
+    }
+    let count = out.count;
+    out.names.get_mut(..count).unwrap_or(&mut []).sort_unstable_by(|a, b| {
+        let (a, b) = (a.as_str().bytes().map(|c| c.to_ascii_lowercase()), b.as_str().bytes().map(|c| c.to_ascii_lowercase()));
+        a.cmp(b)
+    });
+    true
+}
+
+async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mut [u8]) -> Result<(u32, usize), supren_protocol::messages::ErrorCode> {
+    use embedded_io_async::{Read, Seek, SeekFrom};
+    use supren_protocol::messages::ErrorCode;
+    let name = path.as_str().ok_or(ErrorCode::PathTooLong)?;
+    let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
+    let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
+    let start = offset.min(total);
+    file.seek(SeekFrom::Start(u64::from(start))).await.map_err(|_| ErrorCode::StorageFailed)?;
+    let want = data.len().min((total - start) as usize);
+    let mut len = 0;
+    while len < want {
+        match file.read(data.get_mut(len..want).unwrap_or(&mut [])).await {
+            Ok(0) => break,
+            Ok(n) => len += n,
+            Err(_) => return Err(ErrorCode::StorageFailed),
+        }
+    }
+    Ok((total, len))
 }
 
 async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize) -> Served {
@@ -663,11 +813,16 @@ struct ReadAhead {
     data: alloc::boxed::Box<ReadBlock>,
 }
 
-/// Cache-line aligned, as the SD driver needs to read straight into it
-/// (an unaligned destination failed with I/O errors partway through a
-/// download).
-#[repr(C, align(64))]
-struct ReadBlock([u8; READ_AHEAD]);
+/// Aligned to PSRAM's 128-byte cache line, so the SD driver reads straight
+/// into it in the largest steps.
+#[repr(C, align(128))]
+pub struct ReadBlock([u8; READ_AHEAD]);
+
+impl ReadBlock {
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 static READ_CACHE: Mutex<CriticalSectionRawMutex, Option<ReadAhead>> = Mutex::new(None);
 

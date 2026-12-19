@@ -159,8 +159,8 @@ tier tag and a **done when** check.
 ### 0. Housekeeping
 - [x] Commit the spike work, move the repo to `~/dev/Kameno`, rename to Kameno.
 - [x] Freeze the CrowPanel build on `crowpanel-idf`.
-- [ ] `[HUMAN]` Pick a git host and add it as a remote. Until then the lead
-  commits locally and does not push.
+- [x] `[HUMAN]` Pick a git host and add it as a remote. Until then the lead
+  commits locally and does not push. (GitHub, `origin`, 2026-12.)
 - [x] `[haiku]` Install `espflash` (`cargo install espflash --locked`).
   Done when: `espflash --version` is 4.x or newer and lists `esp32p4`.
 - [x] `[HUMAN]` Plug the board in over USB.
@@ -238,7 +238,10 @@ load two spinners split one per core at ~500 polls/s each, wakes wait
 - [x] `[sonnet]` Backlight (PWM through LEDC or the expander, per
   `docs/waveshare7b-pins.md`). Done when: a brightness sweep runs and
   `[HUMAN]` confirms it in the next batch. (esp-hal has no LEDC driver on
-  the P4: `backlight.rs` writes the registers. Sweep runs; visual check queued.)
+  the P4: `backlight.rs` writes the registers. Sweep runs; visual check queued.
+  2026-12-19: the user saw no change: the LEDC bus clock was never on, so
+  every write was dropped and the pin stayed at full. Now clocked from
+  XTAL; registers read back. ✅ 2026-12-19: the user saw it dim and brighten.)
 - [x] `[lead]` Panel init over DSI, RGB565 burst mode, a test pattern from
   one frame buffer in PSRAM. Done when: DSI status registers show no
   errors in the log, then `[HUMAN]` confirms the pattern.
@@ -649,3 +652,26 @@ host speaks its SDIO transport and RPC directly.
 - Waveshare 7B docs: <https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B>
 - Waveshare 7B BSP: <https://components.espressif.com/components/waveshare/esp32_p4_wifi6_touch_lcd_7b>
 - Phase 0 results: `docs/esp32p4-port-plan.md`
+### 13. Music
+
+MP3s in `/MUSIC` play while no game is on screen (photos, menus, a paused
+game). Decoder: `nanomp3-core` (no_std, no allocation, no libm).
+
+- [x] Player (`music.rs`): a reader task lists `/MUSIC` (new `Tracks` card
+  request) and keeps a 128 KiB ring of the track filled with `read_into`;
+  the emulator task decodes from it while it waits for a game and drops
+  it when one starts (the position is kept). All buffers in PSRAM,
+  allocated once. Any rate, mono or stereo; global volume applies.
+  ✅ 2026-12-19: 44.1 kHz stereo, 22.05 kHz mono and 48 kHz tracks each
+  played their exact length and moved on; a Game Boy ROM uploaded
+  mid-track took the speaker back at its rate (53.6 fps); stack peaks
+  core 0 38.6K/55.8K, core 1 38.2K/73.7K.
+- [x] `.mp3` uploads from the web page go to `/MUSIC` and rescan the list.
+- [ ] Companion app: send MP3s (a Music section next to Games).
+- [x] SD driver: PSRAM buffers need 128-byte alignment for 32-block reads
+  (64 overran the DMA ring and the card timed out until reset).
+- [x] Photo screen: a tap shows music controls along the top (previous,
+  play/pause, next, track name) and volume and brightness sliders on the right;
+  they hide after 8 s or on another tap (`frame_ui::screens::overlay`).
+- [ ] [HUMAN] Tap test on the board: controls, slider, auto-hide.
+

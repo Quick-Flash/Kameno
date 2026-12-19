@@ -133,14 +133,55 @@ pub fn core1_stack_used() -> (usize, usize) {
     if bottom.is_null() {
         return (0, 0);
     }
+    stack_used(bottom, words)
+}
+
+/// High-water mark of the stack `bottom..bottom + words` (grows down,
+/// zero where never used).
+fn stack_used(bottom: *mut u32, words: usize) -> (usize, usize) {
     // esp-hal writes its stack-guard word 60 bytes above the bottom
     // (`ESP_HAL_CONFIG_STACK_GUARD_OFFSET`), so start the scan above it.
     let untouched = 16 + (16..words)
-        // SAFETY: `bottom..bottom + words` is the stack set by
-        // `set_core1_stack`; volatile reads of live stack words are fine.
+        // SAFETY: `bottom..bottom + words` is a whole stack; volatile reads
+        // of live stack words are fine.
         .take_while(|&i| unsafe { core::ptr::read_volatile(bottom.add(i)) } == 0)
         .count();
     ((words - untouched) * 4, words * 4)
+}
+
+unsafe extern "C" {
+    /// Core 0's (main) stack: what internal RAM leaves after `.bss`.
+    static _stack_end_cpu0: u32;
+    static _stack_start_cpu0: u32;
+}
+
+fn core0_stack() -> (*mut u32, usize) {
+    let bottom = core::ptr::addr_of!(_stack_end_cpu0) as usize;
+    let top = core::ptr::addr_of!(_stack_start_cpu0) as usize;
+    (bottom as *mut u32, (top - bottom) / 4)
+}
+
+/// Zero the unused part of core 0's stack so [`core0_stack_used`] can find
+/// its high-water mark. Call first in `main`.
+#[inline(never)]
+pub fn paint_core0_stack() {
+    let sp: usize;
+    // SAFETY: reads the stack pointer.
+    unsafe { core::arch::asm!("mv {0}, sp", out(reg) sp) };
+    let (bottom, _) = core0_stack();
+    // Above the guard word; below this frame with room to spare.
+    let mut at = bottom as usize + 64;
+    while at + 1024 < sp {
+        // SAFETY: unused stack below the live frames.
+        unsafe { core::ptr::write_volatile(at as *mut u32, 0) };
+        at += 4;
+    }
+}
+
+/// Deepest use of core 0's stack so far, and its size, in bytes.
+pub fn core0_stack_used() -> (usize, usize) {
+    let (bottom, words) = core0_stack();
+    stack_used(bottom, words)
 }
 
 pub fn heap_stats() -> ffi::HeapStats {

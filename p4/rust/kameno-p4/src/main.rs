@@ -33,6 +33,7 @@ static APP_STACK: ConstStaticCell<Stack<73728>> = ConstStaticCell::new(Stack::ne
 #[cfg(not(any(feature = "bringup", feature = "sched-probe")))]
 #[esp_hal::main]
 fn main() -> ! {
+    platform_p4::paint_core0_stack();
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     let parts = platform_p4::init(peripherals);
     let mut cpu_control = CpuControl::new(parts.cpu_ctrl);

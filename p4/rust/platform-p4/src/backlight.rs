@@ -13,7 +13,7 @@
 //! 100 % brightness = pin low = duty 0.
 
 use esp_hal::gpio::{Level, Output, OutputConfig};
-use esp_hal::peripherals::{GPIO, GPIO32, LEDC};
+use esp_hal::peripherals::{GPIO, GPIO32, HP_SYS_CLKRST, LEDC};
 
 /// GPIO matrix output signal `LEDC_LS_SIG_OUT_PAD_OUT0` (ESP-IDF
 /// `soc/esp32p4/gpio_sig_map.h`).
@@ -33,6 +33,17 @@ pub struct Backlight {
 impl Backlight {
     /// Starts PWM at 0 % brightness.
     pub fn new(ledc: LEDC<'static>, pin: GPIO32<'static>) -> Self {
+        // The LEDC's bus clock is off at reset (writes to it are dropped)
+        // and nothing else turns it on: clock it from XTAL and reset it, as
+        // ESP-IDF's ledc_ll does. Without this the pin stayed low: full
+        // brightness whatever the setting.
+        let clkrst = HP_SYS_CLKRST::regs();
+        clkrst.soc_clk_ctrl3().modify(|_, w| w.ledc_apb_clk_en().set_bit());
+        clkrst.hp_rst_en1().modify(|_, w| w.rst_en_ledc().set_bit());
+        clkrst.hp_rst_en1().modify(|_, w| w.rst_en_ledc().clear_bit());
+        // SAFETY: 0 selects XTAL_CLK (ledc_ll_set_slow_clk_sel).
+        clkrst.peri_clk_ctrl22().modify(|_, w| unsafe { w.ledc_clk_src_sel().bits(0) }.ledc_clk_en().set_bit());
+
         let regs = LEDC::regs();
         regs.conf().modify(|_, w| {
             // SAFETY: 2 is a valid APB_CLK_SEL value (XTAL_CLK).

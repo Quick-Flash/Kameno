@@ -229,9 +229,12 @@ impl SdCard {
 /// through the CPU cache without invalidating them, so the refill never
 /// happens and longer transfers fail with a DMA error. Keep every transfer
 /// within the ring: 32 blocks if the buffer is cache-line aligned, else 16
-/// (an unaligned head and tail are bounced and take two descriptors).
+/// (an unaligned head and tail are bounced and take two descriptors). The
+/// line is 128 bytes for PSRAM (esp-hal assumes the larger L2 line), 64 for
+/// internal RAM; 128 covers both. A 64-aligned PSRAM buffer read 32 blocks
+/// at a time overran the ring and left the card timing out until reset.
 fn chunk_blocks(addr: usize) -> usize {
-    if addr % 64 == 0 { 32 } else { 16 }
+    if addr % 128 == 0 { 32 } else { 16 }
 }
 
 impl BlockDevice<BLOCK> for SdCard {

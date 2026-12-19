@@ -29,8 +29,8 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 .ok{color:#7c7}.err{color:#e77}
 </style></head><body>
 <h1>Send to the frame</h1>
-<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. A signed Kameno firmware file (supren_p4.signed.bin) is checked, then installed; the frame restarts.</p>
+<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.mp3,.bin" multiple></label>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. MP3s go to the music player. A signed Kameno firmware file (supren_p4.signed.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <script>
@@ -85,7 +85,7 @@ picker.onchange=async()=>{
  for(const file of files){
   const row=document.createElement('div');log.prepend(row);
   try{
-   const photo=!/\.(gbc?|nes|gba|bin)$/i.test(file.name);
+   const photo=!/\.(gbc?|nes|gba|bin|mp3)$/i.test(file.name);
    const name=photo&&!/\.jpe?g$/i.test(file.name)
     ? (file.name.replace(/\.[^.]+$/, '')||'Photo')+'.jpg' : file.name;
    row.textContent=file.name+(photo?' · preparing JPEG':' · connecting');
@@ -204,6 +204,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             respond(stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()).await;
         }
         ("GET" | "HEAD", "/favicon.ico") => respond(stream, "204 No Content", "text/plain", b"").await,
+        ("GET", "/photo") => send_photo(stream, target).await,
         ("POST", "/upload") => {
             let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
             let name_len = file_name(target, &mut name);
@@ -289,11 +290,102 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
     }
 }
 
+/// One photo download's state, kept out of the HTTP tasks' futures (they
+/// live in internal RAM, whose remainder is the main stack).
+struct Download {
+    path: crate::files::Path,
+    head: Head,
+    block: crate::files::ReadBlock,
+}
+
+/// Allocated in PSRAM on the first download and kept: one download at a time.
+static DOWNLOAD: embassy_sync::mutex::Mutex<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, Option<&'static mut Download>> =
+    embassy_sync::mutex::Mutex::new(None);
+
+/// Send `/PHOTOS/<name>` for `GET /photo?name=...` (the companion app
+/// makes its thumbnails from it).
+async fn send_photo(stream: &mut TcpStream, target: &str) {
+    use core::fmt::Write;
+    let mut guard = DOWNLOAD.lock().await;
+    // SAFETY: all-zero bytes are a valid `Download` (arrays and integers).
+    let d = guard.get_or_insert_with(|| alloc::boxed::Box::leak(unsafe { alloc::boxed::Box::<Download>::new_zeroed().assume_init() }));
+    if photo_path(target, &mut d.path).is_none() {
+        respond(stream, "400 Bad Request", "text/plain", b"name a JPEG in PHOTOS").await;
+        return;
+    }
+    // Whole blocks straight from the card: offsets stay sector-aligned, so
+    // the SD driver reads directly into the (cache-line aligned) block.
+    let (total, mut len) = match crate::files::read_into(&d.path, 0, &mut d.block).await {
+        Ok(first) => first,
+        Err(_) => {
+            respond(stream, "404 Not Found", "text/plain", b"no such photo").await;
+            return;
+        }
+    };
+    d.head.len = 0;
+    let _ = write!(
+        d.head,
+        "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {total}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    );
+    if !matches!(with_timeout(IDLE, stream.write_all(d.head.buf.get(..d.head.len).unwrap_or(&[]))).await, Ok(Ok(()))) {
+        return;
+    }
+    let mut sent = 0u32;
+    while len > 0 {
+        if !matches!(with_timeout(IDLE, stream.write_all(d.block.bytes().get(..len).unwrap_or(&[]))).await, Ok(Ok(()))) {
+            warn!("upload: photo download cut off after {} of {} bytes", sent, total);
+            return;
+        }
+        sent += len as u32;
+        if sent >= total {
+            return;
+        }
+        len = match crate::files::read_into(&d.path, sent, &mut d.block).await {
+            Ok((_, len)) => len,
+            Err(_) => {
+                warn!("upload: photo download failed at {} of {} bytes", sent, total);
+                return;
+            }
+        };
+    }
+}
+
+/// `PHOTOS/<name>` for `?name=<name>`, percent-decoded. Only a JPEG in that
+/// folder: no separators or `..`.
+fn photo_path(target: &str, path: &mut crate::files::Path) -> Option<()> {
+    let query = target.split_once('?').map_or("", |(_, q)| q);
+    let value = query.split('&').find_map(|kv| kv.strip_prefix("name="))?.as_bytes();
+    let prefix = b"PHOTOS/";
+    path.bytes.get_mut(..prefix.len())?.copy_from_slice(prefix);
+    path.len = prefix.len();
+    let mut i = 0;
+    while i < value.len() {
+        let mut b = *value.get(i)?;
+        i += 1;
+        if b == b'%' {
+            let hex = |c: u8| (c as char).to_digit(16);
+            b = (hex(*value.get(i)?)? * 16 + hex(*value.get(i + 1)?)?) as u8;
+            i += 2;
+        } else if b == b'+' {
+            b = b' ';
+        }
+        if b == b'/' || b == b'\\' || b == 0 {
+            return None;
+        }
+        *path.bytes.get_mut(path.len)? = b;
+        path.len += 1;
+    }
+    let name = path.bytes.get(prefix.len()..path.len)?;
+    let ok = !name.is_empty() && name != b".." && crate::files::Kind::of(name) == Some(crate::files::Kind::Photo);
+    ok.then_some(())
+}
+
 /// The largest accepted upload of `kind`; zero for unsupported files.
 pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
     match kind {
         Some(crate::files::Kind::Photo) => BODY_MAX,
         Some(crate::files::Kind::Firmware) => platform::ota::update_capacity() as usize,
+        Some(crate::files::Kind::Music) => 64 * 1024 * 1024,
         Some(kind) => kind.game().map_or(0, |game| game.rom_limit() as usize),
         None => 0,
     }

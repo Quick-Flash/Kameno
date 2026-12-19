@@ -36,6 +36,7 @@ const TIMEOUT: EspError = EspError(0x107);
 // RPC message ids (requests; responses are +0x100, events from 0x300).
 const REQ_GET_MAC: u32 = 257;
 const REQ_SET_MODE: u32 = 260;
+const REQ_WIFI_SET_PS: u32 = 270;
 const REQ_WIFI_INIT: u32 = 278;
 const REQ_WIFI_START: u32 = 280;
 const REQ_WIFI_CONNECT: u32 = 282;
@@ -258,6 +259,11 @@ impl Wifi {
         pb::int(&mut req, 1, 1); // WIFI_MODE_STA
         self.call(REQ_SET_MODE, &req).await?;
         self.call(REQ_WIFI_START, &[]).await?;
+        // No modem sleep: dozing between beacons put ~100 ms on every round
+        // trip, which capped what the frame could send.
+        let mut req = Vec::new();
+        pb::int(&mut req, 1, 0); // WIFI_PS_NONE
+        self.call(REQ_WIFI_SET_PS, &req).await?;
         Ok(())
     }
 

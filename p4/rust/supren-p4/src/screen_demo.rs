@@ -16,7 +16,7 @@ use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
-use frame_ui::screens::{settings, status};
+use frame_ui::screens::{overlay, settings, status};
 use frame_ui::{Canvas, Rect};
 use log::{info, warn};
 
@@ -25,6 +25,8 @@ use platform::board::{Display, FrameBuffer, MAX_TOUCH_POINTS, Touch, TouchPoint}
 
 /// Backlight percentage from settings.
 pub static BRIGHTNESS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(80);
+/// How long the photo screen's controls stay up after a tap or a touch.
+const OVERLAY_MS: u32 = 8_000;
 
 /// Latest touch contacts, shared from the touch task to the renderer.
 static CONTACTS: Mutex<
@@ -804,6 +806,14 @@ async fn render(mut display: Display, spawner: Spawner) {
         None
     };
     let mut last_input_ms = 0u32;
+    // Photo-screen controls (music, brightness): shown by a tap until this
+    // time (ms); the control a touch started on; what was last drawn.
+    let mut overlay_until: Option<u32> = None;
+    let mut overlay_press: Option<overlay::Target> = None;
+    let mut overlay_touch = false;
+    // The volume slider under the finger, saved when it lifts.
+    let mut overlay_volume: Option<u8> = None;
+    let mut overlay_drawn = (false, None, 0u8, 0u32, 0u8);
     let mut photo_window_ms = 0u32;
     let mut photo_frames = 0u32;
     let mut photo_us_max = 0u32;
@@ -1284,7 +1294,53 @@ async fn render(mut display: Display, spawner: Spawner) {
             use crate::photo::{GALLERY, GALLERY_CHANGED};
             use crate::viewer::{Outcome, View};
             let now_ms = (platform::now_us() / 1000) as u32;
-            let touch_x = (n > 0).then(|| i32::from(points[0].x));
+            let mut touch_x = (n > 0).then(|| i32::from(points[0].x));
+
+            // The controls over the photo: a touch that starts on them is
+            // theirs until it lifts, not a swipe.
+            if overlay_until.is_some_and(|until| until.wrapping_sub(now_ms) as i32 <= 0) {
+                overlay_until = None;
+            }
+            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
+            if n > 0 && !overlay_touch && !gesture.active() && overlay_until.is_some() && overlay::covers(x, y) {
+                let music = crate::music::now(|music, _| music);
+                overlay_touch = true;
+                overlay_press = overlay::target(&overlay::Model { brightness: 0, volume: 0, music, title: "", pressed: None }, x, y);
+            }
+            if overlay_touch {
+                touch_x = None;
+                overlay_until = Some(now_ms.wrapping_add(OVERLAY_MS));
+                let action = overlay_press.map(|target| overlay::action(target, y));
+                if n > 0 {
+                    // The slider follows the finger: preview live.
+                    match action {
+                        Some(overlay::Action::Brightness(value)) => BRIGHTNESS.store(value, core::sync::atomic::Ordering::Relaxed),
+                        Some(overlay::Action::Volume(value)) => overlay_volume = Some(value),
+                        _ => {}
+                    }
+                } else {
+                    overlay_touch = false;
+                    overlay_press = None;
+                    match action {
+                        Some(overlay::Action::PlayPause) => crate::music::command(crate::music::Command::PlayPause),
+                        Some(overlay::Action::Next) => crate::music::command(crate::music::Command::Next),
+                        Some(overlay::Action::Previous) => crate::music::command(crate::music::Command::Previous),
+                        Some(overlay::Action::Brightness(_)) => {
+                            let value = BRIGHTNESS.load(core::sync::atomic::Ordering::Relaxed);
+                            if crate::board_settings::update_and_queue_global_settings(|s| s.backlight = value).await.is_err() {
+                                warn!("overlay: brightness not saved");
+                            }
+                        }
+                        Some(overlay::Action::Volume(value)) => {
+                            if crate::board_settings::update_and_queue_global_settings(|s| s.volume = value).await.is_err() {
+                                warn!("overlay: volume not saved");
+                            }
+                            overlay_volume = None;
+                        }
+                        None => {}
+                    }
+                }
+            }
 
             // A pending jump (e.g. a photo just uploaded) clears the slots.
             let dropped = GALLERY.lock(|g| {
@@ -1317,8 +1373,13 @@ async fn render(mut display: Display, spawner: Spawner) {
 
             let mut redraw = false;
             match gesture.update(touch_x, has, now_ms) {
-                // A tap shows nothing new; long press opens settings.
-                Outcome::Tap => {}
+                // A tap shows or hides the controls; long press opens settings.
+                Outcome::Tap => {
+                    overlay_until = match overlay_until {
+                        Some(_) => None,
+                        None => Some(now_ms.wrapping_add(OVERLAY_MS)),
+                    };
+                }
                 Outcome::LongPress => {
                     mode = Mode::Settings;
                     photo_frames = 0;
@@ -1356,6 +1417,19 @@ async fn render(mut display: Display, spawner: Spawner) {
                 Outcome::None => {}
             }
 
+            let overlay_now = (
+                overlay_until.is_some(),
+                overlay_press,
+                BRIGHTNESS.load(core::sync::atomic::Ordering::Relaxed),
+                crate::music::CHANGED.load(core::sync::atomic::Ordering::Relaxed),
+                overlay_volume.unwrap_or_else(|| {
+                    crate::tasks::storage::read_cached(|cache| cache.global_settings.volume).min(100)
+                }),
+            );
+            if overlay_now != overlay_drawn {
+                overlay_drawn = overlay_now;
+                redraw = true;
+            }
             let generation = crate::photo::GENERATION.load(core::sync::atomic::Ordering::Acquire);
             let position = (crate::viewer::quantize_dx(gesture.dx), gesture.dx == 0);
             let movement_finished = photo_frames > 0 && !gesture.active();
@@ -1394,6 +1468,17 @@ async fn render(mut display: Display, spawner: Spawner) {
                                 Text::new(c.borrow().as_str(), Point::new(16, height - 16), big)
                                     .draw(&mut fb);
                         });
+                    }
+                    if overlay_now.0 {
+                        // Copied out: drawing takes milliseconds, too long
+                        // to hold the player's lock (interrupts off).
+                        let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
+                        let music = crate::music::now(|music, name| {
+                            let _ = title.push_str(name);
+                            music
+                        });
+                        let model = overlay::Model { brightness: overlay_now.2, volume: overlay_now.4, music, title: &title, pressed: overlay_press };
+                        overlay::draw(&mut canvas(&mut fb), &model);
                     }
                 }
                 let render_us = platform::now_us().wrapping_sub(start) as u32;

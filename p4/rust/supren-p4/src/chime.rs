@@ -103,11 +103,14 @@ pub struct EmulatorAudio {
     dc: [i32; 2],
     primed: bool,
     gain: i32,
+    /// The rate the hardware runs at: the game's, or the music's while a
+    /// game waits.
+    hw_rate: u32,
 }
 
 impl EmulatorAudio {
     pub fn new(audio: Option<Audio>) -> Self {
-        Self { queued_until: None, rate: 32_768, stretched: alloc::vec::Vec::new(), audio, amp_on: false, ready: false, frame_deadline: None, dc: [0; 2], primed: false, gain: 0 }
+        Self { queued_until: None, rate: 32_768, stretched: alloc::vec::Vec::new(), audio, amp_on: false, ready: false, frame_deadline: None, dc: [0; 2], primed: false, gain: 0, hw_rate: 0 }
     }
 
     pub fn pause(&mut self) {
@@ -142,9 +145,46 @@ impl EmulatorAudio {
         if let Some(audio) = self.audio.as_mut() {
             audio.set_amp(false);
             audio.set_rate(rate)?;
+            self.hw_rate = rate;
             self.ready = true;
         }
         Ok(())
+    }
+
+    /// Play decoded music: interleaved stereo at `rate`, scaled by the
+    /// volume setting. False if the speaker failed.
+    pub async fn play_music(&mut self, pcm: &mut [i16], rate: u32) -> bool {
+        let Some(audio) = self.audio.as_mut() else { return false };
+        if self.hw_rate != rate {
+            audio.set_amp(false);
+            self.amp_on = false;
+            if audio.set_rate(rate).is_err() {
+                return false;
+            }
+            self.hw_rate = rate;
+        }
+        let volume = i32::from(crate::tasks::storage::read_cached(|cache| cache.global_settings.volume).min(100));
+        if volume == 0 {
+            if self.amp_on {
+                audio.set_amp(false);
+                self.amp_on = false;
+            }
+            // Muted: keep time so the track still moves on.
+            let us = (pcm.len() as u64 / 2) * 1_000_000 / u64::from(rate.max(1));
+            embassy_time::Timer::after_micros(us).await;
+            return true;
+        }
+        for sample in pcm.iter_mut() {
+            *sample = (i32::from(*sample) * volume / 100) as i16;
+        }
+        if audio.write(pcm).await.is_err() {
+            return false;
+        }
+        if !self.amp_on {
+            audio.set_amp(true);
+            self.amp_on = true;
+        }
+        true
     }
 
     pub async fn play_frame(
@@ -161,6 +201,10 @@ impl EmulatorAudio {
         if volume == 0 && self.amp_on {
             self.pause();
             info!("emulator audio: muted");
+        }
+        // Music played while the game waited: back to the game's rate.
+        if self.ready && self.hw_rate != self.rate {
+            self.set_rate(self.rate)?;
         }
         // With the speaker on, the I2S clock paces emulation: each write
         // waits for room, so the DMA ring stays nearly full (about 58 ms) and

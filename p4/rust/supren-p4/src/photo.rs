@@ -199,7 +199,9 @@ pub async fn run(fs: &'static FatFs) {
         Err(_) => (fs.root_dir(), "/"),
     };
 
-    let mut names = [PhotoName::EMPTY; MAX_PHOTOS];
+    // In PSRAM, once (`run` runs once per boot): ~9 KiB kept out of this
+    // task's future and its poll frame, which share core 0's small stack.
+    let names: &'static mut [PhotoName] = alloc::vec![PhotoName::EMPTY; MAX_PHOTOS].leak();
     let mut count = 0usize;
     let mut iter = dir.iter();
     while let Some(entry) = iter.next().await {
@@ -271,13 +273,15 @@ pub async fn run(fs: &'static FatFs) {
         // A ROM load or save waiting on the card goes before a decode
         // (each takes ~1.5 s, and a new game waits for its save file).
         if let Some(request) = crate::files::try_next_request() {
-            serve_request(fs, request, &mut names, &mut count).await;
+            serve_request(fs, request, names, &mut count).await;
             continue;
         }
         if let Some((slot, index)) = want {
             let Some(name) = names.get(index).copied() else { continue };
             let start = platform::now_us();
-            let image = match load(&dir, name.as_str(), name.file_len).await {
+            // Polled in a frame of its own: decoding needs ~30 KiB of stack, which
+            // must not sit under every card request this loop serves.
+            let image = match crate::sd_probe::apart(load(&dir, name.as_str(), name.file_len)).await {
                 // Scaling blocks on the PPA: run it on the I/O thread.
                 Ok((image, orientation)) => {
                     platform::offload::run(move || image.fitted_turned(SCREEN_W, SCREEN_H, orientation.turns_cw, orientation.mirror)).await
@@ -341,7 +345,7 @@ pub async fn run(fs: &'static FatFs) {
         }
         match embassy_futures::select::select(GALLERY_CHANGED.wait(), crate::files::next_request()).await {
             embassy_futures::select::Either::First(()) => {}
-            embassy_futures::select::Either::Second(request) => serve_request(fs, request, &mut names, &mut count).await,
+            embassy_futures::select::Either::Second(request) => serve_request(fs, request, names, &mut count).await,
         }
     }
 }
@@ -384,7 +388,7 @@ async fn load(
 }
 
 /// Act on a card request from inside the slideshow loop.
-async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names: &mut [PhotoName; MAX_PHOTOS], count_out: &mut usize) {
+async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names: &mut [PhotoName], count_out: &mut usize) {
     let mut count = *count_out;
     if let crate::files::Served::Uploaded { name, name_len, size, kind } = crate::files::serve(fs, request).await {
         let name = name.get(..name_len).unwrap_or(&[]);
