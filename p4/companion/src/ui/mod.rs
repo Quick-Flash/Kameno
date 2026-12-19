@@ -6,7 +6,8 @@
 //! settings. Network work runs on worker threads and posts results back to
 //! the UI thread (`ui().post`).
 
-pub mod editor;
+pub mod games;
+pub mod photos;
 pub mod platform;
 
 use std::net::Ipv4Addr;
@@ -18,10 +19,15 @@ use zgui_ui::prelude::*;
 use zgui_ui_tokens::prelude::*;
 
 use crate::core::link::{Link, Settings};
-use crate::core::{FileKind, Frame, firmware, http, photo, update};
-#[allow(unused_imports, reason = "the view macro names the component through its props type")]
-use editor::{Editor, EditorProps};
+use supren_settings_model::{Entry, Kind};
+use crate::core::{Frame, firmware, http, update};
+#[allow(unused_imports, reason = "the view macro names the components through their props types")]
+use games::{GamesTab, GamesTabProps};
+#[allow(unused_imports, reason = "the view macro names the components through their props types")]
+use photos::{PhotosTab, PhotosTabProps};
 use platform::Found;
+
+const FIND_HINT: &str = "Look for frames nearby, or enter an address.";
 
 /// Application state. Signals that worker threads update are thread-safe;
 /// text being edited stays local.
@@ -34,16 +40,19 @@ pub struct State {
     find_status: RwSignal<String>,
     manual_ip: RwSignal<String, LocalStorage>,
     on_hotspot: RwSignal<bool>,
-    send_log: RwSignal<Vec<(u64, String)>>,
+    /// An upload or delete is running; others wait.
     sending: RwSignal<bool>,
     settings: RwSignal<Option<Settings>>,
     settings_status: RwSignal<String>,
-    editor: editor::Queue,
+    photos: photos::Photos,
+    games: games::Games,
     /// The newest published build, downloaded at start.
     newest: RwSignal<Option<Arc<update::Build>>>,
     /// Build the selected frame reported (0: a local build).
     frame_build: RwSignal<Option<u32>>,
     update_status: RwSignal<String>,
+    /// 0..=1 while a build is being sent.
+    update_progress: RwSignal<Option<f64>>,
 }
 
 impl State {
@@ -53,32 +62,23 @@ impl State {
             frame: RwSignal::new(None),
             found: RwSignal::new(Vec::new()),
             scanning: RwSignal::new(false),
-            find_status: RwSignal::new("Look for frames nearby, or enter an address.".into()),
+            find_status: RwSignal::new(FIND_HINT.into()),
             manual_ip: RwSignal::new_local(String::new()),
             on_hotspot: RwSignal::new(false),
-            send_log: RwSignal::new(Vec::new()),
             sending: RwSignal::new(false),
             settings: RwSignal::new(None),
             settings_status: RwSignal::new(String::new()),
-            editor: editor::Queue::new(),
+            photos: photos::Photos::new(),
+            games: games::Games::new(),
             newest: RwSignal::new(None),
             frame_build: RwSignal::new(None),
             update_status: RwSignal::new("Checking for the newest build...".into()),
+            update_progress: RwSignal::new(None),
         }
     }
 
     fn current() -> Self {
         use_local_context().expect("the app provides its state")
-    }
-
-    fn log(self, line: String) {
-        self.send_log.update(|log| {
-            let id = log.last().map_or(0, |(id, _)| id + 1);
-            log.push((id, line));
-            if log.len() > 40 {
-                log.remove(0);
-            }
-        });
     }
 }
 
@@ -155,8 +155,23 @@ fn FindTab() -> impl IntoView {
     };
     view! {
         column(class = "stack") {
+            if move || s.frame.get().is_some() {
+                column(class = "card connected") {
+                    text(class = "eyebrow") {"CONNECTED"}
+                    text(class = "section-title") {{move || s.frame.get().map(|f| describe(&f)).unwrap_or_default()}}
+                    text(class = "detail") {{move || update_line(s)}}
+                    if move || s.update_progress.get().is_some() {
+                        Progress(value = Signal::derive_local(move || s.update_progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending the update")
+                    }
+                    if move || can_install(s) {
+                        Button(class = "wide", on:click = move |_| install(s)) {
+                            {move || s.newest.get().map_or("Install".to_string(), |b| format!("Install build {}", b.number))}
+                        }
+                    }
+                }
+            }
             column(class = "card") {
-                text(class = "section-title") {"Find your frame"}
+                text(class = "section-title") {{move || if s.frame.get().is_some() { "Use another frame" } else { "Find your frame" }}}
                 text(class = "muted") {{move || s.find_status.get()}}
                 row(class = "actions") {
                     Button(on:click = scan) {{move || if s.scanning.get() { "Stop looking" } else { "Look nearby" }}}
@@ -183,16 +198,6 @@ fn FindTab() -> impl IntoView {
                     Button(variant = ButtonVariant::Outline, on:click = manual) {"Use"}
                 }
             }
-            if move || s.frame.get().is_some() {
-                column(class = "card connected") {
-                    text(class = "eyebrow") {"CONNECTED"}
-                    text(class = "section-title") {{move || s.frame.get().map(|f| describe(&f)).unwrap_or_default()}}
-                    row(class = "actions") {
-                        Button(on:click = move |_| s.tab.set("send".into())) {"Send files"}
-                        Button(variant = ButtonVariant::Outline, on:click = move |_| s.tab.set("settings".into())) {"Settings"}
-                    }
-                }
-            }
         }
     }
 }
@@ -215,6 +220,19 @@ fn join_then_use(s: State, frame: Frame) {
     });
 }
 
+fn last_frame_file() -> std::path::PathBuf {
+    platform::data_dir().join("last-frame")
+}
+
+/// Connect to the frame used last time, if it was on the home network.
+fn reconnect(s: State) {
+    let Some(ip) = std::fs::read_to_string(last_frame_file()).ok().and_then(|t| t.trim().parse::<Ipv4Addr>().ok()) else {
+        return;
+    };
+    s.manual_ip.set(ip.to_string());
+    use_frame(s, Frame::at(ip));
+}
+
 /// Check that `frame` answers, then select it.
 fn use_frame(s: State, frame: Frame) {
     s.find_status.set(format!("Contacting {}...", frame.ip));
@@ -225,8 +243,15 @@ fn use_frame(s: State, frame: Frame) {
                 s.frame_build.set(Some(hello.fw_version));
                 s.frame.set(Some(frame));
                 s.settings.set(None);
-                s.find_status.set(format!("Connected to {}.", describe(&frame)));
+                s.photos.forget_frame();
+                s.games.forget_frame();
+                s.find_status.set(FIND_HINT.into());
                 load_settings(s);
+                photos::refresh(s.photos, frame);
+                games::refresh(s.games, frame);
+                if !frame.hotspot {
+                    let _ = std::fs::write(last_frame_file(), frame.ip.to_string());
+                }
             }
             Err(_) if frame.hotspot && platform::vpn_active() => s.find_status.set(
                 "Joined the frame's hotspot, but a VPN (such as Tailscale) is carrying this app's traffic. \
@@ -236,86 +261,6 @@ fn use_frame(s: State, frame: Frame) {
             Err(e) => s.find_status.set(format!("{} did not answer: {e}", frame.ip)),
         },
     );
-}
-
-#[component]
-fn SendTab() -> impl IntoView {
-    let s = State::current();
-    // Photos go through the editor; ROMs and firmware are sent as they are.
-    // Arranging photos needs no frame; sending them does.
-    let send_photos = move |_: &mut EventCx<'_, events::Click>| {
-        let ui = ui();
-        platform::pick("image/*", move |picked| {
-            ui.post(move || match picked {
-                Err(e) => s.log(e),
-                Ok(files) if files.is_empty() => {}
-                Ok(files) => editor::begin(s.editor, files),
-            });
-        });
-    };
-    let send = move |mime: &'static str| {
-        let Some(frame) = s.frame.get_untracked() else {
-            s.tab.set("frame".into());
-            return;
-        };
-        let ui = ui();
-        platform::pick(mime, move |picked| {
-            ui.post(move || match picked {
-                Err(e) => s.log(e),
-                Ok(files) if files.is_empty() => {}
-                Ok(files) => {
-                    s.sending.set(true);
-                    let ui = zgui::prelude::ui();
-                    std::thread::spawn(move || {
-                        for file in files {
-                            let line = send_one(frame, file);
-                            ui.post(move || s.log(line));
-                        }
-                        ui.post(move || s.sending.set(false));
-                    });
-                }
-            });
-        });
-    };
-    view! {
-        column(class = "stack") {
-            if move || s.frame.get().is_none() {
-                column(class = "card") {
-                    text(class = "muted") {"Find a frame first."}
-                    Button(on:click = move |_| s.tab.set("frame".into())) {"Find a frame"}
-                }
-            }
-            if move || s.editor.shown.with(Option::is_some) || s.editor.pending.with(|p| !p.is_empty()) {
-                Editor(queue = s.editor)
-            }
-            column(class = "card") {
-                text(class = "section-title") {"Photos and games"}
-                text(class = "muted") {"Photos are turned upright and placed on the frame's screen before sending; you choose the crop. Game Boy, NES, and GBA ROMs start in the emulator."}
-                row(class = "actions") {
-                    Button(disabled = Signal::derive_local(move || s.sending.get()), on:click = send_photos) {"Send photos"}
-                    Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| send("*/*")) {"Send ROMs"}
-                }
-            }
-            column(class = "card") {
-                text(class = "section-title") {"Update the frame"}
-                text(class = "muted") {{move || update_line(s)}}
-                row(class = "actions") {
-                    Button(disabled = Signal::derive_local(move || !can_install(s)), on:click = move |_| install(s)) {
-                        {move || s.newest.get().map_or("Install".to_string(), |b| format!("Install build {}", b.number))}
-                    }
-                    Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| send("*/*")) {"Send a firmware file"}
-                }
-            }
-            column(class = "card") {
-                text(class = "section-title") {{move || if s.sending.get() { "Sending..." } else { "Activity" }}}
-                column(class = "log") {
-                    for line in move || s.send_log.get().into_iter().rev().collect::<Vec<_>>(), key = |l: &(u64, String)| l.0 {
-                        text(class = "muted") {{line.1.clone()}}
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Download the newest build (or find it in the cache) while the phone
@@ -351,47 +296,82 @@ fn update_line(s: State) -> String {
 
 fn can_install(s: State) -> bool {
     let newest = s.newest.get().map(|b| b.number);
-    s.frame.get().is_some() && newest.is_some() && s.frame_build.get() != newest && !s.sending.get()
+    // A local build reports 0, so any published build replaces it.
+    let older = matches!((s.frame_build.get(), newest), (Some(frame), Some(newest)) if frame < newest);
+    s.frame.get().is_some() && older && !s.sending.get()
 }
 
 /// Send the newest build, then wait for the frame to come back on it.
 fn install(s: State) {
     let (Some(frame), Some(build)) = (s.frame.get_untracked(), s.newest.get_untracked()) else { return };
     s.sending.set(true);
-    s.update_status.set("Sending...".into());
+    s.update_status.set(format!("Sending build {}...", build.number));
     let ui = ui();
     std::thread::spawn(move || {
-        let total = build.bytes.len().max(1);
-        let mut shown = 0;
-        let progress_ui = ui.clone();
-        let sent = http::upload(frame.http(), "supren_p4.signed.bin", &build.bytes, move |done| {
-            let percent = done * 100 / total;
-            if percent >= shown + 5 {
-                shown = percent;
-                progress_ui.post(move || s.update_status.set(format!("Sending... {percent}%")));
-            }
+        let sent = upload_firmware(s, frame, &build.bytes);
+        let result = sent.and_then(|()| {
+            ui.post(move || s.update_status.set("Installing. The frame restarts...".into()));
+            wait_for_build(frame, build.number)
         });
-        let result = match sent {
-            Ok(reply) if reply.ok() => {
-                ui.post(move || s.update_status.set("Installing; the frame restarts...".into()));
-                wait_for_build(frame, build.number)
-            }
-            Ok(reply) => Err(reply.body),
-            Err(e) => Err(e),
-        };
         ui.post(move || {
             s.sending.set(false);
+            s.update_progress.set(None);
             match result {
                 Ok(()) => {
                     s.frame_build.set(Some(build.number));
                     s.update_status.set(String::new());
-                    s.log(format!("Updated the frame to build {}", build.number));
                 }
-                Err(e) => {
-                    s.update_status.set(e.clone());
-                    s.log(e);
-                }
+                Err(e) => s.update_status.set(e),
             }
+        });
+    });
+}
+
+/// Upload a signed build, showing progress; call on a worker thread.
+fn upload_firmware(s: State, frame: Frame, bytes: &[u8]) -> Result<(), String> {
+    let ui = ui();
+    let total = bytes.len().max(1) as f64;
+    let mut shown = 0.0;
+    let reply = http::upload(frame.http(), "supren_p4.signed.bin", bytes, move |done| {
+        let part = done as f64 / total;
+        if part >= shown + 0.02 || part >= 1.0 {
+            shown = part;
+            ui.post(move || s.update_progress.set(Some(part)));
+        }
+    })?;
+    if reply.ok() { Ok(()) } else { Err(reply.body) }
+}
+
+/// Install a signed build file the user picked (a build not on Pages).
+fn install_file(s: State) {
+    let Some(frame) = s.frame.get_untracked() else { return };
+    let ui = ui();
+    platform::pick("*/*", move |picked| {
+        ui.post(move || {
+            let file = match picked {
+                Err(e) => return s.update_status.set(e),
+                Ok(files) => match files.into_iter().next() {
+                    Some(file) => file,
+                    None => return,
+                },
+            };
+            if let Err(e) = firmware::check(&file.bytes) {
+                return s.update_status.set(format!("{}: {e}", file.name));
+            }
+            s.sending.set(true);
+            s.tab.set("frame".into());
+            s.update_status.set(format!("Sending {}...", file.name));
+            in_background(
+                move || upload_firmware(s, frame, &file.bytes),
+                move |result| {
+                    s.sending.set(false);
+                    s.update_progress.set(None);
+                    s.update_status.set(match result {
+                        Ok(()) => "Installing. The frame restarts; find it again in a minute.".into(),
+                        Err(e) => e,
+                    });
+                },
+            );
         });
     });
 }
@@ -411,43 +391,6 @@ fn wait_for_build(frame: Frame, number: u32) -> Result<(), String> {
         std::thread::sleep(Duration::from_secs(3));
     }
     Err("The frame took the build but has not come back yet. Find it again in a minute.".into())
-}
-
-/// Prepare and upload one picked file; the line to show.
-fn send_one(frame: Frame, file: platform::Picked) -> String {
-    let name = if file.name.is_empty() { "file".to_string() } else { file.name };
-    let prepared = match FileKind::of(&name) {
-        Some(FileKind::Photo) => photo::prepare(&name, &file.bytes),
-        Some(FileKind::Rom) => {
-            let is_gba = name
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("gba"));
-            let limit = if is_gba {
-                16 * 1024 * 1024
-            } else {
-                8 * 1024 * 1024
-            };
-            if file.bytes.len() > limit {
-                return format!(
-                    "{name}: ROM exceeds the {} MiB limit",
-                    limit / (1024 * 1024)
-                );
-            }
-            Ok((name.clone(), file.bytes))
-        }
-        Some(FileKind::Firmware) => firmware::check(&file.bytes).map(|_| (name.clone(), file.bytes)),
-        None => Err("not a photo, Game Boy/NES/GBA ROM or firmware file".into()),
-    };
-    let (send_name, data) = match prepared {
-        Ok(p) => p,
-        Err(e) => return format!("{name}: {e}"),
-    };
-    match http::upload(frame.http(), &send_name, &data, |_| {}) {
-        Ok(reply) if reply.ok() && reply.body == "installing" => format!("{name}: installing; the frame restarts"),
-        Ok(reply) if reply.ok() => format!("{name}: sent"),
-        Ok(reply) => format!("{name}: {}", reply.body),
-        Err(e) => format!("{name}: {e}"),
-    }
 }
 
 #[component]
@@ -475,6 +418,11 @@ fn SettingsTab() -> impl IntoView {
                 for id in move || s.settings.get().map(|st| st.entries.iter().filter(|e| !e.name.starts_with('_')).map(|e| e.id).collect::<Vec<_>>()).unwrap_or_default(), key = |id: &u16| *id {
                     SettingRow(id = id)
                 }
+                column(class = "card") {
+                    text(class = "section-title") {"Firmware file"}
+                    text(class = "muted") {"Install a signed Kameno build from a file, such as a test build. The newest published build installs from the Frame tab."}
+                    Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| install_file(s)) {"Install from a file"}
+                }
             }
         }
     }
@@ -496,6 +444,38 @@ fn load_settings(s: State) {
     );
 }
 
+/// Send setting `id`'s new value, then reload the settings.
+fn store(s: State, id: u16, bytes: Vec<u8>, status: RwSignal<String>, saved: impl FnOnce() + Send + 'static) {
+    let Some(frame) = s.frame.get_untracked() else { return };
+    status.set("Saving...".into());
+    in_background(
+        move || {
+            let mut link = Link::connect(frame.protocol())?;
+            link.set(id, &bytes)?;
+            link.settings()
+        },
+        move |result| match result {
+            Ok(settings) => {
+                status.set("Saved.".into());
+                s.settings.set(Some(settings));
+                saved();
+            }
+            Err(e) => status.set(e),
+        },
+    );
+}
+
+/// On or off: a boolean, or a whole number from 0 to 1.
+fn is_switch(e: &Entry) -> bool {
+    match e.kind() {
+        Kind::Bool => true,
+        Kind::Number { float: false, min: Some(min), max: Some(max) } => min == 0.0 && max == 1.0,
+        _ => false,
+    }
+}
+
+// The view's `if` needs a closure, even around a single call.
+#[allow(clippy::redundant_closure)]
 #[component]
 fn SettingRow(id: u16) -> impl IntoView {
     let s = State::current();
@@ -510,39 +490,39 @@ fn SettingRow(id: u16) -> impl IntoView {
             .unwrap_or_default()
     };
     let save = move |_: &mut EventCx<'_, events::Click>| {
-        let (Some(frame), Some(e)) = (s.frame.get_untracked(), entry()) else { return };
+        let Some(e) = entry() else { return };
         let Some(bytes) = e.parse(draft.get_untracked().trim()) else {
             status.set(format!("Not accepted: {}", e.hint().unwrap_or_else(|| "invalid value".into())));
             return;
         };
-        status.set("Saving...".into());
-        in_background(
-            move || {
-                let mut link = Link::connect(frame.protocol())?;
-                link.set(id, &bytes)?;
-                link.settings()
-            },
-            move |result| match result {
-                Ok(settings) => {
-                    status.set("Saved.".into());
-                    s.settings.set(Some(settings));
-                    draft.set(String::new());
-                }
-                Err(e) => status.set(e),
-            },
-        );
+        store(s, id, bytes, status, move || draft.set(String::new()));
+    };
+    let switch = move || entry().is_some_and(|e| !e.readonly() && is_switch(&e));
+    let on = Signal::derive_local(move || {
+        s.settings.with(|st| st.as_ref().and_then(|st| st.values.get(&id)).is_some_and(|b| b.iter().any(|&v| v != 0)))
+    });
+    let flip = move |want: bool| {
+        if let Some(bytes) = entry().and_then(|e| e.parse(if want { "1" } else { "0" })) {
+            store(s, id, bytes, status, || {});
+        }
     };
     view! {
         column(class = "card setting-card") {
             row(class = "setting") {
                 column(class = "setting-text") {
                     text {{move || entry().map(|e| e.label()).unwrap_or_default()}}
-                    text(class = "muted") {{move || entry().and_then(|e| e.hint()).unwrap_or_default()}}
+                    if move || !switch() {
+                        text(class = "muted") {{move || entry().and_then(|e| e.hint()).unwrap_or_default()}}
+                    }
                 }
                 spacer()
-                text(class = "value") {{value}}
+                if move || switch() {
+                    Switch(checked = Binding::controlled(on, flip))
+                } else {
+                    text(class = "value") {{value}}
+                }
             }
-            if move || entry().is_some_and(|e| !e.readonly()) {
+            if move || entry().is_some_and(|e| !e.readonly() && !is_switch(&e)) {
                 row(class = "actions") {
                     Input(value = draft, label = "New value", placeholder = "new value", class = "touch-input grow")
                     Button(variant = ButtonVariant::Outline, on:click = save) {"Set"}
@@ -559,23 +539,26 @@ fn SettingRow(id: u16) -> impl IntoView {
 pub fn App() -> impl IntoView {
     let s = State::current();
     check_for_update(s);
+    reconnect(s);
     view! {
         ThemeProvider(scheme = Signal::derive_local(|| ColorScheme::System)) {
             column(class = "app") {
                 row(class = "masthead") {
                     column(class = "heading") {
-                        text(class = "eyebrow") {"SUPREN"}
+                        text(class = "eyebrow") {"KAMENO"}
                         text(class = "title") {"Frame companion"}
                     }
                 }
                 Tabs(value = s.tab, label = "Sections", class = "app-tabs") {
                     TabsList(class = "navigation") {
                         TabsTrigger(value = "frame") {"Frame"}
-                        TabsTrigger(value = "send") {"Send"}
+                        TabsTrigger(value = "photos") {"Photos"}
+                        TabsTrigger(value = "games") {"Games"}
                         TabsTrigger(value = "settings") {"Settings"}
                     }
                     TabsContent(value = "frame", class = "panel") { FindTab() }
-                    TabsContent(value = "send", class = "panel") { SendTab() }
+                    TabsContent(value = "photos", class = "panel") { PhotosTab() }
+                    TabsContent(value = "games", class = "panel") { GamesTab() }
                     TabsContent(value = "settings", class = "panel") { SettingsTab() }
                 }
             }

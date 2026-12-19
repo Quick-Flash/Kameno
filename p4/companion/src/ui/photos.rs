@@ -1,0 +1,823 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Photos tab. Picked photos wait in a strip; the selected one is shown in
+//! a screen-shaped (1024:600) window, upright, placed by
+//! [`photo::Crop::auto`]: drag to move it, pinch to zoom, switch fill and
+//! whole, turn it. Each photo keeps its own placement. Send renders each
+//! 1024x600 JPEG from the full photo and uploads it. Below, the photos on
+//! the frame: select some to delete them. Their thumbnails are the ones
+//! this phone kept when it sent them.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use image::DynamicImage;
+use zgui::prelude::*;
+use zgui_ui::prelude::*;
+
+use super::platform::{self, Picked};
+use super::{State, in_background};
+use crate::core::link::{FileInfo, Link};
+use crate::core::{Frame, http, photo};
+
+/// The editing window on the phone, CSS px (1024:600).
+const VIEW_W: f32 = 340.0;
+const VIEW_H: f32 = VIEW_W * photo::SCREEN_H as f32 / photo::SCREEN_W as f32;
+/// Longest side of the editing preview.
+const PREVIEW: u32 = 1200;
+/// Side of a strip thumbnail, px.
+const THUMB: u32 = 160;
+/// The frame's photo folder.
+const FOLDER: &str = "PHOTOS";
+
+/// One picked photo.
+#[derive(Clone)]
+pub struct Item {
+    id: u64,
+    picked: Arc<Picked>,
+    /// Square thumbnail file, once made.
+    thumb: Option<String>,
+    /// Its placement; `None` until it was opened (then [`photo::Crop::auto`]).
+    crop: Option<photo::Crop>,
+    /// Why it could not be opened or sent.
+    error: Option<String>,
+}
+
+/// The selected photo, decoded.
+struct Current {
+    id: u64,
+    full: Arc<DynamicImage>,
+}
+
+static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
+
+/// What the editing window shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    preview: String,
+    /// The blurred surround of "whole", screen-shaped.
+    surround: String,
+    /// Preview size, after the crop's quarter turns.
+    w: f32,
+    h: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Photos {
+    items: RwSignal<Vec<Item>>,
+    selected: RwSignal<Option<u64>>,
+    shown: RwSignal<Option<Shown>>,
+    /// Placement of the selected photo, as it is being edited.
+    crop: RwSignal<photo::Crop>,
+    status: RwSignal<String>,
+    /// 0..=1 while sending.
+    progress: RwSignal<Option<f64>>,
+    /// The frame's photos; `None` until listed.
+    on_frame: RwSignal<Option<Vec<FileInfo>>>,
+    /// Frame photos chosen for deletion.
+    marked: RwSignal<Vec<String>>,
+    frame_status: RwSignal<String>,
+    /// Changes when a frame photo's thumbnail arrives.
+    thumbs: RwSignal<u64>,
+}
+
+impl Photos {
+    pub(super) fn new() -> Self {
+        Photos {
+            items: RwSignal::new(Vec::new()),
+            selected: RwSignal::new(None),
+            shown: RwSignal::new(None),
+            crop: RwSignal::new(photo::Crop::default()),
+            status: RwSignal::new(String::new()),
+            progress: RwSignal::new(None),
+            on_frame: RwSignal::new(None),
+            marked: RwSignal::new(Vec::new()),
+            frame_status: RwSignal::new(String::new()),
+            thumbs: RwSignal::new(0),
+        }
+    }
+
+    /// Forget the frame's listing (another frame was chosen).
+    pub fn forget_frame(self) {
+        FETCH.fetch_add(1, Ordering::Relaxed);
+        self.on_frame.set(None);
+        self.marked.set(Vec::new());
+        self.frame_status.set(String::new());
+    }
+}
+
+fn cache_file(name: &str) -> PathBuf {
+    platform::cache_dir().join(name)
+}
+
+/// Where the thumbnail of the frame's photo `name` is kept. The card's
+/// names ignore case, and a listing may give them in capitals.
+fn frame_thumb(name: &str) -> PathBuf {
+    cache_file(&format!("frame-thumbs/{}.png", name.to_lowercase().replace(['/', '\\'], "_")))
+}
+
+/// Add `files` to the strip, make their thumbnails, and open the first if
+/// none is selected.
+pub fn add(p: Photos, files: Vec<Picked>) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let new: Vec<Item> = files
+        .into_iter()
+        .map(|f| Item { id: NEXT.fetch_add(1, Ordering::Relaxed), picked: Arc::new(f), thumb: None, crop: None, error: None })
+        .collect();
+    let Some(first) = new.first().map(|i| i.id) else { return };
+    let work: Vec<(u64, Arc<Picked>)> = new.iter().map(|i| (i.id, Arc::clone(&i.picked))).collect();
+    p.items.update(|items| items.extend(new));
+    p.status.set(String::new());
+    if p.selected.get_untracked().is_none() {
+        select(p, first);
+    }
+    let ui = ui();
+    std::thread::spawn(move || {
+        for (id, picked) in work {
+            let made = thumbnail(id, &picked);
+            ui.post(move || {
+                p.items.update(|items| {
+                    if let Some(item) = items.iter_mut().find(|i| i.id == id) {
+                        match made {
+                            Ok((thumb, crop)) => {
+                                item.thumb = Some(thumb);
+                                item.crop.get_or_insert(crop);
+                            }
+                            Err(e) => item.error = Some(e),
+                        }
+                    }
+                })
+            });
+        }
+    });
+}
+
+/// A square thumbnail file, and the automatic placement.
+fn thumbnail(id: u64, picked: &Picked) -> Result<(String, photo::Crop), String> {
+    let full = photo::open(&picked.name, &picked.bytes)?;
+    let crop = photo::Crop::auto(full.width(), full.height());
+    let path = cache_file(&format!("supren-thumb-{id}.png"));
+    full.resize_to_fill(THUMB, THUMB, image::imageops::FilterType::Triangle)
+        .save(&path)
+        .map_err(|e| e.to_string())?;
+    Ok((path.to_string_lossy().into_owned(), crop))
+}
+
+/// Keep the edits of the selected photo in its item.
+fn keep_edits(p: Photos) {
+    let Some(id) = p.selected.get_untracked() else { return };
+    if p.shown.with_untracked(Option::is_none) {
+        return;
+    }
+    let crop = p.crop.get_untracked();
+    p.items.update(|items| {
+        if let Some(item) = items.iter_mut().find(|i| i.id == id) {
+            item.crop = Some(crop);
+        }
+    });
+}
+
+/// Open photo `id` in the editing window.
+fn select(p: Photos, id: u64) {
+    keep_edits(p);
+    let Some(item) = p.items.with_untracked(|items| items.iter().find(|i| i.id == id).cloned()) else { return };
+    p.selected.set(Some(id));
+    p.shown.set(None);
+    in_background(
+        move || {
+            let full = photo::open(&item.picked.name, &item.picked.bytes)?;
+            let crop = item.crop.unwrap_or_else(|| photo::Crop::auto(full.width(), full.height()));
+            *CURRENT.lock().map_err(|e| e.to_string())? = Some(Current { id, full: Arc::new(full) });
+            Ok::<_, String>((preview(crop.turns)?, crop))
+        },
+        move |result| {
+            if p.selected.get_untracked() != Some(id) {
+                return;
+            }
+            match result {
+                Ok((shown, crop)) => {
+                    p.crop.set(crop);
+                    p.shown.set(Some(shown));
+                }
+                Err(e) => p.items.update(|items| {
+                    if let Some(item) = items.iter_mut().find(|i| i.id == id) {
+                        item.error = Some(e);
+                    }
+                }),
+            }
+        },
+    );
+}
+
+/// Take photo `id` out of the strip.
+fn remove(p: Photos, id: u64) {
+    let mut next = None;
+    p.items.update(|items| {
+        if let Some(at) = items.iter().position(|i| i.id == id) {
+            let gone = items.remove(at);
+            if let Some(thumb) = gone.thumb {
+                let _ = std::fs::remove_file(thumb);
+            }
+            next = items.get(at).or_else(|| items.last()).map(|i| i.id);
+        }
+    });
+    if p.selected.get_untracked() == Some(id) {
+        p.selected.set(None);
+        p.shown.set(None);
+        if let Some(next) = next {
+            select(p, next);
+        }
+    }
+}
+
+/// Write the selected photo, turned `turns` quarter turns, as a small PNG,
+/// with the blurred surround "whole" puts around it.
+fn preview(turns: u8) -> Result<Shown, String> {
+    let guard = CURRENT.lock().map_err(|e| e.to_string())?;
+    let current = guard.as_ref().ok_or("no photo")?;
+    let small = current.full.thumbnail(PREVIEW, PREVIEW);
+    let small = match turns % 4 {
+        1 => small.rotate90(),
+        2 => small.rotate180(),
+        3 => small.rotate270(),
+        _ => small,
+    };
+    static SERIAL: AtomicU32 = AtomicU32::new(0);
+    let n = SERIAL.fetch_add(1, Ordering::Relaxed);
+    // A new name each time, so the image element reloads it.
+    let path = cache_file(&format!("supren-preview-{n}.png"));
+    small.save(&path).map_err(|e| e.to_string())?;
+    // The same surround the frame gets (photo::render), at preview size.
+    let surround_path = cache_file(&format!("supren-surround-{n}.png"));
+    let fit = photo::Crop { fit: true, ..photo::Crop::default() };
+    let mut surround = photo::render(&small, &fit);
+    let (sw, sh) = (surround.width(), surround.height());
+    let fitted = small.resize(sw, sh, image::imageops::FilterType::Triangle);
+    let (x, y) = ((sw - fitted.width()) / 2, (sh - fitted.height()) / 2);
+    // Cut the photo out again: the editor draws it on top, where it moves.
+    for (px, py, pixel) in surround.enumerate_pixels_mut() {
+        if px >= x && px < x + fitted.width() && py >= y && py < y + fitted.height() {
+            *pixel = image::Rgb([0, 0, 0]);
+        }
+    }
+    DynamicImage::ImageRgb8(image::imageops::resize(&surround, sw / 2, sh / 2, image::imageops::FilterType::Triangle))
+        .save(&surround_path)
+        .map_err(|e| e.to_string())?;
+    if let Some(old) = n.checked_sub(1) {
+        let _ = std::fs::remove_file(cache_file(&format!("supren-preview-{old}.png")));
+        let _ = std::fs::remove_file(cache_file(&format!("supren-surround-{old}.png")));
+    }
+    Ok(Shown {
+        preview: path.to_string_lossy().into_owned(),
+        surround: surround_path.to_string_lossy().into_owned(),
+        w: small.width() as f32,
+        h: small.height() as f32,
+    })
+}
+
+/// Where the preview sits in the window: (left, top, width, height) px.
+fn placement(shown: &Shown, crop: &photo::Crop) -> (f32, f32, f32, f32) {
+    let (w, h) = (shown.w, shown.h);
+    let scale = if crop.fit {
+        (VIEW_W / w).min(VIEW_H / h)
+    } else {
+        (VIEW_W / w).max(VIEW_H / h) * crop.zoom.max(1.0)
+    };
+    let (dw, dh) = (w * scale, h * scale);
+    if crop.fit {
+        return ((VIEW_W - dw) / 2.0, (VIEW_H - dh) / 2.0, dw, dh);
+    }
+    // The same clamping as the real crop: the window never leaves the photo.
+    let (x, y, _, _) = crop.window(w as u32, h as u32);
+    (-(x as f32) * scale, -(y as f32) * scale, dw, dh)
+}
+
+/// Render and send every photo in the strip as placed; the sent ones leave it.
+fn send_all(s: State, p: Photos, frame: Frame) {
+    keep_edits(p);
+    let items = p.items.get_untracked();
+    if items.is_empty() {
+        return;
+    }
+    let total = items.len();
+    s.sending.set(true);
+    p.progress.set(Some(0.0));
+    p.status.set(format!("Sending 1 of {total}..."));
+    p.items.update(|items| items.iter_mut().for_each(|i| i.error = None));
+    let ui = ui();
+    std::thread::spawn(move || {
+        let mut sent = 0;
+        for (n, item) in items.into_iter().enumerate() {
+            let progress_ui = ui.clone();
+            let result = send_one(frame, &item, move |part| {
+                let done = (n as f64 + part) / total as f64;
+                progress_ui.post(move || p.progress.set(Some(done)));
+            });
+            sent += usize::from(result.is_ok());
+            let id = item.id;
+            ui.post(move || {
+                match result {
+                    Ok(()) => remove(p, id),
+                    Err(e) => p.items.update(|items| {
+                        if let Some(item) = items.iter_mut().find(|i| i.id == id) {
+                            item.error = Some(e);
+                        }
+                    }),
+                }
+                if n + 1 < total {
+                    p.status.set(format!("Sending {} of {total}...", n + 2));
+                }
+            });
+        }
+        ui.post(move || {
+            s.sending.set(false);
+            p.progress.set(None);
+            p.status.set(match (sent, total - sent) {
+                (1, 0) => "Sent the photo.".into(),
+                (n, 0) => format!("Sent {n} photos."),
+                (n, _) => format!("Sent {n} of {total}. Tap a photo marked ! to see why it failed."),
+            });
+            refresh(p, frame);
+        });
+    });
+}
+
+/// Render, encode and upload one photo; keep a thumbnail of what the frame got.
+fn send_one(frame: Frame, item: &Item, progress: impl Fn(f64) + 'static) -> Result<(), String> {
+    let picked = &item.picked;
+    let full = match CURRENT.lock().ok().and_then(|c| c.as_ref().filter(|c| c.id == item.id).map(|c| Arc::clone(&c.full))) {
+        Some(full) => full,
+        None => Arc::new(photo::open(&picked.name, &picked.bytes)?),
+    };
+    let crop = item.crop.unwrap_or_else(|| photo::Crop::auto(full.width(), full.height()));
+    let picture = photo::render(&full, &crop);
+    let (send_name, jpeg) = photo::encode(&picked.name, &picture)?;
+    let size = jpeg.len().max(1) as f64;
+    let reply = http::upload(frame.http(), &send_name, &jpeg, |done| progress(done as f64 / size))?;
+    if !reply.ok() {
+        return Err(reply.body);
+    }
+    let thumb = frame_thumb(&send_name);
+    if let Some(dir) = thumb.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = DynamicImage::ImageRgb8(picture).thumbnail(320, 320).save(thumb);
+    Ok(())
+}
+
+/// Bumped to stop the thumbnail fetcher (a new listing or another frame).
+static FETCH: AtomicU64 = AtomicU64::new(0);
+
+/// Download the frame photos that have no thumbnail here yet, one at a time
+/// (the frame serves one download at a time), and make their thumbnails.
+fn fetch_thumbs(p: Photos, frame: Frame, files: Vec<FileInfo>) {
+    let run = FETCH.fetch_add(1, Ordering::Relaxed) + 1;
+    let ui = ui();
+    std::thread::spawn(move || {
+        for file in files {
+            if FETCH.load(Ordering::Relaxed) != run {
+                return;
+            }
+            let thumb = frame_thumb(&file.name);
+            if thumb.exists() {
+                continue;
+            }
+            let made = http::photo(frame.http(), &file.name).and_then(|jpeg| photo::open(&file.name, &jpeg)).and_then(|full| {
+                if let Some(dir) = thumb.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                full.thumbnail(320, 320).save(&thumb).map_err(|e| e.to_string())
+            });
+            if made.is_ok() {
+                ui.post(move || p.thumbs.update(|n| *n += 1));
+            }
+        }
+    });
+}
+
+/// List the frame's photos.
+pub fn refresh(p: Photos, frame: Frame) {
+    p.frame_status.set("Loading...".into());
+    in_background(
+        move || Link::connect(frame.protocol()).and_then(|mut link| link.list(FOLDER)),
+        move |result| match result {
+            Ok(files) => {
+                p.frame_status.set(String::new());
+                p.marked.update(|m| m.retain(|name| files.iter().any(|f| &f.name == name)));
+                fetch_thumbs(p, frame, files.clone());
+                p.on_frame.set(Some(files));
+            }
+            Err(e) => p.frame_status.set(e),
+        },
+    );
+}
+
+/// Delete the marked photos from the frame.
+fn delete_marked(s: State, p: Photos, frame: Frame) {
+    let names = p.marked.get_untracked();
+    if names.is_empty() {
+        return;
+    }
+    s.sending.set(true);
+    p.frame_status.set(format!("Deleting {}...", names.len()));
+    in_background(
+        move || {
+            let mut link = Link::connect(frame.protocol())?;
+            let mut failed = 0;
+            for name in &names {
+                match link.delete(&format!("{FOLDER}/{name}")) {
+                    Ok(()) => {
+                        let _ = std::fs::remove_file(frame_thumb(name));
+                    }
+                    Err(_) => failed += 1,
+                }
+            }
+            Ok::<_, String>(failed)
+        },
+        move |result| {
+            s.sending.set(false);
+            p.marked.set(Vec::new());
+            refresh(p, frame);
+            match result {
+                Ok(0) => {}
+                Ok(failed) => p.frame_status.set(format!("{failed} could not be deleted.")),
+                Err(e) => p.frame_status.set(e),
+            }
+        },
+    );
+}
+
+/// Two-finger geometry, for pinch zoom.
+fn spread(points: &HashMap<u64, (f32, f32)>) -> Option<f32> {
+    let mut it = points.values();
+    let (a, b) = (it.next()?, it.next()?);
+    Some(((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt())
+}
+
+fn centroid(points: &HashMap<u64, (f32, f32)>) -> (f32, f32) {
+    let n = points.len().max(1) as f32;
+    let (x, y) = points.values().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+    (x / n, y / n)
+}
+
+/// Touches, and the crop, centroid and spread when the gesture (re)started.
+type Gesture = (HashMap<u64, (f32, f32)>, Option<(photo::Crop, (f32, f32), Option<f32>)>);
+
+/// The screen-shaped window: drag and pinch move the selected photo.
+#[component]
+fn CropView(photos: Photos) -> impl IntoView {
+    let p = photos;
+    let touches: Rc<RefCell<Gesture>> = Rc::new(RefCell::new((HashMap::new(), None)));
+    let rebase = move |t: &mut Gesture| {
+        t.1 = (!t.0.is_empty()).then(|| (p.crop.get_untracked(), centroid(&t.0), spread(&t.0)));
+    };
+    let down = {
+        let touches = Rc::clone(&touches);
+        move |ev: &mut EventCx<'_, events::PointerDown>| {
+            ev.capture_pointer();
+            let mut t = touches.borrow_mut();
+            t.0.insert(ev.id.raw(), (ev.position.x.0, ev.position.y.0));
+            rebase(&mut t);
+        }
+    };
+    let moved = {
+        let touches = Rc::clone(&touches);
+        move |ev: &mut EventCx<'_, events::PointerMove>| {
+            let mut t = touches.borrow_mut();
+            let Some(point) = t.0.get_mut(&ev.id.raw()) else { return };
+            *point = (ev.position.x.0, ev.position.y.0);
+            let (Some((base, from, from_spread)), Some(shown)) = (t.1, p.shown.get_untracked()) else { return };
+            if base.fit {
+                return;
+            }
+            let now = centroid(&t.0);
+            let zoom = match (from_spread, spread(&t.0)) {
+                (Some(a), Some(b)) if a > 0.0 => (base.zoom * b / a).clamp(1.0, 6.0),
+                _ => base.zoom,
+            };
+            // Dragging moves the photo with the finger: its centre the other way.
+            let (_, _, dw, dh) = placement(&shown, &photo::Crop { zoom, ..base });
+            let center = (
+                (base.center.0 - (now.0 - from.0) / dw).clamp(0.0, 1.0),
+                (base.center.1 - (now.1 - from.1) / dh).clamp(0.0, 1.0),
+            );
+            p.crop.set(photo::Crop { zoom, center, ..base });
+        }
+    };
+    let up = {
+        let touches = Rc::clone(&touches);
+        move |id: u64| {
+            let mut t = touches.borrow_mut();
+            t.0.remove(&id);
+            rebase(&mut t);
+        }
+    };
+    let up_cancel = up.clone();
+    let place = move || p.shown.get().map(|shown| placement(&shown, &p.crop.get()));
+    let px = |v: f32| Some(format!("{v}px"));
+    view! {
+        column(
+            class = "crop-view",
+            style:width = move || px(VIEW_W),
+            style:height = move || px(VIEW_H),
+            on:pointer_down = down,
+            on:pointer_move = moved,
+            on:pointer_up = move |ev| { ev.release_pointer(); up(ev.id.raw()) },
+            on:pointer_cancel = move |ev| { ev.release_pointer(); up_cancel(ev.id.raw()) }
+        ) {
+            if move || p.crop.get().fit && p.shown.with(Option::is_some) {
+                image(
+                    class = "crop-photo",
+                    src = move || p.shown.get().map(|s| s.surround),
+                    style:left = move || px(0.0),
+                    style:top = move || px(0.0),
+                    style:width = move || px(VIEW_W),
+                    style:height = move || px(VIEW_H)
+                )
+            }
+            if move || p.shown.with(Option::is_some) {
+                image(
+                    class = "crop-photo",
+                    src = move || p.shown.get().map(|s| s.preview),
+                    style:left = move || place().and_then(|p| px(p.0)),
+                    style:top = move || place().and_then(|p| px(p.1)),
+                    style:width = move || place().and_then(|p| px(p.2)),
+                    style:height = move || place().and_then(|p| px(p.3))
+                )
+            } else {
+                text(class = "crop-wait") {"Opening..."}
+            }
+        }
+    }
+}
+
+/// A photo in the strip: tap to edit it.
+#[component]
+fn StripItem(photos: Photos, item: Item) -> impl IntoView {
+    let p = photos;
+    let id = item.id;
+    let thumb = item.thumb.clone();
+    let (has_thumb, failed) = (thumb.is_some(), item.error.is_some());
+    view! {
+        column(
+            class = "strip-item",
+            class:strip-selected = move || p.selected.get() == Some(id),
+            on:click = move |_| if p.selected.get_untracked() != Some(id) { select(p, id) }
+        ) {
+            if move || has_thumb {
+                image(class = "strip-thumb", src = thumb.clone())
+            } else {
+                text(class = "strip-wait") {"..."}
+            }
+            if move || failed {
+                text(class = "strip-error") {"!"}
+            }
+        }
+    }
+}
+
+/// A photo on the frame: tap to select it.
+// The view's `if` needs a closure, even around a single call.
+#[allow(clippy::redundant_closure)]
+#[component]
+fn Tile(photos: Photos, name: String) -> impl IntoView {
+    let p = photos;
+    let thumb = frame_thumb(&name);
+    let src = thumb.to_string_lossy().into_owned();
+    let has_thumb = move || {
+        p.thumbs.track();
+        thumb.exists()
+    };
+    // Its place in the selection, from 1.
+    // A Copy handle, for closures nested in the view.
+    let key = RwSignal::new_local(name.clone());
+    let order = move || p.marked.with(|m| key.with(|k| m.iter().position(|n| n == k)).map(|at| at + 1));
+    let marked = move || order().is_some();
+    let toggle = {
+        let name = name.clone();
+        move |_: &mut EventCx<'_, events::Click>| {
+            p.marked.update(|m| match m.iter().position(|n| *n == name) {
+                Some(at) => {
+                    m.remove(at);
+                }
+                None => m.push(name.clone()),
+            })
+        }
+    };
+    view! {
+        column(class = "tile", on:click = toggle) {
+            if move || has_thumb() {
+                image(class = "tile-photo", src = src.clone())
+            } else {
+                text(class = "tile-name") {{name.clone()}}
+            }
+            Show(when = marked) {
+                column(class = "tile-ring") {}
+                text(class = "tile-check") {{move || order().map(|n| n.to_string()).unwrap_or_default()}}
+            }
+        }
+    }
+}
+
+/// The selected photo's placement, its controls, the strip, and Send.
+#[component]
+fn Editor(photos: Photos) -> impl IntoView {
+    let s = State::current();
+    let p = photos;
+    let set_fit = move |fit: bool| {
+        if p.crop.with_untracked(|c| c.fit) != fit {
+            p.crop.update(|c| *c = photo::Crop { fit, zoom: 1.0, center: (0.5, 0.5), ..*c });
+        }
+    };
+    let turn = move |_: &mut EventCx<'_, events::Click>| {
+        let turns = (p.crop.get_untracked().turns + 1) % 4;
+        in_background(move || preview(turns), move |result| match result {
+            Ok(shown) => {
+                p.crop.update(|c| *c = photo::Crop { turns, center: (0.5, 0.5), zoom: 1.0, ..*c });
+                p.shown.set(Some(shown));
+            }
+            Err(e) => p.status.set(e),
+        });
+    };
+    let add_more = move |_: &mut EventCx<'_, events::Click>| pick_photos(p);
+    let send = move |_: &mut EventCx<'_, events::Click>| match s.frame.get_untracked() {
+        Some(frame) => send_all(s, p, frame),
+        None => p.status.set("Connect to a frame first (Frame tab). Your photos wait here.".into()),
+    };
+    let selected_error = move || {
+        let id = p.selected.get()?;
+        p.items.with(|items| items.iter().find(|i| i.id == id)?.error.clone())
+    };
+    let busy = Signal::derive_local(move || s.sending.get());
+    view! {
+        column(class = "card") {
+            row(class = "card-head") {
+                text(class = "section-title") {"Ready to send"}
+                spacer()
+                text(class = "muted") {{move || match p.items.with(Vec::len) {
+                    1 => "1 photo".to_string(),
+                    n => format!("{n} photos"),
+                }}}
+            }
+            text(class = "muted") {{move || if p.crop.get().fit {
+                "The whole photo, over a blurred copy of itself."
+            } else {
+                "Drag to choose what shows; pinch to zoom."
+            }}}
+            CropView(photos = p)
+            if move || selected_error().is_some() {
+                text(class = "error") {{move || selected_error().unwrap_or_default()}}
+            }
+            row(class = "actions") {
+                row(class = "segments") {
+                    if move || p.crop.get().fit {
+                        Button(variant = ButtonVariant::Outline, class = "segment", on:click = move |_| set_fit(false)) {"Fill"}
+                        Button(class = "segment", on:click = move |_| set_fit(true)) {"Whole"}
+                    } else {
+                        Button(class = "segment", on:click = move |_| set_fit(false)) {"Fill"}
+                        Button(variant = ButtonVariant::Outline, class = "segment", on:click = move |_| set_fit(true)) {"Whole"}
+                    }
+                }
+                spacer()
+                Button(variant = ButtonVariant::Outline, on:click = turn) {"Turn"}
+                Button(
+                    variant = ButtonVariant::Ghost,
+                    disabled = busy,
+                    on:click = move |_| if let Some(id) = p.selected.get_untracked() { remove(p, id) }
+                ) {"Remove"}
+            }
+            row(class = "strip") {
+                for item in move || p.items.get(), key = |i: &Item| (i.id, i.thumb.clone(), i.error.is_some()) {
+                    StripItem(photos = p, item = item)
+                }
+                column(class = "strip-item strip-add", on:click = add_more) {
+                    text(class = "strip-plus") {"+"}
+                }
+            }
+            if move || p.progress.get().is_some() {
+                Progress(value = Signal::derive_local(move || p.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending photos")
+            }
+            if move || !p.status.get().is_empty() {
+                text(class = "muted") {{move || p.status.get()}}
+            }
+            Button(class = "wide", disabled = busy, on:click = send) {
+                {move || match p.items.with(Vec::len) {
+                    1 => "Send 1 photo".to_string(),
+                    n => format!("Send {n} photos"),
+                }}
+            }
+        }
+    }
+}
+
+fn pick_photos(p: Photos) {
+    let ui = ui();
+    platform::pick("image/*", move |picked| {
+        ui.post(move || match picked {
+            Err(e) => p.status.set(e),
+            Ok(files) => add(p, files),
+        });
+    });
+}
+
+/// The photos on the frame, to look through and delete.
+#[component]
+fn OnFrame(photos: Photos) -> impl IntoView {
+    let s = State::current();
+    let p = photos;
+    let count = move || p.on_frame.with(|f| f.as_ref().map(Vec::len));
+    let delete = move |_: &mut EventCx<'_, events::Click>| {
+        if let Some(frame) = s.frame.get_untracked() {
+            delete_marked(s, p, frame);
+        }
+    };
+    view! {
+        column(class = "card") {
+            row(class = "card-head") {
+                text(class = "section-title") {"On the frame"}
+                spacer()
+                if move || s.frame.get().is_some() {
+                    Button(variant = ButtonVariant::Ghost, size = ButtonSize::Sm, on:click = move |_| {
+                        if let Some(frame) = s.frame.get_untracked() { refresh(p, frame) }
+                    }) {"Refresh"}
+                }
+            }
+            if move || s.frame.get().is_none() {
+                text(class = "muted") {"Connect to a frame to see its photos."}
+                Button(variant = ButtonVariant::Outline, on:click = move |_| s.tab.set("frame".into())) {"Find a frame"}
+            } else {
+                if move || p.marked.with(|m| !m.is_empty()) {
+                    row(class = "actions") {
+                        text {{move || match p.marked.with(Vec::len) {
+                            1 => "1 selected".to_string(),
+                            n => format!("{n} selected"),
+                        }}}
+                        spacer()
+                        Button(variant = ButtonVariant::Ghost, on:click = move |_| p.marked.set(Vec::new())) {"Clear"}
+                        AlertDialog {
+                            AlertDialogTrigger(variant = ButtonVariant::Destructive) {"Delete"}
+                            AlertDialogContent {
+                                AlertDialogHeader {
+                                    AlertDialogTitle {{move || match p.marked.with(Vec::len) {
+                                        1 => "Delete this photo from the frame?".to_string(),
+                                        n => format!("Delete {n} photos from the frame?"),
+                                    }}}
+                                    AlertDialogDescription {"They are removed from the frame's SD card. The copies on this phone stay."}
+                                }
+                                AlertDialogFooter {
+                                    AlertDialogCancel {"Keep"}
+                                    AlertDialogAction(variant = ButtonVariant::Destructive, disabled = Signal::derive_local(move || s.sending.get()), on:click = delete) {"Delete"}
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    text(class = "muted") {{move || {
+                        let status = p.frame_status.get();
+                        match count() {
+                            _ if !status.is_empty() => status,
+                            None => String::new(),
+                            Some(0) => "No photos yet.".into(),
+                            Some(1) => "1 photo. Tap photos to select them.".into(),
+                            Some(n) => format!("{n} photos. Tap photos to select them."),
+                        }
+                    }}}
+                }
+                column(class = "grid") {
+                    for file in move || p.on_frame.get().unwrap_or_default(), key = |f: &FileInfo| f.name.clone() {
+                        Tile(photos = p, name = file.name)
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub fn PhotosTab() -> impl IntoView {
+    let s = State::current();
+    let p = s.photos;
+    view! {
+        column(class = "stack") {
+            if move || p.items.with(|i| !i.is_empty()) {
+                Editor(photos = p)
+            } else {
+                column(class = "card") {
+                    text(class = "section-title") {"Add photos"}
+                    text(class = "muted") {"Each photo is fitted to the frame's 1024 x 600 screen before it is sent. You choose what shows."}
+                    if move || !p.status.get().is_empty() {
+                        text(class = "muted") {{move || p.status.get()}}
+                    }
+                    Button(class = "wide", on:click = move |_| pick_photos(p)) {"Choose photos"}
+                }
+            }
+            OnFrame(photos = p)
+        }
+    }
+}

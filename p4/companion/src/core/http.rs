@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Sends a file to the frame's upload page (`POST /upload?name=...`), the
-//! same request its browser page makes.
+//! same request its browser page makes, and fetches its photos
+//! (`GET /photo?name=...`).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -56,6 +57,28 @@ pub fn upload(addr: SocketAddr, name: &str, data: &[u8], mut progress: impl FnMu
     parse_reply(&response).ok_or_else(|| "the frame sent an unreadable answer".into())
 }
 
+/// Downloads the frame's photo `name` from its `PHOTOS` folder.
+pub fn photo(addr: SocketAddr, name: &str) -> Result<Vec<u8>, String> {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
+    let head = format!("GET /photo?name={} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", encode_name(name), addr.ip());
+    stream.write_all(head.as_bytes()).map_err(|e| format!("send failed: {e}"))?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).map_err(|e| format!("download failed: {e}"))?;
+    let end = response.windows(4).position(|w| w == b"\r\n\r\n").ok_or("the frame sent an unreadable answer")?;
+    let head = String::from_utf8_lossy(&response[..end]).to_string();
+    let body = response.split_off(end + 4);
+    let status = head.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()).ok_or("the frame sent an unreadable answer")?;
+    if status != 200 {
+        return Err(String::from_utf8_lossy(&body).trim().to_string());
+    }
+    let length = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|v| v.trim().parse::<usize>().ok());
+    if length != Some(body.len()) {
+        return Err("the download was cut off".into());
+    }
+    Ok(body)
+}
+
 fn parse_reply(response: &[u8]) -> Option<Reply> {
     let text = String::from_utf8_lossy(response);
     let (head, body) = text.split_once("\r\n\r\n")?;
@@ -71,6 +94,25 @@ mod tests {
     #[test]
     fn names_are_encoded() {
         assert_eq!(encode_name("Super Mario (USA).nes"), "Super%20Mario%20%28USA%29.nes");
+    }
+
+    #[test]
+    fn downloads_a_photo() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            for reply in [&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"[..], b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc", b"HTTP/1.1 404 Not Found\r\nContent-Length: 13\r\n\r\nno such photo"] {
+                let (mut s, _) = server.accept().unwrap();
+                let mut buf = [0u8; 512];
+                let n = s.read(&mut buf).unwrap();
+                assert!(buf[..n].starts_with(b"GET /photo?name=a%20b.jpg HTTP/1.1"));
+                s.write_all(reply).unwrap();
+            }
+        });
+        assert_eq!(photo(addr, "a b.jpg").unwrap(), b"abc");
+        assert_eq!(photo(addr, "a b.jpg").unwrap_err(), "the download was cut off");
+        assert_eq!(photo(addr, "a b.jpg").unwrap_err(), "no such photo");
+        worker.join().unwrap();
     }
 
     #[test]
