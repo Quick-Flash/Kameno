@@ -2,18 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Photo frame: cycles through the JPEGs in `/PHOTOS` (or the card root),
-//! decoded by the P4's hardware JPEG engine. The renderer scales the current
+//! Photo frame: cycles through the JPEGs of one album, decoded by the P4's
+//! hardware JPEG engine. An album is a folder in `/PHOTOS` (photos directly
+//! in `/PHOTOS` are one too, listed first). The renderer scales the current
 //! picture to fit with the PPA (`FrameBuffer::blit_fit`).
 
 use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embedded_io_async::{Read, Write};
+use embedded_io_async::Read;
 use log::{info, warn};
 use platform::gfx::{Image, PsramBuf, decode_jpeg};
 
+use crate::files::{Folder, Folders};
 use crate::sd_probe::{FatFs, Summary};
 
 /// Seconds each photo stays on screen (from settings).
@@ -79,6 +81,31 @@ pub async fn release_for_game() {
 pub fn resume() {
     RELEASE.store(false, core::sync::atomic::Ordering::Release);
     GALLERY_CHANGED.signal(());
+}
+
+/// The albums and the one shown.
+pub struct Albums {
+    pub list: Folders,
+    pub current: Folder,
+}
+
+pub static ALBUMS: Mutex<CriticalSectionRawMutex, RefCell<Albums>> = Mutex::new(RefCell::new(Albums { list: Folders::EMPTY, current: Folder::TOP }));
+/// Asked for the next album; the service switches between decodes.
+static NEXT_ALBUM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Show the next album, from its first photo.
+pub fn next_album() {
+    NEXT_ALBUM.store(true, core::sync::atomic::Ordering::Release);
+    GALLERY_CHANGED.signal(());
+}
+
+/// The album's name ("Photos" for `/PHOTOS` itself) and how many albums
+/// there are to switch between.
+pub fn album<R>(f: impl FnOnce(&str, usize) -> R) -> R {
+    ALBUMS.lock(|a| {
+        let a = a.borrow();
+        f(if a.current.is_top() { "Photos" } else { a.current.as_str() }, a.list.count)
+    })
 }
 
 /// Bumped whenever a slot is filled, so a still screen redraws only then.
@@ -165,93 +192,93 @@ fn decode_png(data: &[u8]) -> Result<Image, &'static str> {
     Ok(image)
 }
 
-/// Built-in test cards (baseline JPEGs, 1600x1200 and 1920x1080), written
-/// to `/PHOTOS` when missing so the viewer has something to swipe between.
-const TEST_CARDS: [(&str, &[u8]); 2] =
-    [("TESTCARD.JPG", include_bytes!("testcard.jpg")), ("TESTCRD2.JPG", include_bytes!("testcard2.jpg"))];
-
-/// Make sure `/PHOTOS` exists and holds the test cards.
-async fn ensure_photo_folder(fs: &'static FatFs) -> Result<(), &'static str> {
-    let dir = match fs.root_dir().open_dir("PHOTOS").await {
+/// List the photos of `album` (or of the first album, when it is gone)
+/// into `names` and the albums into [`ALBUMS`]. Returns the album's folder
+/// and how many photos it holds.
+async fn index(fs: &'static FatFs, album: Folder, names: &mut [PhotoName]) -> (crate::files::FatDir, usize) {
+    let top = match fs.root_dir().open_dir("PHOTOS").await {
         Ok(d) => d,
-        Err(_) => fs.root_dir().create_dir("PHOTOS").await.map_err(|_| "mkdir failed")?,
+        Err(_) => match fs.root_dir().create_dir("PHOTOS").await {
+            Ok(d) => d,
+            Err(_) => {
+                warn!("photo: no /PHOTOS");
+                fs.root_dir()
+            }
+        },
     };
-    for (name, data) in TEST_CARDS {
-        if dir.open_file(name).await.is_ok() {
-            continue;
-        }
-        let mut file = dir.create_file(name).await.map_err(|_| "create failed")?;
-        file.write_all(data).await.map_err(|_| "write failed")?;
-        file.flush().await.map_err(|_| "flush failed")?;
-        info!("photo: created /PHOTOS/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    let top_count = list_photos(&top, names).await;
+    let mut albums = Folders::EMPTY;
+    crate::files::list_folders(&top, top_count > 0, &mut albums).await;
+    let album = if albums.as_slice().contains(&album) { album } else { albums.as_slice().first().copied().unwrap_or(Folder::TOP) };
+    let (dir, count) = match album.is_top() {
+        true => (top, top_count),
+        false => match top.open_dir(album.as_str()).await {
+            Ok(dir) => {
+                let count = list_photos(&dir, names).await;
+                (dir, count)
+            }
+            Err(_) => (top, 0),
+        },
+    };
+    info!("photo: {} JPEGs in {:?}, {} albums", count, album.as_str(), albums.count);
+    ALBUMS.lock(|a| *a.borrow_mut() = Albums { list: albums, current: album });
+    (dir, count)
 }
 
-/// Run the photo service forever on the mounted card.
-pub async fn run(fs: &'static FatFs) {
-    let root = fs.root_dir();
-    if let Err(e) = ensure_photo_folder(fs).await {
-        warn!("photo: {}", e);
-    }
-    let (dir, dir_name) = match root.open_dir("PHOTOS").await {
-        Ok(d) => (d, "/PHOTOS"),
-        Err(_) => (fs.root_dir(), "/"),
-    };
-
-    // In PSRAM, once (`run` runs once per boot): ~9 KiB kept out of this
-    // task's future and its poll frame, which share core 0's small stack.
-    let names: &'static mut [PhotoName] = alloc::vec![PhotoName::EMPTY; MAX_PHOTOS].leak();
+/// The photos in `dir` into `names`; returns how many.
+async fn list_photos(dir: &crate::files::FatDir, names: &mut [PhotoName]) -> usize {
     let mut count = 0usize;
     let mut iter = dir.iter();
     while let Some(entry) = iter.next().await {
         let Ok(entry) = entry else { break };
         let short = entry.short_file_name_as_bytes();
-        if entry.is_dir() || !is_jpeg(short) || entry.len() > u64::from(MAX_FILE) || count == MAX_PHOTOS {
+        if entry.is_dir() || !is_jpeg(short) || entry.len() > u64::from(MAX_FILE) || count == names.len() {
             continue;
         }
-        // Prefer the long name (ASCII); fall back to 8.3.
-        let mut long = [0u8; crate::files::UPLOAD_NAME_MAX];
-        let mut n = 0usize;
-        let mut ascii = true;
-        if let Some(units) = entry.long_file_name_as_ucs2_units() {
-            for &u in units {
-                let Some(slot) = long.get_mut(n) else { break };
-                ascii &= u < 0x80;
-                *slot = u as u8;
-                n += 1;
-            }
-        }
-        let name = if n > 0 && ascii { long.get(..n).unwrap_or(short) } else { short };
+        let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
+        let n = crate::files::entry_name(&entry, &mut name);
         if let Some(slot) = names.get_mut(count) {
-            *slot = PhotoName::new(name, entry.len() as u32);
+            *slot = PhotoName::new(name.get(..n).unwrap_or(&[]), entry.len() as u32);
             count += 1;
         }
     }
-    info!("photo: {} JPEGs in {}", count, dir_name);
+    count
+}
+
+/// Run the photo service forever on the mounted card.
+pub async fn run(fs: &'static FatFs) {
+    // In PSRAM, once (`run` runs once per boot): ~9 KiB kept out of this
+    // task's future and its poll frame, which share core 0's small stack.
+    let names: &'static mut [PhotoName] = alloc::vec![PhotoName::EMPTY; MAX_PHOTOS].leak();
+    // The album shown before the restart.
+    let album = crate::tasks::storage::read_cached(|c| Folder::from_name(&c.player_settings.photo_album));
+    let (mut dir, mut count) = index(fs, album, names).await;
     crate::update::after_boot(fs).await;
     crate::files::mark_ready();
-    if count == 0 {
-        CAPTION.lock(|c| c.borrow_mut().set(format_args!("No photos yet: upload from your phone, or copy JPEGs to /PHOTOS")));
-        // Still the card's owner: serve requests until a photo arrives.
-        loop {
-            let request = crate::files::next_request().await;
-            if let crate::files::Served::Uploaded { name, name_len, size, kind } = crate::files::serve(fs, request).await {
-                if kind != crate::files::Kind::Photo {
-                    crate::sd_probe::start_uploaded_rom(fs, name.get(..name_len).unwrap_or(&[]), size, kind).await;
-                    continue;
-                }
-                if let Some(slot) = names.get_mut(0) {
-                    *slot = PhotoName::new(name.get(..name_len).unwrap_or(&[]), size);
-                    count = 1;
-                    break;
-                }
-            }
-        }
-    }
 
     GALLERY.lock(|g| g.borrow_mut().count = count);
     loop {
+        if NEXT_ALBUM.swap(false, core::sync::atomic::Ordering::AcqRel) {
+            let next = ALBUMS.lock(|a| {
+                let a = a.borrow();
+                a.list.after(&a.current).filter(|n| *n != a.current)
+            });
+            if let Some(next) = next {
+                (dir, count) = index(fs, next, names).await;
+                let album = ALBUMS.lock(|a| a.borrow().current);
+                if crate::board_settings::update_and_queue_player_settings(|p| p.photo_album = album.padded()).await.is_err() {
+                    warn!("photo: album not saved");
+                }
+                // The renderer clears the slots and starts the album.
+                GALLERY.lock(|g| {
+                    let mut g = g.borrow_mut();
+                    g.count = count;
+                    g.jump_to = Some(0);
+                });
+                GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+                continue;
+            }
+        }
         // Fill the most useful empty slot: current, then next, then prev.
         let want = GALLERY.lock(|g| {
             let g = g.borrow();
@@ -340,8 +367,9 @@ pub async fn run(fs: &'static FatFs) {
         }
         // Everything loaded: caption the current photo, then wait.
         let (index, count_now) = GALLERY.lock(|g| (g.borrow().index, g.borrow().count));
-        if let Some(name) = names.get(index) {
-            CAPTION.lock(|c| c.borrow_mut().set(format_args!("{}/{}  {}", index + 1, count_now, name.as_str())));
+        match names.get(index).filter(|_| count_now > 0) {
+            Some(name) => CAPTION.lock(|c| c.borrow_mut().set(format_args!("{}/{}  {}", index + 1, count_now, name.as_str()))),
+            None => CAPTION.lock(|c| c.borrow_mut().set(format_args!("No photos yet: send some with the Kameno app"))),
         }
         match embassy_futures::select::select(GALLERY_CHANGED.wait(), crate::files::next_request()).await {
             embassy_futures::select::Either::First(()) => {}
@@ -351,7 +379,7 @@ pub async fn run(fs: &'static FatFs) {
 }
 
 async fn load(
-    dir: &embedded_fatfs::Dir<'static, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>,
+    dir: &crate::files::FatDir,
     name: &str,
     len: u32,
 ) -> Result<(Image, image_meta::Orientation), &'static str> {
@@ -390,10 +418,23 @@ async fn load(
 /// Act on a card request from inside the slideshow loop.
 async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names: &mut [PhotoName], count_out: &mut usize) {
     let mut count = *count_out;
-    if let crate::files::Served::Uploaded { name, name_len, size, kind } = crate::files::serve(fs, request).await {
+    if let crate::files::Served::Uploaded { name, name_len, folder, size, kind } = crate::files::serve(fs, request).await {
         let name = name.get(..name_len).unwrap_or(&[]);
         if kind != crate::files::Kind::Photo {
             crate::sd_probe::start_uploaded_rom(fs, name, size, kind).await;
+            return;
+        }
+        // Into another album: only the list of albums may change.
+        let shown = ALBUMS.lock(|a| {
+            let mut a = a.borrow_mut();
+            a.list.add(folder);
+            a.current == folder
+        });
+        if !shown {
+            if count == 0 {
+                // Nothing to show here: go to the album that has some.
+                next_album();
+            }
             return;
         }
         let found = names.iter().take(count).position(|p| p.bytes.get(..usize::from(p.len)) == Some(name));

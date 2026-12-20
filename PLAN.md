@@ -78,7 +78,8 @@ Ways to keep token use down:
   `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00`.
   Use the by-id paths; the `ttyACM` numbers change.
 - Flash: `espflash flash --chip esp32p4 --port <JTAG> --flash-mode qio
-  --flash-freq 80mhz --partition-table kameno-p4/partitions.csv <elf>`.
+  --flash-freq 80mhz --partition-table kameno-p4/partitions.csv
+  --target-app-partition ota_0 <elf>`.
   QIO 80 MHz matters: espflash's default (DIO 40 MHz) made flash-resident
   code much slower (GBA 24.6 vs 29.8 fps). Logs: `espflash monitor` on the
   CH343 port.
@@ -716,8 +717,51 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
       `env.sh`, `platform-idf`, `supren-rescue`); it stays on `crowpanel-idf`.
 - [x] Pruned the inherited RP2350 radio code; renamed the `supren` crates
       and names to `kameno` (the rescue app must match: `KAMENO.BIN`).
-- [ ] [HUMAN] Recipes on the board: open one, step through, run a timer.
+- [x] Photo name and number only with the tap controls.
+- [x] Screen turned 180 degrees for the case (MADCTL 0x02; touch keeps the BSP mirror).
+- [x] Cooking (2026-12-20): tick off ingredients and steps (Done, step
+      dots, Back/Next); servings Half to x4 (amounts scaled); up to three
+      timers from the steps or set with -/+, running while you move on,
+      beeping two minutes over the music and opening the recipe from Home
+      or Photos; Start over; leaving keeps your place.
+- [x] Writing recipes: on the frame (New recipe, Change: lines and an
+      on-screen keyboard; rename, delete) and in the app (Recipes tab:
+      New recipe, Change, via `GET /recipe?name=`).
+- [ ] [HUMAN] Recipes on the board: open one, tick, run two timers (hear
+      the beep), Back/Next, Half/Double; write one on the frame; change one
+      in the app.
+- [ ] [HUMAN] Touch lines up after the 180-degree turn.
 - [ ] [HUMAN] Install the new app: Settings, "Frame Wi-Fi"; Recipes tab.
+
+### 17. Playlists and albums (2026-12-20)
+
+- [x] Playlists: folders in `/MUSIC` (MP3s directly in `/MUSIC` are one
+      too, "Music", first); albums: folders in `/PHOTOS` likewise. Up to 16,
+      by name.
+- [x] Switch: Playlist and Album buttons on the photo controls, a Playlist
+      button on Home's music card (shown when there are two or more); a tap
+      goes to the next. A new playlist starts playing from its first track.
+- [x] Upload into one: `POST /upload?name=...&folder=...` (photos and MP3s
+      only; the folder is made if new); the upload page has the field,
+      `frame-cli send <file> [folder]`. Names may now hold `'`, `,`, `!`.
+- [x] The built-in test cards are no longer written to `/PHOTOS`.
+- [x] Card content: Christmas playlist (25 songs), Nature album (18 photos,
+      Wikimedia Commons featured pictures, 1024x600), 7 more recipes; the
+      test tones and old photos removed.
+- [x] Music screen (`screens::music`): the playlist's songs, 6 a page,
+      tap one to play it; Shuffle (a shuffled order of the playlist, so
+      Previous goes back through it), the next playlist, and the player.
+      Opened by tapping Home's music card or "All songs" on the photo controls.
+- [ ] Companion app: choose the album or playlist when sending.
+- [x] Remember the chosen playlist, album and shuffle across restarts
+      (`PlayerSettings`, its own settings entry so `HardwareSettings`' saved
+      values still load). ✅ 2026-12-20 the playlist saved and read back
+      over the protocol; slide time kept.
+- [x] Temples album: 18 LDS temple photos (Wikimedia Commons; credits in
+      `~/Pictures/Kameno Temples/CREDITS.txt` on the dev machine).
+- [ ] [HUMAN] On the board: switch playlists and albums from the photo
+      controls and Home; the Music screen: pick a song, page, shuffle;
+      restart and check the playlist, album and shuffle come back.
 
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.

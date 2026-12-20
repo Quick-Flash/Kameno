@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Controls a tap brings up over the photo: the music player along the top,
-//! screen brightness on the right.
+//! screen brightness on the right, playlist and album along the bottom.
 
 use crate::fonts::{LABEL, SMALL};
 use crate::widgets::theme;
@@ -27,6 +27,12 @@ pub struct Model<'a> {
     pub music: Music,
     /// The track's name.
     pub title: &'a str,
+    /// The playlist's name, and how many there are.
+    pub playlist: &'a str,
+    pub playlists: usize,
+    /// The album's name, and how many there are.
+    pub album: &'a str,
+    pub albums: usize,
     /// The control under the finger.
     pub pressed: Option<Target>,
 }
@@ -41,6 +47,12 @@ pub enum Target {
     Next,
     Brightness,
     Volume,
+    /// The next playlist.
+    Playlist,
+    /// The next album.
+    Album,
+    /// The song list.
+    Songs,
 }
 
 /// What a tap asks for.
@@ -54,6 +66,10 @@ pub enum Action {
     Brightness(u8),
     /// Percent.
     Volume(u8),
+    NextPlaylist,
+    NextAlbum,
+    /// Open the song list.
+    Songs,
 }
 
 const BAR: Rect = Rect::new(0, 0, 1024, 104);
@@ -74,6 +90,12 @@ const VOLUME_PANEL: Rect = Rect::new(828, 136, 84, 420);
 const TRACK_TOP: i32 = 176;
 const TRACK_H: i32 = 300;
 
+/// The song list, playlist and album buttons, bottom left (over the
+/// photo's caption).
+const SONGS: Rect = Rect::new(24, 470, 180, 72);
+const PLAYLIST: Rect = Rect::new(220, 470, 280, 72);
+const ALBUM: Rect = Rect::new(516, 470, 280, 72);
+
 fn track(panel: Rect) -> Rect {
     Rect::new(panel.x + panel.w / 2 - 4, TRACK_TOP, 8, TRACK_H)
 }
@@ -91,13 +113,16 @@ fn target_rect(t: Target) -> Rect {
         Target::Next => button(NEXT_X, BUTTON_R),
         Target::Brightness => PANEL,
         Target::Volume => VOLUME_PANEL,
+        Target::Playlist => PLAYLIST,
+        Target::Album => ALBUM,
+        Target::Songs => SONGS,
     }
 }
 
 /// Whether (x, y) is on the overlay's bar or panel (a touch there is not a
 /// swipe of the photo).
 pub fn covers(x: i32, y: i32) -> bool {
-    BAR.contains(x, y) || PANEL.contains(x, y) || VOLUME_PANEL.contains(x, y)
+    [BAR, PANEL, VOLUME_PANEL, SONGS, PLAYLIST, ALBUM].iter().any(|r| r.contains(x, y))
 }
 
 /// Opaque: blending would read the frame buffer back, slowly (PSRAM) and
@@ -109,7 +134,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         c.text(&LABEL, TEXT_X, 62, theme::MUTED, "No music: send MP3s with the Kameno app");
     } else {
         c.text(&SMALL, TEXT_X, 40, theme::MUTED, if m.music == Music::Playing { "Playing" } else { "Paused" });
-        c.text_fit(&LABEL, TEXT_X, 76, PREVIOUS_X - BUTTON_R - TEXT_X - 32, theme::TEXT, m.title);
+        c.text_fit(&LABEL, TEXT_X, 76, PREVIOUS_X - BUTTON_R - TEXT_X - 16, theme::TEXT, m.title);
         round(c, PREVIOUS_X, BUTTON_R, m.pressed == Some(Target::Previous), theme::CARD_HI, |c, x, y, color| {
             skip(c, x, y, color, false)
         });
@@ -127,10 +152,30 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         });
     }
 
+    if m.music != Music::Empty {
+        chooser(c, SONGS, "Music", "All songs", m.pressed == Some(Target::Songs));
+    }
+    if m.playlists > 1 {
+        chooser(c, PLAYLIST, "Playlist", m.playlist, m.pressed == Some(Target::Playlist));
+    }
+    if m.albums > 1 {
+        chooser(c, ALBUM, "Album", m.album, m.pressed == Some(Target::Album));
+    }
+
     slider(c, VOLUME_PANEL, m.volume, m.pressed == Some(Target::Volume));
     speaker(c, VOLUME_PANEL.x + VOLUME_PANEL.w / 2, VOLUME_PANEL.bottom() - 34, theme::TEXT, m.volume == 0);
     slider(c, PANEL, m.brightness, m.pressed == Some(Target::Brightness));
     sun(c, PANEL.x + PANEL.w / 2, PANEL.bottom() - 34, theme::TEXT);
+}
+
+/// A button that steps through choices: what it is, the current choice,
+/// and an arrow to the next.
+fn chooser(c: &mut Canvas<'_>, r: Rect, what: &str, name: &str, pressed: bool) {
+    c.round_rect(r, 24, if pressed { theme::CARD_HI } else { theme::BG_BOTTOM }, 255);
+    c.text(&SMALL, r.x + 22, r.y + 28, theme::MUTED, what);
+    c.text_fit(&LABEL, r.x + 22, r.y + 58, r.w - 76, theme::TEXT, name);
+    let (x, y) = ((r.right() - 30) as f32, (r.y + r.h / 2) as f32);
+    c.triangle([(x - 7.0, y - 11.0), (x - 7.0, y + 11.0), (x + 7.0, y)], theme::ACCENT);
 }
 
 /// A vertical slider at `percent` in its panel.
@@ -175,7 +220,7 @@ fn house(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
 }
 
 /// Skip to the next (|>|) or previous (|<|) track.
-fn skip(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color, forward: bool) {
+pub(crate) fn skip(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color, forward: bool) {
     let (x, y) = (cx as f32, cy as f32);
     if forward {
         c.triangle([(x - 10.0, y - 12.0), (x - 10.0, y + 12.0), (x + 7.0, y)], color);
@@ -195,11 +240,17 @@ fn sun(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
     }
 }
 
-/// The control at (x, y); music buttons only when there is music.
+/// The control at (x, y); music buttons only when there is music, the
+/// playlist and album buttons only when there is another to switch to.
 pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
-    [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume]
+    [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume, Target::Songs, Target::Playlist, Target::Album]
         .into_iter()
-        .filter(|&t| matches!(t, Target::Home | Target::Brightness | Target::Volume) || m.music != Music::Empty)
+        .filter(|&t| match t {
+            Target::Home | Target::Brightness | Target::Volume => true,
+            Target::Playlist => m.playlists > 1,
+            Target::Album => m.albums > 1,
+            Target::Previous | Target::PlayPause | Target::Next | Target::Songs => m.music != Music::Empty,
+        })
         .find(|&t| target_rect(t).contains(x, y))
 }
 
@@ -213,6 +264,9 @@ pub fn action(pressed: Target, y: i32) -> Action {
         Target::Next => Action::Next,
         Target::Brightness => Action::Brightness(slider_percent(y).max(5)),
         Target::Volume => Action::Volume(slider_percent(y)),
+        Target::Playlist => Action::NextPlaylist,
+        Target::Album => Action::NextAlbum,
+        Target::Songs => Action::Songs,
     }
 }
 
@@ -225,7 +279,17 @@ mod tests {
     use super::*;
 
     fn model(music: Music) -> Model<'static> {
-        Model { brightness: 70, volume: 40, music, title: "Clair de lune - Claude Debussy", pressed: Some(Target::PlayPause) }
+        Model {
+            brightness: 70,
+            volume: 40,
+            music,
+            title: "Clair de lune - Claude Debussy",
+            playlist: "Christmas",
+            playlists: 2,
+            album: "Nature",
+            albums: 3,
+            pressed: Some(Target::PlayPause),
+        }
     }
 
     #[test]
@@ -256,5 +320,10 @@ mod tests {
         assert_eq!(action(Target::Brightness, TRACK_TOP + TRACK_H + 50), Action::Brightness(5));
         assert_eq!(action(Target::Volume, TRACK_TOP + TRACK_H + 50), Action::Volume(0));
         assert!(covers(10, 10) && covers(960, 300) && !covers(500, 300));
+        assert_eq!(target(&m, PLAYLIST.x + 10, PLAYLIST.y + 10), Some(Target::Playlist));
+        assert_eq!(target(&m, ALBUM.x + 10, ALBUM.y + 10), Some(Target::Album));
+        assert_eq!(target(&Model { playlists: 1, albums: 1, ..m }, ALBUM.x + 10, ALBUM.y + 10), None);
+        assert_eq!(action(Target::Album, 0), Action::NextAlbum);
+        assert_eq!(target(&m, SONGS.x + 10, SONGS.y + 10), Some(Target::Songs));
     }
 }

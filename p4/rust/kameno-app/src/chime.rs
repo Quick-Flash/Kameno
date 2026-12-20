@@ -90,6 +90,9 @@ pub const DISPLAY_FRAME_US: u64 = 16_667;
 pub static UNDERRUNS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub static UNDERRUN_US: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+/// The quietest a timer's alarm plays, percent.
+const ALARM_VOLUME: i32 = 80;
+
 pub struct EmulatorAudio {
     /// When the audio written so far finishes playing (µs), and the rate.
     queued_until: Option<u64>,
@@ -154,6 +157,18 @@ impl EmulatorAudio {
     /// Play decoded music: interleaved stereo at `rate`, scaled by the
     /// volume setting. False if the speaker failed.
     pub async fn play_music(&mut self, pcm: &mut [i16], rate: u32) -> bool {
+        let volume = i32::from(crate::tasks::storage::read_cached(|cache| cache.global_settings.volume).min(100));
+        self.play_at(pcm, rate, volume).await
+    }
+
+    /// A kitchen timer's alarm: like music, but never quieter than
+    /// `ALARM_VOLUME` percent, so it is heard across the kitchen.
+    pub async fn play_alarm(&mut self, pcm: &mut [i16], rate: u32) -> bool {
+        let volume = i32::from(crate::tasks::storage::read_cached(|cache| cache.global_settings.volume).min(100));
+        self.play_at(pcm, rate, volume.max(ALARM_VOLUME)).await
+    }
+
+    async fn play_at(&mut self, pcm: &mut [i16], rate: u32, volume: i32) -> bool {
         let Some(audio) = self.audio.as_mut() else { return false };
         if self.hw_rate != rate {
             audio.set_amp(false);
@@ -163,7 +178,6 @@ impl EmulatorAudio {
             }
             self.hw_rate = rate;
         }
-        let volume = i32::from(crate::tasks::storage::read_cached(|cache| cache.global_settings.volume).min(100));
         if volume == 0 {
             if self.amp_on {
                 audio.set_amp(false);

@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! MP3 player: the files in `/MUSIC`, in name order, played while no game
-//! is on screen.
+//! MP3 player: the files of one playlist, in name order, played while no
+//! game is on screen. A playlist is a folder in `/MUSIC` (MP3s directly in
+//! `/MUSIC` are one too, listed first).
 //!
 //! Two halves. [`reader`] is a task of its own that lists the folder and
 //! reads the current track into a ring of compressed audio; it is never
@@ -23,7 +24,7 @@ use embassy_time::{Duration, Timer, with_timeout};
 use frame_ui::screens::overlay::Music;
 use nanomp3_core::{Decoder, MAX_SAMPLES_PER_FRAME};
 
-use crate::files::{self, ReadBlock, Tracks};
+use crate::files::{self, Folder, MAX_TRACKS, ReadBlock, TrackName, Tracks};
 
 /// Compressed audio read ahead: 128 KiB is 3 s at 320 kbit/s, 8 s at 128.
 const RING: usize = 128 * 1024;
@@ -36,6 +37,8 @@ const COPY: usize = 4 * 1024;
 
 struct Shared {
     tracks: Option<&'static mut Tracks>,
+    /// The playlist to play: the reader lists it on the next rescan.
+    playlist: Folder,
     ring: Option<&'static mut [u8; RING]>,
     track: usize,
     /// Changes with the track: reads and decoding for an older one are dropped.
@@ -48,11 +51,47 @@ struct Shared {
     head: usize,
     tail: usize,
     playing: bool,
+    /// Play in `order` instead of by name.
+    shuffle: bool,
+    /// A shuffled order of the tracks, and the place in it of the one playing.
+    order: [u8; MAX_TRACKS],
+    place: usize,
 }
 
 impl Shared {
     fn count(&self) -> usize {
         self.tracks.as_ref().map_or(0, |t| t.count)
+    }
+
+    /// A new shuffled order starting at the current track.
+    fn reshuffle(&mut self) {
+        let count = self.count().min(MAX_TRACKS);
+        let order = self.order.get_mut(..count).unwrap_or(&mut []);
+        for (i, slot) in order.iter_mut().enumerate() {
+            *slot = i as u8;
+        }
+        order.swap(0, self.track.min(count.saturating_sub(1)));
+        // Fisher-Yates on the rest, from a seed of the time (xorshift).
+        let mut x = (platform::now_us() as u32) | 1;
+        for i in (2..count).rev() {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            order.swap(i, 1 + x as usize % i);
+        }
+        self.place = 0;
+    }
+
+    /// The track `step` places on (+1 next, -1 previous), by name or
+    /// shuffled.
+    fn step(&mut self, forward: bool) -> usize {
+        let count = self.count().max(1);
+        let turn = |i: usize| if forward { (i + 1) % count } else { (i + count - 1) % count };
+        if !self.shuffle {
+            return turn(self.track);
+        }
+        self.place = turn(self.place);
+        self.order.get(self.place).map_or(0, |&t| usize::from(t))
     }
 
     fn select(&mut self, track: usize) {
@@ -69,6 +108,7 @@ impl Shared {
 
 static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Shared>> = Mutex::new(RefCell::new(Shared {
     tracks: None,
+    playlist: Folder::TOP,
     ring: None,
     track: 0,
     generation: 0,
@@ -77,10 +117,15 @@ static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Shared>> = Mutex::new(RefC
     head: 0,
     tail: 0,
     playing: false,
+    shuffle: false,
+    order: [0; MAX_TRACKS],
+    place: 0,
 }));
 static WAKE_READER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static WAKE_PLAYER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static RESCAN: AtomicBool = AtomicBool::new(true);
+/// A kitchen timer rang: beep over the music until it stops.
+static ALARM: AtomicBool = AtomicBool::new(false);
 /// Bumped whenever what [`now`] reports changes.
 pub static CHANGED: AtomicU32 = AtomicU32::new(0);
 
@@ -94,14 +139,43 @@ pub fn rescan() {
     WAKE_READER.signal(());
 }
 
+/// Beep (a recipe timer ran out) or stop beeping.
+pub fn alarm(on: bool) {
+    if ALARM.swap(on, Ordering::Relaxed) != on {
+        log::info!("music: timer alarm {}", if on { "on" } else { "off" });
+        WAKE_PLAYER.signal(());
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     PlayPause,
     Next,
     Previous,
+    /// The next playlist, from its first track.
+    NextPlaylist,
+    /// Shuffle on or off.
+    Shuffle,
+    /// Play this track (its place in the playlist).
+    Play(usize),
 }
 
 pub fn command(c: Command) {
+    if c == Command::NextPlaylist {
+        let changed = with(|s| {
+            let next = s.tracks.as_ref().and_then(|t| t.playlists.after(&t.playlist));
+            let changed = next.is_some_and(|n| n != s.playlist);
+            if let Some(next) = next {
+                s.playlist = next;
+                s.playing = true;
+            }
+            changed
+        });
+        if changed {
+            rescan();
+        }
+        return;
+    }
     with(|s| {
         let count = s.count();
         if count == 0 {
@@ -115,27 +189,86 @@ pub fn command(c: Command) {
             }
             Command::Next => {
                 s.playing = true;
-                s.select((s.track + 1) % count);
+                let next = s.step(true);
+                s.select(next);
             }
             Command::Previous => {
                 s.playing = true;
-                s.select((s.track + count - 1) % count);
+                let previous = s.step(false);
+                s.select(previous);
             }
+            Command::Shuffle => {
+                s.shuffle = !s.shuffle;
+                if s.shuffle {
+                    s.reshuffle();
+                }
+                CHANGED.fetch_add(1, Ordering::Relaxed);
+            }
+            Command::Play(track) if track < count => {
+                s.playing = true;
+                // Shuffle goes on from there in its order.
+                s.place = s.order.iter().take(count).position(|&t| usize::from(t) == track).unwrap_or(0);
+                s.select(track);
+            }
+            Command::Play(_) | Command::NextPlaylist => {}
         }
     });
 }
 
-/// What the player is doing, and the track's name (without `.mp3`).
-pub fn now<R>(f: impl FnOnce(Music, &str) -> R) -> R {
+/// What the player is doing, for the screens.
+pub struct Now<'a> {
+    pub music: Music,
+    /// The track's name, without `.mp3`.
+    pub title: &'a str,
+    /// The playlist's name ("Music" for `/MUSIC` itself).
+    pub playlist: &'a str,
+    /// How many playlists there are to switch between.
+    pub playlists: usize,
+    /// The track's place in the playlist, and how many tracks it has.
+    pub track: usize,
+    pub count: usize,
+    pub shuffle: bool,
+}
+
+pub fn now<R>(f: impl FnOnce(Now<'_>) -> R) -> R {
     with(|s| {
-        let state = match (s.count(), s.playing) {
+        let music = match (s.count(), s.playing) {
             (0, _) => Music::Empty,
             (_, false) => Music::Paused,
             (_, true) => Music::Playing,
         };
         let name = s.tracks.as_ref().and_then(|t| t.names.get(s.track)).map_or("", |n| n.as_str());
-        f(state, name.rsplit_once('.').map_or(name, |(stem, _)| stem))
+        let (playlist, playlists) = match s.tracks.as_deref() {
+            Some(t) => (if t.playlist.is_top() { "Music" } else { t.playlist.as_str() }, t.playlists.count),
+            None => ("", 0),
+        };
+        let title = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        f(Now { music, title, playlist, playlists, track: s.track, count: s.count(), shuffle: s.shuffle })
     })
+}
+
+/// Copy the names of the tracks from `first` into `out`; returns how many.
+pub fn names(first: usize, out: &mut [TrackName]) -> usize {
+    with(|s| {
+        let Some(t) = s.tracks.as_deref() else { return 0 };
+        let from = t.names.get(first..t.count).unwrap_or(&[]);
+        let n = from.len().min(out.len());
+        out.get_mut(..n).unwrap_or(&mut []).copy_from_slice(from.get(..n).unwrap_or(&[]));
+        n
+    })
+}
+
+/// Keep the playlist and shuffle in the settings (written only on a change).
+pub async fn save() {
+    let (playlist, shuffle) = with(|s| (s.playlist, s.shuffle));
+    let saved = crate::board_settings::update_and_queue_player_settings(|p| {
+        p.music_playlist = playlist.padded();
+        p.music_shuffle = u8::from(shuffle);
+    })
+    .await;
+    if saved.is_err() {
+        log::warn!("music: playlist and shuffle not saved");
+    }
 }
 
 /// The reader's memory, in PSRAM.
@@ -154,20 +287,29 @@ pub async fn reader() {
     // SAFETY: all-zero bytes are valid for these arrays and integers.
     let b: &'static mut Buffers = alloc::boxed::Box::leak(unsafe { alloc::boxed::Box::<Buffers>::new_zeroed().assume_init() });
     let (block, scan) = (&mut b.block, &mut b.scan);
+    // Where it left off: the saved playlist and shuffle.
+    let (playlist, shuffle) = crate::tasks::storage::read_cached(|c| {
+        (Folder::from_name(&c.player_settings.music_playlist), c.player_settings.music_shuffle == 1)
+    });
     with(|s| {
         s.tracks = Some(&mut b.tracks);
         s.ring = Some(&mut b.ring);
+        s.playlist = playlist;
+        s.shuffle = shuffle;
     });
     loop {
         if RESCAN.swap(false, Ordering::AcqRel) {
-            if files::tracks(scan).await {
+            let playlist = with(|s| s.playlist);
+            if files::tracks(playlist, scan).await {
                 with(|s| {
                     let Some(tracks) = s.tracks.as_deref_mut() else { return };
-                    let current = tracks.names.get(s.track).copied().filter(|_| s.track < tracks.count);
+                    let same = tracks.playlist == scan.playlist;
+                    let current = tracks.names.get(s.track).copied().filter(|_| s.track < tracks.count && same);
                     core::mem::swap(tracks, scan);
                     let tracks = &*tracks;
+                    s.playlist = tracks.playlist;
                     let kept = current.and_then(|c| tracks.names.iter().take(tracks.count).position(|n| n.as_str() == c.as_str()));
-                    log::info!("music: {} tracks", tracks.count);
+                    log::info!("music: {} tracks in {:?}, {} playlists", tracks.count, tracks.playlist.as_str(), tracks.playlists.count);
                     match kept {
                         Some(i) => {
                             s.track = i;
@@ -178,7 +320,11 @@ pub async fn reader() {
                             s.select(0);
                         }
                     }
+                    if s.shuffle {
+                        s.reshuffle();
+                    }
                 });
+                save().await;
             } else {
                 // No card yet, or no folder: look again later.
                 let _ = with_timeout(Duration::from_secs(5), WAKE_READER.wait()).await;
@@ -189,7 +335,8 @@ pub async fn reader() {
         let job = with(|s| {
             let name = s.tracks.as_ref()?.names.get(s.track).filter(|_| s.track < s.count())?;
             let room = RING - s.head.wrapping_sub(s.tail);
-            (!s.end && room >= READ).then(|| (s.generation, path(name.as_str()), s.offset))
+            let playlist = s.tracks.as_ref()?.playlist;
+            (!s.end && room >= READ).then(|| (s.generation, path(&playlist, name.as_str()), s.offset))
         });
         let Some((generation, path, offset)) = job else {
             WAKE_READER.wait().await;
@@ -239,9 +386,10 @@ pub async fn reader() {
 /// A read is one card block.
 const READ: usize = core::mem::size_of::<ReadBlock>();
 
-fn path(name: &str) -> Option<files::Path> {
+fn path(playlist: &Folder, name: &str) -> Option<files::Path> {
     let mut path = files::Path { bytes: [0; kameno_protocol::file_ops::FILE_PATH_MAX_LEN], len: 0 };
-    for part in [files::MUSIC_DIR.as_bytes(), b"/", name.as_bytes()] {
+    let slash: &[u8] = if playlist.is_top() { b"" } else { b"/" };
+    for part in [files::MUSIC_DIR.as_bytes(), b"/", playlist.as_str().as_bytes(), slash, name.as_bytes()] {
         path.bytes.get_mut(path.len..path.len + part.len())?.copy_from_slice(part);
         path.len += part.len();
     }
@@ -307,6 +455,10 @@ pub async fn play(audio: &mut crate::chime::EmulatorAudio) -> core::convert::Inf
     let mut keep = Keep(Some(p));
     let Some(p) = keep.0.as_deref_mut() else { loop { Timer::after_secs(3600).await } };
     loop {
+        if ALARM.load(Ordering::Relaxed) {
+            beep(audio, &mut p.buffers.pcm, p.rate).await;
+            continue;
+        }
         let (generation, playing, count) = with(|s| (s.generation, s.playing, s.count()));
         if !playing || count == 0 {
             audio.pause();
@@ -323,7 +475,7 @@ pub async fn play(audio: &mut crate::chime::EmulatorAudio) -> core::convert::Inf
             // The track is over: the next one (or this one again).
             with(|s| {
                 if s.generation == generation {
-                    let next = (s.track + 1) % s.count().max(1);
+                    let next = s.step(true);
                     s.select(next);
                 }
             });
@@ -336,13 +488,42 @@ pub async fn play(audio: &mut crate::chime::EmulatorAudio) -> core::convert::Inf
         let (rate, samples) = decode(p);
         if samples > 0 && rate != p.rate {
             p.rate = rate;
-            now(|_, title| log::info!("music: {} at {} Hz", title, rate));
+            now(|n| log::info!("music: {} at {} Hz", n.title, rate));
         }
         if samples > 0 {
             let pcm = p.buffers.pcm.get_mut(..samples).unwrap_or(&mut []);
             if !audio.play_music(pcm, rate).await {
                 Timer::after_millis(100).await;
             }
+        }
+    }
+}
+
+/// One second of the alarm: four quick beeps, then quiet (a kitchen
+/// timer's pattern). At the music's rate, so the speaker is not set up
+/// again in between.
+async fn beep(audio: &mut crate::chime::EmulatorAudio, pcm: &mut [i16], rate: u32) {
+    let rate = if rate == 0 { 44_100 } else { rate };
+    let step = 2.0 * core::f32::consts::PI * 2000.0 / rate as f32;
+    let (mut n, mut phase) = (0u32, 0f32);
+    while n < rate {
+        let frames = (pcm.len() / 2).min((rate - n) as usize);
+        for frame in pcm.chunks_exact_mut(2).take(frames) {
+            // 100 ms on, 50 off, four times.
+            let ms = n * 1000 / rate;
+            let on = ms < 600 && ms % 150 < 100;
+            phase += step;
+            if phase > 2.0 * core::f32::consts::PI {
+                phase -= 2.0 * core::f32::consts::PI;
+            }
+            let v = if on { kameno_math::sin(phase) * 24_000.0 } else { 0.0 };
+            frame.fill(v as i16);
+            n += 1;
+        }
+        if !audio.play_alarm(pcm.get_mut(..frames * 2).unwrap_or(&mut []), rate).await {
+            log::warn!("music: alarm could not play");
+            Timer::after_millis(100).await;
+            return;
         }
     }
 }

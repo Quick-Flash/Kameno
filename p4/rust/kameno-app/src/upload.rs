@@ -8,6 +8,8 @@ use embassy_time::{Duration, with_timeout};
 use log::{info, warn};
 use platform::net::{TcpListener, TcpStream};
 
+use crate::files::Kind;
+
 const PORT: u16 = 80;
 /// Largest request head accepted.
 const HEAD_MAX: usize = 2048;
@@ -29,8 +31,9 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 .ok{color:#7c7}.err{color:#e77}
 </style></head><body>
 <h1>Send to the frame</h1>
+<input id="a" placeholder="Album or playlist (optional)" autocomplete="off">
 <label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.mp3,.txt,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. MP3s go to the music player, .txt recipes to Recipes. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. MP3s go to the music player, .txt recipes to Recipes. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <h1>Frame Wi-Fi</h1>
@@ -66,7 +69,7 @@ async function photoForFrame(file){
 function upload(file,name,body,row){
  return new Promise((resolve,reject)=>{
   const req=new XMLHttpRequest();
-  req.open('POST','/upload?name='+encodeURIComponent(name));
+  req.open('POST','/upload?name='+encodeURIComponent(name)+'&folder='+encodeURIComponent(document.getElementById('a').value.trim()));
   let timer;
   const deadline=message=>{
    clearTimeout(timer);
@@ -94,7 +97,7 @@ picker.onchange=async()=>{
  for(const file of files){
   const row=document.createElement('div');log.prepend(row);
   try{
-   const photo=!/\.(gbc?|nes|gba|bin|mp3)$/i.test(file.name);
+   const photo=!/\.(gbc?|nes|gba|bin|mp3|txt|p8)$/i.test(file.name);
    const name=photo&&!/\.jpe?g$/i.test(file.name)
     ? (file.name.replace(/\.[^.]+$/, '')||'Photo')+'.jpg' : file.name;
    row.textContent=file.name+(photo?' · preparing JPEG':' · connecting');
@@ -217,7 +220,8 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             respond(stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()).await;
         }
         ("GET" | "HEAD", "/favicon.ico") => respond(stream, "204 No Content", "text/plain", b"").await,
-        ("GET", "/photo") => send_photo(stream, target).await,
+        ("GET", "/photo") => send_file(stream, target, Kind::Photo).await,
+        ("GET", "/recipe") => send_file(stream, target, Kind::Recipe).await,
         ("POST", "/upload") => {
             let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
             let name_len = file_name(target, &mut name);
@@ -231,7 +235,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");
             let start = platform::now_us();
             info!("upload: receiving {} ({} bytes)", name, content_length);
-            let Some(mut upload) = crate::files::upload(name).await else {
+            let Some(mut upload) = crate::files::upload(folder(target), name).await else {
                 respond(stream, "503 Service Unavailable", "text/plain", b"SD card is unavailable").await;
                 return;
             };
@@ -354,14 +358,15 @@ static DOWNLOAD: embassy_sync::mutex::Mutex<embassy_sync::blocking_mutex::raw::C
     embassy_sync::mutex::Mutex::new(None);
 
 /// Send `/PHOTOS/<name>` for `GET /photo?name=...` (the companion app
-/// makes its thumbnails from it).
-async fn send_photo(stream: &mut TcpStream, target: &str) {
+/// makes its thumbnails from it), or `/RECIPES/<name>` for
+/// `GET /recipe?name=...` (to change it).
+async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
     use core::fmt::Write;
     let mut guard = DOWNLOAD.lock().await;
     // SAFETY: all-zero bytes are a valid `Download` (arrays and integers).
     let d = guard.get_or_insert_with(|| alloc::boxed::Box::leak(unsafe { alloc::boxed::Box::<Download>::new_zeroed().assume_init() }));
-    if photo_path(target, &mut d.path).is_none() {
-        respond(stream, "400 Bad Request", "text/plain", b"name a JPEG in PHOTOS").await;
+    if file_path(target, kind, &mut d.path).is_none() {
+        respond(stream, "400 Bad Request", "text/plain", b"name a file in that folder").await;
         return;
     }
     // Whole blocks straight from the card: offsets stay sector-aligned, so
@@ -369,14 +374,15 @@ async fn send_photo(stream: &mut TcpStream, target: &str) {
     let (total, mut len) = match crate::files::read_into(&d.path, 0, &mut d.block).await {
         Ok(first) => first,
         Err(_) => {
-            respond(stream, "404 Not Found", "text/plain", b"no such photo").await;
+            respond(stream, "404 Not Found", "text/plain", b"no such file").await;
             return;
         }
     };
     d.head.len = 0;
     let _ = write!(
         d.head,
-        "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {total}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {total}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        if kind == Kind::Photo { "image/jpeg" } else { "text/plain; charset=utf-8" }
     );
     if !matches!(with_timeout(IDLE, stream.write_all(d.head.buf.get(..d.head.len).unwrap_or(&[]))).await, Ok(Ok(()))) {
         return;
@@ -384,7 +390,7 @@ async fn send_photo(stream: &mut TcpStream, target: &str) {
     let mut sent = 0u32;
     while len > 0 {
         if !matches!(with_timeout(IDLE, stream.write_all(d.block.bytes().get(..len).unwrap_or(&[]))).await, Ok(Ok(()))) {
-            warn!("upload: photo download cut off after {} of {} bytes", sent, total);
+            warn!("upload: download cut off after {} of {} bytes", sent, total);
             return;
         }
         sent += len as u32;
@@ -394,21 +400,22 @@ async fn send_photo(stream: &mut TcpStream, target: &str) {
         len = match crate::files::read_into(&d.path, sent, &mut d.block).await {
             Ok((_, len)) => len,
             Err(_) => {
-                warn!("upload: photo download failed at {} of {} bytes", sent, total);
+                warn!("upload: download failed at {} of {} bytes", sent, total);
                 return;
             }
         };
     }
 }
 
-/// `PHOTOS/<name>` for `?name=<name>`, percent-decoded. Only a JPEG in that
-/// folder: no separators or `..`.
-fn photo_path(target: &str, path: &mut crate::files::Path) -> Option<()> {
+/// `<kind's folder>/<name>` for `?name=<name>`, percent-decoded. Only a
+/// file of that kind in that folder: no separators or `..`.
+fn file_path(target: &str, kind: Kind, path: &mut crate::files::Path) -> Option<()> {
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let value = query.split('&').find_map(|kv| kv.strip_prefix("name="))?.as_bytes();
-    let prefix = b"PHOTOS/";
-    path.bytes.get_mut(..prefix.len())?.copy_from_slice(prefix);
-    path.len = prefix.len();
+    let dir = kind.dir().as_bytes();
+    path.bytes.get_mut(..dir.len())?.copy_from_slice(dir);
+    *path.bytes.get_mut(dir.len())? = b'/';
+    path.len = dir.len() + 1;
     let mut i = 0;
     while i < value.len() {
         let mut b = *value.get(i)?;
@@ -426,8 +433,8 @@ fn photo_path(target: &str, path: &mut crate::files::Path) -> Option<()> {
         *path.bytes.get_mut(path.len)? = b;
         path.len += 1;
     }
-    let name = path.bytes.get(prefix.len()..path.len)?;
-    let ok = !name.is_empty() && name != b".." && crate::files::Kind::of(name) == Some(crate::files::Kind::Photo);
+    let name = path.bytes.get(dir.len() + 1..path.len)?;
+    let ok = !name.is_empty() && name != b".." && Kind::of(name) == Some(kind);
     ok.then_some(())
 }
 
@@ -443,8 +450,30 @@ pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
     }
 }
 
+/// `folder=` from the query (an album or playlist), percent-decoded.
+fn folder(target: &str) -> crate::files::Folder {
+    let query = target.split_once('?').map_or("", |(_, q)| q);
+    let value = query.split('&').find_map(|kv| kv.strip_prefix("folder=")).unwrap_or("").as_bytes();
+    let mut out = [0u8; crate::files::FOLDER_MAX];
+    let (mut n, mut i) = (0, 0);
+    while let (Some(&b), Some(slot)) = (value.get(i), out.get_mut(n)) {
+        i += 1;
+        let hex = |c: Option<&u8>| c.and_then(|&c| (c as char).to_digit(16));
+        *slot = match (b, hex(value.get(i)), hex(value.get(i + 1))) {
+            (b'%', Some(h), Some(l)) => {
+                i += 2;
+                (h * 16 + l) as u8
+            }
+            (b'+', _, _) => b' ',
+            (b, _, _) => b,
+        };
+        n += 1;
+    }
+    crate::files::Folder::from_name(out.get(..n).unwrap_or(&[]))
+}
+
 /// Extract `name=` from the query, percent-decoded, reduced to a safe FAT
-/// name (letters, digits, `.-_ `) while preserving the supported extension.
+/// name (letters, digits, `.-_ ',!`) while preserving the supported extension.
 fn file_name(target: &str, out: &mut [u8; crate::files::UPLOAD_NAME_MAX]) -> usize {
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let value = query.split('&').find_map(|kv| kv.strip_prefix("name=")).unwrap_or("");
@@ -469,7 +498,7 @@ fn file_name(target: &str, out: &mut [u8; crate::files::UPLOAD_NAME_MAX]) -> usi
         } else if b == b'+' {
             b = b' ';
         }
-        let keep = b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b' ');
+        let keep = b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b' ' | b'\'' | b',' | b'!');
         if let Some(slot) = out.get_mut(n) {
             *slot = if keep { b } else { b'_' };
             n += 1;

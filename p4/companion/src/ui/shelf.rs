@@ -4,7 +4,7 @@
 
 //! A tab of the frame's files of one kind in one folder: the Music tab
 //! (MP3s for its player) and the Recipes tab (`.txt` recipes). Send them,
-//! delete the ones it has.
+//! delete the ones it has; recipes are also written and changed here.
 
 use zgui::prelude::*;
 use zgui_ui::prelude::*;
@@ -13,6 +13,7 @@ use super::games::{size_text, title};
 use super::platform::{self, Picked};
 use super::{State, in_background};
 use crate::core::link::{FileInfo, Link};
+use crate::core::recipe::Recipe;
 use crate::core::{FileKind, Frame, http};
 
 /// What a tab holds, and its words.
@@ -66,8 +67,8 @@ pub const RECIPES: Spec = Spec {
     many: "recipes",
     heading: "Recipes",
     add: "Add recipes",
-    blurb: "Plain-text files: the title on the first line, then an \"Ingredients\" heading with one per line, then a \"Steps\" heading with one step per line. A step that names a time (\"bake 25 minutes\") gets a timer button on the frame.",
-    choose: "Choose recipes",
+    blurb: "Write one here, or send plain-text files: the title on the first line, then an \"Ingredients\" heading with one per line, then a \"Steps\" heading with one step per line. A step that names a time (\"bake 25 minutes\") gets a timer on the frame.",
+    choose: "Send recipe files",
     empty: "No recipes yet.",
     no_frame: "Connect to a frame to send it recipes.",
 };
@@ -80,16 +81,43 @@ pub struct Shelf {
     status: RwSignal<String>,
     /// 0..=1 while sending.
     progress: RwSignal<Option<f64>>,
+    /// The recipe being written: its file on the frame ("" for a new one).
+    editing: RwSignal<Option<String>>,
+    title: RwSignal<String>,
+    notes: RwSignal<String>,
+    ingredients: RwSignal<String>,
+    steps: RwSignal<String>,
 }
 
 impl Shelf {
     pub(super) fn new(spec: &'static Spec) -> Self {
-        Shelf { spec, tracks: RwSignal::new(None), status: RwSignal::new(String::new()), progress: RwSignal::new(None) }
+        let text = || RwSignal::new(String::new());
+        Shelf {
+            spec,
+            tracks: RwSignal::new(None),
+            status: RwSignal::new(String::new()),
+            progress: RwSignal::new(None),
+            editing: RwSignal::new(None),
+            title: text(),
+            notes: text(),
+            ingredients: text(),
+            steps: text(),
+        }
     }
 
     pub fn forget_frame(self) {
         self.tracks.set(None);
         self.status.set(String::new());
+        self.editing.set(None);
+    }
+
+    /// Open the editor on `r`, the frame's file `name` ("" for a new one).
+    fn edit(self, name: String, r: &Recipe) {
+        self.title.set(r.title.clone());
+        self.notes.set(r.notes.join("\n"));
+        self.ingredients.set(r.ingredients.join("\n"));
+        self.steps.set(r.steps.join("\n"));
+        self.editing.set(Some(name));
     }
 }
 
@@ -137,7 +165,7 @@ fn send(s: State, m: Shelf, frame: Frame, files: Vec<Picked>) {
             let progress_ui = ui.clone();
             let size = file.bytes.len().max(1) as f64;
             let result = check(spec, &name, &file.bytes).and_then(|()| {
-                let reply = http::upload(frame.http(), &name, &file.bytes, move |done| {
+                let reply = http::upload(frame.http(), "", &name, &file.bytes, move |done| {
                     let part = (n as f64 + done as f64 / size) / total as f64;
                     progress_ui.post(move || m.progress.set(Some(part)));
                 })?;
@@ -179,6 +207,107 @@ fn delete(s: State, m: Shelf, frame: Frame, name: String) {
     );
 }
 
+/// Read recipe `name` from the frame into the editor.
+fn open_recipe(s: State, m: Shelf, frame: Frame, name: String) {
+    s.sending.set(true);
+    m.status.set(format!("Opening {}...", title(&name)));
+    in_background(
+        {
+            let name = name.clone();
+            move || http::recipe(frame.http(), &name)
+        },
+        move |result| {
+            s.sending.set(false);
+            match result {
+                Ok(text) => {
+                    m.status.set(String::new());
+                    m.edit(name, &Recipe::parse(&text));
+                }
+                Err(e) => m.status.set(format!("{}: {e}", title(&name))),
+            }
+        },
+    );
+}
+
+/// Send the recipe in the editor; a renamed one replaces its old file.
+fn save_recipe(s: State, m: Shelf, frame: Frame, r: Recipe) {
+    let Some(old) = m.editing.get_untracked() else { return };
+    if r.title.is_empty() {
+        m.status.set("Give it a title first.".into());
+        return;
+    }
+    // Not over another recipe.
+    let taken: Vec<String> = m.tracks.get_untracked().unwrap_or_default().into_iter().map(|t| t.name.to_ascii_lowercase()).collect();
+    let base = r.file_name();
+    let stem = base.trim_end_matches(".txt").to_string();
+    let name = (1..100)
+        .map(|k| if k == 1 { base.clone() } else { format!("{stem}_{k}.txt") })
+        .find(|n| n.eq_ignore_ascii_case(&old) || !taken.contains(&n.to_ascii_lowercase()))
+        .unwrap_or(base);
+    let folder = m.spec.folder;
+    s.sending.set(true);
+    m.status.set("Saving...".into());
+    in_background(
+        {
+            let name = name.clone();
+            move || {
+                let reply = http::upload(frame.http(), "", &name, r.text().as_bytes(), |_| {})?;
+                if !reply.ok() {
+                    return Err(reply.body);
+                }
+                if !old.is_empty() && !old.eq_ignore_ascii_case(&name) {
+                    Link::connect(frame.protocol())?.delete(&format!("{folder}/{old}"))?;
+                }
+                Ok(())
+            }
+        },
+        move |result: Result<(), String>| {
+            s.sending.set(false);
+            match result {
+                Ok(()) => {
+                    m.editing.set(None);
+                    m.status.set(format!("Saved {}.", title(&name)));
+                }
+                Err(e) => m.status.set(e),
+            }
+            refresh(m, frame);
+        },
+    );
+}
+
+/// Writing or changing a recipe.
+#[component]
+fn RecipeEditor(m: Shelf) -> impl IntoView {
+    let s = State::current();
+    let busy = Signal::derive_local(move || s.sending.get());
+    let heading = move || if m.editing.get().is_some_and(|n| n.is_empty()) { "New recipe" } else { "Change recipe" };
+    // The fields edit local copies (the text boxes need local signals).
+    let field = |from: RwSignal<String>| RwSignal::new_local(from.get_untracked());
+    let (title, notes, ingredients, steps) = (field(m.title), field(m.notes), field(m.ingredients), field(m.steps));
+    let save = move |_: &mut EventCx<'_, events::Click>| {
+        let Some(frame) = s.frame.get_untracked() else { return };
+        let r = Recipe::from_fields(&title.get_untracked(), &notes.get_untracked(), &ingredients.get_untracked(), &steps.get_untracked());
+        save_recipe(s, m, frame, r);
+    };
+    view! {
+        column(class = "card") {
+            text(class = "section-title") {{heading}}
+            Input(value = title, label = "Title", placeholder = "Fluffy pancakes", class = "touch-input")
+            Textarea(value = notes, label = "Notes", placeholder = "Serves 4. From Grandma's card.", class = "touch-input")
+            Textarea(value = ingredients, label = "Ingredients, one per line", placeholder = "2 cups flour\n2 eggs", class = "touch-input")
+            Textarea(value = steps, label = "Steps, one per line", placeholder = "Whisk the flour and eggs.\nRest the batter 10 minutes.", class = "touch-input")
+            text(class = "muted") {"A step that names a time (\"bake 25 minutes\") gets a timer on the frame."}
+            if move || !m.status.get().is_empty() {
+                text(class = "muted") {{move || m.status.get()}}
+            }
+            row(class = "actions") {
+                Button(disabled = busy, on:click = save) {"Save to the frame"}
+                Button(variant = ButtonVariant::Outline, on:click = move |_| { m.editing.set(None); m.status.set(String::new()) }) {"Cancel"}
+            }
+        }
+    }
+}
+
 #[component]
 fn TrackRow(m: Shelf, track: FileInfo) -> impl IntoView {
     let s = State::current();
@@ -190,11 +319,20 @@ fn TrackRow(m: Shelf, track: FileInfo) -> impl IntoView {
         }
     };
     let busy = Signal::derive_local(move || s.sending.get());
+    let is_recipe = m.spec.kind == FileKind::Recipe;
+    let on_change = move |_: &mut EventCx<'_, events::Click>| {
+        if let Some(frame) = s.frame.get_untracked() {
+            open_recipe(s, m, frame, name.get_untracked());
+        }
+    };
     view! {
         row(class = "rom-row") {
             column(class = "rom-text") {
                 text(class = "rom-name") {{title(&track.name)}}
                 text(class = "muted") {{size_text(track.size)}}
+            }
+            if move || is_recipe {
+                Button(variant = ButtonVariant::Outline, size = ButtonSize::Sm, disabled = busy, on:click = on_change) {"Change"}
             }
             AlertDialog {
                 AlertDialogTrigger(variant = ButtonVariant::Ghost, size = ButtonSize::Sm) {"Delete"}
@@ -237,31 +375,42 @@ pub fn ShelfTab(m: Shelf) -> impl IntoView {
                     Button(class = "wide", on:click = move |_| s.tab.set("frame".into())) {"Find a frame"}
                 }
             } else {
-                column(class = "card") {
-                    text(class = "section-title") {{spec.add}}
-                    text(class = "muted") {{spec.blurb}}
-                    if move || m.progress.get().is_some() {
-                        Progress(value = Signal::derive_local(move || m.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending")
+                if move || m.editing.get().is_some() {
+                    RecipeEditor(m = m)
+                } else {
+                    if move || spec.kind == FileKind::Recipe {
+                        column(class = "card") {
+                            text(class = "section-title") {"Write a recipe"}
+                            text(class = "muted") {"Type it here and save it to the frame. Recipes can be written and changed on the frame too."}
+                            Button(class = "wide", disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| m.edit(String::new(), &Recipe::default())) {"New recipe"}
+                        }
                     }
-                    if move || !m.status.get().is_empty() {
-                        text(class = "muted") {{move || m.status.get()}}
+                    column(class = "card") {
+                        text(class = "section-title") {{spec.add}}
+                        text(class = "muted") {{spec.blurb}}
+                        if move || m.progress.get().is_some() {
+                            Progress(value = Signal::derive_local(move || m.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending")
+                        }
+                        if move || !m.status.get().is_empty() {
+                            text(class = "muted") {{move || m.status.get()}}
+                        }
+                        Button(class = "wide", disabled = Signal::derive_local(move || s.sending.get()), on:click = choose) {{spec.choose}}
                     }
-                    Button(class = "wide", disabled = Signal::derive_local(move || s.sending.get()), on:click = choose) {{spec.choose}}
-                }
-                column(class = "card") {
-                    row(class = "card-head") {
-                        text(class = "section-title") {"On the frame"}
-                        spacer()
-                        Button(variant = ButtonVariant::Ghost, size = ButtonSize::Sm, on:click = move |_| {
-                            if let Some(frame) = s.frame.get_untracked() { refresh(m, frame) }
-                        }) {"Refresh"}
-                    }
-                    if move || m.tracks.with(|t| t.as_ref().is_some_and(Vec::is_empty)) {
-                        text(class = "muted") {{spec.empty}}
-                    }
-                    column(class = "list") {
-                        for track in move || m.tracks.get().unwrap_or_default(), key = |t: &FileInfo| (t.name.clone(), t.size) {
-                            TrackRow(m = m, track = track)
+                    column(class = "card") {
+                        row(class = "card-head") {
+                            text(class = "section-title") {"On the frame"}
+                            spacer()
+                            Button(variant = ButtonVariant::Ghost, size = ButtonSize::Sm, on:click = move |_| {
+                                if let Some(frame) = s.frame.get_untracked() { refresh(m, frame) }
+                            }) {"Refresh"}
+                        }
+                        if move || m.tracks.with(|t| t.as_ref().is_some_and(Vec::is_empty)) {
+                            text(class = "muted") {{spec.empty}}
+                        }
+                        column(class = "list") {
+                            for track in move || m.tracks.get().unwrap_or_default(), key = |t: &FileInfo| (t.name.clone(), t.size) {
+                                TrackRow(m = m, track = track)
+                            }
                         }
                     }
                 }

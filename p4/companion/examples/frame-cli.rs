@@ -65,10 +65,11 @@ fn main() -> Result<(), String> {
                 }
                 FileKind::Rom | FileKind::Music | FileKind::Recipe => (name.to_string(), bytes),
             };
-            let reply = http::upload(frame.http(), &name, &data, |_| {})?;
+            let folder = args.get(3).map_or("", String::as_str);
+            let reply = http::upload(frame.http(), folder, &name, &data, |_| {})?;
             println!("{} {}", reply.status, reply.body);
         }
-        _ => return Err("commands: hello, settings, set <name> <value>, send <file>".into()),
+        _ => return Err("commands: hello, settings, set <name> <value>, send <file> [album or playlist], ls <folder>, rm <path>".into()),
     }
     Ok(())
 }

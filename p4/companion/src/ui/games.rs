@@ -96,7 +96,7 @@ fn send(s: State, g: Games, frame: Frame, files: Vec<Picked>) {
             let progress_ui = ui.clone();
             let size = file.bytes.len().max(1) as f64;
             let result = check(&name, &file.bytes).and_then(|()| {
-                let reply = http::upload(frame.http(), &name, &file.bytes, move |done| {
+                let reply = http::upload(frame.http(), "", &name, &file.bytes, move |done| {
                     let part = (n as f64 + done as f64 / size) / total as f64;
                     progress_ui.post(move || g.progress.set(Some(part)));
                 })?;

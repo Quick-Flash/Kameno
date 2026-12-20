@@ -107,7 +107,7 @@ impl Kind {
         }
     }
 
-    fn dir(self) -> &'static str {
+    pub fn dir(self) -> &'static str {
         match self {
             Kind::Photo => "PHOTOS",
             Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 => "ROMS",
@@ -136,9 +136,10 @@ pub const CHUNK: usize = 32 * 1024;
 
 pub enum Request {
     List(ListRequest),
-    /// Write `/PHOTOS/<name>` or `/ROMS/<name>` (by extension); data
-    /// follows on the chunk channel.
-    Upload { name: [u8; UPLOAD_NAME_MAX], name_len: usize },
+    /// Write `/PHOTOS/<name>` or `/ROMS/<name>` (by extension), or
+    /// `/PHOTOS/<folder>/<name>` for an album or playlist; data follows on
+    /// the chunk channel.
+    Upload { name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder },
     /// Load `/ROMS/<short name>` and start it (the game library); `name` is
     /// its long name, which names the save file.
     StartRom { short: [u8; 12], short_len: u8, name: SaveName, size: u32, kind: Kind },
@@ -149,9 +150,10 @@ pub enum Request {
     Op(FileOp),
     /// Read part of a file (the protocol's file reads).
     Read { path: Path, offset: u32 },
-    /// List the MP3s in `/MUSIC` into the requester's [`Tracks`], which stays
-    /// borrowed until it receives the answer on `TRACKS_DONE`.
-    Tracks(LentTracks),
+    /// List the MP3s of a playlist (a folder in `/MUSIC`, or `/MUSIC`
+    /// itself) and the playlists into the requester's [`Tracks`], which
+    /// stays borrowed until it receives the answer on `TRACKS_DONE`.
+    Tracks(LentTracks, Folder),
     /// Read up to a block of a file into the requester's [`ReadBlock`],
     /// which stays borrowed until it receives the answer on `READ_INTO_DONE`.
     ReadInto { path: LentPath, offset: u32, buf: SaveBuf },
@@ -276,6 +278,150 @@ pub const RECIPES_DIR: &str = "RECIPES";
 /// Most tracks the player knows.
 pub const MAX_TRACKS: usize = 256;
 
+/// Longest album or playlist (folder) name.
+pub const FOLDER_MAX: usize = 32;
+/// Most albums or playlists listed.
+pub const MAX_FOLDERS: usize = 16;
+
+/// A folder inside `/PHOTOS` or `/MUSIC`: an album or a playlist. Empty is
+/// the top folder itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Folder {
+    bytes: [u8; FOLDER_MAX],
+    len: u8,
+}
+
+impl Folder {
+    pub const TOP: Self = Self { bytes: [0; FOLDER_MAX], len: 0 };
+
+    /// A folder name from an upload: letters, digits, space, `-`, `_` and
+    /// `.` kept (not leading spaces or dots), anything else dropped, cut to fit.
+    pub fn from_name(name: &[u8]) -> Self {
+        let mut f = Self::TOP;
+        for &b in name {
+            let keep = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') || (matches!(b, b' ' | b'.') && f.len > 0);
+            if let (true, Some(slot)) = (keep, f.bytes.get_mut(usize::from(f.len))) {
+                *slot = b;
+                f.len += 1;
+            }
+        }
+        // FAT drops trailing spaces and dots.
+        while f.len > 0 && matches!(f.bytes.get(usize::from(f.len) - 1), Some(b' ' | b'.')) {
+            f.len -= 1;
+        }
+        f
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(self.bytes.get(..usize::from(self.len)).unwrap_or(&[])).unwrap_or("")
+    }
+
+    pub fn is_top(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The name zero-padded, as the settings keep it.
+    pub fn padded(&self) -> [u8; FOLDER_MAX] {
+        self.bytes
+    }
+}
+
+/// The albums or playlists: the folders inside `/PHOTOS` or `/MUSIC`,
+/// sorted by name, after the top folder itself when it holds files.
+pub struct Folders {
+    pub names: [Folder; MAX_FOLDERS],
+    pub count: usize,
+}
+
+impl Folders {
+    pub const EMPTY: Self = Self { names: [Folder::TOP; MAX_FOLDERS], count: 0 };
+
+    pub fn as_slice(&self) -> &[Folder] {
+        self.names.get(..self.count).unwrap_or(&[])
+    }
+
+    /// The one after `current` (round), or the first.
+    pub fn after(&self, current: &Folder) -> Option<Folder> {
+        let all = self.as_slice();
+        let next = all.iter().position(|f| f == current).map_or(0, |i| (i + 1) % all.len().max(1));
+        all.get(next).copied()
+    }
+
+    /// Add `folder` (a new album or playlist) unless it is listed or full.
+    pub fn add(&mut self, folder: Folder) {
+        if self.as_slice().contains(&folder) {
+            return;
+        }
+        let Some(slot) = self.names.get_mut(self.count) else { return };
+        *slot = folder;
+        self.count += 1;
+        self.sort();
+    }
+
+    /// The top folder first, the others by name.
+    fn sort(&mut self) {
+        let count = self.count;
+        self.names.get_mut(..count).unwrap_or(&mut []).sort_unstable_by(|a, b| b.is_top().cmp(&a.is_top()).then(by_name(a.as_str(), b.as_str())));
+    }
+}
+
+fn by_name(a: &str, b: &str) -> core::cmp::Ordering {
+    a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+}
+
+pub type FatDir = embedded_fatfs::Dir<'static, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+type FatEntry = embedded_fatfs::DirEntry<'static, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+
+/// An entry's long name when it is ASCII and fits `out`, else its 8.3 name.
+/// Returns the length written.
+pub fn entry_name(entry: &FatEntry, out: &mut [u8]) -> usize {
+    let mut n = 0;
+    let mut ascii = true;
+    if let Some(units) = entry.long_file_name_as_ucs2_units() {
+        ascii = units.len() <= out.len();
+        for (slot, &u) in out.iter_mut().zip(units) {
+            ascii &= u < 0x80;
+            *slot = u as u8;
+            n += 1;
+        }
+    }
+    if n == 0 || !ascii {
+        let short = entry.short_file_name_as_bytes();
+        n = short.len().min(out.len());
+        out.get_mut(..n).unwrap_or(&mut []).copy_from_slice(short.get(..n).unwrap_or(&[]));
+    }
+    n
+}
+
+/// The folders in `dir` into `out` (sorted, after the top folder when
+/// `top` says it holds files). Hidden and system folders are left out.
+pub async fn list_folders(dir: &FatDir, top: bool, out: &mut Folders) {
+    out.count = 0;
+    let mut iter = dir.iter();
+    while let Some(entry) = iter.next().await {
+        let Ok(entry) = entry else { break };
+        if !entry.is_dir() || entry.attributes().intersects(embedded_fatfs::FileAttributes::HIDDEN | embedded_fatfs::FileAttributes::SYSTEM) {
+            continue;
+        }
+        let mut name = [0u8; FOLDER_MAX];
+        let n = entry_name(&entry, &mut name);
+        let folder = Folder::from_name(name.get(..n).unwrap_or(&[]));
+        // `.`, `..`, and names that do not survive as typed.
+        if folder.is_top() || folder.as_str().as_bytes() != name.get(..n).unwrap_or(&[]) {
+            continue;
+        }
+        if let Some(slot) = out.names.get_mut(out.count + usize::from(top)) {
+            *slot = folder;
+            out.count += 1;
+        }
+    }
+    if top && let Some(slot) = out.names.get_mut(out.count) {
+        *slot = Folder::TOP;
+        out.count += 1;
+    }
+    out.sort();
+}
+
 /// A track's file name in `/MUSIC`.
 #[derive(Clone, Copy)]
 pub struct TrackName {
@@ -284,15 +430,21 @@ pub struct TrackName {
 }
 
 impl TrackName {
+    pub const EMPTY: Self = Self { bytes: [0; UPLOAD_NAME_MAX], len: 0 };
+
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(self.bytes.get(..usize::from(self.len)).unwrap_or(&[])).unwrap_or("")
     }
 }
 
-/// The MP3s in `/MUSIC`, sorted by name.
+/// The MP3s of one playlist, sorted by name, and the playlists.
 pub struct Tracks {
     pub names: [TrackName; MAX_TRACKS],
     pub count: usize,
+    /// The playlist listed: the one asked for, or the first when that one
+    /// is gone.
+    pub playlist: Folder,
+    pub playlists: Folders,
 }
 
 /// A track list lent to the owner until it answers.
@@ -356,8 +508,8 @@ pub unsafe fn read_benchmark(card: &mut platform::sd::SdCard, chunks: u32) -> bo
 /// What the owner did, for the slideshow.
 pub enum Served {
     Nothing,
-    /// A file was stored: its name, size and kind.
-    Uploaded { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: u32, kind: Kind },
+    /// A file was stored: its name, folder, size and kind.
+    Uploaded { name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, size: u32, kind: Kind },
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
@@ -472,14 +624,14 @@ pub async fn op(op: FileOp) -> Result<(), kameno_protocol::messages::ErrorCode> 
 }
 
 /// Read up to `READ_MAX` bytes of the file at `path` from `offset`.
-/// List the MP3s in `/MUSIC` into `out` (none without the folder). False:
-/// the card is not ready.
-pub async fn tracks(out: &mut Tracks) -> bool {
+/// List the MP3s of `playlist` and the playlists into `out` (none without
+/// `/MUSIC`). False: the card is not ready.
+pub async fn tracks(playlist: Folder, out: &mut Tracks) -> bool {
     if !READY.load(Ordering::Acquire) {
         return false;
     }
     let _guard = CLIENT.lock().await;
-    REQUESTS.send(Request::Tracks(LentTracks(out))).await;
+    REQUESTS.send(Request::Tracks(LentTracks(out), playlist)).await;
     TRACKS_DONE.receive().await
 }
 
@@ -523,8 +675,9 @@ pub struct Upload {
     len: usize,
 }
 
-/// Start writing `/PHOTOS/<name>`. `None` if no card is being served.
-pub async fn upload(name: &str) -> Option<Upload> {
+/// Start writing `/PHOTOS/<name>` (the folder by the name's kind), inside
+/// `folder` there. `None` if no card is being served.
+pub async fn upload(folder: Folder, name: &str) -> Option<Upload> {
     if !READY.load(Ordering::Acquire) || BUFFERS.load(Ordering::Acquire).is_null() {
         return None;
     }
@@ -537,7 +690,7 @@ pub async fn upload(name: &str) -> Option<Upload> {
     let mut name_buf = [0u8; UPLOAD_NAME_MAX];
     let n = name.len().min(UPLOAD_NAME_MAX);
     name_buf.get_mut(..n)?.copy_from_slice(name.as_bytes().get(..n)?);
-    with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: name_buf, name_len: n })).await.ok()?;
+    with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: name_buf, name_len: n, folder })).await.ok()?;
     // Every buffer returns to FREE after each upload, so one is available.
     let buf = FREE.receive().await;
     Some(Upload { _guard: guard, buf, len: 0 })
@@ -613,7 +766,7 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             serve_list(fs, &list).await;
             Served::Nothing
         }
-        Request::Upload { name, name_len } => serve_upload(fs, name, name_len).await,
+        Request::Upload { name, name_len, folder } => serve_upload(fs, name, name_len, folder).await,
         Request::StartRom { short, short_len, name, size, kind } => {
             crate::sd_probe::start_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), Some(name), size, kind).await;
             Served::Nothing
@@ -636,10 +789,10 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             READ_DONE.send(serve_read(fs, &path, offset).await).await;
             Served::Nothing
         }
-        Request::Tracks(out) => {
+        Request::Tracks(out, playlist) => {
             // SAFETY: the requester lent the list and waits for TRACKS_DONE.
             let out = unsafe { &mut *out.0 };
-            TRACKS_DONE.send(serve_tracks(fs, out).await).await;
+            TRACKS_DONE.send(serve_tracks(fs, playlist, out).await).await;
             Served::Nothing
         }
         Request::ReadInto { path, offset, buf } => {
@@ -652,9 +805,26 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
     }
 }
 
-async fn serve_tracks(fs: &'static FatFs, out: &mut Tracks) -> bool {
+async fn serve_tracks(fs: &'static FatFs, playlist: Folder, out: &mut Tracks) -> bool {
     out.count = 0;
-    let Ok(dir) = fs.root_dir().open_dir(MUSIC_DIR).await else { return true };
+    out.playlists.count = 0;
+    let Ok(music) = fs.root_dir().open_dir(MUSIC_DIR).await else { return true };
+    let top = list_tracks(&music, &mut *out).await > 0;
+    list_folders(&music, top, &mut out.playlists).await;
+    let playlists = out.playlists.as_slice();
+    out.playlist = if playlists.contains(&playlist) { playlist } else { playlists.first().copied().unwrap_or(Folder::TOP) };
+    if !out.playlist.is_top() {
+        out.count = 0;
+        if let Ok(dir) = music.open_dir(out.playlist.as_str()).await {
+            list_tracks(&dir, out).await;
+        }
+    }
+    true
+}
+
+/// The MP3s in `dir` into `out`, sorted; returns how many.
+async fn list_tracks(dir: &FatDir, out: &mut Tracks) -> usize {
+    out.count = 0;
     let mut iter = dir.iter();
     while let Some(entry) = iter.next().await {
         let Ok(entry) = entry else { break };
@@ -662,22 +832,7 @@ async fn serve_tracks(fs: &'static FatFs, out: &mut Tracks) -> bool {
             continue;
         }
         let mut name = TrackName { bytes: [0; UPLOAD_NAME_MAX], len: 0 };
-        // The long name when it is ASCII (and fits); else the 8.3 name.
-        let mut n = 0;
-        let mut ascii = true;
-        if let Some(units) = entry.long_file_name_as_ucs2_units() {
-            ascii = units.len() <= UPLOAD_NAME_MAX;
-            for (slot, &u) in name.bytes.iter_mut().zip(units) {
-                ascii &= u < 0x80;
-                *slot = u as u8;
-                n += 1;
-            }
-        }
-        if n == 0 || !ascii {
-            let short = entry.short_file_name_as_bytes();
-            n = short.len().min(UPLOAD_NAME_MAX);
-            name.bytes.get_mut(..n).unwrap_or(&mut []).copy_from_slice(short.get(..n).unwrap_or(&[]));
-        }
+        let n = entry_name(&entry, &mut name.bytes);
         name.len = n as u8;
         if Kind::of(name.bytes.get(..n).unwrap_or(&[])) == Some(Kind::Music)
             && let Some(slot) = out.names.get_mut(out.count)
@@ -687,11 +842,8 @@ async fn serve_tracks(fs: &'static FatFs, out: &mut Tracks) -> bool {
         }
     }
     let count = out.count;
-    out.names.get_mut(..count).unwrap_or(&mut []).sort_unstable_by(|a, b| {
-        let (a, b) = (a.as_str().bytes().map(|c| c.to_ascii_lowercase()), b.as_str().bytes().map(|c| c.to_ascii_lowercase()));
-        a.cmp(b)
-    });
-    true
+    out.names.get_mut(..count).unwrap_or(&mut []).sort_unstable_by(|a, b| by_name(a.as_str(), b.as_str()));
+    count
 }
 
 async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mut [u8]) -> Result<(u32, usize), kameno_protocol::messages::ErrorCode> {
@@ -714,17 +866,25 @@ async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mu
     Ok((total, len))
 }
 
-async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize) -> Served {
+async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder) -> Served {
     use embedded_io_async::Write;
     let text = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
     let kind = Kind::of(text.as_bytes()).unwrap_or(Kind::Photo);
     // Firmware is checked as it is written and always staged under one name.
     let mut image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform::ota::update_capacity()));
     let text = if image.is_some() { crate::update::IMAGE } else { text };
-    let dir = match fs.root_dir().open_dir(kind.dir()).await {
+    // Albums and playlists only: other kinds go to their folder.
+    let folder = if matches!(kind, Kind::Photo | Kind::Music) { folder } else { Folder::TOP };
+    let mut dir = match fs.root_dir().open_dir(kind.dir()).await {
         Ok(d) => Some(d),
         Err(_) => fs.root_dir().create_dir(kind.dir()).await.ok(),
     };
+    if !folder.is_top() && let Some(parent) = dir.take() {
+        dir = match parent.open_dir(folder.as_str()).await {
+            Ok(d) => Some(d),
+            Err(_) => parent.create_dir(folder.as_str()).await.ok(),
+        };
+    }
     let mut file = match dir.as_ref() {
         Some(dir) => dir.create_file(text).await.ok(),
         None => None,
@@ -781,7 +941,7 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     }
     let stored = ok && !aborted && size > 0;
     UPLOAD_RESULT.send(stored).await;
-    if stored { Served::Uploaded { name, name_len, size, kind } } else { Served::Nothing }
+    if stored { Served::Uploaded { name, name_len, folder, size, kind } } else { Served::Nothing }
 }
 
 async fn serve_op(fs: &'static FatFs, op: FileOp) -> Result<(), kameno_protocol::messages::ErrorCode> {

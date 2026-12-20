@@ -16,7 +16,7 @@ use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
-use frame_ui::screens::{home, overlay, recipes, scores, settings, status};
+use frame_ui::screens::{home, music, overlay, recipes, scores, settings, status};
 use frame_ui::{Canvas, Rect};
 use log::{info, warn};
 
@@ -95,13 +95,15 @@ pub enum Mode {
     Scores,
     /// Recipes, step by step.
     Recipes,
+    /// The song list (`frame_ui::screens::music`).
+    Music,
 }
 
 impl Mode {
     /// Where a plain tap leads (photo mode uses long press instead).
     fn next(self) -> Self {
         match self {
-            Mode::Status | Mode::Game | Mode::Settings | Mode::Library | Mode::Home | Mode::Scores | Mode::Recipes => Mode::Photo,
+            Mode::Status | Mode::Game | Mode::Settings | Mode::Library | Mode::Home | Mode::Scores | Mode::Recipes | Mode::Music => Mode::Photo,
             Mode::Photo => Mode::Home,
         }
     }
@@ -746,18 +748,81 @@ fn draw_home(fb: &mut FrameBuffer<'_>, pressed: Option<home::Target>) {
     }
     // Copied out of the player's lock: drawing takes milliseconds.
     let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
-    let music = crate::music::now(|music, name| {
-        let _ = title.push_str(name);
-        music
+    let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+    let (music, playlists) = crate::music::now(|n| {
+        let _ = title.push_str(n.title);
+        let _ = playlist.push_str(n.playlist);
+        (n.music, n.playlists)
     });
     let model = home::Model {
         details: [photo_line.as_str(), "Your library", "Step by step", "Board games"],
         subtitle: subtitle.as_str(),
         music,
         title: &title,
+        playlist: &playlist,
+        playlists,
         pressed,
     };
     home::draw(&mut canvas(fb), &model);
+}
+
+/// The song list from `scroll`, and what is playing.
+fn draw_music(fb: &mut FrameBuffer<'_>, scroll: usize, pressed: Option<music::Target>) {
+    // Copied out of the player's lock: drawing takes milliseconds.
+    let mut names = [crate::files::TrackName::EMPTY; music::PAGE];
+    let n = crate::music::names(scroll, &mut names);
+    let shown: [&str; music::PAGE] = core::array::from_fn(|i| {
+        let name = names.get(i).map_or("", |t| t.as_str());
+        name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+    });
+    let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
+    let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+    let (state, playlists, track, count, shuffle) = crate::music::now(|n| {
+        let _ = title.push_str(n.title);
+        let _ = playlist.push_str(n.playlist);
+        (n.music, n.playlists, n.track, n.count, n.shuffle)
+    });
+    let mut subtitle = crate::sd_probe::Summary::new();
+    match count {
+        0 => subtitle.set(format_args!("{}", playlist.as_str())),
+        1 => subtitle.set(format_args!("{}, 1 song", playlist.as_str())),
+        n => subtitle.set(format_args!("{}, {} songs", playlist.as_str(), n)),
+    }
+    let model = music::Model {
+        names: shown.get(..n).unwrap_or(&[]),
+        total: count,
+        scroll,
+        current: (count > 0).then_some(track),
+        music: state,
+        title: &title,
+        subtitle: subtitle.as_str(),
+        playlist: &playlist,
+        playlists,
+        shuffle,
+        pressed,
+    };
+    music::draw(&mut canvas(fb), &model);
+}
+
+/// The song list's layout for a tap (names are not needed to hit-test).
+fn music_target(scroll: usize, x: i32, y: i32) -> Option<(music::Target, music::Action)> {
+    let blanks = [""; music::PAGE];
+    let (state, playlists, count) = crate::music::now(|n| (n.music, n.playlists, n.count));
+    let shown = count.saturating_sub(scroll).min(music::PAGE);
+    let model = music::Model {
+        names: blanks.get(..shown).unwrap_or(&[]),
+        total: count,
+        scroll,
+        current: None,
+        music: state,
+        title: "",
+        subtitle: "",
+        playlist: "",
+        playlists,
+        shuffle: false,
+        pressed: None,
+    };
+    music::target(&model, x, y).map(|t| (t, music::action(&model, t)))
 }
 
 fn draw_status(fb: &mut FrameBuffer<'_>) {
@@ -826,11 +891,15 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut score_game: Option<&'static mut scores::Game> = None;
     let mut scores_press: Option<scores::Target> = None;
     let mut scores_second = 0u32;
+    let mut music_scroll = 0usize;
+    let mut music_press: Option<(music::Target, music::Action)> = None;
+    let mut music_seen = 0u32;
     // In PSRAM (~50 KiB): the recipes and the one open.
     let mut cook: Option<&'static mut crate::recipes::Cook> = None;
     let mut recipes_press: Option<recipes::Target> = None;
     let mut recipes_stale = true;
     let mut recipes_tick = 0u32;
+    let mut timer_rang = false;
     let mut battery_checked = 0u32.wrapping_sub(BATTERY_CHECK_MS);
     let mut battery_flat = 0u32;
     let mut game_controls = option_env!("KAMENO_BENCH_PLAY").is_some();
@@ -893,8 +962,19 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut photo_manual = false;
 
     loop {
-        // A flat battery: say so, then power off (the boot checks it again).
         let now_ms = (platform::now_us() / 1000) as u32;
+        // A recipe timer ran out: beep, and show it from the idle screens.
+        if let Some(cook) = cook.as_deref_mut() {
+            crate::music::alarm(cook.book.sounding(now_ms));
+            let ringing = cook.book.ringing(now_ms);
+            if ringing && !timer_rang && matches!(mode, Mode::Home | Mode::Photo) {
+                cook.book.show_recipe();
+                mode = Mode::Recipes;
+                settings_dirty = true;
+            }
+            timer_rang = ringing;
+        }
+        // A flat battery: say so, then power off (the boot checks it again).
         if now_ms.wrapping_sub(battery_checked) >= BATTERY_CHECK_MS {
             battery_checked = now_ms;
             let mv = platform::battery::millivolts().unwrap_or(0);
@@ -1009,8 +1089,9 @@ async fn render(mut display: Display, spawner: Spawner) {
         if mode == Mode::Home {
             let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
             if n > 0 && !touching {
-                let music = crate::music::now(|music, _| music);
-                home_press = home::target(&home::Model { details: [""; 4], subtitle: "", music, title: "", pressed: None }, x, y);
+                let (music, playlists) = crate::music::now(|n| (n.music, n.playlists));
+                home_press =
+                    home::target(&home::Model { details: [""; 4], subtitle: "", music, title: "", playlist: "", playlists, pressed: None }, x, y);
                 settings_dirty = true;
             } else if n == 0 && touching && let Some(target) = home_press.take() {
                 settings_dirty = true;
@@ -1025,6 +1106,37 @@ async fn render(mut display: Display, spawner: Spawner) {
                     home::Target::App(home::App::Settings) => mode = Mode::Settings,
                     home::Target::PlayPause => crate::music::command(crate::music::Command::PlayPause),
                     home::Target::Next => crate::music::command(crate::music::Command::Next),
+                    home::Target::Playlist => crate::music::command(crate::music::Command::NextPlaylist),
+                    home::Target::Music => {
+                        music_scroll = music::page_of(crate::music::now(|n| n.track));
+                        mode = Mode::Music;
+                    }
+                }
+            }
+        }
+        if mode == Mode::Music {
+            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
+            if n > 0 && !touching {
+                music_press = music_target(music_scroll, x, y);
+                settings_dirty = true;
+            } else if n == 0 && touching && let Some((_, action)) = music_press.take() {
+                settings_dirty = true;
+                use crate::music::{Command, command};
+                match action {
+                    music::Action::Back => mode = Mode::Home,
+                    music::Action::Play(i) => command(Command::Play(i)),
+                    music::Action::Scroll(first) => music_scroll = first,
+                    music::Action::Shuffle => {
+                        command(Command::Shuffle);
+                        crate::music::save().await;
+                    }
+                    music::Action::NextPlaylist => {
+                        command(Command::NextPlaylist);
+                        music_scroll = 0;
+                    }
+                    music::Action::Previous => command(Command::Previous),
+                    music::Action::PlayPause => command(Command::PlayPause),
+                    music::Action::Next => command(Command::Next),
                 }
             }
         }
@@ -1053,6 +1165,8 @@ async fn render(mut display: Display, spawner: Spawner) {
                 match cook.book.tap(target, now_ms) {
                     recipes::Action::Home => mode = Mode::Home,
                     recipes::Action::Load(i) => crate::recipes::load(cook, i).await,
+                    recipes::Action::Save => crate::recipes::save(cook).await,
+                    recipes::Action::Delete => crate::recipes::delete(cook).await,
                     recipes::Action::None => {}
                 }
             }
@@ -1422,6 +1536,27 @@ async fn render(mut display: Display, spawner: Spawner) {
             continue;
         }
 
+        if mode == Mode::Music {
+            touching = n > 0;
+            // Redrawn when the player changes (a new song, another playlist).
+            let changed = crate::music::CHANGED.load(core::sync::atomic::Ordering::Relaxed);
+            if settings_dirty || changed != music_seen {
+                settings_dirty = false;
+                music_seen = changed;
+                let count = crate::music::now(|n| n.count);
+                if music_scroll >= count {
+                    music_scroll = music::page_of(count.saturating_sub(1));
+                }
+                draw_music(&mut display.back_buffer(), music_scroll, music_press.map(|(t, _)| t));
+                if let Err(e) = display.present().await {
+                    warn!("present failed: {:?}", e);
+                }
+            } else {
+                Timer::after(Duration::from_millis(16)).await;
+            }
+            continue;
+        }
+
         if mode == Mode::Scores {
             touching = n > 0;
             // The turn clock ticks every second.
@@ -1503,9 +1638,11 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
             let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
             if n > 0 && !overlay_touch && !gesture.active() && overlay_until.is_some() && overlay::covers(x, y) {
-                let music = crate::music::now(|music, _| music);
+                let (music, playlists) = crate::music::now(|n| (n.music, n.playlists));
+                let albums = crate::photo::album(|_, albums| albums);
                 overlay_touch = true;
-                overlay_press = overlay::target(&overlay::Model { brightness: 0, volume: 0, music, title: "", pressed: None }, x, y);
+                let model = overlay::Model { brightness: 0, volume: 0, music, title: "", playlist: "", playlists, album: "", albums, pressed: None };
+                overlay_press = overlay::target(&model, x, y);
             }
             if overlay_touch {
                 touch_x = None;
@@ -1535,6 +1672,17 @@ async fn render(mut display: Display, spawner: Spawner) {
                         Some(overlay::Action::PlayPause) => crate::music::command(crate::music::Command::PlayPause),
                         Some(overlay::Action::Next) => crate::music::command(crate::music::Command::Next),
                         Some(overlay::Action::Previous) => crate::music::command(crate::music::Command::Previous),
+                        Some(overlay::Action::NextPlaylist) => crate::music::command(crate::music::Command::NextPlaylist),
+                        Some(overlay::Action::NextAlbum) => crate::photo::next_album(),
+                        Some(overlay::Action::Songs) => {
+                            overlay_until = None;
+                            music_scroll = music::page_of(crate::music::now(|n| n.track));
+                            mode = Mode::Music;
+                            photo_frames = 0;
+                            settings_dirty = true;
+                            gesture = crate::viewer::Gesture::new();
+                            info!("render: {:?} mode", mode);
+                        }
                         Some(overlay::Action::Brightness(_)) => {
                             let value = BRIGHTNESS.load(core::sync::atomic::Ordering::Relaxed);
                             if crate::board_settings::update_and_queue_global_settings(|s| s.backlight = value).await.is_err() {
@@ -1672,7 +1820,9 @@ async fn render(mut display: Display, spawner: Spawner) {
                         )
                         .draw(&mut fb);
                     }
-                    if position.1 {
+                    // The photo's number and name only with the controls
+                    // (or when there is no photo to show).
+                    if position.1 && (overlay_now.0 || !drew) {
                         crate::photo::CAPTION.lock(|c| {
                             let _ =
                                 Text::new(c.borrow().as_str(), Point::new(16, height - 16), big)
@@ -1683,11 +1833,28 @@ async fn render(mut display: Display, spawner: Spawner) {
                         // Copied out: drawing takes milliseconds, too long
                         // to hold the player's lock (interrupts off).
                         let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
-                        let music = crate::music::now(|music, name| {
-                            let _ = title.push_str(name);
-                            music
+                        let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+                        let mut album = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+                        let (music, playlists) = crate::music::now(|n| {
+                            let _ = title.push_str(n.title);
+                            let _ = playlist.push_str(n.playlist);
+                            (n.music, n.playlists)
                         });
-                        let model = overlay::Model { brightness: overlay_now.2, volume: overlay_now.4, music, title: &title, pressed: overlay_press };
+                        let albums = crate::photo::album(|name, albums| {
+                            let _ = album.push_str(name);
+                            albums
+                        });
+                        let model = overlay::Model {
+                            brightness: overlay_now.2,
+                            volume: overlay_now.4,
+                            music,
+                            title: &title,
+                            playlist: &playlist,
+                            playlists,
+                            album: &album,
+                            albums,
+                            pressed: overlay_press,
+                        };
                         overlay::draw(&mut canvas(&mut fb), &model);
                     }
                 }

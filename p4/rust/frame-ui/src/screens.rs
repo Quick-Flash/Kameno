@@ -8,6 +8,7 @@
 pub mod gamepad;
 pub mod home;
 pub mod library;
+pub mod music;
 pub mod overlay;
 pub mod recipes;
 pub mod scores;

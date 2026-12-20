@@ -771,7 +771,7 @@ pub fn target(g: &Game, x: i32, y: i32) -> Option<Target> {
 }
 
 /// `v` in decimal into `buf`; with `sign`, positive numbers get a "+".
-fn number(buf: &mut [u8; 12], v: i32, sign: bool) -> &str {
+pub(crate) fn number(buf: &mut [u8; 12], v: i32, sign: bool) -> &str {
     let mut digits = [0u8; 10];
     let mut n = 0;
     let mut u = v.unsigned_abs();

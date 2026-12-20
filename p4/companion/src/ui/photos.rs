@@ -359,7 +359,7 @@ fn send_one(frame: Frame, item: &Item, progress: impl Fn(f64) + 'static) -> Resu
     let picture = photo::render(&full, &crop);
     let (send_name, jpeg) = photo::encode(&picked.name, &picture)?;
     let size = jpeg.len().max(1) as f64;
-    let reply = http::upload(frame.http(), &send_name, &jpeg, |done| progress(done as f64 / size))?;
+    let reply = http::upload(frame.http(), "", &send_name, &jpeg, |done| progress(done as f64 / size))?;
     if !reply.ok() {
         return Err(reply.body);
     }

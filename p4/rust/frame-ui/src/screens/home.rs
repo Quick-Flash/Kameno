@@ -31,6 +31,9 @@ pub struct Model<'a> {
     pub subtitle: &'a str,
     pub music: Music,
     pub title: &'a str,
+    /// The playlist's name, and how many there are.
+    pub playlist: &'a str,
+    pub playlists: usize,
     pub pressed: Option<Target>,
 }
 
@@ -39,6 +42,10 @@ pub enum Target {
     App(App),
     PlayPause,
     Next,
+    /// The next playlist.
+    Playlist,
+    /// The rest of the music card: the song list.
+    Music,
 }
 
 const TILE_Y: i32 = 128;
@@ -48,6 +55,8 @@ const PLAYER: Rect = Rect::new(40, 452, 944, 116);
 const PLAY: (i32, i32) = (838, 510);
 const NEXT: (i32, i32) = (928, 510);
 const SETTINGS: (i32, i32) = (946, 62);
+/// The playlist button, left of play.
+const PLAYLIST: Rect = Rect::new(520, 478, 250, 64);
 
 fn tile(i: usize) -> Rect {
     let w = (944 - 3 * GAP) / 4;
@@ -64,6 +73,8 @@ fn rect(t: Target) -> Rect {
         Target::App(app) => tile(APPS.iter().position(|&a| a == app).unwrap_or(0)),
         Target::PlayPause => button(PLAY),
         Target::Next => button(NEXT),
+        Target::Playlist => PLAYLIST,
+        Target::Music => PLAYER,
     }
 }
 
@@ -113,13 +124,15 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     let note = Rect::new(PLAYER.x + 20, PLAYER.y + 18, 80, 80);
     c.round_rect(note, 22, crate::mix(theme::CARD, theme::ACCENT, 60), 255);
     music_note(c, note.center(), theme::ACCENT);
+    // Text ends at the playlist button, or at the play button.
+    let end = if m.playlists > 1 { PLAYLIST.x - 16 } else { PLAY.0 - 54 };
     match m.music {
         Music::Empty => {
             c.text(&LABEL, note.right() + 22, PLAYER.y + 52, theme::TEXT, "No music yet");
-            c.text_fit(&SMALL, note.right() + 22, PLAYER.y + 82, 600, theme::MUTED, "Send MP3s with the Kameno app");
+            c.text_fit(&SMALL, note.right() + 22, PLAYER.y + 82, end - note.right() - 22, theme::MUTED, "Send MP3s with the Kameno app");
         }
         state => {
-            c.text_fit(&LABEL, note.right() + 22, PLAYER.y + 52, PLAY.0 - note.right() - 90, theme::TEXT, m.title);
+            c.text_fit(&LABEL, note.right() + 22, PLAYER.y + 52, end - note.right() - 22, theme::TEXT, m.title);
             c.text(&SMALL, note.right() + 22, PLAYER.y + 82, theme::MUTED, if state == Music::Playing { "Playing" } else { "Paused" });
             let play = m.pressed == Some(Target::PlayPause);
             c.circle(PLAY.0, PLAY.1, 36, if play { theme::TEXT } else { theme::ACCENT }, 255);
@@ -137,6 +150,14 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
             c.triangle([(x - 10.0, y - 12.0), (x - 10.0, y + 12.0), (x + 7.0, y)], theme::TEXT);
             c.fill_rect(Rect::new(NEXT.0 + 7, NEXT.1 - 12, 4, 24), theme::TEXT);
         }
+    }
+    if m.playlists > 1 {
+        let r = PLAYLIST;
+        c.round_rect(r, 22, if m.pressed == Some(Target::Playlist) { theme::LINE } else { theme::CARD_HI }, 255);
+        c.text(&SMALL, r.x + 20, r.y + 25, theme::MUTED, "Playlist");
+        c.text_fit(&LABEL, r.x + 20, r.y + 52, r.w - 66, theme::TEXT, m.playlist);
+        let (x, y) = ((r.right() - 26) as f32, (r.y + r.h / 2) as f32);
+        c.triangle([(x - 7.0, y - 11.0), (x - 7.0, y + 11.0), (x + 7.0, y)], theme::ACCENT);
     }
 }
 
@@ -196,11 +217,14 @@ fn music_note(c: &mut Canvas<'_>, (cx, cy): (i32, i32), color: Color) {
 }
 
 /// The control at (x, y); the player's buttons only when there is music.
+/// The card's buttons come before the card itself.
 pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
     APPS.into_iter()
         .chain([App::Settings])
         .map(Target::App)
         .chain([Target::PlayPause, Target::Next].into_iter().filter(|_| m.music != Music::Empty))
+        .chain([Target::Playlist].into_iter().filter(|_| m.playlists > 1))
+        .chain([Target::Music])
         .find(|&t| rect(t).contains(x, y))
 }
 
@@ -214,6 +238,8 @@ mod tests {
             subtitle: "Wi-Fi: home network   10.0.0.175",
             music,
             title: "Clair de lune - Claude Debussy",
+            playlist: "Christmas",
+            playlists: 2,
             pressed: None,
         }
     }
@@ -234,7 +260,10 @@ mod tests {
         assert_eq!(target(&m, x, y), Some(Target::App(App::Recipes)));
         assert_eq!(target(&m, SETTINGS.0, SETTINGS.1), Some(Target::App(App::Settings)));
         assert_eq!(target(&m, PLAY.0, PLAY.1), Some(Target::PlayPause));
-        assert_eq!(target(&model(Music::Empty), PLAY.0, PLAY.1), None);
+        assert_eq!(target(&model(Music::Empty), PLAY.0, PLAY.1), Some(Target::Music));
         assert_eq!(target(&m, 512, 20), None);
+        assert_eq!(target(&m, PLAYLIST.x + 10, PLAYLIST.y + 10), Some(Target::Playlist));
+        assert_eq!(target(&Model { playlists: 1, ..m }, PLAYLIST.x + 10, PLAYLIST.y + 10), Some(Target::Music));
+        assert_eq!(target(&m, PLAYER.x + 200, PLAYER.y + 40), Some(Target::Music));
     }
 }

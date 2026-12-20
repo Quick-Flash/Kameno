@@ -9,7 +9,7 @@
 use frame_ui::screens::recipes::{Book, MAX_RECIPES, TEXT_MAX};
 use kameno_protocol::file_ops::FILE_PATH_MAX_LEN;
 
-use crate::files::{Kind, ListRequest, Path, RECIPES_DIR, ReadBlock};
+use crate::files::{FileOp, Kind, ListRequest, Path, RECIPES_DIR, ReadBlock};
 
 pub struct Cook {
     pub book: Book,
@@ -75,8 +75,43 @@ pub async fn load(cook: &mut Cook, i: usize) {
         Ok((_, len)) => {
             let len = len.min(TEXT_MAX);
             cook.book.text_buffer()[..len].copy_from_slice(&cook.block.bytes()[..len]);
-            cook.book.open(len);
+            cook.book.open(i, len);
         }
         Err(_) => cook.book.set_message("Could not read that recipe."),
     }
+}
+
+/// Write the recipe just saved on the frame, and drop its old file when it
+/// was renamed.
+pub async fn save(cook: &mut Cook) {
+    let (name, text) = cook.book.saved();
+    let stored = match core::str::from_utf8(name).ok() {
+        Some(name) => match crate::files::upload(crate::files::Folder::TOP, name).await {
+            Some(mut file) => {
+                file.write(text).await;
+                file.finish().await
+            }
+            None => false,
+        },
+        None => false,
+    };
+    if !stored {
+        cook.book.set_message("Could not save that recipe: is the SD card in?");
+        return;
+    }
+    if let Some(old) = cook.book.replaced() {
+        set_path(&mut cook.path, RECIPES_DIR, old);
+        let _ = crate::files::op(FileOp::Delete(cook.path)).await;
+    }
+    refresh(cook).await;
+}
+
+/// Delete the recipe being cooked.
+pub async fn delete(cook: &mut Cook) {
+    set_path(&mut cook.path, RECIPES_DIR, cook.book.cooking());
+    if crate::files::op(FileOp::Delete(cook.path)).await.is_err() {
+        cook.book.set_message("Could not delete that recipe.");
+    }
+    cook.book.forget();
+    refresh(cook).await;
 }

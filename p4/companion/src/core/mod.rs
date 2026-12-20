@@ -11,6 +11,7 @@ pub mod firmware;
 pub mod http;
 pub mod link;
 pub mod photo;
+pub mod recipe;
 pub mod update;
 
 use std::net::{Ipv4Addr, SocketAddr};

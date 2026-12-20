@@ -342,7 +342,7 @@ fn upload_firmware(s: State, frame: Frame, bytes: &[u8]) -> Result<(), String> {
     let ui = ui();
     let total = bytes.len().max(1) as f64;
     let mut shown = 0.0;
-    let reply = http::upload(frame.http(), "kameno-update.bin", bytes, move |done| {
+    let reply = http::upload(frame.http(), "", "kameno-update.bin", bytes, move |done| {
         let part = done as f64 / total;
         if part >= shown + 0.02 || part >= 1.0 {
             shown = part;

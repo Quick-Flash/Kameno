@@ -20,7 +20,18 @@ extend_registry! {
         /// under them (0).
         gba_fit: u8 = 0 in 0..=1,
     }
+    // What the player and the slideshow had chosen, kept apart from
+    // `HardwareSettings` so its saved values still load.
+    pub struct PlayerSettings {
+        /// The playlist, a folder in /MUSIC (empty: /MUSIC itself or the first).
+        music_playlist: [u8; 32] = "",
+        /// Play shuffled (1) or by name (0).
+        music_shuffle: u8 = 0 in 0..=1,
+        /// The album, a folder in /PHOTOS (empty: /PHOTOS itself or the first).
+        photo_album: [u8; 32] = "",
+    }
     registry {
         hardware_settings: HardwareSettings,
+        player_settings: PlayerSettings,
     }
 }

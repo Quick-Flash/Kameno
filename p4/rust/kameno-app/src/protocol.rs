@@ -259,7 +259,7 @@ async fn receive_upload(state: &mut Option<PendingUpload>, payload: &[u8]) -> Re
         if body.total == 0 || body.total as usize > crate::upload::size_limit(Some(kind)) {
             return Err(ErrorCode::OutOfRange);
         }
-        let file = crate::files::upload(name).await.ok_or(ErrorCode::FileBusy)?;
+        let file = crate::files::upload(crate::files::Folder::TOP, name).await.ok_or(ErrorCode::FileBusy)?;
         let mut stored = [0; crate::files::UPLOAD_NAME_MAX];
         stored.get_mut(..body.name.len()).ok_or(ErrorCode::PathTooLong)?.copy_from_slice(body.name);
         info!("protocol: receiving {} ({} bytes)", name, body.total);

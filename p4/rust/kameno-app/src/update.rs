@@ -90,7 +90,7 @@ pub mod selftest {
         info!("update self-test: staging the running image ({} bytes)", len);
         let mut upload = None;
         for _ in 0..50 {
-            upload = crate::files::upload("kameno.bin").await;
+            upload = crate::files::upload(crate::files::Folder::TOP, "kameno.bin").await;
             if upload.is_some() {
                 break;
             }
