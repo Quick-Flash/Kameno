@@ -95,7 +95,8 @@ const ESP_ERR_NOT_FOUND: i32 = 0x105;
 
 /// A block of a foreground picture (`fg`, `fg_pic_w` wide, black
 /// transparent) to blend at half opacity at `x, y`: its `w x h` block at
-/// column `fg_x`, row `y`.
+/// column `fg_x`, row `y`. In the frame buffer's own (turned) coordinates,
+/// with `fg` stored turned too (see [`FrameBuffer`]).
 #[derive(Clone, Copy)]
 pub struct Blend {
     pub fg: *const u16,
@@ -206,6 +207,13 @@ impl Display {
 }
 
 /// A frame buffer being drawn: RGB565, row-major.
+///
+/// The panel shows its buffer upside down in the case, and not every panel
+/// takes the command that would turn it: the picture is turned here
+/// instead. The drawing methods take upright (screen) coordinates and draw
+/// turned 180 degrees. `row_mut`, `pixels_mut`, `as_mut_ptr` and [`Blend`]
+/// are the buffer as stored: what goes there must be turned already
+/// (`frame_ui::Canvas::turned` draws so).
 pub struct FrameBuffer<'a> {
     pixels: &'a mut [u16],
     width: u16,
@@ -242,9 +250,20 @@ impl FrameBuffer<'_> {
         self.fill_rect(0, 0, i32::from(self.width), i32::from(self.height), color);
     }
 
+    /// The stored top-left corner of the upright `w x h` rectangle at `x, y`.
+    fn turned(&self, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
+        (i32::from(self.width) - x.saturating_add(w), i32::from(self.height) - y.saturating_add(h))
+    }
+
+    /// [`Self::turned`] for a picture that must fit: `None` if it does not.
+    fn turned_fit(&self, x: u32, y: u32, w: u32, h: u32) -> Option<(u32, u32)> {
+        Some((u32::from(self.width).checked_sub(x.checked_add(w)?)?, u32::from(self.height).checked_sub(y.checked_add(h)?)?))
+    }
+
     /// Fill the clipped rectangle with `color`: by DMA when it is large, else
     /// (or if the DMA is unavailable) on the CPU.
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u16) {
+        let (x, y) = self.turned(x, y, w, h);
         let x0 = x.clamp(0, i32::from(self.width)) as usize;
         let x1 = x.saturating_add(w).clamp(0, i32::from(self.width)) as usize;
         let y0 = y.clamp(0, i32::from(self.height));
@@ -273,16 +292,22 @@ impl FrameBuffer<'_> {
             return false;
         }
         // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
-        unsafe { crate::gfx::blit_fit_raw(image, self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height)) }
+        unsafe {
+            crate::gfx::blit_fit_turned_raw(image, self.pixels.as_mut_ptr(), u32::from(self.width), u32::from(self.height), 2, false)
+        }
     }
 
     /// Scale `image` by a whole `factor` with its top-left at `x, y`, each
     /// pixel an exact square: the PPA always filters, which blurs pixel art.
     /// The DMA writes the rows out, yielding while it runs; the CPU does it
     /// all if the DMA is busy. False (nothing drawn) if it would not fit.
+    /// The DMA cannot turn a picture: `image` must be stored turned.
     pub async fn blit_integer(&mut self, image: &crate::gfx::Image, x: u32, y: u32, factor: u32) -> bool {
         let width = usize::from(self.width);
         let (w, h, f) = (image.width as usize, image.height as usize, factor as usize);
+        let Some((x, y)) = self.turned_fit(x, y, image.width * factor, image.height * factor) else {
+            return false;
+        };
         if self.stride != width || f == 0 || x as usize + w * f > width || y as usize + h * f > usize::from(self.height) {
             return false;
         }
@@ -297,7 +322,7 @@ impl FrameBuffer<'_> {
         done || self.blit_integer_cpu(image, x, y, factor)
     }
 
-    /// [`Self::blit_integer`] on the CPU.
+    /// [`Self::blit_integer`] on the CPU, `x, y` as stored.
     fn blit_integer_cpu(&mut self, image: &crate::gfx::Image, x: u32, y: u32, factor: u32) -> bool {
         let width = usize::from(self.width);
         let (w, h, f) = (image.width as usize, image.height as usize, factor as usize);
@@ -340,7 +365,8 @@ impl FrameBuffer<'_> {
     /// Blend blocks of `fg` (`fg_pic_w` wide, black transparent) at half
     /// opacity over this buffer: each block is (destination x, source
     /// column, width, first row, rows), at the same rows in both. False if
-    /// one was rejected (blocks before it are done). Runs inline.
+    /// one was rejected (blocks before it are done). Runs inline. As
+    /// [`Blend`], in stored coordinates.
     pub async fn blend_half_keyed_offloaded(&mut self, fg: &[u16], fg_pic_w: u32, blocks: &[(u32, u32, u32, u32, u32)]) -> bool {
         if self.stride != usize::from(self.width) || fg_pic_w == 0 || blocks.len() > 4 {
             return false;
@@ -416,6 +442,9 @@ impl FrameBuffer<'_> {
         if self.stride != usize::from(self.width) {
             return false;
         }
+        let Some((x, y)) = self.turned_scaled(image, region, x, y, scale) else {
+            return false;
+        };
         // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed
         // for the whole call.
         unsafe {
@@ -428,6 +457,7 @@ impl FrameBuffer<'_> {
                 x,
                 y,
                 scale,
+                2,
             )
             .await
         }
@@ -445,6 +475,9 @@ impl FrameBuffer<'_> {
         if self.stride != usize::from(self.width) {
             return false;
         }
+        let Some((x, y)) = self.turned_scaled(image, region, x, y, scale) else {
+            return false;
+        };
         // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
         unsafe {
             crate::gfx::blit_region_scaled_raw(
@@ -456,8 +489,17 @@ impl FrameBuffer<'_> {
                 x,
                 y,
                 scale,
+                2,
             )
         }
+    }
+
+    /// Where `region` of `image` scaled by `scale` goes when drawn upright
+    /// at `x, y`: `None` if it does not fit.
+    fn turned_scaled(&self, image: &crate::gfx::Image, region: crate::gfx::Region, x: u32, y: u32, scale: f32) -> Option<(u32, u32)> {
+        let region = region.clipped(image);
+        let scale16 = crate::gfx::scale_16ths(scale).max(1);
+        self.turned_fit(x, y, region.width * scale16 / 16, region.height * scale16 / 16)
     }
 }
 
@@ -493,9 +535,10 @@ impl embedded_graphics_core::draw_target::DrawTarget for FrameBuffer<'_> {
                 continue;
             }
             let (x, y) = (point.x as usize, point.y as usize);
-            if x >= usize::from(self.width) {
+            if x >= usize::from(self.width) || y >= usize::from(self.height) {
                 continue;
             }
+            let (x, y) = (usize::from(self.width) - 1 - x, usize::from(self.height) - 1 - y);
             if let Some(px) = self.pixels.get_mut(y * self.stride + x) {
                 *px = color.into_storage();
             }

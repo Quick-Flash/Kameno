@@ -383,7 +383,7 @@ impl Region {
     }
 
     /// This region clipped to `image`'s used area.
-    fn clipped(self, image: &Image) -> Self {
+    pub(crate) fn clipped(self, image: &Image) -> Self {
         let x = self.x.min(image.width);
         let y = self.y.min(image.height);
         Region { x, y, width: self.width.min(image.width - x), height: self.height.min(image.height - y) }
@@ -526,8 +526,9 @@ fn scale_cpu(
 }
 
 /// Scale `region` of `src` (clipped to its used area) by `scale` (rounded to
-/// 1/16) into a `dst_w x dst_h` RGB565 picture at `dst`, top-left at `x, y`.
-/// Returns false if nothing would be drawn.
+/// 1/16) into a `dst_w x dst_h` RGB565 picture at `dst`, turned `turns_cw`
+/// quarter turns clockwise, top-left at `x, y`. Returns false if nothing
+/// would be drawn.
 ///
 /// # Safety
 ///
@@ -543,10 +544,11 @@ pub(crate) unsafe fn blit_region_scaled_raw(
     x: u32,
     y: u32,
     scale: f32,
+    turns_cw: u8,
 ) -> bool {
     // SAFETY: per the caller's contract.
     let dst = unsafe { core::slice::from_raw_parts_mut(dst, (dst_w * dst_h) as usize) };
-    scale_into(src, region, dst, dst_w, dst_h, x, y, scale_16ths(scale), 0, false)
+    scale_into(src, region, dst, dst_w, dst_h, x, y, scale_16ths(scale), turns_cw, false)
 }
 
 /// [`blit_region_scaled_raw`], yielding to other tasks while the PPA runs.
@@ -564,13 +566,14 @@ pub(crate) async unsafe fn blit_region_scaled_raw_async(
     x: u32,
     y: u32,
     scale: f32,
+    turns_cw: u8,
 ) -> bool {
     // SAFETY: per the caller's contract.
     let dst = unsafe { core::slice::from_raw_parts_mut(dst, (dst_w * dst_h) as usize) };
-    scale_into_async(src, region, dst, dst_w, dst_h, x, y, scale_16ths(scale), 0, false).await
+    scale_into_async(src, region, dst, dst_w, dst_h, x, y, scale_16ths(scale), turns_cw, false).await
 }
 
-fn scale_16ths(scale: f32) -> u32 {
+pub(crate) fn scale_16ths(scale: f32) -> u32 {
     (scale * 16.0 + 0.5) as u32
 }
 

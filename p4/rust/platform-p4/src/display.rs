@@ -37,9 +37,9 @@ const INIT: [(u8, u8); 8] = [
     (0x86, 0x88),
 ];
 const DCS_SLEEP_OUT: u8 = 0x11;
-/// MADCTL: bit 0 mirrors left-right, bit 1 top-bottom. The default (0x01)
-/// shows the picture upside down in the case; 0x02 turns it 180 degrees.
-const MADCTL: (u8, u8) = (0x36, 0x02);
+// No MADCTL: some panels ignore it (and every DCS command; reads return
+// zeros), so all keep their default orientation, upside down in the case,
+// and the picture is turned in software (`board::FrameBuffer`).
 
 #[derive(Debug, Clone, Copy)]
 pub enum DisplayError {
@@ -80,7 +80,6 @@ impl Display {
             for (cmd, value) in INIT {
                 dbi.write_cmd(cmd, &[value]).map_err(DisplayError::Command)?;
             }
-            dbi.write_cmd(MADCTL.0, &[MADCTL.1]).map_err(DisplayError::Command)?;
             dbi.write_cmd(DCS_SLEEP_OUT, &[]).map_err(DisplayError::Command)?;
         }
         delay.delay_millis(120);

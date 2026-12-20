@@ -718,7 +718,24 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
 - [x] Pruned the inherited RP2350 radio code; renamed the `supren` crates
       and names to `kameno` (the rescue app must match: `KAMENO.BIN`).
 - [x] Photo name and number only with the tap controls.
-- [x] Screen turned 180 degrees for the case (MADCTL 0x02; touch keeps the BSP mirror).
+- [x] Screen turned 180 degrees for the case, in software (2026-12-20). Two
+      of three 7B panels ignore MADCTL (and every DCS command), so none is
+      sent: `FrameBuffer` drawing methods and `Canvas::turned` store the
+      picture turned, photos are fitted with two more quarter turns, game
+      frames are scaled turned on the PPA. Touch uses raw coordinates (the
+      BSP mirror undone). Screen and touch confirmed on the original board.
+- [ ] `[lead]` Later: why two of the three 7B panels (e8:f6:0a:ec:22:62,
+      e8:f6:0a:ec:20:68) take no DCS command over DSI. MADCTL, INVON (0x21)
+      and even sleep out change nothing, and every DCS read returns zeros;
+      the original board (…20:6d) took MADCTL. Same EK79007 and factory
+      firmware on all. Clearing esp-hal's `ack_rqst_en` removed an LP1
+      contention error (INT_ST0 bit 20) but not the problem. Ideas: run
+      Waveshare's factory image (backups in `p4-backup/`) and see if its
+      `esp_lcd_panel_mirror` works there; compare the DSI host setup with
+      ESP-IDF's (LP command timing, escape clock).
+- [ ] [HUMAN] Check on each board: photos (swipe both ways), Home, Music,
+      recipes, scores, and a game with on-screen controls (NES, GB, GBA,
+      PICO-8); taps land where touched.
 - [x] Cooking (2026-12-20): tick off ingredients and steps (Done, step
       dots, Back/Next); servings Half to x4 (amounts scaled); up to three
       timers from the steps or set with -/+, running while you move on,
@@ -730,7 +747,6 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
 - [ ] [HUMAN] Recipes on the board: open one, tick, run two timers (hear
       the beep), Back/Next, Half/Double; write one on the frame; change one
       in the app.
-- [ ] [HUMAN] Touch lines up after the 180-degree turn.
 - [ ] [HUMAN] Install the new app: Settings, "Frame Wi-Fi"; Recipes tab.
 
 ### 17. Playlists and albums (2026-12-20)

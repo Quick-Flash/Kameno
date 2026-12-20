@@ -129,10 +129,35 @@ fn running_system() -> Option<GameSystem> {
     }
 }
 
+/// Upright drawing on the back buffer, stored turned (see `FrameBuffer`).
 fn canvas<'a>(fb: &'a mut FrameBuffer<'_>) -> Canvas<'a> {
     let (width, height) = (i32::from(fb.width()), i32::from(fb.height()));
     let (pixels, stride) = fb.pixels_mut();
-    Canvas::with_stride(pixels, width, height, stride)
+    Canvas::with_stride(pixels, width, height, stride).turned()
+}
+
+/// Where an upright rectangle of the screen is stored (see `FrameBuffer`).
+fn turned(r: Rect) -> Rect {
+    Rect::new(1024 - r.right(), 600 - r.bottom(), r.w, r.h)
+}
+
+/// Clear upright `rect` of a stored-turned control strip that shows the
+/// upright columns from `x_origin`, then draw the controls clipped to it.
+/// Turned, the upright left strip holds the screen's right columns.
+fn redraw_strip(surface: &mut [u16], x_origin: i32, rect: Rect, draw: impl FnOnce(&mut Canvas)) {
+    let side = frame_ui::screens::gamepad::SIDE;
+    let stored = turned(rect);
+    let x = (stored.x - (1024 - x_origin - side)) as usize;
+    let side = side as usize;
+    for y in stored.y as usize..stored.bottom() as usize {
+        let start = y * side + x;
+        if let Some(row) = surface.get_mut(start..start + rect.w as usize) {
+            row.fill(0);
+        }
+    }
+    let start = stored.y as usize * side + x;
+    let Some(surface) = surface.get_mut(start..) else { return };
+    draw(&mut Canvas::with_clip_stride(surface, 1024, 600, side, rect).turned());
 }
 
 /// The game controls drawn once into their own buffer whenever they change,
@@ -259,7 +284,8 @@ impl ControlsOverlay {
                 Self::HEIGHT,
                 side as usize,
                 Rect::new(0, 0, side, Self::HEIGHT),
-            ),
+            )
+            .turned(),
             visible,
             held,
             true,
@@ -271,20 +297,17 @@ impl ControlsOverlay {
                 Self::HEIGHT,
                 side as usize,
                 Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT),
-            ),
+            )
+            .turned(),
             visible,
             held,
             true,
         );
         self.spans.clear();
         self.pixels.clear();
-        Self::append_spans(&mut self.spans, &mut self.pixels, &self.left, 0);
-        Self::append_spans(
-            &mut self.spans,
-            &mut self.pixels,
-            &self.right,
-            Self::WIDTH - side,
-        );
+        // Spans in stored columns: turned, `left` is the screen's right.
+        Self::append_spans(&mut self.spans, &mut self.pixels, &self.left, Self::WIDTH - side);
+        Self::append_spans(&mut self.spans, &mut self.pixels, &self.right, 0);
         self.state = Some((visible, held));
     }
 
@@ -368,10 +391,12 @@ impl ControlsOverlay {
                 self.right.fill(0);
                 Self::redraw_rect(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), visible, held);
                 Self::redraw_rect(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), visible, held);
+                // The strips' stored columns over the (stored) picture.
                 let right_x = (Self::WIDTH - side) as u32;
+                let (start, end) = (Self::WIDTH as u32 - picture_end, Self::WIDTH as u32 - picture_x);
                 self.strip_bands = [
-                    Self::strip_bands(&self.left, picture_x as usize..side as usize),
-                    Self::strip_bands(&self.right, 0..picture_end.saturating_sub(right_x) as usize),
+                    Self::strip_bands(&self.left, 0..end.saturating_sub(right_x) as usize),
+                    Self::strip_bands(&self.right, start as usize..side as usize),
                 ];
             }
         }
@@ -379,24 +404,9 @@ impl ControlsOverlay {
         true
     }
 
-    /// Clear `rect` of a strip and draw the controls clipped to it.
+    /// Clear `rect` (upright) of a strip and draw the controls clipped to it.
     fn redraw_rect(surface: &mut [u16], x_origin: i32, rect: Rect, visible: bool, held: u16) {
-        let side = frame_ui::screens::gamepad::SIDE as usize;
-        let x = (rect.x - x_origin) as usize;
-        for y in rect.y as usize..rect.bottom() as usize {
-            let start = y * side + x;
-            if let Some(row) = surface.get_mut(start..start + rect.w as usize) {
-                row.fill(0);
-            }
-        }
-        let start = rect.y as usize * side + x;
-        let Some(surface) = surface.get_mut(start..) else { return };
-        crate::game_controls::draw(
-            &mut Canvas::with_clip_stride(surface, Self::WIDTH, Self::HEIGHT, side, rect),
-            visible,
-            held,
-            true,
-        );
+        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, visible, held, true));
     }
 
     /// Row bands of a strip with control pixels in `columns`, merging gaps
@@ -424,13 +434,18 @@ impl ControlsOverlay {
     }
 
     /// The controls over the black margins (columns outside the picture),
-    /// at half brightness, straight from the strips, in `rows`.
+    /// at half brightness, straight from the strips, in upright `rows`.
     fn write_margins(&self, fb: &mut FrameBuffer<'_>, picture_x: usize, picture_end: usize, rows: core::ops::Range<usize>) {
         let side = frame_ui::screens::gamepad::SIDE as usize;
         let right_x = Self::WIDTH as usize - side;
+        // As stored (turned): the stored left margin comes from the upright
+        // right strip.
+        let (width, height) = (Self::WIDTH as usize, Self::HEIGHT as usize);
+        let (picture_x, picture_end) = (width - picture_end, width - picture_x);
+        let rows = height.saturating_sub(rows.end)..height.saturating_sub(rows.start);
         let (target, stride) = fb.pixels_mut();
         for row in rows {
-            let (Some(out), Some(src)) = (target.get_mut(row * stride..row * stride + picture_x), self.left.get(row * side..row * side + picture_x)) else {
+            let (Some(out), Some(src)) = (target.get_mut(row * stride..row * stride + picture_x), self.right.get(row * side..row * side + picture_x)) else {
                 break;
             };
             for (d, &p) in out.iter_mut().zip(src) {
@@ -438,7 +453,7 @@ impl ControlsOverlay {
             }
             let width = Self::WIDTH as usize - picture_end;
             let from = row * side + (picture_end - right_x);
-            let (Some(out), Some(src)) = (target.get_mut(row * stride + picture_end..row * stride + picture_end + width), self.right.get(from..from + width)) else {
+            let (Some(out), Some(src)) = (target.get_mut(row * stride + picture_end..row * stride + picture_end + width), self.left.get(from..from + width)) else {
                 break;
             };
             for (d, &p) in out.iter_mut().zip(src) {
@@ -454,12 +469,15 @@ impl ControlsOverlay {
     fn blends(&self, picture_x: u32, picture_width: u32) -> ([platform::board::Blend; 8], usize) {
         let side = frame_ui::screens::gamepad::SIDE as u32;
         let right_x = Self::WIDTH as u32 - side;
-        let picture_end = picture_x + picture_width;
+        // Stored (turned) coordinates, as `Blend` takes them: the stored
+        // left side comes from the upright right strip.
+        let start = Self::WIDTH as u32 - picture_x - picture_width;
+        let end = Self::WIDTH as u32 - picture_x;
         let mut list = [platform::board::Blend::EMPTY; 8];
         let mut count = 0;
         for (fg, bands, x, fg_x, w) in [
-            (&self.left, &self.strip_bands[0], picture_x, picture_x, side.saturating_sub(picture_x)),
-            (&self.right, &self.strip_bands[1], right_x, 0, picture_end.saturating_sub(right_x)),
+            (&self.right, &self.strip_bands[1], start, start, side.saturating_sub(start)),
+            (&self.left, &self.strip_bands[0], right_x, 0, end.saturating_sub(right_x)),
         ] {
             if w == 0 {
                 continue;
@@ -478,11 +496,12 @@ impl ControlsOverlay {
     async fn blend_over_picture(&self, fb: &mut FrameBuffer<'_>, picture_x: u32, picture_width: u32) -> bool {
         let side = frame_ui::screens::gamepad::SIDE as u32;
         let right_x = Self::WIDTH as u32 - side;
-        let picture_end = picture_x + picture_width;
+        let start = Self::WIDTH as u32 - picture_x - picture_width;
+        let end = Self::WIDTH as u32 - picture_x;
         let mut ok = true;
         for (fg, bands, x, fg_x, w) in [
-            (&self.left, &self.strip_bands[0], picture_x, picture_x, side.saturating_sub(picture_x)),
-            (&self.right, &self.strip_bands[1], right_x, 0, picture_end.saturating_sub(right_x)),
+            (&self.right, &self.strip_bands[1], start, start, side.saturating_sub(start)),
+            (&self.left, &self.strip_bands[0], right_x, 0, end.saturating_sub(right_x)),
         ] {
             if w == 0 || !ok {
                 continue;
@@ -508,6 +527,8 @@ impl ControlsOverlay {
         if self.state != Some((visible, held)) {
             self.rebuild(visible, held);
         }
+        // The spans are in stored (turned) columns.
+        let picture_x = Self::WIDTH as usize - picture_x - picture_width;
         let (target, stride) = fb.pixels_mut();
         for &(row, x, start, len) in &self.spans {
             let x = usize::from(x);
@@ -654,22 +675,7 @@ impl GameMargins {
     }
 
     fn redraw_surface(surface: &mut [u16], x_origin: i32, rect: Rect, visible: bool, held: u16, shoulders: bool) {
-        let side = frame_ui::screens::gamepad::SIDE as usize;
-        let x = (rect.x - x_origin) as usize;
-        for y in rect.y as usize..rect.bottom() as usize {
-            let start = y * side + x;
-            if let Some(row) = surface.get_mut(start..start + rect.w as usize) {
-                row.fill(0);
-            }
-        }
-        let start = rect.y as usize * side + x;
-        let Some(surface) = surface.get_mut(start..) else { return };
-        crate::game_controls::draw(
-            &mut Canvas::with_clip_stride(surface, Self::WIDTH, Self::HEIGHT, side, rect),
-            visible,
-            held,
-            shoulders,
-        );
+        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, visible, held, shoulders));
     }
 
     fn copy_all(&self, fb: &mut FrameBuffer<'_>) {
@@ -699,13 +705,17 @@ impl GameMargins {
         } else {
             &self.right
         };
-        let source_x = (rect.x - x_origin) as usize;
-        for row in rect.y as usize..rect.bottom() as usize {
+        // Both stored turned: the same stored rectangle in each.
+        let stored = turned(rect);
+        let source_x = (stored.x - (Self::WIDTH - x_origin - side as i32)) as usize;
+        for row in stored.y as usize..stored.bottom() as usize {
             let source = row * side + source_x;
-            let destination = row * stride + rect.x as usize;
+            let destination = row * stride + stored.x as usize;
             let width = rect.w as usize;
-            target[destination..destination + width]
-                .copy_from_slice(&source_surface[source..source + width]);
+            let (Some(out), Some(src)) = (target.get_mut(destination..destination + width), source_surface.get(source..source + width)) else {
+                break;
+            };
+            out.copy_from_slice(src);
         }
     }
 }
@@ -1453,11 +1463,13 @@ async fn render(mut display: Display, spawner: Spawner) {
                     let pixels = image.pixels_mut();
                     crate::gameboy::with_latest_frame(|frame| {
                         let colors = crate::gameboy::frame_colors(frame);
+                        // Stored turned: `blit_integer` copies it as it is.
                         for (dst, src) in pixels
                             .chunks_exact_mut(crate::gameboy::WIDTH)
+                            .rev()
                             .zip(frame.pixels.iter())
                         {
-                            for (d, &i) in dst.iter_mut().zip(src) {
+                            for (d, &i) in dst.iter_mut().rev().zip(src) {
                                 *d = colors.get(usize::from(i)).copied().unwrap_or(0);
                             }
                         }
@@ -1806,9 +1818,13 @@ async fn render(mut display: Display, spawner: Spawner) {
                         fb.fill(0);
                     }
                     let ptr = fb.as_mut_ptr();
+                    // The photos are stored turned, like the screen: a drag
+                    // to the right moves them left there, and the previous
+                    // photo comes in from the stored right.
+                    let stored = View { prev: view.next, current: view.current, next: view.prev };
                     let drew = match dma.as_mut() {
                         Some(dma) => {
-                            crate::viewer::compose(ptr, view, position.0, dma, &mut rect).await
+                            crate::viewer::compose(ptr, stored, -position.0, dma, &mut rect).await
                         }
                         None => false,
                     };

@@ -126,6 +126,8 @@ pub struct Canvas<'a> {
     px: &'a mut [u16],
     stride: usize,
     clip: Rect,
+    /// Stored turned 180 degrees (see [`Canvas::turned`]).
+    turned: bool,
     pub w: i32,
     pub h: i32,
 }
@@ -148,7 +150,41 @@ impl<'a> Canvas<'a> {
     /// callers rasterize screen-space widgets into compact regions without
     /// translating layouts.
     pub fn with_clip_stride(px: &'a mut [u16], w: i32, h: i32, stride: usize, clip: Rect) -> Self {
-        Canvas { px, stride, clip, w, h }
+        Canvas { px, stride, clip, turned: false, w, h }
+    }
+
+    /// Draw in the same upright coordinates but store the picture turned
+    /// 180 degrees: pixel `(x, y)` lands at `(w - 1 - x, h - 1 - y)`, and
+    /// `px` then holds the clip turned (its rows from `(w - clip.right(),
+    /// h - clip.bottom())`). For a panel mounted upside down.
+    pub fn turned(mut self) -> Self {
+        self.turned = true;
+        self
+    }
+
+    /// Where pixel `(x, y)`, inside the clip, is stored.
+    #[inline]
+    fn index(&self, x: i32, y: i32) -> usize {
+        let (row, col) = if self.turned {
+            (self.clip.bottom() - 1 - y, self.clip.right() - 1 - x)
+        } else {
+            (y - self.clip.y, x - self.clip.x)
+        };
+        row as usize * self.stride + col as usize
+    }
+
+    /// Pixels `x0..x1` of row `y` (inside the clip) as stored: one run,
+    /// right to left when turned.
+    #[inline]
+    fn span(&self, x0: i32, x1: i32, y: i32) -> core::ops::Range<usize> {
+        if x1 <= x0 {
+            return 0..0;
+        }
+        if self.turned {
+            self.index(x1 - 1, y)..self.index(x0, y) + 1
+        } else {
+            self.index(x0, y)..self.index(x1 - 1, y) + 1
+        }
     }
 
     #[inline]
@@ -158,7 +194,7 @@ impl<'a> Canvas<'a> {
         {
             return;
         }
-        let i = (y - self.clip.y) as usize * self.stride + (x - self.clip.x) as usize;
+        let i = self.index(x, y);
         if let Some(p) = self.px.get_mut(i) {
             *p = blend(*p, c, a);
         }
@@ -180,10 +216,8 @@ impl<'a> Canvas<'a> {
     pub fn fill_rect(&mut self, r: Rect, c: Color) {
         let (x0, x1) = (r.x.max(self.clip.x).max(0), r.right().min(self.clip.right()).min(self.w));
         for y in r.y.max(self.clip.y).max(0)..r.bottom().min(self.clip.bottom()).min(self.h) {
-            let row = (y - self.clip.y) as usize * self.stride;
-            let start = row + (x0 - self.clip.x) as usize;
-            let end = row + (x1.max(x0) - self.clip.x) as usize;
-            if let Some(span) = self.px.get_mut(start..end) {
+            let span = self.span(x0, x1, y);
+            if let Some(span) = self.px.get_mut(span) {
                 span.fill(c);
             }
         }
@@ -207,9 +241,9 @@ impl<'a> Canvas<'a> {
                 let up = |v: u32| ((v >> 4) + u32::from(v & 15 > d)) as u16;
                 (up(lr).min(31) << 11) | (up(lg).min(63) << 5) | up(lb).min(31)
             });
-            let row = (y - self.clip.y) as usize * self.stride;
             for x in x0..x1 {
-                if let Some(p) = self.px.get_mut(row + (x - self.clip.x) as usize) {
+                let i = self.index(x, y);
+                if let Some(p) = self.px.get_mut(i) {
                     *p = pattern[(x & 3) as usize];
                 }
             }
@@ -379,5 +413,55 @@ pub(crate) mod snapshot {
             image::Rgb([r as u8, g as u8, b as u8])
         });
         img.save(dir.join(std::format!("{name}.png"))).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use std::vec;
+    use std::vec::Vec;
+
+    /// Some of everything a canvas draws, cut by the canvas edges.
+    fn scene(c: &mut Canvas) {
+        c.gradient(Rect::new(-5, 3, 40, 20), 0x1234, 0xfedc);
+        c.fill_rect(Rect::new(7, -2, 9, 11), 0x07e0);
+        c.round_rect(Rect::new(20, 10, 30, 14), 5, 0xf800, 200);
+        c.circle(45, 6, 5, 0x001f, 255);
+        c.text(&fonts::SMALL, 2, 28, 0xffff, "Hi!");
+    }
+
+    fn turn(px: &[u16]) -> Vec<u16> {
+        px.iter().rev().copied().collect()
+    }
+
+    #[test]
+    fn turned_canvas_is_the_drawing_turned() {
+        let (w, h) = (52, 31);
+        let mut upright = vec![0u16; (w * h) as usize];
+        scene(&mut Canvas::new(&mut upright, w, h));
+        let mut turned = vec![0u16; (w * h) as usize];
+        scene(&mut Canvas::new(&mut turned, w, h).turned());
+        assert_eq!(turned, turn(&upright));
+    }
+
+    #[test]
+    fn turned_clip_holds_the_turned_strip() {
+        let (w, h) = (52, 31);
+        let mut upright = vec![0u16; (w * h) as usize];
+        scene(&mut Canvas::new(&mut upright, w, h));
+        let turned_screen = turn(&upright);
+        // The left 12 columns, rows 4.., stored turned: the turned screen's
+        // right 12 columns, rows ..h - 4.
+        let clip = Rect::new(0, 4, 12, h - 4);
+        let mut strip = vec![0u16; (clip.w * clip.h) as usize];
+        scene(&mut Canvas::with_clip_stride(&mut strip, w, h, clip.w as usize, clip).turned());
+        for row in 0..clip.h {
+            for col in 0..clip.w {
+                let screen = (row * w + (w - clip.w + col)) as usize;
+                assert_eq!(strip[(row * clip.w + col) as usize], turned_screen[screen], "row {row} col {col}");
+            }
+        }
     }
 }

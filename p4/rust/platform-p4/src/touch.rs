@@ -129,10 +129,12 @@ impl Touch {
             if let [id, xl, xh, yl, yh, sl, sh, _] = *chunk {
                 let x = u16::from_le_bytes([xl, xh]).min(PANEL_W - 1);
                 let y = u16::from_le_bytes([yl, yh]).min(PANEL_H - 1);
-                // BSP transform: mirror x and y, no swap.
+                // Raw coordinates: the BSP mirrors x and y, but the picture
+                // is turned 180 degrees for the case (`FrameBuffer`), which
+                // undoes that.
                 *out = TouchPoint {
-                    x: PANEL_W - 1 - x,
-                    y: PANEL_H - 1 - y,
+                    x,
+                    y,
                     strength: u16::from_le_bytes([sl, sh]),
                     id: u16::from(id),
                 };

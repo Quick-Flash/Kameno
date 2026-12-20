@@ -310,8 +310,11 @@ pub async fn run(fs: &'static FatFs) {
             // must not sit under every card request this loop serves.
             let image = match crate::sd_probe::apart(load(&dir, name.as_str(), name.file_len)).await {
                 // Scaling blocks on the PPA: run it on the I/O thread.
+                // Two more quarter turns: stored turned, like the screen
+                // (see `platform::board::FrameBuffer`).
                 Ok((image, orientation)) => {
-                    platform::offload::run(move || image.fitted_turned(SCREEN_W, SCREEN_H, orientation.turns_cw, orientation.mirror)).await
+                    let turns = orientation.turns_cw.wrapping_add(2) % 4;
+                    platform::offload::run(move || image.fitted_turned(SCREEN_W, SCREEN_H, turns, orientation.mirror)).await
                 }
                 Err(e) => {
                     warn!("photo: {} skipped: {}", name.as_str(), e);
