@@ -55,6 +55,33 @@ pub fn init(sample_rate: u32) -> Result<(), EspError> {
     .unwrap_or(Err(EspError(ESP_ERR_INVALID_STATE)))
 }
 
+/// Power the codec down for a sleep (esp-adf `es8311_suspend`): DAC and ADC
+/// off, analog bias off, clocks stopped. `init` brings it back.
+pub fn suspend() {
+    let _ = board::with_i2c(|bus| -> Result<(), EspError> {
+        for (reg, value) in [
+            (0x32, 0x00),
+            (0x17, 0x00),
+            (0x0E, 0xFF),
+            (0x12, 0x02),
+            (0x14, 0x00),
+            (0x0D, 0xFA),
+            (0x15, 0x00),
+            (0x02, 0x10),
+            (0x00, 0x00),
+            (0x00, 0x1F),
+            (0x01, 0x30),
+            (0x01, 0x00),
+            (0x45, 0x00),
+            (0x0D, 0xFC),
+            (0x02, 0x00),
+        ] {
+            write(bus, reg, value)?;
+        }
+        Ok(())
+    });
+}
+
 /// Re-derive the sample-rate dependent clock registers.
 pub fn set_rate(sample_rate: u32) -> Result<(), EspError> {
     board::with_i2c(|bus| clocks(bus, sample_rate)).unwrap_or(Err(EspError(ESP_ERR_INVALID_STATE)))

@@ -10,7 +10,7 @@ use crate::{Canvas, Color, Rect};
 /// Colours.
 pub mod theme {
     use crate::{Color, rgb};
-    pub const BG_TOP: Color = rgb(14, 18, 28);
+    pub const BG_TOP: Color = rgb(20, 26, 42);
     pub const BG_BOTTOM: Color = rgb(6, 8, 14);
     pub const CARD: Color = rgb(26, 32, 46);
     pub const CARD_HI: Color = rgb(36, 44, 62);
@@ -36,6 +36,28 @@ pub fn header(c: &mut Canvas<'_>, title: &str, subtitle: &str) {
     c.text(&TITLE, 40, 62, theme::TEXT, title);
     if !subtitle.is_empty() {
         c.text(&SMALL, 42, 92, theme::MUTED, subtitle);
+    }
+}
+
+/// The back button every screen but Home has, top left.
+pub const BACK: Rect = Rect::new(24, 22, 72, 72);
+
+/// The background and a header with a back button (`pressed` while the
+/// finger is on it) before the title.
+pub fn top_bar(c: &mut Canvas<'_>, title: &str, subtitle: &str, pressed: bool) {
+    background(c);
+    let (cx, cy) = BACK.center();
+    c.circle(cx, cy, 30, if pressed { theme::ACCENT } else { theme::CARD_HI }, 255);
+    let color = if pressed { theme::ON_ACCENT } else { theme::TEXT };
+    // A chevron: two strokes.
+    let (x, y) = (cx as f32 - 3.0, cy as f32);
+    c.triangle([(x - 8.0, y), (x + 6.0, y - 14.0), (x + 10.0, y - 10.0)], color);
+    c.triangle([(x - 8.0, y), (x + 10.0, y - 10.0), (x - 4.0, y + 4.0)], color);
+    c.triangle([(x - 8.0, y), (x + 6.0, y + 14.0), (x + 10.0, y + 10.0)], color);
+    c.triangle([(x - 8.0, y), (x + 10.0, y + 10.0), (x - 4.0, y - 4.0)], color);
+    c.text(&TITLE, 116, 62, theme::TEXT, title);
+    if !subtitle.is_empty() {
+        c.text(&SMALL, 118, 92, theme::MUTED, subtitle);
     }
 }
 

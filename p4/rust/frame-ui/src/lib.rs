@@ -189,11 +189,30 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Top-to-bottom gradient.
+    /// Top-to-bottom gradient, ordered-dithered: RGB565 has too few levels
+    /// for a dark gradient to look smooth (visible bands) otherwise.
     pub fn gradient(&mut self, r: Rect, top: Color, bottom: Color) {
-        for y in r.y.max(0)..r.bottom().min(self.h) {
-            let t = ((y - r.y) * 255 / r.h.max(1)) as u32;
-            self.fill_rect(Rect::new(r.x, y, r.w, 1), mix(top, bottom, t));
+        const BAYER: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+        // Channels in 565 units, 4 fractional bits.
+        let split = |c: Color| [u32::from(c >> 11) << 4, u32::from((c >> 5) & 63) << 4, u32::from(c & 31) << 4];
+        let (a, b) = (split(top), split(bottom));
+        let h = r.h.max(1) as u32;
+        let (x0, x1) = (r.x.max(self.clip.x).max(0), r.right().min(self.clip.right()).min(self.w));
+        for y in r.y.max(self.clip.y).max(0)..r.bottom().min(self.clip.bottom()).min(self.h) {
+            let t = (y - r.y) as u32;
+            let level = |i: usize| (a[i] * (h - t) + b[i] * t) / h;
+            let (lr, lg, lb) = (level(0), level(1), level(2));
+            let bayer = BAYER[(y & 3) as usize];
+            let pattern = bayer.map(|d| {
+                let up = |v: u32| ((v >> 4) + u32::from(v & 15 > d)) as u16;
+                (up(lr).min(31) << 11) | (up(lg).min(63) << 5) | up(lb).min(31)
+            });
+            let row = (y - self.clip.y) as usize * self.stride;
+            for x in x0..x1 {
+                if let Some(p) = self.px.get_mut(row + (x - self.clip.x) as usize) {
+                    *p = pattern[(x & 3) as usize];
+                }
+            }
         }
     }
 

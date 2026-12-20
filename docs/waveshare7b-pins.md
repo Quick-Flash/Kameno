@@ -219,6 +219,7 @@ Exact SDIO net-to-pin mapping: the schematic rows list `GPIO17 R15 / GPIO16 R16 
 | 7 / 8 | I2C SDA / SCL |
 | 9 / 10 / 11 / 12 / 13 | I2S DSDIN (DOUT) / LRCK / ASDOUT (DIN) / SCLK / MCLK |
 | 14-19 | C6 SDIO D0,D1,D2,D3,CLK,CMD |
+| 20 | battery voltage: `BAT` via R92 200K / R93 100K (a third), ADC1 channel 4. With no cell it reads the charger output (~4.19 V) |
 | 21 / 22 | CAN RX / TX |
 | 23 | GT911 `RESET_TP` |
 | 24 / 25 | USB-Serial-JTAG D- / D+ (USB1P1) |

@@ -1,0 +1,219 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Home: one tile per app, and the music player along the bottom.
+
+use crate::fonts::{BODY, LABEL, SMALL, TITLE};
+use crate::screens::overlay::Music;
+use crate::widgets::{self, theme};
+use crate::{Canvas, Color, Rect, rgb};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum App {
+    Photos,
+    Games,
+    Scores,
+    Settings,
+}
+
+const APPS: [App; 4] = [App::Photos, App::Games, App::Scores, App::Settings];
+
+/// What the screen shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Model<'a> {
+    /// Under each tile's name, e.g. "7 photos".
+    pub details: [&'a str; 4],
+    /// Under the title, e.g. the network.
+    pub subtitle: &'a str,
+    pub music: Music,
+    pub title: &'a str,
+    pub pressed: Option<Target>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    App(App),
+    PlayPause,
+    Next,
+}
+
+const TILE_Y: i32 = 128;
+const TILE_H: i32 = 300;
+const GAP: i32 = 20;
+const PLAYER: Rect = Rect::new(40, 452, 944, 116);
+const PLAY: (i32, i32) = (838, 510);
+const NEXT: (i32, i32) = (928, 510);
+
+fn tile(i: usize) -> Rect {
+    let w = (944 - 3 * GAP) / 4;
+    Rect::new(40 + i as i32 * (w + GAP), TILE_Y, w, TILE_H)
+}
+
+fn button(center: (i32, i32)) -> Rect {
+    Rect::new(center.0 - 40, center.1 - 40, 80, 80)
+}
+
+fn rect(t: Target) -> Rect {
+    match t {
+        Target::App(app) => tile(APPS.iter().position(|&a| a == app).unwrap_or(0)),
+        Target::PlayPause => button(PLAY),
+        Target::Next => button(NEXT),
+    }
+}
+
+/// Each app's colour.
+fn color(app: App) -> Color {
+    match app {
+        App::Photos => rgb(56, 190, 214),
+        App::Games => rgb(232, 88, 96),
+        App::Scores => rgb(244, 178, 64),
+        App::Settings => rgb(132, 120, 232),
+    }
+}
+
+fn name(app: App) -> &'static str {
+    match app {
+        App::Photos => "Photos",
+        App::Games => "Games",
+        App::Scores => "Scores",
+        App::Settings => "Settings",
+    }
+}
+
+pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
+    widgets::background(c);
+    c.text(&TITLE, 40, 70, theme::TEXT, "Kameno");
+    c.text_fit(&SMALL, 42, 102, 600, theme::MUTED, m.subtitle);
+
+    for (i, app) in APPS.into_iter().enumerate() {
+        let r = tile(i);
+        let pressed = m.pressed == Some(Target::App(app));
+        let accent = color(app);
+        c.round_rect(r, 28, if pressed { theme::CARD_HI } else { theme::CARD }, 255);
+        // A tinted icon well at the top of the tile.
+        let well = Rect::new(r.x + 24, r.y + 28, 112, 112);
+        c.round_rect(well, 30, crate::mix(theme::CARD, accent, if pressed { 140 } else { 70 }), 255);
+        icon(c, app, well.center(), accent);
+        c.text(&TITLE, r.x + 24, r.y + 206, theme::TEXT, name(app));
+        c.text_fit(&BODY, r.x + 24, r.y + 246, r.w - 48, theme::MUTED, m.details.get(i).copied().unwrap_or(""));
+    }
+
+    c.round_rect(PLAYER, 28, theme::CARD, 255);
+    let note = Rect::new(PLAYER.x + 20, PLAYER.y + 18, 80, 80);
+    c.round_rect(note, 22, crate::mix(theme::CARD, theme::ACCENT, 60), 255);
+    music_note(c, note.center(), theme::ACCENT);
+    match m.music {
+        Music::Empty => {
+            c.text(&LABEL, note.right() + 22, PLAYER.y + 52, theme::TEXT, "No music yet");
+            c.text_fit(&SMALL, note.right() + 22, PLAYER.y + 82, 600, theme::MUTED, "Send MP3s with the Kameno app");
+        }
+        state => {
+            c.text_fit(&LABEL, note.right() + 22, PLAYER.y + 52, PLAY.0 - note.right() - 90, theme::TEXT, m.title);
+            c.text(&SMALL, note.right() + 22, PLAYER.y + 82, theme::MUTED, if state == Music::Playing { "Playing" } else { "Paused" });
+            let play = m.pressed == Some(Target::PlayPause);
+            c.circle(PLAY.0, PLAY.1, 36, if play { theme::TEXT } else { theme::ACCENT }, 255);
+            let (x, y) = PLAY;
+            if state == Music::Playing {
+                c.fill_rect(Rect::new(x - 11, y - 14, 8, 28), theme::ON_ACCENT);
+                c.fill_rect(Rect::new(x + 3, y - 14, 8, 28), theme::ON_ACCENT);
+            } else {
+                let (x, y) = (x as f32, y as f32);
+                c.triangle([(x - 9.0, y - 16.0), (x - 9.0, y + 16.0), (x + 15.0, y)], theme::ON_ACCENT);
+            }
+            let next = m.pressed == Some(Target::Next);
+            c.circle(NEXT.0, NEXT.1, 32, if next { theme::LINE } else { theme::CARD_HI }, 255);
+            let (x, y) = (NEXT.0 as f32, NEXT.1 as f32);
+            c.triangle([(x - 10.0, y - 12.0), (x - 10.0, y + 12.0), (x + 7.0, y)], theme::TEXT);
+            c.fill_rect(Rect::new(NEXT.0 + 7, NEXT.1 - 12, 4, 24), theme::TEXT);
+        }
+    }
+}
+
+/// The app's symbol, drawn from shapes, centred on `(cx, cy)`.
+fn icon(c: &mut Canvas<'_>, app: App, (cx, cy): (i32, i32), color: Color) {
+    let (x, y) = (cx as f32, cy as f32);
+    match app {
+        App::Photos => {
+            // A framed landscape: sun over two hills.
+            c.round_outline(Rect::new(cx - 34, cy - 28, 68, 56), 10, 4, color);
+            c.circle(cx + 12, cy - 10, 7, color, 255);
+            c.triangle([(x - 26.0, y + 20.0), (x - 8.0, y - 4.0), (x + 10.0, y + 20.0)], color);
+            c.triangle([(x - 2.0, y + 20.0), (x + 12.0, y + 4.0), (x + 26.0, y + 20.0)], color);
+        }
+        App::Games => {
+            // A gamepad: body, cross, two buttons.
+            c.round_rect(Rect::new(cx - 38, cy - 20, 76, 40), 20, color, 255);
+            c.fill_rect(Rect::new(cx - 25, cy - 3, 18, 6), theme::CARD);
+            c.fill_rect(Rect::new(cx - 19, cy - 9, 6, 18), theme::CARD);
+            c.circle(cx + 14, cy + 4, 5, theme::CARD, 255);
+            c.circle(cx + 24, cy - 6, 5, theme::CARD, 255);
+        }
+        App::Scores => {
+            // A podium: three bars.
+            c.round_rect(Rect::new(cx - 33, cy - 4, 20, 32), 4, color, 255);
+            c.round_rect(Rect::new(cx - 10, cy - 26, 20, 54), 4, color, 255);
+            c.round_rect(Rect::new(cx + 13, cy + 6, 20, 22), 4, color, 255);
+            c.circle(cx, cy - 36, 5, color, 255);
+        }
+        App::Settings => {
+            // Three sliders.
+            for (i, knob) in [12, -10, 4].into_iter().enumerate() {
+                let ly = cy - 20 + i as i32 * 20;
+                c.round_rect(Rect::new(cx - 32, ly - 2, 64, 5), 2, color, 255);
+                c.circle(cx + knob, ly, 8, color, 255);
+                c.circle(cx + knob, ly, 3, theme::CARD, 255);
+            }
+        }
+    }
+}
+
+/// An eighth note.
+fn music_note(c: &mut Canvas<'_>, (cx, cy): (i32, i32), color: Color) {
+    c.circle(cx - 6, cy + 14, 10, color, 255);
+    c.fill_rect(Rect::new(cx + 1, cy - 20, 5, 34), color);
+    let (x, y) = (cx as f32, cy as f32);
+    c.triangle([(x + 1.0, y - 20.0), (x + 18.0, y - 8.0), (x + 1.0, y - 8.0)], color);
+}
+
+/// The control at (x, y); the player's buttons only when there is music.
+pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
+    APPS.into_iter()
+        .map(Target::App)
+        .chain([Target::PlayPause, Target::Next].into_iter().filter(|_| m.music != Music::Empty))
+        .find(|&t| rect(t).contains(x, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(music: Music) -> Model<'static> {
+        Model {
+            details: ["7 photos", "12 games", "Board games", "Screen and sound"],
+            subtitle: "Wi-Fi: home network   10.0.0.175",
+            music,
+            title: "Clair de lune - Claude Debussy",
+            pressed: None,
+        }
+    }
+
+    #[test]
+    fn snapshot() {
+        let mut px = [0u16; 1024 * 600];
+        draw(&mut Canvas::new(&mut px, 1024, 600), &model(Music::Playing));
+        crate::snapshot::save("home", &px, 1024, 600);
+        draw(&mut Canvas::new(&mut px, 1024, 600), &model(Music::Empty));
+        crate::snapshot::save("home-empty", &px, 1024, 600);
+    }
+
+    #[test]
+    fn taps() {
+        let m = model(Music::Paused);
+        let (x, y) = tile(2).center();
+        assert_eq!(target(&m, x, y), Some(Target::App(App::Scores)));
+        assert_eq!(target(&m, PLAY.0, PLAY.1), Some(Target::PlayPause));
+        assert_eq!(target(&model(Music::Empty), PLAY.0, PLAY.1), None);
+        assert_eq!(target(&m, 512, 20), None);
+    }
+}

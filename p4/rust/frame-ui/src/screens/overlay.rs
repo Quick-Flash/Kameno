@@ -34,6 +34,8 @@ pub struct Model<'a> {
 /// Something on the overlay a tap can hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    /// Back to the apps.
+    Home,
     Previous,
     PlayPause,
     Next,
@@ -44,6 +46,7 @@ pub enum Target {
 /// What a tap asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Home,
     Previous,
     PlayPause,
     Next,
@@ -60,6 +63,9 @@ const PLAY_R: i32 = 38;
 const PREVIOUS_X: i32 = 760;
 const PLAY_X: i32 = 856;
 const NEXT_X: i32 = 952;
+const HOME_X: i32 = 60;
+/// Where the track's name starts, right of the home button.
+const TEXT_X: i32 = 120;
 
 /// The slider panels: brightness at the edge, volume beside it.
 const PANEL: Rect = Rect::new(924, 136, 84, 420);
@@ -79,6 +85,7 @@ fn button(cx: i32, r: i32) -> Rect {
 
 fn target_rect(t: Target) -> Rect {
     match t {
+        Target::Home => button(HOME_X, BUTTON_R),
         Target::Previous => button(PREVIOUS_X, BUTTON_R),
         Target::PlayPause => button(PLAY_X, PLAY_R),
         Target::Next => button(NEXT_X, BUTTON_R),
@@ -97,11 +104,12 @@ pub fn covers(x: i32, y: i32) -> bool {
 /// possibly stale (the photo under it was written by DMA, not the CPU).
 pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     c.fill_rect(BAR, theme::BG_BOTTOM);
+    round(c, HOME_X, BUTTON_R, m.pressed == Some(Target::Home), theme::CARD_HI, |c, x, y, color| house(c, x, y, color));
     if m.music == Music::Empty {
-        c.text(&LABEL, 32, 62, theme::MUTED, "No music: put MP3s in /MUSIC");
+        c.text(&LABEL, TEXT_X, 62, theme::MUTED, "No music: send MP3s with the Kameno app");
     } else {
-        c.text(&SMALL, 32, 40, theme::MUTED, if m.music == Music::Playing { "Playing" } else { "Paused" });
-        c.text_fit(&LABEL, 32, 76, PREVIOUS_X - BUTTON_R - 64, theme::TEXT, m.title);
+        c.text(&SMALL, TEXT_X, 40, theme::MUTED, if m.music == Music::Playing { "Playing" } else { "Paused" });
+        c.text_fit(&LABEL, TEXT_X, 76, PREVIOUS_X - BUTTON_R - TEXT_X - 32, theme::TEXT, m.title);
         round(c, PREVIOUS_X, BUTTON_R, m.pressed == Some(Target::Previous), theme::CARD_HI, |c, x, y, color| {
             skip(c, x, y, color, false)
         });
@@ -158,6 +166,14 @@ fn round(c: &mut Canvas<'_>, cx: i32, r: i32, pressed: bool, face: Color, symbol
     symbol(c, cx, BUTTON_Y, theme::TEXT);
 }
 
+/// A house: roof and walls with a door.
+fn house(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
+    let (x, y) = (cx as f32, cy as f32);
+    c.triangle([(x - 17.0, y - 1.0), (x, y - 16.0), (x + 17.0, y - 1.0)], color);
+    c.fill_rect(Rect::new(cx - 11, cy - 2, 22, 16), color);
+    c.fill_rect(Rect::new(cx - 4, cy + 4, 8, 10), theme::CARD_HI);
+}
+
 /// Skip to the next (|>|) or previous (|<|) track.
 fn skip(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color, forward: bool) {
     let (x, y) = (cx as f32, cy as f32);
@@ -181,9 +197,9 @@ fn sun(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
 
 /// The control at (x, y); music buttons only when there is music.
 pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
-    [Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume]
+    [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume]
         .into_iter()
-        .filter(|&t| matches!(t, Target::Brightness | Target::Volume) || m.music != Music::Empty)
+        .filter(|&t| matches!(t, Target::Home | Target::Brightness | Target::Volume) || m.music != Music::Empty)
         .find(|&t| target_rect(t).contains(x, y))
 }
 
@@ -191,6 +207,7 @@ pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
 /// the slider keeps tracking the finger anywhere.
 pub fn action(pressed: Target, y: i32) -> Action {
     match pressed {
+        Target::Home => Action::Home,
         Target::Previous => Action::Previous,
         Target::PlayPause => Action::PlayPause,
         Target::Next => Action::Next,
@@ -232,6 +249,7 @@ mod tests {
         assert_eq!(target(&m, PREVIOUS_X, BUTTON_Y), Some(Target::Previous));
         assert_eq!(target(&m, 500, 300), None);
         assert_eq!(target(&model(Music::Empty), PLAY_X, BUTTON_Y), None);
+        assert_eq!(target(&model(Music::Empty), HOME_X, BUTTON_Y), Some(Target::Home));
         assert_eq!(target(&m, 960, 300), Some(Target::Brightness));
         assert_eq!(target(&m, 870, 300), Some(Target::Volume));
         assert_eq!(action(Target::Brightness, TRACK_TOP), Action::Brightness(100));

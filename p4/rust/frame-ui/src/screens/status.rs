@@ -6,7 +6,7 @@ use crate::fonts::{LABEL, SMALL, TITLE};
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Rect};
 
-const SETTINGS: Rect = Rect::new(40, 506, 220, 64);
+const SETTINGS: Rect = widgets::BACK;
 const PHOTOS: Rect = Rect::new(764, 506, 220, 64);
 
 #[derive(Clone, Copy)]
@@ -30,8 +30,7 @@ pub fn hit(x: i32, y: i32) -> Option<Action> {
 }
 
 pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
-    widgets::background(c);
-    widgets::header(c, "Status", "Kameno");
+    widgets::top_bar(c, "Status", "Kameno", false);
     for (i, (label, value)) in [
         ("Panel refresh", m.panel_rate),
         ("Core 0 load", m.core_load[0]),
@@ -59,7 +58,6 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
             c.fill_rect(Rect::new(62, y + 71, 900, 1), theme::LINE);
         }
     }
-    widgets::button(c, SETTINGS, "Settings", Kind::Quiet, false);
     widgets::button(c, PHOTOS, "Photos", Kind::Primary, false);
 }
 
@@ -79,7 +77,7 @@ mod tests {
         };
         draw(&mut Canvas::new(&mut pixels, 1024, 600), &model);
         crate::snapshot::save("status", &pixels, 1024, 600);
-        assert!(matches!(hit(100, 540), Some(Action::Settings)));
+        assert!(matches!(hit(60, 58), Some(Action::Settings)));
         assert!(matches!(hit(850, 540), Some(Action::Photos)));
         assert!(hit(512, 300).is_none());
     }

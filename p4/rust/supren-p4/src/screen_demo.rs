@@ -16,7 +16,7 @@ use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
-use frame_ui::screens::{overlay, settings, status};
+use frame_ui::screens::{home, overlay, scores, settings, status};
 use frame_ui::{Canvas, Rect};
 use log::{info, warn};
 
@@ -89,14 +89,18 @@ pub enum Mode {
     Game,
     /// The game library (`library`).
     Library,
+    /// The apps (`frame_ui::screens::home`).
+    Home,
+    /// The board-game score keeper.
+    Scores,
 }
 
 impl Mode {
     /// Where a plain tap leads (photo mode uses long press instead).
     fn next(self) -> Self {
         match self {
-            Mode::Status | Mode::Game | Mode::Settings | Mode::Library => Mode::Photo,
-            Mode::Photo => Mode::Settings,
+            Mode::Status | Mode::Game | Mode::Settings | Mode::Library | Mode::Home | Mode::Scores => Mode::Photo,
+            Mode::Photo => Mode::Home,
         }
     }
 }
@@ -702,6 +706,58 @@ impl GameMargins {
     }
 }
 
+/// The battery's last reading, 0 before the first.
+pub static BATTERY_MV: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+const BATTERY_CHECK_MS: u32 = 10_000;
+/// Under load: a cell this low is all but empty.
+const BATTERY_OFF_MV: u32 = 3200;
+/// Readings in a row (so a moment's load doesn't count).
+const BATTERY_OFF_READINGS: u32 = 3;
+const BATTERY_LOW_MV: u32 = 3450;
+
+fn draw_battery_off(fb: &mut FrameBuffer<'_>) {
+    use frame_ui::fonts::{BODY, TITLE};
+    use frame_ui::widgets::theme;
+    let mut c = canvas(fb);
+    c.fill(theme::BG_BOTTOM);
+    c.text_centered(&TITLE, frame_ui::Rect::new(0, 220, 1024, 60), theme::DANGER, "Battery low");
+    c.text_centered(&BODY, frame_ui::Rect::new(0, 300, 1024, 50), theme::MUTED, "Turning off. Kameno starts again once it is charged.");
+}
+
+fn draw_home(fb: &mut FrameBuffer<'_>, pressed: Option<home::Target>) {
+    let wifi = crate::wifi_probe::STATUS.lock(|s| *s.borrow());
+    let mv = BATTERY_MV.load(core::sync::atomic::Ordering::Relaxed);
+    let mut subtitle = crate::sd_probe::Summary::new();
+    if mv < platform::battery::ABSENT_MV {
+        subtitle.set(format_args!("{}", wifi.as_str()));
+    } else if mv < BATTERY_LOW_MV {
+        subtitle.set(format_args!("Battery low ({}%): please charge   {}", platform::battery::percent(mv), wifi.as_str()));
+    } else {
+        subtitle.set(format_args!("Battery {}%   {}", platform::battery::percent(mv), wifi.as_str()));
+    }
+    let photos = crate::photo::GALLERY.lock(|g| g.borrow().count);
+    let mut photo_line = crate::sd_probe::Summary::new();
+    match photos {
+        0 => photo_line.set(format_args!("No photos yet")),
+        1 => photo_line.set(format_args!("1 photo")),
+        n => photo_line.set(format_args!("{n} photos")),
+    }
+    // Copied out of the player's lock: drawing takes milliseconds.
+    let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
+    let music = crate::music::now(|music, name| {
+        let _ = title.push_str(name);
+        music
+    });
+    let model = home::Model {
+        details: [photo_line.as_str(), "Your library", "Board games", "Screen and sound"],
+        subtitle: subtitle.as_str(),
+        music,
+        title: &title,
+        pressed,
+    };
+    home::draw(&mut canvas(fb), &model);
+}
+
 fn draw_status(fb: &mut FrameBuffer<'_>) {
     use crate::sd_probe::Summary;
     use core::sync::atomic::Ordering::Relaxed;
@@ -763,6 +819,13 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut library_stale = true;
     let mut swallow_touch = false;
     let mut settings_seen = 0usize;
+    let mut home_press: Option<home::Target> = None;
+    let mut home_seen = 0u32;
+    let mut score_game: Option<&'static mut scores::Game> = None;
+    let mut scores_press: Option<scores::Target> = None;
+    let mut scores_second = 0u32;
+    let mut battery_checked = 0u32.wrapping_sub(BATTERY_CHECK_MS);
+    let mut battery_flat = 0u32;
     let mut game_controls = option_env!("SUPREN_BENCH_PLAY").is_some();
     if option_env!("SUPREN_PPA_BENCH").is_some() {
         ppa_blend_bench();
@@ -823,6 +886,27 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut photo_manual = false;
 
     loop {
+        // A flat battery: say so, then power off (the boot checks it again).
+        let now_ms = (platform::now_us() / 1000) as u32;
+        if now_ms.wrapping_sub(battery_checked) >= BATTERY_CHECK_MS {
+            battery_checked = now_ms;
+            let mv = platform::battery::millivolts().unwrap_or(0);
+            BATTERY_MV.store(mv, core::sync::atomic::Ordering::Relaxed);
+            // Home shows the level.
+            settings_dirty |= mode == Mode::Home;
+            let flat = (platform::battery::ABSENT_MV..BATTERY_OFF_MV).contains(&mv)
+                || option_env!("KAMENO_TEST_BATTERY_OFF").is_some();
+            battery_flat = if flat { battery_flat + 1 } else { 0 };
+            if battery_flat >= BATTERY_OFF_READINGS {
+                warn!("render: battery flat at {} mV", mv);
+                draw_battery_off(&mut display.back_buffer());
+                if let Err(e) = display.present().await {
+                    warn!("present failed: {:?}", e);
+                }
+                Timer::after(Duration::from_secs(4)).await;
+                platform::battery::power_off();
+            }
+        }
         // An emulator is about to need the memory: free the decoded photos
         // here, the only place that may (nothing is being copied from them
         // between iterations).
@@ -886,9 +970,8 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
             if let Some(action) = action {
                 match crate::settings_screen::apply(action).await {
-                    crate::settings_screen::Action::Done => mode = Mode::Photo,
+                    crate::settings_screen::Action::Done => mode = Mode::Home,
                     crate::settings_screen::Action::Status => mode = Mode::Status,
-                    crate::settings_screen::Action::Games => mode = Mode::Library,
                     crate::settings_screen::Action::None => {}
                 }
             }
@@ -896,7 +979,7 @@ async fn render(mut display: Display, spawner: Spawner) {
         if n > 0 && !touching && mode == Mode::Library {
             touching = true;
             match crate::library::tap(i32::from(points[0].x), i32::from(points[0].y)).await {
-                crate::library::Action::Back => mode = Mode::Settings,
+                crate::library::Action::Back => mode = Mode::Home,
                 crate::library::Action::Resume => mode = Mode::Game,
                 // The upload path switches to the game once it is loaded.
                 crate::library::Action::Started | crate::library::Action::None => {}
@@ -910,9 +993,42 @@ async fn render(mut display: Display, spawner: Spawner) {
                     swallow_touch = true;
                     n = 0;
                 }
-                Some(crate::game_controls::Menu::Photos) => mode = Mode::Photo,
+                Some(crate::game_controls::Menu::Photos) => mode = Mode::Home,
                 Some(crate::game_controls::Menu::Games) => mode = Mode::Library,
                 None => {}
+            }
+        }
+        // Home and Scores act when the finger lifts, on what it went down on.
+        if mode == Mode::Home {
+            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
+            if n > 0 && !touching {
+                let music = crate::music::now(|music, _| music);
+                home_press = home::target(&home::Model { details: [""; 4], subtitle: "", music, title: "", pressed: None }, x, y);
+                settings_dirty = true;
+            } else if n == 0 && touching && let Some(target) = home_press.take() {
+                settings_dirty = true;
+                match target {
+                    home::Target::App(home::App::Photos) => mode = Mode::Photo,
+                    home::Target::App(home::App::Games) => mode = Mode::Library,
+                    home::Target::App(home::App::Scores) => mode = Mode::Scores,
+                    home::Target::App(home::App::Settings) => mode = Mode::Settings,
+                    home::Target::PlayPause => crate::music::command(crate::music::Command::PlayPause),
+                    home::Target::Next => crate::music::command(crate::music::Command::Next),
+                }
+            }
+        }
+        if mode == Mode::Scores {
+            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
+            // In PSRAM: the game is ~1 KiB, kept out of this task's future.
+            let game = &mut **score_game.get_or_insert_with(|| alloc::boxed::Box::leak(alloc::boxed::Box::new(scores::Game::new())));
+            if n > 0 && !touching {
+                scores_press = scores::target(game, x, y);
+                settings_dirty = true;
+            } else if n == 0 && touching && let Some(target) = scores_press.take() {
+                settings_dirty = true;
+                if game.tap(target, now_ms) {
+                    mode = Mode::Home;
+                }
             }
         }
         if n > 0 && !touching && mode == Mode::Status {
@@ -1264,6 +1380,41 @@ async fn render(mut display: Display, spawner: Spawner) {
             continue;
         }
 
+        if mode == Mode::Home {
+            touching = n > 0;
+            let changed = crate::music::CHANGED.load(core::sync::atomic::Ordering::Relaxed);
+            if settings_dirty || changed != home_seen {
+                settings_dirty = false;
+                home_seen = changed;
+                draw_home(&mut display.back_buffer(), home_press);
+                if let Err(e) = display.present().await {
+                    warn!("present failed: {:?}", e);
+                }
+            } else {
+                Timer::after(Duration::from_millis(16)).await;
+            }
+            continue;
+        }
+
+        if mode == Mode::Scores {
+            touching = n > 0;
+            // The turn clock ticks every second.
+            let second = now_ms / 1000;
+            if (settings_dirty || second != scores_second)
+                && let Some(game) = score_game.as_deref()
+            {
+                settings_dirty = false;
+                scores_second = second;
+                scores::draw(&mut canvas(&mut display.back_buffer()), game, now_ms, scores_press);
+                if let Err(e) = display.present().await {
+                    warn!("present failed: {:?}", e);
+                }
+            } else {
+                Timer::after(Duration::from_millis(16)).await;
+            }
+            continue;
+        }
+
         if mode == Mode::Settings {
             touching = n > 0;
             // Redraw on entry, after a change, or when the registry changed
@@ -1322,6 +1473,16 @@ async fn render(mut display: Display, spawner: Spawner) {
                     overlay_touch = false;
                     overlay_press = None;
                     match action {
+                        Some(overlay::Action::Home) => {
+                            // As a long press does (this branch is past the
+                            // check for a changed mode).
+                            overlay_until = None;
+                            mode = Mode::Home;
+                            photo_frames = 0;
+                            settings_dirty = true;
+                            gesture = crate::viewer::Gesture::new();
+                            info!("render: {:?} mode", mode);
+                        }
                         Some(overlay::Action::PlayPause) => crate::music::command(crate::music::Command::PlayPause),
                         Some(overlay::Action::Next) => crate::music::command(crate::music::Command::Next),
                         Some(overlay::Action::Previous) => crate::music::command(crate::music::Command::Previous),
@@ -1381,7 +1542,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                     };
                 }
                 Outcome::LongPress => {
-                    mode = Mode::Settings;
+                    mode = Mode::Home;
                     photo_frames = 0;
                     settings_dirty = true;
                     swallow_touch = true;

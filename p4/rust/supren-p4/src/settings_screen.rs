@@ -17,7 +17,6 @@ pub enum Action {
     None,
     Done,
     Status,
-    Games,
 }
 
 fn model(pressed: Option<Target>) -> Model {
@@ -70,7 +69,6 @@ pub async fn apply(action: settings::Action) -> Action {
         Hit::GbaFit(value) => update_and_queue_hardware_settings(|s| s.gba_fit = u8::from(value)).await,
         Hit::Done => return Action::Done,
         Hit::Status => return Action::Status,
-        Hit::Games => return Action::Games,
         _ => return Action::None,
     };
     if result.is_err() {

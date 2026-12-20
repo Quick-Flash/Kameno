@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Settings: brightness, volume, photo time, start screen, GBA picture
-//! size; and the way to the games and the status screen.
+//! size; and the way to the status screen.
 
 use crate::fonts::LABEL;
 use crate::widgets::{self, Kind, theme};
@@ -33,8 +33,8 @@ pub enum Target {
     StartStatus,
     GbaLarge,
     GbaFit,
-    Games,
     Status,
+    /// The back button.
     Done,
 }
 
@@ -48,8 +48,8 @@ pub enum Action {
     SlideStep(bool),
     StartInPhotos(bool),
     GbaFit(bool),
-    Games,
     Status,
+    /// Back to Home.
     Done,
 }
 
@@ -81,13 +81,12 @@ fn target_rect(t: Target) -> Rect {
         Target::StartStatus => widgets::segment(widgets::setting_control(row(3), 340), 2, 1),
         Target::GbaLarge => widgets::segment(widgets::setting_control(row(4), 340), 2, 0),
         Target::GbaFit => widgets::segment(widgets::setting_control(row(4), 340), 2, 1),
-        Target::Status => Rect::new(40, 506, 220, 64),
-        Target::Games => Rect::new(552, 506, 220, 64),
-        Target::Done => Rect::new(784, 506, 200, 64),
+        Target::Status => Rect::new(40, 506, 260, 64),
+        Target::Done => widgets::BACK,
     }
 }
 
-const TARGETS: [Target; 11] = [
+const TARGETS: [Target; 10] = [
     Target::Brightness,
     Target::Volume,
     Target::SlideLess,
@@ -96,7 +95,6 @@ const TARGETS: [Target; 11] = [
     Target::StartStatus,
     Target::GbaLarge,
     Target::GbaFit,
-    Target::Games,
     Target::Status,
     Target::Done,
 ];
@@ -105,8 +103,7 @@ const TARGETS: [Target; 11] = [
 pub const SLIDE_STEPS: [u16; 9] = [2, 4, 8, 15, 30, 60, 300, 900, 3600];
 
 pub fn draw(c: &mut Canvas<'_>, m: &Model) {
-    widgets::background(c);
-    widgets::header(c, "Settings", "Saved on the frame as you change them");
+    widgets::top_bar(c, "Settings", "Saved on the frame as you change them", m.pressed == Some(Target::Done));
     widgets::card(c, CARD);
     for i in 1..5 {
         c.fill_rect(Rect::new(CARD.x + 24, row(i).y, CARD.w - 48, 1), theme::LINE);
@@ -138,9 +135,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
     widgets::setting_label(c, row(4), "GBA picture", "Under the controls, or between");
     widgets::segments(c, widgets::setting_control(row(4), 340), &["Large", "Fit"], if m.gba_fit { 1 } else { 0 });
 
-    widgets::button(c, target_rect(Target::Status), "Status", Kind::Quiet, m.pressed == Some(Target::Status));
-    widgets::button(c, target_rect(Target::Games), "Games", Kind::Normal, m.pressed == Some(Target::Games));
-    widgets::button(c, target_rect(Target::Done), "Done", Kind::Primary, m.pressed == Some(Target::Done));
+    widgets::button(c, target_rect(Target::Status), "Frame status", Kind::Quiet, m.pressed == Some(Target::Status));
 }
 
 /// The control at (x, y).
@@ -164,7 +159,6 @@ pub fn hit(m: &Model, x: i32, y: i32) -> Option<Action> {
         Target::StartStatus => Action::StartInPhotos(false),
         Target::GbaLarge => Action::GbaFit(false),
         Target::GbaFit => Action::GbaFit(true),
-        Target::Games => Action::Games,
         Target::Status => Action::Status,
         Target::Done => Action::Done,
     })
@@ -255,8 +249,8 @@ mod tests {
         let b = target_rect(Target::Brightness);
         assert_eq!(hit(&m, b.x, b.y + b.h / 2), Some(Action::Brightness(5)));
         assert_eq!(hit(&m, b.right(), b.y + b.h / 2), Some(Action::Brightness(100)));
-        let (x, y) = target_rect(Target::Games).center();
-        assert_eq!(hit(&m, x, y), Some(Action::Games));
+        let (x, y) = target_rect(Target::Done).center();
+        assert_eq!(hit(&m, x, y), Some(Action::Done));
         let (x, y) = target_rect(Target::StartStatus).center();
         assert_eq!(hit(&m, x, y), Some(Action::StartInPhotos(false)));
         let (x, y) = target_rect(Target::StartPhotos).center();

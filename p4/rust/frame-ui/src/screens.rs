@@ -6,7 +6,9 @@
 //! to draw and to hit-test, and `draw`/`hit` functions.
 
 pub mod gamepad;
+pub mod home;
 pub mod library;
 pub mod overlay;
+pub mod scores;
 pub mod settings;
 pub mod status;

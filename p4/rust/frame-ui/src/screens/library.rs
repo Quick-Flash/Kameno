@@ -80,7 +80,7 @@ fn rect(t: Target) -> Rect {
         Target::Game(i) => tile(i),
         Target::Up => Rect::new(904, 128, 80, 172),
         Target::Down => Rect::new(904, 316, 80, 172),
-        Target::Back => Rect::new(40, 512, 200, 64),
+        Target::Back => widgets::BACK,
         Target::Resume => Rect::new(704, 512, 280, 64),
     }
 }
@@ -102,8 +102,7 @@ fn targets<'a>(m: &'a Model<'a>) -> impl Iterator<Item = Target> + 'a {
 }
 
 pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
-    widgets::background(c);
-    widgets::header(c, "Games", "Tap a game to play it");
+    widgets::top_bar(c, "Games", "Tap a game to play it", m.pressed == Some(Target::Back));
     widgets::segments(
         c,
         TABS,
@@ -172,7 +171,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
                 };
                 c.triangle(tri, theme::TEXT);
             }
-            Target::Back => widgets::button(c, rect(t), "Back", Kind::Quiet, pressed),
+            Target::Back => {}
             Target::Resume => widgets::button(c, rect(t), "Resume game", Kind::Primary, pressed),
             Target::Tab(_) => {}
         }

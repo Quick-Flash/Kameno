@@ -35,6 +35,11 @@ use crate::board::EspError;
 #[path = "es8311.rs"]
 mod es8311;
 
+/// Power the codec down before a deep sleep.
+pub fn suspend_codec() {
+    es8311::suspend();
+}
+
 const ESP_ERR_INVALID_ARG: i32 = 0x102;
 const ESP_ERR_INVALID_STATE: i32 = 0x103;
 

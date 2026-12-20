@@ -145,7 +145,7 @@ pub fn draw(c: &mut Canvas<'_>, visible: bool, held: u8) {
 
 /// Draw the normal controls and, for GBA games, the optional L/R shoulder zones.
 pub fn draw_with_shoulders(c: &mut Canvas<'_>, visible: bool, held: u16, shoulders: bool) {
-    pill(c, PHOTOS, "Photos", false);
+    pill(c, PHOTOS, "Home", false);
     pill(c, GAMES, "Games", false);
     pill(c, HIDE, if visible { "Hide" } else { "Controls" }, false);
     if !visible {

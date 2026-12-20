@@ -626,6 +626,69 @@ host speaks its SDIO transport and RPC directly.
 **Milestone:** a signed build sent over Wi-Fi from the PC installs itself.
 ✅ 2026-12-18. The phone app (tested first in an Android emulator) comes after.
 
+### 13. Music
+
+MP3s in `/MUSIC` play while no game is on screen (photos, menus, a paused
+game). Decoder: `nanomp3-core` (no_std, no allocation, no libm).
+
+- [x] Player (`music.rs`): a reader task lists `/MUSIC` (new `Tracks` card
+  request) and keeps a 128 KiB ring of the track filled with `read_into`;
+  the emulator task decodes from it while it waits for a game and drops
+  it when one starts (the position is kept). All buffers in PSRAM,
+  allocated once. Any rate, mono or stereo; global volume applies.
+  ✅ 2026-12-19: 44.1 kHz stereo, 22.05 kHz mono and 48 kHz tracks each
+  played their exact length and moved on; a Game Boy ROM uploaded
+  mid-track took the speaker back at its rate (53.6 fps); stack peaks
+  core 0 38.6K/55.8K, core 1 38.2K/73.7K.
+- [x] `.mp3` uploads from the web page go to `/MUSIC` and rescan the list.
+- [x] Companion app: send MP3s (a Music section next to Games); list and
+  delete them too.
+- [x] SD driver: PSRAM buffers need 128-byte alignment for 32-block reads
+  (64 overran the DMA ring and the card timed out until reset).
+- [x] Photo screen: a tap shows music controls along the top (previous,
+  play/pause, next, track name) and volume and brightness sliders on the right;
+  they hide after 8 s or on another tap (`frame_ui::screens::overlay`).
+- [ ] [HUMAN] Tap test on the board: controls, slider, auto-hide.
+
+### 14. Home screen, restyle, score keeper
+
+- [x] Shared top bar with a round back button (`widgets::top_bar`); Settings,
+  Games and Status use it. Gradients are dithered (no banding).
+- [x] Home (`screens::home`): Photos, Games, Scores and Settings tiles and a
+  music card. A long press on a photo, the photo overlay's house button,
+  the game menu's "Home" pill and every back button lead here.
+- [x] Scores (`screens::scores`): a setup screen first (2-8 players, add and
+  remove, names from an on-screen keyboard, turn timer), then +/- by 1, 5
+  or 10, rounds table, undo (64 steps), turn timer counting up or down from
+  30 s, 1 or 2 min, new game on a second tap (keeps the players). Kept in
+  PSRAM, lost at power-off.
+- [ ] [HUMAN] Try Home and Scores on the board.
+
+### 15. Low battery
+
+The cell on J4 reaches GPIO20 (ADC1 channel 4) through a 200K/100K divider
+(R92/R93). The charger's STAT only drives its LED, so charging isn't
+visible. With no cell it reads the charger's output (~4.19 V), so a frame
+on USB alone never sleeps; under 2.5 V counts as no reading.
+
+- [x] `platform::battery`: averaged, curve-calibrated reading; 4188 mV on USB.
+- [x] Home shows the level, and "Battery low" under 3.45 V.
+- [x] Under 3.2 V for three readings 10 s apart: a "Battery low" screen, then
+  backlight, LCD, touch, amp and C6 held off, codec powered down, SD power
+  cut, and deep sleep. It wakes every 5 min and sleeps again unless the cell
+  is over 3.5 V (3.3 V at a cold boot). Costs 5.4 KB of internal RAM for the
+  sleep entry code. Board-tested with a forced flat reading
+  (`KAMENO_TEST_BATTERY_OFF=1`): ✅ 2026-12-19 screen dark while asleep,
+  woke after 5 min, touch, codec and Wi-Fi back.
+  - Backlight off is BL_CTRL **high** (it feeds the LED boost's feedback;
+    the AP3032's EN is tied on).
+  - Chip v3 keeps pad holds in `LP_SYS.pad_rtc_hold_ctrl0/1`; esp-hal's
+    `set_pad_hold` writes the v1 HP_SYS registers, which deep sleep powers
+    off. PMU "hold all HP pads" froze the boot pads: no wake.
+  - Not switchable: the charger LED, the 5 V boost, the panel rails. A true
+    off needs a latching power switch (hardware).
+- [ ] [HUMAN] With a battery: check the level reads sensibly and drops as it runs.
+
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.
 2. ~~Hardware JPEG decode driver.~~ Done 2026-12-10: ~65 ms per 2 MP photo
@@ -652,26 +715,3 @@ host speaks its SDIO transport and RPC directly.
 - Waveshare 7B docs: <https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B>
 - Waveshare 7B BSP: <https://components.espressif.com/components/waveshare/esp32_p4_wifi6_touch_lcd_7b>
 - Phase 0 results: `docs/esp32p4-port-plan.md`
-### 13. Music
-
-MP3s in `/MUSIC` play while no game is on screen (photos, menus, a paused
-game). Decoder: `nanomp3-core` (no_std, no allocation, no libm).
-
-- [x] Player (`music.rs`): a reader task lists `/MUSIC` (new `Tracks` card
-  request) and keeps a 128 KiB ring of the track filled with `read_into`;
-  the emulator task decodes from it while it waits for a game and drops
-  it when one starts (the position is kept). All buffers in PSRAM,
-  allocated once. Any rate, mono or stereo; global volume applies.
-  ✅ 2026-12-19: 44.1 kHz stereo, 22.05 kHz mono and 48 kHz tracks each
-  played their exact length and moved on; a Game Boy ROM uploaded
-  mid-track took the speaker back at its rate (53.6 fps); stack peaks
-  core 0 38.6K/55.8K, core 1 38.2K/73.7K.
-- [x] `.mp3` uploads from the web page go to `/MUSIC` and rescan the list.
-- [ ] Companion app: send MP3s (a Music section next to Games).
-- [x] SD driver: PSRAM buffers need 128-byte alignment for 32-block reads
-  (64 overran the DMA ring and the card timed out until reset).
-- [x] Photo screen: a tap shows music controls along the top (previous,
-  play/pause, next, track name) and volume and brightness sliders on the right;
-  they hide after 8 s or on another tap (`frame_ui::screens::overlay`).
-- [ ] [HUMAN] Tap test on the board: controls, slider, auto-hide.
-
