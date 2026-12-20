@@ -10,7 +10,7 @@
 //! - Placement: two CPU-bound `spinner` tasks run 10 s on / 10 s off and
 //!   count which core polls them, showing load spreading across workers.
 //!
-//! Probe tasks release their boot pin (as Supren tasks do), so the fork
+//! Probe tasks release their boot pin (as Kameno tasks do), so the fork
 //! may place and steal them on either core.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Speaker output with `platform-idf`'s `audio` interface: interleaved
+//! Speaker output with `platform-idf` (ESP-IDF build, branch crowpanel-idf)'s `audio` interface: interleaved
 //! 16-bit stereo PCM to the ES8311 codec (`es8311`) and NS4150B amplifier.
 //!
 //! I2S0 is the master (BCLK 12, WS 10, DOUT 9, MCLK 13 = 256 x fs), Philips

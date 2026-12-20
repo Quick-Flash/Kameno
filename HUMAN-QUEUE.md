@@ -43,7 +43,7 @@ target has failed on the lead after every cheap fix. Your call:**
   task, and the "Later" list has no tasks yet (no tag, no done-when).
   If you want me to go on meanwhile, name one and I'll write it up as a
   task and start. Scoped 7 (no-panic prover on RISC-V): the P4 firmware
-  uses only 10 `#[no_panic]` functions (supren-math, supren-protocol),
+  uses only 10 `#[no_panic]` functions (kameno-math, kameno-protocol),
   already proven on ARM, and no Kameno P4 path is in panic-policy.toml.
   The port only pays off once you opt P4 code into the policy: your call.
 - "Later" list, item by item: 1 (PPA blend, GBA JIT) and 2 (hardware

@@ -157,14 +157,14 @@ reduced cases, not broad speculative mapper rewrites.
 
 Blocked until required independent CPU case passes and configured mapper suite
 is sanitizer-clean, with reviewed/pinned source fixes and regenerated C
-expectations. Then create `supren/crates/supren-nes` and thin `nes_reference`
+expectations. Then create `supren/crates/kameno-nes` and thin `nes_reference`
 binary, preserve core CPU/PPU/APU and mapper behavior, and run
 `cargo xtask emulator-accept --console nes` in debug/release. No source-choice,
 license, mapper scope, or hardware accuracy decision belongs to unattended port.
 
 ## Running the checks
 
-**Trace baseline** (regression gate for any `supren-nes` change; behavior must
+**Trace baseline** (regression gate for any `kameno-nes` change; behavior must
 not change):
 
 ```sh
@@ -181,9 +181,9 @@ hashes still match, and `c3f75d4^` passes 17/17. The baseline file holds the
 digests of every trace and serial output at `f48c314`. The override is needed
 because the workspace release profile uses `immediate-abort`, which host
 builds can't link. The run only exercises mappers 0, 1, 2, 3, 4, 7 and 9, so
-mapper changes also need `cargo test -p supren-nes` (mapper tests plus the
+mapper changes also need `cargo test -p kameno-nes` (mapper tests plus the
 mapper 31/51/69/142 host tests) and
-`cargo check -p supren-nes --no-default-features --features mapper0,mapper1,mapper2,mapper3,mapper4,mapper7,mapper9 --all-targets`
+`cargo check -p kameno-nes --no-default-features --features mapper0,mapper1,mapper2,mapper3,mapper4,mapper7,mapper9 --all-targets`
 (the firmware's mapper subset).
 
 **Cortex-M33 cost.** `cargo xtask nes-m33-bench` (needs the Python `capstone`

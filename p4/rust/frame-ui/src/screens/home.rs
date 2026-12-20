@@ -13,11 +13,14 @@ use crate::{Canvas, Color, Rect, rgb};
 pub enum App {
     Photos,
     Games,
+    Recipes,
     Scores,
+    /// The round button top right, not a tile.
     Settings,
 }
 
-const APPS: [App; 4] = [App::Photos, App::Games, App::Scores, App::Settings];
+/// The tiles.
+const APPS: [App; 4] = [App::Photos, App::Games, App::Recipes, App::Scores];
 
 /// What the screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +47,7 @@ const GAP: i32 = 20;
 const PLAYER: Rect = Rect::new(40, 452, 944, 116);
 const PLAY: (i32, i32) = (838, 510);
 const NEXT: (i32, i32) = (928, 510);
+const SETTINGS: (i32, i32) = (946, 62);
 
 fn tile(i: usize) -> Rect {
     let w = (944 - 3 * GAP) / 4;
@@ -56,6 +60,7 @@ fn button(center: (i32, i32)) -> Rect {
 
 fn rect(t: Target) -> Rect {
     match t {
+        Target::App(App::Settings) => button(SETTINGS),
         Target::App(app) => tile(APPS.iter().position(|&a| a == app).unwrap_or(0)),
         Target::PlayPause => button(PLAY),
         Target::Next => button(NEXT),
@@ -67,6 +72,7 @@ fn color(app: App) -> Color {
     match app {
         App::Photos => rgb(56, 190, 214),
         App::Games => rgb(232, 88, 96),
+        App::Recipes => rgb(96, 196, 112),
         App::Scores => rgb(244, 178, 64),
         App::Settings => rgb(132, 120, 232),
     }
@@ -76,6 +82,7 @@ fn name(app: App) -> &'static str {
     match app {
         App::Photos => "Photos",
         App::Games => "Games",
+        App::Recipes => "Recipes",
         App::Scores => "Scores",
         App::Settings => "Settings",
     }
@@ -85,6 +92,9 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::background(c);
     c.text(&TITLE, 40, 70, theme::TEXT, "Kameno");
     c.text_fit(&SMALL, 42, 102, 600, theme::MUTED, m.subtitle);
+    let settings = m.pressed == Some(Target::App(App::Settings));
+    c.circle(SETTINGS.0, SETTINGS.1, 36, if settings { theme::CARD_HI } else { theme::CARD }, 255);
+    icon(c, App::Settings, SETTINGS, theme::MUTED);
 
     for (i, app) in APPS.into_iter().enumerate() {
         let r = tile(i);
@@ -156,13 +166,22 @@ fn icon(c: &mut Canvas<'_>, app: App, (cx, cy): (i32, i32), color: Color) {
             c.round_rect(Rect::new(cx + 13, cy + 6, 20, 22), 4, color, 255);
             c.circle(cx, cy - 36, 5, color, 255);
         }
+        App::Recipes => {
+            // A pot: lid knob, lid, body, two handles, steam.
+            c.circle(cx, cy - 22, 5, color, 255);
+            c.round_rect(Rect::new(cx - 32, cy - 16, 64, 7), 3, color, 255);
+            c.round_rect(Rect::new(cx - 28, cy - 6, 56, 34), 8, color, 255);
+            c.round_rect(Rect::new(cx - 40, cy - 2, 14, 6), 3, color, 255);
+            c.round_rect(Rect::new(cx + 26, cy - 2, 14, 6), 3, color, 255);
+            c.fill_rect(Rect::new(cx - 20, cy + 4, 40, 3), theme::CARD);
+        }
         App::Settings => {
-            // Three sliders.
-            for (i, knob) in [12, -10, 4].into_iter().enumerate() {
-                let ly = cy - 20 + i as i32 * 20;
-                c.round_rect(Rect::new(cx - 32, ly - 2, 64, 5), 2, color, 255);
-                c.circle(cx + knob, ly, 8, color, 255);
-                c.circle(cx + knob, ly, 3, theme::CARD, 255);
+            // Three small sliders.
+            for (i, knob) in [7, -6, 2].into_iter().enumerate() {
+                let ly = cy - 12 + i as i32 * 12;
+                c.round_rect(Rect::new(cx - 18, ly - 1, 36, 3), 1, color, 255);
+                c.circle(cx + knob, ly, 5, color, 255);
+                c.circle(cx + knob, ly, 2, theme::CARD, 255);
             }
         }
     }
@@ -179,6 +198,7 @@ fn music_note(c: &mut Canvas<'_>, (cx, cy): (i32, i32), color: Color) {
 /// The control at (x, y); the player's buttons only when there is music.
 pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
     APPS.into_iter()
+        .chain([App::Settings])
         .map(Target::App)
         .chain([Target::PlayPause, Target::Next].into_iter().filter(|_| m.music != Music::Empty))
         .find(|&t| rect(t).contains(x, y))
@@ -190,7 +210,7 @@ mod tests {
 
     fn model(music: Music) -> Model<'static> {
         Model {
-            details: ["7 photos", "12 games", "Board games", "Screen and sound"],
+            details: ["7 photos", "12 games", "5 recipes", "Board games"],
             subtitle: "Wi-Fi: home network   10.0.0.175",
             music,
             title: "Clair de lune - Claude Debussy",
@@ -211,7 +231,8 @@ mod tests {
     fn taps() {
         let m = model(Music::Paused);
         let (x, y) = tile(2).center();
-        assert_eq!(target(&m, x, y), Some(Target::App(App::Scores)));
+        assert_eq!(target(&m, x, y), Some(Target::App(App::Recipes)));
+        assert_eq!(target(&m, SETTINGS.0, SETTINGS.1), Some(Target::App(App::Settings)));
         assert_eq!(target(&m, PLAY.0, PLAY.1), Some(Target::PlayPause));
         assert_eq!(target(&model(Music::Empty), PLAY.0, PLAY.1), None);
         assert_eq!(target(&m, 512, 20), None);

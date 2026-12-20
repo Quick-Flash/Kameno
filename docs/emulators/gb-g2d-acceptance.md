@@ -39,7 +39,7 @@ The changes are limited to the previously justified rules:
   the relative read/write timing independently exercised by Mooneye and
   Blargg's bounded synchronization loop.
 
-These are reference-only changes. C is never linked into `supren-gb`.
+These are reference-only changes. C is never linked into `kameno-gb`.
 The patch keeps the native pixel algorithm, native color precision and APU
 unchanged. The pure Rust production core was not modified during G2d.
 
@@ -90,8 +90,8 @@ python -B tools/emulators/gb-corrections.py --sanitize-references --candidate ta
 $env:CARGO_PROFILE_TEST_OPT_LEVEL = '3'
 $env:CARGO_PROFILE_TEST_DEBUG_ASSERTIONS = 'true'
 $env:CARGO_PROFILE_RELEASE_PANIC = 'abort'
-cargo test -p supren-gb --lib --locked --offline
-cargo test -p supren-gb --lib --release --locked --offline
+cargo test -p kameno-gb --lib --locked --offline
+cargo test -p kameno-gb --lib --release --locked --offline
 python -B tools/emulators/sm83.py test
 python -B tools/emulators/mooneye.py target/release/gb_reference.exe
 ```

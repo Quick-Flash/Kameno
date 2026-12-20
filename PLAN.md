@@ -97,7 +97,7 @@ Ways to keep token use down:
 - The C boundary is already narrow. About 1,500 lines of C sit behind
   `p4/firmware/components/supren_shim/include/supren_board.h`, with Rust
   bindings in `p4/rust/platform-idf/src/board.rs`. Everything above it is
-  Rust: `supren-p4`, `frame-ui`, the emulators, protocol and settings.
+  Rust: `kameno-app`, `frame-ui`, the emulators, protocol and settings.
 - `spikes/p4-hello` is an esp-hal 1.2.2 + esp-rtos template (already has
   `esp-bootloader-esp-idf`) that has not run on hardware.
 - State on 2026-12-10: no git host remote (only `supren`, fetch only, and
@@ -113,10 +113,9 @@ Ways to keep token use down:
    ESP32-C6) is acceptable to ship it sooner than a pure-Rust port.
 3. **Repository:** all of this work happens in this repository (Kameno),
    on `main`.
-4. **Names:** crate, component and file names still say `supren`
-   (`supren-p4`, `supren_shim`, `supren_p4.signed.bin`, `SUPREN.BIN`). They
-   are renamed during the restructure below. Shared crates
-   (`supren-protocol`, `supren-core`, ...) keep their names for now.
+4. **Names:** renamed from `supren` to `kameno` on 2026-12-19 (crates,
+   files, env vars, the staged `KAMENO.BIN`), except the update signature
+   domain `supren-p4 update v1`, which frames verify against.
 5. **Pure Rust is the target.** No FreeRTOS and no ESP-IDF in the running
    firmware: esp-hal, Embassy and our own code only. C from Espressif
    libraries is allowed only as a stopgap for a driver we can't write yet,
@@ -212,7 +211,7 @@ tier tag and a **done when** check.
 ### 3. Executor and platform layer (`platform-p4`, replaces `platform-idf`)
 - [x] `[lead]` Decide between our SMP executor fork on bare esp-hal and
   esp-rtos (Rust, not FreeRTOS; the spike uses it). **Decided: our fork on
-  bare esp-hal.** `supren-p4` tasks move between cores
+  bare esp-hal.** `kameno-app` tasks move between cores
   (`release_boot_pin`, `new_for_core`) and esp-rtos's embassy executor is
   one per core, so it can't run them. esp-rtos stays only in the spike.
 - [x] `[lead]` `__pender` and cross-core wake through esp-hal software
@@ -220,9 +219,9 @@ tier tag and a **done when** check.
   RP2350).
 - [x] `[sonnet]` embassy-time driver on SYSTIMER, esp-hal critical
   section, `mcycle` cycle counter, heap in PSRAM.
-- [x] `[sonnet]` Port `sched_probe` (`p4/rust/supren-p4/src/sched_probe.rs`)
+- [x] `[sonnet]` Port `sched_probe` (`p4/rust/kameno-app/src/sched_probe.rs`)
   so it runs on `platform-p4`. Done when: it builds and prints its report.
-- [x] `[lead]` Keep the module interface of `board.rs` so `supren-p4`
+- [x] `[lead]` Keep the module interface of `board.rs` so `kameno-app`
   barely changes. Define the interface, then `[sonnet]` fills in modules.
 - [x] `[lead]` Drop the `offload` FreeRTOS thread. Use async DMA drivers,
   or a dedicated executor where blocking can't be avoided.
@@ -450,7 +449,7 @@ restarts the stream when TX goes idle. Listening check queued for the human.
   stall again). Tried: restarting with 3/4 of the ring (9 underruns but
   59.48 fps and GBC worse; reverted). Open: deeper ring (latency) vs
   translating on the idle core vs accepting; asked in HUMAN-QUEUE.md.
-  PICO-8 Celeste 400 m (jumped there with `SUPREN_PICO8_EXEC`): slowdown
+  PICO-8 Celeste 400 m (jumped there with `KAMENO_PICO8_EXEC`): slowdown
   and crackle came from the PPA refusing a 608 px picture (19/16 scale
   overhangs), so every frame was scaled on the CPU. Now 18/16 (576 px):
   29.9-30 fps.
@@ -501,13 +500,13 @@ Dropped (2026-12-19): no camera on the frame.
 Goal: a CI build reaches the frame without a PC. CI
 (`.github/workflows/ci.yml`) already publishes a `build-N` prerelease per
 push to `main`, with `kameno-update.bin` signed by the key in the
-`KAMENO_UPDATE_KEY` secret (private copy: `~/.config/supren/p4-update.key`;
+`KAMENO_UPDATE_KEY` secret (private copy: `~/.config/kameno/p4-update.key`;
 public half in `app-image/src/update_key.rs`). The app side (upload,
 `app_image::Verifier`, staging in `/UPDATE`, `update::after_boot`) is
-supren-p4 and already runs on `main`; the platform hooks in
+kameno-app and already runs on `main`; the platform hooks in
 `platform-p4/src/ota.rs` are stubs, and there is no Rust rescue app yet.
 Design as the IDF build (`docs/esp32p4-port-plan.md`, "Wireless firmware
-updates"): a rescue app in the factory slot installs `/UPDATE/SUPREN.BIN`
+updates"): a rescue app in the factory slot installs `/UPDATE/KAMENO.BIN`
 into `ota_0`.
 
 - [x] `[lead]` Flash layout: factory = rescue (1 MiB at `0x10000`),
@@ -536,7 +535,7 @@ staged file. An unsigned image is refused at upload ("Unsigned"). The
 flash driver is shared between settings and OTA (`storage::with_flash`,
 a spin flag, not a critical section). Rescue is 335 KiB of its 1 MiB.
 - [x] `[sonnet]` Phone upload over USB-C OTG to the board's USB port: the
-  supren-p4 upload request over the USB-Serial-JTAG protocol link, plus an
+  kameno-app upload request over the USB-Serial-JTAG protocol link, plus an
   Android sender (small app, or a web page if Android Chrome's Web Serial
   or WebUSB reaches USB-Serial-JTAG: check first). Done when: a phone sends
   a release file and the frame installs it.
@@ -582,7 +581,7 @@ host speaks its SDIO transport and RPC directly.
   existing `TcpListener`/`TcpStream` API, so the protocol (port 5155) and
   the upload page (port 80) run unchanged.
 - [x] Join the home network (credentials at build time for now:
-  `SUPREN_WIFI_SSID`, `SUPREN_WIFI_PASSWORD`), get a lease.
+  `KAMENO_WIFI_SSID`, `KAMENO_WIFI_PASSWORD`), get a lease.
   ✅ 2026-12-18: associated in ~3 s, DHCP lease ~8 s later.
 - [x] From the PC: `protocol_ping.py tcp:<IP> upload kameno-update.bin`
   stages the signed build; the frame installs it and boots it.
@@ -672,7 +671,7 @@ game). Decoder: `nanomp3-core` (no_std, no allocation, no libm).
 - [x] Scores: a set number of rounds (1-40, or open-ended): the table lays
   out every round to fill in, the game starts on it, and "Next round" stops
   at the last; the leader's total shows in their colour.
-- [ ] [HUMAN] Try Home and Scores on the board.
+- [x] [HUMAN] Try Home and Scores on the board. ✅ 2026-12-19 "works well".
 
 ### 15. Low battery
 
@@ -699,6 +698,27 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
     off needs a latching power switch (hardware).
 - [ ] [HUMAN] With a battery: check the level reads sensibly and drops as it runs.
 
+### 16. Batch of 2026-12-19: big photos, Wi-Fi setup, recipes, cleanup
+
+- [x] Big photos: over the JPEG engine's 12.6 MP limit they decode in
+      software at 1/2, 1/4 or 1/8 size (`scaled-jpeg`, reduced IDCT),
+      the largest that still covers the screen. 5152x3864 at 1/4: ~4.5 s.
+- [x] Wi-Fi from the app or the upload page (`POST /wifi`, saved in flash);
+      build-time credentials only as a development default. No address in
+      45 s: restart as the access point; nobody there in 10 min: retry.
+      A restart from core 1 goes through the RTC watchdog (esp-hal's reset
+      stalls core 1 first on the P4, so core 1 could not restart).
+- [x] esp-println unused-dependency warning.
+- [x] Core-0 stack: the game list moved to PSRAM; 60 KiB again (was 49 KiB).
+- [x] Recipes: `.txt` files in `/RECIPES` (app tab, upload page); list,
+      ingredients beside one step at a time, a timer from a step's time.
+- [x] Deleted the ESP-IDF build (`p4/firmware`, `p4/rescue`, `build.sh`,
+      `env.sh`, `platform-idf`, `supren-rescue`); it stays on `crowpanel-idf`.
+- [x] Pruned the inherited RP2350 radio code; renamed the `supren` crates
+      and names to `kameno` (the rescue app must match: `KAMENO.BIN`).
+- [ ] [HUMAN] Recipes on the board: open one, step through, run a timer.
+- [ ] [HUMAN] Install the new app: Settings, "Frame Wi-Fi"; Recipes tab.
+
 ### Later, roughly by value
 1. PPA blend/fill (register level); GBA JIT.
 2. ~~Hardware JPEG decode driver.~~ Done 2026-12-10: ~65 ms per 2 MP photo
@@ -710,13 +730,21 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
    over the LAN with the same upload request, so the frame needs no TLS;
    the frame checking GitHub itself (HTTPS on the device) comes after.
 4. ~~Rescue app and OTA in Rust.~~ Now step 11.
-5. Delete `p4/firmware` (ESP-IDF, FreeRTOS, the C shim) and
-   `platform-idf` once `platform-p4` covers them. Prune the inherited
-   RP2350 radio code; rename the remaining `supren` crates and files.
+5. ~~Delete `p4/firmware` and `platform-idf`.~~ Done (step 16); the
+   radio code and renames remain there.
 6. Replace the C in the "C still in use" table (ESP-Hosted, then the
    bootloader).
 7. Port the no-panic prover to RISC-V so it covers the whole firmware.
-8. New apps: recipe helper and more.
+8. New apps: ~~recipe helper~~ (step 16) and more. Recipes: a sound when
+   the timer ends (the speaker belongs to the music player and emulators).
+9. Battery: tell USB-only (no cell) and charging apart from a full cell,
+   e.g. a reading that stays over 4.15 V and never drops; show a plug
+   instead of "100%".
+10. esp-hal: on chip v3 `set_pad_hold` writes the v1 HP_SYS registers (lost
+    in deep sleep); fix it in `vendor/esp-hal` (LP_SYS `pad_rtc_hold_ctrl`)
+    and report upstream. `platform::battery` works around it.
+11. Emulator full speed (step 9's open item; GBA is the slow one).
+12. BLE: gamepads, and setting the frame up from a phone (step 12).
 
 ## Sources
 

@@ -1,8 +1,5 @@
 /target
-supren.uf2
-memory.map
-# Blender save backups
-*.blend1
+__pycache__/
 
 # Factory flash dumps
 p4-backup/*.bin

@@ -43,7 +43,7 @@ These are x86_64 test sizes, not RP2350 budgets. No optimization in G1.
 ## G1 — import standalone mechanical Rust library
 
 Prerequisite: GB C check and sanitizer command pass; translator available at
-recorded version. Scope: `supren/crates/supren-gb/**`, root `Cargo.toml` workspace
+recorded version. Scope: `supren/crates/kameno-gb/**`, root `Cargo.toml` workspace
 membership and `Cargo.lock` only. Harness/vendor/fixtures/goldens remain frozen.
 
 1. Run GB C check, sanitizer and translation commands from README.
@@ -52,7 +52,7 @@ membership and `Cargo.lock` only. Harness/vendor/fixtures/goldens remain frozen.
    `src/vendor/emulators/walnut/examples/sdl2/minigb_apu/minigb_apu.rs`.
    Generated `lib.rs` currently contains only APU module: copying that file
    alone does **not** create GB library.
-3. Create workspace crate `supren-gb`, library `src/lib.rs`, translated core
+3. Create workspace crate `kameno-gb`, library `src/lib.rs`, translated core
    `src/core.rs`, APU `src/apu.rs`, host binary `src/bin/gb_reference.rs`.
    Preserve generated structs, unions, bitfields, arithmetic and control flow.
    Initial `c2rust-bitfields = "=0.22.1"` dependency is allowed and required.
@@ -92,11 +92,10 @@ claim full console correctness or safe Rust; G2 below validates system behavior.
 
 After G1, the library was marked `#![no_std]`. Removed unused C host-runtime declarations and replaced the translated `memcpy`/`memset` calls with equivalent `core::ptr` operations. Host runner remains std-based and separate from the library.
 
-- `cargo check -p supren-gb --lib`: passes with `#![no_std]`; normal dependencies contain only Rust `c2rust-bitfields`.
+- `cargo check -p kameno-gb --lib`: passes with `#![no_std]`; normal dependencies contain only Rust `c2rust-bitfields`.
 - GB crate contains only Rust source. Target release `rlib` references the Rust audio callbacks, Rust core/bitfield methods, panic hooks, and `__aeabi_memclr*` compiler builtins; no libc functions. The temporary no_std link probe resolves them.
-- `cargo check --target thumbv8m.main-none-eabihf -p supren-gb --lib` and `cargo build --target thumbv8m.main-none-eabihf -p supren-gb --lib`: pass. Enabled the dependency's `no_std` feature and made `INT_FAST16_MAX` follow target `c_long` width; x86_64 remains unchanged.
-- `python3 tools/emulators/gb-no-std-link.py`: generates temporary bare-metal `no_std` binary referencing `gb_reset`, and links debug/release with Rust `audio_read`/`audio_write` stubs. Link-only; no firmware or device run.
-- `cargo test -p supren-gb --lib`: library tests pass. No host ABI size assertion: C layout sizes are host-ABI-specific and must not gate non-Linux hosts.
+- `cargo check --target thumbv8m.main-none-eabihf -p kameno-gb --lib` and `cargo build --target thumbv8m.main-none-eabihf -p kameno-gb --lib`: pass. Enabled the dependency's `no_std` feature and made `INT_FAST16_MAX` follow target `c_long` width; x86_64 remains unchanged.
+- `cargo test -p kameno-gb --lib`: library tests pass. No host ABI size assertion: C layout sizes are host-ABI-specific and must not gate non-Linux hosts.
 - `CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console gb`: re-run after conditional JR correction; 16/16 pass in debug and release, zero trace mismatches.
 - This proves library compilation only. Firmware link/callback integration, panic policy, and device execution remain pending. G2 and broader acceptance still precede integration.
 
@@ -145,11 +144,11 @@ the current Mooneye total.
   test profile and 500,000/500,000 pass in release. The environment override
   avoids the default test profile's multi-minute runtime; it changes code
   optimization only, not assertions or test logic.
-- `cargo test -p supren-gb --lib` passes with one ignored vector test. Removed
+- `cargo test -p kameno-gb --lib` passes with one ignored vector test. Removed
   Linux-only x86_64 C-layout size assertion; host ABI measurement must not gate
   tests on other platforms.
 - After JR correction, `cargo check --target thumbv8m.main-none-eabihf -p
-  supren-gb --lib` and `python3 tools/emulators/gb-no-std-link.py` pass; probe
+  kameno-gb --lib` and `python3 tools/emulators/gb-no-std-link.py` pass; probe
   links debug and release.
 - Reduced cause: `JR NZ` (`0x20`) with Z set skipped `__gb_read` for its operand,
   then advanced PC. Frozen Walnut C `__gb_step_cpu_x` at `vendor/emulators/walnut/walnut_cgb.h:8223` has same branch. RGBDS specifies this as a two-byte instruction, so Rust now reads its signed displacement on both taken and untaken paths. The same correction applies to `JR Z`, `JR NC`, and `JR C`; cycles and PC update remain conditional. Frozen C stays unchanged as original baseline.
@@ -250,7 +249,7 @@ never bypassed or replaced with invented test results.
    Expected nonzero result: four documented cases differ. The current driver
    stops after debug failures, before building release. Independently run
    `CARGO_PROFILE_RELEASE_PANIC=abort cargo build --locked --offline
-   --manifest-path supren/crates/supren-gb/Cargo.toml
+   --manifest-path supren/crates/kameno-gb/Cargo.toml
    --target-dir target/emulators/gb-rust --bin gb_reference --release`, then
    `cargo xtask emulator-check --console gb --candidate
    target/emulators/gb-rust/release/gb_reference`. Do not claim a profile passed
@@ -296,7 +295,7 @@ still failing. SM83 passes 500,000/500,000 in both profiles, taking about 37.5
 minutes debug and 43.4 minutes release on this host. The first checkpoints and
 exact commands are recorded in [the G2a diagnosis report](gb-g2-diagnosis.md).
 
-The later edition-2024 request was applied to `supren-gb` and its Rust link-probe
+The later edition-2024 request was applied to `kameno-gb` and its Rust link-probe
 template. All 15 first-party workspace members now use 2024. Both ordinary
 unit-test profiles pass; the rebuilt runners reproduce all 98 saved artifacts
 exactly, and Mooneye remains 23/25. The 500,000-vector gate was not rerun after
@@ -354,7 +353,7 @@ match exactly. This supersedes the earlier parallelization proposal; see
 ## G2c -- LCD/HALT deadlines and line phase (complete)
 
 Goal: repair the two reduced LCD-timing defects from G2a, without a PPU rewrite.
-Edit scope: LCD event scheduling in `supren/crates/supren-gb/src/core.rs`, focused
+Edit scope: LCD event scheduling in `supren/crates/kameno-gb/src/core.rs`, focused
 tests of the mapped core, this execution record, and
 `docs/emulators/gb-g2c-lcd-timing.md`. Scratch stays under
 `target/emulators/gb-diagnosis/`. Keep frozen sources, fixtures, expected
@@ -545,13 +544,13 @@ evidence, not outstanding import tasks.
 
 ## Gates
 
-Run these for any `supren-gb` change. Build the debug runner too
-(`cargo build -p supren-gb --bin gb_reference`) before the stop-cgb and
+Run these for any `kameno-gb` change. Build the debug runner too
+(`cargo build -p kameno-gb --bin gb_reference`) before the stop-cgb and
 corrections gates.
 
 | Command | Must report |
 | --- | --- |
-| `cargo test -p supren-gb --lib` and `--lib --release` | 0 failed |
+| `cargo test -p kameno-gb --lib` and `--lib --release` | 0 failed |
 | `python3 tools/emulators/sm83.py test` (after one-time `sm83.py fetch`) | 500,000 pass, both profiles |
 | `python3 -B tools/emulators/mooneye.py target/release/gb_reference` | 25/25 |
 | `python3 -B tools/emulators/gb-stop-cgb.py test --candidate target/debug/gb_reference --candidate target/release/gb_reference` | 11/11 per profile |

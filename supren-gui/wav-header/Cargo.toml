@@ -1,7 +1,0 @@
-[package]
-name = "wav-header"
-version = "0.1.0"
-license.workspace = true
-edition.workspace = true
-
-[dependencies]

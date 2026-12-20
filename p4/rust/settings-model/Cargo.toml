@@ -1,0 +1,9 @@
+[package]
+name = "kameno-settings-model"
+version = "0.1.0"
+description = "The settings schema a Kameno device describes over the protocol, and value conversion; used by the Kameno companion app"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+kameno-protocol = { path = "../kameno-protocol", features = ["alloc"] }

@@ -5,7 +5,7 @@
 param([switch]$Install, [switch]$Once, [string]$Distribution = 'Ubuntu')
 $ErrorActionPreference = 'Stop'
 $usbipd = Join-Path $env:ProgramFiles 'usbipd-win\usbipd.exe'
-$homeDir = Join-Path $env:LOCALAPPDATA 'Supren'
+$homeDir = Join-Path $env:LOCALAPPDATA 'Kameno'
 $config = Join-Path $homeDir 'wsl-usb.json'
 $installed = Join-Path $homeDir 'wsl-usb.ps1'
 
@@ -32,16 +32,16 @@ if ($Install) {
         ConvertTo-Json | Set-Content -LiteralPath $config -Encoding UTF8
     $command = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $installed
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    New-ItemProperty -Path $runKey -Name SuprenWslUsb -Value $command -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $runKey -Name KamenoWslUsb -Value $command -PropertyType String -Force | Out-Null
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $installed)
     )
-    Write-Output 'Installed Supren USB reconnect for this Windows login.'
+    Write-Output 'Installed Kameno USB reconnect for this Windows login.'
     exit
 }
 
 $settings = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
-$lock = [Threading.Mutex]::new($false, 'Local\SuprenWslUsb')
+$lock = [Threading.Mutex]::new($false, 'Local\KamenoWslUsb')
 $acquired = $false
 try {
     try { $acquired = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true }

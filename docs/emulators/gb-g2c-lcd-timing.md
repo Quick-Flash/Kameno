@@ -62,17 +62,17 @@ setup is in the G2a report. No WSL, ARM, firmware, or hardware run was needed.
 ```powershell
 $env:CARGO_PROFILE_TEST_OPT_LEVEL = '3'
 $env:CARGO_PROFILE_TEST_DEBUG_ASSERTIONS = 'true'
-cargo test -p supren-gb --lib --locked --offline
+cargo test -p kameno-gb --lib --locked --offline
 $env:CARGO_PROFILE_RELEASE_PANIC = 'abort'
-cargo test -p supren-gb --lib --release --locked --offline
+cargo test -p kameno-gb --lib --release --locked --offline
 python -B tools/emulators/sm83.py test
-cargo build -p supren-gb --bin gb_reference --locked --offline
-cargo build -p supren-gb --bin gb_reference --release --locked --offline
+cargo build -p kameno-gb --bin gb_reference --locked --offline
+cargo build -p kameno-gb --bin gb_reference --release --locked --offline
 python -B tools/emulators/mooneye.py target/release/gb_reference.exe
 python -B tools/emulators/check.py emulator-check --console gb --candidate target/debug/gb_reference.exe
 python -B tools/emulators/check.py emulator-check --console gb --candidate target/release/gb_reference.exe
-cargo check -p supren-gb --all-targets --locked --offline
-cargo fmt -p supren-gb -- --check
+cargo check -p kameno-gb --all-targets --locked --offline
+cargo fmt -p kameno-gb -- --check
 ```
 
 - Ordinary tests: **8 passed, 0 failed, 1 ignored per profile**. The vector

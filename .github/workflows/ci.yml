@@ -34,7 +34,9 @@ jobs:
         run: >
           cargo test --locked --target x86_64-unknown-linux-gnu
           -p app-image -p image-meta -p frame-settings -p frame-ui -p frame-beacon
-          -p hid-gamepad -p supren-gba -p supren-pico8 -p update-sign
+          -p hid-gamepad -p kameno-gba -p kameno-pico8 -p update-sign -p scaled-jpeg
+          -p kameno-protocol -p kameno-settings-macros -p kameno-math -p kameno-no-panic
+          -p kameno-settings-model -p kameno-gb -p kameno-nes
       - name: Build firmware
         # The build number the frame reports; matches build.json on Pages.
         run: KAMENO_BUILD="$(git rev-list --count HEAD)" cargo kameno --locked && cargo rescue --locked
@@ -88,7 +90,7 @@ jobs:
           test -n "$UPDATE_KEY" || { echo '::error::Set the KAMENO_UPDATE_KEY secret (base64 of the update-sign key) before releasing'; exit 1; }
           printf '%s' "$UPDATE_KEY" | base64 --decode > "$RUNNER_TEMP/update.key"
           chmod 600 "$RUNNER_TEMP/update.key"
-          SUPREN_UPDATE_KEY="$RUNNER_TEMP/update.key" cargo run --locked --target x86_64-unknown-linux-gnu -p update-sign -- \
+          KAMENO_UPDATE_KEY="$RUNNER_TEMP/update.key" cargo run --locked --target x86_64-unknown-linux-gnu -p update-sign -- \
             sign dist/kameno.bin dist/kameno-update.bin
           rm -f "$RUNNER_TEMP/update.key"
           (cd dist && sha256sum kameno.bin kameno-update.bin kameno-p4.elf > SHA256SUMS)

@@ -12,7 +12,7 @@ from pathlib import Path
 def cartridge():
     rom = bytearray(512)
     struct.pack_into("<I", rom, 0, 0xEA00002E)  # b 0xc0
-    rom[0xA0:0xAC] = b"SUPREN PROBE"
+    rom[0xA0:0xAC] = b"KAMENO PROBE"
     rom[0xAC:0xB0] = b"SUNE"
     rom[0xB2] = 0x96
     rom[0xBD] = (-sum(rom[0xA0:0xBD]) - 0x19) & 255

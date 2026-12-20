@@ -2,7 +2,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""Minimal Supren protocol client: Hello + GetAllTelemetry over a serial
+"""Minimal Kameno protocol client: Hello + GetAllTelemetry over a serial
 port (USB-Serial-JTAG on the Waveshare 7B, VID 303A PID 1001: /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*; CDC-ACM on the CrowPanel) or TCP, to check a device's protocol link.
 
     protocol_ping.py /dev/ttyACM0          # USB (needs pyserial)

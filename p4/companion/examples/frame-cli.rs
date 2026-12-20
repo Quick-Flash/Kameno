@@ -15,7 +15,7 @@
 //! `prepare` makes screen-ready JPEGs (1024x600, upright, filled or fitted
 //! as the app would) for copying to the card's /PHOTOS by hand.
 
-use supren_companion::core::{FileKind, Frame, firmware, http, link::Link, photo};
+use kameno_companion::core::{FileKind, Frame, firmware, http, link::Link, photo};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -63,7 +63,7 @@ fn main() -> Result<(), String> {
                     println!("firmware for {} chips, {} bytes", info.family(), info.image_len);
                     (name.to_string(), bytes)
                 }
-                FileKind::Rom | FileKind::Music => (name.to_string(), bytes),
+                FileKind::Rom | FileKind::Music | FileKind::Recipe => (name.to_string(), bytes),
             };
             let reply = http::upload(frame.http(), &name, &data, |_| {})?;
             println!("{} {}", reply.status, reply.body);

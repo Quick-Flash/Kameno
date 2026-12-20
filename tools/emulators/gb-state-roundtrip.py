@@ -40,7 +40,7 @@ def main():
     roms = sorted(FIXTURES.glob("*.gb")) + sorted(FIXTURES.glob("*.gbc"))
     roms += sorted(MOONEYE.rglob("*.gb"))
     if not roms:
-        sys.exit("no ROMs found; run `cargo xtask emulator-fetch` and mooneye.py first")
+        sys.exit("no ROMs found; run `tools/emulators/check.py emulator-fetch` and mooneye.py first")
 
     failures = 0
     checks = 0

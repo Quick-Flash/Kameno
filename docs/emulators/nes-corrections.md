@@ -116,7 +116,7 @@ patched files (`nes_cpu.rs`, `nes_mapper158.rs`) plus the crate name in
    `difference`), serial must be byte-identical, and the pass protocol must
    hold. Corruption control as check.py: one CPU flag (P `^0x10`) flipped in a
    copied first checkpoint must be rejected by the same comparator.
-3. Without `--candidate` it builds `supren/crates/supren-nes` (card A4b) in
+3. Without `--candidate` it builds `supren/crates/kameno-nes` (card A4b) in
    debug and release into `target/emulators/nes-corrected-rust/` and checks
    both, as check.py's accept does. Until A4b it fails with
    `Rust library not created yet`.
@@ -149,7 +149,7 @@ and ledger; diagnosis, sources and results in
 [nes-6502-vectors.md](nes-6502-vectors.md#b1a-ahxtas-high-byte-defect-2026-10-24).
 `src/nes_cpu.c` corrected SHA-256 is now `55d1837d…`; input hashes, the
 mapper 158 hunks and `trace_changes` (`nes-cpu-07`) are unchanged. The same
-change is in `supren-nes` `nes_cpu.rs`.
+change is in `kameno-nes` `nes_cpu.rs`.
 
 | Case | Frozen, normal | Frozen, sanitized | Corrected (both) |
 | --- | --- | --- | --- |

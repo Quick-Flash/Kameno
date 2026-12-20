@@ -5,10 +5,10 @@
 //! Signs Kameno update files (format in `app-image`). Host only:
 //!
 //!     update-sign keygen          # once: private key + app-image/src/update_key.rs
-//!     update-sign sign IN OUT     # IN = supren_p4.bin, OUT = signed update file
+//!     update-sign sign IN OUT     # IN = kameno_app.bin, OUT = signed update file
 //!
 //! The private key stays outside the repository, in
-//! `$SUPREN_UPDATE_KEY` or `~/.config/supren/p4-update.key` (mode 600).
+//! `$KAMENO_UPDATE_KEY` or `~/.config/kameno/p4-update.key` (mode 600).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,11 +16,11 @@ use std::process::ExitCode;
 use ed25519_dalek::{Signer, SigningKey};
 
 fn key_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("SUPREN_UPDATE_KEY") {
+    if let Some(path) = std::env::var_os("KAMENO_UPDATE_KEY") {
         return path.into();
     }
     let home = std::env::var_os("HOME").unwrap_or_default();
-    PathBuf::from(home).join(".config/supren/p4-update.key")
+    PathBuf::from(home).join(".config/kameno/p4-update.key")
 }
 
 /// The key file holds the 32-byte Ed25519 secret seed.

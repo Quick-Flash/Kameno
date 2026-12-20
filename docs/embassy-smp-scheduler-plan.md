@@ -595,7 +595,7 @@ RM2 uses Bluetooth and discards the network device. The local CYW43 0.7.0
 patch reduces Wi-Fi RX/TX queues from four slots each to one each, the minimum
 accepted by the channel. Ethernet RX remains nonblocking when full; Bluetooth
 retains its independent four RX/four TX buffers and unchanged transport code.
-Patch provenance and upgrade checks: [CYW43 patch notes](../vendor/cyw43/SUPREN_PATCHES.md).
+Patch provenance and upgrade checks: [CYW43 patch notes](../vendor/cyw43/KAMENO_PATCHES.md).
 
 `CYW43_STATE` shrank from 21,000 to 11,880 bytes, saving 8.91 KiB directly.
 Matching release diagnostic builds report main RAM falling from 356.30 to

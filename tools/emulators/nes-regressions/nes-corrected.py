@@ -5,7 +5,7 @@
 
 """Corrected NES C reference: frozen vendor tree plus the pinned correction patch.
 
-Run as `cargo xtask emulator-check|emulator-sanitize|emulator-translate|emulator-accept
+Run as `tools/emulators/check.py emulator-check|emulator-sanitize|emulator-translate|emulator-accept
 --console nes --corrected`.
 check.py, vendor bytes, fixtures and frozen goldens stay unchanged; the patch
 is applied to a copy under target/. No corrected goldens are stored. ROMs are
@@ -212,7 +212,7 @@ def accept(tree, fixtures, candidates):
     """Replay Rust runners against the corrected C runner's live traces."""
     if not candidates:
         # As check.py's accept: build the standalone crate in both profiles.
-        manifest = check.ROOT / "supren/crates/supren-nes/Cargo.toml"
+        manifest = check.ROOT / "p4/rust/kameno-nes/Cargo.toml"
         if not manifest.is_file():
             raise RuntimeError(f"Rust library not created yet: {manifest}")
         target = check.OUT / "nes-corrected-rust"

@@ -2,22 +2,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! The Supren protocol over TCP (port 5155): the frames `supren-gui` sends
-//! over USB, with the same `supren-protocol` codec.
+//! The Kameno protocol over TCP (port 5155): the frames Supren's desktop GUI sends
+//! over USB, with the same `kameno-protocol` codec.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use supren_protocol::body::{
+use kameno_protocol::body::{
     FileEntryBody, FileListBody, FileListDoneBody, GroupInfoBody, Items, PathBody, StartGameBody, StatusBody, ValueBody,
     decode_body, encode_body,
 };
-use supren_protocol::codec::decode_hello_resp;
-use supren_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, MAX_PAYLOAD_SIZE, decode_frame, encode_frame};
-use supren_protocol::messages::{HelloInfo, MessageType};
-use supren_settings_model::Entry;
+use kameno_protocol::codec::decode_hello_resp;
+use kameno_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, MAX_PAYLOAD_SIZE, decode_frame, encode_frame};
+use kameno_protocol::messages::{HelloInfo, MessageType};
+use kameno_settings_model::Entry;
 
 /// A frame received, owned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub struct Reply {
     pub payload: Vec<u8>,
 }
 
-/// The settings a frame describes, as `supren-gui` loads them.
+/// The settings a frame describes, as Supren's desktop GUI loads them.
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     pub groups: BTreeMap<u8, String>,
@@ -118,7 +118,7 @@ impl Link {
         replies.last().and_then(|r| decode_hello_resp(&r.payload)).ok_or_else(|| "unreadable Hello".into())
     }
 
-    /// Telemetry as `(id, value)`; ids as in `supren-gui` (0x8001 uptime ms, ...).
+    /// Telemetry as `(id, value)`; ids as in Supren's desktop GUI (0x8001 uptime ms, ...).
     pub fn telemetry(&mut self) -> Result<Vec<(u16, u64)>, String> {
         let replies = self.request(MessageType::GetAllTelemetryReq, &[], |t| t == MessageType::GetAllDone as u8)?;
         Ok(values(&replies)
@@ -236,7 +236,7 @@ fn values(replies: &[Reply]) -> Vec<(u16, Vec<u8>)> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use supren_protocol::codec::{
+    use kameno_protocol::codec::{
         VALUE_CHUNK_MAX_SIZE, encode_file_entry, encode_file_list_done, encode_file_status_resp, encode_get_all_done,
         encode_hello_resp, encode_value_chunk,
     };

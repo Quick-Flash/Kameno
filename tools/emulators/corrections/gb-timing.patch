@@ -113,7 +113,7 @@
  	} while(gb->gb_halt && (gb->hram_io[IO_IF] & gb->hram_io[IO_IE]) == 0);
  }
  
-+/* STOP device transition: mirrors supren-gb system.rs. Reference-only. */
++/* STOP device transition: mirrors kameno-gb system.rs. Reference-only. */
 +#define WALNUT_SPEED_SWITCH_CLOCKS 0x20004
 +static bool walnut_stop_requested;
 +static uint_fast32_t walnut_speed_switch_remaining;

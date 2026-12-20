@@ -1,6 +1,6 @@
-# supren-math: accuracy and cost
+# kameno-math: accuracy and cost
 
-`supren-math` replaces `libm` (see `panic-free-progress.md`). The hardware-backed
+`kameno-math` replaces `libm` (see `panic-free-progress.md`). The hardware-backed
 functions (`sqrt`, `floor`, `ceil`, `trunc`, `round`, `abs`, `min`, `max`, `mul_add`) are
 single FPU instructions. The approximations in `src/approx.rs` were chosen from three
 candidate sets (our own Cody-Waite stubs and two C sets) by accuracy and estimated Cortex-M33
@@ -11,7 +11,7 @@ A proper on-device timing comparison is still to do.
 
 ```sh
 # accuracy table (max abs error, rms, ulps) against libm's f64 as ground truth
-cargo test -p supren-math accuracy_report -- --nocapture
+cargo test -p kameno-math accuracy_report -- --nocapture
 ```
 
 Limits for every row are pinned in `accuracy_is_within_the_documented_limits`. To compare a

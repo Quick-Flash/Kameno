@@ -24,8 +24,8 @@ For reproducible checkouts, clone and check out the full commit IDs rather than
 using a moving branch or tag. For example:
 
 ```sh
-git clone https://github.com/jsmolka/gba-tests.git /tmp/supren-gba-jsmolka
-git -C /tmp/supren-gba-jsmolka checkout a7113b67e63f83a9b321696ddd7042ccfad6c881
+git clone https://github.com/jsmolka/gba-tests.git /tmp/kameno-gba-jsmolka
+git -C /tmp/kameno-gba-jsmolka checkout a7113b67e63f83a9b321696ddd7042ccfad6c881
 ```
 
 Use the corresponding repository URL and commit from the table for the other
@@ -38,9 +38,9 @@ From the Supren repository root, build the host example into a separate target
 directory:
 
 ```sh
-RUN_DIR="$(mktemp -d /tmp/supren-gba-validation.XXXXXX)"
+RUN_DIR="$(mktemp -d /tmp/kameno-gba-validation.XXXXXX)"
 CARGO_TARGET_DIR="$RUN_DIR/target" cargo +nightly-2026-11-23 run \
-  --manifest-path p4/rust/Cargo.toml -p supren-gba --example headless
+  --manifest-path p4/rust/Cargo.toml -p kameno-gba --example headless
 ```
 
 The no-argument run prints usage after building. The resulting executable is
@@ -54,16 +54,16 @@ the dependencies needed by mGBA installed, configure and build its GBA
 libretro target from the pinned mGBA checkout:
 
 ```sh
-cmake -S /tmp/supren-gba-mgba -B /tmp/supren-gba-mgba-build \
+cmake -S /tmp/kameno-gba-mgba -B /tmp/kameno-gba-mgba-build \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DM_CORE_GBA=ON
-cmake --build /tmp/supren-gba-mgba-build --target mgba_libretro -j2
+cmake --build /tmp/kameno-gba-mgba-build --target mgba_libretro -j2
 cc -O2 -std=c11 \
-  -I/tmp/supren-gba-mgba/src/platform/libretro \
+  -I/tmp/kameno-gba-mgba/src/platform/libretro \
   tools/emulators/gba/mgba_reference.c \
-  -L/tmp/supren-gba-mgba-build \
-  -Wl,-rpath,/tmp/supren-gba-mgba-build \
-  -l:mgba_libretro.so -o /tmp/supren-gba-mgba-reference
+  -L/tmp/kameno-gba-mgba-build \
+  -Wl,-rpath,/tmp/kameno-gba-mgba-build \
+  -l:mgba_libretro.so -o /tmp/kameno-gba-mgba-reference
 ```
 
 If using different checkout or build paths, update those path arguments. The
@@ -78,8 +78,8 @@ checkout to the checker:
 ```sh
 python3 tools/emulators/gba/check.py \
   "$RUN_DIR/target/debug/examples/headless" \
-  --mgba /tmp/supren-gba-mgba-reference \
-  --jsmolka /tmp/supren-gba-jsmolka
+  --mgba /tmp/kameno-gba-mgba-reference \
+  --jsmolka /tmp/kameno-gba-jsmolka
 ```
 
 The checker synthesizes a fresh fixture in a temporary directory, renders it
@@ -93,7 +93,7 @@ To run just the locally generated fixture without any external ROM checkout:
 ```sh
 python3 tools/emulators/gba/check.py \
   "$RUN_DIR/target/debug/examples/headless" \
-  --mgba /tmp/supren-gba-mgba-reference
+  --mgba /tmp/kameno-gba-mgba-reference
 ```
 
 The fixture generator can also save a copy for inspection:
@@ -104,24 +104,24 @@ python3 tools/emulators/gba/fixture.py "$RUN_DIR/fixture.gba"
 
 ## mGBA's interactive suite
 
-The pinned suite source is `/tmp/supren-gba-suite` at
+The pinned suite source is `/tmp/kameno-gba-suite` at
 `e6942030d25ffe3ba76c72b73a86da073ec857cc`. The upstream repository has no
 official release binaries ([releases page](https://github.com/mgba-emu/suite/releases)).
 Its Makefile requires devkitARM and libgba; if `DEVKITARM` is already set up,
 the source build is:
 
 ```sh
-git -C /tmp/supren-gba-suite rev-parse HEAD
-make -C /tmp/supren-gba-suite
+git -C /tmp/kameno-gba-suite rev-parse HEAD
+make -C /tmp/kameno-gba-suite
 ```
 
-It writes `/tmp/supren-gba-suite/suite.gba`. Upstream's Docker build uses the
+It writes `/tmp/kameno-gba-suite/suite.gba`. Upstream's Docker build uses the
 official `devkitpro/devkitarm` image; the equivalent build against the pinned
 checkout is:
 
 ```sh
 docker run --rm \
-  -v /tmp/supren-gba-suite:/root/suite \
+  -v /tmp/kameno-gba-suite:/root/suite \
   -w /root/suite devkitpro/devkitarm make
 ```
 
@@ -148,17 +148,17 @@ this older source revision:
 
 ```sh
 CMAKE="$HOME/.espressif/tools/cmake/4.0.3/bin/cmake"
-"$CMAKE" -S /tmp/supren-gba-mgba -B /tmp/supren-gba-mgba-suite-build \
+"$CMAKE" -S /tmp/kameno-gba-mgba -B /tmp/kameno-gba-mgba-suite-build \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DM_CORE_GBA=ON \
   -DUSE_FFMPEG=OFF -DUSE_LUA=OFF -DUSE_SQLITE3=OFF \
   -DUSE_LIBZIP=OFF -DUSE_MINIZIP=OFF -DUSE_DISCORD_RPC=OFF \
   -DUSE_ELF=OFF -DUSE_ZLIB=OFF -DUSE_LZMA=OFF -DUSE_PNG=OFF \
   -DUSE_EDITLINE=OFF -DUSE_GDB_STUB=OFF -DUSE_DEBUGGERS=OFF
-"$CMAKE" --build /tmp/supren-gba-mgba-suite-build --target mgba_libretro -j2
-python3 tools/emulators/gba/suite_run.py /tmp/supren-gba-suite/suite.gba \
-  --core /tmp/supren-gba-mgba-suite-build/mgba_libretro.so \
-  --log /tmp/supren-gba-suite-results.log
+"$CMAKE" --build /tmp/kameno-gba-mgba-suite-build --target mgba_libretro -j2
+python3 tools/emulators/gba/suite_run.py /tmp/kameno-gba-suite/suite.gba \
+  --core /tmp/kameno-gba-mgba-suite-build/mgba_libretro.so \
+  --log /tmp/kameno-gba-suite-results.log
 ```
 
 `suite_run.py` builds `suite_headless.c` against that core in a temporary

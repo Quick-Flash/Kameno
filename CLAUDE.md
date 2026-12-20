@@ -16,8 +16,8 @@ Read before working:
   section (loop, model tiers, when to stop and ask).
 - `AGENTS.md`: repo conventions and constraints (MPL-2.0 headers, LF line
   endings, panic policy, no unused dependencies, no `libm`).
-- `p4/README.md` and `docs/esp32p4-port-plan.md`: the ESP-IDF spike and its
-  Phase 0 results.
+- `p4/README.md`: build, flash, updates, Wi-Fi.
+- `docs/esp32p4-port-plan.md`: the ESP-IDF spike and its Phase 0 results.
 
 Branches: `main` is Kameno work. `crowpanel-idf` is the frozen ESP-IDF build
 for the Elecrow CrowPanel 7" (chip v1.3); don't change it. Remote `supren`

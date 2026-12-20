@@ -14,7 +14,7 @@ changed. Remaining limits are listed at the end.
 
 ## Scope of the Rust change
 
-`supren/crates/supren-gb/src/system.rs` (new) is the device boundary around
+`supren/crates/kameno-gb/src/system.rs` (new) is the device boundary around
 the shared SM83 instruction step. `core.rs` changes are limited to:
 
 - the STOP opcode requests a device transition instead of toggling speed inline;
@@ -111,8 +111,8 @@ difference was that single byte, not a timing effect.
 
 | Command | Result |
 | --- | --- |
-| `cargo test -p supren-gb --lib` (debug, log `h-now-tests-debug.log`) | 23 passed, 0 failed, 1 ignored |
-| `cargo test -p supren-gb --lib --release` | 23 passed, 0 failed, 1 ignored |
+| `cargo test -p kameno-gb --lib` (debug, log `h-now-tests-debug.log`) | 23 passed, 0 failed, 1 ignored |
+| `cargo test -p kameno-gb --lib --release` | 23 passed, 0 failed, 1 ignored |
 | `CARGO_PROFILE_TEST_OPT_LEVEL=3 CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=true python -B tools/emulators/sm83.py test` | 500,000/500,000 in debug and release |
 | `python -B tools/emulators/mooneye.py target/emulators/gb-rust/release/gb_reference.exe` | 25/25 pass |
 | `python -B tools/emulators/gb-stop-cgb.py test --candidate …debug… --candidate …release…` | 11/11 per profile pass |

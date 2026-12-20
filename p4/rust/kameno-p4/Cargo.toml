@@ -13,22 +13,22 @@ description = "Kameno firmware for the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (ba
 # The GBA block translator is on by default: the interpreter alone runs
 # Emerald at about 30 fps.
 default = ["gba-jit"]
-# Run the display/touch bring-up app instead of Supren.
+# Run the display/touch bring-up app instead of Kameno.
 bringup = []
-# Run the scheduler measurement probe instead of Supren.
+# Run the scheduler measurement probe instead of Kameno.
 sched-probe = []
-# Forwarded to supren-p4.
-gba-jit = ["supren-p4/gba-jit"]
-jit-check = ["supren-p4/jit-check"]
-gba-probe = ["supren-p4/gba-probe"]
-bench = ["supren-p4/bench"]
-gba-render-profile = ["supren-p4/gba-render-profile"]
-pc-profile = ["supren-p4/pc-profile"]
-update-selftest = ["supren-p4/update-selftest"]
+# Forwarded to kameno-app.
+gba-jit = ["kameno-app/gba-jit"]
+jit-check = ["kameno-app/jit-check"]
+gba-probe = ["kameno-app/gba-probe"]
+bench = ["kameno-app/bench"]
+gba-render-profile = ["kameno-app/gba-render-profile"]
+pc-profile = ["kameno-app/pc-profile"]
+update-selftest = ["kameno-app/update-selftest"]
 
 [dependencies]
 platform-p4 = { path = "../platform-p4" }
-supren-p4 = { path = "../supren-p4" }
+kameno-app = { path = "../kameno-app" }
 embassy-executor = { workspace = true }
 embassy-futures = "0.1.2"
 embassy-sync = { workspace = true }

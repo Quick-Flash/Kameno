@@ -5,7 +5,7 @@
 [package]
 name = "app-image"
 version = "0.1.0"
-description = "ESP-IDF app image checks shared by Supren (before staging an update) and the rescue app (before flashing it)"
+description = "ESP-IDF app image checks shared by Kameno (before staging an update) and the rescue app (before flashing it)"
 license.workspace = true
 edition.workspace = true
 

@@ -7,7 +7,7 @@
 //! the UI thread (`ui().post`).
 
 pub mod games;
-pub mod music;
+pub mod shelf;
 pub mod photos;
 pub mod platform;
 
@@ -20,11 +20,11 @@ use zgui_ui::prelude::*;
 use zgui_ui_tokens::prelude::*;
 
 use crate::core::link::{Link, Settings};
-use supren_settings_model::{Entry, Kind};
+use kameno_settings_model::{Entry, Kind};
 use crate::core::{Frame, firmware, http, update};
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use games::{GamesTab, GamesTabProps};
-use music::{MusicTab, MusicTabProps};
+use shelf::{ShelfTab, ShelfTabProps};
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use photos::{PhotosTab, PhotosTabProps};
 use platform::Found;
@@ -48,7 +48,8 @@ pub struct State {
     settings_status: RwSignal<String>,
     photos: photos::Photos,
     games: games::Games,
-    music: music::Music,
+    music: shelf::Shelf,
+    recipes: shelf::Shelf,
     /// The newest published build, downloaded at start.
     newest: RwSignal<Option<Arc<update::Build>>>,
     /// Build the selected frame reported (0: a local build).
@@ -73,7 +74,8 @@ impl State {
             settings_status: RwSignal::new(String::new()),
             photos: photos::Photos::new(),
             games: games::Games::new(),
-            music: music::Music::new(),
+            music: shelf::Shelf::new(&shelf::MUSIC),
+            recipes: shelf::Shelf::new(&shelf::RECIPES),
             newest: RwSignal::new(None),
             frame_build: RwSignal::new(None),
             update_status: RwSignal::new("Checking for the newest build...".into()),
@@ -250,18 +252,20 @@ fn use_frame(s: State, frame: Frame) {
                 s.photos.forget_frame();
                 s.games.forget_frame();
                 s.music.forget_frame();
+                s.recipes.forget_frame();
                 s.find_status.set(FIND_HINT.into());
                 load_settings(s);
                 photos::refresh(s.photos, frame);
                 games::refresh(s.games, frame);
-                music::refresh(s.music, frame);
+                shelf::refresh(s.music, frame);
+                shelf::refresh(s.recipes, frame);
                 if !frame.hotspot {
                     let _ = std::fs::write(last_frame_file(), frame.ip.to_string());
                 }
             }
             Err(_) if frame.hotspot && platform::vpn_active() => s.find_status.set(
                 "Joined the frame's hotspot, but a VPN (such as Tailscale) is carrying this app's traffic. \
-                 Exclude Supren in the VPN app's settings, or pause the VPN, then try again."
+                 Exclude Kameno in the VPN app's settings, or pause the VPN, then try again."
                     .into(),
             ),
             Err(e) => s.find_status.set(format!("{} did not answer: {e}", frame.ip)),
@@ -338,7 +342,7 @@ fn upload_firmware(s: State, frame: Frame, bytes: &[u8]) -> Result<(), String> {
     let ui = ui();
     let total = bytes.len().max(1) as f64;
     let mut shown = 0.0;
-    let reply = http::upload(frame.http(), "supren_p4.signed.bin", bytes, move |done| {
+    let reply = http::upload(frame.http(), "kameno-update.bin", bytes, move |done| {
         let part = done as f64 / total;
         if part >= shown + 0.02 || part >= 1.0 {
             shown = part;
@@ -424,11 +428,52 @@ fn SettingsTab() -> impl IntoView {
                 for id in move || s.settings.get().map(|st| st.entries.iter().filter(|e| !e.name.starts_with('_')).map(|e| e.id).collect::<Vec<_>>()).unwrap_or_default(), key = |id: &u16| *id {
                     SettingRow(id = id)
                 }
+                WifiCard()
                 column(class = "card") {
                     text(class = "section-title") {"Firmware file"}
                     text(class = "muted") {"Install a signed Kameno build from a file, such as a test build. The newest published build installs from the Frame tab."}
                     Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| install_file(s)) {"Install from a file"}
                 }
+            }
+        }
+    }
+}
+
+/// The Wi-Fi network the frame joins. Sent over the frame's upload page;
+/// it restarts to join it.
+#[component]
+fn WifiCard() -> impl IntoView {
+    let s = State::current();
+    let ssid = RwSignal::new_local(String::new());
+    let password = RwSignal::new_local(String::new());
+    let status = RwSignal::new(String::new());
+    let send = move |ssid: String, password: String| {
+        let Some(frame) = s.frame.get_untracked() else { return };
+        status.set("Sending...".into());
+        in_background(
+            move || crate::core::http::set_wifi(frame.http(), &ssid, &password),
+            move |result| match result {
+                Ok(reply) if reply.ok() => status.set(
+                    "Saved. The frame restarts and joins it; if it cannot, it makes its own network \"Kameno\" again. Find it again in a minute."
+                        .into(),
+                ),
+                Ok(reply) => status.set(reply.body),
+                Err(e) => status.set(e),
+            },
+        );
+    };
+    view! {
+        column(class = "card") {
+            text(class = "section-title") {"Frame Wi-Fi"}
+            text(class = "muted") {"The network the frame joins. Your phone must be on the same one to find it there."}
+            Input(value = ssid, label = "Network name", placeholder = "network name", class = "touch-input")
+            Input(value = password, secure = true, label = "Password", placeholder = "password", class = "touch-input")
+            row(class = "actions") {
+                Button(on:click = move |_| send(ssid.get_untracked(), password.get_untracked())) {"Join"}
+                Button(variant = ButtonVariant::Outline, on:click = move |_| send(String::new(), String::new())) {"Use the frame's own network"}
+            }
+            if move || !status.get().is_empty() {
+                text(class = "muted") {{move || status.get()}}
             }
         }
     }
@@ -561,12 +606,14 @@ pub fn App() -> impl IntoView {
                         TabsTrigger(value = "photos") {"Photos"}
                         TabsTrigger(value = "games") {"Games"}
                         TabsTrigger(value = "music") {"Music"}
+                        TabsTrigger(value = "recipes") {"Recipes"}
                         TabsTrigger(value = "settings") {"Settings"}
                     }
                     TabsContent(value = "frame", class = "panel") { FindTab() }
                     TabsContent(value = "photos", class = "panel") { PhotosTab() }
                     TabsContent(value = "games", class = "panel") { GamesTab() }
-                    TabsContent(value = "music", class = "panel") { MusicTab() }
+                    TabsContent(value = "music", class = "panel") { ShelfTab(m = s.music) }
+                    TabsContent(value = "recipes", class = "panel") { ShelfTab(m = s.recipes) }
                     TabsContent(value = "settings", class = "panel") { SettingsTab() }
                 }
             }
@@ -588,7 +635,7 @@ pub fn run(driver: impl FnOnce(Box<dyn zgui::platform::AppHandler>) -> Result<()
     }
     app()
         .with_title("Kameno")
-        .with_application_id("dev.supren.companion")
+        .with_application_id("dev.kameno.companion")
         .with_fonts(fonts)
         .with_stylesheet(STYLE)
         .with_context(|| provide_local_context(State::new()))

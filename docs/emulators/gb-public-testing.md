@@ -39,7 +39,7 @@ python3 -B tools/emulators/test_gb_public_coverage.py
 Library tests cover persistence, bank selection and system transitions:
 
 ```sh
-cargo test -p supren-gb --lib
+cargo test -p kameno-gb --lib
 ```
 
 Existing frame-continuation testing additionally uses public fixture ROMs and

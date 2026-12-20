@@ -3,14 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! The rescue app, in the factory slot. Blank otadata boots it: after a USB
-//! flash, or when Kameno staged an update (`supren-p4` `update`,
+//! flash, or when Kameno staged an update (`kameno-app` `update`,
 //! `platform_p4::ota::restart_into_rescue`).
 //!
-//! With `/UPDATE/PENDING` on the card, `/UPDATE/SUPREN.BIN` is checked
+//! With `/UPDATE/PENDING` on the card, `/UPDATE/KAMENO.BIN` is checked
 //! (signature included, [`app_image`]), written to `ota_0`, read back and
 //! compared, then `PENDING` becomes `DONE` (Kameno deletes the staged files
 //! once it boots) or `FAILED`. Then `ota_0` is selected and booted if it
-//! holds a whole image. Same logic as the ESP-IDF rescue (`supren-rescue`).
+//! holds a whole image. Same logic as the ESP-IDF rescue had (branch crowpanel-idf).
 //!
 //! A power cut while writing leaves otadata blank, so this app runs again
 //! and, `PENDING` still there, starts over; `TRIES` stops a bad card or a
@@ -43,9 +43,9 @@ fn custom_pre_backtrace() {
     platform_p4::logger::flush();
 }
 
-/// The update directory and its files (8.3 names, as `supren-p4` `update`).
+/// The update directory and its files (8.3 names, as `kameno-app` `update`).
 const DIR: &str = "UPDATE";
-const IMAGE: &str = "SUPREN.BIN";
+const IMAGE: &str = "KAMENO.BIN";
 const PENDING: &str = "PENDING";
 const DONE: &str = "DONE";
 const FAILED: &str = "FAILED";
@@ -93,7 +93,7 @@ fn main() -> ! {
             ota::reset()
         }
         Some(_) => halt("cannot write otadata"),
-        None => halt("no valid Kameno image in ota_0; stage SUPREN.BIN and PENDING in /UPDATE, or flash over USB"),
+        None => halt("no valid Kameno image in ota_0; stage KAMENO.BIN and PENDING in /UPDATE, or flash over USB"),
     }
 }
 
@@ -175,9 +175,9 @@ async fn install_pending(fs: &FatFs, slot: &PartitionEntry, chip: u16, buf: &mut
 
 async fn install(fs: &FatFs, slot: &PartitionEntry, chip: u16, buf: &mut [u8; CHUNK]) -> Result<(), &'static str> {
     let dir = fs.root_dir().open_dir(DIR).await.map_err(|_| "no /UPDATE")?;
-    let mut file = dir.open_file(IMAGE).await.map_err(|_| "no SUPREN.BIN")?;
-    let len = file.seek(SeekFrom::End(0)).await.map_err(|_| "cannot size SUPREN.BIN")?;
-    let len = u32::try_from(len).map_err(|_| "SUPREN.BIN too large")?;
+    let mut file = dir.open_file(IMAGE).await.map_err(|_| "no KAMENO.BIN")?;
+    let len = file.seek(SeekFrom::End(0)).await.map_err(|_| "cannot size KAMENO.BIN")?;
+    let len = u32::try_from(len).map_err(|_| "KAMENO.BIN too large")?;
     let capacity = slot.len();
 
     // 1. The staged file must be a whole, signed image for this chip.

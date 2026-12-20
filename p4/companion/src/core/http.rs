@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Sends a file to the frame's upload page (`POST /upload?name=...`), the
-//! same request its browser page makes, and fetches its photos
-//! (`GET /photo?name=...`).
+//! same request its browser page makes, fetches its photos
+//! (`GET /photo?name=...`), and sets the network it joins (`POST /wifi`).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -79,6 +79,27 @@ pub fn photo(addr: SocketAddr, name: &str) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
+/// Has the frame join Wi-Fi network `ssid` with `password` (empty: an
+/// open network; an empty `ssid` forgets the network and the frame makes
+/// its own). The frame saves it and restarts.
+pub fn set_wifi(addr: SocketAddr, ssid: &str, password: &str) -> Result<Reply, String> {
+    if ssid.contains('\n') {
+        return Err("The network name cannot hold a line break.".into());
+    }
+    let body = format!("{ssid}\n{password}");
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    let head = format!(
+        "POST /wifi HTTP/1.1\r\nHost: {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        addr.ip(),
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes())).map_err(|e| format!("send failed: {e}"))?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).map_err(|e| format!("no answer from the frame: {e}"))?;
+    parse_reply(&response).ok_or_else(|| "the frame sent an unreadable answer".into())
+}
+
 fn parse_reply(response: &[u8]) -> Option<Reply> {
     let text = String::from_utf8_lossy(response);
     let (head, body) = text.split_once("\r\n\r\n")?;
@@ -90,6 +111,28 @@ fn parse_reply(response: &[u8]) -> Option<Reply> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn sends_the_network() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let frame = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0; 512];
+            while !got.ends_with(b"home\nsecret12") {
+                let n = stream.read(&mut buf).unwrap();
+                got.extend_from_slice(&buf[..n]);
+            }
+            assert!(got.starts_with(b"POST /wifi HTTP/1.1"));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nsaved").unwrap();
+        });
+        let reply = set_wifi(addr, "home", "secret12").unwrap();
+        assert!(reply.ok());
+        assert_eq!(reply.body, "saved");
+        frame.join().unwrap();
+        assert!(set_wifi(addr, "a\nb", "x").is_err());
+    }
 
     #[test]
     fn names_are_encoded() {

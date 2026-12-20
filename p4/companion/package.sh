@@ -40,8 +40,8 @@ for pair in aarch64-linux-android:arm64-v8a x86_64-linux-android:x86_64; do
     target="${pair%%:*}" abi="${pair##*:}"
     cargo build --lib --target "$target" "${args[@]}"
     mkdir -p "$work/lib/$abi"
-    cp "target/$target/$profile/libsupren_companion.so" "$work/lib/$abi/"
-    "$llvm/llvm-strip" "$work/lib/$abi/libsupren_companion.so"
+    cp "target/$target/$profile/libkameno_companion.so" "$work/lib/$abi/"
+    "$llvm/llvm-strip" "$work/lib/$abi/libkameno_companion.so"
 done
 "$build_tools/aapt" package -f -M android/AndroidManifest.xml -S android/res -I "$android_jar" -F "$work/app.apk"
 # Uncompressed, 16 KiB-aligned native library for devices with 16 KiB pages.
@@ -54,17 +54,17 @@ with zipfile.ZipFile(root / 'app.apk', 'a') as apk:
         apk.write(lib, str(lib.relative_to(root)), compress_type=zipfile.ZIP_STORED)
 PY
 mkdir -p "target/$profile/apk"
-output="target/$profile/apk/supren-companion.apk"
+output="target/$profile/apk/kameno-companion.apk"
 "$build_tools/zipalign" -f -P 16 4 "$work/app.apk" "$output"
-keystore="${SUPREN_ANDROID_KEYSTORE:-$HOME/.config/supren/android-debug.keystore}"
-password="${SUPREN_ANDROID_KEYSTORE_PASSWORD:-android}"
+keystore="${KAMENO_ANDROID_KEYSTORE:-$HOME/.config/kameno/android-debug.keystore}"
+password="${KAMENO_ANDROID_KEYSTORE_PASSWORD:-android}"
 if [[ ! -f "$keystore" ]]; then
     mkdir -p "$(dirname "$keystore")"
     keytool -genkeypair -keystore "$keystore" -storepass "$password" -keypass "$password" -alias androiddebugkey \
         -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
 fi
 # Local debug certificate only.
-export SUPREN_ANDROID_KEYSTORE_PASSWORD="$password"
-"$build_tools/apksigner" sign --ks "$keystore" --ks-pass env:SUPREN_ANDROID_KEYSTORE_PASSWORD "$output"
+export KAMENO_ANDROID_KEYSTORE_PASSWORD="$password"
+"$build_tools/apksigner" sign --ks "$keystore" --ks-pass env:KAMENO_ANDROID_KEYSTORE_PASSWORD "$output"
 "$build_tools/apksigner" verify "$output"
 echo "$here/$output"

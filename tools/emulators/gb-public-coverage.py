@@ -46,7 +46,7 @@ def main():
         env['CARGO_PROFILE_RELEASE_PANIC'] = 'abort'
         for profile in ['debug', 'release']:
             command = ['cargo', 'build', '--locked', '--offline', '--manifest-path',
-                       str(root / 'supren/crates/supren-gb/Cargo.toml'), '--target-dir',
+                       str(root / 'p4/rust/kameno-gb/Cargo.toml'), '--target-dir',
                        str(root / 'target/emulators/gb-rust'), '--bin', 'gb_reference']
             if profile == 'release':
                 command.append('--release')

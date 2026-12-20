@@ -29,7 +29,7 @@ fn custom_pre_backtrace() {
 /// at ~38 KiB, and the GBA task (~52 KiB on core 0) fits if stolen.
 static APP_STACK: ConstStaticCell<Stack<73728>> = ConstStaticCell::new(Stack::new());
 
-/// Supren app: platform start-up, core 1 executor, core 0 executor.
+/// Kameno app: platform start-up, core 1 executor, core 0 executor.
 #[cfg(not(any(feature = "bringup", feature = "sched-probe")))]
 #[esp_hal::main]
 fn main() -> ! {
@@ -44,17 +44,17 @@ fn main() -> ! {
                 platform_p4::set_core1_stack(stack as *mut _ as *mut u32, core::mem::size_of_val(stack));
                 stack
             },
-            || supren_p4::core_entry(1),
+            || kameno_app::core_entry(1),
         )
         .expect("start core 1");
     core::mem::forget(guard);
-    supren_p4::core_entry(0)
+    kameno_app::core_entry(0)
 }
 
-// Feature unification turns on embassy-executor's `trace`; supren-p4 defines
+// Feature unification turns on embassy-executor's `trace`; kameno-app defines
 // the trace hooks, so link it even though these builds do not run it.
 #[cfg(any(feature = "bringup", feature = "sched-probe"))]
-use supren_p4 as _;
+use kameno_app as _;
 #[cfg(any(feature = "bringup", feature = "sched-probe"))]
 use {embassy_executor as _, log::info, platform_p4::executor::Executor, static_cell::StaticCell};
 #[cfg(any(feature = "bringup", feature = "sched-probe"))]

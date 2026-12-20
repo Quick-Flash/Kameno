@@ -9,9 +9,9 @@ if [[ ${EUID} != 0 || ! ${SUDO_USER:-} =~ ^[a-z_][a-z0-9_-]*$ ]]; then
     exit 1
 fi
 
-cat > /etc/udev/rules.d/70-supren-crowpanel.rules <<RULES
-SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7522", OWNER="${SUDO_USER}", MODE="0660", SYMLINK+="supren-uart0"
-SUBSYSTEM=="tty", KERNEL=="ttyACM*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4001", ATTRS{serial}=="123456", OWNER="${SUDO_USER}", MODE="0660", SYMLINK+="supren-usb"
+cat > /etc/udev/rules.d/70-kameno-crowpanel.rules <<RULES
+SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7522", OWNER="${SUDO_USER}", MODE="0660", SYMLINK+="kameno-uart0"
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4001", ATTRS{serial}=="123456", OWNER="${SUDO_USER}", MODE="0660", SYMLINK+="kameno-usb"
 RULES
 udevadm control --reload-rules
 udevadm trigger --action=add --subsystem-match=tty --sysname-match='ttyUSB*' --sysname-match='ttyACM*'

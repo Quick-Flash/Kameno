@@ -193,7 +193,7 @@ separately.
 
 ## GBA status (November 2026)
 
-The core is `p4/rust/supren-gba`: the RustBoyAdvance-NG ARM7TDMI and video
+The core is `p4/rust/kameno-gba`: the RustBoyAdvance-NG ARM7TDMI and video
 code (MIT) with a new machine, bus, scheduler, DMA, timers, audio mixer,
 cartridge RTC (after mGBA's GPIO state machine, MPL-2.0) and high-level BIOS.
 It is `no_std`, has no C, and builds for the host and the P4. Host checks:
@@ -241,9 +241,9 @@ the interpreter run completed 3,600 frames and returned to the library.
 Steady intervals ran at about 37–38 fps, and 673 of the 3,600 frames missed
 the renderer handoff.
 
-### Block translator (`supren-gba` feature `jit`, firmware feature `gba-jit`)
+### Block translator (`kameno-gba` feature `jit`, firmware feature `gba-jit`)
 
-Instruction mix first (`cargo run -p supren-gba --features insn-trace
+Instruction mix first (`cargo run -p kameno-gba --features insn-trace
 --example insn_mix -- ROM [FIRST LAST]`, the P4 benchmark input, after idle
 loop skipping). Emerald gameplay, frames 1800-3300, 59.8 M instructions:
 
@@ -261,7 +261,7 @@ The hottest code is the m4a sound mixer, ARM in IWRAM (27% in one block);
 20% of ARM instructions are conditional and half of those fail. ARM had to
 be in the first version.
 
-Design (`p4/rust/supren-gba/src/jit/`): blocks end at control flow; all
+Design (`p4/rust/kameno-gba/src/jit/`): blocks end at control flow; all
 guest registers live in host registers (r0-r9 in s2-s11, r10-r14 in a3-a7),
 the context in s0, the cycles left in s1, and N/Z/C/V in the context (in
 internal RAM on the P4). Each block starts with a worst-case cycle check and
@@ -282,10 +282,10 @@ interpreter writes are noticed by the bus. Flag liveness looks into the
 branch targets. The host build runs generated code in a small RV32IM
 emulator, which is how the translator is tested against the interpreter.
 
-On the device the arena is executable PSRAM (`supren-p4/src/jit_code.rs`):
+On the device the arena is executable PSRAM (`kameno-app/src/jit_code.rs`):
 1 MiB allocations, each mapped a second time with execute permission, so a
 fragmented heap still gives several megabytes; blocks never cross a chunk.
-It takes up to `SUPREN_GBA_JIT_MB` (default 6) while leaving 2 MiB of PSRAM
+It takes up to `KAMENO_GBA_JIT_MB` (default 6) while leaving 2 MiB of PSRAM
 free, because block metadata grows with the number of blocks (a 5 MiB arena
 with 1 MiB left ran the heap out after about 1,500 frames). With Emerald 6.8
 MiB is free at the start, and 4 MiB at about 460 bytes per block holds the
@@ -300,7 +300,7 @@ photos (about 1.2 MiB each). The photos are now freed before a ROM is
 allocated (`photo::release_for_game`) and reload when the game ends.
 
 Emerald on the rev1 board, same session, 300-frame averages of emulation
-time per frame (`SUPREN_GBA_JIT_AB` alternates 600 interpreted and 600
+time per frame (`KAMENO_GBA_JIT_AB` alternates 600 interpreted and 600
 translated frames from frame 1800):
 
 | | Emulation | RV32 instructions | Cycles |
@@ -367,7 +367,7 @@ frame, so internal RAM for hot blocks is not worth its scarce space yet.
 
 ## PICO-8 status (November 2026)
 
-`p4/rust/supren-pico8` is a pure-Rust player: `.p8.png`/`.p8` loading
+`p4/rust/kameno-pico8` is a pure-Rust player: `.p8.png`/`.p8` loading
 (both code compression formats), a lexer and parser for PICO-8's Lua
 dialect that resolve locals, upvalues and globals at parse time, a
 compiler to register bytecode (`compile.rs`), and a bytecode VM with
@@ -389,7 +389,7 @@ zooms the 128x128 screen 4x (exact pixel blocks) into a 512x512 picture,
 which the PPA scales to 600x600 ("sharp bilinear": the PPA filters, so
 scaling the 128 px screen directly blurs it).
 
-Measured in play (`SUPREN_PICO8_AUTOPLAY=1`, `SUPREN_PICO8_EXEC` for a
+Measured in play (`KAMENO_PICO8_AUTOPLAY=1`, `KAMENO_PICO8_EXEC` for a
 stage): stage 1 averages 4.7 ms of cart code per frame; stage 4, the
 heaviest (eight falling blocks, each checking every object), 18 ms, worst
 about 35 ms on a respawn (the room's objects are rebuilt). On a desktop

@@ -18,7 +18,7 @@
 #![no_std]
 
 /// Bluetooth SIG company identifier reserved for testing; the magic below
-/// tells Supren beacons from other users of it.
+/// tells Kameno beacons from other users of it.
 pub const COMPANY_ID: u16 = 0xffff;
 pub const MAGIC: [u8; 4] = *b"SPRN";
 pub const VERSION: u8 = 1;
@@ -46,7 +46,7 @@ impl Beacon {
         [m0, m1, m2, m3, VERSION, u8::from(self.hotspot), a, b, c, d, t0, t1, h0, h1]
     }
 
-    /// The manufacturer data after the company id; `None` if not a Supren beacon.
+    /// The manufacturer data after the company id; `None` if not a Kameno beacon.
     pub fn decode(data: &[u8]) -> Option<Self> {
         let [m0, m1, m2, m3, version, flags, a, b, c, d, t0, t1, h0, h1, ..] = *data else {
             return None;

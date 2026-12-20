@@ -10,8 +10,8 @@ license.workspace = true
 edition.workspace = true
 
 [dependencies]
-# FPU-backed math (no libm), as everywhere in Supren.
-supren-math = { path = "../../../supren/crates/supren-math" }
+# FPU-backed math (no libm), as everywhere in Kameno.
+kameno-math = { path = "../kameno-math" }
 
 [build-dependencies]
 # Rasterizes Noto Sans (fonts/, SIL OFL 1.1) into glyph bitmaps at build time.

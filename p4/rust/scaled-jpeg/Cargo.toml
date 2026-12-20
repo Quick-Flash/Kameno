@@ -1,0 +1,15 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "scaled-jpeg"
+version = "0.1.0"
+description = "Baseline JPEG to RGB565 at 1/1, 1/2, 1/4 or 1/8 size, MCU by MCU, without allocating (host-testable)"
+license.workspace = true
+edition.workspace = true
+
+[dev-dependencies]
+# The reference the tests compare against (the firmware's software decoder).
+zune-jpeg = { version = "0.5.15", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }

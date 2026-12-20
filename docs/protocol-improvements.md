@@ -1,6 +1,6 @@
 # Protocol: current design and completed improvements
 
-Crate: `supren/crates/supren-protocol`. Host: `supren-gui`. Firmware dispatch:
+Crate: `p4/rust/kameno-protocol`. Host: `supren-gui`. Firmware dispatch:
 `supren/src/tasks/usb_serial.rs` and `supren/src/protocol_handler.rs`.
 
 Status: response-body migration and host transport fixes complete. Protocol version
@@ -29,7 +29,7 @@ on the wire     = COBS(unencoded frame) 0x00
 
 ### Message bodies
 
-A payload is the postcard encoding of one struct from `supren-protocol/src/body.rs`; the
+A payload is the postcard encoding of one struct from `kameno-protocol/src/body.rs`; the
 frame's `msg_type` says which. Firmware and host use the same types.
 `LogMessage` is the exception: its payload is raw defmt bytes, forwarded unchanged.
 
@@ -113,7 +113,7 @@ old and new version-1 layouts.
 4. Add a round-trip test in `codec.rs` and, for anything the session engine answers, a
    loopback test.
 5. Keep `PROTOCOL_VERSION` at 1; update firmware and GUI together.
-6. Run `cargo xtask no-panic`: everything in `supren-protocol/src` must stay `#[no_panic]`,
+6. Run `cargo xtask no-panic`: everything in `kameno-protocol/src` must stay `#[no_panic]`,
    and every decoder must return `None`/`Err` on malformed input, never index.
 
 ## Tests

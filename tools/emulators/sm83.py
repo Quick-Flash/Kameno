@@ -63,16 +63,16 @@ def fetch():
 def test():
     verify_source(SOURCE)
     environment = os.environ.copy()
-    environment["SUPREN_SM83_VECTOR_DIR"] = str(SOURCE / "v1")
+    environment["KAMENO_SM83_VECTOR_DIR"] = str(SOURCE / "v1")
     test_filter = "sm83_vectors::all_single_step_vectors"
     run(
-        ["cargo", "test", "-p", "supren-gb", "--lib", test_filter, "--", "--ignored", "--exact", "--nocapture"],
+        ["cargo", "test", "-p", "kameno-gb", "--lib", test_filter, "--", "--ignored", "--exact", "--nocapture"],
         cwd=ROOT,
         env=environment,
     )
     environment["CARGO_PROFILE_RELEASE_PANIC"] = "abort"
     run(
-        ["cargo", "test", "-p", "supren-gb", "--release", "--lib", test_filter, "--", "--ignored", "--exact", "--nocapture"],
+        ["cargo", "test", "-p", "kameno-gb", "--release", "--lib", test_filter, "--", "--ignored", "--exact", "--nocapture"],
         cwd=ROOT,
         env=environment,
     )

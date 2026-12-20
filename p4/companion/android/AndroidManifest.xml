@@ -2,10 +2,10 @@
 <!-- This Source Code Form is subject to the terms of the Mozilla Public
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
-<!-- No Java of our own: zgui's prebuilt ZguiActivity loads libsupren_companion.so. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.supren.companion" android:versionCode="1" android:versionName="0.1">
+<!-- No Java of our own: zgui's prebuilt ZguiActivity loads libkameno_companion.so. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.kameno.companion" android:versionCode="1" android:versionName="0.1">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
-  <!-- Upload page and Supren protocol over TCP. -->
+  <!-- Upload page and Kameno protocol over TCP. -->
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- Joining the frame's hotspot and binding sockets to it (system::join_wifi). -->
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -23,9 +23,9 @@
       android:theme="@android:style/Theme.Material.NoActionBar" android:enableOnBackInvokedCallback="true">
     <activity android:name="dev.zgui.android.ZguiActivity" android:exported="true" android:launchMode="singleTop" android:resizeableActivity="true"
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
-      <meta-data android:name="android.app.lib_name" android:value="supren_companion" />
+      <meta-data android:name="android.app.lib_name" android:value="kameno_companion" />
       <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
     </activity>
-    <provider android:name="dev.zgui.android.ZguiFiles" android:authorities="dev.supren.companion.zgui.files" android:exported="false" android:grantUriPermissions="true" />
+    <provider android:name="dev.zgui.android.ZguiFiles" android:authorities="dev.kameno.companion.zgui.files" android:exported="false" android:grantUriPermissions="true" />
   </application>
 </manifest>

@@ -162,7 +162,7 @@ pub fn add(p: Photos, files: Vec<Picked>) {
 fn thumbnail(id: u64, picked: &Picked) -> Result<(String, photo::Crop), String> {
     let full = photo::open(&picked.name, &picked.bytes)?;
     let crop = photo::Crop::auto(full.width(), full.height());
-    let path = cache_file(&format!("supren-thumb-{id}.png"));
+    let path = cache_file(&format!("kameno-thumb-{id}.png"));
     full.resize_to_fill(THUMB, THUMB, image::imageops::FilterType::Triangle)
         .save(&path)
         .map_err(|e| e.to_string())?;
@@ -251,10 +251,10 @@ fn preview(turns: u8) -> Result<Shown, String> {
     static SERIAL: AtomicU32 = AtomicU32::new(0);
     let n = SERIAL.fetch_add(1, Ordering::Relaxed);
     // A new name each time, so the image element reloads it.
-    let path = cache_file(&format!("supren-preview-{n}.png"));
+    let path = cache_file(&format!("kameno-preview-{n}.png"));
     small.save(&path).map_err(|e| e.to_string())?;
     // The same surround the frame gets (photo::render), at preview size.
-    let surround_path = cache_file(&format!("supren-surround-{n}.png"));
+    let surround_path = cache_file(&format!("kameno-surround-{n}.png"));
     let fit = photo::Crop { fit: true, ..photo::Crop::default() };
     let mut surround = photo::render(&small, &fit);
     let (sw, sh) = (surround.width(), surround.height());
@@ -270,8 +270,8 @@ fn preview(turns: u8) -> Result<Shown, String> {
         .save(&surround_path)
         .map_err(|e| e.to_string())?;
     if let Some(old) = n.checked_sub(1) {
-        let _ = std::fs::remove_file(cache_file(&format!("supren-preview-{old}.png")));
-        let _ = std::fs::remove_file(cache_file(&format!("supren-surround-{old}.png")));
+        let _ = std::fs::remove_file(cache_file(&format!("kameno-preview-{old}.png")));
+        let _ = std::fs::remove_file(cache_file(&format!("kameno-surround-{old}.png")));
     }
     Ok(Shown {
         preview: path.to_string_lossy().into_owned(),

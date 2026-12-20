@@ -31,7 +31,7 @@ pub fn check(bytes: &[u8]) -> Result<Info, String> {
     let mut verifier = Verifier::new(u32::MAX);
     verifier.update(bytes);
     let checked = verifier.finish(header.min_rev, &UPDATE_KEY).map_err(|e| match e {
-        app_image::Error::Unsigned => "this image is not signed: send supren_p4.signed.bin".to_string(),
+        app_image::Error::Unsigned => "this image is not signed: send kameno-update.bin".to_string(),
         app_image::Error::BadSignature => "signed with another key than this app's frames use".to_string(),
         app_image::Error::Digest => "the file is damaged (checksum mismatch)".to_string(),
         other => format!("not a Kameno firmware file ({other:?})"),
@@ -46,10 +46,10 @@ mod tests {
     #[test]
     fn real_signed_build_if_present() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../firmware/build-crowpanel7-rev1");
-        if let Ok(file) = std::fs::read(format!("{dir}/supren_p4.signed.bin")) {
+        if let Ok(file) = std::fs::read(format!("{dir}/kameno-update.bin")) {
             assert_eq!(check(&file).map(|i| i.family()), Ok("v1.x".into()));
         }
-        if let Ok(file) = std::fs::read(format!("{dir}/supren_p4.bin")) {
+        if let Ok(file) = std::fs::read(format!("{dir}/kameno_app.bin")) {
             assert!(check(&file).unwrap_err().contains("not signed"));
         }
     }

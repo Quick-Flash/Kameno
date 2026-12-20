@@ -2,11 +2,11 @@
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 
-# platform-p4: the interface supren-p4 runs on
+# platform-p4: the interface kameno-app runs on
 
 `p4/rust/platform-p4` replaces `p4/rust/platform-idf` (ESP-IDF + FreeRTOS +
 the C shim) with bare esp-hal. It keeps `platform-idf`'s module names, types
-and function signatures, so `supren-p4` changes only in its imports
+and function signatures, so `kameno-app` changes only in its imports
 (`platform_idf::` becomes `platform::`, a renamed dependency on
 `platform-p4`) and its entry point. PLAN.md step 3.
 
@@ -19,10 +19,10 @@ and function signatures, so `supren-p4` changes only in its imports
    (SYSTIMER alarm0), and `board::install` of the board's peripherals into
    statics.
 3. Start core 1 with `CpuControl::start_app_core`, which calls
-   `supren_p4::core_entry(1)`; core 0 calls `supren_p4::core_entry(0)`.
+   `kameno_app::core_entry(1)`; core 0 calls `kameno_app::core_entry(0)`.
 
-`supren_p4::core_entry(core) -> !` is the old `supren_core_entry`, now a
-plain Rust function (no `extern "C"`). `supren-p4` becomes an `rlib`.
+`kameno_app::core_entry(core) -> !` is the old `supren_core_entry`, now a
+plain Rust function (no `extern "C"`). `kameno-app` becomes an `rlib`.
 
 ## Peripherals behind `init()` calls
 
@@ -50,8 +50,8 @@ blocking mutex shared by its users: `board::with_i2c(|bus| ...)`.
 | `audio` | `Audio` | Step 8; until then `init()` fails |
 | `net`, `wifi`, `gamepad`, `ota` | as in platform-idf | Stubs that fail (wireless and OTA come later, PLAN.md "Later") |
 | `ffi::HeapStats`, `core_id`, `cycles`, `now_us`, `heap_stats` | as in platform-idf | `ffi` keeps only the `HeapStats` type |
-| `task_runtime_hooks` | `__supren_*` hooks for `task-runtime` | Same code as platform-idf |
+| `task_runtime_hooks` | `__kameno_*` hooks for `task-runtime` | Same code as platform-idf |
 
 A stub returns the module's error type (`EspError(-1)` or equivalent) from
-its `init`/`open`, so `supren-p4`'s existing "unavailable" paths run. Stubs
+its `init`/`open`, so `kameno-app`'s existing "unavailable" paths run. Stubs
 log once at `warn` level, naming the plan step that replaces them.

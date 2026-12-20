@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Pictures, scaling and JPEG decoding with `platform-idf`'s `gfx`
+//! Pictures, scaling and JPEG decoding with `platform-idf` (ESP-IDF build, branch crowpanel-idf)'s `gfx`
 //! interface. Scaling runs on the PPA (`dma::srm_scale`) when it can and in
 //! software otherwise; there is no JPEG engine yet.
 //!
@@ -259,14 +259,65 @@ pub fn decode_jpeg(input: &PsramBuf, len: usize) -> Result<Image, JpegError> {
         // No memory for the picture, or over the size limit: the CPU needs
         // that memory and more, and has the same limit, so it would fail
         // too (after its decoder took the main stack to its limit).
-        Err(crate::jpeg::Error::Buffer | crate::jpeg::Error::Unsupported("too large")) => {
-            let header = crate::jpeg::parse(data).map(|header| header.info());
-            let (width, height) = header.map_or((0, 0), |info| (info.width, info.height));
-            return Err(JpegError::TooLarge { width, height });
-        }
+        // No memory for the picture, or over the size limit: decode it
+        // smaller, straight from the scan.
+        Err(crate::jpeg::Error::Buffer | crate::jpeg::Error::Unsupported("too large")) => return decode_jpeg_scaled(data),
         Err(e) => log::info!("jpeg: decoding on the CPU ({e:?})"),
     }
     decode_jpeg_software(data)
+}
+
+/// The scaled decoder's tables, allocated once (about 7 KB, in PSRAM).
+static SCALED: critical_section::Mutex<core::cell::Cell<Option<&'static mut scaled_jpeg::Decoder>>> =
+    critical_section::Mutex::new(core::cell::Cell::new(None));
+
+/// [`decode_jpeg`] for a picture too large to decode whole, on the CPU:
+/// at the smallest size of 1/2, 1/4 or 1/8 that still covers the screen
+/// (1024x600, either way up), or else that fits [`JPEG_MAX_PIXELS`].
+/// Baseline JPEGs only (not progressive).
+pub fn decode_jpeg_scaled(data: &[u8]) -> Result<Image, JpegError> {
+    let info = scaled_jpeg::info(data).map_err(|_| JpegError::Header(-4))?;
+    let too_large = JpegError::TooLarge { width: info.width, height: info.height };
+    let pad = |v: u32| (v + 15) & !15;
+    let fits = |s: u32| {
+        let (w, h) = info.scaled(s);
+        pad(w).saturating_mul(pad(h)) <= JPEG_MAX_PIXELS
+    };
+    let covers = |s: u32| {
+        let (w, h) = info.scaled(s);
+        w.max(h) >= 1024 && w.min(h) >= 600
+    };
+    let scale = [8, 4, 2]
+        .into_iter()
+        .find(|&s| fits(s) && covers(s))
+        .or_else(|| [2, 4, 8].into_iter().find(|&s| fits(s)))
+        .ok_or(too_large)?;
+    let (w, h) = info.scaled(scale);
+    let mut image = Image::blank(pad(w), pad(h)).ok_or(too_large)?;
+    let decoder = critical_section::with(|cs| SCALED.borrow(cs).take()).unwrap_or_else(new_scaled_decoder);
+    let start = crate::now_us();
+    let stride = image.pic_w as usize;
+    let result = decoder.decode(data, scale, image.pixels_mut(), stride);
+    critical_section::with(|cs| SCALED.borrow(cs).set(Some(decoder)));
+    match result {
+        Ok(_) => {
+            log::info!("jpeg: {}x{} decoded at 1/{} in {} ms", info.width, info.height, scale, (crate::now_us() - start) / 1000);
+            image.width = w;
+            image.height = h;
+            Ok(image)
+        }
+        Err(scaled_jpeg::Error::Unsupported(why)) => {
+            log::info!("jpeg: {}x{} not decoded smaller: {}", info.width, info.height, why);
+            Err(too_large)
+        }
+        Err(_) => Err(JpegError::Decode(-3)),
+    }
+}
+
+#[inline(never)]
+fn new_scaled_decoder() -> &'static mut scaled_jpeg::Decoder {
+    // SAFETY: all zeros is a valid `Decoder` (its docs); built in place, not on the stack.
+    alloc::boxed::Box::leak(unsafe { alloc::boxed::Box::<scaled_jpeg::Decoder>::new_zeroed().assume_init() })
 }
 
 /// [`decode_jpeg`] on the JPEG engine.
@@ -291,8 +342,11 @@ pub fn decode_jpeg_software(data: &[u8]) -> Result<Image, JpegError> {
     let info = decoder.info().ok_or(JpegError::Header(-2))?;
     let (w, h) = (u32::from(info.width), u32::from(info.height));
     let (pic_w, pic_h) = ((w + 15) & !15, (h + 15) & !15);
-    if w == 0 || h == 0 || pic_w.saturating_mul(pic_h) > MAX_PIXELS {
+    if w == 0 || h == 0 {
         return Err(JpegError::TooLarge { width: w, height: h });
+    }
+    if pic_w.saturating_mul(pic_h) > MAX_PIXELS {
+        return decode_jpeg_scaled(data);
     }
     let too_large = JpegError::TooLarge { width: w, height: h };
     let mut image = Image::blank(pic_w, pic_h).ok_or(too_large)?;

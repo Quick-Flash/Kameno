@@ -1,0 +1,21 @@
+[package]
+name = "kameno-protocol"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+postcard = { workspace = true }
+cobs = { version = "0.2", default-features = false }
+kameno-no-panic = { path = "../kameno-no-panic" }
+
+# Re-export the Protocol derive macro (lives in the unified macros crate)
+kameno-settings-macros = { path = "../kameno-settings-macros" }
+
+[features]
+default = []
+alloc = ["serde/alloc"]
+
+[dev-dependencies]
+serde = { workspace = true, features = ["alloc"] }

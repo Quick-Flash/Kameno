@@ -43,7 +43,7 @@ def main():
     args = parser.parse_args()
     headless = args.headless.resolve()
 
-    with tempfile.TemporaryDirectory(prefix="supren-gba-") as directory:
+    with tempfile.TemporaryDirectory(prefix="kameno-gba-") as directory:
         directory = Path(directory)
         rom = directory / "fixture.gba"
         output = directory / "frame.rgb555"

@@ -7,7 +7,7 @@
 # workspace because it targets riscv32imafc and uses stable Rust.
 [workspace]
 resolver = "2"
-members = ["app-image", "frame-beacon", "frame-settings", "frame-ui", "image-meta", "hid-gamepad", "platform-idf", "kameno-p4", "kameno-rescue", "platform-p4", "supren-p4", "supren-gba", "supren-pico8", "supren-rescue", "update-sign"]
+members = ["app-image", "frame-beacon", "frame-settings", "frame-ui", "image-meta", "scaled-jpeg", "hid-gamepad", "kameno-p4", "kameno-rescue", "platform-p4", "kameno-app", "kameno-gba", "kameno-pico8", "update-sign", "kameno-gb", "kameno-math", "kameno-nes", "kameno-no-panic", "kameno-protocol", "kameno-settings-macros", "settings-model"]
 
 [workspace.package]
 license = "MPL-2.0"
@@ -27,14 +27,14 @@ block-device-driver = { git = "https://github.com/MabezDev/embedded-fatfs", rev 
 block-device-adapters = { git = "https://github.com/MabezDev/embedded-fatfs", rev = "919e569f57f0ace8566d91381e42c7c16bdf054f" }
 embedded-partitions = { git = "https://github.com/MabezDev/embedded-fatfs", rev = "919e569f57f0ace8566d91381e42c7c16bdf054f" }
 aligned = "0.4.2"
-# Same settings storage stack as the RP2350 firmware (supren/Cargo.toml).
+# Same settings storage stack as the RP2350 firmware (kameno/Cargo.toml).
 sequential-storage = "7.2.0"
 embedded-storage-async = "0.4.1"
 postcard = { version = "1.1.3", features = ["experimental-derive"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
 
 # Same SMP executor fork and RAM-resident sync primitives as the RP2350
-# firmware. See vendor/embassy-executor/SUPREN_PATCHES.md.
+# firmware. See vendor/embassy-executor/KAMENO_PATCHES.md.
 [patch.crates-io]
 embassy-executor = { path = "../../vendor/embassy-executor" }
 embassy-sync = { path = "../../vendor/embassy-sync" }

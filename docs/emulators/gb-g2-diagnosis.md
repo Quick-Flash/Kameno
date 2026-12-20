@@ -54,7 +54,7 @@ would not reproduce the documented acceptance setup.
 | `cargo xtask emulator-check --console gb` | Not run: recorded Clang 23.1.1 and pinned fixture cache are unavailable. |
 | `cargo xtask emulator-sanitize --console gb` | Not run: recorded Clang 23.1.1 and pinned fixture cache are unavailable. |
 | `CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console gb` | Not run: recorded Rust toolchain, runner artifacts and fixture cache are unavailable. |
-| `CARGO_PROFILE_RELEASE_PANIC=abort cargo build --locked --offline --manifest-path supren/crates/supren-gb/Cargo.toml --target-dir target/emulators/gb-rust --bin gb_reference --release` | Not run: recorded Rust toolchain and offline build cache are unavailable. |
+| `CARGO_PROFILE_RELEASE_PANIC=abort cargo build --locked --offline --manifest-path supren/crates/kameno-gb/Cargo.toml --target-dir target/emulators/gb-rust --bin gb_reference --release` | Not run: recorded Rust toolchain and offline build cache are unavailable. |
 | `cargo xtask emulator-check --console gb --candidate target/emulators/gb-rust/release/gb_reference` | Not run: release runner and fixture cache are unavailable. |
 | `CARGO_PROFILE_TEST_OPT_LEVEL=3 CARGO_PROFILE_TEST_DEBUG_ASSERTIONS=true python3 tools/emulators/sm83.py test` | Not run: pinned vector cache and recorded Rust toolchain are unavailable. |
 | `python3 tools/emulators/mooneye.py target/emulators/gb-rust/release/gb_reference` | Not run: release runner and pinned Mooneye cache are unavailable. |
@@ -120,9 +120,9 @@ PowerShell with:
 $toolchainBin = Join-Path (Get-Location) 'target/emulators/toolchain-win/rustup/toolchains/nightly-2026-03-27-x86_64-pc-windows-msvc/bin'
 $env:CARGO_HOME = Join-Path (Get-Location) 'target/emulators/toolchain-win/cargo'
 $env:PATH = "$toolchainBin;$env:PATH"
-& (Join-Path $toolchainBin 'cargo.exe') test -p supren-gb --lib --locked
+& (Join-Path $toolchainBin 'cargo.exe') test -p kameno-gb --lib --locked
 $env:CARGO_PROFILE_RELEASE_PANIC = 'abort'
-& (Join-Path $toolchainBin 'cargo.exe') test -p supren-gb --lib --release --locked
+& (Join-Path $toolchainBin 'cargo.exe') test -p kameno-gb --lib --release --locked
 ```
 
 In both runs the ignored test was `sm83_vectors::all_single_step_vectors`; its
@@ -134,9 +134,9 @@ The `gb_reference` host binary also builds successfully in debug and release
 with the same toolchain. Commands:
 
 ```powershell
-& (Join-Path $toolchainBin 'cargo.exe') build -p supren-gb --bin gb_reference --locked
+& (Join-Path $toolchainBin 'cargo.exe') build -p kameno-gb --bin gb_reference --locked
 $env:CARGO_PROFILE_RELEASE_PANIC = 'abort'
-& (Join-Path $toolchainBin 'cargo.exe') build -p supren-gb --bin gb_reference --release --locked
+& (Join-Path $toolchainBin 'cargo.exe') build -p kameno-gb --bin gb_reference --release --locked
 ```
 
 Builds report translation-era stable-feature/unused-parameter warnings and
@@ -152,7 +152,7 @@ rustup toolchain install nightly-2026-03-26 --profile minimal
 ```
 
 An earlier Windows offline attempt with Rust `1.101.0-nightly` and Clang
-23.1.2, `cargo +nightly test -p supren-gb --lib --locked --offline`, stopped
+23.1.2, `cargo +nightly test -p kameno-gb --lib --locked --offline`, stopped
 during dependency resolution because `c2rust-bitfields` was not cached. It ran
 zero tests; the later online run above resolved the locked dependency inside
 the workspace-local cache.
@@ -278,7 +278,7 @@ was changed here.
 
 The user explicitly requested edition 2024 for all Rust after the preceding
 G2a-only report. Workspace metadata now reports edition 2024 for all 15
-first-party members. `supren-gb` was the only first-party workspace member
+first-party members. `kameno-gb` was the only first-party workspace member
 still declaring 2021; it now inherits `workspace.package.edition`. The
 `gb-no-std-link.py` Rust-source/manifest template also uses 2024. Frozen vendor
 sources retain their upstream editions.
@@ -294,13 +294,13 @@ test assertion was changed.
 Validation with the same Windows Rust compiler/cache:
 
 ```powershell
-cargo check -p supren-gb --all-targets --locked --offline
-cargo test -p supren-gb --lib --locked --offline
+cargo check -p kameno-gb --all-targets --locked --offline
+cargo test -p kameno-gb --lib --locked --offline
 $env:CARGO_PROFILE_RELEASE_PANIC = 'abort'
-cargo test -p supren-gb --lib --release --locked --offline
-cargo build -p supren-gb --bin gb_reference --locked --offline
-cargo build -p supren-gb --bin gb_reference --release --locked --offline
-cargo fmt -p supren-gb -- --check
+cargo test -p kameno-gb --lib --release --locked --offline
+cargo build -p kameno-gb --bin gb_reference --locked --offline
+cargo build -p kameno-gb --bin gb_reference --release --locked --offline
+cargo fmt -p kameno-gb -- --check
 python -B target/emulators/gb-diagnosis/edition_recheck.py
 ```
 
@@ -569,7 +569,7 @@ the scratch or production core in this card.
 
 **Ready to select; not implemented by G2a.** Limit production edits to timer IO
 read/write scheduling and its catch-up helpers in
-`supren/crates/supren-gb/src/core.rs`; add focused ordinary Rust regression tests
+`supren/crates/kameno-gb/src/core.rs`; add focused ordinary Rust regression tests
 for the four synchronization phases and independently established IO strobes.
 Keep C/vendor sources, ROM membership, expected native outputs, acceptance
 logic, CPU instruction algorithms, LCD/APU behavior and storage unchanged.

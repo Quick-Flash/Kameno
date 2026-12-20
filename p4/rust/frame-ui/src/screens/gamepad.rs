@@ -118,7 +118,7 @@ fn at(x: i32, y: i32) -> u8 {
     let (da, db) = (d2(BTN_A), d2(BTN_B));
     let reach = (BTN_R + 16) * (BTN_R + 16);
     if da <= reach || db <= reach {
-        let (ra, rb) = (supren_math::sqrt(da as f32), supren_math::sqrt(db as f32));
+        let (ra, rb) = (kameno_math::sqrt(da as f32), kameno_math::sqrt(db as f32));
         let both = ra < (BTN_R + 16) as f32 && rb < (BTN_R + 16) as f32 && (ra - rb).abs() < 24.0;
         return if both {
             A | B

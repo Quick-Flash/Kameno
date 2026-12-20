@@ -1,0 +1,31 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "kameno-gba"
+version = "0.1.0"
+edition.workspace = true
+license = "MPL-2.0 AND MIT"
+description = "Hardware-independent Game Boy Advance emulation for Kameno"
+
+[features]
+# ARM/Thumb to RV32 block translator (runs in an emulator on other hosts).
+jit = []
+# Host-only: per-instruction trace hook for the instruction-mix profiler.
+insn-trace = []
+# Host-only: count time stamp cycles per renderer stage (x86_64).
+render-profile = []
+
+[dependencies]
+bitfield = "0.19"
+bitflags = "2"
+
+
+[[example]]
+name = "insn_mix"
+required-features = ["insn-trace"]
+
+[[example]]
+name = "jit_lockstep"
+required-features = ["jit"]

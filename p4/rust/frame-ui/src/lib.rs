@@ -364,7 +364,7 @@ impl<'a> Canvas<'a> {
     }
 }
 
-use supren_math::sqrt;
+use kameno_math::sqrt;
 
 #[cfg(test)]
 pub(crate) mod snapshot {

@@ -14,11 +14,11 @@ frame:
   editor (turned upright from EXIF, drag and pinch to choose the crop,
   turn, or show the whole photo over a blurred copy; "Send all" uses the
   automatic placement) and sent as a baseline JPEG,
-  Game Boy/NES ROMs, and signed firmware (`supren_p4.signed.bin`, checked
+  Game Boy/NES ROMs, and signed firmware (`kameno-update.bin`, checked
   with the frame's own `app-image` code before sending; the frame installs
   it and restarts).
 - **Settings:** the frame's settings over the Supren protocol (TCP 5155),
-  using the same schema model as `supren-gui` (`supren-settings-model`).
+  using the same schema model as `supren-gui` (`kameno-settings-model`).
 
 No Java of its own: zgui's prebuilt `ZguiActivity` loads the Rust library.
 
@@ -31,7 +31,7 @@ pushed).
 
 ```sh
 p4/companion/package.sh release
-adb install -r p4/companion/target/release/apk/supren-companion.apk
+adb install -r p4/companion/target/release/apk/kameno-companion.apk
 ```
 
 Host tests and a command-line client of the same code, for a frame on the

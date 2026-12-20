@@ -56,7 +56,7 @@ cache entries fail rather than quietly changing dependency versions.
 proof is not an imported standalone library. GB core still lives inside
 generated runner translation unit. G1 separates it into library and host runner.
 
-G1 already created `supren/crates/supren-gb/Cargo.toml` and binary `gb_reference`:
+G1 already created `supren/crates/kameno-gb/Cargo.toml` and binary `gb_reference`:
 
 ```sh
 CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console gb
@@ -80,7 +80,7 @@ checks all 16 cases in both profiles, and runs repeatability and corruption
 controls. C remains reference-only. Windows sanitizer runs need the Clang ASan
 DLL directory on PATH. Exact setup, results and accuracy limits are in
 [G2d](gb-g2d-acceptance.md); WSL is not required for host tests.
-NES `--console nes` uses `supren/crates/supren-nes/Cargo.toml` and `nes_reference` identically.
+NES `--console nes` uses `supren/crates/kameno-nes/Cargo.toml` and `nes_reference` identically.
 This is translation regression acceptance, not complete console compatibility.
 The workspace release profile uses `immediate-abort`, which host Rust cannot
 link against its prebuilt `core`; override host acceptance to `abort`. This

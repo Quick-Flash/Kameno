@@ -457,7 +457,7 @@ impl ButtonMap {
     };
 }
 
-/// Logical buttons for Supren's games (`supren_games::input::RawButtons`).
+/// Logical buttons for Supren's games (`kameno_games::input::RawButtons`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LogicalButtons {
     pub left: bool,

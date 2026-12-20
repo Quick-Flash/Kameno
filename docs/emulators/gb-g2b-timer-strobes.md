@@ -39,13 +39,13 @@ Run from the repository root with the exact toolchain/cache setup recorded in
 the G2a report:
 
 ```powershell
-cargo test -p supren-gb --lib --locked --offline
+cargo test -p kameno-gb --lib --locked --offline
 $env:CARGO_PROFILE_RELEASE_PANIC = 'abort'
-cargo test -p supren-gb --lib --release --locked --offline
-cargo build -p supren-gb --bin gb_reference --locked --offline
-cargo build -p supren-gb --bin gb_reference --release --locked --offline
-cargo check -p supren-gb --all-targets --locked --offline
-cargo fmt -p supren-gb -- --check
+cargo test -p kameno-gb --lib --release --locked --offline
+cargo build -p kameno-gb --bin gb_reference --locked --offline
+cargo build -p kameno-gb --bin gb_reference --release --locked --offline
+cargo check -p kameno-gb --all-targets --locked --offline
+cargo fmt -p kameno-gb -- --check
 python -B tools/emulators/mooneye.py target/release/gb_reference.exe
 python -B tools/emulators/check.py emulator-check --console gb --candidate target/debug/gb_reference.exe
 python -B tools/emulators/check.py emulator-check --console gb --candidate target/release/gb_reference.exe

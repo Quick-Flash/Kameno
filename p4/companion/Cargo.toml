@@ -4,19 +4,19 @@
 
 # Kameno companion: an Android app (zgui) that finds a Kameno screen over BLE,
 # joins its hotspot or reaches it on the LAN, sends photos, ROMs and signed
-# firmware, and edits its settings over the Supren protocol. Build and
+# firmware, and edits its settings over the Kameno protocol. Build and
 # install: see README.md. Its own workspace: it builds with zgui's toolchain.
 [workspace]
 
 [package]
-name = "supren-companion"
+name = "kameno-companion"
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
 description = "Kameno companion app for Android (zgui)"
 
 [lib]
-# cdylib for Android (NativeActivity loads libsupren_companion.so); rlib for host tests.
+# cdylib for Android (NativeActivity loads libkameno_companion.so); rlib for host tests.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
@@ -26,8 +26,8 @@ crate-type = ["cdylib", "rlib"]
 zgui = { path = "../../../zgui/crates/zgui", optional = true }
 zgui-ui = { path = "../../../zgui/crates/zgui-ui", optional = true }
 zgui-ui-tokens = { path = "../../../zgui/crates/zgui-ui-tokens", optional = true }
-supren-protocol = { path = "../../supren/crates/supren-protocol", features = ["alloc"] }
-supren-settings-model = { path = "../../supren-gui/settings-model" }
+kameno-protocol = { path = "../rust/kameno-protocol", features = ["alloc"] }
+kameno-settings-model = { path = "../rust/settings-model" }
 app-image = { path = "../rust/app-image" }
 frame-beacon = { path = "../rust/frame-beacon" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }

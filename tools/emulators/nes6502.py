@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""Fetch pinned NES 6502 single-step vectors and run them against supren-nes."""
+"""Fetch pinned NES 6502 single-step vectors and run them against kameno-nes."""
 import argparse
 import hashlib
 import os
@@ -74,7 +74,7 @@ def fetch():
 def test():
     verify_source(SOURCE)
     environment = os.environ.copy()
-    environment["SUPREN_NES6502_VECTOR_DIR"] = str(SOURCE / SUBDIR)
+    environment["KAMENO_NES6502_VECTOR_DIR"] = str(SOURCE / SUBDIR)
     test_filter = "cpu_vectors::all_single_step_vectors"
     test_args = ["--", "--ignored", "--exact", "--nocapture"]
     debug = dict(environment, CARGO_PROFILE_TEST_OPT_LEVEL="3", CARGO_PROFILE_TEST_DEBUG_ASSERTIONS="true")
@@ -82,7 +82,7 @@ def test():
     failed = []
     for name, profile, env in (("optimized debug", [], debug), ("release", ["--release"], release)):
         print(f"== {name}", flush=True)
-        command = ["cargo", "test", "-p", "supren-nes", *profile, "--lib", test_filter, *test_args]
+        command = ["cargo", "test", "-p", "kameno-nes", *profile, "--lib", test_filter, *test_args]
         if subprocess.run(command, cwd=ROOT, env=env).returncode != 0:
             failed.append(name)
     if failed:

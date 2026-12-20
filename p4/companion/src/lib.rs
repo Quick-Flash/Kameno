@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Supren companion app. `core` holds the logic (host-tested); `ui` is the
+//! Kameno companion app. `core` holds the logic (host-tested); `ui` is the
 //! zgui interface, and `android_main` the NativeActivity entry point.
 
 pub mod core;

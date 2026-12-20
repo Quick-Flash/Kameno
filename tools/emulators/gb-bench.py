@@ -23,8 +23,8 @@ ROMS = [
     "instr_timing.gb",
     "09-op r,r.gb",
     "11-op a,(hl).gb",
-    "supren-dmg-acid2.gb",
-    "supren-cgb-acid2.gbc",
+    "kameno-dmg-acid2.gb",
+    "kameno-cgb-acid2.gbc",
     "cgb-sound.gb",
 ]
 
@@ -41,7 +41,7 @@ def main():
     for rom in ROMS:
         path = FIXTURES / rom
         if not path.exists():
-            sys.exit(f"missing {path}; run `cargo xtask emulator-fetch` first")
+            sys.exit(f"missing {path}; run `tools/emulators/check.py emulator-fetch` first")
         times, digests = [], []
         for _, binary in candidates:
             best = float("inf")

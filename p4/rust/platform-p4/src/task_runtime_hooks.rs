@@ -8,13 +8,13 @@
 const MSTATUS_MIE: u32 = 1 << 3;
 
 #[unsafe(no_mangle)]
-fn __supren_cycle_count() -> u32 {
+fn __kameno_cycle_count() -> u32 {
     crate::cycles()
 }
 
 /// Mask interrupts on this core; returns the previous MIE state.
 #[unsafe(no_mangle)]
-fn __supren_local_irq_save() -> u32 {
+fn __kameno_local_irq_save() -> u32 {
     let previous: u32;
     // SAFETY: atomically clears MIE and reads the old mstatus; affects only
     // this hart.
@@ -22,9 +22,9 @@ fn __supren_local_irq_save() -> u32 {
     previous & MSTATUS_MIE
 }
 
-/// Restore the MIE state returned by `__supren_local_irq_save`.
+/// Restore the MIE state returned by `__kameno_local_irq_save`.
 #[unsafe(no_mangle)]
-fn __supren_local_irq_restore(state: u32) {
+fn __kameno_local_irq_restore(state: u32) {
     if state & MSTATUS_MIE != 0 {
         // SAFETY: re-enables interrupts that were enabled before the save.
         unsafe { core::arch::asm!("csrsi mstatus, 8") };
@@ -33,6 +33,6 @@ fn __supren_local_irq_restore(state: u32) {
 
 /// Physical core for trace accounting.
 #[unsafe(no_mangle)]
-fn __supren_trace_current_core() -> u8 {
+fn __kameno_trace_current_core() -> u8 {
     crate::core_id()
 }

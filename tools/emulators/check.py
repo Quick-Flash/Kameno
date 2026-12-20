@@ -243,7 +243,7 @@ def translate(consoles):
 
 def accept(fixtures, consoles):
     for core in consoles:
-        manifest = ROOT / "supren/crates" / ("supren-" + core) / "Cargo.toml"
+        manifest = ROOT / "p4/rust" / ("kameno-" + core) / "Cargo.toml"
         if not manifest.is_file():
             raise RuntimeError(f"Rust library not created yet: {manifest}")
         target = OUT / (core + "-rust")

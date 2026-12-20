@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = Path(__file__).with_name("suite_headless.c")
-HEADER = Path("/tmp/supren-gba-mgba/src/platform/libretro")
+HEADER = Path("/tmp/kameno-gba-mgba/src/platform/libretro")
 SUITE_COUNT = 14
 DEFAULT_MAX_FRAMES = 36_000
 
@@ -41,7 +41,7 @@ def main() -> int:
         parser.error("--max-frames must be positive")
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix="supren-gba-suite-") as directory:
+    with tempfile.TemporaryDirectory(prefix="kameno-gba-suite-") as directory:
         runner = Path(directory) / "suite-headless"
         subprocess.run(
             [

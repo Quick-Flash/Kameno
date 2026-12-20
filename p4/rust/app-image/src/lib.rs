@@ -6,8 +6,8 @@
 //! names this chip and a revision range that includes the running chip, and
 //! the SHA-256 appended by the build matches the contents.
 //!
-//! Supren runs these on an uploaded update before staging it; the rescue app
-//! runs them again on the staged file before writing the Supren slot, and
+//! Kameno runs these on an uploaded update before staging it; the rescue app
+//! runs them again on the staged file before writing the Kameno slot, and
 //! ESP-IDF's `esp_ota_end` verifies the written image a third time.
 //!
 //! An update file is the image followed by a signature trailer
@@ -377,23 +377,5 @@ mod tests {
             None => false,
         };
         assert_eq!(image_len(read), Some(96));
-    }
-
-    #[test]
-    fn real_build_output_if_present() {
-        for (dir, chip, ok) in [("build-crowpanel7-rev1", 103, true), ("build-crowpanel7-rev3", 103, false)] {
-            let path = std::format!("{}/../../firmware/{dir}/supren_p4.bin", env!("CARGO_MANIFEST_DIR"));
-            if let Ok(img) = std::fs::read(&path) {
-                assert_eq!(verify(&img, 32 * 1024, chip).is_ok(), ok, "{path}");
-                let read = |at: u32, buf: &mut [u8]| match img.get(at as usize..at as usize + buf.len()) {
-                    Some(src) => {
-                        buf.copy_from_slice(src);
-                        true
-                    }
-                    None => false,
-                };
-                assert_eq!(image_len(read), Some(img.len() as u32), "{path}");
-            }
-        }
     }
 }

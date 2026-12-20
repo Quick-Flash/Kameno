@@ -2024,6 +2024,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "kameno-companion"
+version = "0.1.0"
+dependencies = [
+ "app-image",
+ "frame-beacon",
+ "image",
+ "kameno-protocol",
+ "kameno-settings-model",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "zgui",
+ "zgui-tokio",
+ "zgui-ui",
+ "zgui-ui-tokens",
+]
+
+[[package]]
+name = "kameno-no-panic"
+version = "0.1.0"
+
+[[package]]
+name = "kameno-protocol"
+version = "0.1.0"
+dependencies = [
+ "cobs 0.2.3",
+ "kameno-no-panic",
+ "kameno-settings-macros",
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "kameno-settings-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "kameno-settings-model"
+version = "0.1.0"
+dependencies = [
+ "kameno-protocol",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3918,55 +3967,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "supren-companion"
-version = "0.1.0"
-dependencies = [
- "app-image",
- "frame-beacon",
- "image",
- "supren-protocol",
- "supren-settings-model",
- "tracing",
- "tracing-subscriber",
- "ureq",
- "zgui",
- "zgui-tokio",
- "zgui-ui",
- "zgui-ui-tokens",
-]
-
-[[package]]
-name = "supren-no-panic"
-version = "0.1.0"
-
-[[package]]
-name = "supren-protocol"
-version = "0.1.0"
-dependencies = [
- "cobs 0.2.3",
- "postcard",
- "serde",
- "supren-no-panic",
- "supren-settings-macros",
-]
-
-[[package]]
-name = "supren-settings-macros"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "supren-settings-model"
-version = "0.1.0"
-dependencies = [
- "supren-protocol",
-]
 
 [[package]]
 name = "svg_fmt"

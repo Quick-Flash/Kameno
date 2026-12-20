@@ -4,8 +4,8 @@
 
 //! Kameno platform layer on bare esp-hal (no ESP-IDF, no FreeRTOS).
 //!
-//! Replaces `platform-idf` module by module, keeping its interface so
-//! `supren-p4` barely changes. See PLAN.md step 3.
+//! Replaces `platform-idf` (ESP-IDF build, branch crowpanel-idf) module by module, keeping its interface so
+//! `kameno-app` barely changes. See PLAN.md step 3.
 
 #![no_std]
 
@@ -39,6 +39,10 @@ pub mod usb;
 pub mod wifi;
 
 mod task_runtime_hooks;
+
+// Only its `uart` feature is needed here (and its macros by profile.rs):
+// esp-backtrace prints panics through it.
+use esp_println as _;
 
 /// What `init` leaves for the binary.
 pub struct PlatformParts {
@@ -101,6 +105,25 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
     #[cfg(feature = "pc-profile")]
     profile::install(p.TIMG0, p.TIMG1);
     PlatformParts { cpu_ctrl: p.CPU_CTRL }
+}
+
+/// Restart the chip (and the app), as a power cycle would.
+pub fn restart() -> ! {
+    use esp_hal::rtc_cntl::{Rtc, RwdtStage, RwdtStageAction};
+    use esp_hal::system::Cpu;
+    if Cpu::current() == Cpu::ProCpu {
+        esp_hal::system::software_reset()
+    }
+    // esp-hal's reset stalls core 1 first (P4), so on core 1 it would stop
+    // here: have the RTC watchdog reset the whole system instead.
+    // SAFETY: nothing returns from here to use the timer again.
+    let mut rtc = Rtc::new(unsafe { esp_hal::peripherals::RTC_TIMER::steal() });
+    rtc.rwdt.set_stage_action(RwdtStage::Stage0, RwdtStageAction::ResetSystem);
+    rtc.rwdt.set_timeout(RwdtStage::Stage0, esp_hal::time::Duration::from_millis(10));
+    rtc.rwdt.enable();
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 /// The core this code runs on (0 or 1).

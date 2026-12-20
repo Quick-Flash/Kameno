@@ -13,7 +13,7 @@ Only these three opcodes' value and address logic changed.
 
 ### Diagnosis
 
-| Opcode | Core (frozen and A3-corrected C, `supren-nes`) | Vectors |
+| Opcode | Core (frozen and A3-corrected C, `kameno-nes`) | Vectors |
 | --- | --- | --- |
 | `93` SHA/AHX (zp),Y | `nes_ahx(nes_izy2)`: writes `A & X & (final_hi + 1)` to `ptr + Y` | `A & X & (ptr_hi + 1)`; on a cross, to `(value << 8) \| low` |
 | `9F` SHA/AHX abs,Y | `nes_ahx(nes_aby2)`: same, final = `base + Y` | same, H from the operand |
@@ -72,7 +72,7 @@ pass `base + Y` (`nes_aby2`) or `ptr + Y` (`nes_izy2`), so this recovers the
 operand or pointer without touching the addressing helpers or the dispatch.
 Then `value = A & X & (base_hi + 1)` (TAS: `S & ...` after `S = A & X`), and a
 cross writes to `(value << 8) | (address & $FF)`. Cycles unchanged. Same
-change in `nes-source.patch` (C) and `supren-nes` `nes_cpu.rs`. Regression
+change in `nes-source.patch` (C) and `kameno-nes` `nes_cpu.rs`. Regression
 case `tools/emulators/nes-regressions/ahx-tas.c` (cross / no cross per
 opcode, plus a page-`$FF` wrap): frozen exit 1, 4 FAIL (the three crosses
 write `[$0300]=$00`, the wrap writes `[$0000]=$01`); corrected exit 0, normal
@@ -105,7 +105,7 @@ byte-identical; no test ROM executes `93 9B 9F`), so `trace_changes` stays
 
 Card B1c. **Result: PASS.** The live
 B bit is provably unobservable to emulated software, in the frozen C, the
-corrected C (A3 patch, which does not touch P) and `supren-nes`. Path chosen:
+corrected C (A3 patch, which does not touch P) and `kameno-nes`. Path chosen:
 comparator rule, no source correction. No emulation code, patch, ledger,
 regression case, trace or `vendor/` byte changed.
 
@@ -142,7 +142,7 @@ U=0. In the vectors, no initial P (all 2,560,000 cases) has bit 5 clear, and
 no 00/08/40 case has bit 4 set in the initial or final P.
 
 The live bit is host-visible only: the trace's `P` field and the vectors'
-final P. Both C trees and `supren-nes` agree, so the ROM traces and accept
+final P. Both C trees and `kameno-nes` agree, so the ROM traces and accept
 already match, and correcting it would change every trace that passes
 through a BRK, PHP or RTI for no software-visible effect.
 
@@ -294,7 +294,7 @@ Before editing:
 - vectors: the B1 counts above, exit 1 in both profiles
   (`target/emulators/nes-b1b/before-vectors.log`)
 - accept `--corrected`: debug 17/17, release 17/17, exit 0
-- `cargo test -p supren-nes --lib`: 0 passed, 0 failed, 1 ignored, in debug and in release (`CARGO_PROFILE_RELEASE_PANIC=abort`)
+- `cargo test -p kameno-nes --lib`: 0 passed, 0 failed, 1 ignored, in debug and in release (`CARGO_PROFILE_RELEASE_PANIC=abort`)
 - release `nes_reference` traces and serial output for the 17 NES fixtures in
   `fixtures.json` at their frame counts (600), saved to
   `target/emulators/nes-b1b/before/` (loop in `target/emulators/nes-b1b/snap.sh`)
@@ -305,7 +305,7 @@ After editing:
 - `diff -r before after --exclude=nes_reference`: empty for all 17 traces and
   serial files. The release binary's `.text` section is byte-identical too. The
   file differs only in metadata.
-- `cargo test -p supren-nes --lib`: 0 passed, 0 failed, 1 ignored, in debug and in release
+- `cargo test -p kameno-nes --lib`: 0 passed, 0 failed, 1 ignored, in debug and in release
 - `cargo xtask check-licenses`: pass
 - Pins updated: `cpu_test_bus.rs`, `cpu_vectors.rs` (`nes6502.py` unchanged)
 
@@ -314,7 +314,7 @@ After editing:
 Card B1, 2026-10-24. **Result: FAIL.**
 The harness runs, but 453,312 of the 2,560,000 cases cannot be presented to
 the core without changing emulation code. Among the cases it can run, 15
-non-probe opcodes fail. Nothing in `supren-nes` emulation code, `vendor/`,
+non-probe opcodes fail. Nothing in `kameno-nes` emulation code, `vendor/`,
 `check.py`, `fixtures.json`, `expected/` or existing pins changed.
 
 ## Source and pins
@@ -329,7 +329,7 @@ non-probe opcodes fail. Nothing in `supren-nes` emulation code, `vendor/`,
 - `nes6502.py` checks revision, tree, file count and manifest before every
   `test`. The test checks the file count and 10,000 cases per file.
 - New `sources.sha256.json` entries: `tools/emulators/nes6502.py`,
-  `supren/crates/supren-nes/src/cpu_test_bus.rs`, `cpu_vectors.rs`.
+  `supren/crates/kameno-nes/src/cpu_test_bus.rs`, `cpu_vectors.rs`.
 
 ## Setup
 
@@ -338,7 +338,7 @@ python3 tools/emulators/nes6502.py fetch   # once: sparse, blobless clone into t
 python3 tools/emulators/nes6502.py test    # optimized debug (opt-level 3 + debug assertions), then release (panic=abort)
 ```
 
-Downloads stay under `target/`. `supren-nes` has no JSON dependency and B1
+Downloads stay under `target/`. `kameno-nes` has no JSON dependency and B1
 may not edit its `Cargo.toml`, so `cpu_vectors.rs` contains a small strict
 reader for this one schema. It panics on unknown keys, escapes or
 out-of-range numbers.
@@ -508,8 +508,8 @@ failures are exactly the crossing cases.
 - Before: `tools/emulators/nes6502.py` did not exist.
   `CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console nes --corrected`
   gave debug 17/17 and release 17/17 (exit 0, 32 s).
-  `cargo test -p supren-nes --lib` ran 0 tests (0 passed, 0 failed, 0 ignored).
+  `cargo test -p kameno-nes --lib` ran 0 tests (0 passed, 0 failed, 0 ignored).
 - After: the accept gate is still 17/17 in debug and release.
-  `cargo test -p supren-nes --lib` reports 0 passed, 0 failed, 1 ignored (the
+  `cargo test -p kameno-nes --lib` reports 0 passed, 0 failed, 1 ignored (the
   vector test, which runs only through `nes6502.py`). `cargo xtask check-licenses`
   passes. Logs: `target/emulators/b1/`.

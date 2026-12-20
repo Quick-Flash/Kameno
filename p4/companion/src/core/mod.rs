@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Everything the app does that is not UI, testable on the host: sending
-//! files to the frame's upload page, the Supren protocol over TCP, photo
+//! files to the frame's upload page, the Kameno protocol over TCP, photo
 //! preparation, the same update checks the frame runs, and fetching the
 //! newest published build.
 
@@ -61,10 +61,12 @@ pub enum FileKind {
     Photo,
     /// Game Boy, NES, or GBA ROM, sent as is.
     Rom,
-    /// A signed Supren update (`supren_p4.signed.bin`).
+    /// A signed Kameno update (`kameno-update.bin`).
     Firmware,
     /// An MP3 for the frame's music player.
     Music,
+    /// A plain-text recipe.
+    Recipe,
 }
 
 impl FileKind {
@@ -75,6 +77,7 @@ impl FileKind {
             "gb" | "gbc" | "nes" | "gba" => Some(FileKind::Rom),
             "bin" => Some(FileKind::Firmware),
             "mp3" => Some(FileKind::Music),
+            "txt" => Some(FileKind::Recipe),
             _ => None,
         }
     }
@@ -89,9 +92,10 @@ mod tests {
         assert_eq!(FileKind::of("IMG_1.JPG"), Some(FileKind::Photo));
         assert_eq!(FileKind::of("smb3.nes"), Some(FileKind::Rom));
         assert_eq!(FileKind::of("pokemon.gba"), Some(FileKind::Rom));
-        assert_eq!(FileKind::of("supren_p4.signed.bin"), Some(FileKind::Firmware));
+        assert_eq!(FileKind::of("kameno-update.bin"), Some(FileKind::Firmware));
         assert_eq!(FileKind::of("Song.MP3"), Some(FileKind::Music));
-        assert_eq!(FileKind::of("notes.txt"), None);
+        assert_eq!(FileKind::of("Pancakes.TXT"), Some(FileKind::Recipe));
+        assert_eq!(FileKind::of("notes.doc"), None);
         assert_eq!(FileKind::of("noext"), None);
     }
 

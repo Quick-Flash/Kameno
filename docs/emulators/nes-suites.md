@@ -24,8 +24,8 @@ Probe score 0/39.
 
 ```sh
 python3 -B tools/emulators/nes-suites.py fetch      # only network step; cache in target/emulators/nes-suites/cache
-cargo build -p supren-nes --bin nes_reference
-CARGO_PROFILE_RELEASE_PANIC=abort cargo build -p supren-nes --bin nes_reference --release
+cargo build -p kameno-nes --bin nes_reference
+CARGO_PROFILE_RELEASE_PANIC=abort cargo build -p kameno-nes --bin nes_reference --release
 python3 -B tools/emulators/nes-suites.py --candidate target/debug/nes_reference --candidate target/release/nes_reference
 ```
 
