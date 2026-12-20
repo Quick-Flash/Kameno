@@ -157,7 +157,7 @@ fn stem(name: &str) -> &str {
 
 /// The name to show: no extension, and the underscores the frame put in
 /// place of characters FAT does not take read as spaces.
-fn title(name: &str) -> String {
+pub(super) fn title(name: &str) -> String {
     stem(name).replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

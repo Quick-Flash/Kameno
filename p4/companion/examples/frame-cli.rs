@@ -8,6 +8,8 @@
 //!     cargo run --no-default-features --example frame-cli -- <ip> settings
 //!     cargo run --no-default-features --example frame-cli -- <ip> set <name> <value>
 //!     cargo run --no-default-features --example frame-cli -- <ip> send <file>
+//!     cargo run --no-default-features --example frame-cli -- <ip> ls <folder>
+//!     cargo run --no-default-features --example frame-cli -- <ip> rm <folder/file>
 //!     cargo run --no-default-features --example frame-cli -- prepare <photo dir> <out dir>
 //!
 //! `prepare` makes screen-ready JPEGs (1024x600, upright, filled or fitted
@@ -44,6 +46,12 @@ fn main() -> Result<(), String> {
             let s = link.settings()?;
             println!("{name} = {}", e.format(&s.values[&e.id]));
         }
+        Some("ls") => {
+            for f in Link::connect(frame.protocol())?.list(args.get(2).ok_or("folder")?)? {
+                println!("{:>10}  {}", f.size, f.name);
+            }
+        }
+        Some("rm") => Link::connect(frame.protocol())?.delete(args.get(2).ok_or("path")?)?,
         Some("send") => {
             let path = args.get(2).ok_or("file")?;
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -55,7 +63,7 @@ fn main() -> Result<(), String> {
                     println!("firmware for {} chips, {} bytes", info.family(), info.image_len);
                     (name.to_string(), bytes)
                 }
-                FileKind::Rom => (name.to_string(), bytes),
+                FileKind::Rom | FileKind::Music => (name.to_string(), bytes),
             };
             let reply = http::upload(frame.http(), &name, &data, |_| {})?;
             println!("{} {}", reply.status, reply.body);

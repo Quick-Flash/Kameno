@@ -7,6 +7,7 @@
 //! the UI thread (`ui().post`).
 
 pub mod games;
+pub mod music;
 pub mod photos;
 pub mod platform;
 
@@ -23,6 +24,7 @@ use supren_settings_model::{Entry, Kind};
 use crate::core::{Frame, firmware, http, update};
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use games::{GamesTab, GamesTabProps};
+use music::{MusicTab, MusicTabProps};
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use photos::{PhotosTab, PhotosTabProps};
 use platform::Found;
@@ -46,6 +48,7 @@ pub struct State {
     settings_status: RwSignal<String>,
     photos: photos::Photos,
     games: games::Games,
+    music: music::Music,
     /// The newest published build, downloaded at start.
     newest: RwSignal<Option<Arc<update::Build>>>,
     /// Build the selected frame reported (0: a local build).
@@ -70,6 +73,7 @@ impl State {
             settings_status: RwSignal::new(String::new()),
             photos: photos::Photos::new(),
             games: games::Games::new(),
+            music: music::Music::new(),
             newest: RwSignal::new(None),
             frame_build: RwSignal::new(None),
             update_status: RwSignal::new("Checking for the newest build...".into()),
@@ -245,10 +249,12 @@ fn use_frame(s: State, frame: Frame) {
                 s.settings.set(None);
                 s.photos.forget_frame();
                 s.games.forget_frame();
+                s.music.forget_frame();
                 s.find_status.set(FIND_HINT.into());
                 load_settings(s);
                 photos::refresh(s.photos, frame);
                 games::refresh(s.games, frame);
+                music::refresh(s.music, frame);
                 if !frame.hotspot {
                     let _ = std::fs::write(last_frame_file(), frame.ip.to_string());
                 }
@@ -554,11 +560,13 @@ pub fn App() -> impl IntoView {
                         TabsTrigger(value = "frame") {"Frame"}
                         TabsTrigger(value = "photos") {"Photos"}
                         TabsTrigger(value = "games") {"Games"}
+                        TabsTrigger(value = "music") {"Music"}
                         TabsTrigger(value = "settings") {"Settings"}
                     }
                     TabsContent(value = "frame", class = "panel") { FindTab() }
                     TabsContent(value = "photos", class = "panel") { PhotosTab() }
                     TabsContent(value = "games", class = "panel") { GamesTab() }
+                    TabsContent(value = "music", class = "panel") { MusicTab() }
                     TabsContent(value = "settings", class = "panel") { SettingsTab() }
                 }
             }

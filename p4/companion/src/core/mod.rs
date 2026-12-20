@@ -63,6 +63,8 @@ pub enum FileKind {
     Rom,
     /// A signed Supren update (`supren_p4.signed.bin`).
     Firmware,
+    /// An MP3 for the frame's music player.
+    Music,
 }
 
 impl FileKind {
@@ -72,6 +74,7 @@ impl FileKind {
             "jpg" | "jpeg" | "png" | "webp" | "gif" => Some(FileKind::Photo),
             "gb" | "gbc" | "nes" | "gba" => Some(FileKind::Rom),
             "bin" => Some(FileKind::Firmware),
+            "mp3" => Some(FileKind::Music),
             _ => None,
         }
     }
@@ -87,6 +90,7 @@ mod tests {
         assert_eq!(FileKind::of("smb3.nes"), Some(FileKind::Rom));
         assert_eq!(FileKind::of("pokemon.gba"), Some(FileKind::Rom));
         assert_eq!(FileKind::of("supren_p4.signed.bin"), Some(FileKind::Firmware));
+        assert_eq!(FileKind::of("Song.MP3"), Some(FileKind::Music));
         assert_eq!(FileKind::of("notes.txt"), None);
         assert_eq!(FileKind::of("noext"), None);
     }
