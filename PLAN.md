@@ -492,6 +492,10 @@ restarts the stream when TX goes idle. Listening check queued for the human.
 then `[HUMAN]` plays each for a minute: smooth, sound in sync, input
 responsive. Basic functionality done.
 
+### 10. Camera
+
+Dropped (2026-12-19): no camera on the frame.
+
 ### 11. Updates from a phone
 
 Goal: a CI build reaches the frame without a PC. CI
@@ -662,6 +666,12 @@ game). Decoder: `nanomp3-core` (no_std, no allocation, no libm).
   or 10, rounds table, undo (64 steps), turn timer counting up or down from
   30 s, 1 or 2 min, new game on a second tap (keeps the players). Kept in
   PSRAM, lost at power-off.
+- [x] Scores: custom turn time (15 s steps up to 30 min, besides the
+  presets); the rounds table pages back through every round, and tapping a
+  score opens a number pad to set it (undo covers it).
+- [x] Scores: a set number of rounds (1-40, or open-ended): the table lays
+  out every round to fill in, the game starts on it, and "Next round" stops
+  at the last; the leader's total shows in their colour.
 - [ ] [HUMAN] Try Home and Scores on the board.
 
 ### 15. Low battery

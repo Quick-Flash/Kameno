@@ -17,8 +17,13 @@ const HISTORY: usize = 64;
 pub const NAME_MAX: usize = 12;
 /// Points per tap.
 pub const STEPS: [i16; 3] = [1, 5, 10];
-/// Turn limits in seconds; 0 counts up instead.
-pub const LIMITS: [u32; 4] = [0, 30, 60, 120];
+/// Preset turn limits in seconds; 0 counts up instead.
+pub const LIMITS: [u16; 4] = [0, 30, 60, 120];
+/// The custom limit's step and most.
+const LIMIT_STEP: u16 = 15;
+const LIMIT_MAX: u16 = 30 * 60;
+/// Rows the rounds table shows.
+const SHOWN: usize = 5;
 /// How long "New game" waits for the second tap.
 const CONFIRM_MS: u32 = 3000;
 
@@ -48,6 +53,8 @@ pub enum Phase {
     /// A player's name, on the keyboard.
     Name(u8),
     Play,
+    /// One round's score of one player, on a number pad.
+    Edit { round: u8, player: u8 },
 }
 
 /// The keyboard's keys, row by row (`KEY_ROWS` long).
@@ -73,8 +80,16 @@ pub struct Game {
     step: u8,
     turn: u8,
     turn_start_ms: u32,
-    limit: u8,
+    /// Turn limit in seconds; 0 counts up.
+    limit: u16,
+    /// Rounds in the game, all shown in the table; 0 is open-ended.
+    rounds_total: u8,
     view: View,
+    /// The first round the table shows; `None` follows the current one.
+    rounds_top: Option<u8>,
+    /// The number pad: its value, and whether the next digit starts over.
+    entry: i32,
+    entry_fresh: bool,
     history: [Op; HISTORY],
     history_len: usize,
     /// "New game" was tapped once, until this time.
@@ -108,6 +123,20 @@ pub enum Target {
     Space,
     Backspace,
     Done,
+    // Custom turn limit.
+    LimitLess,
+    LimitMore,
+    // Number of rounds.
+    FewerRounds,
+    MoreRounds,
+    // Rounds table.
+    Cell { round: u8, player: u8 },
+    Earlier,
+    Later,
+    // Number pad.
+    Digit(u8),
+    Negate,
+    Save,
 }
 
 impl Game {
@@ -124,7 +153,11 @@ impl Game {
             turn: 0,
             turn_start_ms: 0,
             limit: 0,
+            rounds_total: 0,
             view: View::Board,
+            rounds_top: None,
+            entry: 0,
+            entry_fresh: true,
             history: [Op::NextRound; HISTORY],
             history_len: 0,
             confirm_until: None,
@@ -212,7 +245,7 @@ impl Game {
     }
 
     pub fn total(&self, player: usize) -> i32 {
-        self.scores.iter().take(usize::from(self.round) + 1).map(|r| i32::from(r.get(player).copied().unwrap_or(0))).sum()
+        self.scores.iter().map(|r| i32::from(r.get(player).copied().unwrap_or(0))).sum()
     }
 
     fn round_score(&self, round: usize, player: usize) -> i16 {
@@ -243,6 +276,7 @@ impl Game {
         match t {
             Target::Back => match self.phase {
                 Phase::Name(p) => self.finish_name(p),
+                Phase::Edit { .. } => self.phase = Phase::Play,
                 _ => return true,
             },
             Target::NewGame => {
@@ -258,8 +292,52 @@ impl Game {
             }
             Target::View(v) => self.view = v,
             Target::Limit(i) => {
-                self.limit = i.min(LIMITS.len() as u8 - 1);
+                self.limit = LIMITS.get(usize::from(i)).copied().unwrap_or(0);
                 self.turn_start_ms = now_ms;
+            }
+            Target::LimitLess => {
+                self.limit = self.limit.saturating_sub(LIMIT_STEP);
+                self.turn_start_ms = now_ms;
+            }
+            Target::LimitMore => {
+                self.limit = (self.limit + LIMIT_STEP).min(LIMIT_MAX);
+                self.turn_start_ms = now_ms;
+            }
+            Target::Cell { round, player } => {
+                if round <= self.last_row() && player < self.players {
+                    self.entry = i32::from(self.round_score(usize::from(round), usize::from(player)));
+                    self.entry_fresh = true;
+                    self.phase = Phase::Edit { round, player };
+                }
+            }
+            Target::Earlier => self.rounds_top = Some(self.first_shown().saturating_sub(SHOWN as u8)),
+            Target::Later => self.rounds_top = Some(self.first_shown() + SHOWN as u8),
+            Target::FewerRounds => {
+                if self.rounds_total > self.used_rows() {
+                    self.rounds_total -= 1;
+                } else if self.rounds_total > 0 {
+                    // Open-ended: the table runs to the last round scored.
+                    self.round = self.used_rows() - 1;
+                    self.rounds_total = 0;
+                }
+                self.rounds_top = None;
+            }
+            Target::MoreRounds => {
+                self.rounds_total = if self.rounds_total == 0 { self.used_rows() } else { self.rounds_total + 1 }.min(MAX_ROUNDS as u8);
+                self.rounds_top = None;
+            }
+            Target::Digit(d) => {
+                let entry = if self.entry_fresh { 0 } else { self.entry };
+                self.entry_fresh = false;
+                let sign = if entry < 0 { -1 } else { 1 };
+                let next = entry * 10 + sign * i32::from(d);
+                if (-9999..=9999).contains(&next) {
+                    self.entry = next;
+                }
+            }
+            Target::Negate => {
+                self.entry = -self.entry;
+                self.entry_fresh = false;
             }
             Target::NextTurn => self.start_turn((self.turn + 1) % self.players.max(1), now_ms),
             Target::Player(p) => self.start_turn(p, now_ms),
@@ -292,6 +370,10 @@ impl Game {
             Target::Remove(p) => self.remove_player(usize::from(p)),
             Target::AddPlayer => self.add_player(),
             Target::Start => {
+                // A set number of rounds starts on the score sheet.
+                if self.rounds_total > 0 && !self.in_progress() {
+                    self.view = View::Rounds;
+                }
                 self.phase = Phase::Play;
                 self.turn_start_ms = now_ms;
             }
@@ -307,6 +389,23 @@ impl Game {
                     self.type_char(usize::from(p), b' ');
                 }
             }
+            Target::Backspace if matches!(self.phase, Phase::Edit { .. }) => {
+                self.entry = if self.entry_fresh { 0 } else { self.entry / 10 };
+                self.entry_fresh = false;
+            }
+            Target::Save => {
+                if let Phase::Edit { round, player } = self.phase {
+                    let old = self.round_score(usize::from(round), usize::from(player));
+                    let delta = (self.entry as i16).saturating_sub(old);
+                    if let Some(score) = self.scores.get_mut(usize::from(round)).and_then(|r| r.get_mut(usize::from(player))) {
+                        *score = self.entry as i16;
+                        if delta != 0 {
+                            self.push(Op::Add { player, round, delta });
+                        }
+                    }
+                    self.phase = Phase::Play;
+                }
+            }
             Target::Backspace => {
                 if let Phase::Name(p) = self.phase
                     && let Some(l) = self.name_len.get_mut(usize::from(p))
@@ -320,13 +419,38 @@ impl Game {
                 }
             }
             Target::NextRound => {
-                if usize::from(self.round) + 1 < MAX_ROUNDS {
+                if self.round < self.final_round() {
                     self.round += 1;
+                    self.rounds_top = None;
                     self.push(Op::NextRound);
                 }
             }
         }
         false
+    }
+
+    /// The table's last row: the last round, or the current one if open-ended.
+    fn last_row(&self) -> u8 {
+        if self.rounds_total > 0 { self.rounds_total - 1 } else { self.round }
+    }
+
+    /// The round "Next round" stops at.
+    fn final_round(&self) -> u8 {
+        if self.rounds_total > 0 { self.rounds_total - 1 } else { MAX_ROUNDS as u8 - 1 }
+    }
+
+    /// Rounds reached or scored: the fewest the game can be set to.
+    fn used_rows(&self) -> u8 {
+        let scored = self.scores.iter().rposition(|row| row.iter().any(|&v| v != 0)).map_or(0, |i| i as u8 + 1);
+        scored.max(self.round + 1)
+    }
+
+    /// The first round the table shows: by default a page ending at the
+    /// current round.
+    fn first_shown(&self) -> u8 {
+        let last_page = (self.last_row() + 1).saturating_sub(SHOWN as u8);
+        let top = self.rounds_top.unwrap_or((self.round + 1).saturating_sub(SHOWN as u8));
+        top.min(last_page)
     }
 
     /// Back to setup; an empty name gets its colour's.
@@ -344,7 +468,7 @@ impl Game {
 
     /// Whether anything has been scored.
     fn in_progress(&self) -> bool {
-        self.round > 0 || self.scores[0].iter().any(|&s| s != 0)
+        self.used_rows() > 1 || self.scores[0].iter().any(|&s| s != 0)
     }
 
     fn confirming(&self, now_ms: u32) -> bool {
@@ -354,9 +478,9 @@ impl Game {
     /// Seconds into the turn; with a limit, seconds left (negative: over).
     pub fn clock(&self, now_ms: u32) -> i32 {
         let elapsed = (now_ms.wrapping_sub(self.turn_start_ms) / 1000) as i32;
-        match LIMITS.get(usize::from(self.limit)).copied().unwrap_or(0) {
+        match self.limit {
             0 => elapsed,
-            limit => limit as i32 - elapsed,
+            limit => i32::from(limit) - elapsed,
         }
     }
 }
@@ -384,6 +508,55 @@ const SLOTS: Rect = Rect::new(40, 116, 628, 460);
 const SLOT_GAP: i32 = 12;
 const TIMER: Rect = Rect::new(696, 160, 288, 60);
 const START: Rect = Rect::new(696, 488, 288, 88);
+/// The custom limit: − and + around its value.
+const CUSTOM_Y: i32 = 266;
+/// Rounds: − and + around "Open" or the count.
+const ROUNDS_Y: i32 = 396;
+const FEWER_ROUNDS: (i32, i32, i32) = (TIMER.x + 30, ROUNDS_Y, 28);
+const MORE_ROUNDS: (i32, i32, i32) = (TIMER.x + TIMER.w - 30, ROUNDS_Y, 28);
+const LIMIT_LESS: (i32, i32, i32) = (TIMER.x + 30, CUSTOM_Y, 28);
+const LIMIT_MORE: (i32, i32, i32) = (TIMER.x + TIMER.w - 30, CUSTOM_Y, 28);
+
+// Rounds table, inside AREA: round numbers, a column per player, page buttons.
+const FIRST_COL: i32 = 110;
+const NAV_W: i32 = 84;
+const ROW_H: i32 = 40;
+const ROWS_Y: i32 = AREA.y + 52;
+const EARLIER: Rect = Rect::new(AREA.x + AREA.w - NAV_W, ROWS_Y, NAV_W - 12, 2 * ROW_H + 18);
+const LATER: Rect = Rect::new(AREA.x + AREA.w - NAV_W, ROWS_Y + 2 * ROW_H + 22, NAV_W - 12, 2 * ROW_H + 18);
+
+fn column(players: usize, p: usize) -> Rect {
+    let w = (AREA.w - FIRST_COL - NAV_W - 8) / players.max(1) as i32;
+    Rect::new(AREA.x + FIRST_COL + p as i32 * w, 0, w, 0)
+}
+
+fn cell(g: &Game, round: u8, player: u8) -> Rect {
+    let row = i32::from(round) - i32::from(g.first_shown());
+    let col = column(g.players(), usize::from(player));
+    Rect::new(col.x, ROWS_Y + row * ROW_H, col.w, ROW_H - 2)
+}
+
+// Number pad: 1-9, then ±, 0, Delete.
+const PAD_X: i32 = 492;
+const PAD_KEY_W: i32 = 152;
+const PAD_KEY_H: i32 = 104;
+const PAD_GAP: i32 = 12;
+const ENTRY: Rect = Rect::new(40, 116, 420, 460);
+const SAVE: Rect = Rect::new(64, 488, 372, 72);
+
+fn pad_key(i: usize) -> Rect {
+    let (col, row) = ((i % 3) as i32, (i / 3) as i32);
+    Rect::new(PAD_X + col * (PAD_KEY_W + PAD_GAP), 116 + row * (PAD_KEY_H + PAD_GAP), PAD_KEY_W, PAD_KEY_H)
+}
+
+fn pad_target(i: usize) -> Target {
+    match i {
+        0..9 => Target::Digit(i as u8 + 1),
+        9 => Target::Negate,
+        10 => Target::Digit(0),
+        _ => Target::Backspace,
+    }
+}
 
 // Keyboard.
 const FIELD: Rect = Rect::new(40, 116, 944, 84);
@@ -471,7 +644,9 @@ fn targets(g: &Game) -> alloc_free::Targets {
             for i in 0..LIMITS.len() as u8 {
                 t.push(Target::Limit(i));
             }
-            t.push(Target::Start);
+            for k in [Target::LimitLess, Target::LimitMore, Target::FewerRounds, Target::MoreRounds, Target::Start] {
+                t.push(k);
+            }
         }
         Phase::Name(_) => {
             for k in [Target::Back, Target::Space, Target::Backspace, Target::Done] {
@@ -479,6 +654,14 @@ fn targets(g: &Game) -> alloc_free::Targets {
             }
             for i in 0..KEYS.len() as u8 {
                 t.push(Target::Key(i));
+            }
+        }
+        Phase::Edit { .. } => {
+            for k in [Target::Back, Target::Save] {
+                t.push(k);
+            }
+            for i in 0..12 {
+                t.push(pad_target(i));
             }
         }
         Phase::Play => {
@@ -493,6 +676,16 @@ fn targets(g: &Game) -> alloc_free::Targets {
             }
             for k in [Target::Undo, Target::Players, Target::NextRound] {
                 t.push(k);
+            }
+            if g.view == View::Rounds {
+                t.push(Target::Earlier);
+                t.push(Target::Later);
+                let first = g.first_shown();
+                for round in first..=g.last_row().min(first + SHOWN as u8 - 1) {
+                    for player in 0..n {
+                        t.push(Target::Cell { round, player });
+                    }
+                }
             }
             if g.view == View::Board {
                 for p in 0..n {
@@ -512,13 +705,13 @@ mod alloc_free {
     use super::Target;
 
     pub struct Targets {
-        items: [Target; 48],
+        items: [Target; 64],
         len: usize,
     }
 
     impl Targets {
         pub fn new() -> Self {
-            Targets { items: [Target::Back; 48], len: 0 }
+            Targets { items: [Target::Back; 64], len: 0 }
         }
 
         pub fn push(&mut self, t: Target) {
@@ -546,6 +739,7 @@ fn rect(g: &Game, t: Target) -> Rect {
         Target::Start => START,
         Target::Key(i) => key(usize::from(i)),
         Target::Space => SPACE,
+        Target::Backspace if matches!(g.phase, Phase::Edit { .. }) => pad_key(11),
         Target::Backspace => BACKSPACE,
         Target::Done => DONE,
         Target::View(View::Board) => widgets::segment(VIEWS, 2, 0),
@@ -558,6 +752,16 @@ fn rect(g: &Game, t: Target) -> Rect {
         Target::Step(i) => widgets::segment(STEP_SEGMENTS, STEPS.len() as i32, i32::from(i)),
         Target::Undo => UNDO,
         Target::NextRound => NEXT_ROUND,
+        Target::LimitLess => round_rect(LIMIT_LESS),
+        Target::LimitMore => round_rect(LIMIT_MORE),
+        Target::FewerRounds => round_rect(FEWER_ROUNDS),
+        Target::MoreRounds => round_rect(MORE_ROUNDS),
+        Target::Cell { round, player } => cell(g, round, player),
+        Target::Earlier => EARLIER,
+        Target::Later => LATER,
+        Target::Save => SAVE,
+        Target::Digit(d) => pad_key(if d == 0 { 10 } else { usize::from(d) - 1 }),
+        Target::Negate => pad_key(9),
     }
 }
 
@@ -628,7 +832,59 @@ pub fn draw(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>) 
         Phase::Setup => draw_setup(c, g, pressed),
         Phase::Name(p) => draw_keyboard(c, g, usize::from(p), pressed),
         Phase::Play => draw_play(c, g, now_ms, pressed),
+        Phase::Edit { round, player } => draw_pad(c, g, round, usize::from(player), pressed),
     }
+}
+
+fn draw_pad(c: &mut Canvas<'_>, g: &Game, round: u8, p: usize, pressed: Option<Target>) {
+    let mut buf = [0u8; 12];
+    let mut sub = [0u8; 24];
+    widgets::top_bar(c, "Edit score", round_label(&mut sub, round, 0), pressed == Some(Target::Back));
+    widgets::card(c, ENTRY);
+    c.circle(ENTRY.x + 40, ENTRY.y + 46, 14, g.color(p), 255);
+    c.text_fit(&LABEL, ENTRY.x + 68, ENTRY.y + 56, ENTRY.w - 90, theme::TEXT, g.name(p));
+    c.text_centered(&HUGE, Rect::new(ENTRY.x, ENTRY.y + 120, ENTRY.w, 120), if g.entry_fresh { theme::MUTED } else { theme::TEXT }, number(&mut buf, g.entry, false));
+    let was = number(&mut buf, i32::from(g.round_score(usize::from(round), p)), false);
+    let mut line = [0u8; 24];
+    c.text_centered(&BODY, Rect::new(ENTRY.x, ENTRY.y + 250, ENTRY.w, 40), theme::MUTED, join(&mut line, "Was ", was));
+    widgets::button(c, SAVE, "Save", Kind::Primary, pressed == Some(Target::Save));
+    for i in 0..12 {
+        let r = pad_key(i);
+        let t = pad_target(i);
+        let down = pressed == Some(t);
+        c.round_rect(r, 16, if down { theme::ACCENT } else if i < 9 || i == 10 { theme::CARD_HI } else { theme::CARD }, 255);
+        let label = match t {
+            Target::Digit(d) => core::str::from_utf8(core::slice::from_ref(&KEYS[if d == 0 { 9 } else { usize::from(d) - 1 }])).unwrap_or(""),
+            Target::Negate => "+/-",
+            _ => "Delete",
+        };
+        c.text_centered(if i < 9 || i == 10 { &TITLE } else { &LABEL }, r, theme::TEXT, label);
+    }
+}
+
+/// `a` then `b` into `buf`.
+fn join<'a>(buf: &'a mut [u8; 24], a: &str, b: &str) -> &'a str {
+    let mut len = 0;
+    for &byte in a.as_bytes().iter().chain(b.as_bytes()) {
+        if let Some(slot) = buf.get_mut(len) {
+            *slot = byte;
+            len += 1;
+        }
+    }
+    core::str::from_utf8(buf.get(..len).unwrap_or(&[])).unwrap_or("")
+}
+
+/// "Round n" (1-based) into `buf`, with " of `of`" unless it is 0.
+fn round_label(buf: &mut [u8; 24], round: u8, of: u8) -> &str {
+    let mut n = [0u8; 12];
+    let mut first = [0u8; 24];
+    let head = join(&mut first, "Round ", number(&mut n, i32::from(round) + 1, false));
+    if of == 0 {
+        return join(buf, head, "");
+    }
+    let mut second = [0u8; 24];
+    let head = join(&mut second, head, " of ");
+    join(buf, head, number(&mut n, i32::from(of), false))
 }
 
 fn draw_setup(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
@@ -659,9 +915,24 @@ fn draw_setup(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
         c.text(&LABEL, r.x + 66, r.y + r.h / 2 + 10, theme::MUTED, "Add player");
     }
     c.text(&LABEL, TIMER.x, TIMER.y - 16, theme::TEXT, "Turn timer");
-    widgets::segments(c, TIMER, &["Off", "30s", "1m", "2m"], usize::from(g.limit));
-    c.text(&SMALL, TIMER.x, TIMER.bottom() + 30, theme::MUTED, "Counts down each turn;");
-    c.text(&SMALL, TIMER.x, TIMER.bottom() + 54, theme::MUTED, "Off counts up.");
+    widgets::segments(c, TIMER, &["Off", "30s", "1m", "2m"], preset(g.limit));
+    // Any time, in 15 s steps.
+    for ((x, y, radius), plus, t) in [
+        (LIMIT_LESS, false, Target::LimitLess),
+        (LIMIT_MORE, true, Target::LimitMore),
+        (FEWER_ROUNDS, false, Target::FewerRounds),
+        (MORE_ROUNDS, true, Target::MoreRounds),
+    ] {
+        c.circle(x, y, radius, if pressed == Some(t) { theme::ACCENT } else { theme::CARD_HI }, 255);
+        sign(c, (x, y), 11, plus, theme::TEXT);
+    }
+    let mut buf = [0u8; 12];
+    let value = if g.limit == 0 { "Off" } else { clock_text(&mut buf, i32::from(g.limit)) };
+    let between = Rect::new(LIMIT_LESS.0 + LIMIT_LESS.2, CUSTOM_Y - 30, LIMIT_MORE.0 - LIMIT_MORE.2 - LIMIT_LESS.0 - LIMIT_LESS.2, 60);
+    c.text_centered(&TITLE, between, theme::TEXT, value);
+    c.text(&LABEL, TIMER.x, ROUNDS_Y - 50, theme::TEXT, "Rounds");
+    let value = if g.rounds_total == 0 { "Open" } else { number(&mut buf, i32::from(g.rounds_total), false) };
+    c.text_centered(&TITLE, Rect::new(between.x, ROUNDS_Y - 30, between.w, 60), theme::TEXT, value);
     widgets::button(c, START, if g.in_progress() { "Back to game" } else { "Start" }, Kind::Primary, pressed == Some(Target::Start));
 }
 
@@ -689,19 +960,7 @@ fn draw_keyboard(c: &mut Canvas<'_>, g: &Game, p: usize, pressed: Option<Target>
 fn draw_play(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>) {
     let mut buf = [0u8; 12];
     let mut sub = [0u8; 24];
-    let round_label = {
-        let prefix = b"Round ";
-        let mut len = prefix.len();
-        sub.get_mut(..len).unwrap_or(&mut []).copy_from_slice(prefix);
-        for &b in number(&mut buf, i32::from(g.round) + 1, false).as_bytes() {
-            if let Some(slot) = sub.get_mut(len) {
-                *slot = b;
-                len += 1;
-            }
-        }
-        core::str::from_utf8(sub.get(..len).unwrap_or(&[])).unwrap_or("")
-    };
-    widgets::top_bar(c, "Scores", round_label, pressed == Some(Target::Back));
+    widgets::top_bar(c, "Scores", round_label(&mut sub, g.round, g.rounds_total), pressed == Some(Target::Back));
     let confirming = g.confirming(now_ms);
     widgets::button(c, NEW_GAME, if confirming { "Tap to clear" } else { "New game" }, if confirming { Kind::Normal } else { Kind::Quiet }, pressed == Some(Target::NewGame));
     if confirming {
@@ -716,20 +975,24 @@ fn draw_play(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>)
     c.text_fit(&LABEL, TURN.x + 60, TURN.y + 50, 220, theme::TEXT, g.name(turn));
     c.text(&SMALL, TURN.x + 60, TURN.y + 72, theme::MUTED, "to play");
     let secs = g.clock(now_ms);
-    let over = LIMITS.get(usize::from(g.limit)).copied().unwrap_or(0) > 0 && secs <= 0;
+    let over = g.limit > 0 && secs <= 0;
     c.text(&TITLE, TURN.x + 296, TURN.y + 54, if over { theme::DANGER } else { theme::TEXT }, clock_text(&mut buf, secs));
-    widgets::segments(c, LIMIT_SEGMENTS, &["Off", "30s", "1m", "2m"], usize::from(g.limit));
+    widgets::segments(c, LIMIT_SEGMENTS, &["Off", "30s", "1m", "2m"], preset(g.limit));
     widgets::button(c, NEXT_TURN, "Next turn", Kind::Primary, pressed == Some(Target::NextTurn));
 
     match g.view {
         View::Board => draw_board(c, g, pressed),
-        View::Rounds => draw_rounds(c, g),
+        View::Rounds => draw_rounds(c, g, pressed),
     }
 
     widgets::segments(c, STEP_SEGMENTS, &["+1", "+5", "+10"], usize::from(g.step));
     widgets::button(c, UNDO, "Undo", Kind::Quiet, pressed == Some(Target::Undo));
     widgets::button(c, PLAYERS, "Players", Kind::Quiet, pressed == Some(Target::Players));
-    widgets::button(c, NEXT_ROUND, "Next round", Kind::Primary, pressed == Some(Target::NextRound));
+    if g.round < g.final_round() {
+        widgets::button(c, NEXT_ROUND, "Next round", Kind::Primary, pressed == Some(Target::NextRound));
+    } else {
+        widgets::button(c, NEXT_ROUND, "Last round", Kind::Quiet, false);
+    }
 }
 
 fn draw_board(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
@@ -781,45 +1044,60 @@ fn sign(c: &mut Canvas<'_>, (cx, cy): (i32, i32), size: i32, plus: bool, color: 
     }
 }
 
-fn draw_rounds(c: &mut Canvas<'_>, g: &Game) {
-    const SHOWN: usize = 5;
+fn draw_rounds(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
     let n = g.players();
     let mut buf = [0u8; 12];
     widgets::card(c, AREA);
-    let first_col = 120;
-    let col_w = (AREA.w - first_col - 20) / n.max(1) as i32;
-    let col = |p: usize| Rect::new(AREA.x + first_col + p as i32 * col_w, 0, col_w, 0);
     // Names.
     c.text(&SMALL, AREA.x + 24, AREA.y + 34, theme::MUTED, "Round");
     for p in 0..n {
-        let r = col(p);
+        let r = column(n, p);
         let w = LABEL.width(g.name(p)).min(r.w - 8);
         c.text_fit(&LABEL, r.x + (r.w - w) / 2, AREA.y + 36, r.w - 8, g.color(p), g.name(p));
     }
-    c.fill_rect(Rect::new(AREA.x + 20, AREA.y + 48, AREA.w - 40, 1), theme::LINE);
-    // The latest rounds.
-    let current = usize::from(g.round);
-    let first = (current + 1).saturating_sub(SHOWN);
-    for (row, round) in (first..=current).enumerate() {
-        let y = AREA.y + 52 + row as i32 * 40;
+    c.fill_rect(Rect::new(AREA.x + 20, AREA.y + 48, AREA.w - NAV_W - 28, 1), theme::LINE);
+    // A page of rounds; tap a score to change it.
+    let current = g.round;
+    let first = g.first_shown();
+    let last = g.last_row();
+    for round in first..=last.min(first + SHOWN as u8 - 1) {
+        let y = cell(g, round, 0).y;
         if round == current {
-            c.round_rect(Rect::new(AREA.x + 12, y, AREA.w - 24, 38), 10, theme::CARD_HI, 255);
+            c.round_rect(Rect::new(AREA.x + 12, y, AREA.w - NAV_W - 20, ROW_H - 2), 10, theme::CARD_HI, 255);
         }
-        c.text(&BODY, AREA.x + 30, y + 28, theme::MUTED, number(&mut buf, round as i32 + 1, false));
+        c.text(&BODY, AREA.x + 30, y + 28, theme::MUTED, number(&mut buf, i32::from(round) + 1, false));
         for p in 0..n {
-            let r = col(p);
-            let v = g.round_score(round, p);
-            c.text_centered(&BODY, Rect::new(r.x, y + 2, r.w, 36), if v == 0 { theme::MUTED } else { theme::TEXT }, number(&mut buf, i32::from(v), false));
+            let r = cell(g, round, p as u8);
+            if pressed == Some(Target::Cell { round, player: p as u8 }) {
+                c.round_rect(r.inset(2), 8, theme::ACCENT, 255);
+            }
+            let v = g.round_score(usize::from(round), p);
+            c.text_centered(&BODY, r, if v == 0 { theme::MUTED } else { theme::TEXT }, number(&mut buf, i32::from(v), false));
         }
+    }
+    // Page buttons, dim at either end.
+    for (r, up, t, live) in [(EARLIER, true, Target::Earlier, first > 0), (LATER, false, Target::Later, usize::from(first) + SHOWN <= usize::from(last))] {
+        c.round_rect(r, 16, if pressed == Some(t) && live { theme::ACCENT } else { theme::CARD_HI }, if live { 255 } else { 90 });
+        let (cx, cy) = r.center();
+        let (x, y, d) = (cx as f32, cy as f32, if up { -1.0 } else { 1.0 });
+        c.triangle([(x - 14.0, y - 7.0 * d), (x + 14.0, y - 7.0 * d), (x, y + 9.0 * d)], if live { theme::TEXT } else { theme::MUTED });
     }
     // Totals.
     let y = AREA.bottom() - 48;
     c.fill_rect(Rect::new(AREA.x + 20, y, AREA.w - 40, 1), theme::LINE);
     c.text(&LABEL, AREA.x + 24, y + 31, theme::TEXT, "Total");
+    // The leader's total in their colour.
+    let best = (0..n).map(|p| g.total(p)).max().unwrap_or(0);
     for p in 0..n {
-        let r = col(p);
-        c.text_centered(&LABEL, Rect::new(r.x, y + 4, r.w, 40), theme::TEXT, number(&mut buf, g.total(p), false));
+        let r = column(n, p);
+        let lead = g.in_progress() && g.total(p) == best;
+        c.text_centered(&LABEL, Rect::new(r.x, y + 4, r.w, 40), if lead { g.color(p) } else { theme::TEXT }, number(&mut buf, g.total(p), false));
     }
+}
+
+/// Which preset `limit` is, if any (else past the end: nothing selected).
+fn preset(limit: u16) -> usize {
+    LIMITS.iter().position(|&l| l == limit).unwrap_or(LIMITS.len())
 }
 
 #[cfg(test)]
@@ -928,6 +1206,83 @@ mod tests {
     }
 
     #[test]
+    fn custom_limit() {
+        let mut g = Game::new();
+        tap(&mut g, Target::Limit(2));
+        tap(&mut g, Target::LimitMore);
+        tap(&mut g, Target::LimitMore);
+        assert_eq!((g.limit, preset(g.limit)), (90, LIMITS.len()));
+        for _ in 0..8 {
+            tap(&mut g, Target::LimitLess);
+        }
+        assert_eq!(g.limit, 0, "down to Off and no further");
+        for _ in 0..200 {
+            g.tap(Target::LimitMore, 0);
+        }
+        assert_eq!(g.limit, LIMIT_MAX);
+    }
+
+    #[test]
+    fn edit_an_old_round() {
+        let mut g = playing(3);
+        for _ in 0..7 {
+            tap(&mut g, Target::Plus(1));
+            tap(&mut g, Target::NextRound);
+        }
+        tap(&mut g, Target::View(View::Rounds));
+        // Rounds 4-8 show; page back to round 1.
+        assert_eq!(g.first_shown(), 3);
+        tap(&mut g, Target::Earlier);
+        assert_eq!(g.first_shown(), 0);
+        tap(&mut g, Target::Cell { round: 1, player: 1 });
+        assert_eq!(g.entry, 1);
+        // The first digit replaces the old value.
+        tap(&mut g, Target::Digit(1));
+        tap(&mut g, Target::Digit(2));
+        tap(&mut g, Target::Negate);
+        tap(&mut g, Target::Save);
+        assert_eq!((g.phase(), g.round_score(1, 1), g.total(1)), (Phase::Play, -12, 7 - 1 - 12));
+        tap(&mut g, Target::Undo);
+        assert_eq!(g.round_score(1, 1), 1, "undo puts it back");
+        // Back without saving changes nothing.
+        tap(&mut g, Target::Cell { round: 0, player: 0 });
+        tap(&mut g, Target::Digit(9));
+        tap(&mut g, Target::Back);
+        assert_eq!(g.round_score(0, 0), 0);
+        tap(&mut g, Target::Later);
+        assert_eq!(g.first_shown(), 3, "back to following the current round");
+    }
+
+    #[test]
+    fn set_number_of_rounds() {
+        let mut g = Game::new();
+        tap(&mut g, Target::FewerRounds);
+        assert_eq!(g.rounds_total, 0, "stays open");
+        for _ in 0..6 {
+            tap(&mut g, Target::MoreRounds);
+        }
+        assert_eq!(g.rounds_total, 6);
+        tap(&mut g, Target::Start);
+        assert_eq!(g.view, View::Rounds, "starts on the score sheet");
+        // Every round is there to fill in, in any order.
+        tap(&mut g, Target::Later);
+        tap(&mut g, Target::Cell { round: 5, player: 1 });
+        tap(&mut g, Target::Digit(7));
+        tap(&mut g, Target::Save);
+        assert_eq!((g.total(1), g.round), (7, 0));
+        for _ in 0..10 {
+            g.tap(Target::NextRound, 0);
+        }
+        assert_eq!(g.round, 5, "stops at the last round");
+        let mut buf = [0u8; 24];
+        assert_eq!(round_label(&mut buf, g.round, g.rounds_total), "Round 6 of 6");
+        // Can't drop below what is used; then it opens up.
+        tap(&mut g, Target::Players);
+        tap(&mut g, Target::FewerRounds);
+        assert_eq!((g.rounds_total, g.round), (0, 5));
+    }
+
+    #[test]
     fn clock_counts_up_or_down() {
         let mut g = playing(2);
         assert_eq!(g.clock(65_000), 65);
@@ -946,6 +1301,8 @@ mod tests {
         g.tap(Target::AddPlayer, 0);
         g.tap(Target::AddPlayer, 0);
         g.tap(Target::Limit(2), 0);
+        g.tap(Target::LimitMore, 0);
+        g.tap(Target::LimitMore, 0);
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, Some(Target::Rename(1)));
         crate::snapshot::save("scores-setup", &px, 1024, 600);
         g.tap(Target::Rename(1), 0);
@@ -977,8 +1334,36 @@ mod tests {
         g.tap(Target::Start, 0);
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 34_000, None);
         crate::snapshot::save("scores-six", &px, 1024, 600);
+        for _ in 0..6 {
+            g.tap(Target::Plus(2), 0);
+            g.tap(Target::NextRound, 0);
+        }
         g.tap(Target::View(View::Rounds), 0);
-        draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, None);
+        draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, Some(Target::Cell { round: 5, player: 2 }));
         crate::snapshot::save("scores-rounds", &px, 1024, 600);
+        g.tap(Target::Cell { round: 5, player: 2 }, 0);
+        g.tap(Target::Digit(1), 0);
+        g.tap(Target::Digit(5), 0);
+        draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, Some(Target::Digit(5)));
+        crate::snapshot::save("scores-edit", &px, 1024, 600);
+
+        let mut g = Game::new();
+        for _ in 0..10 {
+            g.tap(Target::MoreRounds, 0);
+        }
+        draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, None);
+        crate::snapshot::save("scores-setup-rounds", &px, 1024, 600);
+        g.tap(Target::Start, 0);
+        for (round, a, b) in [(0u8, 12, 8), (1, 5, 9), (2, 0, 3)] {
+            for (player, v) in [(0u8, a), (1, b)] {
+                g.tap(Target::Cell { round, player }, 0);
+                for d in [v / 10, v % 10] {
+                    g.tap(Target::Digit(d as u8), 0);
+                }
+                g.tap(Target::Save, 0);
+            }
+        }
+        draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, None);
+        crate::snapshot::save("scores-sheet", &px, 1024, 600);
     }
 }
