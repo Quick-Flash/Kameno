@@ -19,7 +19,7 @@ What needs the user: hands, eyes or a decision. Updated 2026-12-21.
 - [ ] **Clock:** Settings, "Clock on photos" and the time zone. Is the time
   right, and readable over your photos? It hides while the photo controls
   are up.
-- [ ] **Weather:** Settings, "Weather on photos", Change: type your town or
+- [ ] **Weather:** Settings, "Weather on photos", Place: type your town or
   ZIP code, Save. The row names the place found; the weather shows in the
   lower right corner within seconds.
 - [ ] **SD card:** start without one; the photo screen asks for it. Put it

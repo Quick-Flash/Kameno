@@ -116,7 +116,8 @@ network it has no time and shows no clock.
 
 ## Weather
 
-Settings, "Weather on photos": type a town or ZIP code (or set
+Settings, "Weather on photos": Off or On, and Place to type a town or ZIP
+code (or set
 `weather_place` with `protocol_ping.py TARGET settings weather_place=...`).
 A picture of the sky, the temperature (Fahrenheit) and today's high and low
 then show in the lower right corner. When rain, snow or a storm is due in the

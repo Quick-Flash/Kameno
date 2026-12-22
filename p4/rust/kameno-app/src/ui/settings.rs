@@ -17,7 +17,7 @@ use log::warn;
 use platform::board::Display;
 
 use super::{Input, Mode};
-use crate::board_settings::{update_and_queue_clock_settings, update_and_queue_global_settings, update_and_queue_hardware_settings, update_and_queue_weather_settings};
+use crate::board_settings::{update_and_queue_clock_settings, update_and_queue_global_settings, update_and_queue_hardware_settings, update_and_queue_weather_settings, update_and_queue_weather_switch_settings};
 use crate::card::Summary;
 use crate::tasks::storage::get_cached_app_cache;
 
@@ -65,7 +65,9 @@ impl Screen {
             }
         }
         let action = action?;
-        if action == Action::Weather {
+        // On without a place yet: it needs one.
+        let placeless = || get_cached_app_cache().weather_settings.weather_place[0] == 0;
+        if action == Action::Place || action == Action::Weather(true) && placeless() {
             self.press = None;
             self.entry = Some(Entry::new(&get_cached_app_cache().weather_settings.weather_place));
             return None;
@@ -87,16 +89,17 @@ impl Screen {
         let place = match (self.key, &mut self.entry) {
             (Some(place::Target::Key(key)), Some(entry)) => return entry.tap(key),
             (Some(place::Target::Save), Some(entry)) => Some(entry.padded()),
-            (Some(place::Target::Off), _) => Some([0; place::PLACE_MAX]),
             (Some(place::Target::Back), _) => None,
             _ => return,
         };
         self.entry = None;
         self.key = None;
-        if let Some(place) = place
-            && update_and_queue_weather_settings(|s| s.weather_place = place).await.is_err()
-        {
-            warn!("settings: place not saved");
+        if let Some(place) = place {
+            let saved = update_and_queue_weather_settings(|s| s.weather_place = place).await.is_ok();
+            // Choosing a place asks for its weather.
+            if !saved || update_and_queue_weather_switch_settings(|s| s.weather_on_photos = 1).await.is_err() {
+                warn!("settings: place not saved");
+            }
         }
     }
 
@@ -129,6 +132,7 @@ fn model(pressed: Option<Target>, weather: &str) -> Model<'_> {
         gba_fit: cache.hardware_settings.gba_fit == 1,
         clock: cache.clock_settings.clock_on_photos == 1,
         zone: cache.clock_settings.clock_zone,
+        weather_on: cache.weather_switch_settings.weather_on_photos == 1 && cache.weather_settings.weather_place[0] != 0,
         weather,
         pressed,
     }
@@ -147,6 +151,9 @@ fn draw(canvas: &mut Canvas<'_>, pressed: Option<Target>, preview: Option<Action
         Some(Action::Brightness(value)) => model.brightness = value,
         Some(Action::Volume(value)) => model.volume = value,
         _ => {}
+    }
+    if !model.weather_on && get_cached_app_cache().weather_settings.weather_place[0] != 0 {
+        model.weather = "Off; the place is kept";
     }
     settings::draw(canvas, &model);
 }
@@ -178,6 +185,7 @@ async fn apply(action: Action) -> Option<Mode> {
         }
         Action::GbaFit(value) => update_and_queue_hardware_settings(|s| s.gba_fit = u8::from(value)).await,
         Action::Clock(on) => update_and_queue_clock_settings(|s| s.clock_on_photos = u8::from(on)).await,
+        Action::Weather(on) => update_and_queue_weather_switch_settings(|s| s.weather_on_photos = u8::from(on)).await,
         Action::Zone(zone) => update_and_queue_clock_settings(|s| s.clock_zone = zone).await,
         Action::Done => return Some(Mode::Home),
         Action::Status => return Some(Mode::Status),

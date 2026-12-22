@@ -4,7 +4,7 @@
 
 //! The weather for the photos, from Open-Meteo (open-meteo.com: free, no
 //! account, and plain HTTP, as the frame has no TLS). The place chosen in
-//! Settings is all that is sent; without one nothing is.
+//! Settings is all that is sent; without one, or switched off, nothing is.
 
 use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
@@ -43,8 +43,16 @@ fn set_status(args: core::fmt::Arguments<'_>) {
     crate::tasks::storage::CACHE_UPDATE_COUNT.fetch_add(1, core::sync::atomic::Ordering::Release);
 }
 
-/// The weather to show over the photos, if there is a place and news of it.
+fn on() -> bool {
+    crate::tasks::storage::read_cached(|c| c.weather_switch_settings.weather_on_photos == 1)
+}
+
+/// The weather to show over the photos, if it is on and there is
+/// a place and news of it.
 pub fn on_photos() -> Option<Weather> {
+    if !on() {
+        return None;
+    }
     let (weather, at) = LAST.lock(|l| l.get())?;
     (uptime().wrapping_sub(at) < STALE).then_some(weather)
 }
@@ -156,12 +164,12 @@ pub async fn keep() {
             due = (!text.is_empty()).then_some(0);
             failed = false;
             if text.is_empty() {
-                set_status(format_args!("Off: choose a place"));
+                set_status(format_args!("No place yet"));
             } else {
                 set_status(format_args!("Looking it up..."));
             }
         }
-        if due.is_some_and(|at| uptime() >= at) {
+        if on() && due.is_some_and(|at| uptime() >= at) {
             let result = async {
                 let spot = match &spot {
                     Some(s) => s,

@@ -23,7 +23,9 @@ pub struct Model<'a> {
     pub clock: bool,
     /// The time zone, in `clock::ZONES`.
     pub zone: u8,
-    /// The weather, or why there is none.
+    /// The weather over the photos.
+    pub weather_on: bool,
+    /// Its place, or why there is none.
     pub weather: &'a str,
     /// The control under the finger.
     pub pressed: Option<Target>,
@@ -44,7 +46,10 @@ pub enum Target {
     ClockOn,
     ZoneBack,
     ZoneNext,
-    Weather,
+    WeatherOff,
+    WeatherOn,
+    /// Choose the place.
+    Place,
     Status,
     /// The back button.
     Done,
@@ -62,8 +67,9 @@ pub enum Action {
     GbaFit(bool),
     Clock(bool),
     Zone(u8),
-    /// Choose the place.
-    Weather,
+    Weather(bool),
+    /// Choose the weather's place.
+    Place,
     Status,
     /// Back to Home.
     Done,
@@ -107,13 +113,18 @@ fn target_rect(t: Target) -> Rect {
             let c = widgets::setting_control(row(6), 340);
             Rect::new(c.right() - 76, c.y, 76, c.h)
         }
-        Target::Weather => widgets::setting_control(row(7), 160),
+        Target::WeatherOff => widgets::segment(widgets::setting_control(row(7), 340), 2, 0),
+        Target::WeatherOn => widgets::segment(widgets::setting_control(row(7), 340), 2, 1),
+        Target::Place => {
+            let c = widgets::setting_control(row(7), 340);
+            Rect::new(c.x - 146, c.y, 130, c.h)
+        }
         Target::Status => Rect::new(764, 30, 220, 56),
         Target::Done => widgets::BACK,
     }
 }
 
-const TARGETS: [Target; 15] = [
+const TARGETS: [Target; 17] = [
     Target::Brightness,
     Target::Volume,
     Target::SlideLess,
@@ -126,7 +137,9 @@ const TARGETS: [Target; 15] = [
     Target::ClockOn,
     Target::ZoneBack,
     Target::ZoneNext,
-    Target::Weather,
+    Target::WeatherOff,
+    Target::WeatherOn,
+    Target::Place,
     Target::Status,
     Target::Done,
 ];
@@ -181,7 +194,8 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     c.text_centered(&LABEL, Rect::new(zone.x + 76, zone.y, zone.w - 152, zone.h), theme::TEXT, name);
 
     widgets::setting_label(c, row(7), "Weather on photos", m.weather);
-    widgets::button(c, target_rect(Target::Weather), "Change", Kind::Normal, m.pressed == Some(Target::Weather));
+    widgets::button(c, target_rect(Target::Place), "Place", Kind::Normal, m.pressed == Some(Target::Place));
+    widgets::segments(c, widgets::setting_control(row(7), 340), &["Off", "On"], if m.weather_on { 1 } else { 0 });
 
     widgets::button(c, target_rect(Target::Status), "Frame status", Kind::Quiet, m.pressed == Some(Target::Status));
 }
@@ -216,13 +230,16 @@ pub fn hit(m: &Model<'_>, x: i32, y: i32) -> Option<Action> {
         Target::ClockOn => Action::Clock(true),
         Target::ZoneBack => Action::Zone(((usize::from(m.zone) + ZONES.len() - 1) % ZONES.len()) as u8),
         Target::ZoneNext => Action::Zone(((usize::from(m.zone) + 1) % ZONES.len()) as u8),
-        Target::Weather => Action::Weather,
+        Target::WeatherOff => Action::Weather(false),
+        Target::WeatherOn => Action::Weather(true),
+        Target::Place => Action::Place,
         Target::Status => Action::Status,
         Target::Done => Action::Done,
     })
     .filter(|a| !matches!(a, Action::StartInPhotos(p) if *p == m.start_in_photos))
     .filter(|a| !matches!(a, Action::GbaFit(f) if *f == m.gba_fit))
     .filter(|a| !matches!(a, Action::Clock(on) if *on == m.clock))
+    .filter(|a| !matches!(a, Action::Weather(on) if *on == m.weather_on))
 }
 
 /// A captured slider continues to track horizontally outside its hit area.
@@ -292,7 +309,7 @@ mod tests {
     use super::*;
 
     fn model() -> Model<'static> {
-        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, gba_fit: false, clock: true, zone: 4, weather: "Denver, Colorado", pressed: Some(Target::Done) }
+        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, gba_fit: false, clock: true, zone: 4, weather_on: true, weather: "Denver, Colorado", pressed: Some(Target::Done) }
     }
 
     #[test]
@@ -323,6 +340,12 @@ mod tests {
         assert_eq!(hit(&Model { zone: 0, ..m }, x, y), Some(Action::Zone(7)));
         let (x, y) = target_rect(Target::ClockOff).center();
         assert_eq!(hit(&m, x, y), Some(Action::Clock(false)));
+        let (x, y) = target_rect(Target::WeatherOff).center();
+        assert_eq!(hit(&m, x, y), Some(Action::Weather(false)));
+        let (x, y) = target_rect(Target::WeatherOn).center();
+        assert_eq!(hit(&m, x, y), None, "already on");
+        let (x, y) = target_rect(Target::Place).center();
+        assert_eq!(hit(&m, x, y), Some(Action::Place));
         assert_eq!(slide_step(8, true), 15);
         assert_eq!(slide_step(2, false), 2);
     }

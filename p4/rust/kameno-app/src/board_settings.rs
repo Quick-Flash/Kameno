@@ -41,10 +41,16 @@ extend_registry! {
         /// Town or ZIP code whose weather the photos show (empty: none).
         weather_place: [u8; 32] = "",
     }
+    // Apart from `WeatherSettings` so a saved place still loads.
+    pub struct WeatherSwitchSettings {
+        /// Show the weather over the photos (1) or not (0).
+        weather_on_photos: u8 = 1 in 0..=1,
+    }
     registry {
         hardware_settings: HardwareSettings,
         player_settings: PlayerSettings,
         clock_settings: ClockSettings,
         weather_settings: WeatherSettings,
+        weather_switch_settings: WeatherSwitchSettings,
     }
 }

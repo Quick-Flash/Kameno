@@ -13,14 +13,11 @@ use crate::{Canvas, Rect};
 pub const PLACE_MAX: usize = 32;
 
 const FIELD: Rect = Rect::new(40, 110, 944, 60);
-const OFF: Rect = Rect::new(40, 180, 220, 54);
 const SAVE: Rect = Rect::new(824, 180, 160, 54);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Back,
-    /// No place: no weather.
-    Off,
     Save,
     Key(Key),
 }
@@ -81,7 +78,6 @@ impl Entry {
         let text = core::str::from_utf8(self.text.get(..self.len).unwrap_or(&[])).unwrap_or("");
         let w = c.text(&BODY, FIELD.x + 20, FIELD.y + 40, theme::TEXT, text);
         c.fill_rect(Rect::new(FIELD.x + 22 + w, FIELD.y + 14, 3, 34), theme::ACCENT);
-        widgets::button(c, OFF, "No weather", Kind::Normal, pressed == Some(Target::Off));
         widgets::button(c, SAVE, "Save", Kind::Primary, pressed == Some(Target::Save));
         for (key, r) in edit::keys() {
             edit::draw_key(c, key, r, self.shift, pressed == Some(Target::Key(key)));
@@ -90,7 +86,7 @@ impl Entry {
 }
 
 pub fn target(x: i32, y: i32) -> Option<Target> {
-    [(Target::Back, widgets::BACK), (Target::Off, OFF), (Target::Save, SAVE)]
+    [(Target::Back, widgets::BACK), (Target::Save, SAVE)]
         .into_iter()
         .chain(edit::keys().map(|(key, r)| (Target::Key(key), r)))
         .find(|(_, r)| r.contains(x, y))
