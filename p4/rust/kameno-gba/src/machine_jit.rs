@@ -204,6 +204,15 @@ unsafe extern "C" fn helper_store<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *
     let ctx = unsafe { &mut *ctx };
     let machine = unsafe { machine::<R, I>(ctx) };
     let bus = &mut machine.cpu.bus;
+    // Interrupt handlers write these several times each: skip the decoding.
+    if op & 15 == 1 && matches!(addr, 0x0400_0200 | 0x0400_0202 | 0x0400_0208) {
+        ctx.cycles_left -= bus.bus_cycles(addr, access(op), false) as i32;
+        ctx.effects = ctx.effects.wrapping_add(1);
+        bus.write_irq_register(addr & 0x3fe, value as u16);
+        let status = u32::from(bus.irq_waiting() && ctx.control & 0x80 == 0);
+        ctx.status |= status;
+        return u64::from(status);
+    }
     sync_in(bus, ctx);
     let access = access(op);
     match op & 15 {
@@ -241,12 +250,15 @@ pub(crate) fn shift_by_register(kind: u32, val: u32, amount: u32, carry: bool) -
 unsafe extern "C" fn helper_psr<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *mut JitCtx, value: u32, insn: u32, _: u32) -> u64 {
     // SAFETY: as in `helper_load`.
     let ctx = unsafe { &mut *ctx };
+    let spsr = insn >> 22 & 1 != 0;
+    if insn >> 21 & 1 == 0 && !spsr {
+        return u64::from(ctx.control | ctx.cpsr_flags());
+    }
     let machine = unsafe { machine::<R, I>(ctx) };
     let cpu = &mut machine.cpu;
-    let spsr = insn >> 22 & 1 != 0;
     cpu.cpsr.set_flag_bits(ctx.cpsr_flags());
     if insn >> 21 & 1 == 0 {
-        return u64::from(if spsr { cpu.spsr.get() } else { cpu.cpsr.get() });
+        return u64::from(cpu.spsr.get());
     }
     if spsr {
         cpu.write_status::<true>(insn, value);

@@ -723,7 +723,10 @@ GBA battle start, sound gaps. Emerald's battle swirl takes an interrupt on
 all 228 lines, and each one left translated code about ten times: 25 ms a
 frame, budget 16.7 ms. Now MRS/MSR are translated; the BIOS interrupt stub
 runs natively in one go, with the same cycles (a test compares it with its
-instructions); a batch ends only for an interrupt the CPU can take. Swirl
-frames: 24.7 -> 17.4 ms on average, which the audio buffer covers. Same battle
-on the frame: 36 gaps, 566 ms silent -> 0 to 2 short gaps in three runs, when
-the battle scene loads (one 33 ms frame, mostly first-time translation).
+instructions); a batch ends only for an interrupt the CPU can take. Each
+line's registers are recorded in one pass, with a fingerprint instead of a
+second copy to see changes, and IE/IF/IME writes have a short path. Swirl
+frames: 24.7 -> 15.8 ms on average, so the audio ring is still full when the
+battle scene loads (one 33 ms frame, mostly first-time translation). Same
+battle on the frame: 36 gaps, 566 ms silent -> none in three runs. Left: one or
+two gaps of about 5 ms while the game boots.

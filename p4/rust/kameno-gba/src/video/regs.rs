@@ -23,7 +23,7 @@ pub enum ObjMapping {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DisplayControl {
-    pub mode: u16,
+    pub mode: u8,
     pub display_frame_select: u16,
     pub hblank_interval_free: bool,
     pub obj_character_vram_mapping: bool,
@@ -61,7 +61,7 @@ impl DisplayControl {
 impl GpuMemoryMappedIO for DisplayControl {
     #[inline]
     fn write(&mut self, value: u16) {
-        self.mode = value & 0b111;
+        self.mode = (value & 0b111) as u8;
         self.display_frame_select = (value >> 4) & 1;
         self.hblank_interval_free = (value >> 5) & 1 != 0;
         self.obj_character_vram_mapping = (value >> 6) & 1 != 0;
@@ -77,7 +77,7 @@ impl GpuMemoryMappedIO for DisplayControl {
     }
     #[inline]
     fn read(&self) -> u16 {
-        self.mode
+        u16::from(self.mode)
             | self.display_frame_select << 4
             | u16::from(self.hblank_interval_free) << 5
             | u16::from(self.obj_character_vram_mapping) << 6
@@ -247,6 +247,8 @@ pub struct BlendControl {
     pub target1: BlendFlags,
     pub target2: BlendFlags,
     pub mode: BlendMode,
+    /// Instead of padding (see `LineRegisters::copy_from`).
+    pub _zero: u8,
 }
 
 impl GpuMemoryMappedIO for BlendControl {

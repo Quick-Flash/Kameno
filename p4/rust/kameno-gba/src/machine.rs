@@ -1021,6 +1021,17 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         self.irq_master && self.enabled_irq & self.irq_flags != 0
     }
 
+    /// Write IE (0x200), IF (0x202) or IME (0x208).
+    #[inline(always)]
+    fn write_irq_register(&mut self, offset: u32, value: u16) {
+        match offset {
+            0x200 => self.enabled_irq = value & INTERRUPTS,
+            0x202 => self.irq_flags &= !value,
+            0x208 => self.irq_master = value & 1 != 0,
+            _ => {}
+        }
+    }
+
     fn write_io(&mut self, address: Addr, value: u16) {
         let offset = address & 0x3fe;
         // Writes that can start DMA, move the next timer event, change bus
@@ -1133,8 +1144,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 self.key_control = value & 0xc3ff;
                 self.update_key_irq();
             }
-            0x200 => self.enabled_irq = value & INTERRUPTS,
-            0x202 => self.irq_flags &= !value,
+            0x200 | 0x202 | 0x208 => self.write_irq_register(offset, value),
             0x204 => {
                 self.wait_control = value & 0x5fff;
                 let timing = access_timing(self.wait_control);
@@ -1145,7 +1155,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 }
                 self.timing = timing;
             }
-            0x208 => self.irq_master = value & 1 != 0,
             0x300 => {
                 self.post_boot |= value & 1;
                 self.halted = true;

@@ -75,10 +75,10 @@ impl Renderer {
 #[inline(always)]
 pub(in super::super) fn text_bg_pixels(regs: &LineRegisters, vram: &[u8], palette: &Palette, bg: usize, mut put: impl FnMut(usize, u16)) {
     if !regs.bgcnt[bg].mosaic {
-        return text_bg_line(regs, vram, palette, bg, regs.vcount as u32, put);
+        return text_bg_line(regs, vram, palette, bg, regs.vcount, put);
     }
     let (block_w, block_h) = (regs.mosaic.bg_hsize() as usize + 1, regs.mosaic.bg_vsize() + 1);
-    let line = regs.vcount as u32 / block_h * block_h;
+    let line = regs.vcount / block_h * block_h;
     if block_w == 1 {
         return text_bg_line(regs, vram, palette, bg, line, put);
     }

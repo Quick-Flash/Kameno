@@ -68,7 +68,7 @@ impl Renderer {
         backgrounds.sort_unstable();
 
         let objects = self.regs.dispcnt.enable_obj;
-        let y = self.regs.vcount;
+        let y = self.regs.vcount as usize;
         let effects = self.regs.dispcnt.is_using_windows()
             || self.regs.bldcnt.mode != BlendMode::BldNone
             || (objects && self.alpha_objects);
@@ -170,7 +170,7 @@ impl Renderer {
             return None;
         }
         let mut flags = self.regs.winout_flags.bits();
-        let y = self.regs.vcount;
+        let y = self.regs.vcount as usize;
         for (enabled, window) in [(self.regs.dispcnt.enable_window1, &self.regs.win1), (self.regs.dispcnt.enable_window0, &self.regs.win0)] {
             if enabled && window.contains_y(y) && window.left() < window.right() {
                 if window.left() != 0 || window.right() != DISPLAY_WIDTH {
@@ -199,7 +199,7 @@ impl Renderer {
         let backgrounds = &mut backgrounds[..count];
         backgrounds.sort_unstable();
 
-        let y = self.regs.vcount;
+        let y = self.regs.vcount as usize;
         // The front layer at each pixel: priority, and the index of its
         // layer bit above it (the backdrop, bit 5, at priority 4).
         let mut front = [4 | 5 << 4; DISPLAY_WIDTH];
@@ -333,7 +333,7 @@ impl Renderer {
         let target1 = self.regs.bldcnt.target1.bits();
         let target2 = self.regs.bldcnt.target2.bits();
         let (eva, evb, evy) = (self.regs.bldalpha.eva, self.regs.bldalpha.evb, self.regs.bldy);
-        let y = self.regs.vcount;
+        let y = self.regs.vcount as usize;
         let row = output_row(&mut self.frame_buffer, &mut self.row, self.row_only, y);
         for ((((pixel, &top), &bottom), &window), object) in
             row.iter_mut().zip(top.iter()).zip(bottom.iter()).zip(flags.iter()).zip(self.obj_buffer.iter())
@@ -372,7 +372,7 @@ impl Renderer {
                 }
             }
         }
-        let y = self.regs.vcount;
+        let y = self.regs.vcount as usize;
         for (enabled, window) in [(self.regs.dispcnt.enable_window1, &self.regs.win1), (self.regs.dispcnt.enable_window0, &self.regs.win0)] {
             if enabled && window.contains_y(y) {
                 let span = flags.get_mut(window.left()..window.right()).unwrap_or_default();
@@ -429,7 +429,7 @@ mod tests {
             regs.bldcnt.write(next() as u16 & [0x3fe0, 0x3fd0, 0x3fff][next() as usize % 3]);
             regs.bldalpha.write(next() as u16 & 0x1f1f);
             regs.bldy = (next() as u16 & 31).min(16);
-            regs.vcount = (next() % 160) as usize;
+            regs.vcount = next() % 160;
             // As `render_scanline` does before drawing objects.
             renderer.obj_buffer.fill(ObjBufferEntry::default());
             renderer.render_objs();
@@ -438,7 +438,8 @@ mod tests {
             hiding += usize::from(layers & 0x1f != 0x1f);
             let blending = renderer.regs.bldcnt.mode != BlendMode::BldNone && renderer.regs.bldcnt.target1.bits() & OBJ != 0;
             object_effects += usize::from(renderer.alpha_objects || blending);
-            let line = renderer.regs.vcount * DISPLAY_WIDTH..(renderer.regs.vcount + 1) * DISPLAY_WIDTH;
+            let y = renderer.regs.vcount as usize;
+            let line = y * DISPLAY_WIDTH..(y + 1) * DISPLAY_WIDTH;
             renderer.paint_scanline(layers);
             let painted = renderer.frame_buffer[line.clone()].to_vec();
             renderer.blend_scanline();

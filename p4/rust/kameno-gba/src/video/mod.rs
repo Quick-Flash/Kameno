@@ -188,7 +188,7 @@ impl Palette {
 /// each visible line, so it can run apart from the CPU.
 #[derive(Clone, Copy, PartialEq)]
 pub struct LineRegisters {
-    pub vcount: usize,
+    pub vcount: u32,
     pub dispcnt: DisplayControl,
     pub bgcnt: [BgControl; 4],
     pub bg_vofs: [u16; 4],
@@ -209,20 +209,29 @@ impl LineRegisters {
     /// `memmove`, which are byte loops in the ESP32-P4's ROM, and this runs
     /// for every line twice (recording and drawing). Volatile accesses keep
     /// the loop from being turned back into that call.
+    ///
+    /// Returns a fingerprint of the registers: always different if one word
+    /// differs, and otherwise all but certainly (one chance in 2^32).
     #[inline(always)]
-    fn copy_from(&mut self, from: &Self) {
+    fn copy_from(&mut self, from: &Self) -> u32 {
         const WORDS: usize = core::mem::size_of::<LineRegisters>() / 4;
+        // Its fields' sizes add up to 152: no padding, every byte is
+        // initialized. 4-aligned for `bg_aff`.
         const _: () = assert!(
-            core::mem::size_of::<LineRegisters>() % 4 == 0 && core::mem::align_of::<LineRegisters>() >= 4
+            core::mem::size_of::<LineRegisters>() == 152 && core::mem::align_of::<LineRegisters>() >= 4
         );
-        let to = (self as *mut Self).cast::<core::mem::MaybeUninit<u32>>();
-        let from = (from as *const Self).cast::<core::mem::MaybeUninit<u32>>();
+        let to = (self as *mut Self).cast::<u32>();
+        let from = (from as *const Self).cast::<u32>();
+        let mut print = 0u32;
         for word in 0..WORDS {
-            // SAFETY: both point to a whole, 4-aligned `LineRegisters` (see
-            // the assertion), distinct since `self` is borrowed mutably;
-            // `MaybeUninit` carries any padding bytes as they are.
-            unsafe { to.add(word).write_volatile(from.add(word).read_volatile()) };
+            // SAFETY: both point to a whole, 4-aligned `LineRegisters`
+            // without padding (see the assertion), distinct since `self` is
+            // borrowed mutably; the words written are valid registers.
+            let value = unsafe { from.add(word).read_volatile() };
+            unsafe { to.add(word).write_volatile(value) };
+            print = (print ^ value).wrapping_mul(0x9e37_79b1);
         }
+        print
     }
 }
 
@@ -280,8 +289,8 @@ pub struct Gpu {
     /// changed since the last hand-off. Writes of the value already there
     /// count as no change.
     picture_changed: bool,
-    /// Each line's registers in the previous frame.
-    last_lines: Box<[LineRegisters]>,
+    /// Fingerprint of each line's registers in the previous frame.
+    last_lines: Box<[u32]>,
     /// Per renderer slot: what the slot missed while the other one took
     /// frames.
     owed: [Owed; 2],
@@ -480,7 +489,7 @@ impl Gpu {
             lines_seen: 0,
             palette_unsynced: true,
             picture_changed: true,
-            last_lines: alloc::vec![regs; DISPLAY_HEIGHT].into_boxed_slice(),
+            last_lines: alloc::vec![0; DISPLAY_HEIGHT].into_boxed_slice(),
             owed: [Owed::everything(), Owed::everything()],
         }
     }
@@ -644,18 +653,13 @@ impl Gpu {
                 self.renderer.render_scanline();
             }
             RenderMode::Deferred => {
-                let line = self.regs.vcount;
+                let line = self.regs.vcount as usize;
                 if line == 0 {
                     self.recording.first_line = self.lines_seen;
                 }
-                if let Some(slot) = self.recording.lines.get_mut(line) {
-                    slot.copy_from(&self.regs);
-                }
-                if let Some(last) = self.last_lines.get_mut(line)
-                    && *last != self.regs
-                {
-                    last.copy_from(&self.regs);
-                    self.picture_changed = true;
+                if let (Some(slot), Some(last)) = (self.recording.lines.get_mut(line), self.last_lines.get_mut(line)) {
+                    let print = slot.copy_from(&self.regs);
+                    self.picture_changed |= core::mem::replace(last, print) != print;
                 }
                 self.lines_seen = self.lines_seen.wrapping_add(1);
             }
@@ -694,7 +698,7 @@ impl Gpu {
     /// it raises no interrupt, starts no DMA and ends no frame, so only a
     /// read of DISPSTAT or VCOUNT can see when it happens.
     pub(crate) fn line_end_quiet(&self) -> bool {
-        let next = self.regs.vcount + 1;
+        let next = self.regs.vcount as usize + 1;
         matches!(self.event, VideoEvent::HBlank)
             && next != DISPLAY_HEIGHT
             && next < DISPLAY_HEIGHT + VBLANK_LINES
@@ -711,7 +715,7 @@ impl Gpu {
         };
         match self.event {
             VideoEvent::HDraw => {
-                if self.regs.vcount < DISPLAY_HEIGHT {
+                if (self.regs.vcount as usize) < DISPLAY_HEIGHT {
                     self.draw_line();
                     for bg in &mut self.regs.bg_aff {
                         bg.internal_x += i32::from(bg.pb);
@@ -727,13 +731,14 @@ impl Gpu {
                 effects.next_cycles = CYCLES_HBLANK;
             }
             VideoEvent::HBlank => {
-                self.regs.vcount = (self.regs.vcount + 1) % (DISPLAY_HEIGHT + VBLANK_LINES);
+                let line = (self.regs.vcount as usize + 1) % (DISPLAY_HEIGHT + VBLANK_LINES);
+                self.regs.vcount = line as u32;
                 self.dispstat.hblank_flag = false;
-                self.dispstat.vcount_flag = self.regs.vcount == self.dispstat.vcount_setting;
+                self.dispstat.vcount_flag = line == self.dispstat.vcount_setting;
                 if self.dispstat.vcount_flag && self.dispstat.vcount_irq_enable {
                     effects.irq_mask |= 1 << 2;
                 }
-                if self.regs.vcount == DISPLAY_HEIGHT {
+                if line == DISPLAY_HEIGHT {
                     self.dispstat.vblank_flag = true;
                     for bg in &mut self.regs.bg_aff {
                         (bg.internal_x, bg.internal_y) = (bg.x, bg.y);
@@ -743,7 +748,7 @@ impl Gpu {
                     }
                     effects.vblank_dma = true;
                     effects.frame_ready = true;
-                } else if self.regs.vcount == DISPLAY_HEIGHT + VBLANK_LINES - 1 {
+                } else if line == DISPLAY_HEIGHT + VBLANK_LINES - 1 {
                     self.dispstat.vblank_flag = false;
                 }
                 self.event = VideoEvent::HDraw;
@@ -833,7 +838,7 @@ impl Renderer {
 
     fn render_scanline(&mut self) {
         if self.regs.dispcnt.force_blank {
-            output_row(&mut self.frame_buffer, &mut self.row, self.row_only, self.regs.vcount).fill(Rgb15::WHITE.0);
+            output_row(&mut self.frame_buffer, &mut self.row, self.row_only, self.regs.vcount as usize).fill(Rgb15::WHITE.0);
             return;
         }
 
@@ -858,7 +863,7 @@ impl Renderer {
         {
             let source = (affine.internal_y as usize >> 8) * DISPLAY_WIDTH * 2;
             let row = &self.vram[source..source + DISPLAY_WIDTH * 2];
-            for (pixel, bytes) in output_row(&mut self.frame_buffer, &mut self.row, self.row_only, self.regs.vcount)
+            for (pixel, bytes) in output_row(&mut self.frame_buffer, &mut self.row, self.row_only, self.regs.vcount as usize)
                 .iter_mut()
                 .zip(row.as_chunks::<2>().0)
             {
