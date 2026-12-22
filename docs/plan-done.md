@@ -830,7 +830,17 @@ card and the menu hiding during the swirl, at most 1.6 ms behind, no gap.
 Finding unvisited code ahead of time does not work: following branches from
 known code finds a few percent to 40 % of what comes next, and all code
 reachable from the ROM's function pointers is 15 MiB translated (the arena
-has 6).
+has 5).
+
+The frame then played random battles by itself (random buttons, trainers and
+moves; each start measured from 160 frames before to 600 after), code list
+from the card: 43 starts, 23 of them trainers, no sound gap, slowest frame
+20.2 ms, at most 3.4 ms behind, 7 starts without a late frame. It also found
+a halt after 15 minutes: at 24,576 blocks the translator's table grew and
+asked for 1.5 MiB in one piece. The table and the lists beside it are now made
+at the start and never grow; when the table is full the oldest code goes (same
+3,000 pictures with a table a sixteenth the size). 40 minutes after that
+without a halt; about 460 KiB stay free, steady.
 
 Emerald battles played by the thousand frames on the PC (22 seeds of random
 buttons, random trainers and moves poked into RAM) found a hang: some battle
