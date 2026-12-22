@@ -215,9 +215,13 @@ impl Screen {
                 } else {
                     self.margins.update(overlay.0, overlay.1, shoulders);
                     let redraw_all = crop_dirty
-                        || previous_overlay.is_none_or(|previous| previous.0 != overlay.0);
+                        || previous_overlay.is_none_or(|previous| {
+                            previous.0 != overlay.0 && !GameMargins::only_menu(previous.0, overlay.0)
+                        });
                     if redraw_all {
                         self.margins.copy_all(&mut fb);
+                    } else if previous_overlay.is_some_and(|previous| previous.0 != overlay.0) {
+                        self.margins.copy_menu(&mut fb);
                     } else if let Some(previous) = previous_overlay {
                         if previous.0 == Show::Controls {
                             self.margins.copy_changed(&mut fb, previous.1 ^ overlay.1);

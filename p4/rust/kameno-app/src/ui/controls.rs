@@ -501,6 +501,13 @@ impl GameMargins {
                     }
                 }
             }
+            // The menu comes or goes during play: redrawing both margins
+            // held up the game for three frames.
+            Some((was, _, had_shoulders)) if Self::only_menu(was, show) && had_shoulders == shoulders => {
+                for rect in frame_ui::screens::gamepad::MENU {
+                    self.redraw_rect(rect, show, held, shoulders);
+                }
+            }
             _ => self.redraw_all(show, held, shoulders),
         }
         self.state = Some((show, held, shoulders));
@@ -531,6 +538,17 @@ impl GameMargins {
         let side = frame_ui::screens::gamepad::SIDE;
         self.copy_rect(fb, Rect::new(0, 0, side, Self::HEIGHT));
         self.copy_rect(fb, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT));
+    }
+
+    /// Whether only the menu differs between `was` and `show`.
+    pub(super) fn only_menu(was: Show, show: Show) -> bool {
+        was != Show::Controls && show != Show::Controls
+    }
+
+    pub(super) fn copy_menu(&self, fb: &mut FrameBuffer<'_>) {
+        for rect in frame_ui::screens::gamepad::MENU {
+            self.copy_rect(fb, rect);
+        }
     }
 
     pub(super) fn copy_changed(&self, fb: &mut FrameBuffer<'_>, changed: u16) {

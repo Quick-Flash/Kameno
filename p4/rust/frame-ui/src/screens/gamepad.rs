@@ -36,6 +36,8 @@ const START_R: Rect = Rect::new(854, 528, 150, 50);
 const PHOTOS: Rect = Rect::new(16, 20, 160, 52);
 const GAMES: Rect = Rect::new(16, 84, 160, 52);
 const HIDE: Rect = Rect::new(848, 20, 160, 52);
+/// Where [`Show::Menu`] and [`Show::Nothing`] differ, in each margin.
+pub const MENU: [Rect; 2] = [Rect::new(16, 20, 160, 116), HIDE];
 const SHOULDER_L: (i32, i32) = (94, 180);
 const SHOULDER_R: (i32, i32) = (930, 180);
 const SHOULDER_RADIUS: i32 = 34;
