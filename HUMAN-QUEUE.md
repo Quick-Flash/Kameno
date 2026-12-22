@@ -4,19 +4,12 @@
 
 # Human queue
 
-What needs the user: hands, eyes or a decision. Updated 2026-12-21.
-
-## Decide
-
-- [ ] **GBA speed.** Fixed on 2026-12-21: the panel left out about one
-  picture in eight, and presses and play had short hitches. Left: the first
-  visit to a scene has a frame of about 40 ms, at times with a short sound
-  gap. Either (a) accept it, or (b) remember the code each game used on the
-  card and translate it while the game loads (estimated under a second more
-  loading; not tried). Background: end of `docs/plan-done.md`.
+What needs the user: hands, eyes or a decision. Updated 2026-12-22.
 
 ## Check on a frame
 
+- [ ] **Emerald, start of a battle:** walk into a few wild battles. Is the
+  swirl smooth now, also in a new area?
 - [ ] **GBA:** play with the on-screen buttons. Is scrolling smooth, also
   while you press buttons, and the picture as sharp as before?
 - [ ] **Clock:** Settings, "Clock on photos" and the time zone. Is the time

@@ -17,6 +17,9 @@ use crate::{chime::EmulatorAudio, files::SaveName};
 pub const WIDTH: u32 = 240;
 pub const HEIGHT: u32 = 160;
 const FRAME_PERIOD_US: u64 = 16_743;
+/// Spare time that `jit_prefill` leaves at the end of a frame.
+#[cfg(feature = "gba-jit")]
+const PREFILL_RESERVE_US: u64 = 2_000;
 const SAVE_INTERVAL_FRAMES: u32 = 60;
 /// Guest cycles per run slice: a whole frame (280,896 cycles). Yielding
 /// mid-frame let other tasks run on this core and evict the emulator's
@@ -319,25 +322,81 @@ struct Saver {
     pending: Option<Pending>,
     /// The last write failed: write again even if nothing changed.
     retry: bool,
+    #[cfg(feature = "gba-jit")]
+    code: CodeList,
+}
+
+/// The game's translated code, remembered on the card (`name.gba.jit`):
+/// block keys, zeros after the last. The next session translates it in
+/// spare time at the start, so that entering a scene never waits for it.
+#[cfg(feature = "gba-jit")]
+struct CodeList {
+    image: PsramBuf,
+    /// Keys on the card.
+    stored: usize,
+    /// When the last write started, in microseconds.
+    written: u64,
+}
+
+#[cfg(feature = "gba-jit")]
+impl CodeList {
+    const BYTES: usize = kameno_gba::jit::runtime::LEARNED_MAX * 4;
+    /// New blocks that make a write worth it, and the time between two.
+    const NEW: usize = 32;
+    const INTERVAL_US: u64 = 30_000_000;
+
+    async fn load(machine: &mut Machine, name: Option<&SaveName>) -> Option<Self> {
+        let mut list = Self { image: PsramBuf::new(Self::BYTES)?, stored: 0, written: platform::now_us() };
+        if let Some(name) = name.and_then(SaveName::code_sidecar)
+            && crate::files::load_save(&name, list.image.as_mut_slice()).await
+        {
+            let keys = list.image.as_slice().as_chunks::<4>().0.iter().map(|key| u32::from_le_bytes(*key));
+            machine.jit_learn(keys.take_while(|&key| key != 0));
+            list.stored = machine.jit_learned().len();
+            info!("gba: {} blocks of code known", list.stored);
+        }
+        Some(list)
+    }
+
+    /// Fill the image if there is enough new to write.
+    fn fill(&mut self, machine: &Machine, new: usize) -> bool {
+        let keys = machine.jit_learned();
+        if keys.len() < self.stored + new {
+            return false;
+        }
+        let image = self.image.as_mut_slice().as_chunks_mut::<4>().0;
+        for (i, slot) in image.iter_mut().enumerate() {
+            *slot = keys.get(i).copied().unwrap_or(0).to_le_bytes();
+        }
+        self.stored = keys.len();
+        self.written = platform::now_us();
+        true
+    }
 }
 
 enum Pending {
     Save,
     Clock(i64),
+    #[cfg(feature = "gba-jit")]
+    Code,
 }
 
 impl Saver {
-    fn new(machine: &Machine) -> Option<Self> {
+    async fn new(machine: &mut Machine, name: Option<&SaveName>) -> Option<Self> {
         let image = PsramBuf::new(machine.save_data().len().max(1))?;
-        Some(Self { image, clock: [0; 8], pending: None, retry: false })
+        Some(Self {
+            image,
+            clock: [0; 8],
+            pending: None,
+            retry: false,
+            #[cfg(feature = "gba-jit")]
+            code: CodeList::load(machine, name).await?,
+        })
     }
 
     /// Advance the background save: collect a finished write, then start
     /// the next one (the clock after a save, or a changed save).
     async fn poll(&mut self, machine: &mut Machine, name: &SaveName, clock: &mut Option<Clock>) {
-        if option_env!("KAMENO_GBA_BENCH_INPUT").is_some() {
-            return;
-        }
         if let Some(pending) = self.pending.take() {
             let Some(written) = crate::files::save_finished() else {
                 self.pending = Some(pending);
@@ -366,10 +425,27 @@ impl Saver {
                         clock.stored = now;
                     }
                 }
+                #[cfg(feature = "gba-jit")]
+                Pending::Code => {
+                    if !written {
+                        warn!("gba: could not write the code list");
+                    }
+                }
             }
             return;
         }
-        if !machine.save_dirty() && !self.retry {
+        let save = (machine.save_dirty() || self.retry) && option_env!("KAMENO_GBA_BENCH_INPUT").is_none();
+        #[cfg(feature = "gba-jit")]
+        if !save
+            && platform::now_us().wrapping_sub(self.code.written) > CodeList::INTERVAL_US
+            && let Some(sidecar) = name.code_sidecar()
+            && self.code.fill(machine, CodeList::NEW)
+            && crate::files::store_save_start(&sidecar, self.code.image.as_slice()).await
+        {
+            self.pending = Some(Pending::Code);
+            return;
+        }
+        if !save {
             return;
         }
         let len = machine.save_data().len();
@@ -403,6 +479,12 @@ impl Saver {
         if let Some(clock) = clock {
             clock.store(name).await;
         }
+        #[cfg(feature = "gba-jit")]
+        if let Some(sidecar) = name.code_sidecar()
+            && self.code.fill(machine, 1)
+        {
+            crate::files::store_save(&sidecar, self.code.image.as_slice()).await;
+        }
     }
 }
 
@@ -429,7 +511,6 @@ pub async fn run(
         true => Some(Clock::load(save.as_ref()).await),
         false => None,
     };
-    let mut saver = Saver::new(&machine).ok_or(StartError::NoMemory)?;
     if output.set_rate(AUDIO_RATE).is_err() {
         warn!("gba: could not configure the audio rate");
     }
@@ -486,6 +567,7 @@ pub async fn run(
         }
         machine.jit_stats().unwrap_or_default()
     };
+    let mut saver = Saver::new(&mut machine, save.as_ref()).await.ok_or(StartError::NoMemory)?;
     // Drawing happens on the render task; frames go there at each VBlank.
     let mut idle_renderers = alloc::vec![Box::new(FrameRenderer::new()), Box::new(FrameRenderer::second())];
     machine.set_render_mode(if option_env!("KAMENO_GBA_NO_RENDER").is_some() {
@@ -679,6 +761,9 @@ pub async fn run(
             since_save = 0;
         }
 
+        // Known code gets translated in what is left of the frame.
+        #[cfg(feature = "gba-jit")]
+        machine.jit_prefill(|| platform::now_us().wrapping_sub(start) + PREFILL_RESERVE_US < FRAME_PERIOD_US);
         let count = machine.copy_audio(&mut pcm);
         let audio_start = platform::now_us();
         if output.play_frame(&mut pcm[..count], start, FRAME_PERIOD_US).await.is_err() {

@@ -586,11 +586,6 @@ impl Gpu {
         }
     }
 
-    /// The byte of video RAM at `ofs` (below the mirrored top, 0x18000).
-    pub(crate) fn vram_8(&self, ofs: u32) -> u8 {
-        self.renderer.vram[ofs as usize]
-    }
-
     /// Store a halfword of video RAM at `ofs`, marking its page if it
     /// changes.
     pub(crate) fn write_vram(&mut self, ofs: u32, value: u16) {
@@ -598,6 +593,36 @@ impl Gpu {
             self.vram_dirty |= 1 << (ofs >> 10);
             self.picture_changed = true;
             self.renderer.vram.write_16(ofs, value);
+        }
+    }
+
+    /// Store one unpacked byte of video RAM at `ofs`.
+    pub(crate) fn unpack_byte(&mut self, ofs: u32, value: u8) {
+        if let Some(byte) = self.renderer.vram.get_mut(ofs as usize)
+            && *byte != value
+        {
+            *byte = value;
+            self.vram_dirty |= 1 << (ofs >> 10);
+            self.picture_changed = true;
+        }
+    }
+
+    /// Repeat the `count` (not 0) bytes from `back` bytes before `ofs` at
+    /// `ofs`, one after the other: they may overlap.
+    pub(crate) fn unpack_run(&mut self, ofs: u32, back: u32, count: u32) {
+        let (start, end) = ((ofs - back) as usize, (ofs + count) as usize);
+        let Some(bytes) = self.renderer.vram.get_mut(start..end) else {
+            return;
+        };
+        let mut changed = 0;
+        for at in back as usize..bytes.len() {
+            let byte = bytes[at - back as usize];
+            changed |= bytes[at] ^ byte;
+            bytes[at] = byte;
+        }
+        if changed != 0 {
+            self.vram_dirty |= 1 << (ofs >> 10) | 1 << ((ofs + count - 1) >> 10);
+            self.picture_changed = true;
         }
     }
 
@@ -1033,5 +1058,19 @@ mod tests {
             assert!(filled.renderer.vram == written.renderer.vram, "start {start:#x} bytes {bytes:#x}");
             assert_eq!(filled.vram_dirty, written.vram_dirty, "start {start:#x} bytes {bytes:#x}");
         }
+    }
+
+    /// Only a run that changes something marks its pages.
+    #[test]
+    fn unpacked_run_marks_changed_pages() {
+        let mut video = Gpu::new();
+        video.unpack_byte(0x3fc, 7);
+        video.vram_dirty = 0;
+        video.unpack_run(0x3fd, 1, 6);
+        assert_eq!(video.renderer.vram[0x3fb..0x404], [0, 7, 7, 7, 7, 7, 7, 7, 0]);
+        assert_eq!(video.vram_dirty, 3);
+        video.vram_dirty = 0;
+        video.unpack_run(0x3fd, 1, 6);
+        assert_eq!(video.vram_dirty, 0);
     }
 }

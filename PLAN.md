@@ -112,10 +112,6 @@ Ways to keep token use down:
 
 ### Tasks
 
-- [ ] `[lead]` GBA scene loads: play runs at 59.7 fps and the panel shows
-      nearly every picture (2026-12-21), but the first visit to a scene
-      still has a frame of about 40 ms (new code to translate) and at times a
-      sound gap. Waits on the user's choice (`HUMAN-QUEUE.md`).
 - [ ] BLE over the C6 link: gamepads, and setting the frame up from a phone
       (stubs in `platform-p4/src/gamepad.rs`; USB controllers are done).
       The C6 has Bluetooth LE only: Xbox Series pads can work, probably also

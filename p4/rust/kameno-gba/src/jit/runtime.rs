@@ -28,6 +28,8 @@ const EMPTY: u32 = u32::MAX;
 /// play held up one frame for 19 ms. A session of Pokemon Emerald reached
 /// 16700 blocks; the table takes 24576 before it grows.
 const BLOCK_SLOTS: usize = 32768;
+/// Blocks remembered for the next session at most.
+pub const LEARNED_MAX: usize = 32768;
 /// Words of the IWRAM (32 KiB) and EWRAM (256 KiB) code bitmaps.
 pub const IW_BITMAP_WORDS: usize = 0x8000 / 4 / 32;
 pub const EW_BITMAP_WORDS: usize = 0x40000 / 4 / 32;
@@ -116,6 +118,12 @@ pub struct Runtime {
     /// may now hold other code.
     epoch: u32,
     rejected: BTreeSet<u32>,
+    /// Every ROM block the game has used, in the order first seen, and as a
+    /// set: `prefill` translates them again after a flush.
+    learned: Vec<u32>,
+    learned_set: BTreeSet<u32>,
+    /// The next of `learned` for `prefill` to look at.
+    prefill_next: usize,
     /// Translation on another core (see `background`), once started.
     background: Option<Arc<Shared>>,
     /// Keys queued there and not yet back.
@@ -174,6 +182,9 @@ impl Runtime {
             #[cfg(debug_assertions)]
             owner: Vec::new(),
             epoch: 0,
+            learned: Vec::new(),
+            learned_set: BTreeSet::new(),
+            prefill_next: 0,
             rejected: BTreeSet::new(),
             background: None,
             requested: BTreeSet::new(),
@@ -398,6 +409,7 @@ impl Runtime {
         self.links.clear();
         self.epoch = self.epoch.wrapping_add(1);
         self.rejected.clear();
+        self.prefill_next = 0;
         self.hash.fill([EMPTY, 0, 0, 0]);
         self.next = self.shared_end.max(self.tramp_end);
         self.filling = self.next / self.code.contiguous();
@@ -522,6 +534,46 @@ impl Runtime {
         self.shared_end = self.next;
         self.shared_timing = Some(*guest.timing());
         self.stats.flushes -= 1;
+    }
+
+    /// ROM blocks the game has used so far, for [`Self::learn`] next time.
+    pub fn learned(&self) -> &[u32] {
+        &self.learned
+    }
+
+    /// Blocks known from an earlier session, for [`Self::prefill`].
+    pub fn learn(&mut self, keys: impl Iterator<Item = u32>) {
+        for key in keys {
+            self.learn_one(key);
+        }
+    }
+
+    fn learn_one(&mut self, key: u32) {
+        if key & super::CHECKED == 0
+            && matches!(key >> 24, 8..=13)
+            && self.learned.len() < LEARNED_MAX
+            && self.learned_set.insert(key)
+        {
+            self.learned.push(key);
+        }
+    }
+
+    /// Translate the next learned block that is not in the arena, so the
+    /// game never waits for it. Returns false when there is nothing left to
+    /// do, or no room without evicting code.
+    pub fn prefill(&mut self, guest: &dyn Guest, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) -> bool {
+        while let Some(&key) = self.learned.get(self.prefill_next) {
+            // A block is at most a few KiB.
+            if self.stats.evictions != 0 || self.next + 0x10000 > self.code.capacity() {
+                return false;
+            }
+            self.prefill_next += 1;
+            if !self.blocks.contains_key(&key) && !self.rejected.contains(&key) {
+                self.translate_new(guest, key, iw_bitmap, ew_bitmap);
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether the blocks here were made for `timing`.
@@ -745,6 +797,7 @@ impl Runtime {
             if block_key & super::CHECKED == 0 {
                 self.insert_hash(guest, block_key, entry);
             }
+            self.learn_one(block_key);
             self.stats.blocks += 1;
             self.stats.guest_insns += out.guest_insns as u32;
             self.stats.bytes += bytes as u32;

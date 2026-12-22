@@ -758,3 +758,22 @@ chip is busy after a write as on a cartridge (650 cycles a byte, 30,000 an
 erase, as in mGBA), a wait that is skipped at the first poll. While busy it
 returns a status byte: bit 5 set there makes the game report damaged backup
 memory. The save file is byte-identical to before.
+
+GBA battle start, second round (2026-12-22). Measured on the frame, the same
+Emerald battle: swirl frames 16.4 -> 14.8 ms on average, slowest 17.7 -> 16.0
+(budget 16.7; before, 9 of 36 were over, now none). Slowest frame while the
+battle loads: 34 -> 18 ms, two frames over by 1.3 ms, which the 80 ms sound
+buffer covers.
+- The game's code is remembered on the card (`name.gba.jit`, up to 32768
+  blocks) and translated in spare time after the start: 9,406 blocks within
+  2 s. Nothing is left to translate when a battle starts. A place never
+  visited before still translates its new code once.
+- An interrupt handler's register reads and the scroll, window and blending
+  writes have short paths, and the return from an interrupt no longer
+  leaves translated code.
+- Graphics are unpacked (LZ77) straight into video RAM: 24 -> 18 ms for the
+  frame that unpacks seven sets.
+Pictures, sound and save files are identical to before in three replays.
+Tried and dropped: hardware instruction prefetch (the chip crashes, also when
+switched on later), and compiling the emulator for size (0.3 ms better in the
+swirl, normal frames slower).

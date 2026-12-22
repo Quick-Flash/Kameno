@@ -8,7 +8,7 @@
 
 use alloc::boxed::Box;
 
-use super::{GameBoyAdvance, IWRAM_WORDS, SystemBus};
+use super::{GameBoyAdvance, IRQ_STUB_RETURN, IWRAM_WORDS, SystemBus};
 use crate::arm7tdmi::CpuState;
 use crate::arm7tdmi::memory::{BusIO, MemoryAccess, MemoryInterface};
 use crate::jit::code::CodeMemory;
@@ -163,6 +163,13 @@ unsafe extern "C" fn helper_load<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *m
     let ctx = unsafe { &mut *ctx };
     let machine = unsafe { machine::<R, I>(ctx) };
     let bus = &mut machine.cpu.bus;
+    // What an interrupt handler reads on every line: no decoding.
+    if bus.skip_limit == u64::MAX
+        && let Some((value, word)) = bus.quick_io(addr, op & 15)
+    {
+        ctx.cycles_left -= bus.bus_cycles(addr, access(op), word) as i32;
+        return u64::from(value);
+    }
     sync_in(bus, ctx);
     let access = access(op);
     let value = match LoadKind::from_index(op & 15) {
@@ -212,6 +219,20 @@ unsafe extern "C" fn helper_store<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *
         let status = u32::from(bus.irq_waiting() && ctx.control & 0x80 == 0);
         ctx.status |= status;
         return u64::from(status);
+    }
+    // Scroll, rotation, window and blending registers, which change nothing
+    // but how the next line is drawn.
+    if matches!(addr, 0x0400_0010..=0x0400_005f) && op & 15 != 0 {
+        let word = op & 15 != 1;
+        ctx.cycles_left -= bus.bus_cycles(addr, access(op), word) as i32;
+        ctx.effects = ctx.effects.wrapping_add(1);
+        if word {
+            bus.write_io(addr & !3, value as u16);
+            bus.write_io((addr & !3) + 2, (value >> 16) as u16);
+        } else {
+            bus.write_io(addr, value as u16);
+        }
+        return 0;
     }
     sync_in(bus, ctx);
     let access = access(op);
@@ -397,6 +418,31 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         self.jit.as_mut().map(|jit| jit.worker(rom))
     }
 
+    /// ROM code the game has used so far (see [`Self::jit_learn`]).
+    pub fn jit_learned(&self) -> &[u32] {
+        self.jit.as_ref().map_or(&[], |jit| jit.learned())
+    }
+
+    /// Code used in an earlier session, for [`Self::jit_prefill`].
+    pub fn jit_learn(&mut self, keys: impl Iterator<Item = u32>) {
+        if let Some(jit) = &mut self.jit {
+            jit.learn(keys);
+        }
+    }
+
+    /// Translate known code that is not translated now while `more` says
+    /// there is time (asked before each block).
+    pub fn jit_prefill(&mut self, mut more: impl FnMut() -> bool) {
+        let Some(mut jit) = self.jit.take() else { return };
+        self.jit_maintain(&mut jit);
+        let code = &mut self.cpu.bus.code;
+        let (iw, ew) = (&mut code.iw as *mut Box<[u32]>, &mut code.ew as *mut Box<[u32]>);
+        let view = View(&self.cpu.bus);
+        // SAFETY: as in `jit_block`.
+        while more() && unsafe { jit.prefill(&view, &mut *iw, &mut *ew) } {}
+        self.jit = Some(jit);
+    }
+
     fn jit_install_ready(&mut self) {
         let Some(jit) = self.jit.as_mut() else {
             return;
@@ -422,6 +468,33 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
 
     /// Run translated code from the current instruction. Returns false if
     /// nothing ran (the interpreter should step).
+    /// Whether [`Self::return_from_irq`] may run now: as for
+    /// `leave_irq_stub`, with nothing for `jit_try` to do first.
+    fn returns_natively(&self, ctx: &JitCtx) -> bool {
+        let bus = &self.cpu.bus;
+        bus.bios.is_none()
+            && ctx.r[13] >> 24 == 3
+            && ctx.cycles_left >= super::STUB_CYCLES as i32
+            && bus.skip_limit == u64::MAX
+            && !bus.code.pending()
+    }
+
+    /// Run the end of the interrupt stub from translated code. Returns
+    /// where the game goes on, and whether another interrupt comes first.
+    fn return_from_irq(&mut self, ctx: &mut JitCtx) -> (u32, bool, bool) {
+        let cpu = &mut self.cpu;
+        super::copy_registers(&mut cpu.gpr, &ctx.r[..15]);
+        cpu.cpsr.set_flag_bits(ctx.cpsr_flags());
+        sync_in(&mut cpu.bus, ctx);
+        cpu.return_through_stub();
+        sync_out(&cpu.bus, ctx);
+        super::copy_registers(&mut ctx.r[..15], &cpu.gpr);
+        ctx.set_cpsr_flags(cpu.cpsr.get());
+        ctx.control = cpu.cpsr.get() & 0x0fff_ffff;
+        let irq = cpu.bus.irq_waiting() && !cpu.cpsr.irq_disabled();
+        (cpu.get_next_pc(), cpu.cpsr.state() == CpuState::THUMB, irq)
+    }
+
     pub(super) fn jit_try(&mut self, budget: u32) -> bool {
         if !matches!(self.cpu.next_fetch_access(), MemoryAccess::Seq) {
             return false;
@@ -525,6 +598,17 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
                     let target = if target_thumb { at & !1 } else { at & !3 };
                     let refill = reload_cycles(&self.cpu.bus.timing, target, target_thumb);
                     jit.ctx.cycles_left -= refill as i32;
+                    if target == IRQ_STUB_RETURN && !target_thumb && self.returns_natively(&jit.ctx) {
+                        let (pc, thumb, irq) = self.return_from_irq(&mut jit.ctx);
+                        if !irq
+                            && jit.ctx.cycles_left > 0
+                            && let Some(next) = self.jit_block(&mut jit, key(pc, thumb))
+                        {
+                            entry = next;
+                            continue;
+                        }
+                        break (pc, thumb, true);
+                    }
                     if jit.ctx.cycles_left > 0
                         && let Some(next) = self.jit_block(&mut jit, key(target, target_thumb))
                     {

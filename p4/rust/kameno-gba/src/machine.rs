@@ -1026,6 +1026,22 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
     }
 
+    /// The value of an aligned `LoadKind::U16` or `Word` read (`kind`) of an
+    /// interrupt register or the line counter, and whether it is a word;
+    /// `None` for anything else, or if time has to be caught up first.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn quick_io(&self, addr: Addr, kind: u32) -> Option<(u32, bool)> {
+        match (addr, kind) {
+            (0x0400_0200, 2) => Some((u32::from(self.enabled_irq), false)),
+            (0x0400_0202, 2) => Some((u32::from(self.irq_flags), false)),
+            (0x0400_0208, 2) => Some((u32::from(self.irq_master), false)),
+            (0x0400_0200, 4) => Some((u32::from(self.enabled_irq) | u32::from(self.irq_flags) << 16, true)),
+            (0x0400_0006, 2) if self.line_end_at == u64::MAX => Some((self.video.regs.vcount & 0xffff, false)),
+            _ => None,
+        }
+    }
+
     /// An interrupt is raised and enabled: the CPU takes it as soon as its
     /// status register allows.
     fn irq_waiting(&self) -> bool {
@@ -1339,6 +1355,52 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
     }
 
+    /// [`Self::decompress_lz77`] into video RAM at `start`, with the cycles
+    /// and effects of reading back each byte and storing halfwords.
+    fn decompress_to_vram(&mut self, mut source: u32, start: u32, length: u32) {
+        use MemoryAccess::Seq;
+        let cycles = self.bus_cycles(0x0600_0000, Seq, false);
+        let mut written = 0;
+        while written < length {
+            let flags = self.load_8(source, Seq);
+            source = source.wrapping_add(1);
+            for bit in (0..8).rev() {
+                if written == length {
+                    break;
+                }
+                let encoded = self.load_8(source, Seq);
+                source = source.wrapping_add(1);
+                let before = written;
+                if flags & (1 << bit) == 0 {
+                    self.video.unpack_byte(start + written, encoded);
+                    written += 1;
+                } else {
+                    let tail = u32::from(self.load_8(source, Seq));
+                    source = source.wrapping_add(1);
+                    let offset = (u32::from(encoded & 15) << 8 | tail) + 1;
+                    if offset > written {
+                        return;
+                    }
+                    let count = (u32::from(encoded >> 4) + 3).min(length - written);
+                    self.video.unpack_run(start + written, offset, count);
+                    written += count;
+                    // The first byte of a halfword is not read back from
+                    // memory for its second.
+                    let kept = if offset == 1 { written / 2 - before / 2 } else { 0 };
+                    self.ticks += (count - kept) * cycles;
+                }
+                let halfwords = written / 2 - before / 2;
+                self.ticks += halfwords * cycles;
+                self.effects = self.effects.wrapping_add(halfwords);
+            }
+        }
+        if written & 1 != 0 {
+            self.video.unpack_byte(start + written, 0);
+            self.ticks += cycles;
+            self.effects = self.effects.wrapping_add(1);
+        }
+    }
+
     fn decompress_lz77(&mut self, mut source: u32, destination: u32, halfword_output: bool) {
         use MemoryAccess::Seq;
         let header = self.load_32(source, MemoryAccess::NonSeq);
@@ -1356,9 +1418,10 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         } else {
             destination
         };
-        // Halfwords to VRAM short of the mirror (most graphics): read back
-        // and store there directly, with the same cycles and effects.
-        let vram = halfword_output && destination >> 24 == 6 && (destination & 0x1_ffff) + length <= 0x1_8000;
+        // Halfwords to VRAM short of the mirror: most graphics.
+        if halfword_output && destination >> 24 == 6 && (destination & 0x1_ffff) + length <= 0x1_8000 {
+            return self.decompress_to_vram(source, destination & 0x1_ffff, length);
+        }
         let mut written = 0;
         let mut low = 0;
         while written < length {
@@ -1390,10 +1453,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                         encoded
                     } else if halfword_output && written & 1 != 0 && offset == 1 {
                         low
-                    } else if vram {
-                        let back = addr.wrapping_sub(offset);
-                        self.ticks += self.bus_cycles(back, Seq, false);
-                        self.video.vram_8(back & 0x1_ffff)
                     } else {
                         self.load_8(addr.wrapping_sub(offset), Seq)
                     };
@@ -1401,10 +1460,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                         self.store_8(addr, byte, Seq);
                     } else if written & 1 == 0 {
                         low = byte;
-                    } else if vram {
-                        self.ticks += self.bus_cycles(addr - 1, Seq, false);
-                        self.effects = self.effects.wrapping_add(1);
-                        self.video.write_vram((addr - 1) & 0x1_ffff, u16::from_le_bytes([low, byte]));
                     } else {
                         self.store_16(addr - 1, u16::from_le_bytes([low, byte]), Seq);
                     }
@@ -2081,5 +2136,67 @@ mod tests {
         bus.expire_skip_limit();
         assert_eq!((bus.skip_limit, bus.effects), (u64::MAX, effects + 2));
         assert_eq!(bus.read_io(0x0400_010c), first.wrapping_add(1));
+    }
+
+    /// Unpacking into video RAM goes its own way: the same bytes, cycles and
+    /// effects as into work RAM of the same speed.
+    #[test]
+    fn unpacking_to_vram_matches_work_ram() {
+        // Literals; an overlapping run from an odd and an even place at
+        // offset 1; offsets 2, 3 and 13; an odd length, ending inside a run.
+        let packed: [u8; 21] = [
+            0x10, 47, 0, 0, 0b0001_1011, 1, 2, 3, 0x20, 0, 0x30, 1, 9, 0x50, 2, 0x10, 0, 0b1100_0000, 0x90, 12, 0xf0,
+        ];
+        let mut rom = [0; 0x100 / 4];
+        for (at, byte) in packed.into_iter().enumerate() {
+            rom[at / 4] |= u32::from(byte) << (8 * (at % 4));
+        }
+        let unpack = |destination| {
+            let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+            let bus = &mut machine.cpu.bus;
+            let (ticks, effects) = (bus.ticks, bus.effects);
+            bus.decompress_lz77(GAMEPAK, destination, true);
+            let used = (bus.ticks - ticks, bus.effects.wrapping_sub(effects));
+            let bytes: [u8; 50] = core::array::from_fn(|at| bus.load_8(destination + at as u32, MemoryAccess::Seq));
+            (used, bytes)
+        };
+        let (used, bytes) = unpack(0x0600_03f0);
+        assert_eq!((used, bytes), unpack(0x0300_03f0));
+        assert_eq!(bytes[..8], [1, 2, 3, 3, 3, 3, 3, 3]);
+    }
+
+    /// Code learned in one session is translated before the game runs in
+    /// the next, and the game then runs the same.
+    #[cfg(feature = "jit")]
+    #[test]
+    fn learned_code_is_translated_ahead() {
+        let mut rom = [0; 0x100 / 4];
+        rom[0] = 0xe284_4001; // add r4, r4, #1
+        rom[1] = 0xea00_0006; // b 0x24
+        rom[9] = 0xe285_5001; // add r5, r5, #1
+        rom[10] = 0xeaff_fff4; // b 0
+        let make = || {
+            let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+            machine.enable_jit(Box::new(crate::jit::code::HeapCode::new(1 << 20, crate::jit::emu::CODE_BASE)));
+            machine.cpu.pc = GAMEPAK;
+            machine.cpu.reload_pipeline32();
+            machine
+        };
+        let mut first = make();
+        first.run(5000);
+        let learned = first.jit_learned().to_vec();
+        assert!(learned.contains(&GAMEPAK) && learned.contains(&(GAMEPAK + 0x24)), "{learned:x?}");
+
+        let mut second = make();
+        // A damaged list: work RAM, and past the end of the cartridge.
+        second.jit_learn([0x0300_0000, 0x09ff_fff0].into_iter().chain(learned.iter().copied()));
+        second.jit_prefill(|| false);
+        assert_eq!(second.jit_stats().unwrap().blocks, 0, "no time, no work");
+        second.jit_prefill(|| true);
+        let blocks = second.jit_stats().unwrap().blocks;
+        assert!(blocks as usize >= learned.len());
+        second.run(5000);
+        assert_eq!(second.registers(), first.registers());
+        assert!(second.registers()[4] > 10);
     }
 }
