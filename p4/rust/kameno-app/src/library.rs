@@ -134,7 +134,8 @@ pub async fn refresh() {
     if let Some(d) = path.get_mut(..dir.len()) {
         d.copy_from_slice(dir);
     }
-    for _ in 0..2 {
+    // The folder also holds saves: read on until every game is in.
+    while count < MAX_GAMES {
         let Some(reply) = crate::files::list(ListRequest {
             path,
             path_len: dir.len(),
