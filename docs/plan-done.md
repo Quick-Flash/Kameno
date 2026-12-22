@@ -798,11 +798,27 @@ heaviest, takes 16 of its 16.7 ms.
   picture and the CPU did its work, for the GBA too (1-4 ms a frame).
 - Decoders and cart loading run on a 192 KB stack in PSRAM (`offload::DEEP`):
   core 0's own stack was too small for some carts.
-- Still late: single frames in which carts load or restart (`hot_wax` 1.2 s
-  at its start), and `dusk_child`'s fade, eight frames at 42 instead of 33 ms:
-  it reads and writes 14,336 pixels one by one.
+- The menu buttons hide four seconds into a game. Both margins were redrawn
+  and copied for it, which slowed the cart to less than half speed for three
+  frames (33 ms in `oblivion_eve`); now only the buttons' rectangles are.
+- A cart's saved numbers are written in the background, as the GBA's are.
+- Still late, of 600 frames: `dusk_child`'s fade, eight frames at 39 instead
+  of 33 ms (14,336 pixels one by one, 431,000 bytecode instructions a frame;
+  PICO-8's manual gives its CPU 4 million a second, 133,000 a frame);
+  `dank_tomb`, 56 frames, mostly by about 1 ms; four frames of
+  `pico_checkmate` at 38 ms; and single frames in which carts load or restart
+  (`hot_wax` 0.65 s, `freezing_knights` 0.18, `bloodmoon` 0.13, others under
+  0.09). 15 carts have no late frame at all.
 - Tried and dropped: state of `all` in a table (three uncached lines each
   time, slower than the closure), a sweep without branches (writes more
   memory, twice as slow).
 The Emerald battle after all this: swirl frames 14.6 ms on average, slowest
 16.0; two loading frames at 18.4 and 19.1 ms, no sound gaps.
+Worst cases for the same wild battle, its first 80 frames: with no code
+remembered, slowest frame 30.5 ms and at most 14 ms behind, no sound gap (one
+of about 15 ms in the second after); with the code list being written to the
+card and the menu hiding during the swirl, at most 1.6 ms behind, no gap.
+Finding unvisited code ahead of time does not work: following branches from
+known code finds a few percent to 40 % of what comes next, and all code
+reachable from the ROM's function pointers is 15 MiB translated (the arena
+has 6).
