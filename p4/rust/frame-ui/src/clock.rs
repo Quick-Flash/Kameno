@@ -129,9 +129,13 @@ impl Line {
     }
 }
 
+/// The hour on a 12-hour clock.
+fn twelve(hour: u8) -> u8 {
+    if hour.is_multiple_of(12) { 12 } else { hour % 12 }
+}
+
 fn time_line(t: Time) -> Line {
-    let hour = if t.hour.is_multiple_of(12) { 12 } else { t.hour % 12 };
-    line(format_args!("{}:{:02}", hour, t.minute))
+    line(format_args!("{}:{:02}", twelve(t.hour), t.minute))
 }
 
 fn date_line(t: Time) -> Line {
@@ -311,11 +315,16 @@ fn draw_time(c: &mut Canvas<'_>, t: Time) {
     c.text(&DATE, 36, 577, WHITE, date_line(t).as_str());
 }
 
-/// The sky, the temperature, and today's high and low, against the right.
+/// The sky, the temperature, and what else there is to know, against the
+/// right.
 fn draw_weather(c: &mut Canvas<'_>, w: Weather) {
     const DEGREE: i32 = 22;
     let now = line(format_args!("{}", w.now));
-    let range = line(format_args!("H {}  L {}", w.high, w.low));
+    // Today's high and low, unless there is rain or snow to tell of.
+    let range = match w.soon() {
+        Some((what, hour)) => line(format_args!("{} {} {}", what, twelve(hour), if hour < 12 { "AM" } else { "PM" })),
+        None => line(format_args!("H {}  L {}", w.high, w.low)),
+    };
     let now_w = CLOCK_FONT.width(now.as_str());
     let x = 992 - (now_w + DEGREE).max(DATE.width(range.as_str()));
     c.text(&CLOCK_FONT, x, 542, WHITE, now.as_str());

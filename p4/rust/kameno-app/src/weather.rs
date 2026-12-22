@@ -130,7 +130,7 @@ async fn find(name: &[u8], buf: &mut [u8]) -> Result<Spot, Failed> {
 async fn ask(spot: &Spot, buf: &mut [u8]) -> Result<Weather, Failed> {
     let spot = core::str::from_utf8(spot.query.get(..spot.len).unwrap_or(&[])).unwrap_or("");
     let path = format_args!(
-        "/v1/forecast?{spot}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&timezone=auto&forecast_days=1"
+        "/v1/forecast?{spot}&current=temperature_2m,weather_code,is_day&hourly=weather_code&forecast_hours=12&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&timezone=auto&forecast_days=1&models=best_match,ncep_nbm_conus"
     );
     forecast(get("api.open-meteo.com", path, buf).await?).ok_or(Failed::Answer)
 }
@@ -172,7 +172,7 @@ pub async fn keep() {
             .await;
             due = match result {
                 Ok(weather) => {
-                    info!("weather: {} F, {:?}, {} / {}", weather.now, weather.sky(), weather.high, weather.low);
+                    info!("weather: {} F, {:?}, {} / {}, coming {:?}", weather.now, weather.sky(), weather.high, weather.low, weather.soon());
                     LAST.lock(|l| l.set(Some((weather, uptime()))));
                     failed = false;
                     Some(uptime() + AGAIN)
