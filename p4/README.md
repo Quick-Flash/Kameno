@@ -126,6 +126,16 @@ renewed every 15 minutes from [Open-Meteo](https://open-meteo.com), over plain
 HTTP: the place goes to them unencrypted, and nothing is sent while no place is
 set.
 
+## Game controllers
+
+Plug one into the USB-A port, on its cable and without a hub: Switch Pro
+Controller, Xbox, or a USB gamepad that describes itself (HID: most others,
+such as PowerA's wired Switch pads and PlayStation 4/5). Settings,
+Controller shows each control lit while held, and changes which button it is
+on; the frame remembers this per controller model (the last six). The D-pad
+and left stick always steer. Home on the pad, or Select and Start together,
+leaves the game and returns to it.
+
 ## SD card
 
 Without a card at start, the frame looks for one every 2 s. Changing cards

@@ -5,6 +5,7 @@
 //! The frame's screens. Each has a model (what it shows), a layout used both
 //! to draw and to hit-test, and `draw`/`hit` functions.
 
+pub mod controller;
 pub mod gamepad;
 pub mod home;
 pub mod library;

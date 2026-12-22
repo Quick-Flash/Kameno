@@ -50,6 +50,7 @@ pub enum Target {
     WeatherOn,
     /// Choose the place.
     Place,
+    Controller,
     Status,
     /// The back button.
     Done,
@@ -70,6 +71,7 @@ pub enum Action {
     Weather(bool),
     /// Choose the weather's place.
     Place,
+    Controller,
     Status,
     /// Back to Home.
     Done,
@@ -120,11 +122,12 @@ fn target_rect(t: Target) -> Rect {
             Rect::new(c.x - 146, c.y, 130, c.h)
         }
         Target::Status => Rect::new(764, 30, 220, 56),
+        Target::Controller => Rect::new(556, 30, 192, 56),
         Target::Done => widgets::BACK,
     }
 }
 
-const TARGETS: [Target; 17] = [
+const TARGETS: [Target; 18] = [
     Target::Brightness,
     Target::Volume,
     Target::SlideLess,
@@ -140,6 +143,7 @@ const TARGETS: [Target; 17] = [
     Target::WeatherOff,
     Target::WeatherOn,
     Target::Place,
+    Target::Controller,
     Target::Status,
     Target::Done,
 ];
@@ -197,6 +201,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::button(c, target_rect(Target::Place), "Place", Kind::Normal, m.pressed == Some(Target::Place));
     widgets::segments(c, widgets::setting_control(row(7), 340), &["Off", "On"], if m.weather_on { 1 } else { 0 });
 
+    widgets::button(c, target_rect(Target::Controller), "Controller", Kind::Quiet, m.pressed == Some(Target::Controller));
     widgets::button(c, target_rect(Target::Status), "Frame status", Kind::Quiet, m.pressed == Some(Target::Status));
 }
 
@@ -207,7 +212,7 @@ pub fn target(x: i32, y: i32) -> Option<Target> {
         // Easier to hit with the whole height of the row; sliders also
         // with some slack at the ends.
         let r = match t {
-            Target::Status | Target::Done => r,
+            Target::Status | Target::Controller | Target::Done => r,
             Target::Brightness | Target::Volume => Rect::new(r.x - 20, r.y - 5, r.w + 40, r.h + 10),
             _ => Rect::new(r.x, r.y - 5, r.w, r.h + 10),
         };
@@ -233,6 +238,7 @@ pub fn hit(m: &Model<'_>, x: i32, y: i32) -> Option<Action> {
         Target::WeatherOff => Action::Weather(false),
         Target::WeatherOn => Action::Weather(true),
         Target::Place => Action::Place,
+        Target::Controller => Action::Controller,
         Target::Status => Action::Status,
         Target::Done => Action::Done,
     })

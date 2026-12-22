@@ -191,7 +191,7 @@ Exact SDIO net-to-pin mapping: the schematic rows list `GPIO17 R15 / GPIO16 R16 
 | Item | Value | Source |
 |---|---|---|
 | USB-Serial-JTAG | "USB 1.1 Type-C" connector H2 (silkscreen "USB"): P4 USB FS PHY pads GPIO24 (USB1P1_N) / GPIO25 (USB1P1_P), via TVS2. Wiki: "Type-C port USB 1.1 FS direct output, power, flashing, debugging" | schematic p1 (`USB1P1_P/N` at P4 pins 53/52), p2; wiki L269 |
-| USB OTG 2.0 HS | Type-A host/OTG receptacle J1 (silkscreen "USB-OTG"): P4 dedicated USB HS pads DP/DM (`USBD_P/N`), VBUS switched by Q2/Q3 area (`VBUS_OUT`). BSP: host power comes from "USB DEV port", no power GPIO | schematic p1, p2; wiki L259, L269; `bsp/board.h:341` |
+| USB OTG 2.0 HS | Type-A host/OTG receptacle J1 (silkscreen "USB-OTG"): P4 dedicated USB HS pads DP/DM (`USBD_P/N`), `VBUS_OUT` from Core_5V through current-limited switch U2 (DIO7003), always enabled: 5 V whenever the frame is on, no power GPIO | schematic p1, p2; wiki L259, L269; `bsp/board.h:341` |
 | USB-UART | CH343P (U6) on "USB TO UART" Type-C H1. Connected to P4 UART0 pins: CH343 TXD -> GPIO38 (P4 RX), CH343 RXD <- GPIO37 (P4 TX). Also on 4-pin header H8 (VCC, GND, GPIO37, GPIO38) | schematic p1, p2 |
 | Auto-download | CH343 DTR/RTS -> EMH4T2R transistor pair -> `ESP_EN` (CHIP_PU) and `GPIO35` (boot strap) | schematic p1 |
 | BOOT / RESET buttons | Key2 BOOT and Key1 RESET; BOOT is on strap GPIO35 and RESET on EN (inferred from the DTR/RTS circuit; switch nets not read explicitly) | schematic p1, p2; wiki L269 |

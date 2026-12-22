@@ -6,6 +6,7 @@
 //! screens (`ui/`), another polls the touch panel.
 
 mod battery;
+mod controller;
 mod controls;
 mod game;
 mod home;
@@ -99,16 +100,6 @@ pub enum Mode {
     Recipes,
     /// The song list (`frame_ui::screens::music`).
     Music,
-}
-
-impl Mode {
-    /// Where a plain tap leads (photo mode uses long press instead).
-    fn next(self) -> Self {
-        match self {
-            Mode::Status | Mode::Game | Mode::Settings | Mode::Library | Mode::Home | Mode::Scores | Mode::Recipes | Mode::Music => Mode::Photo,
-            Mode::Photo => Mode::Home,
-        }
-    }
 }
 
 /// Upright drawing on the back buffer, stored turned (see `FrameBuffer`).
@@ -257,8 +248,10 @@ async fn render(mut display: Display, spawner: Spawner) {
             _ => {}
         }
         mode = next.unwrap_or(mode);
-        if crate::controller::MODE_REQUEST.swap(false, AcqRel) {
-            mode = mode.next();
+        // Not while the button is being chosen in the settings.
+        if crate::controller::MODE_REQUEST.swap(false, AcqRel) && mode != Mode::Settings {
+            // Out of the game, or back to it.
+            mode = if mode != Mode::Game && crate::games::running_system().is_some() { Mode::Game } else { Mode::Library };
         }
         game.press(&input, mode == Mode::Game && !swallow);
 

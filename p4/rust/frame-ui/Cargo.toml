@@ -11,6 +11,7 @@ edition.workspace = true
 
 [dependencies]
 # FPU-backed math (no libm), as everywhere in Kameno.
+hid-gamepad = { path = "../hid-gamepad" }
 kameno-math = { path = "../kameno-math" }
 
 [build-dependencies]

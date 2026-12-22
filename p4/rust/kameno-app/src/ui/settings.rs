@@ -31,12 +31,20 @@ pub struct Screen {
     /// The weather's place being typed, and the key under the finger.
     entry: Option<Entry>,
     key: Option<place::Target>,
+    /// Setting up the controller.
+    controller: Option<super::controller::Screen>,
 }
 
 impl Screen {
     pub async fn touch(&mut self, input: &Input, dirty: &mut bool) -> Option<Mode> {
         if self.entry.is_some() {
             self.type_place(input, dirty).await;
+            return None;
+        }
+        if let Some(controller) = &mut self.controller {
+            if !controller.update(input, dirty).await {
+                self.controller = None;
+            }
             return None;
         }
         let (x, y) = input.at();
@@ -65,6 +73,11 @@ impl Screen {
             }
         }
         let action = action?;
+        if action == Action::Controller {
+            self.press = None;
+            self.controller = Some(super::controller::Screen::new());
+            return None;
+        }
         // On without a place yet: it needs one.
         let placeless = || get_cached_app_cache().weather_settings.weather_place[0] == 0;
         if action == Action::Place || action == Action::Weather(true) && placeless() {
@@ -109,6 +122,9 @@ impl Screen {
         let updates = crate::tasks::storage::CACHE_UPDATE_COUNT.load(Acquire);
         if core::mem::take(dirty) || updates != self.seen {
             self.seen = updates;
+            if let Some(controller) = &self.controller {
+                return controller.frame(display).await;
+            }
             let mut fb = display.back_buffer();
             let canvas = &mut super::canvas(&mut fb);
             match &self.entry {

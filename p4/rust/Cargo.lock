@@ -1204,6 +1204,7 @@ name = "frame-ui"
 version = "0.1.0"
 dependencies = [
  "fontdue",
+ "hid-gamepad",
  "image",
  "kameno-math",
 ]
@@ -1805,6 +1806,7 @@ dependencies = [
  "embassy-time",
  "embassy-time-driver",
  "embassy-time-queue-utils",
+ "embassy-usb-driver",
  "embedded-graphics-core",
  "embedded-hal-async",
  "embedded-storage-async",

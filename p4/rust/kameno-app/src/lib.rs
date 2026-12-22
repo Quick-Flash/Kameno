@@ -109,10 +109,25 @@ async fn boot(spawner: Spawner) {
         games::spawn(spawner);
         chime::spawn(spawner);
         crate::task_stats::spawn(spawner, "protocol_task", protocol_task().unwrap());
+        crate::task_stats::spawn(spawner, "usb_host", usb_host_task().unwrap());
+        crate::task_stats::spawn(spawner, "controller", controller_task().unwrap());
         wifi::spawn(spawner);
         #[cfg(feature = "bench")]
         crate::task_stats::spawn(spawner, "bench", bench::run().unwrap());
     }
+}
+
+/// The USB driver is not `Send`, so this task keeps its boot pin.
+#[embassy_executor::task]
+async fn usb_host_task() {
+    platform::gamepad::run().await;
+}
+
+#[embassy_executor::task]
+async fn controller_task() {
+    // SAFETY: the future holds only Send data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    controller::run().await;
 }
 
 #[embassy_executor::task]

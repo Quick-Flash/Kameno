@@ -1,0 +1,120 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Setting up the game controller (from the settings).
+
+use frame_ui::screens::controller::{self, Model, Target};
+use frame_ui::touch::Event;
+use hid_gamepad::map::{ButtonMap, Pad};
+use hid_gamepad::{Directions, GamepadState};
+use platform::board::Display;
+use platform::gamepad::{Port, port};
+
+use super::Input;
+use crate::card::Summary;
+
+pub struct Screen {
+    pressed: Option<Target>,
+    /// The control waiting for its button, and whether the rest follow.
+    choosing: Option<(usize, bool)>,
+    /// As last looked at; a button counts when it goes down after this.
+    port: Port,
+}
+
+impl Screen {
+    pub fn new() -> Self {
+        Self { pressed: None, choosing: None, port: port() }
+    }
+
+    /// Returns whether to stay.
+    pub async fn update(&mut self, input: &Input, dirty: &mut bool) -> bool {
+        let before = core::mem::replace(&mut self.port, port());
+        *dirty |= before != self.port;
+        let Port::Pad(pad, state) = self.port else {
+            self.choosing = None;
+            return self.touch(input, None, dirty).await;
+        };
+        if let (Some((control, _)), Port::Pad(old, was)) = (self.choosing, before)
+            && old == pad
+            && let Some(button) = chosen(control, was, state)
+        {
+            let mut map = crate::controller::map(pad);
+            if map.get(control) != button {
+                map.set(control, button);
+                crate::controller::save_map(pad, map).await;
+            }
+            self.next();
+        }
+        self.touch(input, Some(pad), dirty).await
+    }
+
+    /// Go on to the next control, if setting up all of them.
+    fn next(&mut self) {
+        self.choosing = self
+            .choosing
+            .filter(|&(_, all)| all)
+            .and_then(|(control, all)| Some((controller::after(control)?, all)));
+    }
+
+    async fn touch(&mut self, input: &Input, pad: Option<Pad>, dirty: &mut bool) -> bool {
+        if input.event != Event::Down {
+            if !input.held() {
+                *dirty |= self.pressed.take().is_some();
+            }
+            return true;
+        }
+        let (x, y) = input.at();
+        self.pressed = controller::target(pad.is_some(), x, y);
+        *dirty = true;
+        match self.pressed {
+            Some(Target::Back) => return false,
+            Some(Target::Control(control)) => self.choosing = Some((control, false)),
+            Some(Target::All) if self.choosing.is_some() => self.choosing = None,
+            Some(Target::All) => self.choosing = Some((controller::BUTTONS[0], true)),
+            Some(Target::Defaults) if self.choosing.is_some() => self.next(),
+            Some(Target::Defaults) => {
+                if let Some(pad) = pad {
+                    crate::controller::save_map(pad, ButtonMap::default_for(pad)).await;
+                }
+            }
+            None => {}
+        }
+        true
+    }
+
+    pub async fn frame(&self, display: &mut Display) {
+        let mut status = Summary::new();
+        let mut held = 0;
+        let pad = match self.port {
+            Port::Pad(pad, state) => {
+                let map = crate::controller::map(pad);
+                held = state.controls(&map);
+                status.set(format_args!("{}, saved as you change it", pad.name()));
+                Some((pad, map))
+            }
+            Port::Unknown { vendor, product } => {
+                status.set(format_args!("What is plugged in is no controller the frame knows ({vendor:04x}:{product:04x})"));
+                None
+            }
+            Port::Empty => {
+                status.set(format_args!("None plugged in"));
+                None
+            }
+        };
+        let model = Model { pad, status: status.as_str(), held, choosing: self.choosing.map(|(control, _)| control), pressed: self.pressed };
+        controller::draw(&mut super::canvas(&mut display.back_buffer()), &model);
+        super::present(display).await;
+    }
+}
+
+/// The button that just went down for `control`. For a direction, 0 when
+/// the D-pad or stick was used, which steer anyway.
+fn chosen(control: usize, was: GamepadState, now: GamepadState) -> Option<u8> {
+    let new = now.buttons & !was.buttons;
+    if new != 0 {
+        return Some(new.trailing_zeros() as u8 + 1);
+    }
+    let steered = now.directions() != Directions::default() && was.directions() == Directions::default();
+    (steered && controller::steers(control)).then_some(0)
+}

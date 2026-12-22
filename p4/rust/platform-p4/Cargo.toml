@@ -21,6 +21,8 @@ embassy-sync = { workspace = true }
 embassy-time = { workspace = true }
 embassy-time-driver = { workspace = true, features = ["tick-hz-1_000_000"] }
 embassy-time-queue-utils = { workspace = true }
+# The USB host traits esp-hal implements.
+embassy-usb-driver = "0.3.0"
 embedded-graphics-core = "0.4.0"
 esp-alloc = { version = "0.12.0", features = ["esp32p4"] }
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4", "unstable-hal"] }

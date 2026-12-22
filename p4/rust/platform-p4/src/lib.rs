@@ -78,6 +78,7 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
     });
     // Each driver below takes its peripherals here (one line each):
     storage::install(p.FLASH);
+    gamepad::install(p.USB_HS);
     usb::install(p.USB_DEVICE, p.GPIO25, p.GPIO24);
     sd::install_host(p.SDHOST);
     sd::install(sd::SdPins {

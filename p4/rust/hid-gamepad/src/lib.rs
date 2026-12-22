@@ -8,10 +8,13 @@
 //! Transport-neutral: the same descriptor and report bytes come from a USB
 //! HID interface or a Bluetooth LE HID-over-GATT service. Covers the usual
 //! "DirectInput"-style pads: Generic Desktop X/Y/Z/Rx/Ry/Rz axes, a hat
-//! switch or D-pad usages, and the Button page. Xbox controllers in XInput
-//! mode are not HID and need their own driver.
+//! switch or D-pad usages, and the Button page. [`usb`] has the pads that
+//! need more (Switch Pro, Xbox), [`map`] what the buttons do in games.
 
 #![cfg_attr(not(test), no_std)]
+
+pub mod map;
+pub mod usb;
 
 /// Most input values tracked per descriptor (buttons count one each).
 pub const MAX_ELEMENTS: usize = 64;
@@ -23,6 +26,8 @@ const MAX_REPORT_IDS: usize = 8;
 const PAGE_GENERIC_DESKTOP: u16 = 0x01;
 const PAGE_BUTTON: u16 = 0x09;
 
+const USAGE_JOYSTICK: u16 = 0x04;
+const USAGE_GAMEPAD: u16 = 0x05;
 const USAGE_X: u16 = 0x30;
 const USAGE_Y: u16 = 0x31;
 const USAGE_Z: u16 = 0x32;
@@ -55,7 +60,7 @@ pub enum ParseError {
     TooManyElements,
     /// More than [`MAX_REPORT_IDS`] report IDs.
     TooManyReports,
-    /// No axes, hat, D-pad or buttons found.
+    /// No axes, hat, D-pad or buttons of a gamepad or joystick found.
     NotAGamepad,
 }
 
@@ -105,6 +110,8 @@ impl GamepadLayout {
         let mut usage_max: Option<u16> = None;
         let mut offsets = [(0u8, 0u32); MAX_REPORT_IDS];
         let mut offset_count = 0usize;
+        // Inside a gamepad's collection; a mouse has buttons and axes too.
+        let mut gamepad = false;
 
         let mut i = 0usize;
         while let Some(&prefix) = descriptor.get(i) {
@@ -167,6 +174,7 @@ impl GamepadLayout {
                             None
                         };
                         if let Some((page, usage)) = usage
+                            && gamepad
                             && globals.report_size <= 32
                             && is_gamepad_usage(page, usage)
                         {
@@ -193,6 +201,11 @@ impl GamepadLayout {
                 }
                 // Main: Output, Feature, Collection, End Collection.
                 (0, _) => {
+                    // An application collection.
+                    if (tag, unsigned) == (0xA, 1) {
+                        gamepad = usage_count > 0
+                            && matches!(usages[0], (PAGE_GENERIC_DESKTOP, USAGE_JOYSTICK | USAGE_GAMEPAD));
+                    }
                     usage_count = 0;
                     usage_min = None;
                     usage_max = None;
@@ -423,79 +436,6 @@ impl GamepadState {
     }
 }
 
-/// Which HID button numbers act as each logical button. Pads disagree on
-/// numbering, so this is per-controller configuration; 0 means unmapped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ButtonMap {
-    pub a: u8,
-    pub b: u8,
-    pub x: u8,
-    pub y: u8,
-    /// Left shoulder (GBA L on common DirectInput pads).
-    pub l: u8,
-    /// Right shoulder (GBA R on common DirectInput pads).
-    pub r: u8,
-    pub back: u8,
-    pub start: u8,
-    pub center: u8,
-}
-
-impl ButtonMap {
-    /// 8BitDo pads in DirectInput mode: A=2, B=1, X=4, Y=3, Select=11,
-    /// Start=12, Home=13. Other pads need their own map (to be learned
-    /// through a "press A" setup screen and stored in settings).
-    pub const DINPUT_8BITDO: Self = Self {
-        a: 2,
-        b: 1,
-        x: 4,
-        y: 3,
-        l: 4,
-        r: 3,
-        back: 11,
-        start: 12,
-        center: 13,
-    };
-}
-
-/// Logical buttons for Supren's games (`kameno_games::input::RawButtons`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LogicalButtons {
-    pub left: bool,
-    pub up: bool,
-    pub right: bool,
-    pub down: bool,
-    pub center: bool,
-    pub a: bool,
-    pub b: bool,
-    pub x: bool,
-    pub y: bool,
-    pub l: bool,
-    pub r: bool,
-    pub start: bool,
-    pub back: bool,
-}
-
-impl GamepadState {
-    pub fn logical(&self, map: &ButtonMap) -> LogicalButtons {
-        let d = self.directions();
-        LogicalButtons {
-            left: d.left,
-            up: d.up,
-            right: d.right,
-            down: d.down,
-            center: self.button(map.center),
-            a: self.button(map.a),
-            b: self.button(map.b),
-            x: self.button(map.x),
-            y: self.button(map.y),
-            l: self.button(map.l),
-            r: self.button(map.r),
-            start: self.button(map.start),
-            back: self.button(map.back),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,35 +550,17 @@ mod tests {
     }
 
     #[test]
+    fn mouse_is_not_a_gamepad() {
+        let mut desc = GENERIC.to_vec();
+        desc[3] = 0x02;
+        assert_eq!(GamepadLayout::parse(&desc).unwrap_err(), ParseError::NotAGamepad);
+    }
+
+    #[test]
     fn truncated_descriptor() {
         assert_eq!(
             GamepadLayout::parse(&[0x26, 0xFF]).unwrap_err(),
             ParseError::Truncated
         );
-    }
-
-    #[test]
-    fn logical_mapping() {
-        let layout = GamepadLayout::parse(GENERIC).unwrap();
-        let mut s = GamepadState::default();
-        layout.decode(
-            &[0x80, 0x80, 0x80, 0x80, 0x0F, 0b0000_0010, 0b0000_1000],
-            &mut s,
-        );
-        let b = s.logical(&ButtonMap::DINPUT_8BITDO);
-        assert!(b.a); // button 2
-        assert!(b.start); // button 12
-        assert!(!b.b);
-    }
-
-    #[test]
-    fn directinput_x_y_are_gba_shoulders() {
-        let s = GamepadState {
-            buttons: (1 << 3) | (1 << 2),
-            ..GamepadState::default()
-        };
-        let b = s.logical(&ButtonMap::DINPUT_8BITDO);
-        assert!(b.l);
-        assert!(b.r);
     }
 }

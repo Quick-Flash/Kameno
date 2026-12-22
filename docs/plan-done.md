@@ -730,3 +730,11 @@ frames: 24.7 -> 15.8 ms on average, so the audio ring is still full when the
 battle scene loads (one 33 ms frame, mostly first-time translation). Same
 battle on the frame: 36 gaps, 566 ms silent -> none in three runs. Left: one or
 two gaps of about 5 ms while the game boots.
+
+USB game controllers. The frame is USB host on the USB-A port (OTG high
+speed, esp-hal's `embassy_usb_host` driver). `embassy-usb-host` 0.1.0 needs an
+older `embassy-usb-driver`, so `platform-p4/src/gamepad.rs` enumerates the one
+device itself. `hid-gamepad` has the formats: HID by report descriptor, Switch
+Pro (handshake, then report 0x30), Xbox 360 and Xbox One. Tested on the frame
+with a PowerA wired Switch pad (20d6:a713), also during a GBA battle: no
+gaps. The Switch Pro and Xbox paths have only host tests with made-up reports.

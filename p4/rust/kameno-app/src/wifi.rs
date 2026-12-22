@@ -135,7 +135,7 @@ async fn wifi_task() {
             Err(e) => {
                 warn!("Wi-Fi: access point failed: {:?}", e);
                 set_status(format_args!("Wi-Fi: access point failed ({})", e.0));
-                crate::controller::run().await;
+                crate::controller::bluetooth().await;
                 return;
             }
         }
@@ -231,7 +231,7 @@ async fn wifi_task() {
 async fn controller_task() {
     // SAFETY: the future holds only Send data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    crate::controller::run().await;
+    crate::controller::bluetooth().await;
 }
 
 #[embassy_executor::task]

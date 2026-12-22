@@ -2,60 +2,79 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! External controller: pairs a BLE gamepad and maps it onto the emulator
-//! joypad. Home (or Select+Start) switches screens, like a tap.
+//! Game controllers: what is held goes to the running game through the
+//! controller's button map. Menu (or Select+Start) leaves the game and
+//! returns to it.
 
+use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, Timer};
-use hid_gamepad::ButtonMap;
+use hid_gamepad::map::{ButtonMap, MENU, MapTable, Pad, SELECT, START};
 use log::{info, warn};
-use platform::gamepad::{self, PadEvent};
+use platform::gamepad::{self, PadEvent, Port};
+
+use crate::tasks::storage;
 
 /// Set by the controller to switch screens; the renderer consumes it.
 pub static MODE_REQUEST: AtomicBool = AtomicBool::new(false);
 
-/// Pair (retrying until a pad connects), then keep pairing after
-/// disconnects. Runs after the Wi-Fi/C6 link is up.
+/// The [`MapTable`] in flash, beside `storage::WIFI_KEY`.
+const MAPS_KEY: u16 = 0xF1F3;
+const _: () = assert!(MapTable::SIZE <= storage::WIFI_MAX);
+static MAPS: Mutex<CriticalSectionRawMutex, Cell<MapTable>> = Mutex::new(Cell::new(MapTable::new()));
+
+pub fn map(pad: Pad) -> ButtonMap {
+    MAPS.lock(Cell::get).get(pad)
+}
+
+/// Use `map` for this model from now on.
+pub async fn save_map(pad: Pad, map: ButtonMap) {
+    let mut table = MAPS.lock(Cell::get);
+    table.set(pad, map);
+    MAPS.lock(|m| m.set(table));
+    if storage::store_blob(MAPS_KEY, table.as_bytes()).await.is_err() {
+        warn!("controller: map not saved");
+    }
+}
+
+/// Pass what is held to the games.
 pub async fn run() {
+    let mut saved = [0u8; storage::WIFI_MAX];
+    if let Some(n) = storage::load_blob(MAPS_KEY, &mut saved).await {
+        MAPS.lock(|m| m.set(MapTable::from_bytes(saved.get(..n).unwrap_or(&[]))));
+    }
+    let mut was_menu = false;
+    loop {
+        gamepad::changed().await;
+        // Unplugged: nothing is held.
+        let held = match gamepad::port() {
+            Port::Pad(pad, state) => state.controls(&map(pad)),
+            _ => 0,
+        };
+        let on = |control: usize| held & 1 << control != 0;
+        let keys = held & !(1 << MENU);
+        let [a, b, select, start, right, left, up, down] = core::array::from_fn(on);
+        crate::gameboy::JOYPAD.store(!(keys as u8), Ordering::Relaxed);
+        crate::nes::BUTTONS.store(crate::nes::buttons_from(a, b, select, start, up, down, left, right), Ordering::Relaxed);
+        crate::gba::BUTTONS.store(keys, Ordering::Relaxed);
+        let menu = on(MENU) || (on(SELECT) && on(START));
+        if menu && !was_menu {
+            MODE_REQUEST.store(true, Ordering::Release);
+        }
+        was_menu = menu;
+    }
+}
+
+/// Pair a Bluetooth controller (retrying until one connects), then keep
+/// pairing after disconnects. Runs after the Wi-Fi/C6 link is up.
+pub async fn bluetooth() {
     if let Err(e) = gamepad::init().await {
         warn!("controller: Bluetooth init failed: {:?}", e);
         return;
     }
-    let poller = async {
-        let map = ButtonMap::DINPUT_8BITDO;
-        let mut was_home = false;
-        loop {
-            if let Some(state) = gamepad::state() {
-                let b = state.logical(&map);
-                let bits = [b.a, b.b, b.back, b.start, b.right, b.left, b.up, b.down];
-                let pressed = bits
-                    .iter()
-                    .enumerate()
-                    .fold(0u8, |acc, (i, &d)| acc | (u8::from(d) << i));
-                crate::gameboy::JOYPAD.store(!pressed, Ordering::Relaxed);
-                crate::nes::BUTTONS.store(
-                    crate::nes::buttons_from(
-                        b.a, b.b, b.back, b.start, b.up, b.down, b.left, b.right,
-                    ),
-                    Ordering::Relaxed,
-                );
-                let gba_pressed = [
-                    b.a, b.b, b.back, b.start, b.right, b.left, b.up, b.down, b.r, b.l,
-                ]
-                .iter()
-                .enumerate()
-                .fold(0u16, |acc, (i, &down)| acc | (u16::from(down) << i));
-                crate::gba::BUTTONS.store(gba_pressed, Ordering::Relaxed);
-                let home = b.center || (b.back && b.start);
-                if home && !was_home {
-                    MODE_REQUEST.store(true, Ordering::Release);
-                }
-                was_home = home;
-            }
-            Timer::after(Duration::from_millis(4)).await;
-        }
-    };
     // Let phones find the frame (frame-beacon); re-advertised every 15 s,
     // since connecting a gamepad stops advertising.
     let beacon = async {
@@ -100,5 +119,5 @@ pub async fn run() {
             }
         }
     };
-    embassy_futures::join::join3(poller, pairing, beacon).await;
+    embassy_futures::join::join(pairing, beacon).await;
 }

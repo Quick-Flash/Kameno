@@ -39,6 +39,10 @@ What needs the user: hands, eyes or a decision. Updated 2026-12-21.
 - [ ] **Sound and picture in games:** no crackle; a GBA save survives
   leaving and reloading.
 - [ ] **Battery:** with a cell, the level reads sensibly and drops.
+- [ ] **Controller:** Settings, Controller: every button lights its cell;
+  change one, restart, and check it stayed. Unplug while holding a direction:
+  the game must let go. If you have them, try a Nintendo Pro Controller and an
+  Xbox controller: neither has been tried on the frame.
 
 ## Do
 

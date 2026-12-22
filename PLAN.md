@@ -117,7 +117,7 @@ Ways to keep token use down:
       still has a frame of about 40 ms (new code to translate) and at times a
       sound gap. Waits on the user's choice (`HUMAN-QUEUE.md`).
 - [ ] BLE over the C6 link: gamepads, and setting the frame up from a phone
-      (`platform-p4/src/gamepad.rs` is a stub).
+      (stubs in `platform-p4/src/gamepad.rs`; USB controllers are done).
 - [ ] `[lead]` Why two of the three 7B panels (e8:f6:0a:ec:22:62,
       e8:f6:0a:ec:20:68) take no DCS command over DSI. The picture is turned
       in software, so nothing depends on it. What was tried and what is
