@@ -15,18 +15,23 @@ use platform::board::Display;
 use super::controls::{ControlsOverlay, GameMargins, hardware_blend_matches};
 use super::{Input, Mode};
 use crate::files::GameSystem;
-use crate::game_controls::Menu;
+use crate::game_controls::{Menu, Show};
 
 const WIDTH: i32 = 1024;
 const HEIGHT: i32 = 600;
 
-/// What a frame buffer's margins were drawn for: controls shown, pressed
+/// How long the menu buttons stay after a tap, or once a game opens.
+const MENU_US: u64 = 4_000_000;
+
+/// What a frame buffer's margins were drawn for: what is shown, pressed
 /// buttons, and the NES overscan crop or the GBA layout.
-type Overlay = (bool, u16, u32);
+type Overlay = (Show, u16, u32);
 
 pub struct Screen {
     /// The on-screen buttons are shown.
     controls: bool,
+    /// Until when the menu buttons are, without them.
+    menu_until: u64,
     overlay: ControlsOverlay,
     /// The GBA picture enlarged by a whole factor, for the PPA's last step.
     sharp: Option<platform::gfx::Image>,
@@ -48,11 +53,12 @@ impl Screen {
     pub fn new() -> Self {
         Self {
             controls: option_env!("KAMENO_BENCH_PLAY").is_some(),
+            menu_until: 0,
             overlay: ControlsOverlay::default(),
             sharp: None,
             image: None,
             margins: GameMargins::default(),
-            buffers: [(0, (false, 0, 0)); 3],
+            buffers: [(0, (Show::Nothing, 0, 0)); 3],
             last_draw: None,
             rebuilds: (0, 0),
             blits: (0, 0, 0),
@@ -73,19 +79,41 @@ impl Screen {
             );
         }
         self.last_draw = None;
+        self.menu_until = platform::now_us() + MENU_US;
         self.pictures = (0, 0);
-        self.buffers.fill((0, (false, 0, 0)));
+        self.buffers.fill((0, (Show::Nothing, 0, 0)));
     }
 
-    /// The menu buttons; the rest of the touches are the gamepad's. Sets
-    /// `swallow` when this touch is used up.
+    fn show(&self) -> Show {
+        if self.controls {
+            Show::Controls
+        } else if platform::now_us() < self.menu_until {
+            Show::Menu
+        } else {
+            Show::Nothing
+        }
+    }
+
+    /// The menu buttons; the rest of the touches are the gamepad's. Without
+    /// controls on the screen a tap brings the menu or clears it, and using a
+    /// controller clears everything. Sets `swallow` when this touch is used up.
     pub fn touch(&mut self, input: &Input, swallow: &mut bool) -> Option<Mode> {
+        if crate::controller::USED.swap(false, Relaxed) {
+            self.controls = false;
+            self.menu_until = 0;
+        }
         if input.event != Event::Down {
             return None;
         }
-        match crate::game_controls::menu(input.points[0])? {
+        let show = self.show();
+        let menu = crate::game_controls::menu(input.points[0]).filter(|_| show != Show::Nothing);
+        if menu.is_none() && !self.controls {
+            self.menu_until = if show == Show::Nothing { platform::now_us() + MENU_US } else { 0 };
+        }
+        match menu? {
             Menu::Controls => {
                 self.controls = !self.controls;
+                self.menu_until = 0;
                 *swallow = true;
                 None
             }
@@ -135,7 +163,7 @@ impl Screen {
         // GBA picture between the controls (smaller) instead of under them.
         let gba_fit = shoulders && crate::tasks::storage::read_cached(|cache| cache.hardware_settings.gba_fit) == 1;
         // A crop or layout change resizes the picture and redraws the margins.
-        let overlay = (self.controls, held, if is_nes { region.width } else { u32::from(gba_fit) });
+        let overlay = (self.show(), held, if is_nes { region.width } else { u32::from(gba_fit) });
         let mut frame_key = (system, frames, overlay);
         let deferred_picture = matches!(system, Some(GameSystem::Gba | GameSystem::Pico8));
         // The game's next picture will carry any changed controls. An
@@ -150,7 +178,7 @@ impl Screen {
             return;
         }
         if self.last_draw.is_some_and(|(previous, _, _)| previous != system) {
-            self.buffers.fill((0, (false, 0, 0)));
+            self.buffers.fill((0, (Show::Nothing, 0, 0)));
             self.pictures = (0, 0);
         }
         if system == Some(GameSystem::GameBoy) && self.image.is_none() {
@@ -191,7 +219,7 @@ impl Screen {
                     if redraw_all {
                         self.margins.copy_all(&mut fb);
                     } else if let Some(previous) = previous_overlay {
-                        if previous.0 {
+                        if previous.0 == Show::Controls {
                             self.margins.copy_changed(&mut fb, previous.1 ^ overlay.1);
                         }
                     }
@@ -259,7 +287,7 @@ impl Screen {
                         let (x, end) = (picture_x as usize, picture_end as usize);
                         match buffer_overlay {
                             // Only presses changed: the rows of the widgets they changed.
-                            Some((visible, held, crop)) if visible == overlay.0 && crop == overlay.2 => {
+                            Some((show, held, crop)) if show == overlay.0 && crop == overlay.2 => {
                                 for (mask, rect) in ControlsOverlay::WIDGETS {
                                     if (held ^ overlay.1) & mask != 0 {
                                         self.overlay.write_margins(&mut fb, x, end, rect.y as usize..rect.bottom() as usize);

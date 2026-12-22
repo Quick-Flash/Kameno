@@ -136,6 +136,10 @@ on; the frame remembers this per controller model (the last six). The D-pad
 and left stick always steer. Home on the pad, or Select and Start together,
 leaves the game and returns to it.
 
+Pressing anything on the controller clears the screen down to the game. Tap
+the screen for the menu buttons (Home, Games, and Controls for touch
+controls); they go away again after four seconds.
+
 ## SD card
 
 Without a card at start, the frame looks for one every 2 s. Changing cards

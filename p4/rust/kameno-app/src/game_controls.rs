@@ -8,7 +8,7 @@ use frame_ui::Canvas;
 use frame_ui::screens::gamepad;
 use platform::board::TouchPoint;
 
-pub use gamepad::Menu;
+pub use gamepad::{Menu, Show};
 
 static PRESSED: AtomicU16 = AtomicU16::new(0);
 
@@ -32,6 +32,6 @@ pub fn pressed_with_shoulders() -> u16 {
     PRESSED.load(Ordering::Relaxed)
 }
 
-pub fn draw(canvas: &mut Canvas<'_>, visible: bool, held: u16, shoulders: bool) {
-    gamepad::draw_with_shoulders(canvas, visible, held, shoulders);
+pub fn draw(canvas: &mut Canvas<'_>, show: Show, held: u16, shoulders: bool) {
+    gamepad::draw_with_shoulders(canvas, show, held, shoulders);
 }

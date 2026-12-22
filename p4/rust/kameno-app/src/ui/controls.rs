@@ -9,6 +9,8 @@ use frame_ui::{Canvas, Rect};
 use log::info;
 use platform::board::FrameBuffer;
 
+use crate::game_controls::Show;
+
 /// Where an upright rectangle of the screen is stored (see `FrameBuffer`).
 fn turned(r: Rect) -> Rect {
     Rect::new(1024 - r.right(), 600 - r.bottom(), r.w, r.h)
@@ -37,7 +39,7 @@ fn redraw_strip(surface: &mut [u16], x_origin: i32, rect: Rect, draw: impl FnOnc
 /// kept as runs of visible pixels, and blended over each game frame at half
 /// opacity. Black is transparent.
 pub(super) struct ControlsOverlay {
-    pub(super) state: Option<(bool, u16)>,
+    pub(super) state: Option<(Show, u16)>,
     /// (row, first column, start in `pixels`, length).
     spans: alloc::vec::Vec<(u16, u16, u32, u16)>,
     pixels: alloc::vec::Vec<u16>,
@@ -50,7 +52,7 @@ pub(super) struct ControlsOverlay {
     pub(super) hardware: Option<bool>,
     /// What `left`/`right` hold on the PPA path (spans are not kept there),
     /// and the row bands of each strip that cover the picture.
-    strip_state: Option<(bool, u16)>,
+    strip_state: Option<(Show, u16)>,
     strip_bands: [[Option<(u32, u32)>; 4]; 2],
 }
 
@@ -146,7 +148,7 @@ impl ControlsOverlay {
     const WIDTH: i32 = 1024;
     pub(super) const HEIGHT: i32 = 600;
 
-    pub(super) fn rebuild(&mut self, visible: bool, held: u16) {
+    pub(super) fn rebuild(&mut self, show: Show, held: u16) {
         let side = frame_ui::screens::gamepad::SIDE;
         self.left.fill(0);
         self.right.fill(0);
@@ -159,7 +161,7 @@ impl ControlsOverlay {
                 Rect::new(0, 0, side, Self::HEIGHT),
             )
             .turned(),
-            visible,
+            show,
             held,
             true,
         );
@@ -172,7 +174,7 @@ impl ControlsOverlay {
                 Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT),
             )
             .turned(),
-            visible,
+            show,
             held,
             true,
         );
@@ -181,7 +183,7 @@ impl ControlsOverlay {
         // Spans in stored columns: turned, `left` is the screen's right.
         Self::append_spans(&mut self.spans, &mut self.pixels, &self.left, Self::WIDTH - side);
         Self::append_spans(&mut self.spans, &mut self.pixels, &self.right, 0);
-        self.state = Some((visible, held));
+        self.state = Some((show, held));
     }
 
     fn append_spans(
@@ -242,28 +244,28 @@ impl ControlsOverlay {
     /// Bring `left`/`right` up to date for the PPA path: everything when
     /// the controls are shown or hidden, else only the pressed or released
     /// widgets. Returns whether anything was drawn.
-    pub(super) fn update_strips(&mut self, visible: bool, held: u16, picture_x: u32, picture_end: u32) -> bool {
+    pub(super) fn update_strips(&mut self, show: Show, held: u16, picture_x: u32, picture_end: u32) -> bool {
         let side = frame_ui::screens::gamepad::SIDE;
         match self.strip_state {
-            Some((was_visible, old)) if was_visible == visible => {
+            Some((was, old)) if was == show => {
                 let changed = old ^ held;
-                if changed == 0 || !visible {
-                    self.strip_state = Some((visible, held));
+                if changed == 0 || show != Show::Controls {
+                    self.strip_state = Some((show, held));
                     return false;
                 }
                 for (mask, rect) in Self::WIDGETS {
                     if changed & mask != 0 {
                         let (surface, origin) =
                             if rect.x < side { (&mut self.left, 0) } else { (&mut self.right, Self::WIDTH - side) };
-                        Self::redraw_rect(surface, origin, rect, visible, held);
+                        Self::redraw_rect(surface, origin, rect, show, held);
                     }
                 }
             }
             _ => {
                 self.left.fill(0);
                 self.right.fill(0);
-                Self::redraw_rect(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), visible, held);
-                Self::redraw_rect(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), visible, held);
+                Self::redraw_rect(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), show, held);
+                Self::redraw_rect(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), show, held);
                 // The strips' stored columns over the (stored) picture.
                 let right_x = (Self::WIDTH - side) as u32;
                 let (start, end) = (Self::WIDTH as u32 - picture_end, Self::WIDTH as u32 - picture_x);
@@ -273,13 +275,13 @@ impl ControlsOverlay {
                 ];
             }
         }
-        self.strip_state = Some((visible, held));
+        self.strip_state = Some((show, held));
         true
     }
 
     /// Clear `rect` (upright) of a strip and draw the controls clipped to it.
-    fn redraw_rect(surface: &mut [u16], x_origin: i32, rect: Rect, visible: bool, held: u16) {
-        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, visible, held, true));
+    fn redraw_rect(surface: &mut [u16], x_origin: i32, rect: Rect, show: Show, held: u16) {
+        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, show, held, true));
     }
 
     /// Row bands of a strip with control pixels in `columns`, merging gaps
@@ -366,13 +368,13 @@ impl ControlsOverlay {
     pub(super) fn draw_over(
         &mut self,
         fb: &mut FrameBuffer<'_>,
-        visible: bool,
+        show: Show,
         held: u16,
         picture_x: usize,
         picture_width: usize,
     ) {
-        if self.state != Some((visible, held)) {
-            self.rebuild(visible, held);
+        if self.state != Some((show, held)) {
+            self.rebuild(show, held);
         }
         // The spans are in stored (turned) columns.
         let picture_x = Self::WIDTH as usize - picture_x - picture_width;
@@ -467,8 +469,8 @@ fn composite_rgb565_span(out: &mut [u16], source: &[u16], over_black: bool) {
 /// rerasterize only the widget that changed; visibility changes rebuild both
 /// margins. Back buffers receive only the changed widget rectangles.
 pub(super) struct GameMargins {
-    /// (controls shown, buttons held, GBA shoulder buttons).
-    state: Option<(bool, u16, bool)>,
+    /// (what is shown, buttons held, GBA shoulder buttons).
+    state: Option<(Show, u16, bool)>,
     left: alloc::vec::Vec<u16>,
     right: alloc::vec::Vec<u16>,
 }
@@ -488,41 +490,41 @@ impl GameMargins {
     const WIDTH: i32 = 1024;
     pub(super) const HEIGHT: i32 = 600;
 
-    pub(super) fn update(&mut self, visible: bool, held: u16, shoulders: bool) {
+    pub(super) fn update(&mut self, show: Show, held: u16, shoulders: bool) {
         match self.state {
-            Some((was_visible, old_held, had_shoulders)) if was_visible == visible && had_shoulders == shoulders => {
-                if visible {
+            Some((was, old_held, had_shoulders)) if was == show && had_shoulders == shoulders => {
+                if show == Show::Controls {
                     for (mask, rect) in ControlsOverlay::WIDGETS {
                         if (old_held ^ held) & mask != 0 {
-                            self.redraw_rect(rect, visible, held, shoulders);
+                            self.redraw_rect(rect, show, held, shoulders);
                         }
                     }
                 }
             }
-            _ => self.redraw_all(visible, held, shoulders),
+            _ => self.redraw_all(show, held, shoulders),
         }
-        self.state = Some((visible, held, shoulders));
+        self.state = Some((show, held, shoulders));
     }
 
-    fn redraw_all(&mut self, visible: bool, held: u16, shoulders: bool) {
+    fn redraw_all(&mut self, show: Show, held: u16, shoulders: bool) {
         let side = frame_ui::screens::gamepad::SIDE;
         self.left.fill(0);
         self.right.fill(0);
-        Self::redraw_surface(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), visible, held, shoulders);
-        Self::redraw_surface(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), visible, held, shoulders);
+        Self::redraw_surface(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), show, held, shoulders);
+        Self::redraw_surface(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), show, held, shoulders);
     }
 
-    fn redraw_rect(&mut self, rect: Rect, visible: bool, held: u16, shoulders: bool) {
+    fn redraw_rect(&mut self, rect: Rect, show: Show, held: u16, shoulders: bool) {
         let side = frame_ui::screens::gamepad::SIDE;
         if rect.x < side {
-            Self::redraw_surface(&mut self.left, 0, rect, visible, held, shoulders);
+            Self::redraw_surface(&mut self.left, 0, rect, show, held, shoulders);
         } else {
-            Self::redraw_surface(&mut self.right, Self::WIDTH - side, rect, visible, held, shoulders);
+            Self::redraw_surface(&mut self.right, Self::WIDTH - side, rect, show, held, shoulders);
         }
     }
 
-    fn redraw_surface(surface: &mut [u16], x_origin: i32, rect: Rect, visible: bool, held: u16, shoulders: bool) {
-        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, visible, held, shoulders));
+    fn redraw_surface(surface: &mut [u16], x_origin: i32, rect: Rect, show: Show, held: u16, shoulders: bool) {
+        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, show, held, shoulders));
     }
 
     pub(super) fn copy_all(&self, fb: &mut FrameBuffer<'_>) {

@@ -40,6 +40,16 @@ const SHOULDER_L: (i32, i32) = (94, 180);
 const SHOULDER_R: (i32, i32) = (930, 180);
 const SHOULDER_RADIUS: i32 = 34;
 
+/// What is laid over a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    Nothing,
+    /// The menu buttons.
+    Menu,
+    /// The menu buttons and the play controls.
+    Controls,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     Photos,
@@ -137,14 +147,17 @@ fn at(x: i32, y: i32) -> u8 {
     0
 }
 
-/// Everything in the margins. `visible`: the play controls are shown
-/// (otherwise just the menu); `held`: the buttons held now.
-pub fn draw(c: &mut Canvas<'_>, visible: bool, held: u8) {
-    draw_with_shoulders(c, visible, u16::from(held), false);
+/// Everything in the margins; `held`: the buttons held now.
+pub fn draw(c: &mut Canvas<'_>, show: Show, held: u8) {
+    draw_with_shoulders(c, show, u16::from(held), false);
 }
 
 /// Draw the normal controls and, for GBA games, the optional L/R shoulder zones.
-pub fn draw_with_shoulders(c: &mut Canvas<'_>, visible: bool, held: u16, shoulders: bool) {
+pub fn draw_with_shoulders(c: &mut Canvas<'_>, show: Show, held: u16, shoulders: bool) {
+    if show == Show::Nothing {
+        return;
+    }
+    let visible = show == Show::Controls;
     pill(c, PHOTOS, "Home", false);
     pill(c, GAMES, "Games", false);
     pill(c, HIDE, if visible { "Hide" } else { "Controls" }, false);
@@ -316,10 +329,10 @@ mod tests {
     fn clipped_drawing_matches_the_full_screen() {
         let held = u16::from(UP | A) | L;
         let mut full = std::vec![0u16; 1024 * 600];
-        draw_with_shoulders(&mut Canvas::new(&mut full, 1024, 600), true, held, true);
+        draw_with_shoulders(&mut Canvas::new(&mut full, 1024, 600), Show::Controls, held, true);
         for clip in [Rect::new(0, 276, 190, 192), Rect::new(928, 290, 96, 100), Rect::new(60, 146, 68, 68), Rect::new(854, 528, 150, 50)] {
             let mut part = std::vec![0u16; (clip.w * clip.h) as usize];
-            draw_with_shoulders(&mut Canvas::with_clip_stride(&mut part, 1024, 600, clip.w as usize, clip), true, held, true);
+            draw_with_shoulders(&mut Canvas::with_clip_stride(&mut part, 1024, 600, clip.w as usize, clip), Show::Controls, held, true);
             for y in 0..clip.h {
                 for x in 0..clip.w {
                     let want = full[((clip.y + y) * 1024 + clip.x + x) as usize];
@@ -336,7 +349,7 @@ mod tests {
         c.fill(crate::rgb(0, 0, 0));
         // Where the game picture goes.
         c.fill_rect(Rect::new(192, 12, 640, 576), crate::rgb(150, 170, 90));
-        draw(&mut c, true, UP | RIGHT | A);
+        draw(&mut c, Show::Controls, UP | RIGHT | A);
         crate::snapshot::save("gamepad", &px, 1024, 600);
     }
 
@@ -382,10 +395,11 @@ mod tests {
         const WIDTH: usize = 1024;
         const HEIGHT: usize = 600;
         const SIDE_WIDTH: usize = SIDE as usize;
-        for visible in [false, true] {
+        for show in [Show::Nothing, Show::Menu, Show::Controls] {
             for held in [0, u16::from(A | UP), u16::from(B | LEFT) | L, u16::from(START | DOWN) | R] {
                 let mut full = std::vec![0u16; WIDTH * HEIGHT];
-                draw_with_shoulders(&mut Canvas::new(&mut full, WIDTH as i32, HEIGHT as i32), visible, held, true);
+                draw_with_shoulders(&mut Canvas::new(&mut full, WIDTH as i32, HEIGHT as i32), show, held, true);
+                assert_eq!(show == Show::Nothing, full.iter().all(|&p| p == 0));
                 for x_origin in [0, WIDTH - SIDE_WIDTH] {
                     let mut cropped = std::vec![0u16; SIDE_WIDTH * HEIGHT];
                     draw_with_shoulders(
@@ -396,7 +410,7 @@ mod tests {
                             SIDE_WIDTH,
                             Rect::new(x_origin as i32, 0, SIDE as i32, HEIGHT as i32),
                         ),
-                        visible,
+                        show,
                         held,
                         true,
                     );
@@ -404,7 +418,7 @@ mod tests {
                         assert_eq!(
                             &cropped[y * SIDE_WIDTH..(y + 1) * SIDE_WIDTH],
                             &full[y * WIDTH + x_origin..y * WIDTH + x_origin + SIDE_WIDTH],
-                            "visible={visible} held={held:#x} x={x_origin} y={y}",
+                            "{show:?} held={held:#x} x={x_origin} y={y}",
                         );
                     }
                 }
