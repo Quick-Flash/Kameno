@@ -8,14 +8,17 @@ What needs the user: hands, eyes or a decision. Updated 2026-12-21.
 
 ## Decide
 
-- [ ] **GBA speed.** 59.4-59.6 fps, about 98.7 % of frames in budget, 3-8
-  short sound gaps a minute, all while scenes load. Either
-  (a) accept it; (b) a 120 ms audio buffer: about 3 gaps, but sound lags
-  40 ms more; or (c) days of work on the translator with no sure payoff.
-  Background: end of `docs/plan-done.md`.
+- [ ] **GBA speed.** Fixed on 2026-12-21: the panel left out about one
+  picture in eight, and presses and play had short hitches. Left: the first
+  visit to a scene has a frame of about 40 ms, at times with a short sound
+  gap. Either (a) accept it, or (b) remember the code each game used on the
+  card and translate it while the game loads (estimated under a second more
+  loading; not tried). Background: end of `docs/plan-done.md`.
 
 ## Check on a frame
 
+- [ ] **GBA:** play with the on-screen buttons. Is scrolling smooth, also
+  while you press buttons, and the picture as sharp as before?
 - [ ] **Clock:** Settings, "Clock on photos" and the time zone. Is the time
   right, and readable over your photos? It hides while the photo controls
   are up.

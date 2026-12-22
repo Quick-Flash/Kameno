@@ -275,6 +275,14 @@ pub mod flags {
     }
 }
 
+/// The wait states translated code has costs of: all but the save chip's
+/// (0x0e, 0x0f). Those accesses go through the helpers, which use the bus's
+/// own, and nothing there is translated. Pokemon Emerald sets them around
+/// every save chip access.
+pub fn code_timing(timing: &[[[u8; 2]; 2]; 16]) -> &[[[u8; 2]; 2]] {
+    &timing[..14]
+}
+
 /// Cycles for one bus access, exactly as `SystemBus::bus_cycles`.
 pub fn bus_cycles(timing: &[[[u8; 2]; 2]; 16], address: u32, seq: bool, word: bool) -> u32 {
     let region = (address >> 24) as usize & 15;

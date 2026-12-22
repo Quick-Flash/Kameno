@@ -697,3 +697,24 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
   the same shares as on the PC. Skipping compression altogether was
   tried earlier with no underrun gain, so a faster translator won't fix
   the gaps. No internal RAM left (<1 KB) to move its buffers.
+
+- 2026-12-21, GBA smoothness. The emulator ran at 59.7 fps, but the display
+  loop needed 19.5 ms a picture, so with the controls shown 40-45 of every
+  300 pictures never reached the panel (about 52 a second shown). Now 0-5 of
+  300. Measured on Emerald with `KAMENO_GBA_BENCH_INPUT`,
+  `KAMENO_BENCH_PLAY` and `KAMENO_BENCH_ONLY=gba` (new: skips the other
+  emulators).
+  - The 2x enlargement yielded 16 times a picture, each time queueing
+    behind a slice of the GBA renderer, and widened pixel by pixel. Now word
+    stores and whole-block DMA, waited for in place: 9.4 -> 4.9 ms.
+  - A press redrew its button with a square root per pixel. Now only at the
+    edges, same pixels: 6.5 -> 3.5 ms.
+  - The block table grew from 4096 to 8192 slots during play: one 19 ms
+    stall. Now 16384 slots from the start (384 KiB).
+  - Every write over code in work RAM scanned the whole block table twice
+    (445 times while Emerald starts). Now only the RAM blocks: 15-25 sound
+    gaps at the start -> 1.
+  - Changing only the save chip's wait states, as Emerald does around each
+    save access, flushed all translated code. Now it stays.
+  Host: 8000 frames and an in-game save give the interpreter's pictures and
+  save file.

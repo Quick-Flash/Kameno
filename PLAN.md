@@ -112,9 +112,10 @@ Ways to keep token use down:
 
 ### Tasks
 
-- [ ] `[lead]` GBA at full speed: 59.4-59.6 fps, 3-8 audio underruns per
-      BENCH run, all while scenes load. Waits on the user's choice
-      (`HUMAN-QUEUE.md`).
+- [ ] `[lead]` GBA scene loads: play runs at 59.7 fps and the panel shows
+      nearly every picture (2026-12-21), but the first visit to a scene
+      still has a frame of about 40 ms (new code to translate) and at times a
+      sound gap. Waits on the user's choice (`HUMAN-QUEUE.md`).
 - [ ] BLE over the C6 link: gamepads, and setting the frame up from a phone
       (`platform-p4/src/gamepad.rs` is a stub).
 - [ ] `[lead]` Why two of the three 7B panels (e8:f6:0a:ec:22:62,

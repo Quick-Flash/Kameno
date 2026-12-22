@@ -482,7 +482,10 @@ impl<'a> Translator<'a> {
         self.thumb = block_key & 1 != 0;
         let checked_only = block_key & CHECKED != 0;
         if self.exact && self.max_cost == [0; 2] {
-            for region in &self.timing {
+            // The save chip's wait states may change under the block: their
+            // most is 8 cycles.
+            self.max_cost = [8; 2];
+            for region in super::code_timing(&self.timing) {
                 for (word, costs) in region.iter().enumerate() {
                     for &cost in costs {
                         self.max_cost[word] = self.max_cost[word].max(u32::from(cost));

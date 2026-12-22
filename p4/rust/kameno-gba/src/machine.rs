@@ -1102,7 +1102,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 let timing = access_timing(self.wait_control);
                 // Translated blocks carry costs for the old wait states.
                 #[cfg(feature = "jit")]
-                if timing != self.timing {
+                if crate::jit::code_timing(&timing) != crate::jit::code_timing(&self.timing) {
                     self.code.flush_all();
                 }
                 self.timing = timing;

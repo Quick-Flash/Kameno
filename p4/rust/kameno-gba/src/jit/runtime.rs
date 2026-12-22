@@ -17,13 +17,17 @@ use super::code::CodeMemory;
 use super::map::KeyMap;
 use super::rv::{self, *};
 use super::translate::{Guest, Output, Tramps, Translator};
-use super::{HELPER_LOAD, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LOAD_KINDS, STORE_WIDTHS, off, reload_cycles};
+use super::{HELPER_LOAD, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LOAD_KINDS, STORE_WIDTHS, code_timing, off, reload_cycles};
 
 /// A helper called from generated code: `(ctx, a1, a2, op) -> a0 | a1 << 32`.
 pub type Helper = unsafe extern "C" fn(*mut JitCtx, u32, u32, u32) -> u64;
 
 pub const HASH_ENTRIES: usize = 4096;
 const EMPTY: u32 = u32::MAX;
+/// Block table slots, all made at the start (384 KiB): growing to 8192 during
+/// play held up one frame for 19 ms. Pokemon Emerald uses about 3500 blocks
+/// in its first minutes; the table takes 12288 before it grows.
+const BLOCK_SLOTS: usize = 16384;
 /// Words of the IWRAM (32 KiB) and EWRAM (256 KiB) code bitmaps.
 pub const IW_BITMAP_WORDS: usize = 0x8000 / 4 / 32;
 pub const EW_BITMAP_WORDS: usize = 0x40000 / 4 / 32;
@@ -101,6 +105,9 @@ pub struct Runtime {
     /// The arena chunk being filled; entering another evicts it first.
     filling: usize,
     blocks: KeyMap<Block>,
+    /// Keys of the blocks in work RAM (a few dozen): a write over code
+    /// looks only through these, not the whole table.
+    ram_blocks: Vec<u32>,
     links: Vec<Link>,
     /// Debug: which block key wrote each arena word.
     #[cfg(debug_assertions)]
@@ -161,7 +168,8 @@ impl Runtime {
             shared_timing: None,
             next: 0,
             filling: 0,
-            blocks: KeyMap::new(),
+            blocks: KeyMap::with_slots(BLOCK_SLOTS),
+            ram_blocks: Vec::new(),
             links: Vec::new(),
             #[cfg(debug_assertions)]
             owner: Vec::new(),
@@ -385,6 +393,7 @@ impl Runtime {
     /// Drop every block (the arena is reused from the start).
     pub fn flush(&mut self, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
         self.blocks.clear();
+        self.ram_blocks.clear();
         self.links.clear();
         self.epoch = self.epoch.wrapping_add(1);
         self.rejected.clear();
@@ -441,14 +450,9 @@ impl Runtime {
             true
         });
         if ram {
-            let remaining: Vec<(u32, u32)> = self
-                .blocks
-                .values()
-                .filter(|block| matches!(block.start >> 24, 2 | 3))
-                .map(|block| (block.start, block.end))
-                .collect();
-            for (start, end) in remaining {
-                mark(start, end, iw_bitmap, ew_bitmap, true);
+            self.ram_blocks.retain(|key| !victims.contains(key));
+            for block in self.ram_blocks.iter().filter_map(|key| self.blocks.get(key)) {
+                mark(block.start, block.end, iw_bitmap, ew_bitmap, true);
             }
             self.refresh_pages(iw_bitmap, ew_bitmap);
         }
@@ -513,6 +517,11 @@ impl Runtime {
         self.stats.flushes -= 1;
     }
 
+    /// Whether the blocks here were made for `timing`.
+    fn timing_is(&self, timing: &background::Timing) -> bool {
+        self.shared_timing.as_ref().is_some_and(|shared| code_timing(shared) == code_timing(timing))
+    }
+
     #[inline]
     fn slot(key: u32) -> usize {
         ((key >> 1) as usize) & (HASH_ENTRIES - 1)
@@ -535,7 +544,7 @@ impl Runtime {
         };
         if block_key & super::CHECKED != 0
             || !matches!(block_key >> 24, 8..=13)
-            || self.shared_timing.as_ref() != Some(timing)
+            || !self.timing_is(timing)
             || self.requested.len() >= background::MAX_REQUESTS
             || self.requested.contains(&block_key)
             || self.blocks.contains_key(&block_key)
@@ -567,8 +576,8 @@ impl Runtime {
         for done in shared.take_done() {
             let key = done.request.key;
             self.requested.remove(&key);
-            let current = self.shared_timing.as_ref() == Some(guest.timing())
-                && done.request.timing == *guest.timing()
+            let current = self.shared_timing.as_ref().is_some_and(|shared| code_timing(shared) == code_timing(guest.timing()))
+                && code_timing(&done.request.timing) == code_timing(guest.timing())
                 && done.request.tramps == self.tramps
                 && done.request.exact == self.exact;
             if let Some(mut out) = done.out
@@ -633,7 +642,7 @@ impl Runtime {
     }
 
     fn translate_new(&mut self, guest: &dyn Guest, block_key: u32, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) -> Option<u32> {
-        if self.shared_timing.as_ref() != Some(guest.timing()) {
+        if !self.timing_is(guest.timing()) {
             self.build_shared(guest, iw_bitmap, ew_bitmap);
         }
         let base = self.exec(self.next);
@@ -721,6 +730,9 @@ impl Runtime {
                 #[cfg(debug_assertions)]
                 words: out.words.clone(),
             });
+            if matches!(out.start >> 24, 2 | 3) {
+                self.ram_blocks.push(block_key);
+            }
             mark(out.start, out.end, iw_bitmap, ew_bitmap, true);
             self.mark_pages(out.start, out.end);
             if block_key & super::CHECKED == 0 {
@@ -757,7 +769,7 @@ impl Runtime {
         };
         #[cfg(debug_assertions)]
         assert!(
-            self.blocks.values().any(|b| (b.offset..b.offset + b.len).contains(&(offset as u32))),
+            self.blocks.iter().any(|(_, b)| (b.offset..b.offset + b.len).contains(&(offset as u32))),
             "link site {site:#x} is not in a live block"
         );
         #[cfg(debug_assertions)]
@@ -785,11 +797,16 @@ impl Runtime {
     pub fn invalidate(&mut self, addr: u32, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
         let word = addr & !3;
         let victims: Vec<u32> = self
-            .blocks
+            .ram_blocks
             .iter()
-            .filter(|(_, block)| block.start < word.wrapping_add(4) && word < block.end && block.start >> 24 == addr >> 24)
-            .map(|(&key, _)| key)
+            .copied()
+            .filter(|key| {
+                self.blocks
+                    .get(key)
+                    .is_some_and(|block| block.start < word.wrapping_add(4) && word < block.end && block.start >> 24 == addr >> 24)
+            })
             .collect();
+        self.ram_blocks.retain(|key| !victims.contains(key));
         for victim in victims {
             let Some(block) = self.blocks.remove(&victim) else { continue };
             let mut index = 0;
@@ -815,14 +832,8 @@ impl Runtime {
             self.stats.invalidated += 1;
         }
         // Blocks that still overlap the cleared range keep their bits.
-        let remaining: Vec<(u32, u32)> = self
-            .blocks
-            .values()
-            .filter(|block| matches!(block.start >> 24, 2 | 3))
-            .map(|block| (block.start, block.end))
-            .collect();
-        for (start, end) in remaining {
-            mark(start, end, iw_bitmap, ew_bitmap, true);
+        for block in self.ram_blocks.iter().filter_map(|key| self.blocks.get(key)) {
+            mark(block.start, block.end, iw_bitmap, ew_bitmap, true);
         }
         self.refresh_pages(iw_bitmap, ew_bitmap);
         self.rejected.clear();
@@ -918,7 +929,7 @@ impl Runtime {
     /// to it in use.
     pub unsafe fn run(&mut self, entry: u32) {
         #[cfg(debug_assertions)]
-        assert!(self.blocks.values().any(|b| b.entry == entry), "entering {entry:#x}, not a live block");
+        assert!(self.blocks.iter().any(|(_, b)| b.entry == entry), "entering {entry:#x}, not a live block");
         #[cfg(debug_assertions)]
         if self.stats.entries % 512 == 0 {
             for (key, block) in self.blocks.iter() {

@@ -25,6 +25,15 @@ impl<V> KeyMap<V> {
         Self { slots: Vec::new(), len: 0 }
     }
 
+    /// With room for three quarters of `slots` (a power of two) entries
+    /// before the table grows.
+    pub fn with_slots(slots: usize) -> Self {
+        debug_assert!(slots.is_power_of_two());
+        let mut table = Vec::with_capacity(slots);
+        table.resize_with(slots, || None);
+        Self { slots: table, len: 0 }
+    }
+
     /// Preferred slot of `key` (the table length is a power of two).
     fn home(&self, key: u32) -> usize {
         let bits = self.slots.len().trailing_zeros();
@@ -107,10 +116,6 @@ impl<V> KeyMap<V> {
 
     pub fn iter(&self) -> impl Iterator<Item = (&u32, &V)> {
         self.slots.iter().filter_map(|slot| slot.as_ref().map(|(key, value)| (key, value)))
-    }
-
-    pub fn values(&self) -> impl Iterator<Item = &V> {
-        self.iter().map(|(_, value)| value)
     }
 
     fn grow(&mut self) {
