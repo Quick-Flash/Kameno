@@ -238,7 +238,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             let start = platform::now_us();
             info!("upload: receiving {} ({} bytes)", name, content_length);
             // `recipe=1`: a recipe's picture, kept with the recipes.
-            let recipe = kind == Some(Kind::Photo) && target.split(['?', '&']).any(|kv| kv == "recipe=1");
+            let recipe = kind == Some(Kind::Photo) && param(target, "recipe") == Some("1");
             let started = match recipe {
                 true => crate::files::upload_recipe_picture(name).await,
                 false => crate::files::upload(folder(target), name).await,
@@ -308,7 +308,7 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             let _ = write!(
                 head,
                 "HTTP/1.1 302 Found\r\nLocation: http://{}/\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-                crate::wifi_probe::AP_ADDRESS
+                crate::wifi::AP_ADDRESS
             );
             let _ = with_timeout(IDLE, stream.write_all(&head.buf[..head.len])).await;
         }
@@ -336,7 +336,7 @@ async fn set_wifi(stream: &mut TcpStream, early: &[u8], content_length: usize) {
     let text = core::str::from_utf8(room).unwrap_or("");
     let (ssid, password) = text.split_once('\n').unwrap_or((text, ""));
     let mut item = [0u8; crate::tasks::storage::WIFI_MAX];
-    let item = match crate::wifi_probe::network_item(ssid.trim_end_matches('\r'), password, &mut item) {
+    let item = match crate::wifi::network_item(ssid.trim_end_matches('\r'), password, &mut item) {
         Ok(item) => item,
         Err(why) => {
             respond(stream, "400 Bad Request", "text/plain", why.as_bytes()).await;
@@ -419,23 +419,12 @@ async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
 /// `<kind's folder>/<name>` for `?name=<name>`, percent-decoded. Only a
 /// file of that kind in that folder: no separators or `..`.
 fn file_path(target: &str, kind: Kind, path: &mut crate::files::Path) -> Option<()> {
-    let query = target.split_once('?').map_or("", |(_, q)| q);
-    let value = query.split('&').find_map(|kv| kv.strip_prefix("name="))?.as_bytes();
+    let value = param(target, "name")?;
     let dir = kind.dir().as_bytes();
     path.bytes.get_mut(..dir.len())?.copy_from_slice(dir);
     *path.bytes.get_mut(dir.len())? = b'/';
     path.len = dir.len() + 1;
-    let mut i = 0;
-    while i < value.len() {
-        let mut b = *value.get(i)?;
-        i += 1;
-        if b == b'%' {
-            let hex = |c: u8| (c as char).to_digit(16);
-            b = (hex(*value.get(i)?)? * 16 + hex(*value.get(i + 1)?)?) as u8;
-            i += 2;
-        } else if b == b'+' {
-            b = b' ';
-        }
+    for b in decoded(value) {
         if b == b'/' || b == b'\\' || b == 0 {
             return None;
         }
@@ -460,23 +449,35 @@ pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
     }
 }
 
+/// `name`'s value in the request target's query, still encoded.
+fn param<'a>(target: &'a str, name: &str) -> Option<&'a str> {
+    let (_, query) = target.split_once('?')?;
+    query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v))
+}
+
+/// The bytes of a percent-encoded query value (a stray `%` stays as it is).
+fn decoded(value: &str) -> impl Iterator<Item = u8> {
+    let mut rest = value.as_bytes();
+    core::iter::from_fn(move || {
+        let hex = |c: &u8| (*c as char).to_digit(16);
+        if let [b'%', h, l, tail @ ..] = rest
+            && let (Some(h), Some(l)) = (hex(h), hex(l))
+        {
+            rest = tail;
+            return Some((h * 16 + l) as u8);
+        }
+        let (&b, tail) = rest.split_first()?;
+        rest = tail;
+        Some(if b == b'+' { b' ' } else { b })
+    })
+}
+
 /// `folder=` from the query (an album or playlist), percent-decoded.
 fn folder(target: &str) -> crate::files::Folder {
-    let query = target.split_once('?').map_or("", |(_, q)| q);
-    let value = query.split('&').find_map(|kv| kv.strip_prefix("folder=")).unwrap_or("").as_bytes();
     let mut out = [0u8; crate::files::FOLDER_MAX];
-    let (mut n, mut i) = (0, 0);
-    while let (Some(&b), Some(slot)) = (value.get(i), out.get_mut(n)) {
-        i += 1;
-        let hex = |c: Option<&u8>| c.and_then(|&c| (c as char).to_digit(16));
-        *slot = match (b, hex(value.get(i)), hex(value.get(i + 1))) {
-            (b'%', Some(h), Some(l)) => {
-                i += 2;
-                (h * 16 + l) as u8
-            }
-            (b'+', _, _) => b' ',
-            (b, _, _) => b,
-        };
+    let mut n = 0;
+    for (slot, b) in out.iter_mut().zip(decoded(param(target, "folder").unwrap_or(""))) {
+        *slot = b;
         n += 1;
     }
     crate::files::Folder::from_name(out.get(..n).unwrap_or(&[]))
@@ -485,29 +486,15 @@ fn folder(target: &str) -> crate::files::Folder {
 /// Extract `name=` from the query, percent-decoded, reduced to a safe FAT
 /// name (letters, digits, `.-_ ',!`) while preserving the supported extension.
 fn file_name(target: &str, out: &mut [u8; crate::files::UPLOAD_NAME_MAX]) -> usize {
-    let query = target.split_once('?').map_or("", |(_, q)| q);
-    let value = query.split('&').find_map(|kv| kv.strip_prefix("name=")).unwrap_or("");
+    let value = param(target, "name").unwrap_or("");
     let (stem, ext) = value.rsplit_once('.').unwrap_or(("", ""));
     let ext_len = ext.len() + 1;
     if crate::files::Kind::of(value.as_bytes()).is_none() {
         return 0;
     }
-    let bytes = stem.as_bytes();
     let limit = out.len() - ext_len;
     let mut n = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() && n < limit {
-        let mut b = bytes.get(i).copied().unwrap_or(0);
-        i += 1;
-        if b == b'%' {
-            let hex = |c: u8| (c as char).to_digit(16);
-            if let (Some(h), Some(l)) = (bytes.get(i).copied().and_then(hex), bytes.get(i + 1).copied().and_then(hex)) {
-                b = (h * 16 + l) as u8;
-                i += 2;
-            }
-        } else if b == b'+' {
-            b = b' ';
-        }
+    for b in decoded(stem).take(limit) {
         let keep = b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b' ' | b'\'' | b',' | b'!');
         if let Some(slot) = out.get_mut(n) {
             *slot = if keep { b } else { b'_' };

@@ -129,9 +129,9 @@ pub async fn run(
             show_error(message).await;
             RUNNING.store(true, Ordering::Release);
             if show {
-                crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+                crate::games::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
             }
-            while crate::sd_probe::wait_for_game(output).await {
+            while crate::games::wait_for_game(output).await {
                 embassy_time::Timer::after_millis(100).await;
             }
             RUNNING.store(false, Ordering::Release);
@@ -179,7 +179,7 @@ pub async fn run(
     PICTURES_PUBLISHED.store(0, Ordering::Relaxed);
     RUNNING.store(true, Ordering::Release);
     if show {
-        crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+        crate::games::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
     }
 
     // On the heap: this future lives in the emulator task's static pool.
@@ -198,12 +198,12 @@ pub async fn run(
     let mut last_pictures_published = 0u32;
     let mut window = (platform::now_us(), 0u32);
     loop {
-        if !crate::sd_probe::game_visible()
+        if !crate::games::game_visible()
             && let Some(name) = &save
         {
             store_cart_data(&mut player, name).await;
         }
-        if !crate::sd_probe::wait_for_game(output).await {
+        if !crate::games::wait_for_game(output).await {
             break;
         }
         let start = platform::now_us();
@@ -242,7 +242,7 @@ pub async fn run(
         if let Err(message) = result.0 {
             warn!("pico8: {}", message.as_str());
             show_error(message).await;
-            while crate::sd_probe::wait_for_game(output).await {
+            while crate::games::wait_for_game(output).await {
                 embassy_time::Timer::after_millis(100).await;
             }
             break;
@@ -371,7 +371,7 @@ pub async fn run(
         if AUTOPLAY && autoplay_limit == Some(frame) {
             info!("pico8: autoplay finished after {frame} frames");
             output.pause();
-            crate::sd_probe::SHOW_LIBRARY.store(true, Ordering::Release);
+            crate::games::SHOW_LIBRARY.store(true, Ordering::Release);
             break;
         }
     }

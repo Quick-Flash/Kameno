@@ -14,7 +14,7 @@
 use embassy_time::{Duration, Timer};
 use log::{info, warn};
 
-use crate::sd_probe::FatFs;
+use crate::card::FatFs;
 
 /// Everything lives in this directory, in 8.3 names the rescue app's FAT
 /// reads without long-name support.

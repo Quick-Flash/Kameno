@@ -16,7 +16,7 @@ use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, with_timeout};
 use kameno_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN, FILE_PATH_MAX_LEN};
 
-use crate::sd_probe::FatFs;
+use crate::card::FatFs;
 
 pub struct ListRequest {
     pub path: [u8; FILE_PATH_MAX_LEN],
@@ -396,8 +396,8 @@ fn by_name(a: &str, b: &str) -> core::cmp::Ordering {
     a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
 }
 
-pub type FatDir = embedded_fatfs::Dir<'static, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
-type FatEntry = embedded_fatfs::DirEntry<'static, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+pub type FatDir = embedded_fatfs::Dir<'static, crate::card::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+type FatEntry = embedded_fatfs::DirEntry<'static, crate::card::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
 
 /// An entry's long name when it is ASCII and fits `out`, else its 8.3 name.
 /// Returns the length written.
@@ -815,7 +815,7 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
         }
         Request::Upload { name, name_len, folder, recipe } => serve_upload(fs, name, name_len, folder, recipe).await,
         Request::StartRom { short, short_len, name, size, kind } => {
-            crate::sd_probe::start_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), Some(name), size, kind).await;
+            crate::games::start_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), Some(name), size, kind).await;
             Served::Nothing
         }
         Request::Save { name, buf, write } => {
@@ -1157,7 +1157,7 @@ async fn read_save(fs: &'static FatFs, name: &str, data: &mut [u8]) -> bool {
     read_exact_save(&dir, name, data).await
 }
 
-type SaveDir<'a> = embedded_fatfs::Dir<'a, crate::sd_probe::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+type SaveDir<'a> = embedded_fatfs::Dir<'a, crate::card::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
 
 async fn read_exact_save(dir: &SaveDir<'_>, name: &str, data: &mut [u8]) -> bool {
     use embedded_io_async::Read;

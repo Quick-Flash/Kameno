@@ -448,7 +448,7 @@ pub async fn run(
     LEFT_BLANKED.store(false, Ordering::Relaxed);
     RUNNING.store(true, Ordering::Release);
     if show {
-        crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+        crate::games::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
     }
 
     let mut window = platform::now_us();
@@ -458,10 +458,10 @@ pub async fn run(
     let frame_us = if region == Region::Pal { 19_997 } else { crate::chime::DISPLAY_FRAME_US };
     loop {
         // Leaving the game screen pauses it: save first.
-        if !crate::sd_probe::game_visible() && nes.battery_dirty() && let Some((name, image)) = save.as_mut() {
+        if !crate::games::game_visible() && nes.battery_dirty() && let Some((name, image)) = save.as_mut() {
             store_battery(nes, name, image).await;
         }
-        if !crate::sd_probe::wait_for_game(audio).await {
+        if !crate::games::wait_for_game(audio).await {
             break;
         }
         let touch = crate::game_controls::pressed();

@@ -1,0 +1,380 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! The game screen: each frame an emulator publishes, scaled, with the
+//! on-screen controls.
+
+use core::sync::atomic::Ordering::Relaxed;
+
+use embassy_time::{Duration, Timer};
+use frame_ui::touch::Event;
+use log::{info, warn};
+use platform::board::Display;
+
+use super::controls::{ControlsOverlay, GameMargins, hardware_blend_matches};
+use super::{Input, Mode};
+use crate::files::GameSystem;
+use crate::game_controls::Menu;
+
+const WIDTH: i32 = 1024;
+const HEIGHT: i32 = 600;
+
+/// What a frame buffer's margins were drawn for: controls shown, pressed
+/// buttons, and the NES overscan crop or the GBA layout.
+type Overlay = (bool, u16, u32);
+
+pub struct Screen {
+    /// The on-screen buttons are shown.
+    controls: bool,
+    overlay: ControlsOverlay,
+    /// The GBA picture enlarged by a whole factor, for the PPA's last step.
+    sharp: Option<platform::gfx::Image>,
+    /// The Game Boy picture in RGB565.
+    image: Option<platform::gfx::Image>,
+    margins: GameMargins,
+    /// Per frame buffer: its address and the overlay its margins hold.
+    buffers: [(usize, Overlay); 3],
+    /// The system, picture number and overlay last presented.
+    last_draw: Option<(Option<GameSystem>, u32, Overlay)>,
+    // Statistics, logged every 300 pictures.
+    rebuilds: (u32, u32),
+    blits: (u64, u64, u32),
+    pictures: (u32, u32),
+    pico_pictures: (u32, u32),
+}
+
+impl Screen {
+    pub fn new() -> Self {
+        Self {
+            controls: option_env!("KAMENO_BENCH_PLAY").is_some(),
+            overlay: ControlsOverlay::default(),
+            sharp: None,
+            image: None,
+            margins: GameMargins::default(),
+            buffers: [(0, (false, 0, 0)); 3],
+            last_draw: None,
+            rebuilds: (0, 0),
+            blits: (0, 0, 0),
+            pictures: (0, 0),
+            pico_pictures: (0, 0),
+        }
+    }
+
+    /// Another screen comes or goes: the frame buffers no longer hold the
+    /// margins.
+    pub fn reset(&mut self) {
+        if self.last_draw.is_some_and(|(system, _, _)| system == Some(GameSystem::Pico8)) {
+            info!(
+                "Pico8 display final: {} pictures presented, {} superseded, {} pending",
+                self.pico_pictures.0,
+                self.pico_pictures.1,
+                crate::pico8::PICTURES.pending_count(),
+            );
+        }
+        self.last_draw = None;
+        self.pictures = (0, 0);
+        self.buffers.fill((0, (false, 0, 0)));
+    }
+
+    /// The menu buttons; the rest of the touches are the gamepad's. Sets
+    /// `swallow` when this touch is used up.
+    pub fn touch(&mut self, input: &Input, swallow: &mut bool) -> Option<Mode> {
+        if input.event != Event::Down {
+            return None;
+        }
+        match crate::game_controls::menu(input.points[0])? {
+            Menu::Controls => {
+                self.controls = !self.controls;
+                *swallow = true;
+                None
+            }
+            Menu::Photos => Some(Mode::Home),
+            Menu::Games => Some(Mode::Library),
+        }
+    }
+
+    /// Pass the fingers on the on-screen buttons to the running game.
+    pub fn press(&self, input: &Input, visible: bool) {
+        let shoulders = crate::games::running_system() == Some(GameSystem::Gba);
+        let touches = if visible && self.controls { input.points.get(..input.n).unwrap_or(&[]) } else { &[] };
+        crate::game_controls::update(touches, shoulders);
+    }
+
+    pub async fn frame(&mut self, display: &mut Display) {
+        let system = crate::games::running_system();
+        let shoulders = system == Some(GameSystem::Gba);
+        if system == Some(GameSystem::Pico8) && self.last_draw.is_none() {
+            self.pico_pictures = (0, 0);
+        }
+        let is_nes = system == Some(GameSystem::Nes);
+        let frames = match system {
+            Some(GameSystem::Nes) => crate::nes::FRAMES.load(Relaxed),
+            Some(GameSystem::GameBoy) => crate::gameboy::FRAMES.load(Relaxed),
+            Some(GameSystem::Gba) => crate::gba::PICTURES.generation().unwrap_or_default(),
+            Some(GameSystem::Pico8) => crate::pico8::PICTURES.generation().unwrap_or_default(),
+            None => {
+                Timer::after(Duration::from_millis(16)).await;
+                return;
+            }
+        };
+        // A crop change resizes the picture, so its margins are redrawn.
+        let region = crate::nes::visible_region();
+        let mut held = crate::game_controls::pressed_with_shoulders();
+        if option_env!("KAMENO_BENCH_PLAY").is_some() {
+            held |= match system {
+                Some(GameSystem::Gba) => {
+                    crate::gba::benchmark_buttons(crate::gba::FRAMES.load(Relaxed))
+                }
+                Some(GameSystem::Pico8) => {
+                    crate::pico8::benchmark_buttons(crate::pico8::FRAMES.load(Relaxed))
+                }
+                _ => 0,
+            };
+        }
+        // GBA picture between the controls (smaller) instead of under them.
+        let gba_fit = shoulders && crate::tasks::storage::read_cached(|cache| cache.hardware_settings.gba_fit) == 1;
+        // A crop or layout change resizes the picture and redraws the margins.
+        let overlay = (self.controls, held, if is_nes { region.width } else { u32::from(gba_fit) });
+        let mut frame_key = (system, frames, overlay);
+        let deferred_picture = matches!(system, Some(GameSystem::Gba | GameSystem::Pico8));
+        // The game's next picture will carry any changed controls. An
+        // overlay-only update would scale the previous picture again and
+        // could hold the back buffer when the next picture arrives.
+        if self.last_draw.is_some_and(|(previous_system, previous_frame, previous_overlay)| {
+            previous_system == system
+                && previous_frame == frames
+                && (deferred_picture || previous_overlay == overlay)
+        }) {
+            Timer::after(Duration::from_millis(2)).await;
+            return;
+        }
+        if self.last_draw.is_some_and(|(previous, _, _)| previous != system) {
+            self.buffers.fill((0, (false, 0, 0)));
+            self.pictures = (0, 0);
+        }
+        if system == Some(GameSystem::GameBoy) && self.image.is_none() {
+            self.image = platform::gfx::Image::blank(
+                crate::gameboy::WIDTH as u32,
+                crate::gameboy::HEIGHT as u32,
+            );
+        }
+        {
+            let mut fb = display.back_buffer();
+            let address = fb.as_mut_ptr() as usize;
+            let cached = self.buffers.iter().position(|(ptr, _)| *ptr == address);
+            let margins_dirty = cached.is_none_or(|i| self.buffers[i].1 != overlay);
+            // What this buffer showed last, before it is updated below.
+            let buffer_overlay = cached.map(|i| self.buffers[i].1);
+            if margins_dirty {
+                let crop_dirty = cached.is_none_or(|i| self.buffers[i].1.2 != overlay.2);
+                let previous_overlay = cached.map(|i| self.buffers[i].1);
+                // The GBA's PPA path rewrites its margins itself, only
+                // where the controls changed: no clearing first.
+                if crop_dirty {
+                    fb.fill(0);
+                } else if shoulders && (gba_fit || self.overlay.hardware != Some(true)) {
+                    let side = frame_ui::screens::gamepad::SIDE;
+                    fb.fill_rect(0, 0, side, HEIGHT, 0);
+                    fb.fill_rect(WIDTH - side, 0, side, HEIGHT, 0);
+                }
+                if shoulders && !gba_fit {
+                    // The GBA picture and the overlay pass cover all of
+                    // the controls once the PPA path runs.
+                    if self.overlay.hardware != Some(true) {
+                        crate::game_controls::draw(&mut super::canvas(&mut fb), overlay.0, overlay.1, true);
+                    }
+                } else {
+                    self.margins.update(overlay.0, overlay.1, shoulders);
+                    let redraw_all = crop_dirty
+                        || previous_overlay.is_none_or(|previous| previous.0 != overlay.0);
+                    if redraw_all {
+                        self.margins.copy_all(&mut fb);
+                    } else if let Some(previous) = previous_overlay {
+                        if previous.0 {
+                            self.margins.copy_changed(&mut fb, previous.1 ^ overlay.1);
+                        }
+                    }
+                }
+                if let Some(i) =
+                    cached.or_else(|| self.buffers.iter().position(|(ptr, _)| *ptr == 0))
+                {
+                    self.buffers[i] = (address, overlay);
+                }
+            }
+            if is_nes {
+                // The part a TV showed (see nes::visible_region), centered.
+                let scale = crate::nes::display_scale(region);
+                let (w, h) = (
+                    (region.width as f32 * scale) as u32,
+                    (region.height as f32 * scale) as u32,
+                );
+                // The slot stays held across the PPA wait, which yields.
+                let frame = crate::nes::acquire_latest_frame();
+                if let Some(image) = frame.image() {
+                    // Even offsets: the PPA writes 2x2 blocks and refuses odd ones
+                    // (240 px wide scales to 630, centred at x = 197).
+                    fb.blit_region_scaled_async(image, region, ((1024 - w) / 2) & !1, ((600 - h) / 2) & !1, scale).await;
+                }
+            } else if gba_fit {
+                // 630x420 between the controls: nothing laid over it.
+                // Even offsets: the PPA refuses x = 197 and the CPU
+                // scaled every frame instead.
+                const SCALE: f32 = 2.625;
+                let picture_width = (crate::gba::WIDTH as f32 * SCALE) as u32;
+                let picture_height = (crate::gba::HEIGHT as f32 * SCALE) as u32;
+                let (x, y) = (((1024 - picture_width) / 2) & !1, ((600 - picture_height) / 2) & !1);
+                let Some((generation, _)) = crate::gba::PICTURES
+                    .blit_latest_sharp_blended(&mut fb, x, y, SCALE, &mut self.sharp, &[])
+                    .await
+                else {
+                    Timer::after(Duration::from_millis(2)).await;
+                    return;
+                };
+                frame_key.1 = generation;
+            } else if shoulders {
+                // The full panel height, 900x600, with the menu buttons
+                // and any on-screen controls laid over the picture.
+                const SCALE: f32 = 3.75;
+                let picture_width = (crate::gba::WIDTH as f32 * SCALE) as u32;
+                let picture_x = (1024 - picture_width) / 2;
+                let hardware = *self.overlay.hardware.get_or_insert_with(|| {
+                    let ok = hardware_blend_matches();
+                    info!("gba display: controls blended by the {}", if ok { "PPA" } else { "CPU" });
+                    ok
+                });
+                // Controls first (only what a press changed), then the
+                // picture scaled and the controls blended over it in one
+                // PPA job. The margins hold the same blend every frame:
+                // they are written when this buffer's controls change.
+                let picture_end = picture_x + picture_width;
+                let mut blends = ([platform::board::Blend::EMPTY; 8], 0);
+                if hardware {
+                    let start = platform::now_us();
+                    if self.overlay.update_strips(overlay.0, overlay.1, picture_x, picture_end) {
+                        self.rebuilds.0 += 1;
+                        self.rebuilds.1 += platform::now_us().wrapping_sub(start) as u32;
+                    }
+                    if margins_dirty {
+                        let (x, end) = (picture_x as usize, picture_end as usize);
+                        match buffer_overlay {
+                            // Only presses changed: the rows of the widgets they changed.
+                            Some((visible, held, crop)) if visible == overlay.0 && crop == overlay.2 => {
+                                for (mask, rect) in ControlsOverlay::WIDGETS {
+                                    if (held ^ overlay.1) & mask != 0 {
+                                        self.overlay.write_margins(&mut fb, x, end, rect.y as usize..rect.bottom() as usize);
+                                    }
+                                }
+                            }
+                            _ => self.overlay.write_margins(&mut fb, x, end, 0..ControlsOverlay::HEIGHT as usize),
+                        }
+                    }
+                    blends = self.overlay.blends(picture_x, picture_width);
+                    if self.rebuilds.0 == 1 && self.blits.2 < 3 {
+                        let px: u32 = blends.0[..blends.1].iter().map(|b| b.w * b.h).sum();
+                        info!("gba display: {} blend blocks, {} pixels", blends.1, px);
+                        for b in &blends.0[..blends.1] {
+                            info!("  blend x {} y {} {}x{}", b.x, b.y, b.w, b.h);
+                        }
+                    }
+                }
+                let blit_start = platform::now_us();
+                let Some((generation, blended)) = crate::gba::PICTURES
+                    .blit_latest_sharp_blended(&mut fb, picture_x, 0, SCALE, &mut self.sharp, &blends.0[..blends.1])
+                    .await
+                else {
+                    Timer::after(Duration::from_millis(2)).await;
+                    return;
+                };
+                frame_key.1 = generation;
+                let overlay_start = platform::now_us();
+                if !hardware || !blended {
+                    if self.overlay.state != Some((overlay.0, overlay.1)) {
+                        let start = platform::now_us();
+                        self.overlay.rebuild(overlay.0, overlay.1);
+                        self.rebuilds.0 += 1;
+                        self.rebuilds.1 += platform::now_us().wrapping_sub(start) as u32;
+                    }
+                    self.overlay.draw_over(&mut fb, overlay.0, overlay.1, picture_x as usize, picture_width as usize);
+                }
+                let done = platform::now_us();
+                self.blits.0 += overlay_start.wrapping_sub(blit_start);
+                self.blits.1 += done.wrapping_sub(overlay_start);
+                self.blits.2 += 1;
+                if self.blits.2 == 300 {
+                                let (sync_us, ppa_us) = platform::gfx::take_times();
+                    info!("gba display: cache write-back {} us, PPA operations {} us per frame", sync_us / 300, ppa_us / 300);
+                    info!(
+                        "gba display: blit avg {} us (PPA {}), overlay avg {} us (PPA {}); {} control rebuilds, {} us each",
+                        self.blits.0 / 300,
+                        platform::board::PPA_SCALE_US.swap(0, Relaxed) / 300,
+                        self.blits.1 / 300,
+                        platform::board::PPA_BLEND_US.swap(0, Relaxed) / 300,
+                        self.rebuilds.0,
+                        self.rebuilds.1 / self.rebuilds.0.max(1),
+                    );
+                    self.blits = (0, 0, 0);
+                    self.rebuilds = (0, 0);
+                }
+            } else if system == Some(GameSystem::Pico8) {
+                // 576x576, centered between the touch controls.
+                let side = crate::pico8::PICTURE;
+                let Some(generation) = crate::pico8::PICTURES
+                    .blit_next_pending(&mut fb, (1024 - side) / 2, (600 - side) / 2, crate::pico8::SCALE)
+                    .await
+                else {
+                    Timer::after(Duration::from_millis(2)).await;
+                    return;
+                };
+                frame_key.1 = generation;
+            } else if let Some(image) = self.image.as_mut() {
+                let pixels = image.pixels_mut();
+                crate::gameboy::with_latest_frame(|frame| {
+                    let colors = crate::gameboy::frame_colors(frame);
+                    // Stored turned: `blit_integer` copies it as it is.
+                    for (dst, src) in pixels
+                        .chunks_exact_mut(crate::gameboy::WIDTH)
+                        .rev()
+                        .zip(frame.pixels.iter())
+                    {
+                        for (d, &i) in dst.iter_mut().rev().zip(src) {
+                            *d = colors.get(usize::from(i)).copied().unwrap_or(0);
+                        }
+                    }
+                });
+                // 4x: 640x576, centered, square pixels.
+                let _ = fb.blit_integer(image, (1024 - 640) / 2, (600 - 576) / 2, 4).await;
+            }
+        }
+        match display.present().await {
+            Ok(()) => {
+                if system == Some(GameSystem::Pico8) {
+                    crate::pico8::PICTURES.mark_presented(frame_key.1);
+                    self.pico_pictures.0 += 1;
+                }
+                if deferred_picture
+                    && let Some((previous_system, previous_frame, _)) = self.last_draw
+                    && previous_system == system
+                    && previous_frame != frame_key.1
+                {
+                    self.pictures.0 += 1;
+                    self.pictures.1 +=
+                        frame_key.1.wrapping_sub(previous_frame).saturating_sub(1);
+                    if system == Some(GameSystem::Pico8) {
+                        self.pico_pictures.1 +=
+                            frame_key.1.wrapping_sub(previous_frame).saturating_sub(1);
+                    }
+                    if self.pictures.0 == 300 {
+                        info!(
+                            "{system:?} display: 300 new pictures presented, {} superseded",
+                            self.pictures.1
+                        );
+                        self.pictures = (0, 0);
+                    }
+                }
+                self.last_draw = Some(frame_key);
+            }
+            Err(e) => warn!("present failed: {:?}", e),
+        }
+    }
+}

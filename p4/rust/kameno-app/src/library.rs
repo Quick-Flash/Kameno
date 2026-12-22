@@ -209,7 +209,7 @@ fn with_model<R>(state: &State, use_model: impl FnOnce(&Model<'_>) -> R) -> R {
         .flatten()
         .filter(|e| in_tab(e, state.tab));
     let total = games.clone().count();
-    let running_name = crate::sd_probe::running_rom();
+    let running_name = crate::games::running_rom();
     let running = running_name.and_then(|(system, name)| {
         let tab_system = match state.tab {
             Tab::Nes => GameSystem::Nes,
@@ -248,7 +248,7 @@ fn with_model<R>(state: &State, use_model: impl FnOnce(&Model<'_>) -> R) -> R {
         total,
         scroll: state.scroll,
         running,
-        can_resume: crate::screen_demo::game_running(),
+        can_resume: crate::games::running_system().is_some(),
         message,
         pressed: None,
     })

@@ -1,0 +1,389 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! The photo screen: swipes, the slideshow, and the controls a tap shows
+//! over the photo (music, volume, brightness).
+
+use core::sync::atomic::Ordering::{Acquire, Relaxed};
+
+use embedded_graphics::mono_font::MonoTextStyle;
+use embedded_graphics::mono_font::ascii::FONT_10X20;
+use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
+use embedded_graphics::prelude::*;
+use embedded_graphics::text::Text;
+use frame_ui::screens::overlay;
+use log::{info, warn};
+use platform::board::Display;
+use platform::dma::{DmaCopier, RectCopier};
+
+use super::{BRIGHTNESS, Input, Mode};
+use crate::photo::{GALLERY, GALLERY_CHANGED};
+use crate::viewer::{Gesture, Outcome, View};
+
+/// How long the controls stay up after a tap or a touch.
+const CONTROLS_MS: u32 = 8_000;
+const TEXT: MonoTextStyle<'static, Rgb565> = MonoTextStyle::new(&FONT_10X20, Rgb565::WHITE);
+
+/// Statistics from the first moving frame to the one the photo rests in.
+#[derive(Default)]
+struct Movement {
+    start_ms: u32,
+    frames: u32,
+    us_max: u32,
+    us_sum: u32,
+    present_us: u32,
+    unchanged: u32,
+    manual: bool,
+}
+
+pub struct Screen {
+    /// A recipe's pictures are shown; leaving goes back to it.
+    recipe: bool,
+    gesture: Gesture,
+    /// AXI-GDMA copier (128-byte bursts: ~9 ms per frame).
+    dma: Option<DmaCopier>,
+    rect: Option<RectCopier>,
+    /// The last touch or slide.
+    last_input_ms: u32,
+    /// The controls are shown until then.
+    controls_until: Option<u32>,
+    /// The touch began on the controls (and on which): theirs until it lifts.
+    controls_touch: bool,
+    press: Option<overlay::Target>,
+    /// The volume slider under the finger, saved when it lifts.
+    volume: Option<u8>,
+    controls_drawn: (bool, Option<overlay::Target>, u8, u32, u8),
+    /// Photo generation last drawn (`u32::MAX`: none yet).
+    drawn_generation: u32,
+    drawn_position: (i32, bool),
+    movement: Movement,
+}
+
+impl Screen {
+    pub fn new() -> Self {
+        let dma = DmaCopier::with_burst(128).ok();
+        if dma.is_none() {
+            warn!("ui: no DMA copier; photo viewer disabled");
+        }
+        let rect = if option_env!("KAMENO_APP_COPY") != Some("axi") {
+            // SAFETY: the renderer is the only owner of the 2D copy engine.
+            match unsafe { RectCopier::new() } {
+                Ok(copier) => {
+                    info!("viewer: direct 2D DMA enabled");
+                    Some(copier)
+                }
+                Err(e) => {
+                    warn!("viewer: 2D DMA unavailable: {:?}", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Self {
+            recipe: false,
+            gesture: Gesture::new(),
+            dma,
+            rect,
+            last_input_ms: 0,
+            controls_until: None,
+            controls_touch: false,
+            press: None,
+            volume: None,
+            controls_drawn: (false, None, 0, 0, 0),
+            drawn_generation: u32::MAX,
+            drawn_position: (0, false),
+            movement: Movement::default(),
+        }
+    }
+
+    /// Another screen comes or goes: draw afresh.
+    pub fn reset(&mut self) {
+        self.drawn_generation = u32::MAX;
+        self.gesture = Gesture::new();
+        self.movement.frames = 0;
+        self.controls_touch = false;
+        self.press = None;
+        self.volume = None;
+    }
+
+    /// The pictures asked for are a recipe's (`photo::show_recipe`).
+    pub fn show_recipe(&mut self) {
+        self.recipe = true;
+    }
+
+    /// The screen is not shown: back to the album after a recipe's pictures.
+    pub fn end_recipe(&mut self) {
+        if core::mem::take(&mut self.recipe) {
+            crate::photo::end_recipe();
+        }
+    }
+
+    /// Where leaving goes.
+    fn home(&self) -> Mode {
+        if self.recipe { Mode::Recipes } else { Mode::Home }
+    }
+
+    /// Handle touches and draw; returns the screen to go to, if any.
+    pub async fn frame(&mut self, display: &mut Display, input: &Input) -> Option<Mode> {
+        let now_ms = input.now_ms;
+        let mut touch_x = input.held().then(|| input.at().0);
+
+        // The controls over the photo: a touch that starts on them is
+        // theirs until it lifts, not a swipe.
+        if self.controls_until.is_some_and(|until| until.wrapping_sub(now_ms) as i32 <= 0) {
+            self.controls_until = None;
+        }
+        let (x, y) = input.at();
+        if input.held() && !self.controls_touch && !self.gesture.active() && self.controls_until.is_some() && overlay::covers(x, y) {
+            let (music, playlists) = crate::music::now(|n| (n.music, n.playlists));
+            let albums = crate::photo::album(|_, albums| albums);
+            self.controls_touch = true;
+            let model = overlay::Model { brightness: 0, volume: 0, music, title: "", playlist: "", playlists, album: "", albums, pressed: None };
+            self.press = overlay::target(&model, x, y);
+        }
+        if self.controls_touch {
+            touch_x = None;
+            self.controls_until = Some(now_ms.wrapping_add(CONTROLS_MS));
+            let action = self.press.map(|target| overlay::action(target, y));
+            if input.held() {
+                // The slider follows the finger: preview live.
+                match action {
+                    Some(overlay::Action::Brightness(value)) => BRIGHTNESS.store(value, Relaxed),
+                    Some(overlay::Action::Volume(value)) => self.volume = Some(value),
+                    _ => {}
+                }
+            } else {
+                self.controls_touch = false;
+                self.press = None;
+                match action {
+                    Some(overlay::Action::Home) => {
+                        self.controls_until = None;
+                        return Some(self.home());
+                    }
+                    Some(overlay::Action::PlayPause) => crate::music::command(crate::music::Command::PlayPause),
+                    Some(overlay::Action::Next) => crate::music::command(crate::music::Command::Next),
+                    Some(overlay::Action::Previous) => crate::music::command(crate::music::Command::Previous),
+                    Some(overlay::Action::NextPlaylist) => crate::music::command(crate::music::Command::NextPlaylist),
+                    Some(overlay::Action::NextAlbum) => crate::photo::next_album(),
+                    Some(overlay::Action::Songs) => {
+                        self.controls_until = None;
+                        return Some(Mode::Music);
+                    }
+                    Some(overlay::Action::Brightness(_)) => {
+                        let value = BRIGHTNESS.load(Relaxed);
+                        if crate::board_settings::update_and_queue_global_settings(|s| s.backlight = value).await.is_err() {
+                            warn!("overlay: brightness not saved");
+                        }
+                    }
+                    Some(overlay::Action::Volume(value)) => {
+                        if crate::board_settings::update_and_queue_global_settings(|s| s.volume = value).await.is_err() {
+                            warn!("overlay: volume not saved");
+                        }
+                        self.volume = None;
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        // A pending jump (e.g. a photo just uploaded) clears the slots.
+        let dropped = GALLERY.lock(|g| {
+            let mut g = g.borrow_mut();
+            let j = g.jump_to.take()?;
+            g.index = j;
+            Some((g.prev.take(), g.current.take(), g.next.take()))
+        });
+        if dropped.is_some() {
+            self.gesture = Gesture::new();
+            GALLERY_CHANGED.signal(());
+        }
+        // Pictures are freed here, outside the lock.
+        drop(dropped);
+
+        let has = GALLERY.lock(|g| {
+            let g = g.borrow();
+            (g.prev.is_some(), g.next.is_some())
+        });
+        let slide_ms = crate::photo::SLIDE_SECONDS
+            .load(Relaxed)
+            .max(1)
+            * 1000;
+        if touch_x.is_some() || self.gesture.active() {
+            self.last_input_ms = now_ms;
+        } else if now_ms.wrapping_sub(self.last_input_ms) > slide_ms && has.1 {
+            self.gesture.auto_next();
+            self.last_input_ms = now_ms;
+        }
+
+        let mut redraw = false;
+        match self.gesture.update(touch_x, has, now_ms) {
+            // A tap shows or hides the controls; a long press leaves.
+            Outcome::Tap => {
+                self.controls_until = match self.controls_until {
+                    Some(_) => None,
+                    None => Some(now_ms.wrapping_add(CONTROLS_MS)),
+                };
+            }
+            Outcome::LongPress => return Some(self.home()),
+            Outcome::Step(dir) => {
+                // Rotate in the same frame the slide lands, so the photo
+                // that slid in stays put.
+                let old = GALLERY.lock(|g| {
+                    let mut g = g.borrow_mut();
+                    if dir > 0 {
+                        let old = g.prev.take();
+                        g.prev = g.current.take();
+                        g.current = g.next.take();
+                        g.prev_index = g.index;
+                        g.index = g.next_index;
+                        old
+                    } else {
+                        let old = g.next.take();
+                        g.next = g.current.take();
+                        g.current = g.prev.take();
+                        g.next_index = g.index;
+                        g.index = g.prev_index;
+                        old
+                    }
+                });
+                drop(old);
+                GALLERY_CHANGED.signal(());
+                redraw = true;
+            }
+            Outcome::None => {}
+        }
+
+        let overlay_now = (
+            self.controls_until.is_some(),
+            self.press,
+            BRIGHTNESS.load(Relaxed),
+            crate::music::CHANGED.load(Relaxed),
+            self.volume.unwrap_or_else(|| {
+                crate::tasks::storage::read_cached(|cache| cache.global_settings.volume).min(100)
+            }),
+        );
+        if overlay_now != self.controls_drawn {
+            self.controls_drawn = overlay_now;
+            redraw = true;
+        }
+        let generation = crate::photo::GENERATION.load(Acquire);
+        let position = (crate::viewer::quantize_dx(self.gesture.dx), self.gesture.dx == 0);
+        let movement_finished = self.movement.frames > 0 && !self.gesture.active();
+        if position != self.drawn_position
+            || redraw
+            || generation != self.drawn_generation
+            || movement_finished
+        {
+            self.drawn_position = position;
+            self.drawn_generation = generation;
+            let start = platform::now_us();
+            {
+                let mut fb = display.back_buffer();
+                let view = GALLERY.lock(|g| View::of(&g.borrow()));
+                if view.current.is_none() {
+                    fb.fill(0);
+                }
+                let ptr = fb.as_mut_ptr();
+                // The photos are stored turned, like the screen: a drag
+                // to the right moves them left there, and the previous
+                // photo comes in from the stored right.
+                let stored = View { prev: view.next, current: view.current, next: view.prev };
+                let drew = match self.dma.as_mut() {
+                    Some(dma) => {
+                        crate::viewer::compose(ptr, stored, -position.0, dma, &mut self.rect).await
+                    }
+                    None => false,
+                };
+                if !drew {
+                    let _ = Text::new(
+                        "Loading photos...",
+                        Point::new(1024 / 2 - 90, 600 / 2),
+                        TEXT,
+                    )
+                    .draw(&mut fb);
+                }
+                // The photo's number and name only with the controls
+                // (or when there is no photo to show).
+                if position.1 && (overlay_now.0 || !drew) {
+                    crate::photo::CAPTION.lock(|c| {
+                        let _ =
+                            Text::new(c.borrow().as_str(), Point::new(16, 600 - 16), TEXT)
+                                .draw(&mut fb);
+                    });
+                }
+                if overlay_now.0 {
+                    // Copied out: drawing takes milliseconds, too long
+                    // to hold the player's lock (interrupts off).
+                    let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
+                    let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+                    let mut album = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+                    let (music, playlists) = crate::music::now(|n| {
+                        let _ = title.push_str(n.title);
+                        let _ = playlist.push_str(n.playlist);
+                        (n.music, n.playlists)
+                    });
+                    let albums = crate::photo::album(|name, albums| {
+                        let _ = album.push_str(name);
+                        albums
+                    });
+                    let model = overlay::Model {
+                        brightness: overlay_now.2,
+                        volume: overlay_now.4,
+                        music,
+                        title: &title,
+                        playlist: &playlist,
+                        playlists,
+                        album: &album,
+                        albums,
+                        pressed: self.press,
+                    };
+                    overlay::draw(&mut super::canvas(&mut fb), &model);
+                }
+            }
+            let render_us = platform::now_us().wrapping_sub(start) as u32;
+            let present_start = platform::now_us();
+            super::present(display).await;
+            let present_us = platform::now_us().wrapping_sub(present_start) as u32;
+            // Per-movement statistics: from the first moving frame to
+            // the frame the photo comes to rest.
+            if self.gesture.active() {
+                if self.movement.frames == 0 {
+                    self.movement = Movement { start_ms: now_ms, ..Movement::default() };
+                }
+                self.movement.frames += 1;
+                self.movement.us_max = self.movement.us_max.max(render_us);
+                self.movement.us_sum += render_us;
+                self.movement.present_us += present_us;
+                self.movement.manual |= touch_x.is_some();
+            } else if self.movement.frames > 0 {
+                let ms = now_ms.wrapping_sub(self.movement.start_ms).max(1);
+                info!(
+                    "viewer: step {} px, {} {} slide: {} frames in {} ms = {} fps; compose avg {} us max {} us; present avg {} us; {} unchanged polls; copiers on cores {} {} ({} / {} us)",
+                    crate::viewer::shift_step(),
+                    if self.rect.is_some() { "2D DMA" } else { "AXI" },
+                    if self.movement.manual { "touch" } else { "automatic" },
+                    self.movement.frames,
+                    ms,
+                    self.movement.frames * 1000 / ms,
+                    self.movement.us_sum / self.movement.frames,
+                    self.movement.us_max,
+                    self.movement.present_us / self.movement.frames,
+                    self.movement.unchanged,
+                    crate::viewer::COPIER_CORE[0].load(Relaxed),
+                    crate::viewer::COPIER_CORE[1].load(Relaxed),
+                    crate::viewer::COPIER_US[0].load(Relaxed),
+                    crate::viewer::COPIER_US[1].load(Relaxed)
+                );
+                self.movement.frames = 0;
+            }
+        } else {
+            if self.gesture.active() {
+                self.movement.unchanged += 1;
+            }
+            super::touch_or_tick().await;
+        }
+        None
+    }
+}

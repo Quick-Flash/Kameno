@@ -146,8 +146,15 @@ pub struct SdCard {
 }
 
 impl SdCard {
-    /// Power up, detect and initialize the card.
+    /// Set up the slot and initialize the card in it.
     pub fn init() -> Result<Self, EspError> {
+        let mut card = Self::slot()?;
+        block_on(card.connect())?;
+        Ok(card)
+    }
+
+    /// Power the slot; [`connect`](Self::connect) then looks for a card.
+    pub fn slot() -> Result<Self, EspError> {
         let pins = critical_section::with(|cs| PINS.borrow(cs).borrow_mut().take())
             .ok_or(EspError(ESP_ERR_INVALID_STATE))?;
 
@@ -170,16 +177,20 @@ impl SdCard {
             .with_data3(pins.d3)
             .into_async();
 
-        let mut dev = Device::new_uninit(slot, Delay);
-        let mut result = block_on(dev.reacquire(HIGH_SPEED_HZ));
-        if let Err(e) = result {
-            log::warn!("sd: {HIGH_SPEED_HZ} Hz init failed ({e}), retrying at {DEFAULT_SPEED_HZ} Hz");
-            result = block_on(dev.reacquire(DEFAULT_SPEED_HZ));
+        Ok(Self { dev: Device::new_uninit(slot, Delay), sectors: 0, _power: power })
+    }
+
+    /// Initialize the card in the slot. Fails without one; may be tried again.
+    pub async fn connect(&mut self) -> Result<(), EspError> {
+        if self.dev.reacquire(HIGH_SPEED_HZ).await.is_err() {
+            self.dev.reacquire(DEFAULT_SPEED_HZ).await.map_err(|e| match e {
+                MmcError::Timeout => EspError(ESP_ERR_TIMEOUT),
+                _ => EspError(ESP_FAIL),
+            })?;
         }
-        result.map_err(esp_error)?;
-        log::info!("sd: card clock {} Hz", dev.freq());
-        let sectors = u32::try_from(dev.card().capacity_bytes() / BLOCK as u64).unwrap_or(u32::MAX);
-        Ok(Self { dev, sectors, _power: power })
+        log::info!("sd: card clock {} Hz", self.dev.freq());
+        self.sectors = u32::try_from(self.dev.card().capacity_bytes() / BLOCK as u64).unwrap_or(u32::MAX);
+        Ok(())
     }
 
     pub fn sectors(&self) -> u32 {

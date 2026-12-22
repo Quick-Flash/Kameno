@@ -19,7 +19,7 @@ use log::{info, warn};
 use platform::gfx::{Image, PsramBuf, decode_jpeg};
 
 use crate::files::{Folder, Folders};
-use crate::sd_probe::{FatFs, Summary};
+use crate::card::{FatFs, Summary};
 
 /// Seconds each photo stays on screen (from settings).
 pub static SLIDE_SECONDS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(8);
@@ -133,6 +133,12 @@ fn reindex() {
 
 fn showing_recipe() -> bool {
     RECIPE.lock(|r| r.borrow().1 > 0)
+}
+
+/// Say something on the photo screen until there are photos.
+pub fn show_message(args: core::fmt::Arguments<'_>) {
+    CAPTION.lock(|c| c.borrow_mut().set(args));
+    GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
 }
 
 /// Show the next album, from its first photo.
@@ -387,7 +393,7 @@ pub async fn run(fs: &'static FatFs) {
             let start = platform::now_us();
             // Polled in a frame of its own: decoding needs ~30 KiB of stack, which
             // must not sit under every card request this loop serves.
-            let image = match crate::sd_probe::apart(load(&dir, name.as_str(), name.file_len)).await {
+            let image = match crate::card::apart(load(&dir, name.as_str(), name.file_len)).await {
                 // Scaling blocks on the PPA: run it on the I/O thread.
                 // Two more quarter turns: stored turned, like the screen
                 // (see `platform::board::FrameBuffer`).
@@ -526,7 +532,7 @@ async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names
             return;
         }
         if kind != crate::files::Kind::Photo {
-            crate::sd_probe::start_uploaded_rom(fs, name, size, kind).await;
+            crate::games::start_uploaded_rom(fs, name, size, kind).await;
             return;
         }
         // Into another album: only the list of albums may change.

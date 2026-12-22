@@ -386,7 +386,7 @@ pub async fn run(
 
     RUNNING.store(true, Ordering::Release);
     if show {
-        crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+        crate::games::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
     }
 
     let mut samples = [0i16; kameno_gb::apu::AUDIO_NSAMPLES as usize];
@@ -394,10 +394,10 @@ pub async fn run(
     let mut worst = 0u32;
     loop {
         // Leaving the game screen pauses it: save first.
-        if dirty && !crate::sd_probe::game_visible() && let Some(save) = save.as_mut() {
+        if dirty && !crate::games::game_visible() && let Some(save) = save.as_mut() {
             dirty = !save.store(gb).await;
         }
-        if !crate::sd_probe::wait_for_game(audio).await {
+        if !crate::games::wait_for_game(audio).await {
             break;
         }
         gb.direct.joypad = JOYPAD.load(Ordering::Relaxed) & !crate::game_controls::pressed();

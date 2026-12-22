@@ -1,0 +1,330 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! The touch UI: one task draws the screen in front and moves between
+//! screens (`ui/`), another polls the touch panel.
+
+mod battery;
+mod controls;
+mod game;
+mod home;
+mod music;
+mod photos;
+mod recipes;
+mod scores;
+mod settings;
+mod status;
+
+use core::sync::atomic::Ordering::{AcqRel, Relaxed};
+
+use embassy_executor::Spawner;
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer, with_timeout};
+use frame_ui::Canvas;
+use frame_ui::touch::{Event, Finger};
+use log::{info, warn};
+use platform::board::{Display, FrameBuffer, MAX_TOUCH_POINTS, Touch, TouchPoint};
+
+/// Backlight percentage from settings.
+pub static BRIGHTNESS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(80);
+/// Latest touch contacts, shared from the touch task to the renderer.
+static CONTACTS: Mutex<
+    CriticalSectionRawMutex,
+    core::cell::Cell<([TouchPoint; MAX_TOUCH_POINTS], usize)>,
+> = Mutex::new(core::cell::Cell::new((
+    [TouchPoint {
+        x: 0,
+        y: 0,
+        strength: 0,
+        id: 0,
+    }; MAX_TOUCH_POINTS],
+    0,
+)));
+
+static TOUCH_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+pub fn spawn(spawner: Spawner) {
+    if !platform::gfx::init() {
+        warn!("PPA unavailable; CPU fills");
+    }
+    match Display::init() {
+        Ok(display) => {
+            crate::task_stats::spawn(spawner, "render", render(display, spawner).unwrap())
+        }
+        Err(e) => warn!("display init failed: {:?}", e),
+    }
+    match Touch::init() {
+        Ok(touch) => crate::task_stats::spawn(spawner, "touch_poll", touch_poll(touch).unwrap()),
+        Err(e) => warn!("touch init failed: {:?}", e),
+    }
+}
+
+#[embassy_executor::task]
+async fn touch_poll(mut touch: Touch) {
+    // SAFETY: the future holds only `Touch` (Send) and plain data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    let mut points = [TouchPoint::default(); MAX_TOUCH_POINTS];
+    let mut previous_x = None;
+    loop {
+        let n = touch.read(&mut points).unwrap_or(0);
+        CONTACTS.lock(|c| c.set((points, n)));
+        let x = (n > 0).then(|| points[0].x);
+        if x != previous_x {
+            TOUCH_CHANGED.signal(());
+        }
+        if x.is_some() && previous_x.is_none() {
+            info!("touch down at {},{}", points[0].x, points[0].y);
+        }
+        previous_x = x;
+        Timer::after(Duration::from_millis(16)).await;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Status,
+    Settings,
+    Photo,
+    Game,
+    /// The game library (`library`).
+    Library,
+    /// The apps (`frame_ui::screens::home`).
+    Home,
+    /// The board-game score keeper.
+    Scores,
+    /// Recipes, step by step.
+    Recipes,
+    /// The song list (`frame_ui::screens::music`).
+    Music,
+}
+
+impl Mode {
+    /// Where a plain tap leads (photo mode uses long press instead).
+    fn next(self) -> Self {
+        match self {
+            Mode::Status | Mode::Game | Mode::Settings | Mode::Library | Mode::Home | Mode::Scores | Mode::Recipes | Mode::Music => Mode::Photo,
+            Mode::Photo => Mode::Home,
+        }
+    }
+}
+
+/// Upright drawing on the back buffer, stored turned (see `FrameBuffer`).
+fn canvas<'a>(fb: &'a mut FrameBuffer<'_>) -> Canvas<'a> {
+    let (width, height) = (i32::from(fb.width()), i32::from(fb.height()));
+    let (pixels, stride) = fb.pixels_mut();
+    Canvas::with_stride(pixels, width, height, stride).turned()
+}
+
+/// Show the back buffer.
+async fn present(display: &mut Display) -> bool {
+    let result = display.present().await;
+    if let Err(e) = &result {
+        warn!("present failed: {:?}", e);
+    }
+    result.is_ok()
+}
+
+/// Nothing to draw: look again in a frame.
+async fn tick() {
+    Timer::after(Duration::from_millis(16)).await;
+}
+
+/// Look again in a frame, or as soon as a touch changes.
+async fn touch_or_tick() {
+    let _ = with_timeout(Duration::from_millis(16), TOUCH_CHANGED.wait()).await;
+}
+
+/// The fingers on the panel this time round.
+struct Input {
+    now_ms: u32,
+    points: [TouchPoint; MAX_TOUCH_POINTS],
+    /// How many of `points` touch.
+    n: usize,
+    /// What the first finger did.
+    event: Event,
+    /// Where it went down, and how far it has moved since.
+    start: (i32, i32),
+    delta: (i32, i32),
+}
+
+impl Input {
+    fn at(&self) -> (i32, i32) {
+        (i32::from(self.points[0].x), i32::from(self.points[0].y))
+    }
+
+    fn held(&self) -> bool {
+        self.n > 0
+    }
+}
+
+#[embassy_executor::task]
+async fn render(mut display: Display, spawner: Spawner) {
+    // SAFETY: the future holds only `Display` (Send) and plain data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    crate::viewer::spawn_copiers(spawner);
+    info!("render: {}x{}", display.width(), display.height());
+    if option_env!("KAMENO_PPA_BENCH").is_some() {
+        controls::ppa_blend_bench();
+    }
+
+    let start_in_photos = crate::tasks::storage::read_cached(|c| c.hardware_settings.start_in_photos) == 1;
+    let mut mode = if start_in_photos { Mode::Photo } else { Mode::Status };
+    // The screen drawn last: another one is entered below.
+    let mut shown = mode;
+    let mut home = home::Screen::default();
+    let mut music = music::Screen::default();
+    let mut scores = scores::Screen::default();
+    let mut recipes = recipes::Screen::default();
+    let mut settings = settings::Screen::default();
+    let mut status = status::Screen::default();
+    let mut photos = photos::Screen::new();
+    let mut game = game::Screen::new();
+    // The game library re-reads /ROMS each time it is opened.
+    let mut library_stale = true;
+    // The screen in front has something new to draw.
+    let mut dirty = true;
+    // A touch that caused a screen change belongs to the old screen: ignore
+    // it until the finger lifts.
+    let mut swallow = false;
+    let mut finger = Finger::new();
+    let mut battery = battery::Watch::new();
+    let mut applied_brightness = None;
+
+    loop {
+        let now_ms = (platform::now_us() / 1000) as u32;
+        if mode != Mode::Photo {
+            photos.end_recipe();
+        }
+        // A recipe timer ran out: show it from the idle screens.
+        if recipes.timers(now_ms, matches!(mode, Mode::Home | Mode::Photo)) {
+            mode = Mode::Recipes;
+        }
+        // Home shows the level.
+        dirty |= battery.check(now_ms, &mut display).await && mode == Mode::Home;
+        // An emulator is about to need the memory: free the decoded photos
+        // here, the only place that may (nothing is being copied from them
+        // between iterations).
+        if crate::photo::releasing() {
+            let freed = crate::photo::GALLERY.lock(|g| {
+                let mut g = g.borrow_mut();
+                (g.prev.take(), g.current.take(), g.next.take())
+            });
+            drop(freed);
+        }
+        let brightness = BRIGHTNESS.load(Relaxed);
+        if applied_brightness != Some(brightness) {
+            match display.set_backlight(brightness) {
+                Ok(()) => {
+                    applied_brightness = Some(brightness);
+                    info!("render: backlight {}%", brightness);
+                }
+                Err(e) => warn!("render: could not set backlight: {:?}", e),
+            }
+        }
+
+        let (points, mut n) = CONTACTS.lock(|c| c.get());
+        if swallow {
+            swallow = n > 0;
+            n = 0;
+        }
+        let event = finger.update(n > 0, i32::from(points[0].x), i32::from(points[0].y));
+        let input = Input { now_ms, points, n, event, start: finger.start(), delta: finger.delta() };
+        if crate::games::SHOW_UPLOADED_GAME.swap(false, AcqRel) {
+            mode = Mode::Game;
+        }
+        if crate::games::SHOW_LIBRARY.swap(false, AcqRel) {
+            mode = Mode::Library;
+        }
+        let next = match mode {
+            Mode::Home => home.touch(&input, &mut dirty),
+            Mode::Music => music.touch(&input, &mut dirty).await,
+            Mode::Scores => scores.touch(&input, &mut dirty),
+            Mode::Recipes => recipes.touch(&input, &mut dirty).await,
+            Mode::Settings => settings.touch(&input, &mut dirty).await,
+            Mode::Status => status.touch(&input),
+            Mode::Game => game.touch(&input, &mut swallow),
+            Mode::Library => library_touch(&input, &mut dirty).await,
+            // Handled as it draws: a swipe moves the photo.
+            Mode::Photo => None,
+        };
+        match (mode, next) {
+            // The list may have changed since.
+            (Mode::Home, Some(Mode::Recipes)) => recipes.stale = true,
+            (Mode::Recipes, Some(Mode::Photo)) => photos.show_recipe(),
+            _ => {}
+        }
+        mode = next.unwrap_or(mode);
+        if crate::controller::MODE_REQUEST.swap(false, AcqRel) {
+            mode = mode.next();
+        }
+        game.press(&input, mode == Mode::Game && !swallow);
+
+        if mode != shown {
+            shown = mode;
+            info!("render: {:?} mode", mode);
+            crate::games::set_game_visible(mode == Mode::Game);
+            home = home::Screen::default();
+            settings = settings::Screen::default();
+            status = status::Screen::default();
+            scores.reset();
+            recipes.reset();
+            photos.reset();
+            game.reset();
+            match mode {
+                Mode::Music => music.open(),
+                Mode::Library => library_stale = true,
+                _ => {}
+            }
+            dirty = true;
+            swallow |= input.held();
+            if swallow {
+                continue;
+            }
+        }
+
+        match mode {
+            Mode::Home => home.frame(&mut display, &mut dirty).await,
+            Mode::Music => music.frame(&mut display, &mut dirty).await,
+            Mode::Scores => scores.frame(&mut display, now_ms, &mut dirty).await,
+            Mode::Recipes => recipes.frame(&mut display, now_ms, &mut dirty).await,
+            Mode::Settings => settings.frame(&mut display, &mut dirty).await,
+            Mode::Status => status.frame(&mut display).await,
+            Mode::Game => game.frame(&mut display).await,
+            Mode::Library => library_frame(&mut display, &mut library_stale, &mut dirty).await,
+            Mode::Photo => {
+                if let Some(next) = photos.frame(&mut display, &input).await {
+                    mode = next;
+                    swallow = input.held();
+                }
+            }
+        }
+    }
+}
+
+async fn library_touch(input: &Input, dirty: &mut bool) -> Option<Mode> {
+    if input.event != Event::Down {
+        return None;
+    }
+    let (x, y) = input.at();
+    *dirty = true;
+    match crate::library::tap(x, y).await {
+        crate::library::Action::Back => Some(Mode::Home),
+        crate::library::Action::Resume => Some(Mode::Game),
+        // The game screen comes up once it is loaded (`SHOW_UPLOADED_GAME`).
+        crate::library::Action::Started | crate::library::Action::None => None,
+    }
+}
+
+async fn library_frame(display: &mut Display, stale: &mut bool, dirty: &mut bool) {
+    if !core::mem::take(dirty) {
+        return tick().await;
+    }
+    if core::mem::take(stale) {
+        crate::library::refresh().await;
+    }
+    crate::library::draw(&mut canvas(&mut display.back_buffer()));
+    present(display).await;
+}

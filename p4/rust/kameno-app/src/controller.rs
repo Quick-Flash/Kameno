@@ -61,7 +61,7 @@ pub async fn run() {
     let beacon = async {
         let mut mfg = [0u8; 2 + frame_beacon::LEN];
         loop {
-            let b = crate::wifi_probe::BEACON.lock(|b| b.get());
+            let b = crate::wifi::BEACON.lock(|b| b.get());
             let (id, data) = mfg.split_at_mut(2);
             id.copy_from_slice(&frame_beacon::COMPANY_ID.to_le_bytes());
             data.copy_from_slice(&b.encode());

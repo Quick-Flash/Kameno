@@ -7,7 +7,7 @@
 //! internal SRAM instead of each keeping its own.
 //!
 //! Only the emulator task uses the region, for one machine at a time: a
-//! machine is dropped before the next one is placed (see `sd_probe`).
+//! machine is dropped before the next one is placed (see `games`).
 
 use core::cell::UnsafeCell;
 use core::mem::{MaybeUninit, align_of, size_of};

@@ -35,16 +35,16 @@ mod pc_profile;
 #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
 mod jit_code;
 mod protocol;
-mod screen_demo;
+mod ui;
 mod session;
-mod settings_screen;
 mod task_stats;
 mod tasks;
-mod sd_probe;
+mod card;
+mod games;
 mod update;
 mod upload;
 mod viewer;
-mod wifi_probe;
+mod wifi;
 
 use embassy_executor::Spawner;
 use log::info;
@@ -103,11 +103,12 @@ async fn boot(spawner: Spawner) {
     sched_probe::spawn(spawner);
     #[cfg(not(feature = "sched-probe"))]
     {
-        screen_demo::spawn(spawner);
-        sd_probe::spawn(spawner);
+        ui::spawn(spawner);
+        card::spawn(spawner);
+        games::spawn(spawner);
         chime::spawn(spawner);
         crate::task_stats::spawn(spawner, "protocol_task", protocol_task().unwrap());
-        wifi_probe::spawn(spawner);
+        wifi::spawn(spawner);
         #[cfg(feature = "bench")]
         crate::task_stats::spawn(spawner, "bench", bench::run().unwrap());
     }
@@ -215,7 +216,7 @@ async fn storage_task() {
 fn apply_settings() {
     use core::sync::atomic::Ordering::Relaxed;
     let cache = tasks::storage::get_cached_app_cache();
-    screen_demo::BRIGHTNESS.store(cache.global_settings.backlight, Relaxed);
+    ui::BRIGHTNESS.store(cache.global_settings.backlight, Relaxed);
     photo::SLIDE_SECONDS.store(u32::from(cache.hardware_settings.slide_seconds), Relaxed);
 }
 

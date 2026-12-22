@@ -438,7 +438,7 @@ pub async fn run(
     info!("gba: heap free {} KiB", platform::heap_stats().psram_free / 1024);
     RUNNING.store(true, Ordering::Release);
     if show {
-        crate::sd_probe::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+        crate::games::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
     }
 
     let mut pcm = [0i16; AUDIO_FRAME_SAMPLES];
@@ -501,11 +501,11 @@ pub async fn run(
     }
     loop {
         if let Some(name) = &save
-            && !crate::sd_probe::game_visible()
+            && !crate::games::game_visible()
         {
             saver.finish(&mut machine, name, &mut clock).await;
         }
-        if !crate::sd_probe::wait_for_game(output).await {
+        if !crate::games::wait_for_game(output).await {
             break;
         }
 
@@ -688,7 +688,7 @@ pub async fn run(
         if benchmark_limit == Some(frame.wrapping_add(1)) {
             info!("gba: benchmark finished after {} frames", frame.wrapping_add(1));
             output.pause();
-            crate::sd_probe::SHOW_LIBRARY.store(true, Ordering::Release);
+            crate::games::SHOW_LIBRARY.store(true, Ordering::Release);
             break;
         }
     }

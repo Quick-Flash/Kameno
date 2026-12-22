@@ -13,7 +13,7 @@ use embassy_time::{Duration, Timer};
 use log::{info, warn};
 use platform::wifi::{AccessPoint, LinkEvent, MAX_APS, Wifi};
 
-use crate::sd_probe::Summary;
+use crate::card::Summary;
 
 pub static STATUS: embassy_sync::blocking_mutex::Mutex<
     embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
@@ -88,11 +88,11 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(45);
 const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 
 pub fn spawn(spawner: Spawner) {
-    crate::task_stats::spawn(spawner, "wifi_probe", wifi_probe().unwrap());
+    crate::task_stats::spawn(spawner, "wifi", wifi_task().unwrap());
 }
 
 #[embassy_executor::task]
-async fn wifi_probe() {
+async fn wifi_task() {
     // SAFETY: the future holds only Send driver handles and plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     set_status(format_args!("Wi-Fi: starting C6 link..."));

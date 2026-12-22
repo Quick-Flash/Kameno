@@ -1,0 +1,98 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Home: the apps and the music card.
+
+use core::fmt::Write;
+use core::sync::atomic::Ordering::Relaxed;
+
+use frame_ui::screens::home::{self, App, Target};
+use frame_ui::touch::Event;
+use platform::board::{Display, FrameBuffer};
+
+use super::{Input, Mode};
+use crate::card::Summary;
+use crate::music::{Command, command};
+
+#[derive(Default)]
+pub struct Screen {
+    press: Option<Target>,
+    /// The player's state last drawn.
+    seen: u32,
+}
+
+impl Screen {
+    pub fn touch(&mut self, input: &Input, dirty: &mut bool) -> Option<Mode> {
+        match input.event {
+            Event::Down => {
+                let (music, playlists) = crate::music::now(|n| (n.music, n.playlists));
+                let model = home::Model { details: [""; 4], subtitle: "", music, title: "", playlist: "", playlists, pressed: None };
+                let (x, y) = input.at();
+                self.press = home::target(&model, x, y);
+                *dirty = true;
+            }
+            Event::Drag => *dirty |= self.press.take().is_some(),
+            Event::Tap => {
+                let target = self.press.take()?;
+                *dirty = true;
+                match target {
+                    Target::App(App::Photos) => return Some(Mode::Photo),
+                    Target::App(App::Games) => return Some(Mode::Library),
+                    Target::App(App::Scores) => return Some(Mode::Scores),
+                    Target::App(App::Recipes) => return Some(Mode::Recipes),
+                    Target::App(App::Settings) => return Some(Mode::Settings),
+                    Target::Music => return Some(Mode::Music),
+                    Target::PlayPause => command(Command::PlayPause),
+                    Target::Next => command(Command::Next),
+                    Target::Playlist => command(Command::NextPlaylist),
+                }
+            }
+            Event::DragEnd | Event::None => {}
+        }
+        None
+    }
+
+    pub async fn frame(&mut self, display: &mut Display, dirty: &mut bool) {
+        let changed = crate::music::CHANGED.load(Relaxed);
+        if core::mem::take(dirty) || changed != self.seen {
+            self.seen = changed;
+            draw(&mut display.back_buffer(), self.press);
+            super::present(display).await;
+        } else {
+            super::tick().await;
+        }
+    }
+}
+
+fn draw(fb: &mut FrameBuffer<'_>, pressed: Option<home::Target>) {
+    let wifi = crate::wifi::STATUS.lock(|s| *s.borrow());
+    let mut subtitle = Summary::new();
+    super::battery::write_level(&mut subtitle);
+    let _ = subtitle.write_str(wifi.as_str());
+    let photos = crate::photo::GALLERY.lock(|g| g.borrow().count);
+    let mut photo_line = Summary::new();
+    match photos {
+        0 => photo_line.set(format_args!("No photos yet")),
+        1 => photo_line.set(format_args!("1 photo")),
+        n => photo_line.set(format_args!("{n} photos")),
+    }
+    // Copied out of the player's lock: drawing takes milliseconds.
+    let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
+    let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+    let (music, playlists) = crate::music::now(|n| {
+        let _ = title.push_str(n.title);
+        let _ = playlist.push_str(n.playlist);
+        (n.music, n.playlists)
+    });
+    let model = home::Model {
+        details: [photo_line.as_str(), "Your library", "Step by step", "Board games"],
+        subtitle: subtitle.as_str(),
+        music,
+        title: &title,
+        playlist: &playlist,
+        playlists,
+        pressed,
+    };
+    home::draw(&mut super::canvas(fb), &model);
+}
