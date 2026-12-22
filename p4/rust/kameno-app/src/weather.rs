@@ -172,7 +172,7 @@ pub async fn keep() {
             .await;
             due = match result {
                 Ok(weather) => {
-                    info!("weather: {} F, {}, {} / {}", weather.now, weather.words(), weather.high, weather.low);
+                    info!("weather: {} F, {:?}, {} / {}", weather.now, weather.sky(), weather.high, weather.low);
                     LAST.lock(|l| l.set(Some((weather, uptime()))));
                     failed = false;
                     Some(uptime() + AGAIN)

@@ -118,8 +118,8 @@ network it has no time and shows no clock.
 
 Settings, "Weather on photos": type a town or ZIP code (or set
 `weather_place` with `protocol_ping.py TARGET settings weather_place=...`).
-The temperature (Fahrenheit), the sky and today's high and low then show
-beside the clock, renewed every 15 minutes. They come from
+A picture of the sky, the temperature (Fahrenheit) and today's high and low
+then show in the lower right corner, renewed every 15 minutes. They come from
 [Open-Meteo](https://open-meteo.com), over plain HTTP: the place goes to
 them unencrypted, and nothing is sent while no place is set.
 

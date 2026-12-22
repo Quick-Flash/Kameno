@@ -114,6 +114,9 @@ impl View {
     }
 }
 
+/// The first rows as stored: the bottom of the screen, turned.
+pub const BAND: usize = H - frame_ui::clock::TOP as usize;
+
 /// Fill `dst` with the gallery shifted by the output of `quantize_dx`
 /// (positive: dragged right,
 /// so the previous photo shows on the left). Returns false if there is no
@@ -126,13 +129,20 @@ impl View {
 /// rows land correctly except for a strip filled with the next row's
 /// start), then the copier tasks overwrite that strip, at most half the
 /// screen wide, from the other photo (or black if it is not loaded).
-pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform::dma::DmaCopier, rect: &mut Option<platform::dma::RectCopier>) -> bool {
+///
+/// `over` then draws on the first [`BAND`] rows, and only there. In a slide
+/// it runs while the DMA copies the other rows: after them, it would not
+/// fit in the frame.
+pub async fn compose(
+    dst: *mut u16, view: View, dx: i32, dma: &mut platform::dma::DmaCopier, rect: &mut Option<platform::dma::RectCopier>, over: impl Future<Output = ()>,
+) -> bool {
     let Some(cur) = view.current else { return false };
     // The caller snaps dx within ±W. Cache-line offsets make the DMA
     // fastest, while smaller steps reduce visible jumps during dragging.
     let s = dx.unsigned_abs() as usize;
     let k = W - s;
     let n = W * H;
+    let mut over = Some(over);
     let dst_u = dst as usize;
     if s != 0 && k != 0 {
         let regions = if dx < 0 {
@@ -141,17 +151,29 @@ pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform::dma
             view.prev.map(|prev| [(prev, k, 0, s), (cur, 0, s, k)])
         };
         if let (Some(copier), Some(regions)) = (rect.as_mut(), regions) {
-            let mut result = Ok(());
-            for (src, src_x, dst_x, width) in regions {
-                // SAFETY: these full-height regions fit in distinct pictures.
-                // Each copy completes before the next touches the destination.
-                result = unsafe {
-                    copier.copy_columns(dst, src as *const u16, (W as u32, H as u32), dst_x as u32, src_x as u32, width as u32)
-                }.await;
-                if result.is_err() {
-                    break;
+            let mut copy = async |from: usize, rows: usize| {
+                for (src, src_x, dst_x, width) in regions {
+                    // SAFETY: these regions fit in distinct pictures. Each
+                    // copy completes before the next touches the destination,
+                    // and `over` stays out of the rows copied beside it.
+                    unsafe {
+                        let (dst, src) = (dst.add(from * W), (src as *const u16).add(from * W));
+                        copier.copy_columns(dst, src, (W as u32, rows as u32), dst_x as u32, src_x as u32, width as u32).await?;
+                    }
                 }
-            }
+                Ok::<_, platform::board::EspError>(())
+            };
+            let result = match copy(0, BAND).await {
+                Ok(()) => {
+                    let over = async {
+                        if let Some(over) = over.take() {
+                            over.await;
+                        }
+                    };
+                    embassy_futures::join::join(copy(BAND, H - BAND), over).await.0
+                }
+                Err(e) => Err(e),
+            };
             match result {
                 Ok(()) => return true,
                 Err(e) => {
@@ -201,6 +223,9 @@ pub async fn compose(dst: *mut u16, view: View, dx: i32, dma: &mut platform::dma
         JOBS[1].send(Job { dst: dst_u, first: half, rows: H - half, strip }).await;
         DONE.receive().await;
         DONE.receive().await;
+    }
+    if let Some(over) = over {
+        over.await;
     }
     true
 }

@@ -13,6 +13,7 @@
 
 pub mod clock;
 pub mod screens;
+mod sky;
 pub mod weather;
 pub mod touch;
 pub mod widgets;

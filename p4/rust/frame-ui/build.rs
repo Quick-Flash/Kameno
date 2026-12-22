@@ -7,6 +7,9 @@
 
 use std::fmt::Write;
 
+/// The clock and temperature need only these characters.
+const DIGITS: &str = "0123456789:-";
+
 /// (name, file, pixel size)
 const FACES: &[(&str, &str, f32)] = &[
     ("SMALL", "NotoSans-Regular.ttf", 20.0),
@@ -14,6 +17,8 @@ const FACES: &[(&str, &str, f32)] = &[
     ("LABEL", "NotoSans-Bold.ttf", 26.0),
     ("TITLE", "NotoSans-Bold.ttf", 38.0),
     ("HUGE", "NotoSans-Bold.ttf", 60.0),
+    ("CLOCK", "Poppins-Medium.ttf", 76.0),
+    ("DATE", "Poppins-Medium.ttf", 27.0),
 ];
 
 fn main() {
@@ -28,6 +33,10 @@ fn main() {
         let mut glyphs = String::new();
         for c in 32u8..127 {
             let (m, coverage) = font.rasterize(c as char, *size);
+            if *name == "CLOCK" && !DIGITS.contains(c as char) {
+                glyphs.push_str("Glyph { offset: 0, w: 0, h: 0, x: 0, y: 0, advance: 0 },");
+                continue;
+            }
             write!(
                 glyphs,
                 "Glyph {{ offset: {}, w: {}, h: {}, x: {}, y: {}, advance: {} }},",

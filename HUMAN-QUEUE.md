@@ -20,8 +20,8 @@ What needs the user: hands, eyes or a decision. Updated 2026-12-21.
   right, and readable over your photos? It hides while the photo controls
   are up.
 - [ ] **Weather:** Settings, "Weather on photos", Change: type your town or
-  ZIP code, Save. The row names the place found; the weather joins the clock
-  within seconds.
+  ZIP code, Save. The row names the place found; the weather shows in the
+  lower right corner within seconds.
 - [ ] **SD card:** start without one; the photo screen asks for it. Put it
   in: photos come up within a few seconds, music shortly after.
 - [ ] **Touch, after the screens were reworked:** photos (swipe, tap for the
