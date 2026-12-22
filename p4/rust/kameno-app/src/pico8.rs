@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
+use embassy_sync::channel::Channel;
 use log::{info, warn};
 use platform::gfx::PsramBuf;
 use platform::offload;
@@ -136,7 +136,8 @@ pub async fn run(
         Err(message) => {
             warn!("pico8: cart did not start: {}", message.as_str());
             // SAFETY: this is the emulator task; no cart runs.
-            show_error(message, unsafe { Screen::new() }).await;
+            unsafe { clear_zoomed() };
+            show_error(message, Screen::new()).await;
             RUNNING.store(true, Ordering::Release);
             if show {
                 crate::games::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
@@ -178,9 +179,12 @@ pub async fn run(
     let autoplay_limit = AUTOPLAY_LIMIT.and_then(|limit| limit.parse::<u32>().ok());
     let mut cart_time = (0u64, 0u32);
     let mut collections = player.vm.heap.collections;
-    // SAFETY: this is the emulator task, and the last cart's screen task was
+    // SAFETY: this is the emulator task, and the last cart's screens were
     // waited for.
-    let mut idle_screen = Some(unsafe { Screen::new() });
+    unsafe { clear_zoomed() };
+    for _ in 0..SCREENS {
+        SCREEN_IDLE.send(Screen::new()).await;
+    }
     let mut stats = (0u32, 0u64, 0u32);
     let mut skipped_screens = 0u32;
     let mut total_skipped_screens = 0u32;
@@ -238,11 +242,18 @@ pub async fn run(
         player = moved.0;
         if let Err(message) = result.0 {
             warn!("pico8: {}", message.as_str());
-            let screen = match idle_screen.take() {
-                Some(screen) => screen,
-                None => SCREEN_DONE.wait().await,
-            };
-            idle_screen = Some(show_error(message, screen).await);
+            // With all of them here, none is being drawn.
+            let mut screens = [const { None }; SCREENS];
+            for screen in &mut screens {
+                *screen = Some(SCREEN_IDLE.receive().await);
+            }
+            let mut message = Some(message);
+            for mut screen in screens.into_iter().flatten() {
+                if let Some(message) = message.take() {
+                    screen = show_error(message, screen).await;
+                }
+                SCREEN_IDLE.send(screen).await;
+            }
             while crate::games::wait_for_game(output).await {
                 embassy_time::Timer::after_millis(100).await;
             }
@@ -259,11 +270,12 @@ pub async fn run(
             );
         }
         collections = player.vm.heap.collections;
-        // The screen task zooms this frame while the next one runs; if it is
-        // still busy, this frame is not shown.
-        if let Some(mut screen) = idle_screen.take().or_else(|| SCREEN_DONE.try_take()) {
+        // The screen task zooms this frame while the next one runs. Frames
+        // that catch up after a slow one come faster than it draws: one can
+        // wait, and with one waiting already this frame is not shown.
+        if let Ok(mut screen) = SCREEN_IDLE.try_receive() {
             screen.capture(&player.vm.machine);
-            SCREEN_JOB.signal(screen);
+            SCREEN_JOB.send(screen).await;
         } else {
             skipped_screens += 1;
             total_skipped_screens += 1;
@@ -352,8 +364,8 @@ pub async fn run(
         saver.finish(&mut player.vm.machine, name).await;
     }
     // The interpreter's values are dropped on the lane that used them last.
-    if idle_screen.is_none() {
-        drop(SCREEN_DONE.wait().await);
+    for _ in 0..SCREENS {
+        drop(SCREEN_IDLE.receive().await);
     }
     info!(
         "pico8: frame accounting after {} frames: {} missed screen handoffs, {} picture-slot drops, {} pictures published, queue peak {}",
@@ -373,29 +385,26 @@ pub async fn run(
 pub struct Screen {
     rows: [[u8; 64]; WIDTH],
     colors: [u16; 16],
-    /// Internal RAM to zoom rows in.
-    zoomed: &'static mut ZoomedRows,
 }
 
 /// Rows of the picture, each pixel ZOOM wide.
 type ZoomedRows = [[u32; SIDE as usize / 2]; ZOOMED_ROWS];
 const ZOOMED_ROWS: usize = 16;
 
+/// Make the session region [`ZoomedRows`], for [`draw_screen`].
+///
+/// # Safety
+/// The caller is the emulator task, and no [`Screen`] is being drawn.
+unsafe fn clear_zoomed() {
+    // SAFETY: PICO-8 has no other use for the region.
+    unsafe { crate::session::slot::<ZoomedRows>().write_bytes(0, 1) };
+}
+
 impl Screen {
-    /// # Safety
-    /// The caller is the emulator task, and the last `Screen` is gone.
-    unsafe fn new() -> Box<Self> {
-        // SAFETY: PICO-8 has no other use for the region, and numbers may
-        // hold any bits once written.
-        let zoomed = unsafe {
-            let zoomed = crate::session::slot::<ZoomedRows>();
-            zoomed.write_bytes(0, 1);
-            (*zoomed).assume_init_mut()
-        };
+    fn new() -> Box<Self> {
         Box::new(Screen {
             rows: [[0; 64]; WIDTH],
             colors: [0; 16],
-            zoomed,
         })
     }
 
@@ -409,8 +418,9 @@ impl Screen {
 
 /// Frames travel to the screen task, which zooms them on whichever core
 /// the cart is not using, and come back for the next one.
-static SCREEN_JOB: Signal<CriticalSectionRawMutex, Box<Screen>> = Signal::new();
-static SCREEN_DONE: Signal<CriticalSectionRawMutex, Box<Screen>> = Signal::new();
+static SCREEN_JOB: Channel<CriticalSectionRawMutex, Box<Screen>, SCREENS> = Channel::new();
+static SCREEN_IDLE: Channel<CriticalSectionRawMutex, Box<Screen>, SCREENS> = Channel::new();
+const SCREENS: usize = 2;
 
 pub fn spawn_screen_task(spawner: embassy_executor::Spawner) {
     crate::task_stats::spawn(spawner, "pico8_screen", screen_task().unwrap());
@@ -421,29 +431,32 @@ async fn screen_task() {
     // SAFETY: the job owns its data and the task holds no core-local driver.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     loop {
-        let mut screen = SCREEN_JOB.wait().await;
-        draw_screen(&mut screen).await;
-        SCREEN_DONE.signal(screen);
+        let screen = SCREEN_JOB.receive().await;
+        draw_screen(&screen).await;
+        SCREEN_IDLE.send(screen).await;
     }
 }
 
 /// Draw the screen into a free picture, each pixel a ZOOM x ZOOM block. The
 /// picture is larger than the caches the running cart shares with this core,
 /// so the DMA writes it, from a few zoomed rows at a time.
-async fn draw_screen(screen: &mut Screen) {
+async fn draw_screen(screen: &Screen) {
     const WORDS_PER_PIXEL: usize = ZOOM / 2;
     let Some(mut drawing) = PICTURES.take_free() else {
         PICTURE_SLOT_DROPS.fetch_add(1, Ordering::Relaxed);
         return;
     };
     let Ok(mut dma) = platform::dma::DmaCopier::new() else { return };
+    // SAFETY: `clear_zoomed` was called, and one screen is drawn at a time: by
+    // the screen task, or by `show_error` with every screen back.
+    let zoomed = unsafe { (*crate::session::slot::<ZoomedRows>()).assume_init_mut() };
     let colors = screen.colors.map(|c| u32::from(c) * 0x0001_0001);
     let bands = drawing
         .image
         .pixel_pairs_mut()
         .chunks_exact_mut(size_of::<ZoomedRows>() / 4 * ZOOM);
     for (band, rows) in bands.zip(screen.rows.chunks_exact(ZOOMED_ROWS)) {
-        for (out, row) in screen.zoomed.iter_mut().zip(rows) {
+        for (out, row) in zoomed.iter_mut().zip(rows) {
             for (words, &pair) in out
                 .as_chunks_mut::<{ 2 * WORDS_PER_PIXEL }>()
                 .0
@@ -462,7 +475,7 @@ async fn draw_screen(screen: &mut Screen) {
         unsafe {
             dma.repeat_rows(
                 band.as_mut_ptr().cast(),
-                screen.zoomed.as_ptr().cast(),
+                zoomed.as_ptr().cast(),
                 size_of::<ZoomedRows>(),
                 SIDE as usize * 2,
                 ZOOM,
@@ -535,7 +548,7 @@ impl Saver {
 /// Show an error the way PICO-8 does: text on a blank screen. The machine
 /// is large, so it is drawn on the deep-stack lane.
 async fn show_error(message: alloc::string::String, mut screen: Box<Screen>) -> Box<Screen> {
-    let mut screen = offload::run_on(&offload::DEEP, move || {
+    let screen = offload::run_on(&offload::DEEP, move || {
         let mut machine = kameno_pico8::Machine::new(&Cart::empty());
         machine.cls(0);
         for (row, line) in message.as_bytes().chunks(31).enumerate() {
@@ -545,7 +558,7 @@ async fn show_error(message: alloc::string::String, mut screen: Box<Screen>) -> 
         screen
     })
     .await;
-    draw_screen(&mut screen).await;
+    draw_screen(&screen).await;
     FRAMES.fetch_add(1, Ordering::Relaxed);
     screen
 }
