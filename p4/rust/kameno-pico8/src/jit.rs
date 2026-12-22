@@ -306,10 +306,12 @@ impl Jit {
             let function = crate::api::native(name)? as usize as u32;
             *address = place(&|t| t.quick_routine(which, function, if gives == ANY { 0 } else { i32::from(gives) }, characters, call))?;
         }
+        let put = place(&|t| t.put_routine(seen))?;
         Some(Routines {
             named: place(&|t| t.named_routine(seen))?,
-            put: place(&|t| t.put_routine(seen))?,
+            put,
             global: place(&|t| t.global_routine(seen))?,
+            set_global: place(&|t| t.set_global_routine(put))?,
             equal: place(&|t| t.equal_routine())?,
             table: place(&|t| t.table_routine())?,
             item: place(&|t| t.item_routine(seen))?,
@@ -443,6 +445,8 @@ struct Routines {
     give: u32,
     /// [`Translator::global_routine`]
     global: u32,
+    /// [`Translator::set_global_routine`]
+    set_global: u32,
     /// [`Translator::equal_routine`]
     equal: u32,
     /// [`Translator::table_routine`]
@@ -785,9 +789,12 @@ impl<'a> Translator<'a> {
 
     /// T0 and T1 = the global with the name at `SITE`.
     fn global_routine(&mut self, seen: u32) {
-        let (fail, missing) = (self.asm.label(), self.asm.label());
-        self.asm.emit(rv::lw(T4, A1, TABLES));
-        self.asm.addi_any(T4, T4, self.layout.globals as i32, T0);
+        let (fail, missing, moved) = (self.asm.label(), self.asm.label(), self.asm.label());
+        self.known_global(moved);
+        self.asm.emit(rv::lw(T0, T1, 0));
+        self.asm.emit(rv::lw(T1, T1, 4));
+        self.asm.emit(rv::jalr(ZERO, LINK, 0));
+        self.asm.bind(moved);
         self.found(offset_of!(Site, hint), seen, missing, fail);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(missing);
@@ -795,6 +802,45 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(fail);
         self.fail(0);
+    }
+
+    /// The global with the name at `SITE` = the value at address `COUNT`.
+    fn set_global_routine(&mut self, put: u32) {
+        let other = self.asm.label();
+        self.known_global(other);
+        self.asm.emit(rv::lw(T2, T1, 0));
+        self.asm.emit(rv::lw(T0, COUNT, 0));
+        self.asm.emit(rv::lw(T3, COUNT, 4));
+        self.asm.emit(rv::lw(SPARE, T4, self.layout.table_watched));
+        self.asm.branch(Cond::Eq, T2, ZERO, other);
+        self.asm.branch(Cond::Eq, T0, ZERO, other);
+        self.asm.branch(Cond::Ne, SPARE, ZERO, other);
+        self.asm.emit(rv::sw(T0, T1, 0));
+        self.asm.emit(rv::sw(T3, T1, 4));
+        self.asm.emit(rv::jalr(ZERO, LINK, 0));
+        self.asm.bind(other);
+        self.asm.li(T0, tag::TABLE);
+        self.asm.li(T4, self.layout.globals / self.layout.table_size as u32);
+        self.asm.near(ZERO, put);
+    }
+
+    /// T4 = the table of globals, T1 = where the one with the name at `SITE`
+    /// was last time; goes to `moved` if that may not be so now. Nothing
+    /// runs as often as this: no jumps on the way.
+    fn known_global(&mut self, moved: Label) {
+        let layout = self.layout;
+        let hint = offset_of!(Site, hint) as i32;
+        self.asm.emit(rv::lw(T4, A1, TABLES));
+        self.asm.addi_any(T4, T4, layout.globals as i32, T0);
+        self.asm.emit(rv::lw(T2, SITE, hint + layout.hint_keys));
+        self.asm.emit(rv::lw(T0, T4, layout.table_keys_id));
+        self.asm.emit(rv::lw(T1, SITE, hint + layout.hint_at));
+        self.asm.emit(rv::lw(T3, T4, layout.table_values + layout.vec_len));
+        self.asm.branch(Cond::Ne, T0, T2, moved);
+        self.asm.emit(rv::lw(T2, T4, layout.table_values + layout.vec_ptr));
+        self.asm.branch(Cond::Geu, T1, T3, moved);
+        self.asm.emit(rv::slli(T1, T1, 3));
+        self.asm.emit(rv::add(T1, T1, T2));
     }
 
     /// T0 and T1 = the value of the name at `SITE` in the table at T4; goes
@@ -1887,7 +1933,8 @@ impl<'a> Translator<'a> {
             return true;
         }
         let divides = matches!(op, BinOp::Div | BinOp::IDiv | BinOp::Mod);
-        if !is_quick(op) && !divides {
+        let shifts = matches!(op, BinOp::Shl | BinOp::Shr | BinOp::Lshr);
+        if !is_quick(op) && !divides && !shifts {
             return false;
         }
         self.need_number(left);
@@ -1898,6 +1945,19 @@ impl<'a> Translator<'a> {
             let leave = self.leave();
             self.asm.branch(Cond::Eq, T2, ZERO, leave);
             self.divide(op, dst);
+            return true;
+        }
+        if shifts {
+            let leave = self.leave();
+            self.asm.emit(rv::srai(T2, T2, 16));
+            self.asm.li(T0, 32);
+            self.asm.branch(Cond::Geu, T2, T0, leave);
+            self.asm.emit(match op {
+                BinOp::Shl => rv::sll(T1, T1, T2),
+                BinOp::Shr => rv::sra(T1, T1, T2),
+                _ => rv::srl(T1, T1, T2),
+            });
+            self.store_number(dst, T1);
             return true;
         }
         self.arithmetic(op, dst)
@@ -2089,9 +2149,7 @@ impl<'a> Translator<'a> {
             Op::SetGlobal { key, src } => {
                 self.site(key);
                 self.asm.addi_any(COUNT, A0, i32::from(src) * 8, T0);
-                self.asm.li(T0, tag::TABLE);
-                self.asm.li(T4, self.layout.globals / self.layout.table_size as u32);
-                self.asm.near(LINK, self.routines.put);
+                self.asm.near(LINK, self.routines.set_global);
             }
             Op::GetField { dst, object, key } => {
                 self.named(object, key);

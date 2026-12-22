@@ -565,7 +565,7 @@ fn short_ways_agree() {
          for i=1,#ns do for j=1,#ns do\n\
          local a,b=ns[i],ns[j]\n\
          p(min(a,b),max(a,b),mids(a,b,2),mids(3,a,b),band(a,b),bor(a,b),bxor(a,b),mget(a,b),sget(a,b),fget(a,b),ord('hello',b))\n\
-         p(shl(a,b),shr(a,b),lshr(a,b),sub('hello',b,b),sub('hello',a,b),sub('',b,b))\n\
+         p(a<<b,a>>b,a>>>b,shl(a,b),shr(a,b),lshr(a,b),sub('hello',b,b),sub('hello',a,b),sub('',b,b))\n\
          if b!=0 then p(a/b,a\\b,a%b) end\n\
          end\n\
          local a=ns[i] p(flr(a),ceil(a),abs(a),sgn(a),fget(a),a/7,a\\7,a%7,a/-3,a%-3)\n\
