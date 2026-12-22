@@ -21,7 +21,7 @@ use crate::fix::Fix;
 use crate::lexer::BinOp;
 use crate::machine::Machine;
 use crate::operators::arith;
-use crate::value::{CellId, Closure, FuncId, Heap, Table, TableId, ThreadId, Value, is_object};
+use crate::value::{CellId, Closure, FuncId, Heap, TableId, ThreadId, Value, is_object};
 
 pub use crate::operators::{
     append_string, logical_shift_right, shift_left, shift_right, to_number,
@@ -142,7 +142,7 @@ pub struct Vm {
 impl Vm {
     pub fn new(machine: Machine) -> Self {
         let mut heap = Heap::default();
-        let globals = heap.new_table(Table::default());
+        let globals = heap.table_with_capacity(0, 0);
         Vm {
             heap,
             globals,
@@ -164,7 +164,7 @@ impl Vm {
     /// Compile and run a parsed chunk.
     pub fn run_main(&mut self, main: Rc<Proto>) -> Result<()> {
         let function =
-            compile(&main).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
+            compile(&main, &mut self.heap).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
         let closure = self.heap.new_closure(Closure {
             function,
             upvalues: Vec::new(),
@@ -176,7 +176,7 @@ impl Vm {
     /// finished; if not, `continue_main` goes on.
     pub fn start_main(&mut self, main: Rc<Proto>) -> Result<bool> {
         let function =
-            compile(&main).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
+            compile(&main, &mut self.heap).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
         let closure = self.heap.new_closure(Closure {
             function,
             upvalues: Vec::new(),
@@ -229,7 +229,7 @@ impl Vm {
     /// Call a global function with no arguments if it exists; returns
     /// whether it did.
     pub fn call_global(&mut self, name: &[u8]) -> Result<bool> {
-        let function = self.heap.table(self.globals).get_str(name);
+        let function = self.global(name);
         if matches!(function, Value::Nil) {
             return Ok(false);
         }
@@ -246,11 +246,15 @@ impl Vm {
     }
 
     pub fn global(&self, name: &[u8]) -> Value {
-        self.heap.table(self.globals).get_str(name)
+        match self.heap.find_string(name) {
+            Some(name) => self.heap.table(self.globals).get(&Value::Str(name)),
+            None => Value::Nil,
+        }
     }
 
     pub fn set_global(&mut self, name: &[u8], value: Value) {
-        self.heap.table_mut(self.globals).set_str(name, value);
+        let name = self.heap.text(name);
+        self.heap.table_mut(self.globals).set(name, value);
     }
 
     pub fn register(&mut self, name: &str, function: NativeFn) {
@@ -358,7 +362,7 @@ impl Vm {
     pub fn opt_num(&self, args: Args, i: usize) -> Option<Fix> {
         match self.arg_ref(args, i)? {
             Value::Num(n) => Some(*n),
-            Value::Str(s) => core::str::from_utf8(s).ok().and_then(Fix::parse),
+            Value::Str(_) => to_number(&self.heap, self.arg_ref(args, i)?),
             Value::Bool(b) => Some(if *b { Fix::ONE } else { Fix::ZERO }),
             _ => None,
         }
@@ -382,6 +386,11 @@ impl Vm {
     pub fn ret(&mut self, value: Value) -> Result<usize> {
         self.stack.push(value);
         Ok(1)
+    }
+
+    pub fn ret_text(&mut self, bytes: &[u8]) -> Result<usize> {
+        let text = self.heap.text(bytes);
+        self.ret(text)
     }
 
     pub fn ret_num(&mut self, value: Fix) -> Result<usize> {
@@ -595,12 +604,49 @@ impl Vm {
         };
         let mut function = frame.function.clone();
         let mut closure = frame.closure;
+        // The running closure's cells: its list never changes, and the frame
+        // keeps the closure alive.
+        let mut upvalues = self.heap.closure(closure).upvalues.as_ptr();
         let mut base = frame.base;
         let mut pc = frame.pc;
+        // SAFETY of both: the stack holds the running frame's registers
+        // whole (`push_frame` and `adjust_results` see to it, and a native
+        // leaves the stack no shorter), and `compile` counts every register
+        // an instruction names here into `Function::registers`.
         macro_rules! reg {
+            ($r:expr) => {{
+                let at = base + usize::from($r);
+                debug_assert!(at < self.stack.len());
+                &*unsafe { self.stack.get_unchecked(at) }
+            }};
+        }
+        macro_rules! set {
             ($r:expr) => {
-                self.stack[base + usize::from($r)]
+                *{
+                    let at = base + usize::from($r);
+                    debug_assert!(at < self.stack.len());
+                    unsafe { self.stack.get_unchecked_mut(at) }
+                }
             };
+        }
+        macro_rules! upvalue {
+            ($index:expr) => {{
+                debug_assert!(usize::from($index) < self.heap.closure(closure).upvalues.len());
+                // SAFETY: `Op::Closure` makes one cell for each capture, and
+                // the compiler numbers upvalues by capture.
+                unsafe { *upvalues.add(usize::from($index)) }
+            }};
+        }
+        macro_rules! arithmetic {
+            ($op:expr, $method:ident, $dst:expr, $left:expr, $right:expr) => {{
+                if let (Value::Num(a), Value::Num(b)) = (reg!($left), $right) {
+                    let number = a.$method(*b);
+                    set!($dst).set_num(number);
+                } else {
+                    let (a, b) = (*reg!($left), $right.clone());
+                    set!($dst) = check!(self.binary($op, a, b));
+                }
+            }};
         }
         macro_rules! fail {
             ($e:expr) => {{
@@ -623,106 +669,107 @@ impl Vm {
                 };
                 function = frame.function.clone();
                 closure = frame.closure;
+                upvalues = self.heap.closure(closure).upvalues.as_ptr();
                 base = frame.base;
                 pc = frame.pc;
             }};
         }
         loop {
-            let op = function.code[pc];
+            debug_assert!(pc < function.code.len());
+            // SAFETY: jumps land on instructions, and the last is a return.
+            let op = unsafe { *function.code.get_unchecked(pc) };
             pc += 1;
             match op {
-                Op::Move { dst, src } => reg!(dst) = reg!(src).clone(),
+                Op::Move { dst, src } => set!(dst) = *reg!(src),
                 Op::LoadNil { dst, count } => {
                     for i in 0..count {
-                        reg!(dst + i) = Value::Nil;
+                        set!(dst + i) = Value::Nil;
                     }
                 }
-                Op::LoadBool { dst, value } => reg!(dst) = Value::Bool(value),
-                Op::LoadNumber { dst, value } => reg!(dst) = Value::Num(value),
+                Op::LoadBool { dst, value } => set!(dst) = Value::Bool(value),
+                Op::LoadNumber { dst, value } => set!(dst) = Value::Num(value),
                 Op::LoadConst { dst, index } => {
-                    reg!(dst) = function.constants[usize::from(index)].clone()
+                    set!(dst) = function.constants[usize::from(index)].clone()
                 }
                 Op::NewCell { slot } => {
-                    let value = core::mem::take(&mut reg!(slot));
-                    reg!(slot) = Value::Cell(self.heap.new_cell(value));
+                    let value = core::mem::take(&mut set!(slot));
+                    set!(slot) = Value::Cell(self.heap.new_cell(value));
                 }
                 Op::GetCell { dst, slot } => {
-                    reg!(dst) = match &reg!(slot) {
+                    set!(dst) = match reg!(slot) {
                         Value::Cell(cell) => self.heap.cell(*cell).clone(),
                         other => other.clone(),
                     };
                 }
                 Op::SetCell { slot, src } => {
-                    let value = reg!(src).clone();
+                    let value = *reg!(src);
                     let cell = self.cell_at(base + usize::from(slot));
                     *self.heap.cell_mut(cell) = value;
                 }
                 Op::GetUpvalue { dst, index } => {
-                    let cell = self.heap.closure(closure).upvalues[usize::from(index)];
-                    reg!(dst) = self.heap.cell(cell).clone();
+                    let cell = upvalue!(index);
+                    set!(dst) = self.heap.cell(cell).clone();
                 }
                 Op::SetUpvalue { index, src } => {
-                    let cell = self.heap.closure(closure).upvalues[usize::from(index)];
-                    *self.heap.cell_mut(cell) = reg!(src).clone();
+                    let cell = upvalue!(index);
+                    *self.heap.cell_mut(cell) = *reg!(src);
                 }
                 Op::GetGlobal { dst, key } => {
-                    let hint = &function.entry_hints[pc - 1];
-                    reg!(dst) = self
-                        .heap
-                        .table(self.globals)
-                        .get_hinted(&function.keys[usize::from(key)], hint);
+                    let site = &function.sites[usize::from(key)];
+                    let globals = self.heap.table(self.globals);
+                    set!(dst) = globals.get_hinted(site.key, &site.hint);
                 }
                 Op::SetGlobal { key, src } => {
-                    let value = reg!(src).clone();
-                    let hint = &function.entry_hints[pc - 1];
-                    self.heap.table_mut(self.globals).set_hinted(
-                        &function.keys[usize::from(key)],
-                        value,
-                        hint,
-                    );
+                    let value = *reg!(src);
+                    let site = &function.sites[usize::from(key)];
+                    let globals = self.heap.table_mut(self.globals);
+                    globals.set_hinted(site.key, value, &site.hint);
                 }
                 Op::GetField { dst, object, key } => {
-                    let key = &function.keys[usize::from(key)];
+                    let site = &function.sites[usize::from(key)];
                     // A field of a table without a metatable needs no call.
-                    let fast = match &reg!(object) {
+                    let fast = match reg!(object) {
                         Value::Table(t) => {
                             let table = self.heap.table(*t);
-                            let value = table.get_hinted(key, &function.entry_hints[pc - 1]);
+                            let value = table.get_hinted(site.key, &site.hint);
                             (!matches!(value, Value::Nil) || table.meta.is_none()).then_some(value)
                         }
                         _ => None,
                     };
-                    reg!(dst) = match fast {
+                    set!(dst) = match fast {
                         Some(value) => value,
                         None => {
-                            let object = reg!(object).clone();
+                            let object = *reg!(object);
                             check!(
-                                self.index_str(&object, key)
-                                    .map_err(|e| field_error(e, key))
+                                self.index_site(&object, site)
+                                    .map_err(|e| field_error(e, self.heap.string(site.key)))
                             )
                         }
                     };
                 }
                 Op::SetField { object, key, src } => {
-                    let key = &function.keys[usize::from(key)];
-                    let value = reg!(src).clone();
-                    match &reg!(object) {
-                        Value::Table(t) if self.heap.table(*t).meta.is_none() => {
-                            self.heap.table_mut(*t).set_hinted(
-                                key,
-                                value,
-                                &function.entry_hints[pc - 1],
-                            );
+                    let site = &function.sites[usize::from(key)];
+                    let value = *reg!(src);
+                    let stored = match *reg!(object) {
+                        Value::Table(t) => {
+                            let table = self.heap.table_mut(t);
+                            if table.meta.is_none() {
+                                table.set_hinted(site.key, value, &site.hint);
+                                true
+                            } else {
+                                // `__newindex` is for keys without a value.
+                                table.replace_hinted(site.key, value, &site.hint)
+                            }
                         }
-                        _ => {
-                            let object = reg!(object).clone();
-                            check!(self.set_index(object, key.value(), value));
-                        }
+                        _ => false,
+                    };
+                    if !stored {
+                        check!(self.set_index(*reg!(object), Value::Str(site.key), value));
                     }
                 }
                 Op::GetIndex { dst, object, index } => {
                     // An array item of a table without a metatable.
-                    let fast = match (&reg!(object), &reg!(index)) {
+                    let fast = match (reg!(object), reg!(index)) {
                         (Value::Table(t), Value::Num(n)) if n.0 & 0xffff == 0 && n.0 > 0 => {
                             let table = self.heap.table(*t);
                             match table.array.get((n.0 >> 16) as usize - 1) {
@@ -736,18 +783,27 @@ impl Vm {
                         }
                         _ => None,
                     };
-                    reg!(dst) = match fast {
+                    set!(dst) = match fast {
                         Some(value) => value,
                         None => {
-                            let (object, index) = (reg!(object).clone(), reg!(index).clone());
+                            let (object, index) = (*reg!(object), *reg!(index));
                             check!(self.index(&object, &index))
                         }
                     };
                 }
                 Op::SetIndex { object, index, src } => {
-                    let (object, index, value) =
-                        (reg!(object).clone(), reg!(index).clone(), reg!(src).clone());
-                    check!(self.set_index(object, index, value));
+                    let value = *reg!(src);
+                    let stored = match (reg!(object), reg!(index)) {
+                        (Value::Table(t), Value::Num(n)) => {
+                            let (t, n) = (*t, *n);
+                            self.heap.table_mut(t).replace_item(n, value)
+                        }
+                        _ => false,
+                    };
+                    if !stored {
+                        let (object, index) = (*reg!(object), *reg!(index));
+                        check!(self.set_index(object, index, value));
+                    }
                 }
                 Op::Binary {
                     op,
@@ -755,19 +811,19 @@ impl Vm {
                     left,
                     right,
                 } => {
-                    if let (Value::Num(a), Value::Num(b)) = (&reg!(left), &reg!(right))
+                    if let (Value::Num(a), Value::Num(b)) = (reg!(left), reg!(right))
                         && let Some(number) = quick_arith(op, *a, *b)
                     {
-                        reg!(dst).set_num(number);
+                        set!(dst).set_num(number);
                         continue;
                     }
-                    if let (Value::Num(a), Value::Num(b)) = (&reg!(left), &reg!(right))
+                    if let (Value::Num(a), Value::Num(b)) = (reg!(left), reg!(right))
                         && let Some(truth) = quick_compare(op, *a, *b)
                     {
-                        reg!(dst) = Value::Bool(truth);
+                        set!(dst) = Value::Bool(truth);
                         continue;
                     }
-                    let fast = match (&reg!(left), &reg!(right)) {
+                    let fast = match (reg!(left), reg!(right)) {
                         (Value::Num(a), Value::Num(b)) => arith(op, *a, *b),
                         // Equality needs a metamethod only for two different tables.
                         (a, b)
@@ -779,10 +835,10 @@ impl Vm {
                         }
                         _ => None,
                     };
-                    reg!(dst) = match fast {
+                    set!(dst) = match fast {
                         Some(value) => value,
                         None => {
-                            let (a, b) = (reg!(left).clone(), reg!(right).clone());
+                            let (a, b) = (*reg!(left), *reg!(right));
                             check!(self.binary(op, a, b))
                         }
                     };
@@ -793,32 +849,50 @@ impl Vm {
                     left,
                     right,
                 } => {
-                    if let Value::Num(a) = &reg!(left) {
+                    if let Value::Num(a) = reg!(left) {
                         let a = *a;
                         if let Some(number) = quick_arith(op, a, right) {
-                            reg!(dst).set_num(number);
+                            set!(dst).set_num(number);
                             continue;
                         }
                         if let Some(truth) = quick_compare(op, a, right) {
-                            reg!(dst) = Value::Bool(truth);
+                            set!(dst) = Value::Bool(truth);
                             continue;
                         }
                     }
-                    let fast = match &reg!(left) {
+                    let fast = match reg!(left) {
                         Value::Num(a) => arith(op, *a, right),
                         _ => None,
                     };
-                    reg!(dst) = match fast {
+                    set!(dst) = match fast {
                         Some(value) => value,
                         None => {
-                            let a = reg!(left).clone();
+                            let a = *reg!(left);
                             check!(self.binary(op, a, Value::Num(right)))
                         }
                     };
                 }
+                Op::Add { dst, left, right } => {
+                    arithmetic!(BinOp::Add, add, dst, left, reg!(right))
+                }
+                Op::Sub { dst, left, right } => {
+                    arithmetic!(BinOp::Sub, sub, dst, left, reg!(right))
+                }
+                Op::Mul { dst, left, right } => {
+                    arithmetic!(BinOp::Mul, mul, dst, left, reg!(right))
+                }
+                Op::AddNumber { dst, left, right } => {
+                    arithmetic!(BinOp::Add, add, dst, left, &Value::Num(right))
+                }
+                Op::SubNumber { dst, left, right } => {
+                    arithmetic!(BinOp::Sub, sub, dst, left, &Value::Num(right))
+                }
+                Op::MulNumber { dst, left, right } => {
+                    arithmetic!(BinOp::Mul, mul, dst, left, &Value::Num(right))
+                }
                 Op::Unary { op, dst, src } => {
-                    let value = reg!(src).clone();
-                    reg!(dst) = check!(self.unary(op, value));
+                    let value = *reg!(src);
+                    set!(dst) = check!(self.unary(op, value));
                 }
                 Op::Jump { target } => pc = target as usize,
                 Op::CompareJump {
@@ -826,10 +900,16 @@ impl Vm {
                     left,
                     right,
                     when,
+                    outcomes,
                     target,
                 } => {
-                    let truth = match (&reg!(left), &reg!(right)) {
-                        (Value::Num(a), Value::Num(b)) => quick_compare(op, *a, *b),
+                    let truth = match (reg!(left), reg!(right)) {
+                        (Value::Num(a), Value::Num(b)) => {
+                            if outcomes >> order(*a, *b) & 1 != 0 {
+                                pc = target as usize;
+                            }
+                            continue;
+                        }
                         (a, b)
                             if matches!(op, BinOp::Eq | BinOp::Ne)
                                 && !(matches!((a, b), (Value::Table(_), Value::Table(_)))
@@ -842,7 +922,7 @@ impl Vm {
                     let truth = match truth {
                         Some(truth) => truth,
                         None => {
-                            let (a, b) = (reg!(left).clone(), reg!(right).clone());
+                            let (a, b) = (*reg!(left), *reg!(right));
                             check!(self.binary(op, a, b)).truthy()
                         }
                     };
@@ -855,21 +935,18 @@ impl Vm {
                     left,
                     right,
                     when,
+                    outcomes,
                     target,
                 } => {
                     let right = function.numbers[usize::from(right)];
-                    let truth = match &reg!(left) {
-                        Value::Num(a) => quick_compare(op, *a, right),
-                        _ => None,
-                    };
-                    let truth = match truth {
-                        Some(truth) => truth,
-                        None => {
-                            let a = reg!(left).clone();
-                            check!(self.binary(op, a, Value::Num(right))).truthy()
+                    if let Value::Num(a) = reg!(left) {
+                        if outcomes >> order(*a, right) & 1 != 0 {
+                            pc = target as usize;
                         }
-                    };
-                    if truth == when {
+                        continue;
+                    }
+                    let a = *reg!(left);
+                    if check!(self.binary(op, a, Value::Num(right))).truthy() == when {
                         pc = target as usize;
                     }
                 }
@@ -888,10 +965,10 @@ impl Vm {
                     object,
                     key,
                 } => {
-                    let object = reg!(object).clone();
-                    let method = check!(self.index_str(&object, &function.keys[usize::from(key)]));
-                    reg!(at + 1) = object;
-                    reg!(at) = method;
+                    let object = *reg!(object);
+                    let method = check!(self.index_site(&object, &function.sites[usize::from(key)]));
+                    set!(at + 1) = object;
+                    set!(at) = method;
                 }
                 Op::Call {
                     base: at,
@@ -959,7 +1036,7 @@ impl Vm {
                             other => {
                                 let handler = self.metamethod(&other, b"__call");
                                 if matches!(handler, Value::Nil) {
-                                    fail!(call_error(&other, &function, pc, register));
+                                    fail!(call_error(&self.heap, &other, &function, pc, register));
                                 }
                                 self.stack.truncate(at + 1 + args);
                                 self.stack[at] = handler;
@@ -1001,23 +1078,23 @@ impl Vm {
                     function: index,
                 } => {
                     let proto = function.functions[usize::from(index)].clone();
-                    let mut upvalues = self.heap.upvalue_list();
+                    let mut list = self.heap.upvalue_list();
                     for capture in &proto.captures {
-                        upvalues.push(match *capture {
+                        list.push(match *capture {
                             Capture::Local(slot) => self.cell_at(base + usize::from(slot)),
                             Capture::Upvalue(i) => {
-                                self.heap.closure(closure).upvalues[usize::from(i)]
+                                upvalue!(i)
                             }
                         });
                     }
-                    reg!(dst) = Value::Function(self.heap.new_closure(Closure {
+                    set!(dst) = Value::Function(self.heap.new_closure(Closure {
                         function: proto,
-                        upvalues,
+                        upvalues: list,
                     }));
                     self.collect_if_needed();
                 }
                 Op::NewTable { dst, array, hash } => {
-                    reg!(dst) = Value::Table(
+                    set!(dst) = Value::Table(
                         self.heap
                             .table_with_capacity(usize::from(array), usize::from(hash)),
                     );
@@ -1035,7 +1112,7 @@ impl Vm {
                     } else {
                         usize::from(count)
                     };
-                    let Value::Table(t) = reg!(table) else {
+                    let Value::Table(t) = *reg!(table) else {
                         unreachable!("SetList on a new table")
                     };
                     for i in 0..count {
@@ -1075,7 +1152,7 @@ impl Vm {
                         .zip(["initial value", "limit", "step"])
                         .enumerate()
                     {
-                        *number = match to_number(&reg!(at + i as u16)) {
+                        *number = match to_number(&self.heap, reg!(at + i as u16)) {
                             Some(n) => n,
                             None => fail!(Error::new(format!("'for' {what} must be a number"))),
                         };
@@ -1084,9 +1161,9 @@ impl Vm {
                     if step == Fix::ZERO {
                         fail!(Error::new("'for' step is zero"));
                     }
-                    reg!(at) = Value::Num(start);
-                    reg!(at + 1) = Value::Num(limit);
-                    reg!(at + 2) = Value::Num(step);
+                    set!(at) = Value::Num(start);
+                    set!(at + 1) = Value::Num(limit);
+                    set!(at + 2) = Value::Num(step);
                     if if step.0 > 0 {
                         start > limit
                     } else {
@@ -1097,7 +1174,7 @@ impl Vm {
                 }
                 Op::ForLoop { base: at, body } => {
                     let (Value::Num(index), Value::Num(limit), Value::Num(step)) =
-                        (&reg!(at), &reg!(at + 1), &reg!(at + 2))
+                        (reg!(at), reg!(at + 1), reg!(at + 2))
                     else {
                         unreachable!("ForPrep checked the loop numbers")
                     };
@@ -1109,16 +1186,16 @@ impl Vm {
                         next >= i64::from(limit.0)
                     };
                     if more {
-                        reg!(at).set_num(Fix(next as i32));
+                        set!(at).set_num(Fix(next as i32));
                         pc = body as usize;
                     }
                 }
                 Op::ForTest { base: at, exit } => {
-                    let control = reg!(at + 3).clone();
+                    let control = *reg!(at + 3);
                     if matches!(control, Value::Nil) {
                         pc = exit as usize;
                     } else {
-                        reg!(at + 2) = control;
+                        set!(at + 2) = control;
                     }
                 }
             }
@@ -1257,14 +1334,17 @@ impl Vm {
 #[inline(always)]
 fn quick_arith(op: BinOp, a: Fix, b: Fix) -> Option<Fix> {
     Some(match op {
-        BinOp::Add => a.add(b),
-        BinOp::Sub => a.sub(b),
-        BinOp::Mul => a.mul(b),
         BinOp::BAnd => Fix(a.0 & b.0),
         BinOp::BOr => Fix(a.0 | b.0),
         BinOp::BXor => Fix(a.0 ^ b.0),
         _ => return None,
     })
+}
+
+/// 0 if `a` is less than `b`, 1 if equal, 2 if greater.
+#[inline(always)]
+fn order(a: Fix, b: Fix) -> u8 {
+    u8::from(a.0 >= b.0) + u8::from(a.0 > b.0)
 }
 
 #[inline(always)]
@@ -1282,7 +1362,7 @@ fn quick_compare(op: BinOp, a: Fix, b: Fix) -> Option<bool> {
 
 /// "attempt to call a nil value (global 'f')": name what the call's
 /// function register was loaded from.
-fn call_error(callee: &Value, function: &Function, pc: usize, register: usize) -> Error {
+fn call_error(heap: &Heap, callee: &Value, function: &Function, pc: usize, register: usize) -> Error {
     let mut message = format!("attempt to call a {} value", callee.type_name());
     let loaded = function.code[..pc.saturating_sub(1)]
         .iter()
@@ -1296,7 +1376,7 @@ fn call_error(callee: &Value, function: &Function, pc: usize, register: usize) -
     if let Some((kind, key)) = loaded {
         message.push_str(&format!(
             " ({kind} '{}')",
-            String::from_utf8_lossy(&function.keys[usize::from(key)])
+            String::from_utf8_lossy(heap.string(function.sites[usize::from(key)].key))
         ));
     }
     Error::new(message)

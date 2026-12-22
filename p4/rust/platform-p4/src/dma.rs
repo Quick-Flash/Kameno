@@ -301,6 +301,31 @@ impl Lease {
         true
     }
 
+    /// Queue each `row`-byte row of the `n` bytes at `src`, `times` times in
+    /// a row. False if that is no job for the DMA in one batch.
+    ///
+    /// # Safety
+    ///
+    /// As [`DmaCopier::repeat_rows`].
+    unsafe fn push_repeated(&mut self, dst: *mut u8, src: *const u8, n: usize, row: usize, times: usize) -> bool {
+        let Some(engine) = self.engine.as_mut() else { return false };
+        let rows = n / row;
+        if !(dst as usize | row).is_multiple_of(LINE) || row > CHUNK || rows * times > MAX_DESC {
+            return false;
+        }
+        // SAFETY of both: as in `push`; the destination is whole lines.
+        unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(dst, n * times)) }.invalidate();
+        unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(src, n)) }.writeback();
+        for i in 0..rows * times {
+            // SAFETY: inside the two ranges.
+            let (d, s) = unsafe { (dst.add(i * row), src.add(i / times * row).cast_mut()) };
+            engine.rx_chain.0.add(d, row);
+            engine.tx_chain.0.add(s, row);
+        }
+        self.queued += n * times;
+        true
+    }
+
     /// Start whatever is queued. False if the DMA refused it.
     fn start(&mut self) -> bool {
         if self.queued == 0 {
@@ -471,6 +496,30 @@ impl DmaCopier {
         // unspecified state, which this overwrites).
         unsafe { core::ptr::copy_nonoverlapping(src, dst, n) };
         Ok(())
+    }
+
+    /// Write each `row`-byte row of the `n` bytes at `src`, `times` times in
+    /// a row, to `dst`: zoom a picture whose rows are zoomed already.
+    ///
+    /// # Safety
+    ///
+    /// `src` must be valid for `n` bytes, whole rows, and `dst` for `times`
+    /// as many; they must not overlap, and stay untouched until the future
+    /// completes, which it must.
+    pub async unsafe fn repeat_rows(&mut self, dst: *mut u8, src: *const u8, n: usize, row: usize, times: usize) {
+        if dma_range(dst as usize, n * times)
+            && dma_range(src as usize, n)
+            && let Some(mut lease) = Lease::acquire()
+            // SAFETY: per the caller's contract.
+            && unsafe { lease.push_repeated(dst, src, n, row, times) }
+            && lease.run().await
+        {
+            return;
+        }
+        for i in 0..n / row * times {
+            // SAFETY: per the caller's contract.
+            unsafe { core::ptr::copy_nonoverlapping(src.add(i / times * row), dst.add(i * row), row) };
+        }
     }
 }
 

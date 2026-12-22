@@ -16,7 +16,7 @@ use crate::lexer::BinOp;
 pub type Slot = u16;
 
 /// A name or constant key (P8SCII bytes) with its hash.
-pub type Name = crate::value::Key;
+pub type Name = Rc<[u8]>;
 
 #[derive(Debug)]
 pub enum Expr {

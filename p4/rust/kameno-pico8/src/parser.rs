@@ -234,17 +234,16 @@ const UNARY_PRECEDENCE: u8 = 12;
 
 impl Parser {
     fn intern(&mut self, name: &str) -> Name {
-        self.intern_bytes(name.chars().map(|c| c as u8).collect())
+        self.intern_bytes(name.chars().map(|c| c as u8).collect::<Vec<u8>>().into())
     }
 
-    fn intern_bytes(&mut self, bytes: Rc<[u8]>) -> Name {
+    fn intern_bytes(&mut self, bytes: Name) -> Name {
         let hash = crate::value::hash_bytes(&bytes);
-        if let Some(name) = self.names.find(hash, |n| **n.bytes() == *bytes) {
+        if let Some(name) = self.names.find(hash, |n| **n == *bytes) {
             return name.clone();
         }
-        let name = Name::new(bytes);
-        self.names.insert_unique(hash, name.clone(), |n| n.hash());
-        name
+        self.names.insert_unique(hash, bytes.clone(), |n| crate::value::hash_bytes(n));
+        bytes
     }
 
     fn peek(&self) -> &Token {

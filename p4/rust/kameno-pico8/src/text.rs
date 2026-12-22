@@ -173,6 +173,17 @@ impl Machine {
             style.stripey && (style.wide && column & 1 != 0 || style.tall && row & 1 != 0)
         };
         let filled = style.solid || style.invert;
+        if !filled && !style.wide && !style.tall && !style.underline {
+            // Plain text: only the lit pixels.
+            for (row, &bits) in (0..).zip(glyph) {
+                let mut bits = bits;
+                while bits != 0 {
+                    self.plot(x + bits.trailing_zeros() as i32, y + row, color);
+                    bits &= bits - 1;
+                }
+            }
+            return;
+        }
         let background = self.draw_color(style.background);
         // A filled cell has its padding at the left and top.
         let from = if filled && style.border { -1 } else { 0 };

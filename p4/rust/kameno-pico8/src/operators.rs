@@ -10,19 +10,20 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ast::UnOp;
+use crate::compile::Site;
 use crate::fix::Fix;
 use crate::lexer::BinOp;
-use crate::value::{Key, Value, hash_bytes};
+use crate::value::{Heap, NEWINDEX, Value};
 use crate::vm::{Result, Vm};
-
-const INDEX: u64 = hash_bytes(b"__index");
-const NEWINDEX: u64 = hash_bytes(b"__newindex");
 
 impl Vm {
     pub fn metamethod(&self, value: &Value, name: &[u8]) -> Value {
         match value {
             Value::Table(t) => match self.heap.table(*t).meta {
-                Some(meta) => self.heap.table(meta).get_str(name),
+                Some(meta) => match self.heap.find_string(name) {
+                    Some(name) => self.heap.table(meta).get(&Value::Str(name)),
+                    None => Value::Nil,
+                },
                 None => Value::Nil,
             },
             _ => Value::Nil,
@@ -30,9 +31,6 @@ impl Vm {
     }
 
     pub fn index(&mut self, object: &Value, key: &Value) -> Result<Value> {
-        if let Value::Str(name) = key {
-            return self.index_hashed(object, name, hash_bytes(name));
-        }
         let mut current = object.clone();
         for _ in 0..64 {
             let Value::Table(t) = current else {
@@ -44,7 +42,7 @@ impl Vm {
                 return Ok(value);
             }
             let Some(meta) = table.meta else { return Ok(Value::Nil) };
-            match self.heap.table(meta).get_hashed(INDEX, b"__index") {
+            match self.heap.table(meta).index_handler() {
                 Value::Nil => return Ok(Value::Nil),
                 handler @ (Value::Function(_) | Value::Native(_)) => return self.call_one(handler, &[Value::Table(t), key.clone()]),
                 next => current = next,
@@ -53,26 +51,24 @@ impl Vm {
         Err(self.error("'__index' chain too long"))
     }
 
-    pub fn index_str(&mut self, object: &Value, name: &Key) -> Result<Value> {
-        self.index_hashed(object, name, name.hash())
-    }
-
-    /// Index by a string whose hash is known.
-    fn index_hashed(&mut self, object: &Value, name: &[u8], hash: u64) -> Result<Value> {
-        let mut current = object.clone();
+    /// Index by a name in code.
+    pub fn index_site(&mut self, object: &Value, site: &Site) -> Result<Value> {
+        let mut current = *object;
+        let mut hint = &site.hint;
         for _ in 0..64 {
             let Value::Table(t) = current else {
-                return self.index_fallback(&current, &Value::str(name));
+                return self.index_fallback(&current, &Value::Str(site.key));
             };
             let table = self.heap.table(t);
-            let value = table.get_hashed(hash, name);
+            let value = table.get_hinted(site.key, hint);
+            hint = &site.inherited;
             if !matches!(value, Value::Nil) {
                 return Ok(value);
             }
             let Some(meta) = table.meta else { return Ok(Value::Nil) };
-            match self.heap.table(meta).get_hashed(INDEX, b"__index") {
+            match self.heap.table(meta).index_handler() {
                 Value::Nil => return Ok(Value::Nil),
-                handler @ (Value::Function(_) | Value::Native(_)) => return self.call_one(handler, &[Value::Table(t), Value::str(name)]),
+                handler @ (Value::Function(_) | Value::Native(_)) => return self.call_one(handler, &[Value::Table(t), Value::Str(site.key)]),
                 next => current = next,
             }
         }
@@ -81,11 +77,12 @@ impl Vm {
 
     /// Indexing a non-table: a string gives the character at a position,
     /// as newer PICO-8 versions allow.
-    fn index_fallback(&self, object: &Value, key: &Value) -> Result<Value> {
+    fn index_fallback(&mut self, object: &Value, key: &Value) -> Result<Value> {
         match (object, key) {
             (Value::Str(s), Value::Num(n)) => {
                 let i = n.floor();
-                Ok(usize::try_from(i - 1).ok().and_then(|i| s.get(i)).map_or(Value::Nil, |&c| Value::str(&[c])))
+                let byte = usize::try_from(i - 1).ok().and_then(|i| self.heap.string(*s).get(i).copied());
+                Ok(byte.map_or(Value::Nil, |c| self.heap.text(&[c])))
             }
             (Value::Str(_), _) => Ok(Value::Nil),
             _ => Err(self.error(format!("attempt to index a {} value", object.type_name()))),
@@ -102,7 +99,7 @@ impl Vm {
             if let Some(meta) = table.meta
                 && matches!(table.get(&key), Value::Nil)
             {
-                match self.heap.table(meta).get_hashed(NEWINDEX, b"__newindex") {
+                match self.heap.table(meta).get(&Value::Str(NEWINDEX)) {
                     Value::Nil => {}
                     handler @ (Value::Function(_) | Value::Native(_)) => {
                         self.call_function(handler, &[Value::Table(t), key, value])?;
@@ -138,7 +135,7 @@ impl Vm {
             _ => {}
         }
         // Strings that hold numbers take part in arithmetic.
-        if let (Some(x), Some(y)) = (to_number(&a), to_number(&b))
+        if let (Some(x), Some(y)) = (to_number(&self.heap, &a), to_number(&self.heap, &b))
             && let Some(result) = arith(op, x, y)
         {
             return Ok(result);
@@ -170,7 +167,7 @@ impl Vm {
             handler = self.metamethod(&b, event);
         }
         if matches!(handler, Value::Nil) {
-            let culprit = if to_number(&a).is_none() { &a } else { &b };
+            let culprit = if to_number(&self.heap, &a).is_none() { &a } else { &b };
             return Err(self.error(format!("attempt to perform arithmetic on a {} value", culprit.type_name())));
         }
         self.call_one(handler, &[a, b])
@@ -206,6 +203,7 @@ impl Vm {
                 }
             }
             (Value::Str(x), Value::Str(y)) => {
+                let (x, y) = (self.heap.string(*x), self.heap.string(*y));
                 if strict {
                     x < y
                 } else {
@@ -229,8 +227,8 @@ impl Vm {
 
     fn concat(&mut self, a: Value, b: Value) -> Result<Value> {
         let mut text = Vec::new();
-        if append_string(&mut text, &a) && append_string(&mut text, &b) {
-            return Ok(Value::Str(text.into()));
+        if append_string(&mut text, &self.heap, &a) && append_string(&mut text, &self.heap, &b) {
+            return Ok(self.heap.text(&text));
         }
         let mut handler = self.metamethod(&a, b"__concat");
         if matches!(handler, Value::Nil) {
@@ -248,7 +246,7 @@ impl Vm {
             (UnOp::Not, _) => Value::Bool(!value.truthy()),
             (UnOp::Neg, Value::Num(n)) => Value::Num(n.neg()),
             (UnOp::BNot, Value::Num(n)) => Value::Num(Fix(!n.0)),
-            (UnOp::Len, Value::Str(s)) => Value::num(s.len() as i32),
+            (UnOp::Len, Value::Str(s)) => Value::num(self.heap.string(*s).len() as i32),
             (UnOp::Len, Value::Table(t)) => {
                 let handler = self.metamethod(&value, b"__len");
                 if matches!(handler, Value::Nil) {
@@ -260,11 +258,11 @@ impl Vm {
             (UnOp::Peek, _) => Value::num(i32::from(self.machine.peek(self.address(&value)))),
             (UnOp::Peek2, _) => Value::num(i32::from(self.machine.peek2(self.address(&value)) as i16)),
             (UnOp::Peek4, _) => Value::Num(Fix(self.machine.peek4(self.address(&value)) as i32)),
-            (UnOp::Neg, _) => match to_number(&value) {
+            (UnOp::Neg, _) => match to_number(&self.heap, &value) {
                 Some(n) => Value::Num(n.neg()),
                 None => self.arith_metamethod(b"__unm", value.clone(), value)?,
             },
-            (UnOp::BNot, _) => match to_number(&value) {
+            (UnOp::BNot, _) => match to_number(&self.heap, &value) {
                 Some(n) => Value::Num(Fix(!n.0)),
                 None => return Err(self.error(format!("attempt to perform bitwise operation on a {} value", value.type_name()))),
             },
@@ -273,7 +271,7 @@ impl Vm {
     }
 
     fn address(&self, value: &Value) -> u32 {
-        to_number(value).map_or(0, |n| n.floor() as u32)
+        to_number(&self.heap, value).map_or(0, |n| n.floor() as u32)
     }
 }
 
@@ -331,18 +329,18 @@ pub fn logical_shift_right(x: i32, n: i32) -> i32 {
     }
 }
 
-pub fn to_number(value: &Value) -> Option<Fix> {
+pub fn to_number(heap: &Heap, value: &Value) -> Option<Fix> {
     match value {
         Value::Num(n) => Some(*n),
-        Value::Str(s) => core::str::from_utf8(s).ok().and_then(Fix::parse),
+        Value::Str(s) => core::str::from_utf8(heap.string(*s)).ok().and_then(Fix::parse),
         _ => None,
     }
 }
 
 /// Append a string or number's text; false for other values.
-pub fn append_string(out: &mut Vec<u8>, value: &Value) -> bool {
+pub fn append_string(out: &mut Vec<u8>, heap: &Heap, value: &Value) -> bool {
     match value {
-        Value::Str(s) => out.extend_from_slice(s),
+        Value::Str(s) => out.extend_from_slice(heap.string(*s)),
         Value::Num(n) => {
             let mut text = String::new();
             n.format(&mut text);

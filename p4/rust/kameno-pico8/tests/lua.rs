@@ -11,7 +11,7 @@ fn run(code: &str) -> String {
     let cart = Cart::from_p8(&format!("__lua__\n{code}\n")).unwrap();
     let player = Player::new(cart).unwrap_or_else(|e| panic!("{e}"));
     match player.vm.global(b"r") {
-        Value::Str(s) => String::from_utf8_lossy(&s).into_owned(),
+        Value::Str(s) => String::from_utf8_lossy(player.vm.heap.string(s)).into_owned(),
         other => format!("{other:?}"),
     }
 }
@@ -180,7 +180,7 @@ fn glyph_names_and_glued_numbers() {
     let player = Player::new(cart).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(player.vm.global(b"r").type_name(), "string");
     let Value::Str(r) = player.vm.global(b"r") else { panic!() };
-    assert_eq!(&*r, b"577123130.5");
+    assert_eq!(player.vm.heap.string(r), b"577123130.5");
 }
 
 #[test]

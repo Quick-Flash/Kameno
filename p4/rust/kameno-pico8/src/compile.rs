@@ -11,14 +11,13 @@
 //! "all of them": the values run up to the frame's dynamic top.
 
 use alloc::rc::Rc;
-use core::cell::Cell;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::ast::{Binding, Block, Capture, Expr, Name, Proto, Stmt, TableItem, Target, UnOp};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
-use crate::value::Value;
+use crate::value::{Heap, Hint, StrId, Value};
 
 /// "As many as there are" for argument, result and value counts.
 pub const MULTI: u16 = u16::MAX;
@@ -50,12 +49,20 @@ pub enum Op {
     Binary { op: BinOp, dst: Reg, left: Reg, right: Reg },
     /// A binary operator with a number constant on the right.
     BinaryNumber { op: BinOp, dst: Reg, left: Reg, right: Fix },
+    /// The most common binary operators, without a second dispatch.
+    Add { dst: Reg, left: Reg, right: Reg },
+    Sub { dst: Reg, left: Reg, right: Reg },
+    Mul { dst: Reg, left: Reg, right: Reg },
+    AddNumber { dst: Reg, left: Reg, right: Fix },
+    SubNumber { dst: Reg, left: Reg, right: Fix },
+    MulNumber { dst: Reg, left: Reg, right: Fix },
     Unary { op: UnOp, dst: Reg, src: Reg },
     Jump { target: u32 },
-    /// Compare two registers and jump if the result is `when`.
-    CompareJump { op: BinOp, left: Reg, right: Reg, when: bool, target: u32 },
+    /// Compare two registers and jump if the result is `when`. For numbers
+    /// `outcomes` says it all: see [`outcomes`].
+    CompareJump { op: BinOp, left: Reg, right: Reg, when: bool, outcomes: u8, target: u32 },
     /// Compare a register with number `numbers[right]`, likewise.
-    CompareNumberJump { op: BinOp, left: Reg, right: u16, when: bool, target: u32 },
+    CompareNumberJump { op: BinOp, left: Reg, right: u16, when: bool, outcomes: u8, target: u32 },
     JumpIf { cond: Reg, target: u32 },
     JumpIfNot { cond: Reg, target: u32 },
     /// Call `base` with `args` arguments after it; `results` values replace
@@ -79,6 +86,80 @@ pub enum Op {
     ForTest { base: Reg, exit: u32 },
 }
 
+/// Which orders of two numbers make a comparison's result `when`: bit 0
+/// less, bit 1 equal, bit 2 greater.
+fn outcomes(op: BinOp, when: bool) -> u8 {
+    let holds = match op {
+        BinOp::Lt => 0b001,
+        BinOp::Le => 0b011,
+        BinOp::Eq => 0b010,
+        BinOp::Ne => 0b101,
+        BinOp::Ge => 0b110,
+        BinOp::Gt => 0b100,
+        _ => unreachable!("a comparison"),
+    };
+    if when { holds } else { holds ^ 0b111 }
+}
+
+impl Op {
+    fn binary(op: BinOp, dst: Reg, left: Reg, right: Reg) -> Op {
+        match op {
+            BinOp::Add => Op::Add { dst, left, right },
+            BinOp::Sub => Op::Sub { dst, left, right },
+            BinOp::Mul => Op::Mul { dst, left, right },
+            _ => Op::Binary { op, dst, left, right },
+        }
+    }
+
+    fn binary_number(op: BinOp, dst: Reg, left: Reg, right: Fix) -> Op {
+        match op {
+            BinOp::Add => Op::AddNumber { dst, left, right },
+            BinOp::Sub => Op::SubNumber { dst, left, right },
+            BinOp::Mul => Op::MulNumber { dst, left, right },
+            _ => Op::BinaryNumber { op, dst, left, right },
+        }
+    }
+
+    /// The highest register the interpreter reaches without a bounds check
+    /// for this instruction.
+    fn highest(&self) -> Reg {
+        match *self {
+            Op::Jump { .. } | Op::Return { .. } | Op::Vararg { .. } | Op::Call { .. } => 0,
+            Op::Move { dst, src } | Op::Unary { dst, src, .. } => dst.max(src),
+            Op::LoadNil { dst, count } => dst + count,
+            Op::LoadBool { dst, .. }
+            | Op::LoadNumber { dst, .. }
+            | Op::LoadConst { dst, .. }
+            | Op::GetUpvalue { dst, .. }
+            | Op::GetGlobal { dst, .. }
+            | Op::Closure { dst, .. }
+            | Op::NewTable { dst, .. } => dst,
+            Op::NewCell { slot } => slot,
+            Op::GetCell { dst, slot } => dst.max(slot),
+            Op::SetCell { slot, src } => slot.max(src),
+            Op::SetUpvalue { src, .. } | Op::SetGlobal { src, .. } => src,
+            Op::GetField { dst, object, .. } => dst.max(object),
+            Op::SetField { object, src, .. } => object.max(src),
+            Op::GetIndex { dst, object, index } => dst.max(object).max(index),
+            Op::SetIndex { object, index, src } => object.max(index).max(src),
+            Op::Binary { dst, left, right, .. }
+            | Op::Add { dst, left, right }
+            | Op::Sub { dst, left, right }
+            | Op::Mul { dst, left, right } => dst.max(left).max(right),
+            Op::BinaryNumber { dst, left, .. }
+            | Op::AddNumber { dst, left, .. }
+            | Op::SubNumber { dst, left, .. }
+            | Op::MulNumber { dst, left, .. } => dst.max(left),
+            Op::CompareJump { left, right, .. } => left.max(right),
+            Op::CompareNumberJump { left, .. } => left,
+            Op::JumpIf { cond, .. } | Op::JumpIfNot { cond, .. } => cond,
+            Op::Method { base, object, .. } => object.max(base + 1),
+            Op::SetList { table, .. } => table,
+            Op::ForPrep { base, .. } | Op::ForLoop { base, .. } | Op::ForTest { base, .. } => base + 3,
+        }
+    }
+}
+
 /// A compiled function.
 #[derive(Debug)]
 pub struct Function {
@@ -89,7 +170,8 @@ pub struct Function {
     pub constants: Vec<Value>,
     /// Number constants of comparisons.
     pub numbers: Vec<Fix>,
-    pub keys: Vec<Name>,
+    /// The names globals, fields and methods are accessed by.
+    pub sites: Vec<Site>,
     pub functions: Vec<Rc<Function>>,
     pub captures: Vec<Capture>,
     pub params: u16,
@@ -98,10 +180,16 @@ pub struct Function {
     pub param_cells: Vec<Reg>,
     /// Registers a frame needs.
     pub registers: u16,
-    /// Per instruction, the table entry its field or global was last found
-    /// at (an inline cache: objects built alike keep fields in the same
-    /// places).
-    pub entry_hints: Vec<Cell<u32>>,
+}
+
+/// An access by name in code, and where it last found the name.
+#[derive(Debug)]
+pub struct Site {
+    pub key: StrId,
+    /// In the table itself.
+    pub hint: Hint,
+    /// In a table its metatable leads to.
+    pub inherited: Hint,
 }
 
 #[derive(Debug)]
@@ -110,8 +198,8 @@ pub struct CompileError {
     pub message: &'static str,
 }
 
-pub fn compile(proto: &Proto) -> Result<Rc<Function>, CompileError> {
-    let mut compiler = Compiler::new(proto);
+pub fn compile(proto: &Proto, heap: &mut Heap) -> Result<Rc<Function>, CompileError> {
+    let mut compiler = Compiler::new(proto, heap);
     compiler.block(&proto.body)?;
     compiler.emit(Op::Return { base: 0, count: 0 });
     if let Some(pending) = compiler.gotos.first() {
@@ -131,13 +219,14 @@ struct Loop {
     breaks: Vec<usize>,
 }
 
-struct Compiler {
+struct Compiler<'a> {
+    heap: &'a mut Heap,
     code: Vec<Op>,
     lines: Vec<u32>,
     line: u32,
     constants: Vec<Value>,
     numbers: Vec<Fix>,
-    keys: Vec<Name>,
+    sites: Vec<Site>,
     functions: Vec<Rc<Function>>,
     /// First free temporary register, and the most used.
     top: Reg,
@@ -147,16 +236,17 @@ struct Compiler {
     depth: usize,
 }
 
-impl Compiler {
-    fn new(proto: &Proto) -> Self {
+impl<'a> Compiler<'a> {
+    fn new(proto: &Proto, heap: &'a mut Heap) -> Self {
         let top = proto.slots as Reg;
         Compiler {
+            heap,
             code: Vec::new(),
             lines: Vec::new(),
             line: 0,
             constants: Vec::new(),
             numbers: Vec::new(),
-            keys: Vec::new(),
+            sites: Vec::new(),
             functions: Vec::new(),
             top,
             max: top,
@@ -172,14 +262,14 @@ impl Compiler {
             lines: self.lines,
             constants: self.constants,
             numbers: self.numbers,
-            keys: self.keys,
+            sites: self.sites,
             functions: self.functions,
             captures: proto.captures.clone(),
             params: proto.params.len() as u16,
             vararg: proto.vararg,
             param_cells: proto.params.iter().filter(|b| b.captured).map(|b| b.slot).collect(),
-            registers: self.max + 1,
-            entry_hints: self.code.iter().map(|_| Cell::new(0)).collect(),
+            // The interpreter relies on this to skip bounds checks.
+            registers: self.code.iter().map(Op::highest).fold(self.max, Reg::max) + 1,
             code: self.code,
         }
     }
@@ -227,12 +317,15 @@ impl Compiler {
         (self.constants.len() - 1) as u16
     }
 
+    fn text(&mut self, bytes: &[u8]) -> u16 {
+        let text = Value::Str(self.heap.pin(bytes));
+        self.constant(text)
+    }
+
     fn key(&mut self, name: &Name) -> u16 {
-        if let Some(i) = self.keys.iter().position(|k| k.bytes() == name.bytes()) {
-            return i as u16;
-        }
-        self.keys.push(name.clone());
-        (self.keys.len() - 1) as u16
+        let name = self.heap.pin(name);
+        self.sites.push(Site { key: name, hint: Hint::default(), inherited: Hint::default() });
+        (self.sites.len() - 1) as u16
     }
 
     // ---- Statements ------------------------------------------------------------
@@ -516,11 +609,11 @@ impl Compiler {
         let combine = |c: &mut Self, dst: Reg, current: Reg| -> Result<(), CompileError> {
             match value {
                 Expr::Number(n) => {
-                    c.emit(Op::BinaryNumber { op, dst, left: current, right: *n });
+                    c.emit(Op::binary_number(op, dst, current, *n));
                 }
                 _ => {
                     let right = c.any(value)?;
-                    c.emit(Op::Binary { op, dst, left: current, right });
+                    c.emit(Op::binary(op, dst, current, right));
                 }
             }
             Ok(())
@@ -641,11 +734,11 @@ impl Compiler {
                         (self.numbers.len() - 1) as u16
                     }
                 };
-                self.emit(Op::CompareNumberJump { op, left, right, when, target: 0 })
+                self.emit(Op::CompareNumberJump { op, left, right, when, outcomes: outcomes(op, when), target: 0 })
             }
             b => {
                 let right = self.any(b)?;
-                self.emit(Op::CompareJump { op, left, right, when, target: 0 })
+                self.emit(Op::CompareJump { op, left, right, when, outcomes: outcomes(op, when), target: 0 })
             }
         };
         self.top = top;
@@ -682,7 +775,7 @@ impl Compiler {
                 self.emit(Op::LoadNumber { dst, value: *n });
             }
             Expr::Str(s) => {
-                let index = self.constant(Value::Str(s.clone()));
+                let index = self.text(s);
                 self.emit(Op::LoadConst { dst, index });
             }
             Expr::Vararg => {
@@ -740,11 +833,11 @@ impl Compiler {
                 let left = self.any(a)?;
                 match &**b {
                     Expr::Number(n) => {
-                        self.emit(Op::BinaryNumber { op: *op, dst, left, right: *n });
+                        self.emit(Op::binary_number(*op, dst, left, *n));
                     }
                     b => {
                         let right = self.any(b)?;
-                        self.emit(Op::Binary { op: *op, dst, left, right });
+                        self.emit(Op::binary(*op, dst, left, right));
                     }
                 }
             }
@@ -867,7 +960,7 @@ impl Compiler {
     }
 
     fn closure(&mut self, proto: &Rc<Proto>, dst: Reg) -> Result<(), CompileError> {
-        let function = compile(proto)?;
+        let function = compile(proto, self.heap)?;
         self.functions.push(function);
         let index = (self.functions.len() - 1) as u16;
         self.emit(Op::Closure { dst, function: index });

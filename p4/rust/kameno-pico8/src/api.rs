@@ -182,14 +182,14 @@ pub fn register(vm: &mut Vm) {
 /// unwinds to `Player::frame`.
 fn run(vm: &mut Vm, args: Args) -> Result<usize> {
     let mut parameter = Vec::new();
-    append_string(&mut parameter, &vm.arg(args, 0));
+    append_string(&mut parameter, &vm.heap, &vm.arg(args, 0));
     vm.parameter = parameter;
     vm.restart = true;
     Err(vm.error("run"))
 }
 
 fn extcmd(vm: &mut Vm, args: Args) -> Result<usize> {
-    if matches!(vm.arg_ref(args, 0), Some(Value::Str(s)) if &**s == b"reset") {
+    if matches!(vm.arg_ref(args, 0), Some(Value::Str(s)) if vm.heap.string(*s) == b"reset") {
         return run(vm, Args { base: args.base, len: 0 });
     }
     Ok(0)
@@ -340,7 +340,7 @@ fn inext(vm: &mut Vm, args: Args) -> Result<usize> {
 
 fn select(vm: &mut Vm, args: Args) -> Result<usize> {
     let rest = args.len.saturating_sub(1);
-    if matches!(vm.arg_ref(args, 0), Some(Value::Str(s)) if &**s == b"#") {
+    if matches!(vm.arg_ref(args, 0), Some(Value::Str(s)) if vm.heap.string(*s) == b"#") {
         return vm.ret(Value::num(rest as i32));
     }
     let n = vm.int(args, 0);
@@ -371,7 +371,8 @@ fn pack(vm: &mut Vm, args: Args) -> Result<usize> {
         let value = vm.arg(args, i);
         vm.heap.table_mut(id).set(Value::num(i as i32 + 1), value);
     }
-    vm.heap.table_mut(id).set_str(b"n", Value::num(args.len as i32));
+    let n = vm.heap.text(b"n");
+    vm.heap.table_mut(id).set(n, Value::num(args.len as i32));
     vm.ret(Value::Table(id))
 }
 
@@ -410,7 +411,7 @@ fn rawequal(vm: &mut Vm, args: Args) -> Result<usize> {
 fn rawlen(vm: &mut Vm, args: Args) -> Result<usize> {
     let len = match vm.arg(args, 0) {
         Value::Table(t) => vm.heap.table(t).len(),
-        Value::Str(s) => s.len(),
+        Value::Str(s) => vm.heap.string(s).len(),
         _ => 0,
     };
     vm.ret(Value::num(len as i32))
@@ -418,13 +419,13 @@ fn rawlen(vm: &mut Vm, args: Args) -> Result<usize> {
 
 fn type_of(vm: &mut Vm, args: Args) -> Result<usize> {
     let name = vm.arg(args, 0).type_name();
-    vm.ret(Value::str(name.as_bytes()))
+    vm.ret_text(name.as_bytes())
 }
 
 fn assert(vm: &mut Vm, args: Args) -> Result<usize> {
     if !vm.arg(args, 0).truthy() {
         let mut message = Vec::new();
-        if !append_string(&mut message, &vm.arg(args, 1)) {
+        if !append_string(&mut message, &vm.heap, &vm.arg(args, 1)) {
             message.extend_from_slice(b"assertion failed!");
         }
         return Err(vm.error(String::from_utf8_lossy(&message)));
@@ -465,7 +466,8 @@ fn coresume(vm: &mut Vm, args: Args) -> Result<usize> {
         }
         Err(message) => {
             vm.push(Value::Bool(false));
-            vm.push(Value::str(message.as_bytes()));
+            let message = vm.heap.text(message.as_bytes());
+            vm.push(message);
             Ok(2)
         }
     }
@@ -479,7 +481,7 @@ fn costatus(vm: &mut Vm, args: Args) -> Result<usize> {
         Status::Normal => b"normal",
         Status::Dead => b"dead",
     };
-    vm.ret(Value::str(name))
+    vm.ret_text(name)
 }
 
 /// `yield(...)`: its arguments go to the resumer once this returns to the
@@ -508,10 +510,9 @@ pub fn to_text(vm: &Vm, value: &Value, hex: bool) -> Vec<u8> {
         Value::Table(t) => text.extend_from_slice(alloc::format!("[table {:?}]", t).as_bytes()),
         Value::Function(_) | Value::Native(_) => text.extend_from_slice(b"[function]"),
         other => {
-            append_string(&mut text, other);
+            append_string(&mut text, &vm.heap, other);
         }
     }
-    let _ = vm;
     text
 }
 
@@ -523,16 +524,16 @@ fn tostr(vm: &mut Vm, args: Args) -> Result<usize> {
         return vm.ret(text);
     }
     if args.len == 0 {
-        return vm.ret(Value::str(b""));
+        return vm.ret_text(b"");
     }
     let text = to_text(vm, &value, bool_arg(vm, args, 1));
-    vm.ret(Value::Str(text.into()))
+    vm.ret_text(&text)
 }
 
 fn tonum(vm: &mut Vm, args: Args) -> Result<usize> {
     let value = match vm.arg(args, 0) {
         Value::Bool(b) => Value::num(i32::from(b)),
-        other => to_number(&other).map_or(Value::Nil, Value::Num),
+        other => to_number(&vm.heap, &other).map_or(Value::Nil, Value::Num),
     };
     if matches!(value, Value::Nil) {
         return Ok(0);
@@ -542,12 +543,12 @@ fn tonum(vm: &mut Vm, args: Args) -> Result<usize> {
 
 /// `sub(s, i, j)`: 1-based, inclusive, negative counting from the end.
 fn sub(vm: &mut Vm, args: Args) -> Result<usize> {
+    let mut digits = Vec::new();
     let text = match vm.arg(args, 0) {
-        Value::Str(s) => s,
-        Value::Num(n) => {
-            let mut out = Vec::new();
-            append_string(&mut out, &Value::Num(n));
-            out.into()
+        Value::Str(s) => vm.heap.string(s),
+        number @ Value::Num(_) => {
+            append_string(&mut digits, &vm.heap, &number);
+            &digits
         }
         _ => return Ok(0),
     };
@@ -561,21 +562,22 @@ fn sub(vm: &mut Vm, args: Args) -> Result<usize> {
         _ => len,
     };
     let slice = if start > end { &[][..] } else { &text[(start - 1) as usize..end as usize] };
-    vm.ret(Value::str(slice))
+    let slice = slice.to_vec();
+    vm.ret_text(&slice)
 }
 
 fn chr(vm: &mut Vm, args: Args) -> Result<usize> {
     let bytes: Vec<u8> = (0..args.len.max(1)).map(|i| vm.int(args, i) as u8).collect();
-    vm.ret(Value::Str(bytes.into()))
+    vm.ret_text(&bytes)
 }
 
 fn ord(vm: &mut Vm, args: Args) -> Result<usize> {
-    let Value::Str(text) = vm.arg(args, 0) else { return Ok(0) };
+    let Value::Str(id) = vm.arg(args, 0) else { return Ok(0) };
     let start = vm.opt_int(args, 1).unwrap_or(1);
     let count = vm.opt_int(args, 2).unwrap_or(1).max(0);
     let mut pushed = 0;
     for i in start..start + count {
-        let value = usize::try_from(i - 1).ok().and_then(|i| text.get(i)).map_or(Value::Nil, |&c| Value::num(i32::from(c)));
+        let value = usize::try_from(i - 1).ok().and_then(|i| vm.heap.string(id).get(i)).map_or(Value::Nil, |&c| Value::num(i32::from(c)));
         vm.push(value);
         pushed += 1;
     }
@@ -585,17 +587,18 @@ fn ord(vm: &mut Vm, args: Args) -> Result<usize> {
 /// `split(s, [sep], [convert])`: a separator string or a field width.
 fn split(vm: &mut Vm, args: Args) -> Result<usize> {
     let Value::Str(text) = vm.arg(args, 0) else { return Ok(0) };
+    let text = vm.heap.string(text).to_vec();
     let convert = !matches!(vm.arg_ref(args, 2), Some(Value::Bool(false)));
     let parts: Vec<&[u8]> = match vm.arg(args, 1) {
         Value::Num(n) => text.chunks(n.floor().max(1) as usize).collect(),
-        Value::Str(sep) if sep.is_empty() => text.chunks(1).collect(),
-        Value::Str(sep) => split_on(&text, &sep),
+        Value::Str(sep) if vm.heap.string(sep).is_empty() => text.chunks(1).collect(),
+        Value::Str(sep) => split_on(&text, vm.heap.string(sep)),
         _ => split_on(&text, b","),
     };
     let id = vm.heap.table_with_capacity(parts.len(), 0);
     for (i, part) in parts.iter().enumerate() {
         let number = if convert { core::str::from_utf8(part).ok().and_then(Fix::parse) } else { None };
-        let value = number.map_or_else(|| Value::str(part), Value::Num);
+        let value = number.map_or_else(|| vm.heap.text(part), Value::Num);
         vm.heap.table_mut(id).set(Value::num(i as i32 + 1), value);
     }
     vm.ret(Value::Table(id))
@@ -970,7 +973,7 @@ fn map(vm: &mut Vm, args: Args) -> Result<usize> {
 fn print(vm: &mut Vm, args: Args) -> Result<usize> {
     let value = vm.arg(args, 0);
     let text = match &value {
-        Value::Str(s) => s.to_vec(),
+        Value::Str(s) => vm.heap.string(*s).to_vec(),
         other => to_text(vm, other, false),
     };
     if args.len >= 3 && !matches!(vm.arg(args, 1), Value::Nil) {
@@ -1028,7 +1031,7 @@ fn pal(vm: &mut Vm, args: Args) -> Result<usize> {
             if matches!(k, Value::Nil) {
                 break;
             }
-            if let (Some(from), Some(to)) = (to_number(&k), to_number(&v)) {
+            if let (Some(from), Some(to)) = (to_number(&vm.heap, &k), to_number(&vm.heap, &v)) {
                 vm.machine.pal(from.floor() as usize, to.floor() as u8, screen);
             }
             key = k;
@@ -1138,7 +1141,7 @@ fn reload(vm: &mut Vm, args: Args) -> Result<usize> {
 
 fn cartdata(vm: &mut Vm, args: Args) -> Result<usize> {
     let id = match vm.arg(args, 0) {
-        Value::Str(s) => String::from_utf8_lossy(&s).into_owned(),
+        Value::Str(s) => String::from_utf8_lossy(vm.heap.string(s)).into_owned(),
         _ => String::new(),
     };
     let already = vm.machine.cart_data_id.is_some();
@@ -1195,8 +1198,10 @@ fn stat(vm: &mut Vm, args: Args) -> Result<usize> {
         20..=23 => vm.machine.audio.channel_note(vm.int(args, 0) as usize - 20),
         24 => vm.machine.audio.music_pattern(),
         6 => {
-            let parameter = Value::str(&vm.parameter);
-            return vm.ret(parameter);
+            let parameter = core::mem::take(&mut vm.parameter);
+            let text = vm.heap.text(&parameter);
+            vm.parameter = parameter;
+            return vm.ret(text);
         }
         _ => Fix::ZERO,
     };
