@@ -60,6 +60,11 @@ impl<V> KeyMap<V> {
         self.find(*key).and_then(|index| self.slots[index].as_ref()).map(|(_, value)| value)
     }
 
+    /// Whether another key makes the table grow.
+    pub fn is_full(&self) -> bool {
+        (self.len + 1) * 4 > self.slots.len() * 3
+    }
+
     pub fn contains_key(&self, key: &u32) -> bool {
         self.find(*key).is_some()
     }
@@ -67,7 +72,7 @@ impl<V> KeyMap<V> {
     pub fn insert(&mut self, key: u32, value: V) {
         debug_assert!(key != 0);
         // At most three quarters full.
-        if (self.len + 1) * 4 > self.slots.len() * 3 {
+        if self.is_full() {
             self.grow();
         }
         let mask = self.slots.len() - 1;

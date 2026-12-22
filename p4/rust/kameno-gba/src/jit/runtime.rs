@@ -24,10 +24,11 @@ pub type Helper = unsafe extern "C" fn(*mut JitCtx, u32, u32, u32) -> u64;
 
 pub const HASH_ENTRIES: usize = 4096;
 const EMPTY: u32 = u32::MAX;
-/// Block table slots, all made at the start (768 KiB): growing to 8192 during
-/// play held up one frame for 19 ms. A session of Pokemon Emerald reached
-/// 16700 blocks; the table takes 24576 before it grows.
-const BLOCK_SLOTS: usize = 32768;
+/// Block table slots, all made at the start (1.5 MiB). Three quarters get
+/// used, enough for [`LEARNED_MAX`] and more; then the oldest code goes. It
+/// must not grow during play: that held up one frame for 19 ms, and once the
+/// memory was not there, which halts the firmware.
+const BLOCK_SLOTS: usize = 65536;
 /// Blocks remembered for the next session at most.
 pub const LEARNED_MAX: usize = 32768;
 /// Words of the IWRAM (32 KiB) and EWRAM (256 KiB) code bitmaps.
@@ -178,11 +179,11 @@ impl Runtime {
             filling: 0,
             blocks: KeyMap::with_slots(BLOCK_SLOTS),
             ram_blocks: Vec::new(),
-            links: Vec::new(),
+            links: Vec::with_capacity(BLOCK_SLOTS),
             #[cfg(debug_assertions)]
             owner: Vec::new(),
             epoch: 0,
-            learned: Vec::new(),
+            learned: Vec::with_capacity(LEARNED_MAX),
             learned_set: BTreeSet::new(),
             prefill_next: 0,
             rejected: BTreeSet::new(),
@@ -750,11 +751,11 @@ impl Runtime {
                 self.evict(start, chunk * run + run, iw_bitmap, ew_bitmap);
                 self.filling = chunk;
             }
-            if self.next % run + bytes > run || self.next + bytes > self.code.capacity() {
-                // Doesn't fit the rest of this chunk: continue in the next
+            if self.next % run + bytes > run || self.next + bytes > self.code.capacity() || self.blocks.is_full() {
+                // Doesn't fit the rest of this chunk (or the table): continue in the next
                 // one, wrapping around to the oldest, whose blocks are
                 // evicted (the rest stay). Moved there below.
-                let mut start = self.next.next_multiple_of(run);
+                let mut start = (self.next / run + 1) * run;
                 if start + bytes > self.code.capacity() {
                     start = 0;
                 }
@@ -821,7 +822,8 @@ impl Runtime {
     /// The caller must have read `epoch` before the exit that reported the
     /// site and checked it is unchanged: otherwise the site may be gone.
     pub fn link(&mut self, site: u32, target: u32, entry: u32) {
-        if !self.blocks.contains_key(&target) {
+        // Without room to note the link the site stays as it is.
+        if !self.blocks.contains_key(&target) || self.links.len() == self.links.capacity() {
             return;
         }
         let Some(offset) = self.code.offset_of(site) else {

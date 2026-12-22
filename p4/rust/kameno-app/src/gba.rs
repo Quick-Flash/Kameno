@@ -539,10 +539,10 @@ pub async fn run(
         let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
         info!("gba: PSRAM free {} KiB, largest block {} KiB", free / 1024, largest / 1024);
         // 1 MiB chunks up to the limit.
-        // Block metadata and the session's own allocations grow during play
-        // (about 100 bytes per translated block), so keep 2 MiB free.
+        // The translator's tables take 2 MiB; keep as much again for the
+        // session's own allocations.
         let megabytes = option_env!("KAMENO_GBA_JIT_MB").and_then(|mb| mb.parse::<usize>().ok()).unwrap_or(6);
-        match crate::jit_code::PsramCode::new(megabytes << 20, 2 << 20) {
+        match crate::jit_code::PsramCode::new(megabytes << 20, 4 << 20) {
             Some(code) => {
                 let chunks = kameno_gba::jit::code::CodeMemory::capacity(&code) / crate::jit_code::CHUNK;
                 for (slot, (start, end)) in JIT_RANGES.iter().zip(code.exec_ranges()) {
