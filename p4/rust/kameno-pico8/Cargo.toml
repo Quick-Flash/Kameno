@@ -9,7 +9,12 @@ edition.workspace = true
 license.workspace = true
 description = "PICO-8 cartridge player: cart loading, a Lua-dialect interpreter, and the PICO-8 API"
 
+[features]
+# Translate cart code to RISC-V, with the GBA translator's assembler.
+jit = ["dep:kameno-gba"]
+
 [dependencies]
+kameno-gba = { path = "../kameno-gba", features = ["jit"], optional = true }
 zune-core = { version = "0.5", default-features = false }
 zune-png = { version = "0.5.2", default-features = false }
 hashbrown = { version = "0.15.5", default-features = false }

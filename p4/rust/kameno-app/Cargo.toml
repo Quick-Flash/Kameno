@@ -13,8 +13,9 @@ description = "The Kameno application: screens, photos, music, games, upload pag
 crate-type = ["rlib"]
 
 [features]
-# Translate GBA ARM/Thumb code to RISC-V (kameno-gba `jit`; executable PSRAM).
-gba-jit = ["kameno-gba/jit"]
+# Translate GBA ARM/Thumb code and PICO-8 bytecode to RISC-V (kameno-gba and
+# kameno-pico8 `jit`; executable PSRAM).
+gba-jit = ["kameno-gba/jit", "kameno-pico8/jit"]
 # Development: check the translator's arena for overwrites (jit_code.rs).
 jit-check = ["gba-jit"]
 # Replace the app with the scheduler measurement probe (sched_probe.rs).

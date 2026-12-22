@@ -122,7 +122,7 @@ impl Op {
 
     /// The highest register the interpreter reaches without a bounds check
     /// for this instruction.
-    fn highest(&self) -> Reg {
+    pub(crate) fn highest(&self) -> Reg {
         match *self {
             Op::Jump { .. } | Op::Return { .. } | Op::Vararg { .. } | Op::Call { .. } => 0,
             Op::Move { dst, src } | Op::Unary { dst, src, .. } => dst.max(src),
@@ -174,8 +174,17 @@ pub struct Function {
     pub sites: Vec<Site>,
     pub functions: Vec<Rc<Function>>,
     pub captures: Vec<Capture>,
+    /// Where generated code for each instruction starts (see `jit`).
+    #[cfg(feature = "jit")]
+    pub entries: core::cell::OnceCell<alloc::boxed::Box<[u32]>>,
+    /// Address of the generated code for a call, or 0 if the interpreter
+    /// makes the calls.
+    #[cfg(feature = "jit")]
+    pub start: core::cell::Cell<u32>,
     pub params: u16,
     pub vararg: bool,
+    /// Neither `vararg` nor `param_cells`: a call only passes its arguments.
+    pub plain: bool,
     /// Parameters that closures capture, made cells on entry.
     pub param_cells: Vec<Reg>,
     /// Registers a frame needs.
@@ -265,8 +274,13 @@ impl<'a> Compiler<'a> {
             sites: self.sites,
             functions: self.functions,
             captures: proto.captures.clone(),
+            #[cfg(feature = "jit")]
+            entries: core::cell::OnceCell::new(),
+            #[cfg(feature = "jit")]
+            start: core::cell::Cell::new(0),
             params: proto.params.len() as u16,
             vararg: proto.vararg,
+            plain: !proto.vararg && proto.params.iter().all(|b| !b.captured),
             param_cells: proto.params.iter().filter(|b| b.captured).map(|b| b.slot).collect(),
             // The interpreter relies on this to skip bounds checks.
             registers: self.code.iter().map(Op::highest).fold(self.max, Reg::max) + 1,
@@ -444,6 +458,30 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::ForLoop { base, body: body_start });
                 let exit = self.here();
                 self.patch(prep, exit);
+                self.end_loop();
+            }
+            Stmt::GenericFor { vars, exprs, body } if is_all(exprs) => {
+                // The control variable is the position, and the last item goes
+                // to the iterator too.
+                let last = self.temps(1);
+                self.emit(Op::LoadNil { dst: last, count: 1 });
+                let base = self.temps(3);
+                self.list_to(exprs, base, 3)?;
+                self.temps(4);
+                let start = self.here();
+                for i in 0..3 {
+                    self.emit(Op::Move { dst: base + 3 + i, src: base + i });
+                }
+                self.emit(Op::Move { dst: base + 6, src: last });
+                self.emit(Op::Call { base: base + 3, args: 3, results: 2 });
+                let test = self.emit(Op::ForTest { base, exit: 0 });
+                self.emit(Op::Move { dst: last, src: base + 4 });
+                for var in vars {
+                    self.declare(*var, base + 4);
+                }
+                self.loops.push(Loop { breaks: vec![test] });
+                self.block(body)?;
+                self.emit(Op::Jump { target: start });
                 self.end_loop();
             }
             Stmt::GenericFor { vars, exprs, body } => {
@@ -1018,4 +1056,9 @@ fn is_multi(expr: &Expr) -> bool {
 /// after reading everything else (so assigning a local can target it).
 fn writes_last(expr: &Expr) -> bool {
     !matches!(expr, Expr::And(..) | Expr::Or(..) | Expr::Paren(_))
+}
+
+/// Whether a loop goes over `__all(all, c)`, as the parser has `all(c)`.
+fn is_all(exprs: &[Expr]) -> bool {
+    matches!(exprs, [Expr::Call(function, _)] if matches!(&**function, Expr::Global(name) if **name == *b"__all"))
 }

@@ -227,8 +227,12 @@ impl Emu {
                 1 => ((i64::from(rs1 as i32) * i64::from(rs2 as i32)) >> 32) as u32,
                 2 => ((i64::from(rs1 as i32) * i64::from(rs2)) >> 32) as u32,
                 3 => ((u64::from(rs1) * u64::from(rs2)) >> 32) as u32,
+                4 if rs2 != 0 => (rs1 as i32).wrapping_div(rs2 as i32) as u32,
+                4 => u32::MAX,
                 5 => rs1.checked_div(rs2).unwrap_or(u32::MAX),
-                _ => panic!("signed division is never generated"),
+                6 if rs2 != 0 => (rs1 as i32).wrapping_rem(rs2 as i32) as u32,
+                7 if rs2 != 0 => rs1 % rs2,
+                _ => rs1,
             }),
             0x33 => {
                 let sh = rs2 & 31;

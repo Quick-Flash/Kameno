@@ -26,6 +26,21 @@ pub struct CellId(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ThreadId(u32);
 
+impl StrId {
+    /// For generated code.
+    pub fn word(self) -> u32 {
+        self.0
+    }
+}
+
+#[cfg(feature = "jit")]
+impl TableId {
+    /// For generated code.
+    pub fn word(self) -> u32 {
+        self.0
+    }
+}
+
 /// A string in the heap. Equal strings have the same id, so comparing and
 /// hashing strings never reads their bytes ([`Heap::string`] does).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +73,15 @@ pub enum Value {
 const _: () = assert!(size_of::<Value>() == 8);
 
 impl Value {
+    /// A string's id, for generated code.
+    #[cfg(feature = "jit")]
+    pub fn string_word(&self) -> Option<u32> {
+        match self {
+            Value::Str(StrId(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
     /// Store a number, without dropping the old value when it is one.
     #[inline(always)]
     pub fn set_num(&mut self, n: Fix) {
@@ -137,7 +161,7 @@ pub fn hash_bytes(bytes: &[u8]) -> u64 {
 const FEW_KEYS: usize = 8;
 /// Limits of shared key lists: keys in one, and lists in all.
 const SHARED_KEYS_MAX: usize = 64;
-const SHARED_LISTS_MAX: u32 = 2048;
+const SHARED_LISTS_MAX: usize = 2048;
 /// Where a [`Hint`] says that its list does not have the key.
 const ABSENT: u32 = u32::MAX;
 /// [`Keys::index_at`] before anyone asked.
@@ -155,24 +179,32 @@ struct Keys {
     index: HashTable<u32>,
     /// Where `__index` is.
     index_at: Cell<u32>,
+    /// Whether a [`Hint`] says that a key is not here: with another one a
+    /// list that is not shared must get a new id.
+    missed: Cell<bool>,
     shared: Option<Shared>,
+}
+
+fn new_id() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 struct Shared {
     /// The lists with one more key.
     next: RefCell<Vec<Rc<Keys>>>,
-    /// Shared lists of this heap.
-    count: Rc<Cell<u32>>,
+    /// The last names of this heap's shared lists: one for each.
+    names: Rc<RefCell<Vec<StrId>>>,
 }
 
 impl Keys {
     fn new(shared: Option<Shared>) -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(1);
         Keys {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: new_id(),
             keys: Vec::new(),
             index: HashTable::new(),
             index_at: Cell::new(UNKNOWN),
+            missed: Cell::new(false),
             shared,
         }
     }
@@ -181,7 +213,7 @@ impl Keys {
     fn root() -> Rc<Self> {
         Rc::new(Keys::new(Some(Shared {
             next: RefCell::default(),
-            count: Rc::default(),
+            names: Rc::default(),
         })))
     }
 
@@ -221,29 +253,20 @@ impl Keys {
     /// The shared list with `key` after these, if `self` is shared and
     /// that one can be.
     fn next(&self, key: &Value) -> Option<Rc<Keys>> {
-        let Shared { next, count } = self.shared.as_ref()?;
+        let Shared { next, names } = self.shared.as_ref()?;
         let mut next = next.borrow_mut();
         if let Some(keys) = next.iter().find(|k| k.keys.last().is_some_and(|k| k.raw_eq(key))) {
             return Some(keys.clone());
         }
-        if !matches!(key, Value::Str(_)) || self.keys.len() >= SHARED_KEYS_MAX || count.get() >= SHARED_LISTS_MAX {
+        let Value::Str(name) = *key else { return None };
+        if self.keys.len() >= SHARED_KEYS_MAX || names.borrow().len() >= SHARED_LISTS_MAX {
             return None;
         }
-        count.set(count.get() + 1);
-        let shared = Shared { next: RefCell::default(), count: count.clone() };
+        names.borrow_mut().push(name);
+        let shared = Shared { next: RefCell::default(), names: names.clone() };
         let keys = Rc::new(self.copy(Some(*key), Some(shared)));
         next.push(keys.clone());
         Some(keys)
-    }
-
-    /// Mark the names in the shared lists after this one.
-    fn mark_shared(&self, strings: &mut Arena<Text>) {
-        for keys in self.shared.iter().flat_map(|shared| shared.next.borrow().clone()) {
-            if let Some(&Value::Str(StrId(id))) = keys.keys.last() {
-                strings.mark(id);
-            }
-            keys.mark_shared(strings);
-        }
     }
 }
 
@@ -253,6 +276,167 @@ impl Keys {
 pub struct Hint {
     keys: Cell<u32>,
     at: Cell<u32>,
+}
+
+/// `Value`'s tags in memory, for generated code.
+#[cfg(feature = "jit")]
+pub mod tag {
+    pub const BOOL: u32 = 1;
+    pub const NUM: u32 = 2;
+    pub const STR: u32 = 3;
+    pub const TABLE: u32 = 4;
+    pub const FUNCTION: u32 = 5;
+    pub const NATIVE: u32 = 6;
+    pub const CELL: u32 = 8;
+}
+
+/// Offsets of what generated code reads in the heap's structures.
+#[cfg(feature = "jit")]
+pub struct Layout {
+    pub vec_ptr: i32,
+    pub vec_len: i32,
+    pub vec_capacity: i32,
+    pub table_size: usize,
+    pub table_keys_id: i32,
+    pub table_values: i32,
+    pub table_array: i32,
+    pub table_dead: i32,
+    pub table_watched: i32,
+    pub hint_keys: i32,
+    pub hint_at: i32,
+    /// The metatable's id, and the word before or after it that is 0 if
+    /// there is none.
+    pub table_meta: i32,
+    pub table_has_meta: i32,
+    /// From a table to its [`Keys`], and from there to `index_at`.
+    pub table_keys: i32,
+    pub keys_index_at: i32,
+    pub keys_id: i32,
+    /// The keys themselves.
+    pub keys_list: i32,
+    pub text_size: usize,
+    /// Where a string's bytes are, and how many.
+    pub text_ptr: i32,
+    pub text_len: i32,
+    /// In the heap: what [`Heap::table_with_capacity`] uses.
+    pub heap_free: i32,
+    pub heap_marks: i32,
+    pub heap_root: i32,
+    pub heap_allocated: i32,
+    pub heap_made: i32,
+    pub closure_size: usize,
+    pub closure_function: i32,
+    pub closure_upvalues: i32,
+    /// From an `Rc`'s pointer to its value.
+    pub rc_value: i32,
+    /// Offset of the table of globals from the first table.
+    pub globals: u32,
+    /// Address of the machine's memory.
+    pub memory: u32,
+}
+
+#[cfg(feature = "jit")]
+impl Layout {
+    /// `None` if something is not laid out as generated code expects: the
+    /// language does not promise all of it.
+    pub fn find() -> Option<Self> {
+        use core::mem::offset_of;
+        let probe = |value: Value| -> [u32; 2] {
+            // SAFETY: callers pass variants with a whole word after the tag.
+            unsafe { core::mem::transmute_copy(&value) }
+        };
+        let values = [
+            (Value::Num(Fix(7)), tag::NUM),
+            (Value::Str(StrId(7)), tag::STR),
+            (Value::Table(TableId(7)), tag::TABLE),
+            (Value::Function(FuncId(7)), tag::FUNCTION),
+            (Value::Cell(CellId(7)), tag::CELL),
+        ];
+        if size_of::<Value>() != 8 || values.into_iter().any(|(value, tag)| probe(value) != [tag, 7]) {
+            return None;
+        }
+        // Slots of an arena hold their item from the start.
+        let slot = Some(Value::Num(Fix(7)));
+        let tables: Vec<Option<Table>> = alloc::vec![Some(Table::new(Keys::root()))];
+        let table = tables.first()?.as_ref()?;
+        if size_of_val(&slot) != 8
+            || !core::ptr::addr_eq(&slot, slot.as_ref()?)
+            || size_of::<Option<Table>>() != size_of::<Table>()
+            || !core::ptr::addr_eq(tables.as_ptr(), table)
+        {
+            return None;
+        }
+        let bytes: Box<[u8]> = Box::from(&b"abc"[..]);
+        // SAFETY: a boxed slice is two words: pointer and length.
+        let words: [usize; 2] = unsafe { core::mem::transmute_copy(&bytes) };
+        let bytes_at = if words == [bytes.as_ptr() as usize, 3] { [0, 4] } else { [4, 0] };
+        let native: NativeFn = |_, _| Ok(0);
+        if words[bytes_at[0] as usize / 4] != bytes.as_ptr() as usize
+            || size_of::<Option<Text>>() != size_of::<Text>()
+            || probe(Value::Native(native)) != [tag::NATIVE, native as usize as u32]
+        {
+            return None;
+        }
+        if size_of::<Option<TableId>>() != 8 || size_of::<Option<Closure>>() != size_of::<Closure>() {
+            return None;
+        }
+        // SAFETY: both words of `Some` are written.
+        let meta: [u32; 2] = unsafe { core::mem::transmute_copy(&Some(TableId(7))) };
+        let meta_at = match meta {
+            [1, 7] => 1,
+            [7, 1] => 0,
+            _ => return None,
+        };
+        // SAFETY: an `Rc` is one pointer, to its counts before the value.
+        let counts: usize = unsafe { core::mem::transmute_copy(&table.keys) };
+        let keys_at = Rc::as_ptr(&table.keys) as usize - counts;
+        // How many there are of it comes first.
+        let other = table.keys.clone();
+        // SAFETY: the counts are two words.
+        if unsafe { core::ptr::read_volatile(counts as *const usize) } != Rc::strong_count(&other) {
+            return None;
+        }
+        let mut list: Vec<Value> = Vec::with_capacity(5);
+        list.extend([Value::Nil; 3]);
+        let pointer = list.as_ptr() as usize;
+        // SAFETY: a vector is three words: pointer, length and capacity.
+        let words: [usize; 3] = unsafe { core::mem::transmute_copy(&list) };
+        let find = |what: usize| Some(words.iter().position(|&word| word == what)? as i32 * 4);
+        Some(Layout {
+            vec_ptr: find(pointer)?,
+            vec_len: find(list.len())?,
+            vec_capacity: find(list.capacity())?,
+            table_size: size_of::<Table>(),
+            table_keys_id: offset_of!(Table, keys_id) as i32,
+            table_values: offset_of!(Table, values) as i32,
+            table_array: offset_of!(Table, array) as i32,
+            table_dead: offset_of!(Table, dead) as i32,
+            table_watched: offset_of!(Table, watched) as i32,
+            hint_keys: offset_of!(Hint, keys) as i32,
+            hint_at: offset_of!(Hint, at) as i32,
+            table_meta: offset_of!(Table, meta) as i32 + 4 * meta_at as i32,
+            table_has_meta: offset_of!(Table, meta) as i32 + 4 * (1 - meta_at as i32),
+            table_keys: offset_of!(Table, keys) as i32,
+            keys_index_at: keys_at as i32 + offset_of!(Keys, index_at) as i32,
+            keys_id: keys_at as i32 + offset_of!(Keys, id) as i32,
+            keys_list: keys_at as i32 + offset_of!(Keys, keys) as i32,
+            text_size: size_of::<Text>(),
+            text_ptr: offset_of!(Text, bytes) as i32 + bytes_at[0],
+            text_len: offset_of!(Text, bytes) as i32 + bytes_at[1],
+            heap_free: (offset_of!(Heap, tables) + offset_of!(Arena<Table>, free)) as i32,
+            heap_marks: (offset_of!(Heap, tables) + offset_of!(Arena<Table>, marks)) as i32,
+            heap_root: offset_of!(Heap, root) as i32,
+            heap_allocated: offset_of!(Heap, allocated) as i32,
+            heap_made: offset_of!(Heap, made) as i32,
+            closure_size: size_of::<Closure>(),
+            closure_function: offset_of!(Closure, function) as i32,
+            closure_upvalues: offset_of!(Closure, upvalues) as i32,
+            // The same for all that are aligned to at most the counts.
+            rc_value: keys_at as i32,
+            globals: 0,
+            memory: 0,
+        })
+    }
 }
 
 /// A table: an array part for keys `1..=n` and an insertion-ordered hash
@@ -268,6 +452,9 @@ pub struct Table {
     keys: Rc<Keys>,
     /// Nils in `values`.
     dead: usize,
+    /// Not 0 if the collector must know when something is stored here, as it
+    /// has looked already.
+    watched: u32,
 }
 
 /// The array index a number key maps to, if it is a positive integer.
@@ -287,6 +474,7 @@ impl Table {
             meta: None,
             keys,
             dead: 0,
+            watched: 0,
         }
     }
 
@@ -327,15 +515,27 @@ impl Table {
         }
     }
 
-    /// Find `key` and remember where. That it is missing is only true for
-    /// good of a shared list.
+    /// Find `key` and remember where, or that it is missing.
     fn locate(&self, key: StrId, hint: &Hint) -> Option<usize> {
-        let found = self.keys.find(&Value::Str(key));
-        if found.is_some() || self.keys.shared.is_some() {
-            hint.keys.set(self.keys_id);
-            hint.at.set(found.map_or(ABSENT, |i| i as u32));
+        self.locate_key(Value::Str(key), hint)
+    }
+
+    fn locate_key(&self, key: Value, hint: &Hint) -> Option<usize> {
+        let found = self.keys.find(&key);
+        hint.keys.set(self.keys_id);
+        hint.at.set(found.map_or(ABSENT, |i| i as u32));
+        if found.is_none() {
+            self.keys.missed.set(true);
         }
         found
+    }
+
+    /// What a [`Hint`] for `key` would say: the key list and the position.
+    #[cfg(feature = "jit")]
+    pub fn place(&self, key: Value) -> (u32, u32) {
+        let hint = Hint::default();
+        self.locate_key(key, &hint);
+        (hint.keys.get(), hint.at.get())
     }
 
     /// Replace the value under `key` if it has one, trying where `hint`
@@ -363,6 +563,20 @@ impl Table {
     pub fn set_hinted(&mut self, key: StrId, value: Value, hint: &Hint) {
         if !self.replace_hinted(key, value, hint) {
             self.set(Value::Str(key), value);
+        }
+    }
+
+    /// As [`Self::set_hinted`]. For generated code `grown` gets the shared
+    /// list that a new key led from, and the address of the one it led to:
+    /// those stay as long as the heap.
+    pub fn set_field(&mut self, site: &crate::compile::Site, value: Value) {
+        let (before, plain) = (self.keys_id, self.dead == 0);
+        self.set_hinted(site.key, value, &site.hint);
+        if cfg!(feature = "jit") && plain && self.keys_id != before && self.keys.shared.is_some() {
+            // SAFETY: an `Rc` is one pointer.
+            let address: usize = unsafe { core::mem::transmute_copy(&self.keys) };
+            site.inherited.keys.set(before);
+            site.inherited.at.set(address as u32);
         }
     }
 
@@ -438,7 +652,13 @@ impl Table {
                     self.set_keys(keys);
                 } else {
                     match Rc::get_mut(&mut self.keys).filter(|keys| keys.shared.is_none()) {
-                        Some(keys) => keys.push(key),
+                        Some(keys) => {
+                            keys.push(key);
+                            if keys.missed.take() {
+                                keys.id = new_id();
+                                self.keys_id = keys.id;
+                            }
+                        }
                         None => self.set_keys(Rc::new(self.keys.copy(Some(key), None))),
                     }
                 }
@@ -542,11 +762,18 @@ impl Table {
         self.values.clear();
         self.set_keys(root.clone());
         self.dead = 0;
+        self.watched = 0;
         self.meta = None;
     }
 
+    /// Add the objects this holds to `pending`.
+    fn trace(&mut self, pending: &mut Vec<Value>) {
+        self.watched = 1;
+        pending.extend(self.values().chain(&self.meta.map(Value::Table)).filter(|value| is_object(value)));
+    }
+
     fn values(&self) -> impl Iterator<Item = &Value> {
-        // Shared lists hold only names, which `Keys::mark_shared` marks.
+        // Shared lists hold only names, which `Heap::collect` marks.
         let own = self.keys.shared.is_none().then_some(&self.keys.keys);
         self.array.iter().chain(&self.values).chain(own.into_iter().flatten())
     }
@@ -569,7 +796,25 @@ pub struct Closure {
 struct Arena<T> {
     items: Vec<Option<T>>,
     free: Vec<u32>,
-    marks: Vec<bool>,
+    marks: Vec<Mark>,
+    /// Items marked in this collection.
+    marked: usize,
+    /// Items that [`Arena::sweep_some`] has still to look at.
+    unswept: core::ops::Range<usize>,
+}
+
+/// The collector's note on a slot. Apart from the items, so that it only
+/// touches those that live, and few of those it frees.
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u8)]
+enum Mark {
+    /// 0 for generated code.
+    Unseen,
+    Seen,
+    /// Never collected.
+    Pinned,
+    /// Collected. The item may still be there, for its storage.
+    Free,
 }
 
 impl<T> Default for Arena<T> {
@@ -578,6 +823,8 @@ impl<T> Default for Arena<T> {
             items: Vec::new(),
             free: Vec::new(),
             marks: Vec::new(),
+            marked: 0,
+            unswept: 0..0,
         }
     }
 }
@@ -587,17 +834,31 @@ impl<T> Arena<T> {
         match self.free.pop() {
             Some(id) => {
                 self.items[id as usize] = Some(item);
+                self.marks[id as usize] = Mark::Unseen;
                 id
             }
             None => {
                 self.items.push(Some(item));
-                self.marks.push(false);
+                self.marks.push(Mark::Unseen);
                 (self.items.len() - 1) as u32
             }
         }
     }
 
+    /// The collected item that the next `alloc` replaces.
+    fn spare(&mut self) -> Option<&mut T> {
+        self.items[*self.free.last()? as usize].as_mut()
+    }
+
+    /// Give the item that `spare` returned a new life instead.
+    fn revive(&mut self) -> Option<u32> {
+        let id = self.free.pop()?;
+        self.marks[id as usize] = Mark::Unseen;
+        Some(id)
+    }
+
     fn get(&self, id: u32) -> &T {
+        debug_assert!(self.marks[id as usize] != Mark::Free, "collected object {id} used");
         match &self.items[id as usize] {
             Some(item) => item,
             None => unreachable!("collected object {id} used"),
@@ -605,6 +866,7 @@ impl<T> Arena<T> {
     }
 
     fn get_mut(&mut self, id: u32) -> &mut T {
+        debug_assert!(self.marks[id as usize] != Mark::Free, "collected object {id} used");
         match &mut self.items[id as usize] {
             Some(item) => item,
             None => unreachable!("collected object {id} used"),
@@ -613,30 +875,75 @@ impl<T> Arena<T> {
 
     /// Mark `id`; true if it was not marked before.
     fn mark(&mut self, id: u32) -> bool {
-        !core::mem::replace(&mut self.marks[id as usize], true)
+        let mark = &mut self.marks[id as usize];
+        let new = *mark == Mark::Unseen;
+        if new {
+            *mark = Mark::Seen;
+            self.marked += 1;
+        }
+        new
     }
 
-    /// Take unmarked items out (handing each to `dead`) and clear the
-    /// marks; returns the live count.
-    fn sweep(&mut self, mut dead: impl FnMut(u32, T)) -> usize {
-        let mut live = 0;
-        for (id, (item, mark)) in self.items.iter_mut().zip(self.marks.iter_mut()).enumerate() {
-            if *mark {
-                live += 1;
-            } else if let Some(item) = item.take() {
-                self.free.push(id as u32);
-                dead(id as u32, item);
+    /// Have `sweep_some` free the unmarked items, which stay in place.
+    fn sweep_later(&mut self) {
+        // It finds those again. All in the list are behind it then: what is
+        // made of them does not look like garbage.
+        self.free.clear();
+        self.unswept = 0..self.items.len();
+        self.marked = 0;
+    }
+
+    /// Look at `count` items; true if none are left.
+    fn sweep_some(&mut self, count: usize) -> bool {
+        for id in self.unswept.by_ref().take(count) {
+            let mark = &mut self.marks[id];
+            match mark {
+                Mark::Seen => *mark = Mark::Unseen,
+                Mark::Pinned => {}
+                Mark::Unseen | Mark::Free => {
+                    *mark = Mark::Free;
+                    self.free.push(id as u32);
+                }
             }
-            *mark = false;
+        }
+        self.unswept.is_empty()
+    }
+
+    fn marked(&mut self) -> impl Iterator<Item = &mut T> {
+        let items = self.items.iter_mut().zip(&self.marks);
+        items.filter(|(_, mark)| **mark == Mark::Seen).filter_map(|(item, _)| item.as_mut())
+    }
+
+    /// Free the unmarked items (telling `dead` first) and clear the marks;
+    /// returns the live count.
+    fn sweep(&mut self, mut dead: impl FnMut(u32, &mut Option<T>)) -> usize {
+        let mut live = 0;
+        for (id, mark) in self.marks.iter_mut().enumerate() {
+            match mark {
+                Mark::Seen => {
+                    *mark = Mark::Unseen;
+                    live += 1;
+                }
+                Mark::Pinned => live += 1,
+                Mark::Unseen => {
+                    *mark = Mark::Free;
+                    self.free.push(id as u32);
+                    dead(id as u32, &mut self.items[id]);
+                }
+                Mark::Free => {}
+            }
         }
         live
     }
 }
 
-/// Collected tables and upvalue lists kept for reuse, at most this many:
-/// on the frame every allocation takes a lock shared by both cores, so
-/// reusing storage beats freeing and allocating it again.
-const SPARE_MAX: usize = 2048;
+/// At most this many objects more than twice those alive may be made before
+/// the next collection.
+const EXTRA_MAX: usize = 16384;
+/// Room for tables from the start (1.5 MB); few carts need more.
+const TABLES: usize = 1 << 15;
+/// Tables to look at when none are free.
+const SWEPT: usize = 256;
 /// Collect after this many new objects at least.
 const MIN_THRESHOLD: usize = 1024;
 /// Deferred collection may go one minimum collection batch past its trigger.
@@ -646,8 +953,6 @@ const DEFERRED_GC_LIMIT: usize = MIN_THRESHOLD;
 struct Text {
     bytes: Box<[u8]>,
     hash: u64,
-    /// Named in code: never collected.
-    pinned: bool,
 }
 
 /// Every collectable object.
@@ -661,12 +966,15 @@ pub struct Heap {
     closures: Arena<Closure>,
     cells: Arena<Value>,
     coroutines: Arena<Coroutine>,
-    spare_tables: Vec<Table>,
-    spare_upvalues: Vec<Vec<CellId>>,
     /// The collector's work list, kept between collections.
     pending: Vec<Value>,
+    /// Whether a collection has begun ([`Heap::mark_some`]).
+    marking: bool,
+    /// Tables that changed after they were marked.
+    changed: Vec<TableId>,
     allocated: usize,
     threshold: usize,
+    live: usize,
     /// Collections so far.
     pub collections: u32,
     /// Objects made so far: tables, closures, cells.
@@ -679,15 +987,17 @@ impl Default for Heap {
             strings: Arena::default(),
             names: HashTable::new(),
             root: Keys::root(),
-            tables: Arena::default(),
+            // To grow later takes 20 ms on the frame.
+            tables: Arena { items: Vec::with_capacity(TABLES), ..Arena::default() },
             closures: Arena::default(),
             cells: Arena::default(),
             coroutines: Arena::default(),
-            spare_tables: Vec::new(),
-            spare_upvalues: Vec::new(),
             pending: Vec::new(),
+            marking: false,
+            changed: Vec::new(),
             allocated: 0,
             threshold: 0,
+            live: 0,
             collections: 0,
             made: [0; 3],
         };
@@ -714,8 +1024,10 @@ impl Heap {
         if let Some(id) = self.find_hashed(hash, bytes) {
             return id;
         }
-        self.allocated += 1;
-        let id = self.strings.alloc(Text { bytes: bytes.into(), hash, pinned: false });
+        // Long strings count for more: a cart that builds one piece by piece
+        // leaves every length of it behind.
+        self.allocated += 1 + bytes.len() / 1024;
+        let id = self.strings.alloc(Text { bytes: bytes.into(), hash });
         let strings = &self.strings;
         self.names.insert_unique(hash, id, |&id| strings.get(id).hash);
         StrId(id)
@@ -729,7 +1041,7 @@ impl Heap {
     /// A string that is never collected: a name or constant in code.
     pub fn pin(&mut self, bytes: &[u8]) -> StrId {
         let id = self.intern(bytes);
-        self.strings.get_mut(id.0).pinned = true;
+        self.strings.marks[id.0 as usize] = Mark::Pinned;
         id
     }
 
@@ -737,32 +1049,31 @@ impl Heap {
         &self.strings.get(id.0).bytes
     }
 
-    fn new_table(&mut self, table: Table) -> TableId {
+    /// A new empty table, in a collected one's storage if there is one: on
+    /// the frame every allocation takes a lock shared by both cores.
+    pub fn table_with_capacity(&mut self, array: usize, hash: usize) -> TableId {
         self.allocated += 1;
         self.made[0] += 1;
+        while self.tables.free.is_empty() && !self.tables.sweep_some(SWEPT) {}
+        if let Some(table) = self.tables.spare() {
+            table.clear(&self.root);
+            table.array.reserve(array);
+            table.values.reserve(hash);
+            if let Some(id) = self.tables.revive() {
+                return TableId(id);
+            }
+        }
+        let mut table = Table::new(self.root.clone());
+        table.array.reserve_exact(array);
+        table.values.reserve_exact(hash);
         TableId(self.tables.alloc(table))
     }
 
-    /// A new empty table, reusing a collected one's storage if there is one.
-    pub fn table_with_capacity(&mut self, array: usize, hash: usize) -> TableId {
-        match self.spare_tables.pop() {
-            Some(mut table) => {
-                table.array.reserve(array);
-                table.values.reserve(hash);
-                self.new_table(table)
-            }
-            None => {
-                let mut table = Table::new(self.root.clone());
-                table.array.reserve_exact(array);
-                table.values.reserve_exact(hash);
-                self.new_table(table)
-            }
-        }
-    }
-
-    /// An empty upvalue list for a new closure, reused when possible.
+    /// An empty upvalue list for the next new closure, reused when possible.
     pub fn upvalue_list(&mut self) -> Vec<CellId> {
-        self.spare_upvalues.pop().unwrap_or_default()
+        let mut list = self.closures.spare().map(|closure| core::mem::take(&mut closure.upvalues)).unwrap_or_default();
+        list.clear();
+        list
     }
 
     pub fn new_closure(&mut self, closure: Closure) -> FuncId {
@@ -795,7 +1106,11 @@ impl Heap {
     }
 
     pub fn table_mut(&mut self, id: TableId) -> &mut Table {
-        self.tables.get_mut(id.0)
+        let table = self.tables.get_mut(id.0);
+        if core::mem::take(&mut table.watched) != 0 && self.marking {
+            self.changed.push(id);
+        }
+        table
     }
 
     pub fn closure(&self, id: FuncId) -> &Closure {
@@ -808,6 +1123,22 @@ impl Heap {
 
     pub fn cell_mut(&mut self, id: CellId) -> &mut Value {
         self.cells.get_mut(id.0)
+    }
+
+    /// For generated code; good until something is allocated.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn view(&mut self, defer_gc: bool) -> crate::jit::View {
+        let spare = if defer_gc { DEFERRED_GC_LIMIT } else { 0 };
+        crate::jit::View {
+            heap: (&raw mut *self).cast(),
+            allocated_max: self.threshold.max(MIN_THRESHOLD).saturating_add(spare),
+            tables: self.tables.items.as_ptr().cast(),
+            cells: self.cells.items.as_ptr().cast(),
+            closures: self.closures.items.as_ptr().cast(),
+            strings: self.strings.items.as_ptr().cast(),
+            ..Default::default()
+        }
     }
 
     /// Whether enough has been allocated since the last collection.
@@ -836,36 +1167,44 @@ impl Heap {
 
     /// Number of live objects after the last collection.
     pub fn live(&self) -> usize {
-        self.threshold / 2
+        self.live
     }
 
-    /// Mark from `roots` and free everything unreachable.
-    pub(crate) fn collect(&mut self, roots: impl IntoIterator<Item = Value>) {
+    /// Begin or go on with marking for the next collection, for up to `count`
+    /// values from `root`; true if there is nothing left to do now.
+    pub(crate) fn mark_some(&mut self, root: Value, count: usize) -> bool {
+        if !self.marking {
+            if self.allocated * 4 <= self.threshold.max(MIN_THRESHOLD) {
+                return true;
+            }
+            if !self.tables.sweep_some(SWEPT) {
+                return false;
+            }
+            self.marking = true;
+            self.pending.push(root);
+        }
+        self.mark(count);
+        self.pending.is_empty()
+    }
+
+    /// Mark up to `count` values of `pending`, and add what they hold to it.
+    fn mark(&mut self, count: usize) {
         let mut pending = core::mem::take(&mut self.pending);
-        pending.extend(roots);
-        while let Some(value) = pending.pop() {
+        for _ in 0..count {
+            let Some(value) = pending.pop() else { break };
             match value {
                 Value::Str(StrId(id)) => {
                     self.strings.mark(id);
                 }
                 Value::Table(TableId(id)) => {
                     if self.tables.mark(id) {
-                        let table = self.tables.get(id);
-                        pending.extend(table.values().filter(|v| is_object(v)).copied());
-                        if let Some(meta) = table.meta {
-                            pending.push(Value::Table(meta));
-                        }
+                        self.tables.get_mut(id).trace(&mut pending);
                     }
                 }
                 Value::Function(FuncId(id)) => {
                     if self.closures.mark(id) {
-                        pending.extend(
-                            self.closures
-                                .get(id)
-                                .upvalues
-                                .iter()
-                                .map(|&c| Value::Cell(c)),
-                        );
+                        let upvalues = &self.closures.get(id).upvalues;
+                        pending.extend(upvalues.iter().map(|&cell| Value::Cell(cell)));
                     }
                 }
                 Value::Thread(ThreadId(id)) => {
@@ -875,44 +1214,53 @@ impl Heap {
                 }
                 Value::Cell(CellId(id)) => {
                     if self.cells.mark(id) {
-                        let value = self.cells.get(id);
-                        if is_object(value) {
-                            pending.push(*value);
-                        }
+                        pending.extend(Some(*self.cells.get(id)).filter(is_object));
                     }
                 }
                 _ => {}
             }
         }
         self.pending = pending;
-        self.root.mark_shared(&mut self.strings);
-        let root = &self.root;
-        let (spare_tables, spare_upvalues) = (&mut self.spare_tables, &mut self.spare_upvalues);
-        let tables = self.tables.sweep(|_, mut table| {
-            if spare_tables.len() < SPARE_MAX {
-                table.clear(root);
-                spare_tables.push(table);
+    }
+
+    /// Mark from `roots` and free everything unreachable.
+    pub(crate) fn collect(&mut self, roots: impl IntoIterator<Item = Value>) {
+        self.tables.sweep_some(usize::MAX);
+        if core::mem::take(&mut self.marking) {
+            // What was marked may hold something else by now.
+            for id in self.changed.drain(..) {
+                self.tables.get_mut(id.0).trace(&mut self.pending);
             }
-        });
-        let closures = self.closures.sweep(|_, closure| {
-            if spare_upvalues.len() < SPARE_MAX {
-                let mut upvalues = closure.upvalues;
-                upvalues.clear();
-                spare_upvalues.push(upvalues);
+            self.pending.extend(self.cells.marked().map(|value| *value).filter(is_object));
+            for coroutine in self.coroutines.marked() {
+                self.pending.extend(coroutine.roots().filter(is_object));
             }
-        });
-        for (text, mark) in self.strings.items.iter().zip(&mut self.strings.marks) {
-            *mark |= text.as_ref().is_some_and(|text| text.pinned);
         }
+        self.pending.extend(roots);
+        self.mark(usize::MAX);
+        if let Some(shared) = &self.root.shared {
+            for &StrId(id) in shared.names.borrow().iter() {
+                self.strings.mark(id);
+            }
+        }
+        // Tables and closures stay in place for their storage.
+        // Most garbage is tables: that is for later.
+        let tables = self.tables.marked;
+        self.tables.sweep_later();
+        let closures = self.closures.sweep(|_, _| ());
         let names = &mut self.names;
         let strings = self.strings.sweep(|id, text| {
-            if let Ok(entry) = names.find_entry(text.hash, |&other| other == id) {
+            if let Some(text) = text.take()
+                && let Ok(entry) = names.find_entry(text.hash, |&other| other == id) {
                 entry.remove();
             }
         });
-        let live = strings + tables + closures + self.cells.sweep(|_, _| ()) + self.coroutines.sweep(|_, _| ());
+        let live = strings + tables + closures + self.cells.sweep(|_, _| ()) + self.coroutines.sweep(|_, coroutine| *coroutine = None);
         self.allocated = 0;
-        self.threshold = live * 2;
+        // More when there is little to mark: each collection also empties
+        // the caches.
+        self.live = live;
+        self.threshold = live * 2 + (live * 2).min(EXTRA_MAX);
         self.collections += 1;
     }
 }
@@ -957,6 +1305,7 @@ mod tests {
         heap.table_mut(b).set(name_a, Value::Table(a));
         let keep = heap.table_with_capacity(0, 0);
         heap.collect([Value::Table(keep)]);
+        heap.tables.sweep_some(SWEPT);
         assert_eq!(heap.tables.free.len(), 2);
     }
 

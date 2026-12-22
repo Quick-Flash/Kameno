@@ -91,6 +91,14 @@ impl HeapCode {
         Self { words: vec![0; bytes / 4], base, run: bytes }
     }
 
+    /// Code at the address it really has, for a 32-bit host whose emulator
+    /// maps all of memory.
+    pub fn at_host_address(bytes: usize) -> Self {
+        let mut code = Self::new(bytes, 0);
+        code.base = code.words.as_ptr() as usize as u32;
+        code
+    }
+
     /// Like a chunked device arena: blocks are kept within `run`-byte runs.
     pub fn with_runs(bytes: usize, base: u32, run: usize) -> Self {
         Self { words: vec![0; bytes / 4], base, run }

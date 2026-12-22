@@ -16,17 +16,17 @@ use crate::fix::Fix;
 
 pub const WIDTH: usize = 128;
 pub const SCREEN: usize = 0x6000;
-const DRAW_PALETTE: usize = 0x5f00;
+pub(crate) const DRAW_PALETTE: usize = 0x5f00;
 const SCREEN_PALETTE: usize = 0x5f10;
-const CLIP: usize = 0x5f20;
-const PEN: usize = 0x5f25;
+pub(crate) const CLIP: usize = 0x5f20;
+pub(crate) const PEN: usize = 0x5f25;
 const CURSOR_X: usize = 0x5f26;
 const CURSOR_Y: usize = 0x5f27;
-const CAMERA: usize = 0x5f28;
-const FILL_PATTERN: usize = 0x5f31;
+pub(crate) const CAMERA: usize = 0x5f28;
+pub(crate) const FILL_PATTERN: usize = 0x5f31;
 const TLINE: usize = 0x5f38;
 const CART_DATA: usize = 0x5e00;
-const SPRITE_FLAGS: usize = 0x3000;
+pub(crate) const SPRITE_FLAGS: usize = 0x3000;
 
 /// The font: 16 glyphs per row in 8×8 cells, one bit per pixel, most
 /// significant bit leftmost.
@@ -58,6 +58,16 @@ pub struct Machine {
     pub cart_data_dirty: bool,
     pub cart_data_id: Option<alloc::string::String>,
     pub audio: Audio,
+}
+
+/// What drawing a shape reads of the machine's memory.
+struct Brush {
+    camera: (i32, i32),
+    clip: (i32, i32, i32, i32),
+    /// Fill pattern: set bits take the second color, or none if `holes`.
+    pattern: u16,
+    holes: bool,
+    colors: [u8; 2],
 }
 
 impl Machine {
@@ -128,14 +138,14 @@ impl Machine {
 
     pub fn memcpy(&mut self, to: u32, from: u32, len: u32) {
         let (to, from, len) = (to as usize, from as usize, len as usize);
-        if from.max(to) + len <= self.mem.len() {
+        if from.max(to).saturating_add(len) <= self.mem.len() {
             self.mem.copy_within(from..from + len, to);
         }
     }
 
     pub fn memset(&mut self, to: u32, value: u8, len: u32) {
         let (to, len) = (to as usize, len as usize);
-        if let Some(range) = self.mem.get_mut(to..to + len) {
+        if let Some(range) = self.mem.get_mut(to..to.saturating_add(len)) {
             range.fill(value);
         }
     }
@@ -143,7 +153,7 @@ impl Machine {
     /// Copy cartridge data back into memory (`reload`).
     pub fn reload(&mut self, to: u32, from: u32, len: u32) {
         let (to, from, len) = (to as usize, from as usize, len as usize);
-        if let (Some(dst), Some(src)) = (self.mem.get_mut(to..to + len), self.rom.get(from..from + len)) {
+        if let (Some(dst), Some(src)) = (self.mem.get_mut(to..to.saturating_add(len)), self.rom.get(from..from.saturating_add(len))) {
             dst.copy_from_slice(src);
         }
     }
@@ -326,22 +336,35 @@ impl Machine {
         *byte = if x & 1 == 0 { (*byte & 0xf0) | (color & 15) } else { (*byte & 0x0f) | color << 4 };
     }
 
-    /// A shape pixel in world coordinates with the color through the draw
-    /// palette and the fill pattern.
-    #[inline]
-    fn shape_pixel(&mut self, x: i32, y: i32, color: u8) {
-        let (cx, cy) = self.camera();
-        let (sx, sy) = (x - cx, y - cy);
-        let pattern = u16::from_le_bytes([self.mem[FILL_PATTERN], self.mem[FILL_PATTERN + 1]]);
-        let mut color = color;
-        if pattern != 0 && pattern >> (15 - ((sy & 3) * 4 + (sx & 3))) & 1 != 0 {
-            if self.mem[FILL_PATTERN + 2] != 0 {
+    /// How shapes of `color` are drawn at the moment.
+    fn brush(&self, color: u8) -> Brush {
+        let mapped = |color: u8| self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
+        Brush {
+            camera: self.camera(),
+            clip: self.clip_rect(),
+            pattern: u16::from_le_bytes([self.mem[FILL_PATTERN], self.mem[FILL_PATTERN + 1]]),
+            holes: self.mem[FILL_PATTERN + 2] != 0,
+            colors: [mapped(color), mapped(color >> 4)],
+        }
+    }
+
+    /// A shape's pixel in world coordinates.
+    #[inline(always)]
+    fn shape_pixel(&mut self, brush: &Brush, x: i32, y: i32) {
+        let (x, y) = (x - brush.camera.0, y - brush.camera.1);
+        let (x0, y0, x1, y1) = brush.clip;
+        if x < x0 || y < y0 || x >= x1 || y >= y1 {
+            return;
+        }
+        let mut color = brush.colors[0];
+        if brush.pattern != 0 && brush.pattern >> (15 - ((y & 3) * 4 + (x & 3))) & 1 != 0 {
+            if brush.holes {
                 return;
             }
-            color >>= 4;
+            color = brush.colors[1];
         }
-        let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
-        self.plot(sx, sy, mapped);
+        let byte = &mut self.mem[SCREEN + y as usize * 64 + x as usize / 2];
+        *byte = if x & 1 == 0 { (*byte & 0xf0) | color } else { (*byte & 0x0f) | color << 4 };
     }
 
     /// The color argument of a shape call, or the pen; sets the pen.
@@ -359,24 +382,14 @@ impl Machine {
     }
 
     pub fn pset(&mut self, x: i32, y: i32, color: u8) {
-        self.shape_pixel(x, y, color);
+        let brush = self.brush(color);
+        self.shape_pixel(&brush, x, y);
     }
 
     pub fn rectfill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
         let (x0, x1) = (x0.min(x1), x0.max(x1));
         let (y0, y1) = (y0.min(y1), y0.max(y1));
-        let pattern = u16::from_le_bytes([self.mem[FILL_PATTERN], self.mem[FILL_PATTERN + 1]]);
-        if pattern != 0 {
-            // Patterned fills go pixel by pixel, within the screen.
-            let (cx, cy) = self.camera();
-            for y in y0.max(cy - 1)..=y1.min(cy + 128) {
-                for x in x0.max(cx - 1)..=x1.min(cx + 128) {
-                    self.shape_pixel(x, y, color);
-                }
-            }
-            return;
-        }
-        // Solid: clip once, then fill each row's span a byte at a time.
+        // Clip once.
         let (cx, cy) = self.camera();
         let (clip_x0, clip_y0, clip_x1, clip_y1) = self.clip_rect();
         let left = (x0 - cx).max(clip_x0);
@@ -386,14 +399,48 @@ impl Machine {
         if left >= right || top >= bottom {
             return;
         }
-        let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
+        let brush = self.brush(color);
         for y in top..bottom {
-            self.fill_span(y, left, right, mapped);
+            if brush.pattern == 0 {
+                self.fill_span(y, left, right, brush.colors[0]);
+            } else {
+                self.fill_pattern_span(&brush, y, left, right);
+            }
         }
     }
 
     /// Fill screen row `y` from `left` to `right` (exclusive), both already
     /// inside the screen and clip.
+    /// Draw row `y` from `left` to `right` (on the screen) with the brush's
+    /// fill pattern.
+    fn fill_pattern_span(&mut self, brush: &Brush, y: i32, left: i32, right: i32) {
+        let row = brush.pattern >> (12 - (y & 3) * 4) & 15;
+        // For each two pixels of the pattern: the bits to keep, and to add.
+        let pair = |bits: u16| {
+            let half = |second: bool| match second {
+                true if brush.holes => (15, 0),
+                true => (0, brush.colors[1]),
+                false => (0, brush.colors[0]),
+            };
+            let ((keep, add), (keep_right, add_right)) = (half(bits & 2 != 0), half(bits & 1 != 0));
+            (keep | keep_right << 4, add | add_right << 4)
+        };
+        let pairs = [pair(row >> 2), pair(row & 3)];
+        let line = SCREEN + y as usize * 64;
+        for column in left / 2..(right + 1) / 2 {
+            let (mut keep, mut add) = pairs[column as usize & 1];
+            // The pixels outside at either end.
+            for (outside, bits) in [(column * 2 < left, 0x0f), (column * 2 + 1 >= right, 0xf0)] {
+                if outside {
+                    keep |= bits;
+                    add &= !bits;
+                }
+            }
+            let byte = &mut self.mem[line + column as usize];
+            *byte = *byte & keep | add;
+        }
+    }
+
     fn fill_span(&mut self, y: i32, left: i32, right: i32, color: u8) {
         let row = SCREEN + y as usize * 64;
         let (mut x, right) = (left as usize, right as usize);
@@ -414,13 +461,11 @@ impl Machine {
     pub fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
         let (x0, x1) = (x0.min(x1), x0.max(x1));
         let (y0, y1) = (y0.min(y1), y0.max(y1));
-        for x in x0..=x1 {
-            self.shape_pixel(x, y0, color);
-            self.shape_pixel(x, y1, color);
-        }
-        for y in y0 + 1..y1 {
-            self.shape_pixel(x0, y, color);
-            self.shape_pixel(x1, y, color);
+        self.rectfill(x0, y0, x1, y0, color);
+        self.rectfill(x0, y1, x1, y1, color);
+        if y1 - y0 > 1 {
+            self.rectfill(x0, y0 + 1, x0, y1 - 1, color);
+            self.rectfill(x1, y0 + 1, x1, y1 - 1, color);
         }
     }
 
@@ -489,11 +534,15 @@ impl Machine {
     }
 
     pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+        if x0 == x1 || y0 == y1 {
+            return self.rectfill(x0, y0, x1, y1, color);
+        }
+        let brush = self.brush(color);
         let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
         let (sx, sy) = ((x1 - x0).signum(), (y1 - y0).signum());
         let (mut x, mut y, mut error) = (x0, y0, dx + dy);
         for _ in 0..=dx.max(-dy).min(1024) {
-            self.shape_pixel(x, y, color);
+            self.shape_pixel(&brush, x, y);
             if x == x1 && y == y1 {
                 break;
             }
@@ -513,20 +562,17 @@ impl Machine {
         if r < 0 {
             return;
         }
+        let brush = self.brush(color);
         let (mut x, mut y, mut error) = (r, 0, 1 - r);
         while x >= y {
             if fill {
-                for i in cx - x..=cx + x {
-                    self.shape_pixel(i, cy + y, color);
-                    self.shape_pixel(i, cy - y, color);
-                }
-                for i in cx - y..=cx + y {
-                    self.shape_pixel(i, cy + x, color);
-                    self.shape_pixel(i, cy - x, color);
-                }
+                self.rectfill(cx - x, cy + y, cx + x, cy + y, color);
+                self.rectfill(cx - x, cy - y, cx + x, cy - y, color);
+                self.rectfill(cx - y, cy + x, cx + y, cy + x, color);
+                self.rectfill(cx - y, cy - x, cx + y, cy - x, color);
             } else {
                 for (px, py) in [(x, y), (y, x), (-y, x), (-x, y), (-x, -y), (-y, -x), (y, -x), (x, -y)] {
-                    self.shape_pixel(cx + px, cy + py, color);
+                    self.shape_pixel(&brush, cx + px, cy + py);
                 }
             }
             y += 1;
@@ -544,6 +590,7 @@ impl Machine {
         let (y0, y1) = (y0.min(y1), y0.max(y1));
         let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
         let (rx, ry) = ((x1 - x0) as f32 / 2.0 + 0.5, (y1 - y0) as f32 / 2.0 + 0.5);
+        let brush = self.brush(color);
         for y in y0..=y1 {
             let dy = (y as f32 - cy) / ry;
             let span = 1.0 - dy * dy;
@@ -553,12 +600,12 @@ impl Machine {
             let half = rx * sqrt_f32(span);
             let (left, right) = ((cx - half + 0.5) as i32, (cx + half - 0.5) as i32);
             if fill {
-                for x in left..=right {
-                    self.shape_pixel(x, y, color);
+                if left <= right {
+                    self.rectfill(left, y, right, y, color);
                 }
             } else {
-                self.shape_pixel(left, y, color);
-                self.shape_pixel(right, y, color);
+                self.shape_pixel(&brush, left, y);
+                self.shape_pixel(&brush, right, y);
             }
         }
     }
@@ -644,6 +691,24 @@ impl Machine {
             }
             let source_row = source_y as usize * 64;
             let out_row = SCREEN + (dy + row) as usize * 64;
+            // One tile wide: its row is one word.
+            if width == 8 {
+                let at = source_row + sx as usize / 2;
+                let word = u32::from_le_bytes(core::array::from_fn(|i| self.mem[at + i]));
+                if word == 0 && palette[0] & 0x10 != 0 {
+                    continue;
+                }
+                for column in columns.clone() {
+                    let from = if flip_x { 7 - column } else { column };
+                    let mapped = palette[(word >> (from * 4) & 15) as usize];
+                    if mapped & 0x10 == 0 {
+                        let out_x = (dx + column) as usize;
+                        let out = &mut self.mem[out_row + out_x / 2];
+                        *out = if out_x & 1 == 0 { (*out & 0xf0) | (mapped & 15) } else { (*out & 0x0f) | (mapped & 15) << 4 };
+                    }
+                }
+                continue;
+            }
             for column in columns.clone() {
                 let source_x = if flip_x { sx + width - 1 - column } else { sx + column };
                 if !(0..128).contains(&source_x) {
@@ -667,15 +732,41 @@ impl Machine {
         if dw <= 0 || dh <= 0 {
             return;
         }
+        // Clip once.
         let (cx, cy) = self.camera();
-        for row in 0..dh.min(512) {
+        let (dx, dy) = (dx - cx, dy - cy);
+        let (clip_x0, clip_y0, clip_x1, clip_y1) = self.clip_rect();
+        let columns = (clip_x0 - dx).max(0)..(clip_x1 - dx).min(dw.min(512));
+        let rows = (clip_y0 - dy).max(0)..(clip_y1 - dy).min(dh.min(512));
+        if columns.is_empty() || rows.is_empty() {
+            return;
+        }
+        let palette: [u8; 16] = core::array::from_fn(|i| self.mem[DRAW_PALETTE + i]);
+        // The source column moves by `whole`, and one more each time `rest`
+        // adds up to `dw`.
+        let length = sw.wrapping_abs();
+        let (whole, rest) = (length / dw, length % dw);
+        let first = columns.start * length;
+        let forward = (sw >= 0) != flip_x;
+        let from = if flip_x { sx + sw - 1 } else { sx };
+        for row in rows {
             let v = row * sh / dh;
             let source_y = if flip_y { sy + sh - 1 - v } else { sy + v };
-            for column in 0..dw.min(512) {
-                let u = column * sw / dw;
-                let source_x = if flip_x { sx + sw - 1 - u } else { sx + u };
-                let color = self.sget(source_x, source_y);
-                self.sprite_pixel(dx - cx + column, dy - cy + row, color);
+            let (mut u, mut part) = (first / dw, first % dw);
+            for column in columns.clone() {
+                let color = self.sget(if forward { from + u } else { from - u }, source_y);
+                let mapped = palette[usize::from(color)];
+                if mapped & 0x10 == 0 {
+                    let x = (dx + column) as usize;
+                    let out = &mut self.mem[SCREEN + (dy + row) as usize * 64 + x / 2];
+                    *out = if x & 1 == 0 { (*out & 0xf0) | (mapped & 15) } else { (*out & 0x0f) | (mapped & 15) << 4 };
+                }
+                u += whole;
+                part += rest;
+                if part >= dw {
+                    part -= dw;
+                    u += 1;
+                }
             }
         }
     }
@@ -684,8 +775,14 @@ impl Machine {
     /// all of `layers`; tile 0 is never drawn.
     #[allow(clippy::too_many_arguments)]
     pub fn map(&mut self, cell_x: i32, cell_y: i32, sx: i32, sy: i32, w: i32, h: i32, layers: u8) {
-        for ty in 0..h.min(64) {
-            for tx in 0..w.min(128) {
+        // Only the tiles that touch the clip.
+        let (cx, cy) = self.camera();
+        let (clip_x0, clip_y0, clip_x1, clip_y1) = self.clip_rect();
+        let within = |start: i32, low: i32, high: i32, count: i32| {
+            ((low - start) >> 3).max(0)..((high - start + 7) >> 3).min(count)
+        };
+        for ty in within(sy - cy, clip_y0, clip_y1, h.min(64)) {
+            for tx in within(sx - cx, clip_x0, clip_x1, w.min(128)) {
                 let tile = self.mget(cell_x + tx, cell_y + ty);
                 if tile == 0 || (layers != 0 && self.fget(i32::from(tile)) & layers != layers) {
                     continue;

@@ -1552,6 +1552,7 @@ name = "kameno-pico8"
 version = "0.1.0"
 dependencies = [
  "hashbrown 0.15.5",
+ "kameno-gba",
  "zune-core",
  "zune-png",
 ]

@@ -8,8 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::fix::Fix;
-use crate::value::Value;
-use crate::vm::{Args, Result, Status, Vm, append_string, logical_shift_right, shift_left, shift_right, to_number};
+use crate::value::{StrId, TableId, Value};
+use crate::vm::{
+    Args, Result, SPLITS, Split, Status, Vm, append_string, logical_shift_right, shift_left, shift_right, to_number,
+};
 
 /// Library functions that are simplest in the cart's own language.
 pub const PRELUDE: &str = "
@@ -23,6 +25,26 @@ function all(c)
   last = c[i]
   return last
  end
+end
+-- The same for a loop, which keeps `i` and `last` itself: see
+-- `Stmt::GenericFor` in compile.rs.
+local own = all
+local function step(c, i, last)
+ if (c[i] == last) i += 1
+ while c[i] == nil and i <= #c do i += 1 end
+ last = c[i]
+ if (last != nil) return i, last
+end
+function __all(all, c)
+ if all != own then
+  local f, state, last = all(c)
+  return function()
+   last = f(state, last)
+   if (last != nil) return 1, last
+  end
+ end
+ if (c == nil) c = {}
+ return step, c, 1
 end
 ";
 
@@ -156,6 +178,12 @@ const NATIVES: &[(&str, crate::vm::NativeFn)] = &[
 /// Whether PICO-8 itself has a function called `name`.
 pub(crate) fn is_native(name: &str) -> bool {
     name == "all" || NATIVES.iter().any(|&(native, _)| native == name)
+}
+
+/// The native a program finds as `name` at first.
+#[cfg(feature = "jit")]
+pub fn native(name: &str) -> Option<crate::vm::NativeFn> {
+    NATIVES.iter().find(|native| native.0 == name).map(|native| native.1)
 }
 
 pub fn register(vm: &mut Vm) {
@@ -307,6 +335,8 @@ fn pairs(vm: &mut Vm, args: Args) -> Result<usize> {
 fn next(vm: &mut Vm, args: Args) -> Result<usize> {
     let Some(t) = vm.table_arg(args, 0) else { return Err(vm.error("bad argument #1 to 'next' (table expected)")) };
     let key = vm.arg(args, 1);
+    #[cfg(feature = "jit")]
+    vm.remember(Value::Table(t), key);
     match vm.heap.table(t).next(&key) {
         Some((Value::Nil, _)) => vm.ret(Value::Nil),
         Some((key, value)) => {
@@ -543,16 +573,16 @@ fn tonum(vm: &mut Vm, args: Args) -> Result<usize> {
 
 /// `sub(s, i, j)`: 1-based, inclusive, negative counting from the end.
 fn sub(vm: &mut Vm, args: Args) -> Result<usize> {
-    let mut digits = Vec::new();
-    let text = match vm.arg(args, 0) {
-        Value::Str(s) => vm.heap.string(s),
-        number @ Value::Num(_) => {
-            append_string(&mut digits, &vm.heap, &number);
-            &digits
-        }
+    let mut text = core::mem::take(&mut vm.scratch);
+    text.clear();
+    let whole = vm.arg(args, 0);
+    let len = match whole {
+        // Copied below, and only the part wanted: carts read long texts bit
+        // by bit.
+        Value::Str(s) => vm.heap.string(s).len(),
+        _ if append_string(&mut text, &vm.heap, &whole) => text.len(),
         _ => return Ok(0),
-    };
-    let len = text.len() as i32;
+    } as i32;
     let position = |i: i32| if i < 0 { (len + i + 1).max(1) } else { i.max(1) };
     let start = position(vm.opt_int(args, 1).unwrap_or(1));
     let end = match vm.arg_ref(args, 2) {
@@ -561,9 +591,16 @@ fn sub(vm: &mut Vm, args: Args) -> Result<usize> {
         Some(Value::Bool(_)) => start,
         _ => len,
     };
-    let slice = if start > end { &[][..] } else { &text[(start - 1) as usize..end as usize] };
-    let slice = slice.to_vec();
-    vm.ret_text(&slice)
+    let part = if start > end { 0..0 } else { (start - 1) as usize..end as usize };
+    let value = match whole {
+        Value::Str(s) => {
+            text.extend_from_slice(&vm.heap.string(s)[part]);
+            vm.heap.text(&text)
+        }
+        _ => vm.heap.text(&text[part]),
+    };
+    vm.scratch = text;
+    vm.ret(value)
 }
 
 fn chr(vm: &mut Vm, args: Args) -> Result<usize> {
@@ -587,38 +624,86 @@ fn ord(vm: &mut Vm, args: Args) -> Result<usize> {
 /// `split(s, [sep], [convert])`: a separator string or a field width.
 fn split(vm: &mut Vm, args: Args) -> Result<usize> {
     let Value::Str(text) = vm.arg(args, 0) else { return Ok(0) };
-    let text = vm.heap.string(text).to_vec();
+    let separator = vm.arg(args, 1);
     let convert = !matches!(vm.arg_ref(args, 2), Some(Value::Bool(false)));
-    let parts: Vec<&[u8]> = match vm.arg(args, 1) {
-        Value::Num(n) => text.chunks(n.floor().max(1) as usize).collect(),
-        Value::Str(sep) if vm.heap.string(sep).is_empty() => text.chunks(1).collect(),
-        Value::Str(sep) => split_on(&text, vm.heap.string(sep)),
-        _ => split_on(&text, b","),
+    let slot = text.word() as usize % SPLITS;
+    let last = vm.splits[slot].filter(|last| last.text == text && last.convert == convert && last.separator.raw_eq(&separator));
+    let id = match last {
+        None => {
+            vm.splits[slot] = Some(Split { text, separator, convert, parts: None });
+            split_text(vm, text, separator, convert)
+        }
+        Some(last) => {
+            let parts = last.parts.unwrap_or_else(|| split_text(vm, text, separator, convert));
+            vm.splits[slot] = Some(Split { parts: Some(parts), ..last });
+            let values = core::mem::take(&mut vm.heap.table_mut(parts).array);
+            let copy = vm.heap.table_with_capacity(values.len(), 0);
+            vm.heap.table_mut(copy).array.extend_from_slice(&values);
+            vm.heap.table_mut(parts).array = values;
+            copy
+        }
     };
-    let id = vm.heap.table_with_capacity(parts.len(), 0);
-    for (i, part) in parts.iter().enumerate() {
-        let number = if convert { core::str::from_utf8(part).ok().and_then(Fix::parse) } else { None };
-        let value = number.map_or_else(|| vm.heap.text(part), Value::Num);
-        vm.heap.table_mut(id).set(Value::num(i as i32 + 1), value);
-    }
     vm.ret(Value::Table(id))
 }
 
-fn split_on<'a>(text: &'a [u8], separator: &[u8]) -> Vec<&'a [u8]> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i + separator.len() <= text.len() {
-        if text[i..].starts_with(separator) {
-            parts.push(&text[start..i]);
-            i += separator.len();
-            start = i;
-        } else {
-            i += 1;
+fn split_text(vm: &mut Vm, text: StrId, separator: Value, convert: bool) -> TableId {
+    // Copies of the text, then the separator.
+    let mut both = core::mem::take(&mut vm.scratch);
+    both.clear();
+    both.extend_from_slice(vm.heap.string(text));
+    let length = both.len();
+    let width = match separator {
+        Value::Num(n) => Some(n.floor().max(1) as usize),
+        Value::Str(separator) => {
+            both.extend_from_slice(vm.heap.string(separator));
+            (both.len() == length).then_some(1)
         }
+        _ => {
+            both.push(b',');
+            None
+        }
+    };
+    let (text, separator) = both.split_at(length);
+    // At most that many parts.
+    let count = match width {
+        Some(width) => length.div_ceil(width),
+        None => 1 + text.iter().filter(|&&byte| byte == separator[0]).count(),
+    };
+    let id = vm.heap.table_with_capacity(count, 0);
+    let mut add = |part: &[u8]| {
+        let number = if convert { core::str::from_utf8(part).ok().and_then(Fix::parse) } else { None };
+        let value = number.map_or_else(|| vm.heap.text(part), Value::Num);
+        vm.heap.table_mut(id).array.push(value);
+    };
+    match width {
+        Some(width) => text.chunks(width).for_each(&mut add),
+        None => Parts { text: Some(text), separator }.for_each(&mut add),
     }
-    parts.push(&text[start..]);
-    parts
+    vm.scratch = both;
+    id
+}
+
+/// The parts of `text` between separators (not empty).
+struct Parts<'a> {
+    /// What is left, until the last part was given.
+    text: Option<&'a [u8]>,
+    separator: &'a [u8],
+}
+
+impl<'a> Iterator for Parts<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let text = self.text?;
+        let first = self.separator[0];
+        for (i, &byte) in text.iter().enumerate() {
+            if byte == first && text[i..].starts_with(self.separator) {
+                self.text = Some(&text[i + self.separator.len()..]);
+                return Some(&text[..i]);
+            }
+        }
+        self.text.take()
+    }
 }
 
 // ---- Math -------------------------------------------------------------------------
@@ -658,13 +743,9 @@ fn mid(vm: &mut Vm, args: Args) -> Result<usize> {
     vm.ret_num(a.max(b).min(a.min(b).max(c)))
 }
 
-/// Square root of a 16.16 number: the integer root of `raw << 16`.
 fn sqrt(vm: &mut Vm, args: Args) -> Result<usize> {
     let n = vm.num(args, 0);
-    if n.0 <= 0 {
-        return vm.ret_num(Fix::ZERO);
-    }
-    vm.ret_num(Fix(((n.0 as u64) << 16).isqrt() as i32))
+    vm.ret_num(n.sqrt())
 }
 
 /// PICO-8 angles are turns, and `sin` is inverted for screen space.
@@ -702,7 +783,7 @@ fn cos(vm: &mut Vm, args: Args) -> Result<usize> {
 
 /// `atan2(dx, dy)`: turns in [0, 1), with y pointing down.
 fn atan2(vm: &mut Vm, args: Args) -> Result<usize> {
-    let (dx, dy) = (vm.num(args, 0).to_f64() as f32, vm.num(args, 1).to_f64() as f32);
+    let (dx, dy) = (vm.num(args, 0).0 as f32 / 65536.0, vm.num(args, 1).0 as f32 / 65536.0);
     if dx == 0.0 && dy == 0.0 {
         return vm.ret_num(Fix(0x4000));
     }
@@ -972,21 +1053,28 @@ fn map(vm: &mut Vm, args: Args) -> Result<usize> {
 /// `print(text, [x, y], [color])` or `print(text, [color])`.
 fn print(vm: &mut Vm, args: Args) -> Result<usize> {
     let value = vm.arg(args, 0);
-    let text = match &value {
-        Value::Str(s) => vm.heap.string(*s).to_vec(),
-        other => to_text(vm, other, false),
-    };
+    let mut text = core::mem::take(&mut vm.scratch);
+    text.clear();
+    if !append_string(&mut text, &vm.heap, &value) {
+        text = to_text(vm, &value, false);
+    }
+    let right = print_text(vm, args, &text);
+    vm.scratch = text;
+    vm.ret(Value::num(right))
+}
+
+/// Print `text` with the other arguments of `print`; returns its right edge.
+fn print_text(vm: &mut Vm, args: Args, text: &[u8]) -> i32 {
     if args.len >= 3 && !matches!(vm.arg(args, 1), Value::Nil) {
         let (x, y) = (vm.int(args, 1), vm.int(args, 2));
         let color = vm.machine.shape_color(vm.opt_int(args, 3));
-        let printed = vm.machine.print(&text, x, y, color);
+        let printed = vm.machine.print(text, x, y, color);
         let (cx, cy) = vm.machine.camera();
         vm.machine.set_cursor(printed.cursor.0 - cx, printed.cursor.1 - cy);
-        return vm.ret(Value::num(printed.right));
+        return printed.right;
     }
     let color = vm.machine.shape_color(if args.len == 2 { vm.opt_int(args, 1) } else { None });
-    let right = vm.machine.print_cursor(&text, color);
-    vm.ret(Value::num(right))
+    vm.machine.print_cursor(text, color)
 }
 
 fn cursor(vm: &mut Vm, args: Args) -> Result<usize> {

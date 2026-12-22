@@ -15,13 +15,15 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::ast::{Capture, Proto};
+use crate::ast::{Capture, Proto, UnOp};
 use crate::compile::{Function, MULTI, Op, compile};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
 use crate::machine::Machine;
-use crate::operators::arith;
-use crate::value::{CellId, Closure, FuncId, Heap, TableId, ThreadId, Value, is_object};
+use crate::operators::{Found, arith};
+#[cfg(feature = "jit")]
+use crate::value::tag;
+use crate::value::{CellId, Closure, FuncId, Heap, StrId, TableId, ThreadId, Value, is_object};
 
 pub use crate::operators::{
     append_string, logical_shift_right, shift_left, shift_right, to_number,
@@ -58,18 +60,32 @@ impl Error {
 
 /// Deepest call nesting.
 const MAX_DEPTH: usize = 400;
+/// Deepest nesting of natives and metamethods that call back into Lua, each
+/// of which takes stack of the host's (under 1 KB on the frame).
+const MAX_NESTED: usize = 100;
 
 /// A running function.
 pub(crate) struct Frame {
     pub(crate) closure: FuncId,
-    function: Rc<Function>,
-    base: usize,
-    pc: usize,
-    varargs: usize,
-    vararg_count: usize,
+    /// The closure's; the frame keeps it alive (see `collect_garbage`).
+    pub(crate) function: *const Function,
+    /// The closure's cells: its list never changes.
+    pub(crate) upvalues: *const CellId,
+    pub(crate) base: usize,
+    pub(crate) pc: usize,
+    /// While it calls: whether an operator met something else than numbers
+    /// (see `jit::enters`).
+    #[cfg(feature = "jit")]
+    pub(crate) unsure: bool,
+    /// While it calls: where generated code goes on after it, or 0 if the
+    /// interpreter does.
+    #[cfg(feature = "jit")]
+    pub(crate) resume: u32,
+    pub(crate) varargs: usize,
+    pub(crate) vararg_count: usize,
     /// Where the results go, and how many the caller wants.
-    result_at: usize,
-    results: u16,
+    pub(crate) result_at: usize,
+    pub(crate) results: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,12 +131,33 @@ enum Exit {
 /// a coroutine it resumed runs.
 type Waiting = (Option<ThreadId>, Vec<Value>, Vec<Frame>);
 
+/// Carts split the same constant texts every frame.
+pub(crate) const SPLITS: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Split {
+    pub text: StrId,
+    pub separator: Value,
+    pub convert: bool,
+    /// The result, once it was asked for twice; carts get copies.
+    pub parts: Option<TableId>,
+}
+
 pub struct Vm {
+    /// Translates programs, if the host gave it memory.
+    #[cfg(feature = "jit")]
+    pub(crate) jit: Option<crate::jit::Jit>,
     pub heap: Heap,
     pub globals: TableId,
     pub machine: Machine,
     stack: Vec<Value>,
     frames: Vec<Frame>,
+    /// Calls of `execute` that wait for an inner one.
+    nested: usize,
+    /// For natives to put a string together in.
+    pub(crate) scratch: Vec<u8>,
+    /// What `split` was asked last, by text.
+    pub(crate) splits: [Option<Split>; SPLITS],
     waiting: Vec<Waiting>,
     running: Option<ThreadId>,
     /// Values passed out by `yield`.
@@ -144,11 +181,16 @@ impl Vm {
         let mut heap = Heap::default();
         let globals = heap.table_with_capacity(0, 0);
         Vm {
+            #[cfg(feature = "jit")]
+            jit: None,
             heap,
             globals,
             machine,
             stack: Vec::with_capacity(256),
             frames: Vec::new(),
+            nested: 0,
+            scratch: Vec::new(),
+            splits: [None; SPLITS],
             waiting: Vec::new(),
             running: None,
             transfer: Vec::new(),
@@ -161,26 +203,29 @@ impl Vm {
         }
     }
 
-    /// Compile and run a parsed chunk.
-    pub fn run_main(&mut self, main: Rc<Proto>) -> Result<()> {
+    fn compile_main(&mut self, main: &Proto) -> Result<FuncId> {
         let function =
-            compile(&main, &mut self.heap).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
-        let closure = self.heap.new_closure(Closure {
+            compile(main, &mut self.heap).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
+        #[cfg(feature = "jit")]
+        if let Some(jit) = &mut self.jit {
+            jit.translate(&function, &mut self.heap, self.globals, self.machine.mem.as_ptr() as usize);
+        }
+        Ok(self.heap.new_closure(Closure {
             function,
             upvalues: Vec::new(),
-        });
+        }))
+    }
+
+    /// Compile and run a parsed chunk.
+    pub fn run_main(&mut self, main: Rc<Proto>) -> Result<()> {
+        let closure = self.compile_main(&main)?;
         self.call_global_value(Value::Function(closure))
     }
 
     /// Like `run_main`, but `flip` can suspend it. Returns whether it
     /// finished; if not, `continue_main` goes on.
     pub fn start_main(&mut self, main: Rc<Proto>) -> Result<bool> {
-        let function =
-            compile(&main, &mut self.heap).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
-        let closure = self.heap.new_closure(Closure {
-            function,
-            upvalues: Vec::new(),
-        });
+        let closure = self.compile_main(&main)?;
         self.start_suspendable(Value::Function(closure))
     }
 
@@ -262,6 +307,8 @@ impl Vm {
     }
 
     pub fn collect_garbage(&mut self) {
+        // Nothing else keeps their strings and tables.
+        self.splits.fill(None);
         let active = core::iter::once(Value::Table(self.globals))
             .chain(
                 self.stack
@@ -300,6 +347,12 @@ impl Vm {
     /// Whether the heap has crossed its ordinary collection threshold.
     pub fn gc_pending(&self) -> bool {
         self.heap.wants_collection()
+    }
+
+    /// Do a small part of the next collection, if it is near; true if there
+    /// is nothing to do now but [`Self::collect_pending_garbage`].
+    pub fn prepare_collection(&mut self) -> bool {
+        self.heap.mark_some(Value::Table(self.globals), 32)
     }
 
     /// Collect pending garbage at a safe boundary. Returns whether a
@@ -454,9 +507,15 @@ impl Vm {
                 Ok(self.move_results(at, self.stack.len() - count, count))
             }
             Value::Function(id) => {
+                if self.nested >= MAX_NESTED {
+                    return Err(Error::new("stack overflow"));
+                }
                 let entry = self.frames.len();
                 self.push_frame(id, at, args, MULTI)?;
-                match self.execute(entry, false, 0) {
+                self.nested += 1;
+                let outcome = self.execute(entry, false, 0);
+                self.nested -= 1;
+                match outcome {
                     Ok(Exit::Return(count)) => Ok(count),
                     Ok(Exit::Yield) => unreachable!("only a coroutine's own loop yields"),
                     Err(error) => {
@@ -497,10 +556,14 @@ impl Vm {
         if self.frames.len() >= MAX_DEPTH {
             return Err(Error::new("stack overflow"));
         }
-        let function = self.heap.closure(id).function.clone();
+        let callee = self.heap.closure(id);
+        let (function, upvalues) = (Rc::as_ptr(&callee.function), callee.upvalues.as_ptr());
+        // SAFETY: the callee is on the stack at `at`, and nothing is
+        // collected before its frame is there.
+        let code = unsafe { &*function };
         let first_arg = at + 1;
-        let params = usize::from(function.params);
-        let (base, varargs, vararg_count) = if function.vararg && args > params {
+        let params = usize::from(code.params);
+        let (base, varargs, vararg_count) = if code.vararg && args > params {
             // The extra arguments stay where they are; the parameters are
             // copied above them, where the frame's registers start.
             self.stack.truncate(first_arg + args);
@@ -514,7 +577,7 @@ impl Vm {
             // Missing arguments are nil. Registers past the parameters may
             // hold the caller's old temporaries: the compiler writes every
             // local and temporary before reading it.
-            let needed = first_arg + usize::from(function.registers);
+            let needed = first_arg + usize::from(code.registers);
             if self.stack.len() < needed {
                 self.stack.resize(needed, Value::Nil);
             }
@@ -523,11 +586,11 @@ impl Vm {
             }
             (first_arg, 0, 0)
         };
-        let needed = base + usize::from(function.registers);
+        let needed = base + usize::from(code.registers);
         if self.stack.len() < needed {
             self.stack.resize(needed, Value::Nil);
         }
-        for &slot in &function.param_cells {
+        for &slot in &code.param_cells {
             let slot = base + usize::from(slot);
             let value = core::mem::take(&mut self.stack[slot]);
             self.stack[slot] = Value::Cell(self.heap.new_cell(value));
@@ -535,8 +598,13 @@ impl Vm {
         self.frames.push(Frame {
             closure: id,
             function,
+            upvalues,
             base,
             pc: 0,
+            #[cfg(feature = "jit")]
+            unsure: false,
+            #[cfg(feature = "jit")]
+            resume: 0,
             varargs,
             vararg_count,
             result_at: at,
@@ -547,39 +615,43 @@ impl Vm {
 
     /// Place a call's `count` results (at `result_at`) as the caller wants
     /// them: exactly `wanted`, or all of them, returning the new top. The
-    /// stack keeps at least the caller's registers (`frame_end`).
+    /// stack ends at `stack_end`, or where they do if that is later.
+    #[inline(always)]
     fn adjust_results(
         &mut self,
         result_at: usize,
         count: usize,
         wanted: u16,
-        frame_end: usize,
+        stack_end: usize,
     ) -> usize {
-        let top = if wanted == MULTI {
-            result_at + count
-        } else {
-            let wanted = usize::from(wanted);
-            if self.stack.len() < result_at + wanted {
-                self.stack.resize(result_at + wanted, Value::Nil);
-            }
-            for value in self
-                .stack
-                .iter_mut()
-                .take(result_at + wanted)
-                .skip(result_at + count)
-            {
-                *value = Value::Nil;
-            }
-            result_at + wanted
-        };
-        // Registers above the frame (a callee's, a native's results) end here.
-        let end = top.max(frame_end);
+        let wanted = if wanted == MULTI { count } else { usize::from(wanted) };
+        let top = result_at + wanted;
+        let end = top.max(stack_end);
         if self.stack.len() > end {
             self.stack.truncate(end);
         } else if self.stack.len() < end {
             self.stack.resize(end, Value::Nil);
         }
+        for i in count..wanted {
+            self.stack[result_at + i] = Value::Nil;
+        }
         top
+    }
+
+    /// Tell generated code where a table has a key that is not in code.
+    #[cfg(feature = "jit")]
+    pub(crate) fn remember(&mut self, object: Value, index: Value) {
+        let (tag, word) = match index {
+            Value::Str(name) => (tag::STR, name.word()),
+            Value::Num(number) => (tag::NUM, number.0 as u32),
+            _ => return,
+        };
+        if let Value::Table(t) = object
+            && let Some(jit) = &mut self.jit
+        {
+            let (keys, at) = self.heap.table(t).place(index);
+            jit.remember(keys, tag, word, at);
+        }
     }
 
     fn cell_at(&mut self, index: usize) -> CellId {
@@ -599,16 +671,36 @@ impl Vm {
     /// start with, for resuming into a call that wants all its results.
     fn execute(&mut self, entry: usize, resumable: bool, top: usize) -> Result<Exit> {
         let mut top = top;
+        #[cfg(feature = "jit")]
+        let entry_frame = entry;
         let Some(frame) = self.frames.last() else {
             return Ok(Exit::Return(0));
         };
-        let mut function = frame.function.clone();
+        // The host may have moved to another core since the last frame.
+        #[cfg(feature = "jit")]
+        if let Some(jit) = &mut self.jit {
+            jit.prepare();
+        }
+        // SAFETY: here and in `enter_top_frame`, `Frame::function` is good
+        // while the frame is there.
+        let mut function: &Function = unsafe { &*frame.function };
+        #[allow(unused_assignments)]
         let mut closure = frame.closure;
-        // The running closure's cells: its list never changes, and the frame
-        // keeps the closure alive.
-        let mut upvalues = self.heap.closure(closure).upvalues.as_ptr();
+        let mut upvalues = frame.upvalues;
         let mut base = frame.base;
         let mut pc = frame.pc;
+        #[cfg(feature = "jit")]
+        let mut entries = entries_of(function);
+        #[cfg(feature = "jit")]
+        let mut unsure = frame.unsure;
+        macro_rules! unsure {
+            () => {
+                #[cfg(feature = "jit")]
+                {
+                    unsure = true;
+                }
+            };
+        }
         // SAFETY of both: the stack holds the running frame's registers
         // whole (`push_frame` and `adjust_results` see to it, and a native
         // leaves the stack no shorter), and `compile` counts every register
@@ -644,6 +736,14 @@ impl Vm {
                     set!($dst).set_num(number);
                 } else {
                     let (a, b) = (*reg!($left), $right.clone());
+                    unsure!();
+                    if matches!(a, Value::Table(_)) || matches!(b, Value::Table(_)) {
+                        let handler = self.arithmetic_handler($op, &a, &b);
+                        if let Value::Function(id) = handler {
+                            enter_handler!(id, [a, b], $dst);
+                            continue;
+                        }
+                    }
                     set!($dst) = check!(self.binary($op, a, b));
                 }
             }};
@@ -651,7 +751,7 @@ impl Vm {
         macro_rules! fail {
             ($e:expr) => {{
                 let error = $e;
-                return Err(self.locate(error, &function, pc));
+                return Err(self.locate(error, function, pc));
             }};
         }
         macro_rules! check {
@@ -667,14 +767,164 @@ impl Vm {
                 let Some(frame) = self.frames.last() else {
                     unreachable!("a frame runs")
                 };
-                function = frame.function.clone();
+                function = unsafe { &*frame.function };
                 closure = frame.closure;
-                upvalues = self.heap.closure(closure).upvalues.as_ptr();
+                upvalues = frame.upvalues;
                 base = frame.base;
                 pc = frame.pc;
+                #[cfg(feature = "jit")]
+                {
+                    entries = entries_of(function);
+                    unsure = frame.unsure;
+                }
             }};
         }
+        // Before another frame runs. SAFETY: there is an entry for each
+        // instruction, and none that calls is the last.
+        macro_rules! leave_frame {
+            () => {
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.pc = pc;
+                    #[cfg(feature = "jit")]
+                    {
+                        let next = if entries.is_null() { 0 } else { unsafe { *entries.add(pc) } };
+                        let enters = crate::jit::enters(next, unsure);
+                        frame.resume = if enters { crate::jit::address(next) } else { 0 };
+                        frame.unsure = unsure && !enters;
+                    }
+                }
+            };
+        }
+        // Call a metamethod above this frame's registers, for one result in
+        // register `$dst`.
+        macro_rules! enter_handler {
+            ($id:expr, $args:expr, $dst:expr) => {{
+                leave_frame!();
+                let at = base + usize::from(function.registers);
+                if self.stack.len() < at + 3 {
+                    self.stack.resize(at + 3, Value::Nil);
+                }
+                self.stack[at] = Value::Function($id);
+                self.stack[at + 1..at + 3].copy_from_slice(&$args);
+                check!(self.push_frame($id, at, 2, 1));
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.result_at = base + usize::from($dst);
+                }
+                self.collect_if_needed();
+                enter_top_frame!();
+            }};
+        }
+        // Call the native function at `$at` of the stack with the values
+        // after it.
+        macro_rules! call_native {
+            ($native:expr, $at:expr, $args:expr, $results:expr, $frame_end:expr) => {{
+                let (at, args, results, frame_end) = ($at, $args, $results, $frame_end);
+                // The native pushes its results above all
+                // that is there: this frame's registers, and
+                // what calls before left above them.
+                let stack_end = self.stack.len().max(frame_end);
+                let count = check!($native(
+                    self,
+                    Args {
+                        base: at + 1,
+                        len: args
+                    }
+                ));
+                let from = self.stack.len() - count;
+                for i in 0..count {
+                    self.stack[at + i] = core::mem::take(&mut self.stack[from + i]);
+                }
+                let flipping = core::mem::take(&mut self.flipping);
+                if core::mem::take(&mut self.yield_request)
+                    && (resumable || !flipping)
+                {
+                    if !resumable {
+                        fail!(Error::new("attempt to yield across a native call"));
+                    }
+                    // The yielded values go to the resumer;
+                    // the next resume's values become this
+                    // call's results.
+                    self.transfer.clear();
+                    for i in 0..count {
+                        let value = core::mem::take(&mut self.stack[at + i]);
+                        self.transfer.push(value);
+                    }
+                    self.stack.truncate(frame_end);
+                    match self.running {
+                        Some(id) => {
+                            self.heap.coroutine_mut(id).resume_at =
+                                Some((at, results));
+                        }
+                        None => self.flipped_at = Some((at, results)),
+                    }
+                    return Ok(Exit::Yield);
+                }
+                top = self.adjust_results(at, count, results, stack_end);
+                self.collect_if_needed();
+            }};
+        }
+        #[cfg(feature = "jit")]
+        let mut resume = 0;
         loop {
+            #[cfg(feature = "jit")]
+            if !entries.is_null() {
+                let entry = match core::mem::take(&mut resume) {
+                    // SAFETY: there is an entry for each instruction.
+                    0 => unsafe { *entries.add(pc) },
+                    resume => resume,
+                };
+                if crate::jit::enters(entry, unsure)
+                    && let Some(jit) = &mut self.jit
+                {
+                    let frames = self.frames.as_mut_ptr();
+                    let stack = self.stack.as_mut_ptr();
+                    let call;
+                    // SAFETY: the stack holds the frame's registers whole
+                    // (see `reg`), generated code allocates nothing, and it
+                    // makes and leaves frames only between `entry` and the
+                    // vector's capacity.
+                    unsafe {
+                        let frame = frames.add(self.frames.len() - 1);
+                        (*frame).unsure = false;
+                        let mut view = crate::jit::View {
+                            upvalues,
+                            stack,
+                            stack_end: stack.add(self.stack.len()),
+                            frame,
+                            top: stack.wrapping_add(top),
+                            floor: frames.add(entry_frame),
+                            frames_end: frames.add(self.frames.capacity().min(MAX_DEPTH)),
+                            ..self.heap.view(self.defer_gc)
+                        };
+                        pc = jit.run(entry, stack.add(base), &mut view);
+                        call = view.call;
+                        top = (view.top as usize - stack as usize) / size_of::<Value>();
+                        self.frames.set_len(view.frame.offset_from(frames) as usize + 1);
+                        let frame = &*view.frame;
+                        function = &*frame.function;
+                        (closure, upvalues) = (frame.closure, frame.upvalues);
+                        (base, unsure) = (frame.base, frame.unsure);
+                    }
+                    entries = entries_of(function);
+                    if pc & crate::jit::CALLS_NATIVE != 0 {
+                        // Neither the instruction nor where its successor
+                        // starts need to be looked up.
+                        pc &= !crate::jit::CALLS_NATIVE;
+                        if let Some(frame) = self.frames.last_mut() {
+                            frame.pc = pc;
+                            frame.resume = call.resume;
+                        }
+                        let at = (call.at as usize - stack as usize) / size_of::<Value>();
+                        let Value::Native(native) = self.stack[at] else {
+                            unreachable!("generated code saw a native function")
+                        };
+                        let frame_end = base + usize::from(function.registers);
+                        call_native!(native, at, call.args as usize, call.results as u16, frame_end);
+                        resume = call.resume;
+                        continue;
+                    }
+                }
+            }
             debug_assert!(pc < function.code.len());
             // SAFETY: jumps land on instructions, and the last is a return.
             let op = unsafe { *function.code.get_unchecked(pc) };
@@ -694,6 +944,7 @@ impl Vm {
                 Op::NewCell { slot } => {
                     let value = core::mem::take(&mut set!(slot));
                     set!(slot) = Value::Cell(self.heap.new_cell(value));
+                    self.collect_if_needed();
                 }
                 Op::GetCell { dst, slot } => {
                     set!(dst) = match reg!(slot) {
@@ -740,10 +991,17 @@ impl Vm {
                         Some(value) => value,
                         None => {
                             let object = *reg!(object);
-                            check!(
-                                self.index_site(&object, site)
-                                    .map_err(|e| field_error(e, self.heap.string(site.key)))
-                            )
+                            let found = self
+                                .find_site(&object, site)
+                                .map_err(|e| field_error(e, self.heap.string(site.key)));
+                            match check!(found) {
+                                Found::Value(value) => value,
+                                Found::Call(Value::Function(id), args) => {
+                                    enter_handler!(id, args, dst);
+                                    continue;
+                                }
+                                Found::Call(handler, args) => check!(self.call_one(handler, &args)),
+                            }
                         }
                     };
                 }
@@ -754,7 +1012,7 @@ impl Vm {
                         Value::Table(t) => {
                             let table = self.heap.table_mut(t);
                             if table.meta.is_none() {
-                                table.set_hinted(site.key, value, &site.hint);
+                                table.set_field(site, value);
                                 true
                             } else {
                                 // `__newindex` is for keys without a value.
@@ -787,7 +1045,16 @@ impl Vm {
                         Some(value) => value,
                         None => {
                             let (object, index) = (*reg!(object), *reg!(index));
-                            check!(self.index(&object, &index))
+                            #[cfg(feature = "jit")]
+                            self.remember(object, index);
+                            match check!(self.find_index(&object, &index)) {
+                                Found::Value(value) => value,
+                                Found::Call(Value::Function(id), args) => {
+                                    enter_handler!(id, args, dst);
+                                    continue;
+                                }
+                                Found::Call(handler, args) => check!(self.call_one(handler, &args)),
+                            }
                         }
                     };
                 }
@@ -803,6 +1070,8 @@ impl Vm {
                     if !stored {
                         let (object, index) = (*reg!(object), *reg!(index));
                         check!(self.set_index(object, index, value));
+                        #[cfg(feature = "jit")]
+                        self.remember(object, index);
                     }
                 }
                 Op::Binary {
@@ -839,9 +1108,15 @@ impl Vm {
                         Some(value) => value,
                         None => {
                             let (a, b) = (*reg!(left), *reg!(right));
+                            if !matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Concat) {
+                                unsure!();
+                            }
                             check!(self.binary(op, a, b))
                         }
                     };
+                    if op == BinOp::Concat {
+                        self.collect_if_needed();
+                    }
                 }
                 Op::BinaryNumber {
                     op,
@@ -868,6 +1143,9 @@ impl Vm {
                         Some(value) => value,
                         None => {
                             let a = *reg!(left);
+                            if !matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Concat) {
+                                unsure!();
+                            }
                             check!(self.binary(op, a, Value::Num(right)))
                         }
                     };
@@ -892,6 +1170,9 @@ impl Vm {
                 }
                 Op::Unary { op, dst, src } => {
                     let value = *reg!(src);
+                    if !matches!(value, Value::Num(_)) && !matches!(op, UnOp::Not) {
+                        unsure!();
+                    }
                     set!(dst) = check!(self.unary(op, value));
                 }
                 Op::Jump { target } => pc = target as usize,
@@ -923,6 +1204,9 @@ impl Vm {
                         Some(truth) => truth,
                         None => {
                             let (a, b) = (*reg!(left), *reg!(right));
+                            if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                                unsure!();
+                            }
                             check!(self.binary(op, a, b)).truthy()
                         }
                     };
@@ -946,6 +1230,9 @@ impl Vm {
                         continue;
                     }
                     let a = *reg!(left);
+                    if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                        unsure!();
+                    }
                     if check!(self.binary(op, a, Value::Num(right))).truthy() == when {
                         pc = target as usize;
                     }
@@ -982,61 +1269,61 @@ impl Vm {
                     } else {
                         usize::from(args)
                     };
-                    if let Some(frame) = self.frames.last_mut() {
-                        frame.pc = pc;
-                    }
+                    leave_frame!();
                     let frame_end = base + usize::from(function.registers);
                     loop {
                         match self.stack[at].clone() {
                             Value::Function(id) => {
-                                check!(self.push_frame(id, at, args, results));
-                                self.collect_if_needed();
-                                enter_top_frame!();
+                                let callee = self.heap.closure(id);
+                                let code = Rc::as_ptr(&callee.function);
+                                let cells = callee.upvalues.as_ptr();
+                                // SAFETY: as in `push_frame`.
+                                let called = unsafe { &*code };
+                                let params = usize::from(called.params);
+                                let first = at + 1;
+                                if called.plain
+                                    && self.frames.len() < MAX_DEPTH
+                                    && self.stack.len() >= first + usize::from(called.registers).max(args)
+                                {
+                                    for i in args..params {
+                                        self.stack[first + i] = Value::Nil;
+                                    }
+                                    self.frames.push(Frame {
+                                        closure: id,
+                                        function: code,
+                                        upvalues: cells,
+                                        base: first,
+                                        pc: 0,
+                                        #[cfg(feature = "jit")]
+                                        unsure: false,
+                                        #[cfg(feature = "jit")]
+                                        resume: 0,
+                                        varargs: 0,
+                                        vararg_count: 0,
+                                        result_at: at,
+                                        results,
+                                    });
+                                    self.collect_if_needed();
+                                    (function, closure, upvalues) = (called, id, cells);
+                                    (base, pc) = (first, 0);
+                                    #[cfg(feature = "jit")]
+                                    {
+                                        entries = entries_of(function);
+                                        unsure = false;
+                                    }
+                                } else {
+                                    check!(self.push_frame(id, at, args, results));
+                                    self.collect_if_needed();
+                                    enter_top_frame!();
+                                }
                             }
                             Value::Native(native) => {
-                                // The native pushes its results above the frame.
-                                let count = check!(native(
-                                    self,
-                                    Args {
-                                        base: at + 1,
-                                        len: args
-                                    }
-                                ));
-                                let from = self.stack.len() - count;
-                                for i in 0..count {
-                                    self.stack[at + i] = core::mem::take(&mut self.stack[from + i]);
-                                }
-                                let flipping = core::mem::take(&mut self.flipping);
-                                if core::mem::take(&mut self.yield_request)
-                                    && (resumable || !flipping)
-                                {
-                                    if !resumable {
-                                        fail!(Error::new("attempt to yield across a native call"));
-                                    }
-                                    // The yielded values go to the resumer;
-                                    // the next resume's values become this
-                                    // call's results.
-                                    self.transfer.clear();
-                                    for i in 0..count {
-                                        let value = core::mem::take(&mut self.stack[at + i]);
-                                        self.transfer.push(value);
-                                    }
-                                    self.stack.truncate(frame_end);
-                                    match self.running {
-                                        Some(id) => {
-                                            self.heap.coroutine_mut(id).resume_at =
-                                                Some((at, results));
-                                        }
-                                        None => self.flipped_at = Some((at, results)),
-                                    }
-                                    return Ok(Exit::Yield);
-                                }
-                                top = self.adjust_results(at, count, results, frame_end);
+                                call_native!(native, at, args, results, frame_end);
                             }
                             other => {
                                 let handler = self.metamethod(&other, b"__call");
                                 if matches!(handler, Value::Nil) {
-                                    fail!(call_error(&self.heap, &other, &function, pc, register));
+                                    fail!(call_error(&self.heap, &other, function, pc, register));
                                 }
                                 self.stack.truncate(at + 1 + args);
                                 self.stack[at] = handler;
@@ -1062,16 +1349,19 @@ impl Vm {
                     if self.stack.len() < from + count {
                         self.stack.resize(from + count, Value::Nil);
                     }
-                    for i in 0..count {
-                        self.stack[result_at + i] = core::mem::take(&mut self.stack[from + i]);
+                    // No more than wanted: a metamethod's result may go right
+                    // before other registers.
+                    for i in 0..count.min(usize::from(wanted)) {
+                        self.stack[result_at + i] = self.stack[from + i];
                     }
                     if self.frames.len() == entry {
                         self.stack.truncate(result_at + count);
                         return Ok(Exit::Return(count));
                     }
                     enter_top_frame!();
-                    let frame_end = base + usize::from(function.registers);
-                    top = self.adjust_results(result_at, count, wanted, frame_end);
+                    // The callee's registers stay: the next call needs them.
+                    let stack_end = self.stack.len().max(base + usize::from(function.registers));
+                    top = self.adjust_results(result_at, count, wanted, stack_end);
                 }
                 Op::Closure {
                     dst,
@@ -1231,6 +1521,9 @@ impl Vm {
         id: ThreadId,
         args: Vec<Value>,
     ) -> core::result::Result<Vec<Value>, String> {
+        if self.nested >= MAX_NESTED {
+            return Err("stack overflow".into());
+        }
         let coroutine = self.heap.coroutine_mut(id);
         match coroutine.status {
             Status::Suspended => {}
@@ -1254,6 +1547,7 @@ impl Vm {
             .push((self.running, resumer_stack, resumer_frames));
         self.running = Some(id);
 
+        self.nested += 1;
         let outcome = match resume_at {
             None => {
                 // The first resume calls the function with the arguments.
@@ -1264,6 +1558,7 @@ impl Vm {
             }
             Some((at, wanted)) => self.continue_at(at, wanted, args),
         };
+        self.nested -= 1;
         let (result, suspended) = match outcome {
             Ok(Exit::Return(count)) => {
                 let values = self.stack.drain(..).take(count).collect();
@@ -1304,7 +1599,8 @@ impl Vm {
         let frame_end = self
             .frames
             .last()
-            .map_or(0, |f| f.base + usize::from(f.function.registers));
+            // SAFETY: as in `execute`.
+            .map_or(0, |f| f.base + usize::from(unsafe { &*f.function }.registers));
         let top = self.adjust_results(at, count, wanted, frame_end);
         self.execute(0, true, top)
     }
@@ -1328,6 +1624,13 @@ impl Vm {
     pub fn running(&self) -> Option<ThreadId> {
         self.running
     }
+}
+
+/// Where generated code for each of the function's instructions starts, or
+/// null if there is none.
+#[cfg(feature = "jit")]
+fn entries_of(function: &Function) -> *const u32 {
+    function.entries.get().map_or(core::ptr::null(), |entries| entries.as_ptr())
 }
 
 /// The arithmetic and bitwise operators cheap enough to do in line.

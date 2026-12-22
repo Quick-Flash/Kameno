@@ -159,6 +159,15 @@ pub const fn rori(rd: Reg, rs1: Reg, sh: u32) -> u32 {
 pub const fn bexti(rd: Reg, rs1: Reg, bit: u32) -> u32 {
     i(0x13, rd, 5, rs1, (0x480 | bit) as i32)
 }
+pub const fn div(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 4, a, b, 1)
+}
+pub const fn rem(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 6, a, b, 1)
+}
+pub const fn remu(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 7, a, b, 1)
+}
 pub const fn divu(rd: Reg, a: Reg, b: Reg) -> u32 {
     r(0x33, rd, 5, a, b, 1)
 }
@@ -598,6 +607,15 @@ impl Asm {
         self.emit_full(jalr(link, scratch, 0));
     }
 
+    /// `jal link` to an absolute address less than 1 MiB from here, which
+    /// only [`relocate`] fills in.
+    pub fn near(&mut self, link: Reg, target: u32) {
+        self.align();
+        let (section, index) = self.pos();
+        self.calls.push((section, index, target, link));
+        self.emit_full(jal(link, 0));
+    }
+
     pub fn li(&mut self, rd: Reg, value: u32) {
         let signed = value as i32;
         if (-2048..2048).contains(&signed) {
@@ -685,6 +703,9 @@ impl Asm {
                 Section::Hot => self.hot[index],
                 Section::Cold => self.cold[index],
             };
+            if first & 0x7f == 0x6f {
+                continue;
+            }
             let scratch = ((first >> 7) & 31) as Reg;
             self.patch((section, index), auipc(scratch, hi));
             self.patch((section, index + 2), jalr(link, scratch, lo));
@@ -713,8 +734,19 @@ impl Asm {
 
 /// Move code that [`Asm::finish`] laid out to exec address `base`: only its
 /// absolute calls (`calls`, from [`Asm::call_sites`]) depend on where it is.
-pub fn relocate(words: &mut [u32], calls: &[(usize, u32)], base: u32) {
+/// False if one of [`Asm::near`] is too far away.
+pub fn relocate(words: &mut [u32], calls: &[(usize, u32)], base: u32) -> bool {
     for &(index, target) in calls {
+        if let Some(word) = words.get_mut(index)
+            && *word & 0x7f == 0x6f
+        {
+            let offset = target.wrapping_sub(base.wrapping_add(index as u32 * 4)) as i32;
+            if !(-(1 << 20)..1 << 20).contains(&offset) {
+                return false;
+            }
+            *word = jal((*word >> 7 & 31) as Reg, offset);
+            continue;
+        }
         let (Some(&first), Some(&second)) = (words.get(index), words.get(index + 1)) else {
             continue;
         };
@@ -725,6 +757,7 @@ pub fn relocate(words: &mut [u32], calls: &[(usize, u32)], base: u32) {
         words[index] = auipc(scratch, hi);
         words[index + 1] = jalr(link, scratch, lo);
     }
+    true
 }
 
 /// Encode a two-word `auipc ra`/`jalr ra` call from `pc` to `target`.

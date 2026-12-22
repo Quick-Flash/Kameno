@@ -562,7 +562,15 @@ impl Parser {
             names.push(self.name()?);
         }
         self.expect(Token::In, "in")?;
-        let exprs = self.expression_list()?;
+        let mut exprs = self.expression_list()?;
+        // `all(c)` makes a closure and its variables. A loop can do without.
+        if names.len() == 1
+            && let [Expr::Call(function, args)] = exprs.as_mut_slice()
+            && matches!(&**function, Expr::Global(name) if **name == *b"all")
+            && args.len() == 1
+        {
+            args.insert(0, core::mem::replace(&mut **function, Expr::Global(self.intern("__all"))));
+        }
         self.expect(Token::Do, "do")?;
         self.begin_scope();
         let vars = names.into_iter().map(|name| self.declare(name)).collect();

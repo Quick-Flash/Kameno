@@ -16,6 +16,8 @@ pub mod autoplay;
 pub mod cart;
 pub mod compile;
 pub mod fix;
+#[cfg(feature = "jit")]
+pub mod jit;
 pub mod lexer;
 pub mod machine;
 mod operators;
@@ -55,7 +57,19 @@ impl Player {
     /// Load, compile and start a cartridge (runs its top level and `_init`,
     /// up to the first `flip`).
     pub fn new(cart: Cart) -> Result<Self, String> {
+        let vm = Vm::new(Machine::new(&cart));
+        Self::start(vm, cart)
+    }
+
+    /// As `new`, translating the cart's code to `code` (see `jit`).
+    #[cfg(feature = "jit")]
+    pub fn with_jit(cart: Cart, code: alloc::boxed::Box<dyn kameno_gba::jit::code::CodeMemory>) -> Result<Self, String> {
         let mut vm = Vm::new(Machine::new(&cart));
+        vm.jit = jit::Jit::new(code);
+        Self::start(vm, cart)
+    }
+
+    fn start(mut vm: Vm, cart: Cart) -> Result<Self, String> {
         api::register(&mut vm);
         let prelude = parser::parse(api::PRELUDE.as_bytes()).map_err(|e| format!("prelude {}: {}", e.line, e.message))?;
         vm.run_main(prelude).map_err(|e| e.message)?;
@@ -126,7 +140,15 @@ impl Player {
     /// Start the cart again; its saved numbers stay.
     #[inline(never)]
     fn restart(&mut self) -> Result<(), String> {
-        let mut next = Player::new(core::mem::replace(&mut self.cart, Cart::empty()))?;
+        let cart = core::mem::replace(&mut self.cart, Cart::empty());
+        #[cfg(feature = "jit")]
+        let mut next = match self.vm.jit.take() {
+            // The code of the old run is overwritten: nothing runs it now.
+            Some(jit) => Player::with_jit(cart, jit.into_code())?,
+            None => Player::new(cart)?,
+        };
+        #[cfg(not(feature = "jit"))]
+        let mut next = Player::new(cart)?;
         let (old, new) = (&mut self.vm.machine, &mut next.vm.machine);
         new.cart_data_bytes().copy_from_slice(old.cart_data_bytes());
         new.cart_data_dirty |= old.cart_data_dirty;

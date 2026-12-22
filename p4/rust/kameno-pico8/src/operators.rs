@@ -6,7 +6,6 @@
 //! comparison, concatenation and length.
 
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ast::UnOp;
@@ -15,6 +14,13 @@ use crate::fix::Fix;
 use crate::lexer::BinOp;
 use crate::value::{Heap, NEWINDEX, Value};
 use crate::vm::{Result, Vm};
+
+/// What a table gives for a key.
+pub(crate) enum Found {
+    Value(Value),
+    /// What its `__index` function gives, called with these.
+    Call(Value, [Value; 2]),
+}
 
 impl Vm {
     pub fn metamethod(&self, value: &Value, name: &[u8]) -> Value {
@@ -31,20 +37,27 @@ impl Vm {
     }
 
     pub fn index(&mut self, object: &Value, key: &Value) -> Result<Value> {
+        match self.find_index(object, key)? {
+            Found::Value(value) => Ok(value),
+            Found::Call(handler, args) => self.call_one(handler, &args),
+        }
+    }
+
+    pub(crate) fn find_index(&mut self, object: &Value, key: &Value) -> Result<Found> {
         let mut current = object.clone();
         for _ in 0..64 {
             let Value::Table(t) = current else {
-                return self.index_fallback(&current, key);
+                return self.index_fallback(&current, key).map(Found::Value);
             };
             let table = self.heap.table(t);
             let value = table.get(key);
             if !matches!(value, Value::Nil) {
-                return Ok(value);
+                return Ok(Found::Value(value));
             }
-            let Some(meta) = table.meta else { return Ok(Value::Nil) };
+            let Some(meta) = table.meta else { return Ok(Found::Value(Value::Nil)) };
             match self.heap.table(meta).index_handler() {
-                Value::Nil => return Ok(Value::Nil),
-                handler @ (Value::Function(_) | Value::Native(_)) => return self.call_one(handler, &[Value::Table(t), key.clone()]),
+                Value::Nil => return Ok(Found::Value(Value::Nil)),
+                handler @ (Value::Function(_) | Value::Native(_)) => return Ok(Found::Call(handler, [Value::Table(t), *key])),
                 next => current = next,
             }
         }
@@ -53,22 +66,34 @@ impl Vm {
 
     /// Index by a name in code.
     pub fn index_site(&mut self, object: &Value, site: &Site) -> Result<Value> {
+        match self.find_site(object, site)? {
+            Found::Value(value) => Ok(value),
+            Found::Call(handler, args) => self.call_one(handler, &args),
+        }
+    }
+
+    pub(crate) fn find_site(&mut self, object: &Value, site: &Site) -> Result<Found> {
         let mut current = *object;
         let mut hint = &site.hint;
         for _ in 0..64 {
             let Value::Table(t) = current else {
-                return self.index_fallback(&current, &Value::Str(site.key));
+                return self.index_fallback(&current, &Value::Str(site.key)).map(Found::Value);
             };
             let table = self.heap.table(t);
             let value = table.get_hinted(site.key, hint);
+            // One hint cannot serve several levels of inheritance.
+            #[cfg(feature = "jit")]
+            if core::ptr::eq(hint, &site.inherited) {
+                self.remember(current, Value::Str(site.key));
+            }
             hint = &site.inherited;
             if !matches!(value, Value::Nil) {
-                return Ok(value);
+                return Ok(Found::Value(value));
             }
-            let Some(meta) = table.meta else { return Ok(Value::Nil) };
+            let Some(meta) = self.heap.table(t).meta else { return Ok(Found::Value(Value::Nil)) };
             match self.heap.table(meta).index_handler() {
-                Value::Nil => return Ok(Value::Nil),
-                handler @ (Value::Function(_) | Value::Native(_)) => return self.call_one(handler, &[Value::Table(t), Value::Str(site.key)]),
+                Value::Nil => return Ok(Found::Value(Value::Nil)),
+                handler @ (Value::Function(_) | Value::Native(_)) => return Ok(Found::Call(handler, [Value::Table(t), Value::Str(site.key)])),
                 next => current = next,
             }
         }
@@ -140,6 +165,16 @@ impl Vm {
         {
             return Ok(result);
         }
+        let handler = self.arithmetic_handler(op, &a, &b);
+        if matches!(handler, Value::Nil) {
+            let culprit = if to_number(&self.heap, &a).is_none() { &a } else { &b };
+            return Err(self.error(format!("attempt to perform arithmetic on a {} value", culprit.type_name())));
+        }
+        self.call_one(handler, &[a, b])
+    }
+
+    /// The metamethod that does arithmetic on these, or nil.
+    pub(crate) fn arithmetic_handler(&self, op: BinOp, a: &Value, b: &Value) -> Value {
         let event: &[u8] = match op {
             BinOp::Add => b"__add",
             BinOp::Sub => b"__sub",
@@ -156,21 +191,12 @@ impl Vm {
             BinOp::Lshr => b"__lshr",
             BinOp::Rotl => b"__rotl",
             BinOp::Rotr => b"__rotr",
-            _ => b"",
+            _ => return Value::Nil,
         };
-        self.arith_metamethod(event, a, b)
-    }
-
-    fn arith_metamethod(&mut self, event: &[u8], a: Value, b: Value) -> Result<Value> {
-        let mut handler = self.metamethod(&a, event);
-        if matches!(handler, Value::Nil) {
-            handler = self.metamethod(&b, event);
+        match self.metamethod(a, event) {
+            Value::Nil => self.metamethod(b, event),
+            handler => handler,
         }
-        if matches!(handler, Value::Nil) {
-            let culprit = if to_number(&self.heap, &a).is_none() { &a } else { &b };
-            return Err(self.error(format!("attempt to perform arithmetic on a {} value", culprit.type_name())));
-        }
-        self.call_one(handler, &[a, b])
     }
 
     pub fn equals(&mut self, a: &Value, b: &Value) -> Result<bool> {
@@ -226,9 +252,13 @@ impl Vm {
     }
 
     fn concat(&mut self, a: Value, b: Value) -> Result<Value> {
-        let mut text = Vec::new();
-        if append_string(&mut text, &self.heap, &a) && append_string(&mut text, &self.heap, &b) {
-            return Ok(self.heap.text(&text));
+        let mut text = core::mem::take(&mut self.scratch);
+        text.clear();
+        let joined = append_string(&mut text, &self.heap, &a) && append_string(&mut text, &self.heap, &b);
+        let value = joined.then(|| self.heap.text(&text));
+        self.scratch = text;
+        if let Some(value) = value {
+            return Ok(value);
         }
         let mut handler = self.metamethod(&a, b"__concat");
         if matches!(handler, Value::Nil) {
@@ -260,7 +290,12 @@ impl Vm {
             (UnOp::Peek4, _) => Value::Num(Fix(self.machine.peek4(self.address(&value)) as i32)),
             (UnOp::Neg, _) => match to_number(&self.heap, &value) {
                 Some(n) => Value::Num(n.neg()),
-                None => self.arith_metamethod(b"__unm", value.clone(), value)?,
+                None => match self.metamethod(&value, b"__unm") {
+                    Value::Nil => {
+                        return Err(self.error(format!("attempt to perform arithmetic on a {} value", value.type_name())));
+                    }
+                    handler => self.call_one(handler, &[value, value])?,
+                },
             },
             (UnOp::BNot, _) => match to_number(&self.heap, &value) {
                 Some(n) => Value::Num(Fix(!n.0)),
@@ -342,9 +377,7 @@ pub fn append_string(out: &mut Vec<u8>, heap: &Heap, value: &Value) -> bool {
     match value {
         Value::Str(s) => out.extend_from_slice(heap.string(*s)),
         Value::Num(n) => {
-            let mut text = String::new();
-            n.format(&mut text);
-            out.extend_from_slice(text.as_bytes());
+            out.extend_from_slice(n.digits(&mut [0; 12]));
         }
         _ => return false,
     }

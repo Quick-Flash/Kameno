@@ -60,10 +60,8 @@ const AUTOPLAY_EXEC: Option<&str> = option_env!("KAMENO_PICO8_EXEC");
 const AUTOPLAY_LIMIT: Option<&str> = option_env!("KAMENO_PICO8_AUTOPLAY_FRAMES");
 /// Write the saved numbers at most this often (frames).
 const SAVE_INTERVAL_FRAMES: u32 = 60;
-/// Leave room for scheduling jitter even when a GC cost estimate fits.
-const GC_FRAME_RESERVE_US: u64 = 2_000;
-/// Padding added to twice the projected collection cost.
-const GC_ESTIMATE_PADDING_US: u64 = 500;
+/// Time left at the end of a frame that is not for collecting garbage.
+const GC_FRAME_RESERVE_US: u64 = 200;
 /// Mono samples per frame at 30 fps, the most a frame needs.
 const MAX_FRAME_SAMPLES: usize = (SAMPLE_RATE / 30) as usize;
 
@@ -104,7 +102,14 @@ pub fn benchmark_buttons(frame: u32) -> u16 {
 /// PNG decoder's) would become part of the emulator task's, for every system.
 #[inline(never)]
 fn load(rom: &[u8]) -> Result<Result<Box<Player>, alloc::string::String>, kameno_pico8::CartError> {
-    Ok(Player::new(Cart::load(rom)?).map(Box::new))
+    let cart = Cart::load(rom)?;
+    // One chunk holds the code of the largest cart; the games before left
+    // room, or the cart runs without.
+    #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
+    if let Some(code) = crate::jit_code::PsramCode::new(crate::jit_code::CHUNK, 4 << 20) {
+        return Ok(Player::with_jit(cart, Box::new(code)).map(Box::new));
+    }
+    Ok(Player::new(cart).map(Box::new))
 }
 
 /// Start a cart and run it until another game replaces it.
@@ -153,29 +158,9 @@ pub async fn run(
     if output.set_rate(SAMPLE_RATE).is_err() {
         warn!("pico8: could not configure the audio rate");
     }
-    // Calibrate outside the frame loop, then defer ordinary collections until
-    // a frame boundary. Later budgets project high-water measured cost per
-    // arena slot to the current heap size.
-    let gc_calibration_start = platform::now_us();
+    // Garbage is collected between frames, unless there is a lot.
     player.vm.collect_garbage();
-    let gc_calibration_us = platform::now_us().wrapping_sub(gc_calibration_start);
-    let gc_calibration_slots = player
-        .vm
-        .heap
-        .slots()
-        .into_iter()
-        .map(|slots| slots as u64)
-        .sum::<u64>()
-        .max(1);
-    let mut gc_cost_per_slot_ns = gc_calibration_us
-        .saturating_mul(1_000)
-        .checked_div(gc_calibration_slots)
-        .unwrap_or(0);
     player.vm.set_gc_deferred(true);
-    info!(
-        "pico8: GC calibration {} us across {} heap slots",
-        gc_calibration_us, gc_calibration_slots
-    );
     info!("pico8: running at {} fps", player.fps());
     PICTURE_SLOT_DROPS.store(0, Ordering::Relaxed);
     PICTURES_PUBLISHED.store(0, Ordering::Relaxed);
@@ -287,41 +272,15 @@ pub async fn run(
         for (pair, &sample) in pcm.as_chunks_mut::<2>().0.iter_mut().zip(mono.iter()) {
             *pair = [sample, sample];
         }
-        let mut elapsed = platform::now_us().wrapping_sub(start) as u32;
-        if player.vm.gc_pending() {
-            let remaining = frame_us.saturating_sub(u64::from(elapsed));
-            let slots = player
-                .vm
-                .heap
-                .slots()
-                .into_iter()
-                .map(|slots| slots as u64)
-                .sum::<u64>()
-                .max(1);
-            let projected_gc_ns = gc_cost_per_slot_ns.saturating_mul(slots);
-            let gc_estimate_us = projected_gc_ns.saturating_mul(2).saturating_add(999) / 1_000
-                + GC_ESTIMATE_PADDING_US;
-            // Begin only with room for twice the projected last cost, plus
-            // a fixed 2 ms for deadline jitter and frame handoff work.
-            let required = gc_estimate_us.saturating_add(GC_FRAME_RESERVE_US);
-            if remaining >= required {
-                let gc_start = platform::now_us();
-                if player.vm.collect_pending_garbage() {
-                    let gc_elapsed = platform::now_us().wrapping_sub(gc_start);
-                    gc_cost_per_slot_ns = gc_cost_per_slot_ns.max(
-                        gc_elapsed
-                            .saturating_mul(1_000)
-                            .checked_div(slots)
-                            .unwrap_or(0),
-                    );
-                    info!(
-                        "pico8: frame-boundary GC {} us (budget {} us, heap {} slots)",
-                        gc_elapsed, required, slots
-                    );
-                    elapsed = platform::now_us().wrapping_sub(start) as u32;
-                }
-            }
+        // Marking takes longest: do it in the time that frames leave.
+        let mut marked = player.vm.prepare_collection();
+        while !marked && platform::now_us().wrapping_sub(start) + GC_FRAME_RESERVE_US < frame_us {
+            marked = player.vm.prepare_collection();
         }
+        if marked {
+            player.vm.collect_pending_garbage();
+        }
+        let elapsed = platform::now_us().wrapping_sub(start) as u32;
         #[cfg(feature = "bench")]
         if elapsed > 33_300 {
             OVER_BUDGET.fetch_add(1, Ordering::Relaxed);

@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Run a cartridge headless: `p8run CART FRAMES [--dump DIR EVERY]
-//! [--keys FRAME:BITS,...] [--autoplay] [--audio FILE]`. Frames are written as PPM;
+//! [--keys FRAME:BITS,...] [--autoplay] [--jit] [--audio FILE]`. Frames are written as PPM;
 //! `--keys` holds the button bits from each listed frame on, `--autoplay`
-//! plays (runs, jumps, dashes), `--exec FRAME:CODE` runs Lua in the cart
+//! plays (runs, jumps, dashes), `--jit` runs translated code (a 32-bit build
+//! with that feature), `--exec FRAME:CODE` runs Lua in the cart
 //! before that frame; audio is raw
 //! 16-bit mono at 22050 Hz.
 
@@ -43,13 +44,14 @@ use kameno_pico8::{Cart, Player};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
-    let usage = "usage: p8run CART FRAMES [--dump DIR EVERY] [--keys FRAME:BITS,...] [--autoplay] [--audio FILE]";
+    let usage = "usage: p8run CART FRAMES [--dump DIR EVERY] [--keys FRAME:BITS,...] [--autoplay] [--jit] [--audio FILE]";
     let cart = Cart::load(&fs::read(args.get(1).ok_or(usage)?)?).map_err(|e| format!("{e:?}"))?;
     let frames: u32 = args.get(2).ok_or(usage)?.parse()?;
     let mut dump = None;
     let mut keys: Vec<(u32, u8)> = Vec::new();
     let mut audio_path = None;
     let mut autoplay = false;
+    let mut jit = false;
     let mut exec: Vec<(u32, String)> = Vec::new();
     let mut i = 3;
     while i < args.len() {
@@ -70,6 +72,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 exec.push((frame.parse::<u32>()?, code.to_string()));
                 i += 2;
             }
+            "--jit" => {
+                jit = true;
+                i += 1;
+            }
             "--autoplay" => {
                 autoplay = true;
                 i += 1;
@@ -82,7 +88,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let start = Instant::now();
-    let mut player = Player::new(cart)?;
+    let mut player = match jit {
+        #[cfg(feature = "jit")]
+        true => {
+            // The emulator sees this process's own addresses.
+            let code = kameno_gba::jit::code::HeapCode::at_host_address(4 << 20);
+            Player::with_jit(cart, Box::new(code))?
+        }
+        #[cfg(not(feature = "jit"))]
+        true => return Err("built without the jit feature".into()),
+        false => Player::new(cart)?,
+    };
     let allocations_before = ALLOCATIONS.load(Ordering::Relaxed);
     let mut times = Vec::new();
     let (mut collections, mut collected) = (0, Vec::new());
@@ -105,6 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let frame_start = Instant::now();
         player.frame(buttons).map_err(|error| format!("frame {frame}: {error}"))?;
         times.push(frame_start.elapsed().as_secs_f64() * 1e6);
+        player.vm.prepare_collection();
         if player.vm.heap.collections != collections {
             collections = player.vm.heap.collections;
             collected.push(frame);

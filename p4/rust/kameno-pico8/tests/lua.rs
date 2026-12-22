@@ -8,8 +8,19 @@ use kameno_pico8::value::Value;
 use kameno_pico8::{Cart, Player, parser};
 
 fn run(code: &str) -> String {
-    let cart = Cart::from_p8(&format!("__lua__\n{code}\n")).unwrap();
-    let player = Player::new(cart).unwrap_or_else(|e| panic!("{e}"));
+    let cart = || Cart::from_p8(&format!("__lua__\n{code}\n")).unwrap();
+    let result = result(Player::new(cart()));
+    // On a 32-bit host, translated code too.
+    #[cfg(all(feature = "jit", target_arch = "x86"))]
+    {
+        let code = Box::new(kameno_gba::jit::code::HeapCode::at_host_address(1 << 20));
+        assert_eq!(self::result(Player::with_jit(cart(), code)), result, "translated");
+    }
+    result
+}
+
+fn result(player: Result<Player, String>) -> String {
+    let player = player.unwrap_or_else(|e| panic!("{e}"));
     match player.vm.global(b"r") {
         Value::Str(s) => String::from_utf8_lossy(player.vm.heap.string(s)).into_owned(),
         other => format!("{other:?}"),
@@ -96,6 +107,15 @@ fn garbage_is_collected_during_long_loops() {
              r=tostr(keep.x)"),
         "1"
     );
+}
+
+/// Long strings made piece by piece, with no Lua call or table in the loop.
+#[test]
+fn garbage_is_collected_while_building_strings() {
+    let cart = Cart::from_p8("__lua__\ns='' for i=1,9000 do s..='x' end t='' for i=1,9000 do t=t..chr(48+i%10) end\n").unwrap();
+    let player = Player::new(cart).unwrap_or_else(|e| panic!("{e}"));
+    // 18000 strings of 4.5 KB on average, 81 MB in all.
+    assert!(player.vm.heap.collections >= 40, "{}", player.vm.heap.collections);
 }
 
 #[test]
@@ -245,4 +265,345 @@ fn rounded_rectangles_and_textured_lines() {
              r..=' '..pget(40,20)..pget(47,20)..pget(40,30)..pget(47,30)"),
         "07770 08808 1881"
     );
+}
+
+/// Lengths past the end of memory do nothing, on 32-bit machines too.
+#[test]
+fn huge_copies_are_ignored() {
+    assert_eq!(run("memcpy(0,0x6000,-1) memset(0x5f00,0,-1) reload(0,0x6000,-1) r=tostr(peek(0x5f01))"), "1");
+}
+
+/// Where translated code hands over to the interpreter and back.
+#[test]
+fn operators_at_their_edges() {
+    // An operator that gives a table where numbers came before, also across
+    // a call, and strings as numbers.
+    assert_eq!(
+        run("local mt={} mt.__add=function(a,b) return setmetatable({v=(type(a)=='table' and a.v or a)+b},mt) end
+             local function id(x) return x end
+             local s=''
+             for i=1,3 do local a=i if i==2 then a=setmetatable({v=9},mt) end
+             local b=a+1 local c=id(b) if type(b)=='table' then s..='t'..b.v..c.v else s..='n'..(b+c) end end
+             local n='3' s..=' '..(n*2)..' '..(n+1)..' '..(-n) r=s"),
+        "n4t1010n8 6 4 -3"
+    );
+    // Division, modulo and shifts by constants round as by variables.
+    assert_eq!(
+        run("local s='' local two,q,eight=2,0.25,8
+             for a in all({-7,-0.5,7.75,0,-32768,32767.5}) do
+             s..=tostr(a/2==a/two)..tostr(a/0.25==a/q)..tostr(a\\2==a\\two)..tostr(a%8==a%eight)
+             s..=tostr(a%0.25==a%q)..tostr(a>>2==a>>two)..tostr(a<<2==a<<two)..tostr(a>>>2==a>>>two) end
+             r=sub(s,1,4)..#s..' '..(-7/2)..' '..(-7\\2)..' '..(-7%8)..' '..(-7>>1)"),
+        "true192 -3.5 -4 1 -3.5"
+    );
+    assert_eq!(
+        run("local n=0 for i=32766,32767 do n+=1 end for i=-32767,-32768,-1 do n+=1 end
+             for i=1,0 do n+=100 end for i=0,1,0.25 do n+=1 end for i=3,1,-1 do n+=1 end r=tostr(n)"),
+        "12"
+    );
+    // Equality of unlike and like things, both ways round.
+    assert_eq!(
+        run("local t,u,s={},{},'' local v={1,'1',true,false,t,u,print,nil}
+             for i=1,8 do for j=1,8 do local a,b=v[i],v[j]
+             if a==b then s..=i end if not (a~=b) then s..=j end if a==1 then s..='o' end if a!=1 then s..='' else s..='' end end end
+             r=s"),
+        "11oooooooo22334455667788"
+    );
+    // Missing fields, items past the end, fractions as keys, reassigned upvalues.
+    assert_eq!(
+        run("local t={1,2,3,x=5} local n=0 local function up() n+=t.x end
+             t[1.5]=7 t.y=nil t[4]=4 for i=1,5 do up() t.x+=1 end
+             r=tostr(t.y)..tostr(t[9])..t[1.5]..#t..n..tostr(t[0])..t[4]..tostr(not t.y)..tostr(not n)"),
+        "[nil][nil]7435[nil]4truefalse"
+    );
+}
+
+/// Endless recursion is an error, not a crash: also through natives and
+/// metamethods, which nest on the host's stack.
+#[test]
+fn endless_recursion_is_an_error() {
+    for code in [
+        "function f() return 1+f() end f()",
+        "function f() foreach({1},f) end f()",
+        "t=setmetatable({},{__index=function(t,k) return t[k+1] end}) r=t[1]",
+        "function f() local ok,e=coresume(cocreate(f)) assert(ok,e) end f()",
+    ] {
+        let cart = Cart::from_p8(&format!("__lua__\n{code}\n")).unwrap();
+        let error = Player::new(cart).err().unwrap();
+        assert!(error.contains("stack overflow"), "{error}");
+    }
+}
+
+/// Calls and returns that differ in what they pass and want.
+#[test]
+fn calls_pass_what_there_is() {
+    let output = run(
+        "r='' function print(s) r=r..s..'\\n' end\n\
+         function f(a,b,c) return a,b,c end\n\
+         function none() end\n\
+         function three() return 1,2,3 end\n\
+         function up(n) if n==0 then return 0 end local m=up(n-1) return m+n end\n\
+         function cell(a) return function() a+=1 return a end end\n\
+         function va(...) local a,b=... return b,a end\n\
+         for i=1,3 do\n\
+         local a,b,c=f(1) print(tostr(a)..tostr(b)..tostr(c))\n\
+         a,b=f(1,2,3,4) print(a..b)\n\
+         a,b=three() print(a..b)\n\
+         a,b=none() print(tostr(a)..tostr(b))\n\
+         a,b,c=va(5,6) print(a..b..tostr(c))\n\
+         print(#{va(5,6)})\n\
+         print(up(60))\n\
+         local g=cell(i) g() print(g())\n\
+         print(f(three()))\n\
+         local co=cocreate(function(x) while true do x=up(yield(up(x))) end end)\n\
+         local _,p=coresume(co,4) local _,q=coresume(co,5) print(p..' '..q)\n\
+         local s=0 foreach({1,2,3},function(v) s+=up(v) end) print(s)\n\
+         end",
+    );
+    let once = |n: &str| format!("1[nil][nil]\n12\n12\n[nil][nil]\n65[nil]\n2\n1830\n{n}\n1\n10 120\n10\n");
+    assert_eq!(output, once("3") + &once("4") + &once("5"));
+}
+
+/// Metamethods run as frames of their own, with their result among the
+/// caller's registers.
+#[test]
+fn metamethods_leave_other_registers() {
+    let output = run(
+        "r='' function p(...) for v in all({...}) do r=r..tostr(v)..' ' end r=r..'\\n' end\n\
+         local v={} v.__index=function(t,k) return k..'!',7,8 end\n\
+         v.__sub=function(a,b) return setmetatable({x=a.x-b.x},v) end\n\
+         v.__add=function(...) local a,b=... return a.x+b.x,9 end\n\
+         v.__mul=function(a,b) end\n\
+         v.__div=function(a,b) local f=function() b+=1 return b end f() return f() end\n\
+         v.__pow=function(a,n) if n==0 then return 0 end return n+a^(n-1) end\n\
+         for i=1,3 do\n\
+         local a,b=setmetatable({x=5},v),setmetatable({x=2},v)\n\
+         local one,two,three,four=1,(a-b).x,3,4\n\
+         p(one,two,three,four)\n\
+         p(1,a+b,3) p(1,tostr(a*b),3) p(1,a/4,3) p(a.zip,a[i..'y'],3)\n\
+         p(a^50)\n\
+         local n=a+b+1 for j=1,2 do n+=a+b end p(n)\n\
+         local co=cocreate(function() return a+b,a.q end)\n\
+         local _,x,y=coresume(co) p(x,y)\n\
+         end",
+    );
+    let once = |i| format!("1 3 3 4 \n1 7 3 \n1 [nil] 3 \n1 6 3 \nzip! {i}y! 3 \n1275 \n22 \n7 q! \n");
+    assert_eq!(output, once(1) + &once(2) + &once(3));
+}
+
+/// Numbers that are not in a table's array.
+#[test]
+fn sparse_numbers_agree() {
+    let output = run(
+        "r='' ks={0,-1,3,5,2.5,300,-32768,'5'}\n\
+         function g(t,k) return t[k] end function s(t,k,v) t[k]=v end\n\
+         function show(t) for i=1,#ks do r=r..tostr(g(t,ks[i]))..' ' end r=r..#t..'\\n' end\n\
+         for n=1,3 do local t,u={},{x=1}\n\
+         show(t) for i=1,#ks do s(t,ks[i],i) s(u,ks[i],i*10) end show(t) show(u)\n\
+         for i=1,#ks do s(t,ks[i],n+i) end show(t)\n\
+         s(t,5,nil) show(t) s(t,1,1) s(t,2,2) show(t) s(t,4,4) s(t,5,5) show(t)\n\
+         end",
+    );
+    let once = |n: i32| {
+        let row = |f: &dyn Fn(i32) -> i32| (1..=8).map(|i| format!("{} ", f(i))).collect::<String>() + "0\n";
+        let after = |five: &str, len| {
+            format!("{} {} {} {five} {} {} {} {} {len}\n", n + 1, n + 2, n + 3, n + 5, n + 6, n + 7, n + 8)
+        };
+        "[nil] ".repeat(8) + "0\n" + &row(&|i| i) + &row(&|i| i * 10) + &row(&|i| n + i)
+            + &after("[nil]", 0) + &after("[nil]", 3) + &after("5", 5)
+    };
+    assert_eq!(output, once(1) + &once(2) + &once(3));
+}
+
+/// Pixels at the edges of the screen and the clip, with every other state
+/// that counts.
+#[test]
+fn pixels_agree() {
+    let output = run(
+        "r='' ps={-129,-1,0,1,2.5,63,64,126,127,128,129,300}\n\
+         function show() local n=0 for i=0x6000,0x7fff,4 do n=rotl(n,1)^^$i end\n\
+         r=r..tostr(n,true)..' '..peek(0x5f25)..'\\n' end\n\
+         function draw(c) for i=1,#ps do for j=1,#ps do local x,y=ps[i],ps[j]\n\
+         pset(x,y,c+i+j*16) r=r..pget(x,y) r=r..pget(y,x+1) end end show() end\n\
+         cls(1) draw(0) camera(-3,5) draw(3) clip(10,20,100,60) draw(5) pal(6,9) palt(3,false) draw(-2)\n\
+         fillp(0x5a5a) draw(1) fillp(0x5a5a.8) draw(2) fillp() camera(120,-120) clip() draw(7)\n\
+         poke(0x5f22,200) draw(8) pset(1,2) pset('3',4,5) r=r..pget(1)..pget('3',4) show()",
+    );
+    assert!(output.contains(' '), "{output}");
+}
+
+/// The parts of a text are remembered, but each result is the cart's own.
+#[test]
+fn split_gives_a_new_table_each_time() {
+    assert_eq!(
+        run("r='' for i=1,4 do\n\
+             local a,b,c=split'1,x,3',split('1,x,3',',',false),split('1,x,3',2)\n\
+             r=r..a[1]+i..a[2]..#a..type(b[1])..c[2]..#split'' a[1]=9 a[2]=nil add(a,5) b[1]=0 c[2]='z'\n\
+             if (i==3) for j=1,3000 do local t={j} end\n\
+             end"),
+        "2x3stringx,1 3x3stringx,1 4x3stringx,1 5x3stringx,1 ".replace(' ', "")
+    );
+}
+
+/// Equality as a value, and `unpack` for any number of values.
+#[test]
+fn equality_and_unpack_agree() {
+    let output = run(
+        "r='' local m={__eq=function(a,b) return a.v==b.v end}\n\
+         function obj(v) return setmetatable({v=v},m) end\n\
+         local t,f={},function() end\n\
+         local vs={1,1.5,'1','a',true,false,t,{},f,obj(1),obj(1),obj(2),print}\n\
+         function eq(a,b) local e,n=a==b,a!=b r=r..(e and '=' or '.')..(n and '!' or ',') end\n\
+         for i=1,14 do for j=1,14 do eq(vs[i],vs[j]) end end\n\
+         function p(...) r=r..select('#',...) for i=1,select('#',...) do r=r..' '..tostr((select(i,...))) end r=r..'\\n' end\n\
+         function both(u) local a,b,c=unpack(u) p(a,b,c) p(unpack(u)) p(0,unpack(u)) return unpack(u) end\n\
+         p(both({})) p(both({1,2})) p(both({1,2,3,4,'x'})) p(#{unpack({1,2,3})})\n\
+         local long={} for i=1,200 do long[i]=i end p(both(long)) fillp(5) fillp() p(peek2(0x5f31))",
+    );
+    assert!(output.ends_with("0\n"), "{output}");
+}
+
+/// Loops over `all` go without its closure, but not when it is a cart's own.
+#[test]
+fn all_in_loops() {
+    let output = run(
+        "r='' function each(t) for v in all(t) do r=r..tostr(v)..' ' if (v==2) del(t,v) add(t,7)\n\
+         if (v==7 and #t>6) break\n\
+         end r=r..'|' end\n\
+         each({1,2,3}) each({}) each(nil) each({nil,4}) each({2,2,2}) each({5,nil,6,x=1}) each({false,1})\n\
+         local it=all({8,9}) r=r..it()..it()..tostr(it())\n\
+         for i=1,3 do local t={i,{i},x=i,i+1,nil,i+2} r=r..#t..t[1]..t[2][1]..t[3]..t[5] end\n\
+         do local all=function(t) return next,t end for k in all({x=1}) do r=r..k end end\n\
+         local old=all all=function(t) return old({t,t}) end for v in all('q') do r=r..v end\n\
+         do local _ENV={all=old,r=r} for v in all({3}) do r=r..v end _ENV.all=nil g=r end",
+    );
+    assert!(output.ends_with("xqq"), "{output}");
+}
+
+/// Objects that move while the collector marks, a little after each frame,
+/// from what it has not seen yet (`old`: it begins with the newest global) to
+/// what it has.
+#[test]
+fn marking_in_parts_keeps_what_moves() {
+    let code = "function box(v) return {v={v}} end\n\
+         function cell() local c return function(v) if (v) c=v\n return c end end\n\
+         old={} for i=1,1600 do old[i]=box(i) end\n\
+         names,items,cells,metas,adds,raws,made={},{},{},{},{},{},{}\n\
+         threads={}\n\
+         for i=1,200 do names[i]={b=0} items[i]={0} cells[i]=cell() metas[i]={} adds[i]={} raws[i]={} threads[i]=cocreate(function() local v=yield() yield() return v end) coresume(threads[i]) end\n\
+         k,j,held=0,0 function take() k+=1 local b=old[k] local v=b.v b.v=false return v end\n\
+         function _update()\n\
+         for i=1,5 do j+=1\n\
+         local n,a,m,v=names[j],items[j],metas[j],take() n.b=v v=take() a[1]=v v=take() setmetatable(m,v)\n\
+         add(adds[j],take()) cells[j](take()) rawset(raws[j],'raw',take())\n\
+         coresume(threads[j],take()) made[#made+1]={take()}\n\
+         end\n\
+         for i=1,2000 do local t={i} end\n\
+         end\n\
+         function seen(t,n) if type(t)=='table' then for _,v in pairs(t) do n=seen(v,n) end n=seen(getmetatable(t),n) elseif type(t)=='number' then n+=t end return n end\n\
+         function total() local n=0 for t in all{old,names,items,metas,adds,raws,made} do n=seen(t,n) end\n\
+         for c in all(cells) do n=seen(c(),n) end for c in all(threads) do local _,v=coresume(c) n=seen(v,n) end return n end";
+    let cart = || Cart::from_p8(&format!("__lua__\n{code}\n")).unwrap();
+    // How much to mark after each frame; collect when that is done, or
+    // every few frames.
+    let result = |player: Result<Player, String>, parts: usize| {
+        let mut player = player.unwrap_or_else(|e| panic!("{e}"));
+        player.vm.collect_garbage();
+        player.vm.set_gc_deferred(true);
+        for frame in 0..28 {
+            player.frame(0).unwrap();
+            let done = (0..parts).filter(|_| player.vm.prepare_collection()).count() > 0;
+            if done && player.vm.gc_pending() || frame % 7 == 6 {
+                player.vm.collect_garbage();
+            }
+        }
+        let chunk = parser::parse(b"r=tostr(total(),2)").unwrap();
+        player.vm.run_main(chunk).unwrap_or_else(|e| panic!("{}", e.message));
+        match player.vm.global(b"r") {
+            Value::Str(s) => String::from_utf8_lossy(player.vm.heap.string(s)).into_owned(),
+            other => format!("{other:?}"),
+        }
+    };
+    let whole = result(Player::new(cart()), 0);
+    for parts in [1, 2, 4, 9, 20, 40, 70] {
+        assert_eq!(result(Player::new(cart()), parts), whole);
+        #[cfg(all(feature = "jit", target_arch = "x86"))]
+        {
+            let code = Box::new(kameno_gba::jit::code::HeapCode::at_host_address(1 << 20));
+            assert_eq!(result(Player::with_jit(cart(), code), parts), whole, "translated");
+        }
+    }
+}
+
+/// A name that was looked for in vain is found once it is there, also in a
+/// table whose list of keys is its own.
+#[test]
+fn missing_names_can_come_later() {
+    let output = run(
+        "r='' t={} t[true]=1 t[.5]=2\n\
+         function get(n) return t[n] end\n\
+         function go(n)\n\
+         for i=1,4 do r=r..tostr(get(n))..tostr(t.late)..' ' end\n\
+         t[n]=n\n\
+         for i=1,2 do r=r..tostr(get(n))..tostr(t.late)..' ' end\n\
+         end\n\
+         go('a') go('b') t.late=3 go('c') t.late=nil go('d')",
+    );
+    let part = |n: &str, late: &str| format!("[nil]{late} ").repeat(4) + &format!("{n}{late} ").repeat(2);
+    assert_eq!(output, part("a", "[nil]") + &part("b", "[nil]") + &part("c", "3") + &part("d", "[nil]"));
+}
+
+/// Natives and operators that generated code has short ways for, at values
+/// and places where those could go wrong.
+#[test]
+fn short_ways_agree() {
+    let output = run(
+        "r='' function p(...) for v in all({...}) do r=r..tostr(v,true)..' ' end r=r..'\\n' end\n\
+         ns={0,1,-1,.5,-.5,2.75,-2.75,3,127,128,32767.99,-32768,0x.0001,-0x.0001,300}\n\
+         function mids(a,b,c) return mid(a,b,c) end\n\
+         poke(0x2000,7) poke(0x3007,0x81) poke(0x1000,9) poke(0,0x5a)\n\
+         for i=1,#ns do for j=1,#ns do\n\
+         local a,b=ns[i],ns[j]\n\
+         p(min(a,b),max(a,b),mids(a,b,2),mids(3,a,b),band(a,b),bor(a,b),bxor(a,b),mget(a,b),sget(a,b),fget(a,b),ord('hello',b))\n\
+         p(shl(a,b),shr(a,b),lshr(a,b),sub('hello',b,b),sub('hello',a,b),sub('',b,b))\n\
+         if b!=0 then p(a/b,a\\b,a%b) end\n\
+         end\n\
+         local a=ns[i] p(flr(a),ceil(a),abs(a),sgn(a),fget(a),a/7,a\\7,a%7,a/-3,a%-3)\n\
+         pal(a,i) fillp(a) p(peek(0x5f00+a%16),peek(0x5f31),peek(0x5f32),peek(0x5f33))\n\
+         end\n\
+         p(min(1),max(-1),flr(),flr('2.5'),abs(nil),ord('a'),ord(''),mget(0,32),mget(0,0),peek(-1),fget(7,7))\n\
+         flr=function(x) return x..'!' end\n\
+         p(flr(1.5))\n\
+         ks={{x=1},{y=2,x=3},{z=1,y=1,x=5},{x=nil},setmetatable({},{__index={x=6}}),\n\
+         setmetatable({y=1},{__index=setmetatable({},{__index={x=7}})}),setmetatable({},{__index=function() return 8 end})}\n\
+         for n=1,3 do for i=1,#ks do local k=ks[i] p(k.x) if (n==2 and i<4) k.x=i*10 end end\n\
+         local loop={} loop.__index=loop setmetatable(loop,loop)\n",
+    );
+    assert!(output.contains("1.5!"), "{output}");
+}
+
+/// Items by number and by name, at the edges of a table's array.
+#[test]
+fn items_agree() {
+    let output = run(
+        "r='' function p(...) for v in all({...}) do r=r..tostr(v)..' ' end r=r..'\\n' end\n\
+         function g(t,k) return t[k] end function s(t,k,v) t[k]=v end\n\
+         function many(n) if n==0 then return 1,2,3 end return many(n-1) end\n\
+         function sum(...) local n=0 for v in all({...}) do n+=v end return n end\n\
+         for n=1,4 do\n\
+         local t={} for i=1,20 do s(t,i,i*n) end\n\
+         s(t,10,nil) p(#t,g(t,9),g(t,10),g(t,11),g(t,21),g(t,0),g(t,-1),g(t,1.5))\n\
+         s(t,10,5) s(t,20,nil) s(t,19,nil) p(#t,g(t,10),g(t,19),g(t,18))\n\
+         s(t,21,1) s(t,20,2) s(t,19,3) p(#t,g(t,21))\n\
+         for _,k in pairs({'a','b','c'}) do s(t,k,k..n) end\n\
+         p(g(t,'a'),g(t,'b'),g(t,'zz')) s(t,'b',nil) p(g(t,'b')) s(t,'b',n) p(g(t,'b'))\n\
+         local c=0 for k,v in pairs(t) do c+=1 end p(c)\n\
+         local u={a=1,b=2} u.a=nil u.a=3 u.b=nil c=0 for k,v in pairs(u) do c+=1 end p(c,u.a,u.b)\n\
+         local m=setmetatable({x=1},{__index=function(_,k) return k..'?' end,__newindex=function(t,k,v) rawset(t,k,v*2) end})\n\
+         p(g(m,'x'),g(m,'y'),g(m,3)) s(m,1,5) s(m,2,6) s(m,'y',7) s(m,'x',8) p(g(m,1),g(m,2),g(m,'y'),g(m,'x'))\n\
+         m.x=nil p(m.x) m.x=4 p(m.x)\n\
+         p(many(5)) p(sum(many(3))) local a,b,c,d=many(2) p(a,b,c,d) p(9,many(4)) p((many(1)))\n\
+         end\n",
+    );
+    assert!(output.contains("9 1 2 3"), "{output}");
 }

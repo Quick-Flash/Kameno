@@ -5,7 +5,6 @@
 //! PICO-8 numbers: signed 16.16 fixed point that wraps on overflow.
 
 use alloc::string::String;
-use core::fmt::Write;
 
 /// A PICO-8 number: 16 integer bits and 16 fraction bits, two's complement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,8 +51,20 @@ impl Fix {
         if other.0 == 0 {
             return if self.0 < 0 { Fix(-0x7fff_ffff) } else { Fix(0x7fff_ffff) };
         }
-        let quotient = ((self.0 as i64) << 16) / other.0 as i64;
-        Fix(quotient as i32)
+        // By 32-bit steps: 64-bit division is a slow call on the frame.
+        let (a, b) = (self.0.unsigned_abs(), other.0.unsigned_abs());
+        let (whole, rest) = (a / b, a % b);
+        // Sixteen more bits, estimated from the divisor's top half: at most
+        // two too many.
+        let shift = b.leading_zeros();
+        let mut more = (rest << shift) / (b << shift >> 16);
+        let mut left = ((rest as u64) << 16).wrapping_sub(more as u64 * b as u64) as i64;
+        while left < 0 {
+            more -= 1;
+            left += b as i64;
+        }
+        let quotient = (whole << 16).wrapping_add(more) as i32;
+        Fix(if (self.0 < 0) != (other.0 < 0) { quotient.wrapping_neg() } else { quotient })
     }
 
     /// Integer division `\`: the quotient rounded down. The raw values'
@@ -62,9 +73,9 @@ impl Fix {
         if other.0 == 0 {
             return self.div(other);
         }
-        let (a, b) = (self.0 as i64, other.0 as i64);
-        let quotient = a / b - i64::from(a % b != 0 && (a < 0) != (b < 0));
-        Fix::from_int(quotient as i32)
+        let (a, b) = (self.0, other.0);
+        let quotient = a.wrapping_div(b) - i32::from(a.wrapping_rem(b) != 0 && (a < 0) != (b < 0));
+        Fix::from_int(quotient)
     }
 
     /// Modulo with the sign of the divisor (`a - flr(a/b)*b`); zero divisor
@@ -73,12 +84,46 @@ impl Fix {
         if other.0 == 0 {
             return Fix::ZERO;
         }
-        let divisor = other.0.unsigned_abs() as i64;
-        Fix((self.0 as i64).rem_euclid(divisor) as i32)
+        let rest = self.0.wrapping_rem(other.0);
+        Fix(if rest < 0 { rest.wrapping_add(other.0.wrapping_abs()) } else { rest })
+    }
+
+    /// The square root, rounded down; 0 for negative numbers.
+    pub fn sqrt(self) -> Fix {
+        // The integer root of the raw value times 2^16, two bits of that at
+        // a time (24 pairs in all).
+        let Ok(value @ 1..) = u32::try_from(self.0) else { return Fix::ZERO };
+        let skipped = value.leading_zeros() / 2;
+        let mut bits = value << (2 * skipped);
+        let (mut root, mut rest) = (0u32, 0u32);
+        for _ in skipped..24 {
+            rest = rest << 2 | bits >> 30;
+            bits <<= 2;
+            root <<= 1;
+            if rest > 2 * root {
+                rest -= 2 * root + 1;
+                root += 1;
+            }
+        }
+        Fix(root as i32)
     }
 
     pub fn pow(self, exponent: Fix) -> Fix {
-        Fix::from_f64(powf(self.to_f64(), exponent.to_f64()))
+        // The usual ones without `f64`, which the frame has no hardware for.
+        const HALF: i32 = 0x8000;
+        const TWO: i32 = 0x2_0000;
+        const THREE: i32 = 0x3_0000;
+        let raw = self.0 as i64;
+        let exact = match exponent.0 {
+            HALF => return self.sqrt(),
+            TWO if raw.abs() < 1 << 26 => (raw * raw) >> 16,
+            THREE if raw.abs() < 1 << 20 => {
+                let cube = (raw * raw * raw).unsigned_abs() as i64 >> 32;
+                if raw < 0 { -cube } else { cube }
+            }
+            _ => return Fix::from_f64(powf(self.to_f64(), exponent.to_f64())),
+        };
+        Fix(exact.min(i32::MAX as i64) as i32)
     }
 
     pub fn to_f64(self) -> f64 {
@@ -101,8 +146,13 @@ impl Fix {
     /// Format as PICO-8's `tostr` does: up to four decimals, trailing zeros
     /// removed.
     pub fn format(self, out: &mut String) {
-        let negative = self.0 < 0;
-        let magnitude = (self.0 as i64).unsigned_abs();
+        let mut buffer = [0; 12];
+        out.extend(self.digits(&mut buffer).iter().map(|&byte| char::from(byte)));
+    }
+
+    /// The text of [`Self::format`], in the end of `buffer`.
+    pub fn digits(self, buffer: &mut [u8; 12]) -> &[u8] {
+        let magnitude = self.0.unsigned_abs();
         let mut whole = magnitude >> 16;
         // Four decimal digits, rounded.
         let mut fraction = ((magnitude & 0xffff) * 10000 + 0x8000) >> 16;
@@ -110,18 +160,36 @@ impl Fix {
             whole += 1;
             fraction -= 10000;
         }
-        if negative && (whole != 0 || fraction != 0) {
-            out.push('-');
-        }
-        let _ = write!(out, "{whole}");
+        let negative = self.0 < 0 && (whole != 0 || fraction != 0);
+        // At most "-32768.9999": 11 bytes.
+        let mut at = buffer.len();
+        let mut push = |byte: u8| {
+            at -= 1;
+            buffer[at] = byte;
+        };
         if fraction != 0 {
-            let mut digits = alloc::format!("{fraction:04}");
-            while digits.ends_with('0') {
-                digits.pop();
+            let mut places = 4;
+            while fraction % 10 == 0 {
+                fraction /= 10;
+                places -= 1;
             }
-            out.push('.');
-            out.push_str(&digits);
+            for _ in 0..places {
+                push(b'0' + (fraction % 10) as u8);
+                fraction /= 10;
+            }
+            push(b'.');
         }
+        loop {
+            push(b'0' + (whole % 10) as u8);
+            whole /= 10;
+            if whole == 0 {
+                break;
+            }
+        }
+        if negative {
+            push(b'-');
+        }
+        &buffer[at..]
     }
 
     /// Parse a PICO-8 number literal or `tonum` string: decimal, `0x` hex
@@ -179,6 +247,10 @@ fn parse_decimal(text: &str) -> Option<Fix> {
     let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     if integer.is_empty() && fraction.is_empty() {
         return None;
+    }
+    // A short whole number, by far the most common.
+    if fraction.is_empty() && exponent == 0 && integer.len() <= 9 && integer.bytes().all(|c| c.is_ascii_digit()) {
+        return Some(Fix::from_int(integer.bytes().fold(0, |value, c| value * 10 + i32::from(c - b'0'))));
     }
     let mut value = 0f64;
     for c in integer.chars() {
@@ -286,12 +358,48 @@ mod tests {
         assert_eq!(Fix::from_int(2).pow(Fix::from_int(10)), Fix::from_int(1024));
     }
 
+    /// Against the plain definitions, in 64 bits and `f64`.
+    #[test]
+    fn short_ways_give_the_same() {
+        let mut state = 1u32;
+        let mut random = move || {
+            state = state.wrapping_mul(0x2c92_77b5).wrapping_add(0xac56_4b05);
+            (state ^ state >> 15) as i32
+        };
+        let edges = [0, 1, -1, 2, 0xffff, 0x1_0000, -0x1_0000, 0x1_0001, i32::MAX, i32::MIN, i32::MIN + 1, -0x8000];
+        let pairs = edges.iter().flat_map(|&a| edges.map(|b| (a, b)));
+        let randoms = (0..200_000).map(|_| (random() >> (random() & 31), random() >> (random() & 31)));
+        for (a, b) in pairs.chain(randoms) {
+            let (x, y) = (Fix(a), Fix(b));
+            if b != 0 {
+                let (a, b) = (a as i64, b as i64);
+                assert_eq!(x.div(y).0, ((a << 16) / b) as i32, "{a} / {b}");
+                let down = a / b - i64::from(a % b != 0 && (a < 0) != (b < 0));
+                assert_eq!(x.idiv(y), Fix::from_int(down as i32), "{a} \\ {b}");
+                assert_eq!(x.rem(y).0, a.rem_euclid(b.abs()) as i32, "{a} % {b}");
+            }
+            assert_eq!(x.sqrt().0, ((a.max(0) as u64) << 16).isqrt() as i32, "root of {a}");
+            for (exponent, whole) in [(2.0, 2), (3.0, 3)] {
+                let plain = Fix::from_f64(powf(x.to_f64(), exponent)).0;
+                assert!(x.pow(Fix::from_int(whole)).0.abs_diff(plain) <= u32::from(whole == 3), "{a} ^ {whole}");
+            }
+        }
+        assert_eq!(Fix::from_int(4).pow(Fix(0x8000)), Fix::from_int(2));
+        assert_eq!(Fix::parse("123"), Some(Fix::from_int(123)));
+    }
+
     #[test]
     fn formats_four_decimals() {
         assert_eq!(text(Fix::ONE.div(Fix::from_int(3))), "0.3333");
         assert_eq!(text(Fix::from_int(-5)), "-5");
         assert_eq!(text(Fix(0x8000)), "0.5");
         assert_eq!(text(Fix::from_int(12)), "12");
+        assert_eq!(text(Fix(i32::MIN)), "-32768");
+        assert_eq!(text(Fix(i32::MIN + 1)), "-32768");
+        assert_eq!(text(Fix(i32::MIN + 7)), "-32767.9999");
+        assert_eq!(text(Fix(i32::MAX)), "32768");
+        assert_eq!(text(Fix(-1)), "0");
+        assert_eq!(text(Fix(0x0a3d)), "0.04");
     }
 
     #[test]
