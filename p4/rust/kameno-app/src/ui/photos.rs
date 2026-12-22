@@ -12,6 +12,7 @@ use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
+use frame_ui::clock::Time;
 use frame_ui::screens::overlay;
 use log::{info, warn};
 use platform::board::Display;
@@ -54,6 +55,7 @@ pub struct Screen {
     /// The volume slider under the finger, saved when it lifts.
     volume: Option<u8>,
     controls_drawn: (bool, Option<overlay::Target>, u8, u32, u8),
+    clock_drawn: Option<Time>,
     /// Photo generation last drawn (`u32::MAX`: none yet).
     drawn_generation: u32,
     drawn_position: (i32, bool),
@@ -92,6 +94,7 @@ impl Screen {
             press: None,
             volume: None,
             controls_drawn: (false, None, 0, 0, 0),
+            clock_drawn: None,
             drawn_generation: u32::MAX,
             drawn_position: (0, false),
             movement: Movement::default(),
@@ -268,6 +271,12 @@ impl Screen {
             self.controls_drawn = overlay_now;
             redraw = true;
         }
+        // Where the clock is, the controls have their buttons.
+        let clock = crate::clock::on_photos().filter(|_| !overlay_now.0);
+        if clock != self.clock_drawn {
+            self.clock_drawn = clock;
+            redraw = true;
+        }
         let generation = crate::photo::GENERATION.load(Acquire);
         let position = (crate::viewer::quantize_dx(self.gesture.dx), self.gesture.dx == 0);
         let movement_finished = self.movement.frames > 0 && !self.gesture.active();
@@ -312,6 +321,9 @@ impl Screen {
                             Text::new(c.borrow().as_str(), Point::new(16, 600 - 16), TEXT)
                                 .draw(&mut fb);
                     });
+                }
+                if let Some(time) = clock.filter(|_| drew) {
+                    frame_ui::clock::draw(&mut super::canvas(&mut fb), time);
                 }
                 if overlay_now.0 {
                     // Copied out: drawing takes milliseconds, too long

@@ -18,6 +18,7 @@ mod sched_probe;
 mod bench;
 mod board_settings;
 mod chime;
+mod clock;
 mod controller;
 mod files;
 mod gameboy;

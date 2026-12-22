@@ -11,6 +11,7 @@
 
 #![no_std]
 
+pub mod clock;
 pub mod screens;
 pub mod touch;
 pub mod widgets;

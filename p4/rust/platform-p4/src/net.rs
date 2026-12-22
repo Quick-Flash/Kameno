@@ -22,10 +22,10 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
-use smoltcp::socket::{dhcpv4, tcp, udp};
+use smoltcp::socket::{dhcpv4, dns, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
-    DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, HardwareAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
+    DhcpMessageType, DhcpPacket, DhcpRepr, DnsQueryType, EthernetAddress, HardwareAddress, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
 };
 
 /// Socket-level failure.
@@ -53,6 +53,8 @@ struct Net {
     sockets: SocketSet<'static>,
     /// DHCP client (station) or server (access point).
     dhcp: Dhcp,
+    /// Asks the name server the DHCP lease named.
+    dns: SocketHandle,
     rx: VecDeque<Vec<u8>>,
     tx: VecDeque<Vec<u8>>,
     /// Sockets dropped by their owner, removed once closed.
@@ -132,7 +134,8 @@ fn install(mac: [u8; 6], setup: impl FnOnce(&mut Interface, &mut SocketSet<'stat
     let mut iface = Interface::new(config, &mut Queues { rx: &mut rx, tx: &mut tx }, now());
     let mut sockets = SocketSet::new(Vec::new());
     let dhcp = setup(&mut iface, &mut sockets);
-    let net = Net { iface, sockets, dhcp, rx, tx, closing: Vec::new() };
+    let dns = sockets.add(dns::Socket::new(&[], vec![None]));
+    let net = Net { iface, sockets, dhcp, dns, rx, tx, closing: Vec::new() };
     critical_section::with(|cs| *NET.borrow(cs).borrow_mut() = Some(net));
 }
 
@@ -179,7 +182,7 @@ pub(crate) fn poll() -> (Option<Lease>, Option<embassy_time::Duration>) {
         let mut dev = Queues { rx: &mut n.rx, tx: &mut n.tx };
         n.iface.poll(t, &mut dev, &mut n.sockets);
         let lease = match &mut n.dhcp {
-            Dhcp::Client(h) => client_poll(&mut n.iface, &mut n.sockets, *h),
+            Dhcp::Client(h) => client_poll(&mut n.iface, &mut n.sockets, *h, n.dns),
             Dhcp::Server(server) => {
                 if server.serve(&mut n.sockets) {
                     // Send the reply now, not at the next timer.
@@ -203,7 +206,7 @@ pub(crate) fn poll() -> (Option<Lease>, Option<embassy_time::Duration>) {
     .unwrap_or((None, None))
 }
 
-fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: SocketHandle) -> Option<Lease> {
+fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: SocketHandle, dns: SocketHandle) -> Option<Lease> {
     match sockets.get_mut::<dhcpv4::Socket>(h).poll() {
         Some(dhcpv4::Event::Configured(c)) => {
             iface.update_ip_addrs(|a| {
@@ -218,7 +221,10 @@ fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: Socke
                     iface.routes_mut().remove_default_ipv4_route();
                 }
             }
-            Some(Lease::Got(c.address.address().octets()))
+            let address = c.address.address().octets();
+            let server = c.dns_servers.first().map(|&s| IpAddress::Ipv4(s));
+            sockets.get_mut::<dns::Socket>(dns).update_servers(server.as_slice());
+            Some(Lease::Got(address))
         }
         Some(dhcpv4::Event::Deconfigured) => {
             iface.update_ip_addrs(|a| a.clear());
@@ -251,6 +257,87 @@ fn listen(n: &mut Net, port: u16) -> Result<SocketHandle, NetError> {
     let mut s = tcp::Socket::new(rx, tx);
     s.listen(port).map_err(|_| NetError(22))?;
     Ok(n.sockets.add(s))
+}
+
+/// `ETIMEDOUT`.
+const TIMED_OUT: NetError = NetError(110);
+
+/// The IPv4 address of `name`. One lookup at a time.
+async fn resolve(name: &str) -> Result<Ipv4Address, NetError> {
+    let (dns, query) = with(|n| {
+        let query = n.sockets.get_mut::<dns::Socket>(n.dns).start_query(n.iface.context(), name, DnsQueryType::A);
+        query.map(|q| (n.dns, q)).map_err(|_| NOT_SUPPORTED)
+    })
+    .ok_or(NOT_SUPPORTED)??;
+    WAKE.signal(());
+    // smoltcp gives up by itself after 10 s.
+    poll_fn(|cx| {
+        with(|n| {
+            let socket = n.sockets.get_mut::<dns::Socket>(dns);
+            match socket.get_query_result(query) {
+                Ok(found) => Poll::Ready(found.iter().map(|IpAddress::Ipv4(ip)| *ip).next().ok_or(NOT_SUPPORTED)),
+                Err(dns::GetQueryResultError::Pending) => {
+                    socket.register_query_waker(query, cx.waker());
+                    Poll::Pending
+                }
+                Err(dns::GetQueryResultError::Failed) => Poll::Ready(Err(TIMED_OUT)),
+            }
+        })
+        .unwrap_or(Poll::Ready(Err(NOT_SUPPORTED)))
+    })
+    .await
+}
+
+const NTP_PORT: u16 = 123;
+/// Seconds from 1900 (NTP) to 1970 (Unix).
+const NTP_UNIX: i64 = 2_208_988_800;
+
+/// The Unix time in seconds from the time server `host` (SNTP, RFC 4330).
+/// Right to about a second: the network delay is not taken off.
+pub async fn network_time(host: &str) -> Result<i64, NetError> {
+    /// Removed when the wait ends or is dropped.
+    struct Socket(SocketHandle);
+    impl Drop for Socket {
+        fn drop(&mut self) {
+            with(|n| n.sockets.remove(self.0));
+        }
+    }
+    let server = IpEndpoint::new(resolve(host).await?.into(), NTP_PORT);
+    // Sent back in the reply, so an old or made-up one does not count.
+    let stamp = crate::now_us().to_be_bytes();
+    let mut request = [0u8; 48];
+    request[0] = 0x23; // version 4, client
+    request[40..].copy_from_slice(&stamp);
+    let socket = with(|n| {
+        let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 2], vec![0; 256]);
+        let mut socket = udp::Socket::new(buffer(), buffer());
+        // Any free port above the ones used here.
+        socket.bind(49_152 + (crate::now_us() % 16_000) as u16).map_err(|_| NOT_SUPPORTED)?;
+        socket.send_slice(&request, server).map_err(|_| NOT_SUPPORTED)?;
+        Ok(Socket(n.sockets.add(socket)))
+    })
+    .ok_or(NOT_SUPPORTED)??;
+    WAKE.signal(());
+    let reply = poll_fn(|cx| {
+        with(|n| {
+            let s = n.sockets.get_mut::<udp::Socket>(socket.0);
+            let mut reply = [0u8; 48];
+            while let Ok((len, from)) = s.recv_slice(&mut reply) {
+                // A server's answer to this request, from a set clock.
+                if len == reply.len() && from.endpoint == server && reply[0] & 7 == 4 && reply[1] != 0 && reply[24..32] == stamp {
+                    return Poll::Ready(reply);
+                }
+            }
+            s.register_recv_waker(cx.waker());
+            Poll::Pending
+        })
+        .unwrap_or(Poll::Pending)
+    });
+    let reply = embassy_time::with_timeout(embassy_time::Duration::from_secs(5), reply).await.map_err(|_| TIMED_OUT)?;
+    let seconds = u32::from_be_bytes([reply[40], reply[41], reply[42], reply[43]]);
+    // The count wraps in 2036: small values belong to the next era.
+    let era = if seconds < 1 << 31 { 1i64 << 32 } else { 0 };
+    Ok(i64::from(seconds) + era - NTP_UNIX)
 }
 
 /// A listening TCP socket.

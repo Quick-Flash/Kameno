@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Settings: brightness, volume, photo time, start screen, GBA picture
-//! size; and the way to the status screen.
+//! size, the clock; and the way to the status screen.
 
+use crate::clock::ZONES;
 use crate::fonts::LABEL;
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Rect};
@@ -18,6 +19,10 @@ pub struct Model {
     pub start_in_photos: bool,
     /// GBA picture between the controls (smaller) instead of under them.
     pub gba_fit: bool,
+    /// The time and date over the photos.
+    pub clock: bool,
+    /// The time zone, in `clock::ZONES`.
+    pub zone: u8,
     /// The control under the finger.
     pub pressed: Option<Target>,
 }
@@ -33,6 +38,10 @@ pub enum Target {
     StartStatus,
     GbaLarge,
     GbaFit,
+    ClockOff,
+    ClockOn,
+    ZoneBack,
+    ZoneNext,
     Status,
     /// The back button.
     Done,
@@ -48,13 +57,15 @@ pub enum Action {
     SlideStep(bool),
     StartInPhotos(bool),
     GbaFit(bool),
+    Clock(bool),
+    Zone(u8),
     Status,
     /// Back to Home.
     Done,
 }
 
-const CARD: Rect = Rect::new(40, 124, 944, 352);
-const ROW_H: i32 = 70;
+const CARD: Rect = Rect::new(40, 116, 944, 462);
+const ROW_H: i32 = 66;
 
 fn row(i: i32) -> Rect {
     Rect::new(CARD.x, CARD.y + i * ROW_H, CARD.w, ROW_H)
@@ -81,12 +92,22 @@ fn target_rect(t: Target) -> Rect {
         Target::StartStatus => widgets::segment(widgets::setting_control(row(3), 340), 2, 1),
         Target::GbaLarge => widgets::segment(widgets::setting_control(row(4), 340), 2, 0),
         Target::GbaFit => widgets::segment(widgets::setting_control(row(4), 340), 2, 1),
-        Target::Status => Rect::new(40, 506, 260, 64),
+        Target::ClockOff => widgets::segment(widgets::setting_control(row(5), 340), 2, 0),
+        Target::ClockOn => widgets::segment(widgets::setting_control(row(5), 340), 2, 1),
+        Target::ZoneBack => {
+            let c = widgets::setting_control(row(6), 340);
+            Rect::new(c.x, c.y, 76, c.h)
+        }
+        Target::ZoneNext => {
+            let c = widgets::setting_control(row(6), 340);
+            Rect::new(c.right() - 76, c.y, 76, c.h)
+        }
+        Target::Status => Rect::new(764, 30, 220, 56),
         Target::Done => widgets::BACK,
     }
 }
 
-const TARGETS: [Target; 10] = [
+const TARGETS: [Target; 14] = [
     Target::Brightness,
     Target::Volume,
     Target::SlideLess,
@@ -95,6 +116,10 @@ const TARGETS: [Target; 10] = [
     Target::StartStatus,
     Target::GbaLarge,
     Target::GbaFit,
+    Target::ClockOff,
+    Target::ClockOn,
+    Target::ZoneBack,
+    Target::ZoneNext,
     Target::Status,
     Target::Done,
 ];
@@ -105,7 +130,7 @@ pub const SLIDE_STEPS: [u16; 9] = [2, 4, 8, 15, 30, 60, 300, 900, 3600];
 pub fn draw(c: &mut Canvas<'_>, m: &Model) {
     widgets::top_bar(c, "Settings", "Saved on the frame as you change them", m.pressed == Some(Target::Done));
     widgets::card(c, CARD);
-    for i in 1..5 {
+    for i in 1..7 {
         c.fill_rect(Rect::new(CARD.x + 24, row(i).y, CARD.w - 48, 1), theme::LINE);
     }
     let mut buf = [0u8; 16];
@@ -113,12 +138,12 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
     widgets::setting_label(c, row(0), "Brightness", "");
     widgets::slider(c, slider_area(0), f32::from(m.brightness) / 100.0);
     let s = percent(&mut buf, m.brightness);
-    c.text(&LABEL, slider_area(0).right() + 34, row(0).y + 53, theme::TEXT, s);
+    c.text(&LABEL, slider_area(0).right() + 34, row(0).y + 42, theme::TEXT, s);
 
     widgets::setting_label(c, row(1), "Volume", "");
     widgets::slider(c, slider_area(1), f32::from(m.volume) / 100.0);
     let s = if m.volume == 0 { "Off" } else { percent(&mut buf, m.volume) };
-    c.text(&LABEL, slider_area(1).right() + 34, row(1).y + 53, theme::TEXT, s);
+    c.text(&LABEL, slider_area(1).right() + 34, row(1).y + 42, theme::TEXT, s);
 
     widgets::setting_label(c, row(2), "Each photo for", "Slideshow time");
     let step = widgets::setting_control(row(2), 300);
@@ -134,6 +159,19 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
 
     widgets::setting_label(c, row(4), "GBA picture", "Under the controls, or between");
     widgets::segments(c, widgets::setting_control(row(4), 340), &["Large", "Fit"], if m.gba_fit { 1 } else { 0 });
+
+    widgets::setting_label(c, row(5), "Clock on photos", "Set over the home Wi-Fi");
+    widgets::segments(c, widgets::setting_control(row(5), 340), &["Off", "On"], if m.clock { 1 } else { 0 });
+
+    widgets::setting_label(c, row(6), "Time zone", "");
+    let zone = widgets::setting_control(row(6), 340);
+    for t in [Target::ZoneBack, Target::ZoneNext] {
+        let r = target_rect(t);
+        c.round_rect(r, 18, if m.pressed == Some(t) { theme::ACCENT } else { theme::CARD_HI }, 255);
+        c.text_centered(&LABEL, r, theme::TEXT, if t == Target::ZoneBack { "<" } else { ">" });
+    }
+    let name = ZONES.get(usize::from(m.zone)).map_or("", |z| z.name);
+    c.text_centered(&LABEL, Rect::new(zone.x + 76, zone.y, zone.w - 152, zone.h), theme::TEXT, name);
 
     widgets::button(c, target_rect(Target::Status), "Frame status", Kind::Quiet, m.pressed == Some(Target::Status));
 }
@@ -159,11 +197,16 @@ pub fn hit(m: &Model, x: i32, y: i32) -> Option<Action> {
         Target::StartStatus => Action::StartInPhotos(false),
         Target::GbaLarge => Action::GbaFit(false),
         Target::GbaFit => Action::GbaFit(true),
+        Target::ClockOff => Action::Clock(false),
+        Target::ClockOn => Action::Clock(true),
+        Target::ZoneBack => Action::Zone(((usize::from(m.zone) + ZONES.len() - 1) % ZONES.len()) as u8),
+        Target::ZoneNext => Action::Zone(((usize::from(m.zone) + 1) % ZONES.len()) as u8),
         Target::Status => Action::Status,
         Target::Done => Action::Done,
     })
     .filter(|a| !matches!(a, Action::StartInPhotos(p) if *p == m.start_in_photos))
     .filter(|a| !matches!(a, Action::GbaFit(f) if *f == m.gba_fit))
+    .filter(|a| !matches!(a, Action::Clock(on) if *on == m.clock))
 }
 
 /// A captured slider continues to track horizontally outside its hit area.
@@ -233,7 +276,7 @@ mod tests {
     use super::*;
 
     fn model() -> Model {
-        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, gba_fit: false, pressed: Some(Target::Done) }
+        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, gba_fit: false, clock: true, zone: 4, pressed: Some(Target::Done) }
     }
 
     #[test]
@@ -257,6 +300,13 @@ mod tests {
         assert_eq!(hit(&m, x, y), None, "already selected");
         let (x, y) = target_rect(Target::GbaFit).center();
         assert_eq!(hit(&m, x, y), Some(Action::GbaFit(true)));
+        let (x, y) = target_rect(Target::ZoneNext).center();
+        assert_eq!(hit(&m, x, y), Some(Action::Zone(5)));
+        assert_eq!(hit(&Model { zone: 7, ..m }, x, y), Some(Action::Zone(0)));
+        let (x, y) = target_rect(Target::ZoneBack).center();
+        assert_eq!(hit(&Model { zone: 0, ..m }, x, y), Some(Action::Zone(7)));
+        let (x, y) = target_rect(Target::ClockOff).center();
+        assert_eq!(hit(&m, x, y), Some(Action::Clock(false)));
         assert_eq!(slide_step(8, true), 15);
         assert_eq!(slide_step(2, false), 2);
     }

@@ -211,6 +211,7 @@ async fn wifi_task() {
                 if !tcp_started {
                     crate::start_tcp_protocol(spawner);
                     crate::task_stats::spawn(spawner, "upload_wifi", upload_task(false).unwrap());
+                    crate::task_stats::spawn(spawner, "clock", crate::clock::keep_set().unwrap());
                     tcp_started = true;
                 }
             }

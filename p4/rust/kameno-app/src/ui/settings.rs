@@ -15,7 +15,7 @@ use log::warn;
 use platform::board::Display;
 
 use super::{Input, Mode};
-use crate::board_settings::{update_and_queue_global_settings, update_and_queue_hardware_settings};
+use crate::board_settings::{update_and_queue_clock_settings, update_and_queue_global_settings, update_and_queue_hardware_settings};
 use crate::tasks::storage::get_cached_app_cache;
 
 #[derive(Default)]
@@ -79,6 +79,8 @@ fn model(pressed: Option<Target>) -> Model {
         slide_seconds: cache.hardware_settings.slide_seconds,
         start_in_photos: cache.hardware_settings.start_in_photos == 1,
         gba_fit: cache.hardware_settings.gba_fit == 1,
+        clock: cache.clock_settings.clock_on_photos == 1,
+        zone: cache.clock_settings.clock_zone,
         pressed,
     }
 }
@@ -119,6 +121,8 @@ async fn apply(action: Action) -> Option<Mode> {
             update_and_queue_hardware_settings(|s| s.start_in_photos = u8::from(value)).await
         }
         Action::GbaFit(value) => update_and_queue_hardware_settings(|s| s.gba_fit = u8::from(value)).await,
+        Action::Clock(on) => update_and_queue_clock_settings(|s| s.clock_on_photos = u8::from(on)).await,
+        Action::Zone(zone) => update_and_queue_clock_settings(|s| s.clock_zone = zone).await,
         Action::Done => return Some(Mode::Home),
         Action::Status => return Some(Mode::Status),
         _ => return None,

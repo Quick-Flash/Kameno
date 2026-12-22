@@ -30,8 +30,16 @@ extend_registry! {
         /// The album, a folder in /PHOTOS (empty: /PHOTOS itself or the first).
         photo_album: [u8; 32] = "",
     }
+    pub struct ClockSettings {
+        /// Show the time and date over the photos (1) or not (0).
+        clock_on_photos: u8 = 0 in 0..=1,
+        /// Time zone: Hawaii, Alaska, Pacific, Arizona, Mountain, Central,
+        /// Eastern, UTC (`frame_ui::clock::ZONES`).
+        clock_zone: u8 = 4 in 0..=7,
+    }
     registry {
         hardware_settings: HardwareSettings,
         player_settings: PlayerSettings,
+        clock_settings: ClockSettings,
     }
 }
