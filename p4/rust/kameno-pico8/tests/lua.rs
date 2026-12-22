@@ -419,15 +419,17 @@ fn sparse_numbers_agree() {
 #[test]
 fn appending_beside_other_keys() {
     let output = run(
-        "r='' function s(t,k,v) t[k]=v end\n\
+        "r='' function s(t,k,v) t[k]=v end function g(t,k) return t[k] end\n\
          for n=1,3 do\n\
          local t={1,2,3,4,5} t[0]=9 t.x=1 s(t,5,nil) s(t,4,nil) r=r..#t\n\
          s(t,4,40) s(t,5,50) r=r..' '..#t..t[4]..t[5]..t[0]..t.x\n\
          s(t,5,nil) s(t,4,nil) s(t,5,7) r=r..' '..#t s(t,4,6) r=r..' '..#t..t[4]..t[5]\n\
          local c=0 for k,v in pairs(t) do c+=1 end r=r..' '..c..'\\n'\n\
+         t[-2]=8 for _,k in ipairs({0,-2,-1,1,5,6,99}) do r=r..tostr(g(t,k))..' ' end\n\
+         s(t,8,80) r=r..tostr(g(t,8))..tostr(g(t,7))..'\\n'\n\
          end",
     );
-    assert_eq!(output, "3 5405091 3 567 7\n".repeat(3));
+    assert_eq!(output, "3 5405091 3 567 7\n9 8 [nil] 1 7 [nil] [nil] 80[nil]\n".repeat(3));
 }
 
 /// Pixels at the edges of the screen and the clip, with every other state

@@ -672,10 +672,15 @@ impl<'a> Translator<'a> {
         self.load_at(missing);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(outside);
-        // Not among the keys either, if there are none with a value.
+        // Not among the keys either, if there are none with a value,
+        // or none that are such numbers.
         self.asm.emit(rv::lw(T0, T4, values + layout.vec_len));
         self.asm.emit(rv::lw(T1, T4, layout.table_dead));
-        self.asm.branch(Cond::Ne, T0, T1, name);
+        self.asm.branch(Cond::Eq, T0, T1, missing);
+        self.asm.branch(Cond::Ge, ZERO, T3, name);
+        self.asm.emit(rv::lw(T0, T4, layout.table_keys));
+        self.asm.emit(rv::lw(T0, T0, layout.keys_numbered));
+        self.asm.branch(Cond::Ne, T0, ZERO, name);
         self.asm.bind(missing);
         self.asm.emit(rv::lw(T0, T4, layout.table_has_meta));
         self.asm.branch(Cond::Ne, T0, ZERO, fail);

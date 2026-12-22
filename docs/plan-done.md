@@ -805,10 +805,15 @@ heaviest, takes 16 of its 16.7 ms.
 - Still late, of 600 frames: `dusk_child`'s fade, eight frames at 39 instead
   of 33 ms (14,336 pixels one by one, 431,000 bytecode instructions a frame;
   PICO-8's manual gives its CPU 4 million a second, 133,000 a frame);
-  `dank_tomb`, 56 frames, mostly by about 1 ms; four frames of
-  `pico_checkmate` at 38 ms; and single frames in which carts load or restart
-  (`hot_wax` 0.65 s, `freezing_knights` 0.18, `bloodmoon` 0.13, others under
-  0.09). 15 carts have no late frame at all.
+  `dank_tomb`, 56-73 frames, mostly by about 1 ms (it waits for memory, 0.28
+  instructions a cycle; 7 of 600 pictures are not shown); up to nine frames
+  of `oblivion_eve` and `pico_world_racer` by 1-4 ms; and single frames in
+  which carts load or restart (`hot_wax` 0.65 s, `freezing_knights` 0.18,
+  `bloodmoon` 0.13, others under 0.09). 16 carts have no late frame at all.
+- Tables that start at 0 (`t[0]=...`, then `t[1]`, `t[2]`...) left translated
+  code for every item, as did reads past the end of a table with named keys.
+  Key lists now note whether they hold a number that could belong into the
+  array part (`Keys::numbered`). `pico_checkmate`: 38 -> 16 ms.
 - Tried and dropped: state of `all` in a table (three uncached lines each
   time, slower than the closure), a sweep without branches (writes more
   memory, twice as slow).
