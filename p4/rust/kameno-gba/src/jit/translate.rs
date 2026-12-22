@@ -41,6 +41,7 @@ pub struct Tramps {
     pub load: [[u32; 2]; super::LOAD_KINDS],
     pub store: [[u32; 2]; super::STORE_WIDTHS],
     pub shift: [u32; 4],
+    pub psr: u32,
 }
 
 /// A finished block.
@@ -321,6 +322,9 @@ fn arm_insn(pc: u32, op: u32) -> Option<Insn> {
             insn.seq_after = false;
         }
         ArmClass::Branch => insn.ends = true,
+        // Interrupt handlers run these every time. The helper reads all flags.
+        ArmClass::Mrs if rd != 15 => insn.reads = ALL,
+        ArmClass::Msr if op >> 25 & 1 == 0 && rm != 15 => insn.reads = ALL,
         ArmClass::Swp | ArmClass::Msr | ArmClass::Mrs | ArmClass::Undefined | ArmClass::Swi => return None,
     }
     insn.reads |= flags::cond_reads(cond);
@@ -1966,6 +1970,25 @@ impl<'a> Translator<'a> {
                 let val = self.arm_reg(insn.op & 15, insn.pc.wrapping_add(8), A2);
                 self.bx_key(val);
                 self.dispatch();
+            }
+            ArmClass::Mrs => {
+                self.asm.li(A2, insn.op);
+                self.call(self.tramps.psr, &[]);
+                self.asm.mv(host((insn.op >> 12 & 15) as usize), A0);
+            }
+            ArmClass::Msr => {
+                self.asm.mv(A1, host((insn.op & 15) as usize));
+                self.asm.li(A2, insn.op);
+                // FIQ mode has its own r8-r12; the call keeps r10-r14 there.
+                for r in 8..10 {
+                    self.asm.emit(sw(host(r), S0, off::R + 4 * r as i32));
+                }
+                self.call(self.tramps.psr, &[]);
+                for r in 8..10 {
+                    self.asm.emit(lw(host(r), S0, off::R + 4 * r as i32));
+                }
+                let exit = self.status_exit_label(&insn);
+                self.asm.branch(Cond::Ne, A0, ZERO, exit);
             }
             _ => unreachable!("decode excludes interpreter-only instructions"),
         }

@@ -983,12 +983,19 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
     }
 
+    /// An interrupt is raised and enabled: the CPU takes it as soon as its
+    /// status register allows.
+    fn irq_waiting(&self) -> bool {
+        self.irq_master && self.enabled_irq & self.irq_flags != 0
+    }
+
     fn write_io(&mut self, address: Addr, value: u16) {
         let offset = address & 0x3fe;
         // Writes that can start DMA, move the next timer event, change bus
         // timing, raise or unmask an interrupt, or halt end the batch.
         // Graphics and sound registers cannot.
-        if matches!(offset, 0x0b0..=0x0de | 0x100..=0x10e | 0x132 | 0x200..=0x20a | 0x300) {
+        // (IE, IF and IME: only if one can be taken now, see below.)
+        if matches!(offset, 0x0b0..=0x0de | 0x100..=0x10e | 0x132 | 0x204 | 0x300) {
             self.batch_break = true;
         }
         match offset {
@@ -1095,8 +1102,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 self.key_control = value & 0xc3ff;
                 self.update_key_irq();
             }
-            0x200 => self.enabled_irq = value & INTERRUPTS,
-            0x202 => self.irq_flags &= !value,
+            0x200 => {
+                self.enabled_irq = value & INTERRUPTS;
+                self.batch_break |= self.irq_waiting();
+            }
+            0x202 => {
+                self.irq_flags &= !value;
+                self.batch_break |= self.irq_waiting();
+            }
             0x204 => {
                 self.wait_control = value & 0x5fff;
                 let timing = access_timing(self.wait_control);
@@ -1107,7 +1120,10 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 }
                 self.timing = timing;
             }
-            0x208 => self.irq_master = value & 1 != 0,
+            0x208 => {
+                self.irq_master = value & 1 != 0;
+                self.batch_break |= self.irq_waiting();
+            }
             0x300 => {
                 self.post_boot |= value & 1;
                 self.halted = true;

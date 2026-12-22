@@ -718,3 +718,12 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
     save access, flushed all translated code. Now it stays.
   Host: 8000 frames and an in-game save give the interpreter's pictures and
   save file.
+
+GBA battle start, sound gaps (partly fixed). Emerald's battle swirl takes an
+interrupt on all 228 lines. Handlers now stay in translated code: MRS/MSR are
+translated, and IE/IF/IME writes end a batch only if an interrupt can be
+taken. Same battle on the frame: 36 gaps, 566 ms silent -> 30 gaps, 269 ms.
+Still open: a swirl frame takes about 25 ms (21 ms without drawing) and the
+budget is 16.7 ms. It retires 3.7 M instructions against 1.35 M normally;
+most of the extra is the run loop around each interrupt, not translated code.
+Next: count instructions per stage of `GameBoyAdvance::run`.

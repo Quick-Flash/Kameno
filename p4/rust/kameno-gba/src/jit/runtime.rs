@@ -17,17 +17,17 @@ use super::code::CodeMemory;
 use super::map::KeyMap;
 use super::rv::{self, *};
 use super::translate::{Guest, Output, Tramps, Translator};
-use super::{HELPER_LOAD, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LOAD_KINDS, STORE_WIDTHS, code_timing, off, reload_cycles};
+use super::{HELPER_LOAD, HELPER_PSR, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LOAD_KINDS, STORE_WIDTHS, code_timing, off, reload_cycles};
 
 /// A helper called from generated code: `(ctx, a1, a2, op) -> a0 | a1 << 32`.
 pub type Helper = unsafe extern "C" fn(*mut JitCtx, u32, u32, u32) -> u64;
 
 pub const HASH_ENTRIES: usize = 4096;
 const EMPTY: u32 = u32::MAX;
-/// Block table slots, all made at the start (384 KiB): growing to 8192 during
-/// play held up one frame for 19 ms. Pokemon Emerald uses about 3500 blocks
-/// in its first minutes; the table takes 12288 before it grows.
-const BLOCK_SLOTS: usize = 16384;
+/// Block table slots, all made at the start (768 KiB): growing to 8192 during
+/// play held up one frame for 19 ms. A session of Pokemon Emerald reached
+/// 16700 blocks; the table takes 24576 before it grows.
+const BLOCK_SLOTS: usize = 32768;
 /// Words of the IWRAM (32 KiB) and EWRAM (256 KiB) code bitmaps.
 pub const IW_BITMAP_WORDS: usize = 0x8000 / 4 / 32;
 pub const EW_BITMAP_WORDS: usize = 0x40000 / 4 / 32;
@@ -360,6 +360,7 @@ impl Runtime {
         for kind in 0..4 {
             self.tramps.shift[kind] = self.helper_routine(&mut asm, &mut words, HELPER_SHIFT, kind as u32);
         }
+        self.tramps.psr = self.helper_routine(&mut asm, &mut words, HELPER_PSR, 0);
         self.tramp_end = self.next;
         self.code.publish(0, self.tramp_end);
     }

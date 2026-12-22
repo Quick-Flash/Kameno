@@ -14,7 +14,7 @@ use crate::arm7tdmi::memory::{BusIO, MemoryAccess, MemoryInterface};
 use crate::jit::code::CodeMemory;
 use crate::jit::runtime::{self, Helper, Memory, Runtime, Stats};
 use crate::jit::translate::Guest;
-use crate::jit::{EXIT_SEQ, EXIT_THUMB, Exit, HELPER_LOAD, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LoadKind, key, reload_cycles, translatable};
+use crate::jit::{EXIT_SEQ, EXIT_THUMB, Exit, HELPER_LOAD, HELPER_PSR, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LoadKind, key, reload_cycles, translatable};
 use crate::ram::Words;
 
 /// Code-write tracking kept by the bus (also for interpreter and DMA writes).
@@ -236,6 +236,32 @@ pub(crate) fn shift_by_register(kind: u32, val: u32, amount: u32, carry: bool) -
     }
 }
 
+unsafe extern "C" fn helper_psr<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *mut JitCtx, value: u32, insn: u32, _: u32) -> u64 {
+    // SAFETY: as in `helper_load`.
+    let ctx = unsafe { &mut *ctx };
+    let machine = unsafe { machine::<R, I>(ctx) };
+    let cpu = &mut machine.cpu;
+    let spsr = insn >> 22 & 1 != 0;
+    cpu.cpsr.set_flag_bits(ctx.cpsr_flags());
+    if insn >> 21 & 1 == 0 {
+        return u64::from(if spsr { cpu.spsr.get() } else { cpu.cpsr.get() });
+    }
+    if spsr {
+        cpu.write_status::<true>(insn, value);
+        return 0;
+    }
+    // A mode change swaps registers.
+    let state = cpu.cpsr.state();
+    cpu.gpr[8..15].copy_from_slice(&ctx.r[8..15]);
+    cpu.write_status::<false>(insn, value);
+    ctx.r[8..15].copy_from_slice(&cpu.gpr[8..15]);
+    ctx.set_cpsr_flags(cpu.cpsr.get());
+    ctx.control = cpu.cpsr.get() & 0x0fff_ffff;
+    // An interrupt that waited for this is taken now.
+    cpu.bus.batch_break |= !cpu.cpsr.irq_disabled() && cpu.bus.irq_waiting();
+    u64::from(cpu.bus.batch_break || cpu.cpsr.state() != state)
+}
+
 unsafe extern "C" fn helper_shift(ctx: *mut JitCtx, val: u32, amount: u32, kind: u32) -> u64 {
     // SAFETY: generated code passes the live context.
     let ctx = unsafe { &mut *ctx };
@@ -251,6 +277,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         helpers[HELPER_LOAD] = helper_load::<R, I>;
         helpers[HELPER_STORE] = helper_store::<R, I>;
         helpers[HELPER_SHIFT] = helper_shift;
+        helpers[HELPER_PSR] = helper_psr::<R, I>;
         self.jit = Some(Box::new(Runtime::new(code, helpers)));
         self.cpu.bus.code.flush_all();
     }

@@ -80,6 +80,9 @@ pub const HELPER_SLOTS: usize = 4;
 pub const HELPER_LOAD: usize = 0;
 pub const HELPER_STORE: usize = 1;
 pub const HELPER_SHIFT: usize = 2;
+/// MRS and MSR: `(ctx, value, instruction)`; the value read, or nonzero to
+/// leave the generated code.
+pub const HELPER_PSR: usize = 3;
 
 impl JitCtx {
     pub const fn new() -> Self {

@@ -91,7 +91,13 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         } else {
             self.get_reg((insn & 0b1111) as usize)
         };
+        self.write_status::<SPSR_FLAG>(insn, value);
 
+        CpuAction::AdvancePC(Seq)
+    }
+
+    /// Write the fields of a status register that `insn` (an MSR) names.
+    pub(crate) fn write_status<const SPSR_FLAG: bool>(&mut self, insn: u32, value: u32) {
         let f = insn.has_bit(19);
         let s = insn.has_bit(18);
         let x = insn.has_bit(17);
@@ -132,8 +138,6 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
                 }
             }
         }
-
-        CpuAction::AdvancePC(Seq)
     }
 
     fn transfer_spsr_mode(&mut self) {
