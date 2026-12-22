@@ -806,22 +806,26 @@ heaviest, takes 16 of its 16.7 ms.
   of 33 ms (14,336 pixels one by one, 431,000 bytecode instructions a frame;
   PICO-8's manual gives its CPU 4 million a second, 133,000 a frame);
   `dank_tomb`, 56-73 frames, mostly by about 1 ms (it waits for memory, 0.28
-  instructions a cycle; 7 of 600 pictures are not shown); up to nine frames
+  instructions a cycle); up to nine frames
   of `oblivion_eve` and `pico_world_racer` by 1-4 ms; and single frames in
   which carts load or restart (`hot_wax` 0.65 s, `freezing_knights` 0.18,
-  `bloodmoon` 0.13, others under 0.09). 16 carts have no late frame at all.
+  `bloodmoon` 0.13, others under 0.09). 17 carts have no late frame at all.
+- A second picture can wait while one is drawn: frames that catch up after a
+  slow one came faster than that and were dropped. All 31 carts, 600 frames
+  each: 13 pictures not shown, all in the first 300 frames, none after.
 - Tables that start at 0 (`t[0]=...`, then `t[1]`, `t[2]`...) left translated
   code for every item, as did reads past the end of a table with named keys.
   Key lists now note whether they hold a number that could belong into the
   array part (`Keys::numbered`). `pico_checkmate`: 38 -> 16 ms.
-- Tried and dropped: state of `all` in a table (three uncached lines each
+- Tried and dropped: shorter call, return and global routines (`dusk_child`
+  39.2 instead of 39.0 ms: loads take the time, three cycles each); state of `all` in a table (three uncached lines each
   time, slower than the closure), a sweep without branches (writes more
   memory, twice as slow).
 The Emerald battle after all this: swirl frames 14.6 ms on average, slowest
 16.0; two loading frames at 18.4 and 19.1 ms, no sound gaps.
 Worst cases for the same wild battle, its first 80 frames: with no code
-remembered, slowest frame 30.5 ms and at most 14 ms behind, no sound gap (one
-of about 15 ms in the second after); with the code list being written to the
+remembered, slowest frame 30.5 ms and at most 14 ms behind, no sound gap (nor
+in the 420 frames after; a trainer battle: 31.1 ms, 15 behind, no gap); with the code list being written to the
 card and the menu hiding during the swirl, at most 1.6 ms behind, no gap.
 Finding unvisited code ahead of time does not work: following branches from
 known code finds a few percent to 40 % of what comes next, and all code
