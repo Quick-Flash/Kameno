@@ -4,7 +4,7 @@
 
 //! Emulator benchmark (`bench` feature): runs the largest ROM of each kind in
 //! `/ROMS` for a minute with scripted input, then logs one `BENCH` line per
-//! emulator.
+//! emulator. `KAMENO_BENCH_ONLY=gba` at build time runs just that one.
 
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -86,6 +86,9 @@ pub async fn run() {
     unsafe { embassy_executor::raw::release_boot_pin().await };
     let roms = find_roms().await;
     for (emulator, rom) in EMULATORS.iter().zip(&roms) {
+        if option_env!("KAMENO_BENCH_ONLY").is_some_and(|only| only != emulator.name) {
+            continue;
+        }
         let Some(rom) = rom else {
             warn!("bench: no ROM for {}", emulator.name);
             continue;

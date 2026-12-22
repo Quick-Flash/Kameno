@@ -258,7 +258,6 @@ impl<'a> Canvas<'a> {
     /// Rounded rectangle, anti-aliased corners; `alpha` 0-255.
     pub fn round_rect(&mut self, r: Rect, radius: i32, c: Color, alpha: u32) {
         let rad = radius.min(r.w / 2).min(r.h / 2).max(0);
-        let radf = rad as f32;
         let (xs, ys) = self.bounds(r.x, r.right(), r.y, r.bottom());
         for y in ys {
             for x in xs.clone() {
@@ -268,9 +267,7 @@ impl<'a> Canvas<'a> {
                 let a = if cx == x || cy == y {
                     255
                 } else {
-                    let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
-                    let d = sqrt(dx * dx + dy * dy);
-                    ((radf - d + 0.5).clamp(0.0, 1.0) * 255.0) as u32
+                    disc_cover(rad, x - cx, y - cy)
                 };
                 self.put(x, y, c, a * alpha / 255);
             }
@@ -322,13 +319,13 @@ impl<'a> Canvas<'a> {
 
     /// Filled circle, anti-aliased; `alpha` 0-255.
     pub fn circle(&mut self, cx: i32, cy: i32, radius: i32, c: Color, alpha: u32) {
-        let r = radius as f32;
         let (xs, ys) = self.bounds(cx - radius - 1, cx + radius + 2, cy - radius - 1, cy + radius + 2);
         for y in ys {
             for x in xs.clone() {
-                let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
-                let a = ((r - sqrt(dx * dx + dy * dy) + 0.5).clamp(0.0, 1.0) * 255.0) as u32;
-                self.put(x, y, c, a * alpha / 255);
+                let a = disc_cover(radius, x - cx, y - cy);
+                if a > 0 {
+                    self.put(x, y, c, a * alpha / 255);
+                }
             }
         }
     }
@@ -339,8 +336,13 @@ impl<'a> Canvas<'a> {
         let (xs, ys) = self.bounds(cx - radius - 1, cx + radius + 2, cy - radius - 1, cy + radius + 2);
         for y in ys {
             for x in xs.clone() {
-                let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
-                let d = sqrt(dx * dx + dy * dy);
+                let d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                // Only pixels near the ring need their exact distance.
+                let hole = (radius - width - 1).max(0);
+                if d2 >= (radius + 1) * (radius + 1) || d2 < hole * hole {
+                    continue;
+                }
+                let d = sqrt(d2 as f32);
                 let a = (r - d + 0.5).clamp(0.0, 1.0) * (d - (r - w) + 0.5).clamp(0.0, 1.0);
                 self.put(x, y, c, (a * 255.0) as u32);
             }
@@ -443,6 +445,20 @@ pub(crate) mod snapshot {
     }
 }
 
+/// How much (0-255) of the pixel at `dx, dy` from the centre a disc of
+/// `radius` covers. The square root is only for pixels at the edge.
+#[inline]
+fn disc_cover(radius: i32, dx: i32, dy: i32) -> u32 {
+    let d2 = dx * dx + dy * dy;
+    if d2 >= (radius + 1) * (radius + 1) {
+        0
+    } else if radius > 0 && d2 <= (radius - 1) * (radius - 1) {
+        255
+    } else {
+        ((radius as f32 - sqrt(d2 as f32) + 0.5).clamp(0.0, 1.0) * 255.0) as u32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -457,6 +473,17 @@ mod tests {
         c.round_rect(Rect::new(20, 10, 30, 14), 5, 0xf800, 200);
         c.circle(45, 6, 5, 0x001f, 255);
         c.text(&fonts::SMALL, 2, 28, 0xffff, "Hi!");
+    }
+
+    #[test]
+    fn disc_cover_is_the_exact_distance_everywhere() {
+        for radius in 0..100 {
+            for (dx, dy) in (0..=radius + 2).flat_map(|dx| (0..=dx).map(move |dy| (dx, dy))) {
+                let d = sqrt((dx * dx + dy * dy) as f32);
+                let want = ((radius as f32 - d + 0.5).clamp(0.0, 1.0) * 255.0) as u32;
+                assert_eq!(disc_cover(radius, dx, dy), want, "radius {radius} at {dx},{dy}");
+            }
+        }
     }
 
     fn turn(px: &[u16]) -> Vec<u16> {

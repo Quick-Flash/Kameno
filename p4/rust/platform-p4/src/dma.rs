@@ -1223,6 +1223,41 @@ struct Rows([u16; ROWS_PIXELS]);
 #[unsafe(link_section = ".dram2_uninit")]
 static mut ROWS: core::mem::MaybeUninit<Rows> = core::mem::MaybeUninit::uninit();
 
+/// Enlarge the `width`-pixel rows of `src` twice into `dst`, four times its
+/// size, each pixel an exact square. The CPU builds the rows in internal RAM
+/// and the DMA writes them out in whole blocks. Waits for the DMA (~0.1 ms a
+/// block): each yield queued behind a slice of the GBA renderer. False if
+/// the DMA was busy or failed; then any part may have been drawn.
+pub(crate) fn double(dst: &mut [u16], src: &[u16], width: usize) -> bool {
+    // Words per source row: two rows of `width` pixel pairs.
+    let block = width * 2;
+    if width == 0 || block * 2 > ROWS_PIXELS || dst.len() != src.len() * 4 || !dma_range(dst.as_ptr() as usize, dst.len() * 2) {
+        return false;
+    }
+    let Some(mut lease) = Lease::acquire() else { return false };
+    // SAFETY: the lease is held, so no other call uses `ROWS`; it is
+    // 128-byte aligned, and any bit pattern is a valid word.
+    let rows = unsafe { core::slice::from_raw_parts_mut((&raw mut ROWS).cast::<u32>(), ROWS_PIXELS / 2) };
+    let per_batch = rows.len() / block;
+    for (lines, out) in src.chunks(width * per_batch).zip(dst.chunks_mut(width * per_batch * 4)) {
+        for (line, rows) in lines.chunks_exact(width).zip(rows.chunks_exact_mut(block)) {
+            let (first, second) = rows.split_at_mut(width);
+            for ((first, second), &pixel) in first.iter_mut().zip(second).zip(line) {
+                let pair = u32::from(pixel) | u32::from(pixel) << 16;
+                *first = pair;
+                *second = pair;
+            }
+        }
+        // SAFETY: `out` is exclusively borrowed until the DMA is done below,
+        // and `rows` holds at least as many bytes, elsewhere.
+        let queued = unsafe { queue_copy(&mut lease, out.as_mut_ptr().cast(), rows.as_ptr().cast(), out.len() * 2) };
+        if !queued || !lease.run_blocking() {
+            return false;
+        }
+    }
+    true
+}
+
 /// Scale the `width x height` RGB565 picture at `src` (`src_stride` pixels
 /// per row) by a whole `factor` into the picture at `dst` (`dst_stride`
 /// pixels per row) with its top-left at `x, y`: each pixel an exact square.
