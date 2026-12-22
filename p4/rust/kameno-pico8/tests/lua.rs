@@ -415,6 +415,21 @@ fn sparse_numbers_agree() {
     assert_eq!(output, once(1) + &once(2) + &once(3));
 }
 
+/// Items added to the array part of a table that has other keys as well.
+#[test]
+fn appending_beside_other_keys() {
+    let output = run(
+        "r='' function s(t,k,v) t[k]=v end\n\
+         for n=1,3 do\n\
+         local t={1,2,3,4,5} t[0]=9 t.x=1 s(t,5,nil) s(t,4,nil) r=r..#t\n\
+         s(t,4,40) s(t,5,50) r=r..' '..#t..t[4]..t[5]..t[0]..t.x\n\
+         s(t,5,nil) s(t,4,nil) s(t,5,7) r=r..' '..#t s(t,4,6) r=r..' '..#t..t[4]..t[5]\n\
+         local c=0 for k,v in pairs(t) do c+=1 end r=r..' '..c..'\\n'\n\
+         end",
+    );
+    assert_eq!(output, "3 5405091 3 567 7\n".repeat(3));
+}
+
 /// Pixels at the edges of the screen and the clip, with every other state
 /// that counts.
 #[test]

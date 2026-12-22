@@ -182,6 +182,8 @@ struct Keys {
     /// Whether a [`Hint`] says that a key is not here: with another one a
     /// list that is not shared must get a new id.
     missed: Cell<bool>,
+    /// Not 0 if one of the keys could belong into the array part.
+    numbered: u32,
     shared: Option<Shared>,
 }
 
@@ -205,6 +207,7 @@ impl Keys {
             index: HashTable::new(),
             index_at: Cell::new(UNKNOWN),
             missed: Cell::new(false),
+            numbered: 0,
             shared,
         }
     }
@@ -237,6 +240,7 @@ impl Keys {
     }
 
     fn push(&mut self, key: Value) {
+        self.numbered |= u32::from(array_index(&key).is_some());
         self.keys.push(key);
         let keys = &self.keys;
         let hash = |&i: &u32| keys[i as usize].key_hash();
@@ -312,6 +316,7 @@ pub struct Layout {
     pub table_keys: i32,
     pub keys_index_at: i32,
     pub keys_id: i32,
+    pub keys_numbered: i32,
     /// The keys themselves.
     pub keys_list: i32,
     pub text_size: usize,
@@ -419,6 +424,7 @@ impl Layout {
             table_keys: offset_of!(Table, keys) as i32,
             keys_index_at: keys_at as i32 + offset_of!(Keys, index_at) as i32,
             keys_id: keys_at as i32 + offset_of!(Keys, id) as i32,
+            keys_numbered: keys_at as i32 + offset_of!(Keys, numbered) as i32,
             keys_list: keys_at as i32 + offset_of!(Keys, keys) as i32,
             text_size: size_of::<Text>(),
             text_ptr: offset_of!(Text, bytes) as i32 + bytes_at[0],

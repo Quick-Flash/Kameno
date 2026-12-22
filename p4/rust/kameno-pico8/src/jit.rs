@@ -721,13 +721,19 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::sw(T2, T1, 4));
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(outside);
-        // One more, if the vector has room and none of the keys follow it.
+        // One more, if the vector has room and none of the keys follow it
+        // (tables that start at 0 have that one elsewhere).
         self.asm.branch(Cond::Eq, T3, ZERO, fail);
         self.asm.emit(rv::lw(T0, T4, array + layout.vec_capacity));
         self.asm.branch(Cond::Geu, T1, T0, fail);
         self.asm.emit(rv::lw(T0, T4, values + layout.vec_len));
         self.asm.emit(rv::lw(T6, T4, layout.table_dead));
-        self.asm.branch(Cond::Ne, T0, T6, fail);
+        let alone = self.asm.label();
+        self.asm.branch(Cond::Eq, T0, T6, alone);
+        self.asm.emit(rv::lw(T0, T4, layout.table_keys));
+        self.asm.emit(rv::lw(T0, T0, layout.keys_numbered));
+        self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        self.asm.bind(alone);
         self.asm.emit(rv::lw(T0, T4, layout.table_has_meta));
         self.asm.branch(Cond::Ne, T0, ZERO, fail);
         self.asm.emit(rv::addi(T0, T1, 1));
