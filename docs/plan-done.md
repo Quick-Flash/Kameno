@@ -802,14 +802,15 @@ heaviest, takes 16 of its 16.7 ms.
   and copied for it, which slowed the cart to less than half speed for three
   frames (33 ms in `oblivion_eve`); now only the buttons' rectangles are.
 - A cart's saved numbers are written in the background, as the GBA's are.
-- Still late, of 600 frames: `dusk_child`'s fade, eight frames at 39 instead
-  of 33 ms (14,336 pixels one by one, 431,000 bytecode instructions a frame;
+- Still late, of 600 frames: `dusk_child`, 17 frames, the slowest eight in its
+  fade at 39 instead of 33 ms (14,336 pixels one by one, 431,000 bytecode instructions a frame;
   PICO-8's manual gives its CPU 4 million a second, 133,000 a frame);
-  `dank_tomb`, 56-73 frames, mostly by about 1 ms (it waits for memory, 0.28
-  instructions a cycle); up to nine frames
-  of `oblivion_eve` and `pico_world_racer` by 1-4 ms; and single frames in
+  `dank_tomb`, 10-18 frames, most by under 1 ms or while it starts (it waits
+  for memory, 0.28 instructions a cycle); up to ten frames
+  of `oblivion_eve` and `pico_world_racer` by 1-6 ms; and single frames in
   which carts load or restart (`hot_wax` 0.65 s, `freezing_knights` 0.18,
-  `bloodmoon` 0.13, others under 0.09). 17 carts have no late frame at all.
+  `bloodmoon` 0.13, others under 0.09). 18 carts have no late frame at all;
+  58 of all 18,600 frames are late.
 - A second picture can wait while one is drawn: frames that catch up after a
   slow one came faster than that and were dropped. All 31 carts, 600 frames
   each: 13 pictures not shown, all in the first 300 frames, none after.
@@ -817,6 +818,11 @@ heaviest, takes 16 of its 16.7 ms.
   code for every item, as did reads past the end of a table with named keys.
   Key lists now note whether they hold a number that could belong into the
   array part (`Keys::numbered`). `pico_checkmate`: 38 -> 16 ms.
+- Tables used as maps with numbers as keys (`t[x+y*128]`) got a new key list
+  with each key, so the places seen before never helped and every lookup went
+  through the interpreter: few instructions, but some 400 cycles each. A key
+  list's index is now a plain array that translated code searches itself.
+  `dank_tomb`: 92 -> 10-18 late frames, 1.5 ms less a frame.
 - Tried and dropped: shorter call, return and global routines (`dusk_child`
   39.2 instead of 39.0 ms: loads take the time, three cycles each); state of `all` in a table (three uncached lines each
   time, slower than the closure), a sweep without branches (writes more
