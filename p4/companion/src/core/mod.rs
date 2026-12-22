@@ -10,6 +10,7 @@
 pub mod firmware;
 pub mod http;
 pub mod link;
+pub mod list;
 pub mod photo;
 pub mod recipe;
 pub mod update;

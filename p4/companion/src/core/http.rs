@@ -5,7 +5,9 @@
 //! Sends a file to the frame's upload page (`POST /upload?name=...`), the
 //! same request its browser page makes, fetches its photos
 //! (`GET /photo?name=...`), reads recipes back to change them
-//! (`GET /recipe?name=...`), and sets the network it joins (`POST /wifi`).
+//! (`GET /recipe?name=...`) and playlists and albums to add to them
+//! (`GET /playlist`, `GET /album`), and sets the network it joins
+//! (`POST /wifi`).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -36,15 +38,24 @@ pub fn encode_name(name: &str) -> String {
 
 /// Uploads `data` as `name`, into the album or playlist `folder` (empty:
 /// the main one). `progress` gets the bytes sent so far.
-pub fn upload(addr: SocketAddr, folder: &str, name: &str, data: &[u8], mut progress: impl FnMut(usize)) -> Result<Reply, String> {
+pub fn upload(addr: SocketAddr, folder: &str, name: &str, data: &[u8], progress: impl FnMut(usize)) -> Result<Reply, String> {
+    post(addr, &format!("name={}&folder={}", encode_name(name), encode_name(folder)), data, progress)
+}
+
+/// Uploads the JPEG `data` as `name`, a recipe's picture, next to the
+/// recipes (`<recipe file stem>.jpg`, `<stem>_2.jpg`, ...).
+pub fn upload_recipe_picture(addr: SocketAddr, name: &str, data: &[u8]) -> Result<Reply, String> {
+    post(addr, &format!("name={}&recipe=1", encode_name(name)), data, |_| {})
+}
+
+/// `POST /upload?<query>` with `data`.
+fn post(addr: SocketAddr, query: &str, data: &[u8], mut progress: impl FnMut(usize)) -> Result<Reply, String> {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
     stream.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     // The frame verifies firmware and writes the SD card before it answers.
     stream.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
     let head = format!(
-        "POST /upload?name={}&folder={} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        encode_name(name),
-        encode_name(folder),
+        "POST /upload?{query} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         addr.ip(),
         data.len()
     );
@@ -68,6 +79,12 @@ pub fn photo(addr: SocketAddr, name: &str) -> Result<Vec<u8>, String> {
 /// Downloads the frame's recipe `name` from its `RECIPES` folder.
 pub fn recipe(addr: SocketAddr, name: &str) -> Result<String, String> {
     download(addr, "recipe", name).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Downloads the frame's playlist or album `name` (by its extension).
+pub fn list(addr: SocketAddr, name: &str) -> Result<Vec<String>, String> {
+    let what = if crate::core::list::is(name, crate::core::list::ALBUM) { "album" } else { "playlist" };
+    download(addr, what, name).map(|bytes| crate::core::list::parse(&String::from_utf8_lossy(&bytes)))
 }
 
 /// `GET /<what>?name=<name>`: the file's bytes.

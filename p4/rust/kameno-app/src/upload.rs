@@ -33,7 +33,7 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 <h1>Send to the frame</h1>
 <input id="a" placeholder="Album or playlist (optional)" autocomplete="off">
 <label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.mp3,.txt,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. MP3s go to the music player, .txt recipes to Recipes. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. MP3s go to the music player, .txt recipes to Recipes; .m3u playlists and .album lists name files already on the frame. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <h1>Frame Wi-Fi</h1>
@@ -222,6 +222,8 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
         ("GET" | "HEAD", "/favicon.ico") => respond(stream, "204 No Content", "text/plain", b"").await,
         ("GET", "/photo") => send_file(stream, target, Kind::Photo).await,
         ("GET", "/recipe") => send_file(stream, target, Kind::Recipe).await,
+        ("GET", "/playlist") => send_file(stream, target, Kind::Playlist).await,
+        ("GET", "/album") => send_file(stream, target, Kind::Album).await,
         ("POST", "/upload") => {
             let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
             let name_len = file_name(target, &mut name);
@@ -235,7 +237,13 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");
             let start = platform::now_us();
             info!("upload: receiving {} ({} bytes)", name, content_length);
-            let Some(mut upload) = crate::files::upload(folder(target), name).await else {
+            // `recipe=1`: a recipe's picture, kept with the recipes.
+            let recipe = kind == Some(Kind::Photo) && target.split(['?', '&']).any(|kv| kv == "recipe=1");
+            let started = match recipe {
+                true => crate::files::upload_recipe_picture(name).await,
+                false => crate::files::upload(folder(target), name).await,
+            };
+            let Some(mut upload) = started else {
                 respond(stream, "503 Service Unavailable", "text/plain", b"SD card is unavailable").await;
                 return;
             };
@@ -358,8 +366,9 @@ static DOWNLOAD: embassy_sync::mutex::Mutex<embassy_sync::blocking_mutex::raw::C
     embassy_sync::mutex::Mutex::new(None);
 
 /// Send `/PHOTOS/<name>` for `GET /photo?name=...` (the companion app
-/// makes its thumbnails from it), or `/RECIPES/<name>` for
-/// `GET /recipe?name=...` (to change it).
+/// makes its thumbnails from it), `/RECIPES/<name>` for
+/// `GET /recipe?name=...` (to change it), or a playlist or album file for
+/// `GET /playlist?name=...` and `GET /album?name=...`.
 async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
     use core::fmt::Write;
     let mut guard = DOWNLOAD.lock().await;
@@ -445,6 +454,7 @@ pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
         Some(crate::files::Kind::Firmware) => platform::ota::update_capacity() as usize,
         Some(crate::files::Kind::Music) => 64 * 1024 * 1024,
         Some(crate::files::Kind::Recipe) => frame_ui::screens::recipes::TEXT_MAX,
+        Some(crate::files::Kind::Playlist | crate::files::Kind::Album) => 64 * 1024,
         Some(kind) => kind.game().map_or(0, |game| game.rom_limit() as usize),
         None => 0,
     }

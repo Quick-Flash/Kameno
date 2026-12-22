@@ -237,12 +237,11 @@ pub fn now<R>(f: impl FnOnce(Now<'_>) -> R) -> R {
             (_, false) => Music::Paused,
             (_, true) => Music::Playing,
         };
-        let name = s.tracks.as_ref().and_then(|t| t.names.get(s.track)).map_or("", |n| n.as_str());
         let (playlist, playlists) = match s.tracks.as_deref() {
-            Some(t) => (if t.playlist.is_top() { "Music" } else { t.playlist.as_str() }, t.playlists.count),
+            Some(t) => (if t.playlist.is_top() { "Music" } else { t.playlist.title() }, t.playlists.count),
             None => ("", 0),
         };
-        let title = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        let title = s.tracks.as_ref().and_then(|t| t.names.get(s.track)).map_or("", |n| n.title());
         f(Now { music, title, playlist, playlists, track: s.track, count: s.count(), shuffle: s.shuffle })
     })
 }
@@ -388,8 +387,10 @@ const READ: usize = core::mem::size_of::<ReadBlock>();
 
 fn path(playlist: &Folder, name: &str) -> Option<files::Path> {
     let mut path = files::Path { bytes: [0; kameno_protocol::file_ops::FILE_PATH_MAX_LEN], len: 0 };
-    let slash: &[u8] = if playlist.is_top() { b"" } else { b"/" };
-    for part in [files::MUSIC_DIR.as_bytes(), b"/", playlist.as_str().as_bytes(), slash, name.as_bytes()] {
+    // A playlist file names paths in `/MUSIC`; a folder holds its songs.
+    let folder = if playlist.is_list() { "" } else { playlist.as_str() };
+    let slash: &[u8] = if folder.is_empty() { b"" } else { b"/" };
+    for part in [files::MUSIC_DIR.as_bytes(), b"/", folder.as_bytes(), slash, name.as_bytes()] {
         path.bytes.get_mut(path.len..path.len + part.len())?.copy_from_slice(part);
         path.len += part.len();
     }

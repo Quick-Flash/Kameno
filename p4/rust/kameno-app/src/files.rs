@@ -81,6 +81,10 @@ pub enum Kind {
     Music,
     /// A plain-text recipe, `/RECIPES`.
     Recipe,
+    /// A playlist of songs (`.m3u`, one path in `/MUSIC` per line), `/MUSIC`.
+    Playlist,
+    /// An album of photos (`.album`, one path in `/PHOTOS` per line), `/PHOTOS`.
+    Album,
 }
 
 impl Kind {
@@ -102,6 +106,10 @@ impl Kind {
             Some(Kind::Music)
         } else if ends(b".txt") {
             Some(Kind::Recipe)
+        } else if ends(LIST_EXT[0]) {
+            Some(Kind::Playlist)
+        } else if ends(LIST_EXT[1]) {
+            Some(Kind::Album)
         } else {
             None
         }
@@ -109,10 +117,10 @@ impl Kind {
 
     pub fn dir(self) -> &'static str {
         match self {
-            Kind::Photo => "PHOTOS",
+            Kind::Photo | Kind::Album => PHOTOS_DIR,
             Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 => "ROMS",
             Kind::Firmware => crate::update::DIR,
-            Kind::Music => MUSIC_DIR,
+            Kind::Music | Kind::Playlist => MUSIC_DIR,
             Kind::Recipe => RECIPES_DIR,
         }
     }
@@ -137,9 +145,9 @@ pub const CHUNK: usize = 32 * 1024;
 pub enum Request {
     List(ListRequest),
     /// Write `/PHOTOS/<name>` or `/ROMS/<name>` (by extension), or
-    /// `/PHOTOS/<folder>/<name>` for an album or playlist; data follows on
-    /// the chunk channel.
-    Upload { name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder },
+    /// `/PHOTOS/<folder>/<name>` for an album or playlist, or a recipe's
+    /// picture `/RECIPES/<name>`; data follows on the chunk channel.
+    Upload { name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, recipe: bool },
     /// Load `/ROMS/<short name>` and start it (the game library); `name` is
     /// its long name, which names the save file.
     StartRom { short: [u8; 12], short_len: u8, name: SaveName, size: u32, kind: Kind },
@@ -273,7 +281,11 @@ pub struct SaveBuf {
 // (`load_save` / `store_save` await `SAVE_DONE`), so one task uses it at a time.
 unsafe impl Send for SaveBuf {}
 
+pub const PHOTOS_DIR: &str = "PHOTOS";
 pub const MUSIC_DIR: &str = "MUSIC";
+/// List files: a playlist in `/MUSIC`, an album in `/PHOTOS`. Each names
+/// files in its folder, one path a line, so a file can be in many.
+pub const LIST_EXT: [&[u8]; 2] = [b".m3u", b".album"];
 pub const RECIPES_DIR: &str = "RECIPES";
 /// Most tracks the player knows.
 pub const MAX_TRACKS: usize = 256;
@@ -318,6 +330,21 @@ impl Folder {
 
     pub fn is_top(&self) -> bool {
         self.len == 0
+    }
+
+    /// A list file (`.m3u` playlist, `.album`), not a folder.
+    pub fn is_list(&self) -> bool {
+        let b = self.as_str().as_bytes();
+        LIST_EXT.iter().any(|ext| b.len() > ext.len() && b.get(b.len() - ext.len()..).is_some_and(|e| e.eq_ignore_ascii_case(ext)))
+    }
+
+    /// The name to show: a list file's without its extension.
+    pub fn title(&self) -> &str {
+        let name = self.as_str();
+        match name.rsplit_once('.') {
+            Some((stem, _)) if self.is_list() => stem,
+            _ => name,
+        }
     }
 
     /// The name zero-padded, as the settings keep it.
@@ -393,18 +420,22 @@ pub fn entry_name(entry: &FatEntry, out: &mut [u8]) -> usize {
     n
 }
 
-/// The folders in `dir` into `out` (sorted, after the top folder when
-/// `top` says it holds files). Hidden and system folders are left out.
-pub async fn list_folders(dir: &FatDir, top: bool, out: &mut Folders) {
+/// The folders and the list files of `kind` in `dir` into `out` (sorted,
+/// after the top folder when `top` says it holds files). Hidden and
+/// system entries are left out.
+pub async fn list_folders(dir: &FatDir, top: bool, kind: Kind, out: &mut Folders) {
     out.count = 0;
     let mut iter = dir.iter();
     while let Some(entry) = iter.next().await {
         let Ok(entry) = entry else { break };
-        if !entry.is_dir() || entry.attributes().intersects(embedded_fatfs::FileAttributes::HIDDEN | embedded_fatfs::FileAttributes::SYSTEM) {
+        if entry.attributes().intersects(embedded_fatfs::FileAttributes::HIDDEN | embedded_fatfs::FileAttributes::SYSTEM) {
             continue;
         }
         let mut name = [0u8; FOLDER_MAX];
         let n = entry_name(&entry, &mut name);
+        if !entry.is_dir() && Kind::of(name.get(..n).unwrap_or(&[])) != Some(kind) {
+            continue;
+        }
         let folder = Folder::from_name(name.get(..n).unwrap_or(&[]));
         // `.`, `..`, and names that do not survive as typed.
         if folder.is_top() || folder.as_str().as_bytes() != name.get(..n).unwrap_or(&[]) {
@@ -434,6 +465,13 @@ impl TrackName {
 
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(self.bytes.get(..usize::from(self.len)).unwrap_or(&[])).unwrap_or("")
+    }
+
+    /// The song's name: its file's, without folder or extension.
+    pub fn title(&self) -> &str {
+        let name = self.as_str();
+        let name = name.rsplit_once('/').map_or(name, |(_, file)| file);
+        name.rsplit_once('.').map_or(name, |(stem, _)| stem)
     }
 }
 
@@ -678,6 +716,15 @@ pub struct Upload {
 /// Start writing `/PHOTOS/<name>` (the folder by the name's kind), inside
 /// `folder` there. `None` if no card is being served.
 pub async fn upload(folder: Folder, name: &str) -> Option<Upload> {
+    start_upload(folder, false, name).await
+}
+
+/// Start writing a recipe's picture, `/RECIPES/<name>` (a JPEG).
+pub async fn upload_recipe_picture(name: &str) -> Option<Upload> {
+    start_upload(Folder::TOP, true, name).await
+}
+
+async fn start_upload(folder: Folder, recipe: bool, name: &str) -> Option<Upload> {
     if !READY.load(Ordering::Acquire) || BUFFERS.load(Ordering::Acquire).is_null() {
         return None;
     }
@@ -690,7 +737,7 @@ pub async fn upload(folder: Folder, name: &str) -> Option<Upload> {
     let mut name_buf = [0u8; UPLOAD_NAME_MAX];
     let n = name.len().min(UPLOAD_NAME_MAX);
     name_buf.get_mut(..n)?.copy_from_slice(name.as_bytes().get(..n)?);
-    with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: name_buf, name_len: n, folder })).await.ok()?;
+    with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: name_buf, name_len: n, folder, recipe })).await.ok()?;
     // Every buffer returns to FREE after each upload, so one is available.
     let buf = FREE.receive().await;
     Some(Upload { _guard: guard, buf, len: 0 })
@@ -766,7 +813,7 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             serve_list(fs, &list).await;
             Served::Nothing
         }
-        Request::Upload { name, name_len, folder } => serve_upload(fs, name, name_len, folder).await,
+        Request::Upload { name, name_len, folder, recipe } => serve_upload(fs, name, name_len, folder, recipe).await,
         Request::StartRom { short, short_len, name, size, kind } => {
             crate::sd_probe::start_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), Some(name), size, kind).await;
             Served::Nothing
@@ -810,16 +857,76 @@ async fn serve_tracks(fs: &'static FatFs, playlist: Folder, out: &mut Tracks) ->
     out.playlists.count = 0;
     let Ok(music) = fs.root_dir().open_dir(MUSIC_DIR).await else { return true };
     let top = list_tracks(&music, &mut *out).await > 0;
-    list_folders(&music, top, &mut out.playlists).await;
+    list_folders(&music, top, Kind::Playlist, &mut out.playlists).await;
     let playlists = out.playlists.as_slice();
     out.playlist = if playlists.contains(&playlist) { playlist } else { playlists.first().copied().unwrap_or(Folder::TOP) };
-    if !out.playlist.is_top() {
+    if out.playlist.is_list() {
+        out.count = 0;
+        let (names, count) = (&mut out.names, &mut out.count);
+        read_lines(&music, out.playlist.as_str(), |line| {
+            if Kind::of(line) == Some(Kind::Music)
+                && line.len() <= UPLOAD_NAME_MAX
+                && let Some(slot) = names.get_mut(*count)
+            {
+                slot.bytes.get_mut(..line.len()).unwrap_or(&mut []).copy_from_slice(line);
+                slot.len = line.len() as u8;
+                *count += 1;
+            }
+            *count < MAX_TRACKS
+        })
+        .await;
+    } else if !out.playlist.is_top() {
         out.count = 0;
         if let Ok(dir) = music.open_dir(out.playlist.as_str()).await {
             list_tracks(&dir, out).await;
         }
     }
     true
+}
+
+/// Each path in the list file `name` in `dir`, in order, while `each`
+/// returns true: lines trimmed, without blank lines, `#` comments (M3U's
+/// `#EXTINF` too), a leading `./` or lines too long to be a path. False
+/// when the file cannot be read.
+pub async fn read_lines(dir: &FatDir, name: &str, mut each: impl FnMut(&[u8]) -> bool) -> bool {
+    use embedded_io_async::Read;
+    let Ok(mut file) = dir.open_file(name).await else { return false };
+    let mut buf = [0u8; FILE_PATH_MAX_LEN * 2];
+    // Bytes held; whether the line being read was too long (dropped).
+    let (mut len, mut skip) = (0usize, false);
+    loop {
+        let n = match file.read(buf.get_mut(len..).unwrap_or(&mut [])).await {
+            Ok(n) => n,
+            Err(_) => return false,
+        };
+        len += n;
+        let mut start = 0;
+        while let Some(nl) = buf.get(start..len).and_then(|b| b.iter().position(|&c| c == b'\n')) {
+            let line = buf.get(start..start + nl).unwrap_or(&[]);
+            if !core::mem::take(&mut skip) && let Some(path) = list_line(line) && !each(path) {
+                return true;
+            }
+            start += nl + 1;
+        }
+        if n == 0 {
+            if let (false, Some(path)) = (skip, list_line(buf.get(start..len).unwrap_or(&[]))) {
+                each(path);
+            }
+            return true;
+        }
+        buf.copy_within(start..len, 0);
+        len -= start;
+        if len == buf.len() {
+            (len, skip) = (0, true);
+        }
+    }
+}
+
+/// A list file's line as a path, or `None` for a blank line or a comment.
+fn list_line(line: &[u8]) -> Option<&[u8]> {
+    let line = line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(line).trim_ascii();
+    let line = line.strip_prefix(b"./").unwrap_or(line);
+    (!line.is_empty() && !line.starts_with(b"#")).then_some(line)
 }
 
 /// The MP3s in `dir` into `out`, sorted; returns how many.
@@ -866,7 +973,7 @@ async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mu
     Ok((total, len))
 }
 
-async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder) -> Served {
+async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, recipe: bool) -> Served {
     use embedded_io_async::Write;
     let text = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
     let kind = Kind::of(text.as_bytes()).unwrap_or(Kind::Photo);
@@ -874,10 +981,13 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     let mut image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform::ota::update_capacity()));
     let text = if image.is_some() { crate::update::IMAGE } else { text };
     // Albums and playlists only: other kinds go to their folder.
-    let folder = if matches!(kind, Kind::Photo | Kind::Music) { folder } else { Folder::TOP };
-    let mut dir = match fs.root_dir().open_dir(kind.dir()).await {
+    let folder = if matches!(kind, Kind::Photo | Kind::Music) && !recipe { folder } else { Folder::TOP };
+    // A recipe's picture goes next to the recipe.
+    let recipe = recipe && kind == Kind::Photo;
+    let top = if recipe { RECIPES_DIR } else { kind.dir() };
+    let mut dir = match fs.root_dir().open_dir(top).await {
         Ok(d) => Some(d),
-        Err(_) => fs.root_dir().create_dir(kind.dir()).await.ok(),
+        Err(_) => fs.root_dir().create_dir(top).await.ok(),
     };
     if !folder.is_top() && let Some(parent) = dir.take() {
         dir = match parent.open_dir(folder.as_str()).await {
@@ -941,7 +1051,7 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     }
     let stored = ok && !aborted && size > 0;
     UPLOAD_RESULT.send(stored).await;
-    if stored { Served::Uploaded { name, name_len, folder, size, kind } } else { Served::Nothing }
+    if stored && !recipe { Served::Uploaded { name, name_len, folder, size, kind } } else { Served::Nothing }
 }
 
 async fn serve_op(fs: &'static FatFs, op: FileOp) -> Result<(), kameno_protocol::messages::ErrorCode> {

@@ -234,7 +234,7 @@ pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind:
         crate::update::install_staged().await;
         return;
     }
-    if kind == crate::files::Kind::Music {
+    if matches!(kind, crate::files::Kind::Music | crate::files::Kind::Playlist) {
         crate::music::rescan();
         return;
     }

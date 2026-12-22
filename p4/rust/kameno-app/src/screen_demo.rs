@@ -17,6 +17,7 @@ use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
 use frame_ui::screens::{home, music, overlay, recipes, scores, settings, status};
+use frame_ui::touch::{Event, Finger};
 use frame_ui::{Canvas, Rect};
 use log::{info, warn};
 
@@ -781,10 +782,7 @@ fn draw_music(fb: &mut FrameBuffer<'_>, scroll: usize, pressed: Option<music::Ta
     // Copied out of the player's lock: drawing takes milliseconds.
     let mut names = [crate::files::TrackName::EMPTY; music::PAGE];
     let n = crate::music::names(scroll, &mut names);
-    let shown: [&str; music::PAGE] = core::array::from_fn(|i| {
-        let name = names.get(i).map_or("", |t| t.as_str());
-        name.rsplit_once('.').map_or(name, |(stem, _)| stem)
-    });
+    let shown: [&str; music::PAGE] = core::array::from_fn(|i| names.get(i).map_or("", |t| t.title()));
     let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
     let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
     let (state, playlists, track, count, shuffle) = crate::music::now(|n| {
@@ -902,6 +900,8 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut scores_press: Option<scores::Target> = None;
     let mut scores_second = 0u32;
     let mut music_scroll = 0usize;
+    // Where the song list was when a drag began.
+    let mut music_anchor = 0usize;
     let mut music_press: Option<(music::Target, music::Action)> = None;
     let mut music_seen = 0u32;
     // In PSRAM (~50 KiB): the recipes and the one open.
@@ -910,6 +910,10 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut recipes_stale = true;
     let mut recipes_tick = 0u32;
     let mut timer_rang = false;
+    // The photo screen shows a recipe's pictures, and goes back to it.
+    let mut recipe_photos = false;
+    // Home, Music, Scores and Recipes: a tap, or a drag (which is no tap).
+    let mut finger = Finger::new();
     let mut battery_checked = 0u32.wrapping_sub(BATTERY_CHECK_MS);
     let mut battery_flat = 0u32;
     let mut game_controls = option_env!("KAMENO_BENCH_PLAY").is_some();
@@ -973,6 +977,10 @@ async fn render(mut display: Display, spawner: Spawner) {
 
     loop {
         let now_ms = (platform::now_us() / 1000) as u32;
+        if recipe_photos && mode != Mode::Photo {
+            recipe_photos = false;
+            crate::photo::end_recipe();
+        }
         // A recipe timer ran out: beep, and show it from the idle screens.
         if let Some(cook) = cook.as_deref_mut() {
             crate::music::alarm(cook.book.sounding(now_ms));
@@ -1095,15 +1103,20 @@ async fn render(mut display: Display, spawner: Spawner) {
                 None => {}
             }
         }
-        // Home and Scores act when the finger lifts, on what it went down on.
+        // Home, Music, Scores and Recipes act when the finger lifts, on what
+        // it went down on, unless it moved away (a drag).
+        let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
+        let touch = finger.update(n > 0, x, y);
+        let ((x0, y0), (dx, dy)) = (finger.start(), finger.delta());
         if mode == Mode::Home {
-            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
-            if n > 0 && !touching {
+            if touch == Event::Down {
                 let (music, playlists) = crate::music::now(|n| (n.music, n.playlists));
                 home_press =
                     home::target(&home::Model { details: [""; 4], subtitle: "", music, title: "", playlist: "", playlists, pressed: None }, x, y);
                 settings_dirty = true;
-            } else if n == 0 && touching && let Some(target) = home_press.take() {
+            } else if touch == Event::Drag && home_press.take().is_some() {
+                settings_dirty = true;
+            } else if touch == Event::Tap && let Some(target) = home_press.take() {
                 settings_dirty = true;
                 match target {
                     home::Target::App(home::App::Photos) => mode = Mode::Photo,
@@ -1125,11 +1138,18 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
         }
         if mode == Mode::Music {
-            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
-            if n > 0 && !touching {
+            if touch == Event::Down {
                 music_press = music_target(music_scroll, x, y);
+                music_anchor = music_scroll;
                 settings_dirty = true;
-            } else if n == 0 && touching && let Some((_, action)) = music_press.take() {
+            } else if touch == Event::Drag {
+                settings_dirty |= music_press.take().is_some();
+                let total = crate::music::now(|n| n.count);
+                if let Some(first) = music::dragged(total, music_anchor, (x0, y0), dy) {
+                    settings_dirty |= first != music_scroll;
+                    music_scroll = first;
+                }
+            } else if touch == Event::Tap && let Some((_, action)) = music_press.take() {
                 settings_dirty = true;
                 use crate::music::{Command, command};
                 match action {
@@ -1151,13 +1171,14 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
         }
         if mode == Mode::Scores {
-            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
             // In PSRAM: the game is ~1 KiB, kept out of this task's future.
             let game = &mut **score_game.get_or_insert_with(|| alloc::boxed::Box::leak(alloc::boxed::Box::new(scores::Game::new())));
-            if n > 0 && !touching {
+            if touch == Event::Down {
                 scores_press = scores::target(game, x, y);
                 settings_dirty = true;
-            } else if n == 0 && touching && let Some(target) = scores_press.take() {
+            } else if touch == Event::Drag && scores_press.take().is_some() {
+                settings_dirty = true;
+            } else if touch == Event::Tap && let Some(target) = scores_press.take() {
                 settings_dirty = true;
                 if game.tap(target, now_ms) {
                     mode = Mode::Home;
@@ -1165,20 +1186,39 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
         }
         if mode == Mode::Recipes {
-            let (x, y) = (i32::from(points[0].x), i32::from(points[0].y));
             let cook = &mut **cook.get_or_insert_with(crate::recipes::new);
-            if n > 0 && !touching {
-                recipes_press = recipes::target(&cook.book, x, y);
-                settings_dirty = true;
-            } else if n == 0 && touching && let Some(target) = recipes_press.take() {
-                settings_dirty = true;
-                match cook.book.tap(target, now_ms) {
-                    recipes::Action::Home => mode = Mode::Home,
-                    recipes::Action::Load(i) => crate::recipes::load(cook, i).await,
-                    recipes::Action::Save => crate::recipes::save(cook).await,
-                    recipes::Action::Delete => crate::recipes::delete(cook).await,
-                    recipes::Action::None => {}
+            match touch {
+                Event::Down => {
+                    recipes_press = recipes::target(&cook.book, x, y);
+                    settings_dirty = true;
                 }
+                Event::Drag => {
+                    recipes_press = None;
+                    cook.book.drag(x0, y0, dx, dy);
+                    settings_dirty = true;
+                }
+                Event::DragEnd => {
+                    cook.book.drag_end(x0, y0, dx, dy, now_ms);
+                    settings_dirty = true;
+                }
+                Event::Tap => {
+                    if let Some(target) = recipes_press.take() {
+                        settings_dirty = true;
+                        match cook.book.tap(target, now_ms) {
+                            recipes::Action::Home => mode = Mode::Home,
+                            recipes::Action::Load(i) => crate::recipes::load(cook, i).await,
+                            recipes::Action::Save => crate::recipes::save(cook).await,
+                            recipes::Action::Delete => crate::recipes::delete(cook).await,
+                            recipes::Action::Pictures => {
+                                crate::photo::show_recipe(cook.book.cooking());
+                                recipe_photos = true;
+                                mode = Mode::Photo;
+                            }
+                            recipes::Action::None => {}
+                        }
+                    }
+                }
+                Event::None => {}
             }
         }
         if n > 0 && !touching && mode == Mode::Status {
@@ -1222,6 +1262,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             status_drawn_at = None;
             settings_press = None;
             settings_preview = None;
+            (home_press, music_press, scores_press, recipes_press) = (None, None, None, None);
             game_last_draw = None;
             picture_stats = (0, 0);
             game_buffers.fill((0, (false, 0, 0)));
@@ -1675,7 +1716,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                             // As a long press does (this branch is past the
                             // check for a changed mode).
                             overlay_until = None;
-                            mode = Mode::Home;
+                            mode = if recipe_photos { Mode::Recipes } else { Mode::Home };
                             photo_frames = 0;
                             settings_dirty = true;
                             gesture = crate::viewer::Gesture::new();
@@ -1751,7 +1792,7 @@ async fn render(mut display: Display, spawner: Spawner) {
                     };
                 }
                 Outcome::LongPress => {
-                    mode = Mode::Home;
+                    mode = if recipe_photos { Mode::Recipes } else { Mode::Home };
                     photo_frames = 0;
                     settings_dirty = true;
                     swallow_touch = true;

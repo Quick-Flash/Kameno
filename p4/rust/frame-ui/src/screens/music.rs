@@ -205,6 +205,14 @@ pub fn action(m: &Model<'_>, t: Target) -> Action {
     }
 }
 
+/// The first song shown once a drag that started at `start` on the list
+/// has moved `dy` from where the list was at `anchor`; `None` when it
+/// started elsewhere.
+pub fn dragged(total: usize, anchor: usize, start: (i32, i32), dy: i32) -> Option<usize> {
+    LIST.contains(start.0, start.1)
+        .then(|| crate::touch::scrolled(anchor, dy, ROW_H, 1, total.saturating_sub(PAGE)))
+}
+
 /// The first song of the page that shows song `index`.
 pub fn page_of(index: usize) -> usize {
     index - index % PAGE
@@ -249,6 +257,15 @@ mod tests {
         let empty = Model { names: &[], total: 0, current: None, music: Music::Empty, playlists: 1, shuffle: false, pressed: None, ..model() };
         draw(&mut Canvas::new(&mut px, 1024, 600), &empty);
         crate::snapshot::save("music-empty", &px, 1024, 600);
+    }
+
+    #[test]
+    fn drags() {
+        let start = row(2).center();
+        assert_eq!(dragged(25, 6, start, -70), Some(7));
+        assert_eq!(dragged(25, 6, start, -5000), Some(19));
+        assert_eq!(dragged(25, 6, start, 5000), Some(0));
+        assert_eq!(dragged(25, 6, (500, 540), -70), None);
     }
 
     #[test]

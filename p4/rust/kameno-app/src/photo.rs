@@ -4,8 +4,11 @@
 
 //! Photo frame: cycles through the JPEGs of one album, decoded by the P4's
 //! hardware JPEG engine. An album is a folder in `/PHOTOS` (photos directly
-//! in `/PHOTOS` are one too, listed first). The renderer scales the current
-//! picture to fit with the PPA (`FrameBuffer::blit_fit`).
+//! in `/PHOTOS` are one too, listed first), or an `.album` file there that
+//! names photos in `/PHOTOS`, one path a line (so a photo can be in many).
+//! While a recipe's pictures are asked for ([`show_recipe`]) they are
+//! shown instead. The renderer scales the current picture to fit with the
+//! PPA (`FrameBuffer::blit_fit`).
 
 use core::cell::RefCell;
 
@@ -93,6 +96,45 @@ pub static ALBUMS: Mutex<CriticalSectionRawMutex, RefCell<Albums>> = Mutex::new(
 /// Asked for the next album; the service switches between decodes.
 static NEXT_ALBUM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// The recipe whose pictures are shown instead of the album (its file
+/// name; empty: none), and a request to list the photos again.
+static RECIPE: Mutex<CriticalSectionRawMutex, RefCell<([u8; frame_ui::screens::recipes::NAME_MAX], usize)>> =
+    Mutex::new(RefCell::new(([0; frame_ui::screens::recipes::NAME_MAX], 0)));
+static REINDEX: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Show the pictures of the recipe in file `name` (`/RECIPES`), from the first.
+pub fn show_recipe(name: &[u8]) {
+    RECIPE.lock(|r| {
+        let mut r = r.borrow_mut();
+        let n = name.len().min(r.0.len());
+        r.0[..n].copy_from_slice(&name[..n]);
+        r.1 = n;
+    });
+    reindex();
+}
+
+/// Back to the album.
+pub fn end_recipe() {
+    RECIPE.lock(|r| r.borrow_mut().1 = 0);
+    reindex();
+}
+
+/// Nothing of the old list is shown or loaded until the service has
+/// listed the new one.
+fn reindex() {
+    GALLERY.lock(|g| {
+        let mut g = g.borrow_mut();
+        g.count = 0;
+        g.jump_to = Some(0);
+    });
+    REINDEX.store(true, core::sync::atomic::Ordering::Release);
+    GALLERY_CHANGED.signal(());
+}
+
+fn showing_recipe() -> bool {
+    RECIPE.lock(|r| r.borrow().1 > 0)
+}
+
 /// Show the next album, from its first photo.
 pub fn next_album() {
     NEXT_ALBUM.store(true, core::sync::atomic::Ordering::Release);
@@ -102,9 +144,12 @@ pub fn next_album() {
 /// The album's name ("Photos" for `/PHOTOS` itself) and how many albums
 /// there are to switch between.
 pub fn album<R>(f: impl FnOnce(&str, usize) -> R) -> R {
+    if showing_recipe() {
+        return f("Recipe photos", 1);
+    }
     ALBUMS.lock(|a| {
         let a = a.borrow();
-        f(if a.current.is_top() { "Photos" } else { a.current.as_str() }, a.list.count)
+        f(if a.current.is_top() { "Photos" } else { a.current.title() }, a.list.count)
     })
 }
 
@@ -196,9 +241,16 @@ fn decode_png(data: &[u8]) -> Result<Image, &'static str> {
 /// into `names` and the albums into [`ALBUMS`]. Returns the album's folder
 /// and how many photos it holds.
 async fn index(fs: &'static FatFs, album: Folder, names: &mut [PhotoName]) -> (crate::files::FatDir, usize) {
-    let top = match fs.root_dir().open_dir("PHOTOS").await {
+    let (recipe, recipe_len) = RECIPE.lock(|r| *r.borrow());
+    if let Some(recipe) = recipe.get(..recipe_len).filter(|r| !r.is_empty()) {
+        let Ok(dir) = fs.root_dir().open_dir(crate::files::RECIPES_DIR).await else { return (fs.root_dir(), 0) };
+        let count = list_photos(&dir, names, |name| frame_ui::screens::recipes::picture_of(recipe, name)).await;
+        info!("photo: {} pictures of a recipe", count);
+        return (dir, count);
+    }
+    let top = match fs.root_dir().open_dir(crate::files::PHOTOS_DIR).await {
         Ok(d) => d,
-        Err(_) => match fs.root_dir().create_dir("PHOTOS").await {
+        Err(_) => match fs.root_dir().create_dir(crate::files::PHOTOS_DIR).await {
             Ok(d) => d,
             Err(_) => {
                 warn!("photo: no /PHOTOS");
@@ -206,15 +258,28 @@ async fn index(fs: &'static FatFs, album: Folder, names: &mut [PhotoName]) -> (c
             }
         },
     };
-    let top_count = list_photos(&top, names).await;
+    let top_count = list_photos(&top, names, |_| true).await;
     let mut albums = Folders::EMPTY;
-    crate::files::list_folders(&top, top_count > 0, &mut albums).await;
+    crate::files::list_folders(&top, top_count > 0, crate::files::Kind::Album, &mut albums).await;
     let album = if albums.as_slice().contains(&album) { album } else { albums.as_slice().first().copied().unwrap_or(Folder::TOP) };
-    let (dir, count) = match album.is_top() {
-        true => (top, top_count),
-        false => match top.open_dir(album.as_str()).await {
+    let (dir, count) = match (album.is_top(), album.is_list()) {
+        (true, _) => (top, top_count),
+        (false, true) => {
+            // Paths in `/PHOTOS`; their size is found when they are opened.
+            let mut count = 0;
+            crate::files::read_lines(&top, album.as_str(), |line| {
+                if is_jpeg(line) && let Some(slot) = names.get_mut(count) {
+                    *slot = PhotoName::new(line, 0);
+                    count += 1;
+                }
+                count < names.len()
+            })
+            .await;
+            (top, count)
+        }
+        (false, false) => match top.open_dir(album.as_str()).await {
             Ok(dir) => {
-                let count = list_photos(&dir, names).await;
+                let count = list_photos(&dir, names, |_| true).await;
                 (dir, count)
             }
             Err(_) => (top, 0),
@@ -225,8 +290,8 @@ async fn index(fs: &'static FatFs, album: Folder, names: &mut [PhotoName]) -> (c
     (dir, count)
 }
 
-/// The photos in `dir` into `names`; returns how many.
-async fn list_photos(dir: &crate::files::FatDir, names: &mut [PhotoName]) -> usize {
+/// The photos in `dir` whose names `keep` takes into `names`; returns how many.
+async fn list_photos(dir: &crate::files::FatDir, names: &mut [PhotoName], keep: impl Fn(&[u8]) -> bool) -> usize {
     let mut count = 0usize;
     let mut iter = dir.iter();
     while let Some(entry) = iter.next().await {
@@ -237,6 +302,9 @@ async fn list_photos(dir: &crate::files::FatDir, names: &mut [PhotoName]) -> usi
         }
         let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
         let n = crate::files::entry_name(&entry, &mut name);
+        if !keep(name.get(..n).unwrap_or(&[])) {
+            continue;
+        }
         if let Some(slot) = names.get_mut(count) {
             *slot = PhotoName::new(name.get(..n).unwrap_or(&[]), entry.len() as u32);
             count += 1;
@@ -258,6 +326,17 @@ pub async fn run(fs: &'static FatFs) {
 
     GALLERY.lock(|g| g.borrow_mut().count = count);
     loop {
+        if REINDEX.swap(false, core::sync::atomic::Ordering::AcqRel) {
+            let album = ALBUMS.lock(|a| a.borrow().current);
+            (dir, count) = index(fs, album, names).await;
+            GALLERY.lock(|g| {
+                let mut g = g.borrow_mut();
+                g.count = count;
+                g.jump_to = Some(0);
+            });
+            GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+            continue;
+        }
         if NEXT_ALBUM.swap(false, core::sync::atomic::Ordering::AcqRel) {
             let next = ALBUMS.lock(|a| {
                 let a = a.borrow();
@@ -387,6 +466,16 @@ async fn load(
     len: u32,
 ) -> Result<(Image, image_meta::Orientation), &'static str> {
     let mut file = dir.open_file(name).await.map_err(|_| "open failed")?;
+    // Listed by an album file: not measured yet.
+    let len = match len {
+        0 => {
+            use embedded_io_async::{Seek, SeekFrom};
+            let len = file.seek(SeekFrom::End(0)).await.map_err(|_| "seek failed")?;
+            file.seek(SeekFrom::Start(0)).await.map_err(|_| "seek failed")?;
+            u32::try_from(len).unwrap_or(u32::MAX)
+        }
+        len => len,
+    };
     if len == 0 || len > MAX_FILE {
         return Err("bad size");
     }
@@ -423,6 +512,19 @@ async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names
     let mut count = *count_out;
     if let crate::files::Served::Uploaded { name, name_len, folder, size, kind } = crate::files::serve(fs, request).await {
         let name = name.get(..name_len).unwrap_or(&[]);
+        if kind == crate::files::Kind::Album {
+            // A new album, or the one shown changed.
+            let album = Folder::from_name(name);
+            let shown = ALBUMS.lock(|a| {
+                let mut a = a.borrow_mut();
+                a.list.add(album);
+                a.current == album
+            });
+            if shown && !showing_recipe() {
+                reindex();
+            }
+            return;
+        }
         if kind != crate::files::Kind::Photo {
             crate::sd_probe::start_uploaded_rom(fs, name, size, kind).await;
             return;
@@ -432,9 +534,9 @@ async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names
             let mut a = a.borrow_mut();
             a.list.add(folder);
             a.current == folder
-        });
+        }) && !showing_recipe();
         if !shown {
-            if count == 0 {
+            if count == 0 && !showing_recipe() {
                 // Nothing to show here: go to the album that has some.
                 next_album();
             }

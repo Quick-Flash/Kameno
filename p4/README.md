@@ -107,6 +107,22 @@ A development build can carry a default network instead, read at build
 time: `KAMENO_WIFI_SSID=... KAMENO_WIFI_PASSWORD=... cargo kameno`. Never
 publish such a build.
 
+## SD card
+
+The app and the upload page put files here; copying them by hand works too.
+
+- `/PHOTOS`: JPEGs. A folder in it is an album. An `.album` file is an
+  album too: a text file naming photos in `/PHOTOS`, one path a line
+  (`beach.jpg`, `Trip/day1.jpg`), so one photo can be in many albums.
+- `/MUSIC`: MP3s. A folder in it is a playlist, and so is an `.m3u` file
+  naming songs in `/MUSIC`, one path a line (`#` lines are skipped).
+- `/RECIPES`: `.txt` recipes (format: `frame-ui/src/screens/recipes.rs`).
+  A note `Tags: dinner, quick` under the title lets the list filter by
+  tag. Pictures of a recipe sit next to it, named after its file:
+  `Lasagna.jpg`, `Lasagna_2.jpg` for `Lasagna.txt` (the app makes them
+  1024x600; the frame shows them with the recipe's Photos button).
+- `/ROMS`: games.
+
 ## Protocol link
 
 The device serves the Supren protocol (`kameno-protocol`, as on the RP2350)

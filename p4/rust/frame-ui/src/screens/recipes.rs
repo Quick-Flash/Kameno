@@ -14,7 +14,13 @@
 //! heading and its lines, then a `Steps` (or `Method`, `Directions`,
 //! `Instructions`) heading and one step per line. List marks (`-`, `*`,
 //! `1.`) are dropped. Lines before the first heading are notes, shown above
-//! the ingredients; a file without headings is all steps.
+//! the ingredients; a file without headings is all steps. A note
+//! `Tags: dinner, quick` files the recipe under those tags: the list
+//! filters by them (a recipe shows when it has every tag picked).
+//!
+//! Pictures of a recipe are JPEGs next to it in `/RECIPES`, named after
+//! its file: `Lasagna.jpg`, `Lasagna_2.jpg`, `Lasagna 3.jpg` for
+//! `Lasagna.txt` ([`picture_of`]). The recipe's Photos button shows them.
 
 pub mod edit;
 
@@ -35,18 +41,30 @@ const RING_MS: u32 = 2 * 60 * 1000;
 /// Steps and ingredients tracked (ticks, timers set by hand).
 const TRACKED: usize = 64;
 
+/// Tags known across the recipes (a bit each).
+pub const MAX_TAGS: usize = 32;
+/// Longest tag kept (bytes).
+const TAG_MAX: usize = 24;
+
 /// Recipes per page: 2 columns x 4 rows.
 const PAGE: usize = 8;
-const GRID: Rect = Rect::new(40, 128, 840, 360);
+/// The tags to filter by, over the list.
+const CHIPS: Rect = Rect::new(40, 104, 944, 48);
+const CHIP_GAP: i32 = 10;
+const MORE_TAGS_W: i32 = 56;
+const GRID: Rect = Rect::new(40, 166, 840, 364);
 const TILE_H: i32 = 82;
 const GAP: i32 = 12;
-const UP: Rect = Rect::new(904, 128, 80, 172);
-const DOWN: Rect = Rect::new(904, 316, 80, 172);
+const UP: Rect = Rect::new(904, 166, 80, 176);
+const DOWN: Rect = Rect::new(904, 354, 80, 176);
 const NEW: Rect = Rect::new(786, 30, 198, 56);
 
 /// In the recipe's top bar.
+const PICTURES: Rect = Rect::new(538, 30, 138, 56);
 const START_OVER: Rect = Rect::new(692, 30, 138, 56);
 const EDIT: Rect = Rect::new(846, 30, 138, 56);
+/// A sideways drag this long over the step goes to the next or last step.
+const SWIPE: i32 = 80;
 
 const INGREDIENTS: Rect = Rect::new(40, 120, 380, 460);
 /// The first ingredient row and the rows' height; how many fit.
@@ -54,10 +72,10 @@ const ROWS_Y: i32 = 182;
 const ROW_H: i32 = 36;
 const ROWS: usize = 9;
 /// Along the card's foot: servings, then scrolling.
-const SMALLER: Rect = Rect::new(56, 520, 48, 48);
-const BIGGER: Rect = Rect::new(186, 520, 48, 48);
-const MORE_UP: Rect = Rect::new(306, 520, 48, 48);
-const MORE_DOWN: Rect = Rect::new(360, 520, 48, 48);
+const SMALLER: Rect = Rect::new(52, 514, 58, 58);
+const BIGGER: Rect = Rect::new(188, 514, 58, 58);
+const MORE_UP: Rect = Rect::new(290, 514, 58, 58);
+const MORE_DOWN: Rect = Rect::new(354, 514, 58, 58);
 /// Room kept at a line's end for a scaled amount wider than the written
 /// one ("1" to "1 1/2"): the lines break the same at every scale.
 const AMOUNT_ROOM: i32 = 12;
@@ -94,6 +112,14 @@ pub enum Target {
     Up,
     Down,
     New,
+    /// Show every recipe.
+    All,
+    /// Filter by tag `i` too (or not any more).
+    Tag(usize),
+    /// Show the next tags that did not fit.
+    MoreTags,
+    /// Show the recipe's pictures.
+    Pictures,
     StartOver,
     Edit,
     /// Tick ingredient `i` off (or back on).
@@ -131,6 +157,8 @@ pub enum Action {
     Save,
     /// Delete [`Book::cooking`], then [`Book::forget`] it.
     Delete,
+    /// Show the pictures of [`Book::cooking`] ([`picture_of`]).
+    Pictures,
 }
 
 /// A kitchen timer; all-zero is a free one.
@@ -169,6 +197,21 @@ pub struct Book {
     names: [[u8; NAME_MAX]; MAX_RECIPES],
     name_lens: [u8; MAX_RECIPES],
     count: usize,
+    /// Each recipe's tags, a bit per tag in `tags`.
+    recipe_tags: [u32; MAX_RECIPES],
+    /// How many pictures each recipe has.
+    pictures: [u8; MAX_RECIPES],
+    /// Every tag, sorted (case ignored).
+    tags: [[u8; TAG_MAX]; MAX_TAGS],
+    tag_lens: [u8; MAX_TAGS],
+    tag_count: usize,
+    /// The tags picked: a recipe shows when it has all of them.
+    filter: u32,
+    /// The first tag chip shown.
+    first_tag: usize,
+    /// A drag scrolls from here (the list's or the ingredients' first row).
+    anchor: usize,
+    dragging: bool,
     /// The recipe's text, kept when you go back to the list.
     text: [u8; TEXT_MAX],
     text_len: usize,
@@ -182,7 +225,7 @@ pub struct Book {
     editing: bool,
     draft: edit::Draft,
     armed: Armed,
-    /// First recipe shown in the list.
+    /// First recipe shown, counting only those the filter keeps.
     scroll: usize,
     step: usize,
     /// First ingredient row shown.
@@ -209,6 +252,9 @@ impl Book {
     pub fn clear(&mut self) {
         self.count = 0;
         self.scroll = 0;
+        self.tag_count = 0;
+        self.filter = 0;
+        self.first_tag = 0;
     }
 
     /// List a recipe by its file name; false once the list is full.
@@ -222,8 +268,111 @@ impl Book {
         };
         slot[..n].copy_from_slice(&name[..n]);
         *len = n as u8;
+        self.recipe_tags[self.count] = 0;
+        self.pictures[self.count] = 0;
         self.count += 1;
         true
+    }
+
+    /// File recipe `i` under the tags its text names (the start of the
+    /// file is enough: the tags are among the notes).
+    pub fn set_tags(&mut self, i: usize, text: &[u8]) {
+        let text = match core::str::from_utf8(text) {
+            Ok(t) => t,
+            Err(e) => core::str::from_utf8(&text[..e.valid_up_to()]).unwrap_or(""),
+        };
+        let mut mask = 0;
+        for tag in Recipe::parse(text).tags() {
+            if let Some(t) = self.intern(tag) {
+                mask |= 1 << t;
+            }
+        }
+        if let Some(m) = self.recipe_tags.get_mut(i) {
+            *m |= mask;
+        }
+    }
+
+    /// Recipe `i` has `n` pictures.
+    pub fn set_pictures(&mut self, i: usize, n: usize) {
+        if let Some(p) = self.pictures.get_mut(i) {
+            *p = n.min(255) as u8;
+        }
+    }
+
+    /// Tag `t`'s name.
+    fn tag(&self, t: usize) -> &str {
+        let len = usize::from(self.tag_lens.get(t).copied().unwrap_or(0));
+        let bytes = self.tags.get(t).and_then(|n| n.get(..len)).unwrap_or(&[]);
+        core::str::from_utf8(bytes).unwrap_or("")
+    }
+
+    /// The index of `tag` (case ignored), added in name order when new;
+    /// `None` when the tags are full.
+    fn intern(&mut self, tag: &str) -> Option<usize> {
+        let mut n = tag.len().min(TAG_MAX);
+        while !tag.is_char_boundary(n) {
+            n -= 1;
+        }
+        let tag = &tag[..n];
+        fn lower(s: &str) -> impl Iterator<Item = u8> + '_ {
+            s.bytes().map(|c| c.to_ascii_lowercase())
+        }
+        let at = (0..self.tag_count).find(|&t| lower(self.tag(t)).cmp(lower(tag)).is_ge());
+        if let Some(t) = at.filter(|&t| self.tag(t).eq_ignore_ascii_case(tag)) {
+            return Some(t);
+        }
+        if self.tag_count == MAX_TAGS {
+            return None;
+        }
+        let at = at.unwrap_or(self.tag_count);
+        // Make room at `at`, in the names and in every recipe's bits.
+        self.tags.copy_within(at..self.tag_count, at + 1);
+        self.tag_lens.copy_within(at..self.tag_count, at + 1);
+        self.tags[at][..n].copy_from_slice(tag.as_bytes());
+        self.tag_lens[at] = n as u8;
+        self.tag_count += 1;
+        let low = (1u32 << at) - 1;
+        let open = |m: u32| (m & low) | ((m & !low) << 1);
+        for m in &mut self.recipe_tags[..self.count] {
+            *m = open(*m);
+        }
+        self.filter = open(self.filter);
+        Some(at)
+    }
+
+    /// The recipes the filter keeps, in list order.
+    fn shown(&self) -> impl Iterator<Item = usize> + Clone + '_ {
+        (0..self.count).filter(|&i| self.recipe_tags[i] & self.filter == self.filter)
+    }
+
+    /// The first recipe of the last page (a whole row, so columns stay).
+    fn last_scroll(&self) -> usize {
+        self.shown().count().saturating_sub(PAGE).next_multiple_of(2)
+    }
+
+    /// A finger that went down at (x, y) has moved (dx, dy), further than a
+    /// tap: it scrolls the list or the ingredients it started on.
+    pub fn drag(&mut self, x: i32, y: i32, _dx: i32, dy: i32) {
+        let (list, cook) = (!self.open && !self.editing, self.open && !self.editing);
+        if !self.dragging {
+            self.dragging = true;
+            self.anchor = if list { self.scroll } else { self.more };
+        }
+        if list && GRID.contains(x, y) {
+            self.scroll = crate::touch::scrolled(self.anchor, dy, TILE_H + GAP, 2, self.last_scroll());
+        } else if cook && INGREDIENTS.contains(x, y) {
+            let last = rows(self.recipe()).count().saturating_sub(ROWS);
+            self.more = crate::touch::scrolled(self.anchor, dy, ROW_H, 1, last);
+        }
+    }
+
+    /// The finger lifted after a drag: a sideways swipe over the step goes
+    /// to the next step (leftwards) or the one before.
+    pub fn drag_end(&mut self, x: i32, y: i32, dx: i32, dy: i32, now_ms: u32) {
+        self.dragging = false;
+        if self.open && !self.editing && STEP.contains(x, y) && dx.abs() > SWIPE && dx.abs() > dy.abs() {
+            self.tap(if dx < 0 { Target::Next } else { Target::Prev }, now_ms);
+        }
     }
 
     pub fn set_message(&mut self, message: &'static str) {
@@ -267,6 +416,14 @@ impl Book {
     pub fn show_recipe(&mut self) {
         self.open = self.loaded_len > 0;
         self.editing = false;
+    }
+
+    /// How many pictures the recipe being cooked has.
+    fn cooking_pictures(&self) -> usize {
+        let cooking = self.cooking();
+        (0..self.count)
+            .find(|&i| !cooking.is_empty() && self.name(i) == cooking)
+            .map_or(0, |i| usize::from(self.pictures[i]))
     }
 
     /// The file name of the recipe being cooked (or just saved).
@@ -390,7 +547,9 @@ impl Book {
             Target::Back if self.open => self.open = false,
             Target::Back => return Action::Home,
             Target::Recipe(i) => {
-                let i = self.scroll + i;
+                let Some(i) = self.shown().nth(self.scroll + i) else {
+                    return Action::None;
+                };
                 if self.loaded_len > 0 && self.name(i) == self.cooking() {
                     self.open = true;
                 } else {
@@ -398,7 +557,12 @@ impl Book {
                 }
             }
             Target::Up => self.scroll = self.scroll.saturating_sub(PAGE),
-            Target::Down => self.scroll += PAGE,
+            Target::Down => self.scroll = (self.scroll + PAGE).min(self.last_scroll()),
+            Target::All => (self.filter, self.scroll) = (0, 0),
+            Target::Tag(t) if t < MAX_TAGS => (self.filter, self.scroll) = (self.filter ^ 1 << t, 0),
+            Target::Tag(_) => {}
+            Target::MoreTags => self.first_tag = chips(self).next,
+            Target::Pictures => return Action::Pictures,
             Target::New => {
                 self.draft.clear();
                 self.editing = true;
@@ -575,6 +739,39 @@ fn unmarked(line: &str) -> &str {
     }
 }
 
+/// The tags of a `Tags: a, b` note.
+fn tags_line(line: &str) -> Option<&str> {
+    let line = line.trim();
+    line.get(..5)
+        .filter(|head| head.eq_ignore_ascii_case("tags:"))
+        .and_then(|_| line.get(5..))
+}
+
+/// Whether `picture` is one of the pictures of the recipe in file
+/// `recipe`: its name, or its name with a number after `_`, ` ` or `-`,
+/// as a JPEG (case ignored).
+pub fn picture_of(recipe: &[u8], picture: &[u8]) -> bool {
+    let stem = |n: &[u8]| -> (usize, usize) {
+        let dot = n.iter().rposition(|&c| c == b'.').unwrap_or(n.len());
+        (dot, n.len())
+    };
+    let (dot, _) = stem(recipe);
+    let (pdot, plen) = stem(picture);
+    let ext = &picture[pdot..plen];
+    let jpeg = [b".jpg".as_slice(), b".jpeg"].iter().any(|e| ext.eq_ignore_ascii_case(e));
+    let (Some(base), Some(name)) = (recipe.get(..dot), picture.get(..pdot)) else {
+        return false;
+    };
+    if !jpeg || name.len() < base.len() || !name[..base.len()].eq_ignore_ascii_case(base) {
+        return false;
+    }
+    match &name[base.len()..] {
+        [] => true,
+        [b'_' | b' ' | b'-', digits @ ..] => !digits.is_empty() && digits.iter().all(u8::is_ascii_digit),
+        _ => false,
+    }
+}
+
 impl<'a> Recipe<'a> {
     pub fn parse(text: &'a str) -> Self {
         let title = text
@@ -602,9 +799,11 @@ impl<'a> Recipe<'a> {
                     *section = s;
                     return Some(None);
                 }
-                // A file without headings is all steps.
+                // A file without headings is all steps (but its tags).
                 let here = if any_heading {
                     *section
+                } else if tags_line(line).is_some() {
+                    Section::Notes
                 } else {
                     Section::Steps
                 };
@@ -616,6 +815,16 @@ impl<'a> Recipe<'a> {
 
     pub fn notes(self) -> impl Iterator<Item = &'a str> + Clone {
         self.lines(Section::Notes)
+    }
+
+    /// The tags of its `Tags:` note.
+    pub fn tags(self) -> impl Iterator<Item = &'a str> + Clone {
+        self.notes()
+            .find_map(tags_line)
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
     }
 
     pub fn ingredients(self) -> impl Iterator<Item = &'a str> + Clone {
@@ -820,7 +1029,7 @@ struct Row<'a> {
 /// Every row of the ingredients card: the notes, then the ingredients.
 fn rows<'a>(r: Recipe<'a>) -> impl Iterator<Item = Row<'a>> + Clone + 'a {
     let width = INGREDIENTS.w - 2 * PAD;
-    let notes = r.notes().flat_map(move |l| {
+    let notes = r.notes().filter(|l| tags_line(l).is_none()).flat_map(move |l| {
         wrap(&BODY, l, width).map(|text| Row {
             item: None,
             first: false,
@@ -846,16 +1055,64 @@ fn row(i: usize) -> Rect {
     )
 }
 
+/// The tag chips over the list, and the first tag of the next lot (0
+/// when the rest fit).
+struct Chips {
+    items: [(Target, Rect); MAX_TAGS + 2],
+    len: usize,
+    next: usize,
+}
+
+fn chip_width(label: &str) -> i32 {
+    (BODY.width(label) + 36).clamp(72, 260)
+}
+
+fn chips(b: &Book) -> Chips {
+    let mut c = Chips {
+        items: [(Target::All, Rect::new(0, 0, 0, 0)); MAX_TAGS + 2],
+        len: 0,
+        next: 0,
+    };
+    if b.tag_count == 0 {
+        return c;
+    }
+    let first = b.first_tag.min(b.tag_count - 1);
+    let w = chip_width("All");
+    c.items[0] = (Target::All, Rect::new(CHIPS.x, CHIPS.y, w, CHIPS.h));
+    c.len = 1;
+    let mut x = CHIPS.x + w + CHIP_GAP;
+    for t in first..b.tag_count {
+        let w = chip_width(b.tag(t));
+        let room = CHIPS.right() - if t + 1 < b.tag_count { MORE_TAGS_W + CHIP_GAP } else { 0 };
+        if x + w > room {
+            c.next = t;
+            break;
+        }
+        c.items[c.len] = (Target::Tag(t), Rect::new(x, CHIPS.y, w, CHIPS.h));
+        c.len += 1;
+        x += w + CHIP_GAP;
+    }
+    if c.next > 0 || first > 0 {
+        let more = Rect::new(CHIPS.right() - MORE_TAGS_W, CHIPS.y, MORE_TAGS_W, CHIPS.h);
+        c.items[c.len] = (Target::MoreTags, more);
+        c.len += 1;
+    }
+    c
+}
+
 /// The controls on screen and where they are.
 fn targets(b: &Book) -> impl Iterator<Item = (Target, Rect)> + '_ {
     let editing = b.editing;
     let list = !b.open && !editing;
     let cook = b.open && !editing;
     let shown = if list {
-        b.count.saturating_sub(b.scroll).min(PAGE)
+        b.shown().count().saturating_sub(b.scroll).min(PAGE)
     } else {
         0
     };
+    let chips = chips(b);
+    let chips = chips.items.into_iter().take(if list { chips.len } else { 0 });
+    let pictures = cook && b.cooking_pictures() > 0;
     let r = b.recipe();
     let steps = if cook { r.steps().count() } else { 0 };
     let row_count = if cook { rows(r).count() } else { 0 };
@@ -872,9 +1129,11 @@ fn targets(b: &Book) -> impl Iterator<Item = (Target, Rect)> + '_ {
     [(Target::Back, widgets::BACK)]
         .into_iter()
         .chain(list.then_some((Target::New, NEW)))
+        .chain(chips)
         .chain((0..shown).map(|i| (Target::Recipe(i), tile(i))))
         .chain((list && b.scroll > 0).then_some((Target::Up, UP)))
-        .chain((list && b.scroll + PAGE < b.count).then_some((Target::Down, DOWN)))
+        .chain((list && b.scroll < b.last_scroll()).then_some((Target::Down, DOWN)))
+        .chain(pictures.then_some((Target::Pictures, PICTURES)))
         .chain(cook.then_some((Target::StartOver, START_OVER)))
         .chain(cook.then_some((Target::Edit, EDIT)))
         .chain(ingredient_rows)
@@ -1071,20 +1330,55 @@ pub fn draw(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target>) 
 }
 
 fn draw_list(c: &mut Canvas<'_>, b: &Book, pressed: Option<Target>) {
-    widgets::top_bar(
-        c,
-        "Recipes",
-        "Tap a recipe to cook it",
-        pressed == Some(Target::Back),
-    );
+    let shown = b.shown().count();
+    let mut sub = [0u8; 48];
+    let subtitle = match (b.count, b.filter) {
+        (0, _) => "Tap a recipe to cook it",
+        (1, 0) => "1 recipe",
+        (n, 0) => format(&mut sub, format_args!("{n} recipes")),
+        (n, _) => format(&mut sub, format_args!("{shown} of {n} recipes")),
+    };
+    widgets::top_bar(c, "Recipes", subtitle, pressed == Some(Target::Back));
+    if b.tag_count == 0 && b.count > 0 {
+        c.text(
+            &SMALL,
+            CHIPS.x + 4,
+            CHIPS.y + 30,
+            theme::MUTED,
+            "Add a note like \"Tags: dinner, quick\" to a recipe to sort recipes by tag.",
+        );
+    }
     let accent = crate::rgb(96, 196, 112);
     for (t, r) in targets(b) {
         let down = pressed == Some(t);
         match t {
             Target::New => widgets::button(c, r, "New recipe", Kind::Primary, down),
+            Target::All | Target::Tag(_) => {
+                let (label, on) = match t {
+                    Target::Tag(i) => (b.tag(i), b.filter & 1 << i != 0),
+                    _ => ("All", b.filter == 0),
+                };
+                let face = match (on, down) {
+                    (true, _) => theme::ACCENT,
+                    (false, true) => theme::CARD_HI,
+                    (false, false) => theme::CARD,
+                };
+                c.round_rect(r, r.h / 2, face, 255);
+                let ink = if on { theme::ON_ACCENT } else { theme::TEXT };
+                let w = BODY.width(label).min(r.w - 24);
+                c.text_fit(&BODY, r.x + (r.w - w) / 2, r.y + 33, r.w - 24, ink, label);
+            }
+            Target::MoreTags => {
+                c.round_rect(r, r.h / 2, if down { theme::CARD_HI } else { theme::CARD }, 255);
+                let (cx, cy) = r.center();
+                widgets::arrow_right(c, cx, cy, theme::TEXT);
+            }
             Target::Recipe(i) => {
                 c.round_rect(r, 16, if down { theme::CARD_HI } else { theme::CARD }, 255);
-                let name = b.name(b.scroll + i);
+                let Some(index) = b.shown().nth(b.scroll + i) else {
+                    continue;
+                };
+                let name = b.name(index);
                 let mut buf = [0; NAME_MAX];
                 let shown = display_name(name, &mut buf);
                 let mark = Rect::new(r.x + 14, r.y + 14, r.h - 28, r.h - 28);
@@ -1096,23 +1390,16 @@ fn draw_list(c: &mut Canvas<'_>, b: &Book, pressed: Option<Target>) {
                     shown.get(..1).unwrap_or("?"),
                 );
                 let cooking = b.loaded_len > 0 && name == b.cooking();
-                let y = if cooking { r.y + 40 } else { r.y + 50 };
-                c.text_fit(
-                    &BODY,
-                    mark.right() + 16,
-                    y,
-                    r.right() - mark.right() - 34,
-                    theme::TEXT,
-                    shown,
-                );
+                let mut detail = [0u8; 96];
+                let detail = tile_detail(b, index, &mut detail);
+                let two = cooking || !detail.is_empty();
+                let x = mark.right() + 16;
+                let w = r.right() - x - 18;
+                c.text_fit(&BODY, x, if two { r.y + 38 } else { r.y + 50 }, w, theme::TEXT, shown);
                 if cooking {
-                    c.text(
-                        &SMALL,
-                        mark.right() + 16,
-                        r.y + 66,
-                        theme::ACCENT,
-                        "Cooking now",
-                    );
+                    c.text(&SMALL, x, r.y + 66, theme::ACCENT, "Cooking now");
+                } else if two {
+                    c.text_fit(&SMALL, x, r.y + 66, w, theme::MUTED, detail);
                 }
             }
             Target::Up => arrow(c, r, true, down),
@@ -1124,12 +1411,36 @@ fn draw_list(c: &mut Canvas<'_>, b: &Book, pressed: Option<Target>) {
         b.message
     } else if b.count == 0 {
         "No recipes yet: tap New recipe, or send some from the app."
+    } else if shown == 0 {
+        "No recipe has all of those tags."
     } else {
         ""
     };
     if !note.is_empty() {
-        c.text(&BODY, 512 - BODY.width(note) / 2, 300, theme::MUTED, note);
+        c.text(&BODY, 512 - BODY.width(note) / 2, 320, theme::MUTED, note);
     }
+}
+
+/// Under a recipe's name in the list: its tags and how many pictures.
+fn tile_detail<'a>(b: &Book, i: usize, buf: &'a mut [u8; 96]) -> &'a str {
+    use core::fmt::Write;
+    let mut w = Text { buf, len: 0 };
+    let mask = b.recipe_tags.get(i).copied().unwrap_or(0);
+    for t in (0..b.tag_count).filter(|&t| mask & 1 << t != 0) {
+        let _ = write!(w, "{}{}", if w.len > 0 { ", " } else { "" }, b.tag(t));
+    }
+    match b.pictures.get(i).copied().unwrap_or(0) {
+        0 => {}
+        n => {
+            let sep = if w.len > 0 { "  -  " } else { "" };
+            let _ = write!(w, "{sep}{n} photo{}", if n == 1 { "" } else { "s" });
+        }
+    }
+    let Text { buf, len } = w;
+    let text = &buf[..len];
+    // Cut at the last whole character when it was full.
+    let whole = core::str::from_utf8(text).map_or_else(|e| e.valid_up_to(), |_| len);
+    core::str::from_utf8(&text[..whole]).unwrap_or("")
 }
 
 fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target>) {
@@ -1146,7 +1457,9 @@ fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target
         ),
     };
     widgets::top_bar(c, "", subtitle, pressed == Some(Target::Back));
-    c.text_fit(&TITLE, 116, 62, START_OVER.x - 132, theme::TEXT, r.title);
+    let pictures = b.cooking_pictures();
+    let title_end = if pictures > 0 { PICTURES.x } else { START_OVER.x };
+    c.text_fit(&TITLE, 116, 62, title_end - 132, theme::TEXT, r.title);
 
     // Ingredients.
     c.round_rect(INGREDIENTS, 20, theme::CARD, 255);
@@ -1200,7 +1513,7 @@ fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target
             c.fill_rect(Rect::new(tx, base - 9, w, 2), theme::MUTED);
         }
     }
-    if total == 0 && r.notes().next().is_none() {
+    if rows(r).next().is_none() {
         c.text(&BODY, x, ROWS_Y + 26, theme::MUTED, "None listed");
     }
     if total > 0 {
@@ -1270,6 +1583,11 @@ fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target
                 widgets::button(c, area, label, kind, down);
             }
             Target::Edit => widgets::button(c, area, "Change", Kind::Normal, down),
+            Target::Pictures => {
+                let mut buf = [0; 16];
+                let label = format(&mut buf, format_args!("Photos {pictures}"));
+                widgets::button(c, area, label, Kind::Normal, down);
+            }
             Target::Smaller | Target::Less => sign(c, area, false, down),
             Target::Bigger | Target::More => sign(c, area, true, down),
             Target::MoreUp => arrow(c, area, true, down),

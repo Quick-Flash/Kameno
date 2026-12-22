@@ -11,7 +11,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use kameno_protocol::body::{
-    FileEntryBody, FileListBody, FileListDoneBody, GroupInfoBody, Items, PathBody, StartGameBody, StatusBody, ValueBody,
+    FileEntryBody, FileListBody, FileListDoneBody, GroupInfoBody, Items, PathBody, RenameBody, StartGameBody, StatusBody, ValueBody,
     decode_body, encode_body,
 };
 use kameno_protocol::codec::decode_hello_resp;
@@ -199,6 +199,15 @@ impl Link {
         let n = encode_body(&PathBody { path: path.as_bytes() }, &mut buf).ok_or("path too long")?;
         let replies = self.request(MessageType::FileDeleteReq, &buf[..n], |t| t == MessageType::FileDeleteResp as u8)?;
         status(&replies, "could not delete it")
+    }
+
+    /// Renames `from` to `to`, both paths from the card's root, such as
+    /// `RECIPES/Chili.jpg` to `RECIPES/Hot_chili.jpg`.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let mut buf = [0u8; MAX_PAYLOAD_SIZE];
+        let n = encode_body(&RenameBody { old_path: from.as_bytes(), new_path: to.as_bytes() }, &mut buf).ok_or("path too long")?;
+        let replies = self.request(MessageType::FileRenameReq, &buf[..n], |t| t == MessageType::FileRenameResp as u8)?;
+        status(&replies, "could not rename it")
     }
 
     /// Starts the ROM `name` from the frame's `ROMS` folder.

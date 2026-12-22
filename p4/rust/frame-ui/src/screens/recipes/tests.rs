@@ -327,5 +327,120 @@ fn snapshot() {
     shot(&b, 0, "recipes-list");
     b.clear();
     shot(&b, 0, "recipes-empty");
+    let mut b = tagged();
+    b.tap(Target::Tag(1), 0);
+    shot(&b, 0, "recipes-tags");
+}
+
+/// Five recipes, three with tags, one with pictures.
+fn tagged() -> Box<Book> {
+    let mut b = book(PANCAKES);
+    b.add(b"Lasagna.txt");
+    b.add(b"Green_salad_with_a_long_name_that_will_not_fit.txt");
+    b.set_tags(0, b"Pancakes\nTags: Breakfast, quick\nIngredients\n- 2 eggs\n");
+    b.set_tags(1, b"Chili\ntags: dinner , Spicy,\n");
+    b.set_tags(3, b"Lasagna\nServes 6\nTags: dinner, pasta\nSteps\nBake 40 min\n");
+    b.set_tags(4, b"Salad\nTags: Quick, dinner\n");
+    b.set_pictures(3, 2);
+    b
+}
+
+#[test]
+fn tags_filter_the_list() {
+    let mut b = tagged();
+    let names: std::vec::Vec<&str> = (0..b.tag_count).map(|t| b.tag(t)).collect();
+    assert_eq!(names, ["Breakfast", "dinner", "pasta", "quick", "Spicy"]);
+    let shown = |b: &Book| b.shown().collect::<std::vec::Vec<_>>();
+    assert_eq!(shown(&b), [0, 1, 2, 3, 4]);
+    b.tap(Target::Tag(1), 0);
+    assert_eq!(shown(&b), [1, 3, 4]);
+    // Two tags: only recipes that have both.
+    b.tap(Target::Tag(3), 0);
+    assert_eq!(shown(&b), [4]);
+    // The page shows the kept recipes: the first tile opens the salad.
+    assert_eq!(b.tap(Target::Recipe(0), 0), Action::Load(4));
+    b.tap(Target::Tag(3), 0);
+    assert_eq!(shown(&b), [1, 3, 4]);
+    b.tap(Target::All, 0);
+    assert_eq!(shown(&b), [0, 1, 2, 3, 4]);
+    // The chips are on screen; the hidden tag line is not an ingredients row.
+    assert_eq!(hit(&b, chips(&b).items[2].1), Some(Target::Tag(1)));
+    let r = Recipe::parse("Lasagna\nServes 6\nTags: dinner\nIngredients\n- pasta\n");
+    assert_eq!(rows(r).count(), 2);
+    assert_eq!(r.notes().count(), 2);
+}
+
+#[test]
+fn editing_keeps_tags() {
+    let text = "Lasagna\nTags: dinner, pasta\nServes 6\nIngredients\n- pasta\nSteps\nBake 40 min\n";
+    let mut b = cooking(text);
+    b.tap(Target::Edit, 0);
+    assert_eq!(b.tap(Target::Draft(edit::Target::Save), 0), Action::Save);
+    let saved = core::str::from_utf8(b.saved().1).unwrap();
+    assert_eq!(Recipe::parse(saved).tags().collect::<std::vec::Vec<_>>(), ["dinner", "pasta"]);
+}
+
+#[test]
+fn many_tags_page() {
+    let mut b = book(PANCAKES);
+    b.set_tags(0, b"x\nTags: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel, india, juliet, kilo, lima, mike\n");
+    let c = chips(&b);
+    assert!(c.next > 0);
+    assert_eq!(c.items[c.len - 1].0, Target::MoreTags);
+    b.tap(Target::MoreTags, 0);
+    assert_eq!(b.first_tag, c.next);
+    // The last lot wraps back to the first.
+    while b.first_tag != 0 {
+        b.tap(Target::MoreTags, 0);
+    }
+}
+
+#[test]
+fn pictures() {
+    assert!(picture_of(b"Lasagna.txt", b"Lasagna.jpg"));
+    assert!(picture_of(b"Lasagna.txt", b"lasagna_2.JPG"));
+    assert!(picture_of(b"Lasagna.txt", b"Lasagna 12.jpeg"));
+    assert!(!picture_of(b"Lasagna.txt", b"Lasagna_rolls.jpg"));
+    assert!(!picture_of(b"Lasagna.txt", b"Lasagna.txt"));
+    assert!(!picture_of(b"Pasta.txt", b"Pasta_.jpg"));
+    let mut b = tagged();
+    b.open(3, PANCAKES.len());
+    assert_eq!(hit(&b, PICTURES), Some(Target::Pictures));
+    assert_eq!(b.tap(Target::Pictures, 0), Action::Pictures);
+    b.open(0, PANCAKES.len());
+    assert_eq!(hit(&b, PICTURES), None);
+}
+
+#[test]
+fn drags_and_swipes() {
+    let mut b = book(PANCAKES);
+    for i in 0..17 {
+        let mut name = [0u8; 12];
+        let n = format(&mut name, format_args!("R{i}.txt")).len();
+        b.add(&name[..n]);
+    }
+    // 20 recipes: dragging up a row shows two more.
+    let (x, y) = tile(4).center();
+    b.drag(x, y, 0, -60);
+    assert_eq!(b.scroll, 2);
+    b.drag(x, y, 0, -2000);
+    assert_eq!(b.scroll, 12);
+    b.drag_end(x, y, 0, -2000, 0);
+    b.drag(x, y, 0, 100);
+    assert_eq!(b.scroll, 10);
+    b.drag_end(x, y, 0, 100, 0);
+    // A swipe left over the step is Next; right is Back.
+    let mut b = cooking(PANCAKES);
+    let (x, y) = STEP.center();
+    b.drag(x, y, -120, 10);
+    b.drag_end(x, y, -120, 10, 0);
+    assert_eq!(b.step, 1);
+    b.drag(x, y, 120, 10);
+    b.drag_end(x, y, 120, 10, 0);
+    assert_eq!(b.step, 0);
+    // Too short, or mostly down: nothing.
+    b.drag_end(x, y, -40, 0, 0);
+    b.drag_end(x, y, -100, 140, 0);
+    assert_eq!(b.step, 0);
 }
 

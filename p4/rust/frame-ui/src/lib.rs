@@ -12,6 +12,7 @@
 #![no_std]
 
 pub mod screens;
+pub mod touch;
 pub mod widgets;
 
 /// An RGB565 colour.

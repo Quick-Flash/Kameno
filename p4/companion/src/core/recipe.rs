@@ -11,6 +11,8 @@
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recipe {
     pub title: String,
+    /// From its `Tags: a, b` note: the frame's list filters by them.
+    pub tags: Vec<String>,
     pub notes: Vec<String>,
     pub ingredients: Vec<String>,
     pub steps: Vec<String>,
@@ -45,6 +47,11 @@ fn unmarked(line: &str) -> &str {
     }
 }
 
+/// `a, b,c` as its tags.
+fn split_tags(text: &str) -> Vec<String> {
+    text.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect()
+}
+
 /// Non-empty lines of `text`, trimmed.
 fn lines(text: &str) -> Vec<String> {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
@@ -67,6 +74,12 @@ impl Recipe {
             if line.is_empty() {
                 continue;
             }
+            // The first `Tags:` note (a file without headings has no notes).
+            let tags = line.get(..5).filter(|h| h.eq_ignore_ascii_case("tags:")).and_then(|_| line.get(5..));
+            if let Some(tags) = tags.filter(|_| r.tags.is_empty() && (section == Section::Notes || !any_heading)) {
+                r.tags = split_tags(tags);
+                continue;
+            }
             match section {
                 Section::Notes => r.notes.push(line.into()),
                 Section::Ingredients => r.ingredients.push(line.into()),
@@ -76,10 +89,12 @@ impl Recipe {
         r
     }
 
-    /// From the editor's fields: one entry per line of each box.
-    pub fn from_fields(title: &str, notes: &str, ingredients: &str, steps: &str) -> Self {
+    /// From the editor's fields: tags separated by commas, one entry per
+    /// line of each other box.
+    pub fn from_fields(title: &str, tags: &str, notes: &str, ingredients: &str, steps: &str) -> Self {
         Recipe {
             title: title.trim().to_string(),
+            tags: split_tags(tags),
             notes: lines(notes),
             ingredients: lines(ingredients).iter().map(|l| unmarked(l).to_string()).collect(),
             steps: lines(steps).iter().map(|l| unmarked(l).to_string()).collect(),
@@ -89,6 +104,9 @@ impl Recipe {
     /// As a file.
     pub fn text(&self) -> String {
         let mut out = format!("{}\n", self.title);
+        if !self.tags.is_empty() {
+            out += &format!("Tags: {}\n", self.tags.join(", "));
+        }
         for note in &self.notes {
             out += &format!("{note}\n");
         }
@@ -124,6 +142,42 @@ impl Recipe {
     }
 }
 
+/// The file's name without its extension.
+fn stem(file: &str) -> &str {
+    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
+}
+
+/// Whether `picture` is a picture of the recipe in `file`, as the frame
+/// decides: the recipe's name, or it with a number after `_`, ` ` or `-`,
+/// as a JPEG (case ignored).
+pub fn picture_of(file: &str, picture: &str) -> bool {
+    let Some((name, ext)) = picture.rsplit_once('.') else { return false };
+    let base = stem(file);
+    let jpeg = ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg");
+    if !jpeg || name.len() < base.len() || !name.is_char_boundary(base.len()) || !name[..base.len()].eq_ignore_ascii_case(base) {
+        return false;
+    }
+    let rest = &name[base.len()..];
+    rest.is_empty()
+        || rest.strip_prefix(['_', ' ', '-']).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A name for another picture of the recipe in `file`, not one in `taken`
+/// (case ignored): `<name>.jpg`, then `<name>_2.jpg`, ...
+pub fn picture_name(file: &str, taken: &[String]) -> String {
+    let base = stem(file);
+    (1..)
+        .map(|k| if k == 1 { format!("{base}.jpg") } else { format!("{base}_{k}.jpg") })
+        .find(|n| !taken.iter().any(|t| t.eq_ignore_ascii_case(n)))
+        .unwrap_or_default()
+}
+
+/// `picture`'s name once its recipe `old` is renamed to `new` (its number
+/// kept).
+pub fn renamed_picture(old: &str, new: &str, picture: &str) -> String {
+    format!("{}{}", stem(new), picture.get(stem(old).len()..).unwrap_or(""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,11 +198,28 @@ mod tests {
     }
 
     #[test]
+    fn pictures() {
+        assert!(picture_of("Lasagna.txt", "lasagna_2.JPG"));
+        assert!(picture_of("Lasagna.txt", "Lasagna.jpeg"));
+        assert!(!picture_of("Lasagna.txt", "Lasagna_rolls.jpg"));
+        assert!(!picture_of("Pasta.txt", "Pasta_.jpg"));
+        let taken = vec!["Lasagna.jpg".to_string(), "lasagna_2.jpg".to_string()];
+        assert_eq!(picture_name("Lasagna.txt", &taken), "Lasagna_3.jpg");
+        assert_eq!(picture_name("Chili.txt", &taken), "Chili.jpg");
+        assert_eq!(renamed_picture("Lasagna.txt", "Veggie_lasagna.txt", "lasagna_2.jpg"), "Veggie_lasagna_2.jpg");
+    }
+
+    #[test]
     fn from_the_editor() {
-        let r = Recipe::from_fields(" Chili! ", "", "2 cans beans\n\n- 1 onion\n", "1. Brown the onion\nSimmer 20 min");
+        let r = Recipe::from_fields(" Chili! ", "dinner,, spicy ", "", "2 cans beans\n\n- 1 onion\n", "1. Brown the onion\nSimmer 20 min");
+        assert_eq!(r.tags, ["dinner", "spicy"]);
+        assert!(r.text().starts_with("Chili!\nTags: dinner, spicy\n"));
+        assert_eq!(Recipe::parse(&r.text()), r);
         assert_eq!(r.ingredients, ["2 cans beans", "1 onion"]);
         assert_eq!(r.steps, ["Brown the onion", "Simmer 20 min"]);
         assert_eq!(r.file_name(), "Chili.txt");
         assert_eq!(Recipe::parse("Toast\nToast the bread.\n").steps, ["Toast the bread."]);
+        let toast = Recipe::parse("Toast\ntags: quick\nToast the bread.\n");
+        assert_eq!((toast.tags, toast.steps), (vec!["quick".to_string()], vec!["Toast the bread.".to_string()]));
     }
 }

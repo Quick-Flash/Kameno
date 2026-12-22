@@ -7,8 +7,10 @@
 //! [`photo::Crop::auto`]: drag to move it, pinch to zoom, switch fill and
 //! whole, turn it. Each photo keeps its own placement. Send renders each
 //! 1024x600 JPEG from the full photo and uploads it. Below, the photos on
-//! the frame: select some to delete them. Their thumbnails are the ones
-//! this phone kept when it sent them.
+//! the frame: select some to put them in an album (an `.album` file: a
+//! photo can be in many), take them out, or delete them; pick an album to
+//! see only its photos. Their thumbnails are the ones this phone kept when
+//! it sent them.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,7 +26,7 @@ use zgui_ui::prelude::*;
 use super::platform::{self, Picked};
 use super::{State, in_background};
 use crate::core::link::{FileInfo, Link};
-use crate::core::{Frame, http, photo};
+use crate::core::{FileKind, Frame, http, list, photo};
 
 /// The editing window on the phone, CSS px (1024:600).
 const VIEW_W: f32 = 340.0;
@@ -85,6 +87,10 @@ pub struct Photos {
     frame_status: RwSignal<String>,
     /// Changes when a frame photo's thumbnail arrives.
     thumbs: RwSignal<u64>,
+    /// The album files, the one shown, and its photos.
+    albums: RwSignal<Vec<String>>,
+    album: RwSignal<Option<String>>,
+    members: RwSignal<Vec<String>>,
 }
 
 impl Photos {
@@ -100,6 +106,9 @@ impl Photos {
             marked: RwSignal::new(Vec::new()),
             frame_status: RwSignal::new(String::new()),
             thumbs: RwSignal::new(0),
+            albums: RwSignal::new(Vec::new()),
+            album: RwSignal::new(None),
+            members: RwSignal::new(Vec::new()),
         }
     }
 
@@ -109,6 +118,7 @@ impl Photos {
         self.on_frame.set(None);
         self.marked.set(Vec::new());
         self.frame_status.set(String::new());
+        self.album.set(None);
     }
 }
 
@@ -409,7 +419,13 @@ pub fn refresh(p: Photos, frame: Frame) {
         move |result| match result {
             Ok(files) => {
                 p.frame_status.set(String::new());
+                let (albums, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| list::is(&f.name, list::ALBUM));
+                let files: Vec<_> = files.into_iter().filter(|f| FileKind::of(&f.name) == Some(FileKind::Photo)).collect();
                 p.marked.update(|m| m.retain(|name| files.iter().any(|f| &f.name == name)));
+                p.albums.set(albums.into_iter().map(|f| f.name).collect());
+                if p.album.get_untracked().is_some_and(|a| !p.albums.with_untracked(|all| all.contains(&a))) {
+                    p.album.set(None);
+                }
                 fetch_thumbs(p, frame, files.clone());
                 p.on_frame.set(Some(files));
             }
@@ -451,6 +467,167 @@ fn delete_marked(s: State, p: Photos, frame: Frame) {
             }
         },
     );
+}
+
+/// Show only album `file`'s photos (`None`: all of them).
+fn show_album(s: State, p: Photos, frame: Frame, file: Option<String>) {
+    let Some(file) = file else {
+        p.album.set(None);
+        return;
+    };
+    s.sending.set(true);
+    in_background(
+        {
+            let file = file.clone();
+            move || http::list(frame.http(), &file)
+        },
+        move |result| {
+            s.sending.set(false);
+            match result {
+                Ok(photos) => {
+                    p.members.set(photos);
+                    p.album.set(Some(file));
+                }
+                Err(e) => p.frame_status.set(format!("{}: {e}", list::title(&file))),
+            }
+        },
+    );
+}
+
+/// Put the marked photos in album `file` (made when new), or take them
+/// out of it (deleted once empty).
+fn change_album(s: State, p: Photos, frame: Frame, file: String, add: bool) {
+    let marked = p.marked.get_untracked();
+    let known = p.albums.with_untracked(|a| a.contains(&file));
+    s.sending.set(true);
+    in_background(
+        {
+            let file = file.clone();
+            move || {
+                let mut photos = if known { http::list(frame.http(), &file)? } else { Vec::new() };
+                photos.retain(|photo| !marked.iter().any(|m| m.eq_ignore_ascii_case(photo)));
+                if add {
+                    photos.extend(marked);
+                }
+                if photos.is_empty() {
+                    Link::connect(frame.protocol())?.delete(&format!("{FOLDER}/{file}"))?;
+                } else {
+                    let reply = http::upload(frame.http(), "", &file, list::text(&photos).as_bytes(), |_| {})?;
+                    if !reply.ok() {
+                        return Err(reply.body);
+                    }
+                }
+                Ok(photos)
+            }
+        },
+        move |result: Result<Vec<String>, String>| {
+            s.sending.set(false);
+            match result {
+                Ok(photos) => {
+                    let n = p.marked.with_untracked(Vec::len);
+                    let title = list::title(&file);
+                    p.frame_status.set(match (add, n) {
+                        (true, 1) => format!("Put 1 photo in {title}."),
+                        (true, n) => format!("Put {n} photos in {title}."),
+                        (false, 1) => format!("Took 1 photo out of {title}."),
+                        (false, n) => format!("Took {n} photos out of {title}."),
+                    });
+                    p.marked.set(Vec::new());
+                    if p.album.get_untracked().as_ref() == Some(&file) {
+                        p.members.set(photos);
+                    }
+                    refresh(p, frame);
+                }
+                Err(e) => p.frame_status.set(e),
+            }
+        },
+    );
+}
+
+/// The albums: show one's photos, or all.
+#[component]
+fn AlbumChips(photos: Photos) -> impl IntoView {
+    let p = photos;
+    let all = move |_: &mut EventCx<'_, events::Click>| p.album.set(None);
+    view! {
+        if move || p.albums.with(|a| !a.is_empty()) {
+            row(class = "actions") {
+                if move || p.album.get().is_none() {
+                    Button(size = ButtonSize::Sm, on:click = all) {"All photos"}
+                } else {
+                    Button(variant = ButtonVariant::Outline, size = ButtonSize::Sm, on:click = all) {"All photos"}
+                }
+                for file in move || p.albums.get(), key = |f: &String| f.clone() {
+                    AlbumChip(photos = p, file = file)
+                }
+            }
+        }
+    }
+}
+
+// The view's `if` and `for` need closures, even around a single call.
+#[allow(clippy::redundant_closure)]
+#[component]
+fn AlbumChip(photos: Photos, file: String) -> impl IntoView {
+    let s = State::current();
+    let p = photos;
+    let key = RwSignal::new_local(file);
+    let shown = move || p.album.with(|a| key.with(|k| a.as_ref() == Some(k)));
+    let on_click = move |_: &mut EventCx<'_, events::Click>| {
+        if let Some(frame) = s.frame.get_untracked() {
+            show_album(s, p, frame, Some(key.get_untracked()));
+        }
+    };
+    let label = move || key.with(|f| list::title(f).to_string());
+    view! {
+        if move || shown() {
+            Button(size = ButtonSize::Sm, on:click = on_click) {{label}}
+        } else {
+            Button(variant = ButtonVariant::Outline, size = ButtonSize::Sm, on:click = on_click) {{label}}
+        }
+    }
+}
+
+/// With photos selected: put them in an album, or take them out of the one shown.
+#[component]
+fn AlbumActions(photos: Photos) -> impl IntoView {
+    let s = State::current();
+    let p = photos;
+    let busy = Signal::derive_local(move || s.sending.get());
+    // The album shown, or one typed.
+    let name = RwSignal::new_local(String::new());
+    let put = move |_: &mut EventCx<'_, events::Click>| {
+        let Some(frame) = s.frame.get_untracked() else { return };
+        let typed = name.get_untracked();
+        let file = match typed.trim() {
+            "" => p.album.get_untracked(),
+            typed => list::file_name(typed, list::ALBUM).map(|file| p.albums.with_untracked(|a| a.iter().find(|a| a.eq_ignore_ascii_case(&file)).cloned()).unwrap_or(file)),
+        };
+        match file {
+            Some(file) => {
+                name.set(String::new());
+                change_album(s, p, frame, file, true);
+            }
+            None => p.frame_status.set("Name the album with letters or numbers.".into()),
+        }
+    };
+    let take_out = move |_: &mut EventCx<'_, events::Click>| {
+        if let (Some(frame), Some(file)) = (s.frame.get_untracked(), p.album.get_untracked()) {
+            change_album(s, p, frame, file, false);
+        }
+    };
+    view! {
+        if move || p.album.get().is_some() {
+            text(class = "muted") {{move || format!("Leave the name empty for {}.", p.album.get().map(|f| list::title(&f).to_string()).unwrap_or_default())}}
+        }
+        row(class = "actions") {
+            Input(value = name, label = "Album", placeholder = "Family", class = "touch-input grow")
+            Button(variant = ButtonVariant::Outline, disabled = busy, on:click = put) {"Put in album"}
+            if move || p.album.get().is_some() {
+                Button(variant = ButtonVariant::Ghost, disabled = busy, on:click = take_out) {"Take out"}
+            }
+        }
+    }
 }
 
 /// Two-finger geometry, for pinch zoom.
@@ -727,11 +904,21 @@ fn pick_photos(p: Photos) {
 }
 
 /// The photos on the frame, to look through and delete.
+// The view's `if` and `for` need closures, even around a single call.
+#[allow(clippy::redundant_closure)]
 #[component]
 fn OnFrame(photos: Photos) -> impl IntoView {
     let s = State::current();
     let p = photos;
-    let count = move || p.on_frame.with(|f| f.as_ref().map(Vec::len));
+    // All, or the album's.
+    let shown_photos = move || {
+        let all = p.on_frame.get().unwrap_or_default();
+        match p.album.get() {
+            None => all,
+            Some(_) => p.members.with(|m| all.into_iter().filter(|f| m.iter().any(|n| n.eq_ignore_ascii_case(&f.name))).collect()),
+        }
+    };
+    let count = move || p.on_frame.with(Option::is_some).then(|| shown_photos().len());
     let delete = move |_: &mut EventCx<'_, events::Click>| {
         if let Some(frame) = s.frame.get_untracked() {
             delete_marked(s, p, frame);
@@ -777,6 +964,7 @@ fn OnFrame(photos: Photos) -> impl IntoView {
                             }
                         }
                     }
+                    AlbumActions(photos = p)
                 } else {
                     text(class = "muted") {{move || {
                         let status = p.frame_status.get();
@@ -784,13 +972,14 @@ fn OnFrame(photos: Photos) -> impl IntoView {
                             _ if !status.is_empty() => status,
                             None => String::new(),
                             Some(0) => "No photos yet.".into(),
-                            Some(1) => "1 photo. Tap photos to select them.".into(),
-                            Some(n) => format!("{n} photos. Tap photos to select them."),
+                            Some(1) => "1 photo. Tap photos to select them: put them in an album, or delete them.".into(),
+                            Some(n) => format!("{n} photos. Tap photos to select them: put them in an album, or delete them."),
                         }
                     }}}
                 }
+                AlbumChips(photos = p)
                 column(class = "grid") {
-                    for file in move || p.on_frame.get().unwrap_or_default(), key = |f: &FileInfo| f.name.clone() {
+                    for file in move || shown_photos(), key = |f: &FileInfo| f.name.clone() {
                         Tile(photos = p, name = file.name)
                     }
                 }
