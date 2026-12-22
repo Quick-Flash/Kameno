@@ -7,7 +7,7 @@
 use core::fmt::Write;
 
 use crate::fonts::{HUGE, LABEL};
-use crate::{Canvas, Font, rgb};
+use crate::{Canvas, Font, Rect, rgb};
 
 /// A time zone: its name, standard offset from UTC in minutes, and whether
 /// it keeps US daylight saving time.
@@ -141,10 +141,85 @@ fn date_line(t: Time) -> Line {
     line(format_args!("{}, {} {}", day, month, t.day))
 }
 
-/// The time and date in the lower left corner, over a photo.
-pub fn draw(c: &mut Canvas<'_>, t: Time) {
-    shadowed(c, &HUGE, 32, 536, time_line(t).as_str());
-    shadowed(c, &LABEL, 34, 574, date_line(t).as_str());
+/// Where the clock is on the screen: the lower left corner.
+const AREA: Rect = Rect::new(28, 484, 260, 104);
+const AREA_PX: usize = (AREA.w * AREA.h) as usize;
+
+/// One pixel of the clock.
+#[derive(Clone, Copy)]
+struct Dot {
+    /// Its place in `AREA`, row by row.
+    at: u16,
+    /// Grey added, 0 to 63.
+    light: u8,
+    /// How much of the photo stays, 0 to 63.
+    keep: u8,
+}
+
+/// The clock ready to stamp on a photo. Drawing the text takes several
+/// milliseconds, too long for each frame of a slide; stamping touches only
+/// the pixels that change. Large: keep it off the stack.
+pub struct Face {
+    time: Option<Time>,
+    dots: [Dot; AREA_PX],
+    len: usize,
+    scratch: [u16; AREA_PX],
+}
+
+impl Face {
+    /// All zeros, so it can also be made in zeroed memory.
+    pub const EMPTY: Self = Self { time: None, dots: [Dot { at: 0, light: 0, keep: 0 }; AREA_PX], len: 0, scratch: [0; AREA_PX] };
+
+    /// Draw the time and date over a photo.
+    pub fn draw(&mut self, c: &mut Canvas<'_>, t: Time) {
+        if self.time != Some(t) {
+            self.prepare(t);
+        }
+        for dot in self.dots.get(..self.len).unwrap_or(&[]) {
+            let at = i32::from(dot.at);
+            let i = c.index(AREA.x + at % AREA.w, AREA.y + at / AREA.w);
+            if let Some(p) = c.px.get_mut(i) {
+                let (light, keep) = (u32::from(dot.light), u32::from(dot.keep));
+                let old = if keep == 0 { 0 } else { u32::from(*p) };
+                let part = |shift: u32, max: u32| (((old >> shift) & max) * keep + light * max) / 63;
+                *p = (part(11, 31) << 11 | part(5, 63) << 5 | part(0, 31)) as u16;
+            }
+        }
+    }
+
+    /// Over black the text shows the light it adds; over white, that and
+    /// what it lets through.
+    fn prepare(&mut self, t: Time) {
+        self.text(t, 0);
+        for (dot, &p) in self.dots.iter_mut().zip(&self.scratch) {
+            dot.light = green(p);
+        }
+        self.text(t, u16::MAX);
+        self.len = 0;
+        for (at, &p) in self.scratch.iter().enumerate() {
+            if p == u16::MAX && self.dots.get(at).is_some_and(|d| d.light == 0) {
+                continue;
+            }
+            // Never ahead of `at`: the light still to be read stays.
+            let light = self.dots.get(at).map_or(0, |d| d.light);
+            if let Some(dot) = self.dots.get_mut(self.len) {
+                *dot = Dot { at: at as u16, light, keep: green(p).saturating_sub(light) };
+                self.len += 1;
+            }
+        }
+        self.time = Some(t);
+    }
+
+    fn text(&mut self, t: Time, background: u16) {
+        self.scratch.fill(background);
+        let c = &mut Canvas::with_clip_stride(&mut self.scratch, 1024, 600, AREA.w as usize, AREA);
+        shadowed(c, &HUGE, 32, 536, time_line(t).as_str());
+        shadowed(c, &LABEL, 34, 574, date_line(t).as_str());
+    }
+}
+
+fn green(p: u16) -> u8 {
+    ((p >> 5) & 63) as u8
 }
 
 /// White text with a dark edge, readable on any photo.
@@ -157,6 +232,7 @@ fn shadowed(c: &mut Canvas<'_>, font: &Font, x: i32, y: i32, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     const MOUNTAIN: usize = 4;
@@ -211,12 +287,28 @@ mod tests {
     #[test]
     fn snapshot() {
         // Over dark, light and busy.
-        let mut px = [0u16; 1024 * 600];
+        let mut px = std::vec![0u16; 1024 * 600];
         for (i, p) in px.iter_mut().enumerate() {
             let (x, y) = (i % 1024, i / 1024);
             *p = if x < 90 { rgb(250, 250, 250) } else if x < 150 { rgb(20, 40, 30) } else if (x / 6 + y / 6) % 2 == 0 { rgb(200, 180, 90) } else { rgb(60, 110, 170) };
         }
-        draw(&mut Canvas::new(&mut px, 1024, 600), Time { weekday: 3, month: 11, day: 28, hour: 22, minute: 48 });
+        let photo = px.clone();
+        let mut face = std::boxed::Box::new(Face::EMPTY);
+        let t = Time { weekday: 3, month: 11, day: 28, hour: 22, minute: 48 };
+        // The second time replaces the first.
+        face.draw(&mut Canvas::new(&mut std::vec![0; 1024 * 600], 1024, 600), Time { minute: 8, ..t });
+        face.draw(&mut Canvas::new(&mut px, 1024, 600), t);
+
+        // As the text drawn straight on the photo, but for rounding.
+        let mut direct = photo.clone();
+        let c = &mut Canvas::new(&mut direct, 1024, 600);
+        shadowed(c, &HUGE, 32, 536, time_line(t).as_str());
+        shadowed(c, &LABEL, 34, 574, date_line(t).as_str());
+        for (a, b) in px.iter().zip(&direct) {
+            let (a, b) = (crate::expand(*a), crate::expand(*b));
+            assert!(a.0.abs_diff(b.0) <= 25 && a.1.abs_diff(b.1) <= 25 && a.2.abs_diff(b.2) <= 25, "{a:?} {b:?}");
+        }
+        assert!(px != photo);
         crate::snapshot::save("clock", &px, 1024, 600);
     }
 }

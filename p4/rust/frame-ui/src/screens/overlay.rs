@@ -162,6 +162,14 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         chooser(c, ALBUM, "Album", m.album, m.pressed == Some(Target::Album));
     }
 
+    c.round_rect(VOLUME_PANEL, 24, theme::BG_BOTTOM, 255);
+    c.round_rect(PANEL, 24, theme::BG_BOTTOM, 255);
+    sliders(c, m);
+}
+
+/// Only the sliders, over an overlay already drawn: all that changes while
+/// one is dragged.
+pub fn sliders(c: &mut Canvas<'_>, m: &Model<'_>) {
     slider(c, VOLUME_PANEL, m.volume, m.pressed == Some(Target::Volume));
     speaker(c, VOLUME_PANEL.x + VOLUME_PANEL.w / 2, VOLUME_PANEL.bottom() - 34, theme::TEXT, m.volume == 0);
     slider(c, PANEL, m.brightness, m.pressed == Some(Target::Brightness));
@@ -178,9 +186,10 @@ fn chooser(c: &mut Canvas<'_>, r: Rect, what: &str, name: &str, pressed: bool) {
     c.triangle([(x - 7.0, y - 11.0), (x - 7.0, y + 11.0), (x + 7.0, y)], theme::ACCENT);
 }
 
-/// A vertical slider at `percent` in its panel.
+/// A vertical slider at `percent` in its panel, over the last one.
 fn slider(c: &mut Canvas<'_>, panel: Rect, percent: u8, pressed: bool) {
-    c.round_rect(panel, 24, theme::BG_BOTTOM, 255);
+    // Inside the rounded corners, which are blended with the photo.
+    c.fill_rect(panel.inset(18), theme::BG_BOTTOM);
     let track = track(panel);
     let level = track.h * i32::from(percent.min(100)) / 100;
     c.round_rect(track, 4, theme::LINE, 255);
@@ -276,6 +285,7 @@ fn slider_percent(y: i32) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     fn model(music: Music) -> Model<'static> {
@@ -303,6 +313,20 @@ mod tests {
         c.gradient(Rect::new(0, 0, 1024, 600), crate::rgb(120, 160, 200), crate::rgb(200, 150, 90));
         draw(&mut c, &model(Music::Empty));
         crate::snapshot::save("overlay-empty", &px, 1024, 600);
+    }
+
+    /// Moving a slider over a drawn overlay leaves nothing of the old one.
+    #[test]
+    fn sliders_over_old() {
+        let old = Model { volume: 0, brightness: 100, pressed: Some(Target::Volume), ..model(Music::Paused) };
+        let new = Model { volume: 100, brightness: 5, pressed: None, ..old };
+        let (mut a, mut b) = (std::vec![0x5555u16; 1024 * 600], std::vec![0x5555u16; 1024 * 600]);
+        let c = &mut Canvas::new(&mut a, 1024, 600);
+        draw(c, &old);
+        sliders(c, &new);
+        draw(&mut Canvas::new(&mut b, 1024, 600), &new);
+        let wrong = (0..a.len()).find(|&i| a[i] != b[i]).map(|i| (i % 1024, i / 1024, a[i], b[i]));
+        assert_eq!(wrong, None);
     }
 
     #[test]

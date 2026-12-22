@@ -5,6 +5,7 @@
 //! The photo screen: swipes, the slideshow, and the controls a tap shows
 //! over the photo (music, volume, brightness).
 
+use alloc::boxed::Box;
 use core::sync::atomic::Ordering::{Acquire, Relaxed};
 
 use embedded_graphics::mono_font::MonoTextStyle;
@@ -12,7 +13,7 @@ use embedded_graphics::mono_font::ascii::FONT_10X20;
 use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
-use frame_ui::clock::Time;
+use frame_ui::clock::{Face, Time};
 use frame_ui::screens::overlay;
 use log::{info, warn};
 use platform::board::Display;
@@ -38,6 +39,10 @@ struct Movement {
     manual: bool,
 }
 
+/// What a frame buffer holds, apart from the sliders: the picture, its
+/// index and generation, the button pressed, and the music's changes.
+type Drawn = (usize, usize, u32, Option<overlay::Target>, u32);
+
 pub struct Screen {
     /// A recipe's pictures are shown; leaving goes back to it.
     recipe: bool,
@@ -55,7 +60,11 @@ pub struct Screen {
     /// The volume slider under the finger, saved when it lifts.
     volume: Option<u8>,
     controls_drawn: (bool, Option<overlay::Target>, u8, u32, u8),
+    /// The buffers with the controls drawn, by address: dragging a slider
+    /// then redraws only the sliders.
+    buffers: [Option<(usize, Drawn)>; 3],
     clock_drawn: Option<Time>,
+    clock_face: Box<Face>,
     /// Photo generation last drawn (`u32::MAX`: none yet).
     drawn_generation: u32,
     drawn_position: (i32, bool),
@@ -94,7 +103,10 @@ impl Screen {
             press: None,
             volume: None,
             controls_drawn: (false, None, 0, 0, 0),
+            buffers: [None; 3],
             clock_drawn: None,
+            // SAFETY: a face of zeros is `Face::EMPTY`.
+            clock_face: unsafe { Box::<Face>::new_zeroed().assume_init() },
             drawn_generation: u32::MAX,
             drawn_position: (0, false),
             movement: Movement::default(),
@@ -104,6 +116,7 @@ impl Screen {
     /// Another screen comes or goes: draw afresh.
     pub fn reset(&mut self) {
         self.drawn_generation = u32::MAX;
+        self.buffers = [None; 3];
         self.gesture = Gesture::new();
         self.movement.frames = 0;
         self.controls_touch = false;
@@ -213,7 +226,8 @@ impl Screen {
             .load(Relaxed)
             .max(1)
             * 1000;
-        if touch_x.is_some() || self.gesture.active() {
+        // The slideshow waits while the controls are up.
+        if touch_x.is_some() || self.gesture.active() || self.controls_until.is_some() {
             self.last_input_ms = now_ms;
         } else if now_ms.wrapping_sub(self.last_input_ms) > slide_ms && has.1 {
             self.gesture.auto_next();
@@ -257,6 +271,10 @@ impl Screen {
             }
             Outcome::None => {}
         }
+        // A swipe puts the controls away: too much to draw on each frame.
+        if self.gesture.dx != 0 {
+            self.controls_until = None;
+        }
 
         let overlay_now = (
             self.controls_until.is_some(),
@@ -290,16 +308,34 @@ impl Screen {
             let start = platform::now_us();
             {
                 let mut fb = display.back_buffer();
-                let view = GALLERY.lock(|g| View::of(&g.borrow()));
+                let (view, index) = GALLERY.lock(|g| {
+                    let g = g.borrow();
+                    (View::of(&g), g.index)
+                });
                 if view.current.is_none() {
                     fb.fill(0);
                 }
                 let ptr = fb.as_mut_ptr();
+                let button = self.press.filter(|t| !matches!(t, overlay::Target::Brightness | overlay::Target::Volume));
+                let content = view.current.filter(|_| overlay_now.0).map(|picture| (ptr as usize, (picture, index, generation, button, overlay_now.3)));
+                let sliders_only = content.is_some() && self.buffers.contains(&content);
+                if !sliders_only {
+                    // Forget what this buffer held; take its place, or a free one.
+                    for b in &mut self.buffers {
+                        if b.is_some_and(|(at, _)| at == ptr as usize) {
+                            *b = None;
+                        }
+                    }
+                    if let Some(free) = self.buffers.iter_mut().find(|b| b.is_none()) {
+                        *free = content;
+                    }
+                }
                 // The photos are stored turned, like the screen: a drag
                 // to the right moves them left there, and the previous
                 // photo comes in from the stored right.
                 let stored = View { prev: view.next, current: view.current, next: view.prev };
                 let drew = match self.dma.as_mut() {
+                    _ if sliders_only => true,
                     Some(dma) => {
                         crate::viewer::compose(ptr, stored, -position.0, dma, &mut self.rect).await
                     }
@@ -315,7 +351,7 @@ impl Screen {
                 }
                 // The photo's number and name only with the controls
                 // (or when there is no photo to show).
-                if position.1 && (overlay_now.0 || !drew) {
+                if position.1 && !sliders_only && (overlay_now.0 || !drew) {
                     crate::photo::CAPTION.lock(|c| {
                         let _ =
                             Text::new(c.borrow().as_str(), Point::new(16, 600 - 16), TEXT)
@@ -323,7 +359,7 @@ impl Screen {
                     });
                 }
                 if let Some(time) = clock.filter(|_| drew) {
-                    frame_ui::clock::draw(&mut super::canvas(&mut fb), time);
+                    self.clock_face.draw(&mut super::canvas(&mut fb), time);
                 }
                 if overlay_now.0 {
                     // Copied out: drawing takes milliseconds, too long
@@ -351,7 +387,12 @@ impl Screen {
                         albums,
                         pressed: self.press,
                     };
-                    overlay::draw(&mut super::canvas(&mut fb), &model);
+                    let canvas = &mut super::canvas(&mut fb);
+                    if sliders_only {
+                        overlay::sliders(canvas, &model);
+                    } else {
+                        overlay::draw(canvas, &model);
+                    }
                 }
             }
             let render_us = platform::now_us().wrapping_sub(start) as u32;
