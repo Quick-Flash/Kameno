@@ -18,6 +18,8 @@ pub const SAMPLE_RATE: u32 = 22050;
 const SAMPLES_PER_TICK: u32 = 183;
 const SFX: usize = 0x3200;
 const MUSIC: usize = 0x3100;
+/// Samples mixed at a time.
+const RUN_MAX: usize = 128;
 
 #[derive(Clone, Copy, Default)]
 struct Note {
@@ -280,26 +282,36 @@ impl Audio {
                 cached_sfx[index] = Some(sfx);
             }
         }
-        for sample in out.iter_mut() {
-            if self.pattern.is_some() && self.fade_step != 0.0 {
-                self.music_volume = (self.music_volume + self.fade_step).clamp(0.0, 1.0);
-                if self.fade_step < 0.0 && self.music_volume <= 0.0 {
-                    self.stop_music();
-                    self.fade_step = 0.0;
-                }
-            }
-            let mut mix = 0.0;
-            for (index, channel) in self.channels.iter_mut().enumerate() {
-                let gain = if channel.from_music {
-                    self.music_volume
-                } else {
-                    1.0
-                };
-                mix += channel.step(params[index], &notes[index]) * gain;
-            }
-            *sample = (mix * 0.25 * 32767.0).clamp(-32767.0, 32767.0) as i16;
+        let mut out = out;
+        while !out.is_empty() {
+            let mut run = out.len().min(RUN_MAX);
             if self.pattern.is_some() {
-                self.music_sample += 1;
+                if self.fade_step != 0.0 {
+                    // The volume changes with every sample.
+                    run = 1;
+                    self.music_volume = (self.music_volume + self.fade_step).clamp(0.0, 1.0);
+                    if self.fade_step < 0.0 && self.music_volume <= 0.0 {
+                        self.stop_music();
+                        self.fade_step = 0.0;
+                    } else if self.fade_step > 0.0 && self.music_volume >= 1.0 {
+                        self.fade_step = 0.0;
+                    }
+                }
+                run = run.min(self.pattern_length.saturating_sub(self.music_sample).max(1) as usize);
+            }
+            let mut mix = [0.0; RUN_MAX];
+            let mix = &mut mix[..run];
+            for (index, channel) in self.channels.iter_mut().enumerate() {
+                let gain = if channel.from_music { self.music_volume } else { 1.0 };
+                channel.add(params[index], &notes[index], gain, mix);
+            }
+            let (samples, rest) = out.split_at_mut(run);
+            for (sample, mix) in samples.iter_mut().zip(mix) {
+                *sample = (*mix * 0.25 * 32767.0).clamp(-32767.0, 32767.0) as i16;
+            }
+            out = rest;
+            if self.pattern.is_some() {
+                self.music_sample += run as u32;
                 if self.music_sample >= self.pattern_length {
                     self.next_pattern(memory);
                     for index in 0..4 {
@@ -349,34 +361,69 @@ impl FloorApprox for f32 {
 }
 
 impl Channel {
-    /// The next sample of this channel, in [-1, 1].
-    fn step(&mut self, params: SfxParams, notes: &[Note; 32]) -> f32 {
-        if self.sfx.is_none() {
-            return 0.0;
-        }
-        let SfxParams {
-            note_length,
-            loop_start,
-            loop_end,
-        } = params;
-        if self.sample >= note_length {
-            self.sample = 0;
-            self.previous = notes[self.note];
-            self.note += 1;
-            if loop_end > loop_start && self.note >= loop_end && !self.released {
-                self.note = loop_start;
+    /// Add the next samples of this channel, each in [-1, 1] times `gain`.
+    fn add(&mut self, params: SfxParams, notes: &[Note; 32], gain: f32, mut mix: &mut [f32]) {
+        let SfxParams { note_length, loop_start, loop_end } = params;
+        while self.sfx.is_some() && !mix.is_empty() {
+            if self.sample >= note_length {
+                self.sample = 0;
+                self.previous = notes[self.note];
+                self.note += 1;
+                if loop_end > loop_start && self.note >= loop_end && !self.released {
+                    self.note = loop_start;
+                }
+                if self.note >= self.end || self.note >= 32 {
+                    self.sfx = None;
+                    return;
+                }
             }
-            if self.note >= self.end || self.note >= 32 {
-                self.sfx = None;
-                return 0.0;
+            let note = notes[self.note];
+            let left = note_length.saturating_sub(self.sample).max(1) as usize;
+            let (run, rest) = mix.split_at_mut(left.min(mix.len()));
+            mix = rest;
+            if note.volume == 0.0 {
+                self.sample += run.len() as u32;
+            } else if note.effect != 0 || note.waveform >= 6 {
+                for mix in run {
+                    *mix += self.step(note, notes, note_length) * gain;
+                }
+            } else {
+                self.sample += run.len() as u32;
+                self.tune(f32::from(note.pitch));
+                match note.waveform {
+                    0 => self.play(note.volume, gain, run, triangle),
+                    1 => self.play(note.volume, gain, run, tilted_saw),
+                    2 => self.play(note.volume, gain, run, saw),
+                    3 => self.play(note.volume, gain, run, square),
+                    4 => self.play(note.volume, gain, run, pulse),
+                    _ => self.play(note.volume, gain, run, organ),
+                }
             }
         }
-        let note = notes[self.note];
+    }
+
+    /// Add samples of a steady note.
+    #[inline(always)]
+    fn play(&mut self, volume: f32, gain: f32, run: &mut [f32], wave: impl Fn(f32) -> f32) {
+        let (mut phase, increment) = (self.phase, self.increment);
+        for mix in run {
+            phase = fraction_nonnegative(phase + increment);
+            *mix += wave(phase) * volume * 0.5 * gain;
+        }
+        self.phase = phase;
+    }
+
+    fn tune(&mut self, pitch: f32) {
+        if pitch != self.pitch || self.increment == 0.0 {
+            self.pitch = pitch;
+            self.increment = frequency(pitch) / SAMPLE_RATE as f32;
+        }
+    }
+
+    /// The next sample of a note, in [-1, 1].
+    fn step(&mut self, note: Note, notes: &[Note; 32], note_length: u32) -> f32 {
         let sample = self.sample;
         self.sample += 1;
-        if note.volume == 0.0 {
-            return 0.0;
-        }
         // Only pitch/envelope effects and waveform 7 use note progress.
         // The other common effects avoid a divide on every sample.
         let progress = if (1..=5).contains(&note.effect) || note.waveform == 7 {
@@ -404,40 +451,18 @@ impl Channel {
             }
             _ => {}
         }
-        if pitch != self.pitch || self.increment == 0.0 {
-            self.pitch = pitch;
-            self.increment = frequency(pitch) / SAMPLE_RATE as f32;
-        }
+        self.tune(pitch);
         let increment = self.increment;
         let previous_phase = self.phase;
         self.phase = fraction_nonnegative(self.phase + increment);
         let t = self.phase;
         let wave = match note.waveform {
             0 => triangle(t),
-            1 => {
-                // Tilted saw: rises for 7/8 of the period.
-                if t < 0.875 {
-                    t / 0.875 * 2.0 - 1.0
-                } else {
-                    (1.0 - t) / 0.125 * 2.0 - 1.0
-                }
-            }
-            2 => t * 2.0 - 1.0,
-            3 => {
-                if t < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
-            4 => {
-                if t < 0.3125 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
-            5 => (triangle(t) + triangle(fraction_nonnegative(t * 2.0)) * 0.5) * 0.66,
+            1 => tilted_saw(t),
+            2 => saw(t),
+            3 => square(t),
+            4 => pulse(t),
+            5 => organ(t),
             6 => {
                 // Noise: a new random level each oscillator period.
                 if self.phase < previous_phase || self.noise_value == 0.0 {
@@ -469,4 +494,29 @@ fn triangle(t: f32) -> f32 {
     } else {
         3.0 - t * 4.0
     }
+}
+
+/// Rises for 7/8 of the period.
+fn tilted_saw(t: f32) -> f32 {
+    if t < 0.875 {
+        t / 0.875 * 2.0 - 1.0
+    } else {
+        (1.0 - t) / 0.125 * 2.0 - 1.0
+    }
+}
+
+fn saw(t: f32) -> f32 {
+    t * 2.0 - 1.0
+}
+
+fn square(t: f32) -> f32 {
+    if t < 0.5 { 1.0 } else { -1.0 }
+}
+
+fn pulse(t: f32) -> f32 {
+    if t < 0.3125 { 1.0 } else { -1.0 }
+}
+
+fn organ(t: f32) -> f32 {
+    (triangle(t) + triangle(fraction_nonnegative(t * 2.0)) * 0.5) * 0.66
 }
