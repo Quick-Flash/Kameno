@@ -36,6 +36,7 @@ pub struct Tramps {
     pub link_data: u32,
     pub shared_load: [[u32; 2]; super::LOAD_KINDS],
     pub shared_store: [[u32; 2]; super::STORE_WIDTHS],
+    pub push_check: u32,
     pub loop_check: u32,
     pub dispatch: u32,
     pub load: [[u32; 2]; super::LOAD_KINDS],
@@ -1222,6 +1223,40 @@ impl<'a> Translator<'a> {
         self.slow_call(self.tramps.store[width][usize::from(seq)], true);
     }
 
+    /// Shared routine for a push: T2 = nonzero if any word from offset T1
+    /// up to offset T0 of internal work RAM (at most 32 words) holds
+    /// translated code. Keeps T1.
+    #[inline(never)]
+    #[unsafe(link_section = ".text.jit_shared_routines")]
+    pub fn push_check_routine(&mut self) {
+        let two = self.asm.label();
+        self.asm.section = Section::Hot;
+        // The bits from the first word up, and the bitmap index of each end.
+        self.asm.emit(lw(A0, S0, off::IW_BITMAP));
+        self.asm.emit(srli(A2, T1, 7));
+        self.asm.emit(sh2add(T2, A2, A0));
+        self.asm.emit(lw(T2, T2, 0));
+        self.asm.emit(srli(A1, T1, 2));
+        self.asm.emit(srl(T2, T2, A1));
+        self.asm.emit(srli(A1, T0, 7));
+        self.asm.branch(Cond::Ne, A1, A2, two);
+        // One bitmap word: shift out the bits after the last.
+        self.asm.emit(sub(A1, T0, T1));
+        self.asm.emit(srli(A1, A1, 2));
+        self.asm.emit(xori(A1, A1, -1));
+        self.asm.emit(sll(T2, T2, A1));
+        self.asm.emit(jalr(ZERO, RA, 0));
+        // Two: and the second's bits up to the last.
+        self.asm.bind(two);
+        self.asm.emit(sh2add(A1, A1, A0));
+        self.asm.emit(lw(A1, A1, 0));
+        self.asm.emit(srli(T0, T0, 2));
+        self.asm.emit(xori(T0, T0, -1));
+        self.asm.emit(sll(A1, A1, T0));
+        self.asm.emit(or(T2, T2, A1));
+        self.asm.emit(jalr(ZERO, RA, 0));
+    }
+
     /// Branch to `hit` if the word at offset T1 of a work RAM area holds
     /// translated code (word bitmap).
     fn word_check(&mut self, bitmap: i32, hit: Label) {
@@ -1800,8 +1835,9 @@ impl<'a> Translator<'a> {
         }
         // Lowest address; the whole range must sit in one 32 KiB mirror of
         // internal work RAM, else the interpreter runs the instruction. So
-        // must a push when any page from its first up holds translated code
-        // (stacks sit above code, so one shift checks the whole range).
+        // must a push over translated code. Stacks mostly sit above code, so
+        // one shift rules that out: no page from the first up holds any.
+        // Else check the words (Pokemon runs its flash routines on the stack).
         let interp = self.cold_exit(self.insn_pending, insn.pc, Exit::Interp, self.prev_seq);
         let low = if pop { 0 } else { -4 * count as i32 };
         self.asm.emit(addi(A0, sp, low));
@@ -1817,7 +1853,16 @@ impl<'a> Translator<'a> {
             self.asm.emit(lw(T2, S0, off::IW_PAGES));
             self.asm.emit(srli(T0, T1, 10));
             self.asm.emit(srl(T2, T2, T0));
+            let resume = self.asm.label();
+            self.asm.section = Section::Cold;
+            let check = self.asm.here();
+            self.asm.emit(addi(T0, T1, 4 * (count as i32 - 1)));
+            self.asm.far(RA, RA, self.tramps.push_check);
             self.asm.branch(Cond::Ne, T2, ZERO, interp);
+            self.asm.jump(resume);
+            self.asm.section = Section::Hot;
+            self.asm.branch(Cond::Ne, T2, ZERO, check);
+            self.asm.bind(resume);
         }
         self.asm.emit(add(T1, T1, T3));
         for (index, &reg) in regs.iter().enumerate() {

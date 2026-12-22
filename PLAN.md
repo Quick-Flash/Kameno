@@ -118,6 +118,12 @@ Ways to keep token use down:
       sound gap. Waits on the user's choice (`HUMAN-QUEUE.md`).
 - [ ] BLE over the C6 link: gamepads, and setting the frame up from a phone
       (stubs in `platform-p4/src/gamepad.rs`; USB controllers are done).
+      The C6 has Bluetooth LE only: Xbox Series pads can work, probably also
+      later Xbox One and Stadia pads and some 8BitDo ones. Switch Pro,
+      Joy-Con, PS4 and PS5 pads use Bluetooth Classic and never will; for
+      those, a USB adapter (such as 8BitDo's, untested) that shows up as a
+      wired pad. Needs pairing, a pairing screen and a check of the input lag
+      beside Wi-Fi; the button setup screen carries over.
 - [ ] `[lead]` Why two of the three 7B panels (e8:f6:0a:ec:22:62,
       e8:f6:0a:ec:20:68) take no DCS command over DSI. The picture is turned
       in software, so nothing depends on it. What was tried and what is

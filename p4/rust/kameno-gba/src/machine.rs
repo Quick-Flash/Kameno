@@ -651,12 +651,24 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     }
 
     fn advance_timers(&mut self) {
+        self.count_timers();
+        self.update_next_timer();
+    }
+
+    /// Bring the timers up to now; `update_next_timer` must follow.
+    fn count_timers(&mut self) {
         // Read the clock without folding `ticks`: this can run in the middle
         // of a batch, whose budget counts `ticks`.
         let now = self.now();
         let before = self.timers_at;
         let elapsed = now - before;
         self.timers_at = now;
+        if now < self.next_overflow {
+            for timer in &mut self.timers {
+                timer.count(elapsed);
+            }
+            return;
+        }
         let mut overflows = 0;
         let mut refill = 0;
         for (index, timer) in self.timers.iter_mut().enumerate() {
@@ -691,7 +703,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             }
             self.refresh_dma();
         }
-        self.update_next_timer();
     }
 
     fn update_key_irq(&mut self) {
@@ -1023,6 +1034,19 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
 
     /// Write IE (0x200), IF (0x202) or IME (0x208).
     #[inline(always)]
+    fn read_save(&mut self, addr: Addr) -> u8 {
+        // Games only poll a busy flash chip: pass the wait at once, up to
+        // the next event, instead of running the polling loop.
+        let now = self.now();
+        let ready = self.save.busy_until().min(self.next_event());
+        if ready > now {
+            self.ticks += (ready - now) as u32;
+            // More time than an idle loop's iteration takes went by.
+            self.effects = self.effects.wrapping_add(1);
+        }
+        self.save.read(addr as u16, self.now())
+    }
+
     fn write_irq_register(&mut self, offset: u32, value: u16) {
         match offset {
             0x200 => self.enabled_irq = value & INTERRUPTS,
@@ -1034,10 +1058,10 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
 
     fn write_io(&mut self, address: Addr, value: u16) {
         let offset = address & 0x3fe;
-        // Writes that can start DMA, move the next timer event, change bus
-        // timing or halt end the batch. Graphics and sound registers cannot,
-        // and `run_batch` looks for interrupts itself.
-        if matches!(offset, 0x0b0..=0x0de | 0x100..=0x10e | 0x132 | 0x204 | 0x300) {
+        // Writes that can start DMA, change bus timing or halt end the batch
+        // (timers below, if their next event moves closer). Graphics and
+        // sound registers cannot, and `run_batch` looks for interrupts itself.
+        if matches!(offset, 0x0b0..=0x0de | 0x132 | 0x204 | 0x300) {
             self.batch_break = true;
         }
         match offset {
@@ -1131,14 +1155,22 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 self.refresh_dma_channel(channel);
             }
             0x100..=0x10e => {
-                self.advance_timers();
                 let index = ((offset - 0x100) / 4) as usize;
+                if offset & 2 == 0 && !self.timers[index].enabled() {
+                    self.timers[index].set_reload(value);
+                    return;
+                }
+                let next_timer = self.next_timer;
+                self.count_timers();
                 if offset & 2 == 0 {
                     self.timers[index].set_reload(value);
                 } else {
                     self.timers[index].set_control(index, value);
                 }
                 self.update_next_timer();
+                if self.next_timer < next_timer || self.dma_active != 0 {
+                    self.batch_break = true;
+                }
             }
             0x132 => {
                 self.key_control = value & 0xc3ff;
@@ -1470,7 +1502,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                     .copied()
                     .unwrap_or_else(|| ((addr >> 1) >> (8 * (addr & 1))) as u8),
             },
-            14 | 15 => self.save.read(addr as u16),
+            14 | 15 => self.read_save(addr),
             _ => 0,
         }
     }
@@ -1483,7 +1515,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                 self.effects = self.effects.wrapping_add(1);
                 self.save.eeprom_read(self.now())
             }
-            14 | 15 => u16::from(self.save.read(addr as u16)) * 0x0101,
+            14 | 15 => u16::from(self.read_save(addr)) * 0x0101,
             2 => self.ewram.read_16(addr),
             3 => self.iwram.read_16(addr),
             8..=13 => {
@@ -1522,7 +1554,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                 }
                 u32::from(self.read_16(address)) | (u32::from(self.read_16(address + 2)) << 16)
             }
-            14 | 15 => u32::from(self.save.read(addr as u16)) * 0x0101_0101,
+            14 | 15 => u32::from(self.read_save(addr)) * 0x0101_0101,
             _ => u32::from(self.read_16(address)) | (u32::from(self.read_16(address + 2)) << 16),
         }
     }
@@ -1550,7 +1582,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                 );
             }
             5..=7 => self.video.write_8(addr, value),
-            14 | 15 => self.save.write(addr as u16, value),
+            14 | 15 => self.save.write(addr as u16, value, self.now()),
             _ => {}
         }
     }
@@ -1568,9 +1600,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                     rtc.write(addr & ROM_MASK & !1, value);
                 }
             }
-            14 | 15 => self
-                .save
-                .write(addr as u16, (value >> (8 * (addr & 1))) as u8),
+            14 | 15 => self.save.write(addr as u16, (value >> (8 * (addr & 1))) as u8, self.now()),
             _ => self.default_write_16(addr & !1, value),
         }
     }
@@ -1578,8 +1608,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
     #[inline(never)]
     fn write_32(&mut self, addr: Addr, value: u32) {
         if matches!(addr >> 24, 14 | 15) {
-            self.save
-                .write(addr as u16, (value >> (8 * (addr & 3))) as u8);
+            self.save.write(addr as u16, (value >> (8 * (addr & 3))) as u8, self.now());
         } else {
             let addr = addr & !3;
             self.write_16(addr, value as u16);
@@ -1828,6 +1857,48 @@ mod tests {
             machine.cpu.gpr[0], 0,
             "the IRQ must precede the next guest instruction"
         );
+    }
+
+    /// Code on the stack (Pokemon's flash routines) must not send every
+    /// push to the interpreter, but a push over that code must be seen.
+    #[cfg(feature = "jit")]
+    #[test]
+    fn pushes_beside_translated_code_stay_translated() {
+        const CODE: u32 = 0x0300_7e40;
+        const CODE_WORD: u32 = 0x4738_3501; // add r5, #1; bx r7
+        let mut rom = [0; 0x100 / 4];
+        rom[0] = 0xbc0f_b40f; // push {r0-r3}; pop {r0-r3}
+        rom[1] = 0x4730_3401; // add r4, #1; bx r6
+        rom[2] = 0xe7fa; // b 0
+        let make = |sp| {
+            let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+            let cpu = &mut machine.cpu;
+            cpu.cpsr.set(0x3f);
+            cpu.gpr = [0; 15];
+            cpu.gpr[2] = CODE_WORD;
+            cpu.gpr[6] = CODE | 1;
+            cpu.gpr[7] = GAMEPAK + 9;
+            cpu.gpr[13] = sp;
+            cpu.pc = GAMEPAK;
+            cpu.reload_pipeline16();
+            cpu.bus.ticks = 0;
+            cpu.bus.iwram.write_32(CODE, CODE_WORD);
+            machine
+        };
+        // Below the code, across two bitmap words, right under it, over it.
+        for (sp, over) in [(CODE - 0x20, false), (CODE - 0x38, false), (CODE, false), (CODE + 8, true)] {
+            let (mut jit, mut interpreter) = (make(sp), make(sp));
+            jit.enable_jit(Box::new(crate::jit::code::HeapCode::new(1 << 20, crate::jit::emu::CODE_BASE)));
+            jit.set_jit_exact(true);
+            for _ in 0..200 {
+                jit.run(501);
+                interpreter.run(501);
+                assert_eq!((jit.cycles(), jit.registers()), (interpreter.cycles(), interpreter.registers()), "sp {sp:#x}");
+            }
+            assert!(jit.registers()[5] > 1000);
+            let share = jit.work().interpreted as f32 / interpreter.work().interpreted as f32;
+            assert!(if over { share > 0.1 } else { share < 0.01 }, "sp {sp:#x}: {share}");
+        }
     }
 
     /// Without a BIOS image the interrupt stub runs in one go: the same

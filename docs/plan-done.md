@@ -745,3 +745,16 @@ inlined into that task, whose frame held two 17 KiB cart ROMs, 36 KiB in all,
 under the PNG decoder's 23 KiB. Now the ROM is on the heap and the loader is
 its own function: frame 17 KiB, deepest use of core 0's stack 45 of 51 KiB (it
 needed 62). 24 cart starts in a row, on both cores; before, the second failed.
+
+GBA lag while and after saving. Emerald runs its flash-chip routine from the
+stack. The translator sent every push to the interpreter when a page near it
+held translated code, so from the first save on 600 instructions a frame were
+interpreted (15 before), until the game was restarted. Such a push now checks
+the exact words (`push_check_routine`). The save itself, on the frame, went
+from 32 to 15 ms a frame (budget 16.7), no sound gaps, also with the card
+being written: timer writes no longer end the batch unless the next event
+moves closer (Emerald starts and stops a timer for each byte), and the flash
+chip is busy after a write as on a cartridge (650 cycles a byte, 30,000 an
+erase, as in mGBA), a wait that is skipped at the first poll. While busy it
+returns a status byte: bit 5 set there makes the game report damaged backup
+memory. The save file is byte-identical to before.

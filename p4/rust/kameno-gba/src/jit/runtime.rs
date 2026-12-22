@@ -512,6 +512,12 @@ impl Runtime {
                 self.tramps.shared_store[width][seq] = base;
             }
         }
+        self.tramps.push_check = self.exec(self.next);
+        let mut t = Translator::new(guest, self.tramps);
+        t.push_check_routine();
+        t.finish_routine(self.tramps.push_check, &mut words).expect("routine fits");
+        self.code.write(self.next, &words);
+        self.next += words.len() * 4;
         self.code.publish(self.tramp_end, self.next - self.tramp_end);
         self.shared_end = self.next;
         self.shared_timing = Some(*guest.timing());

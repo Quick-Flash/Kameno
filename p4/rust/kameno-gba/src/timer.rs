@@ -18,7 +18,7 @@ impl Timer {
         [0, 6, 8, 10][usize::from(self.control & 3)]
     }
 
-    fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.control & 0x80 != 0
     }
 
@@ -86,6 +86,16 @@ impl Timer {
         }
         let shift = self.prescaler_shift();
         Some((1 << shift) - ((self.phase + cycles) & ((1 << shift) - 1)))
+    }
+
+    /// Advance by master cycles in which no timer overflows.
+    pub(crate) fn count(&mut self, cycles: u64) {
+        if self.enabled() && !self.cascades() {
+            let shift = self.prescaler_shift();
+            let total = self.phase + cycles;
+            self.phase = total & ((1 << shift) - 1);
+            self.counter = self.counter.wrapping_add((total >> shift) as u16);
+        }
     }
 
     /// Advance by host-independent master cycles and preceding timer overflows.

@@ -66,6 +66,12 @@ enum FlashState {
     SelectBank,
 }
 
+/// Cycles the flash chip is busy after programming a byte and after an
+/// erase (as in mGBA). Games poll for the end; without the wait they would
+/// write several times more bytes a frame than on a real cartridge.
+const PROGRAM_CYCLES: u64 = 650;
+const ERASE_CYCLES: u64 = 30_000;
+
 pub(crate) struct Save {
     kind: SaveType,
     bytes: Box<[u8]>,
@@ -73,6 +79,8 @@ pub(crate) struct Save {
     ids: bool,
     bank: u8,
     state: FlashState,
+    /// The flash chip is busy until this cycle.
+    busy_until: u64,
     eeprom: Option<Eeprom>,
     eeprom_selected: bool,
     eeprom_at: u64,
@@ -87,6 +95,7 @@ impl Save {
             ids: false,
             bank: 0,
             state: FlashState::default(),
+            busy_until: 0,
             eeprom: match kind {
                 SaveType::EepromAuto | SaveType::Eeprom512 => {
                     Some(Eeprom::new(EepromSize::Bytes512))
@@ -126,6 +135,7 @@ impl Save {
         self.ids = false;
         self.bank = 0;
         self.state = FlashState::Idle;
+        self.busy_until = 0;
         true
     }
 
@@ -186,7 +196,18 @@ impl Save {
         }
     }
 
-    pub(crate) fn read(&self, addr: u16) -> u8 {
+    /// The cycle the flash chip is done at (past: it is idle).
+    pub(crate) fn busy_until(&self) -> u64 {
+        self.busy_until
+    }
+
+    /// The byte at `addr`, or the flash chip's status while it is busy:
+    /// bit 7 is the inverse of the data's ("not done yet") and bit 5 is
+    /// clear (set, it tells the game that the chip failed).
+    pub(crate) fn read(&self, addr: u16, now: u64) -> u8 {
+        if now < self.busy_until {
+            return !self.bytes[self.offset(addr)] & 0x80;
+        }
         match (self.kind, self.ids, addr) {
             (
                 SaveType::None | SaveType::EepromAuto | SaveType::Eeprom512 | SaveType::Eeprom8K,
@@ -209,11 +230,11 @@ impl Save {
         }
     }
 
-    pub(crate) fn write(&mut self, addr: u16, value: u8) {
+    pub(crate) fn write(&mut self, addr: u16, value: u8, now: u64) {
         match self.kind {
             SaveType::None | SaveType::EepromAuto | SaveType::Eeprom512 | SaveType::Eeprom8K => {}
             SaveType::Sram => self.write_byte(addr, value),
-            SaveType::Flash64 | SaveType::Flash128 => self.write_flash(addr, value),
+            SaveType::Flash64 | SaveType::Flash128 => self.write_flash(addr, value, now),
         }
     }
 
@@ -224,11 +245,12 @@ impl Save {
         *byte = value;
     }
 
-    fn write_flash(&mut self, addr: u16, value: u8) {
+    fn write_flash(&mut self, addr: u16, value: u8, now: u64) {
         use FlashState::*;
         self.state = match (self.state, addr, value) {
             (Program, _, _) => {
                 self.write_byte(addr, value);
+                self.busy_until = now + PROGRAM_CYCLES;
                 Idle
             }
             (SelectBank, 0, bank @ 0..=1) if self.kind == SaveType::Flash128 => {
@@ -248,11 +270,13 @@ impl Save {
             (EraseUnlock, 0x2aaa, 0x55) => EraseCommand,
             (EraseCommand, 0x5555, 0x10) => {
                 self.dirty |= erase(&mut self.bytes);
+                self.busy_until = now + ERASE_CYCLES;
                 Idle
             }
             (EraseCommand, addr, 0x30) => {
                 let start = self.offset(addr & 0xf000);
                 self.dirty |= erase(&mut self.bytes[start..start + 0x1000]);
+                self.busy_until = now + ERASE_CYCLES;
                 Idle
             }
             (_, _, 0xf0) => {
@@ -275,41 +299,56 @@ mod tests {
     use super::*;
 
     fn command(save: &mut Save, addr: u16, value: u8) {
-        save.write(0x5555, 0xaa);
-        save.write(0x2aaa, 0x55);
-        save.write(addr, value);
+        save.write(0x5555, 0xaa, 0);
+        save.write(0x2aaa, 0x55, 0);
+        save.write(addr, value, 0);
     }
 
     #[test]
     fn flash_program_bank_erase_and_round_trip() {
         let mut save = Save::new(SaveType::Flash128);
-        assert_eq!(save.read(0x0123), 0xff);
+        assert_eq!(save.read(0x0123, u64::MAX), 0xff);
         command(&mut save, 0x5555, 0x90);
-        assert_eq!((save.read(0), save.read(1)), (0x62, 0x13));
-        save.write(0x5555, 0xf0);
+        assert_eq!((save.read(0, u64::MAX), save.read(1, u64::MAX)), (0x62, 0x13));
+        save.write(0x5555, 0xf0, 0);
 
         command(&mut save, 0x5555, 0xa0);
-        save.write(0x0123, 0x55);
+        save.write(0x0123, 0x55, 0);
         command(&mut save, 0x5555, 0xb0);
-        save.write(0, 1);
-        assert_eq!(save.read(0x0123), 0xff);
+        save.write(0, 1, 0);
+        assert_eq!(save.read(0x0123, u64::MAX), 0xff);
         command(&mut save, 0x5555, 0xa0);
-        save.write(0x0123, 0x22);
+        save.write(0x0123, 0x22, 0);
         assert!(save.is_dirty());
 
         let mut resumed = Save::new(SaveType::Flash128);
         assert!(!resumed.load(&[0]));
         assert!(resumed.load(save.bytes()));
         assert!(!resumed.is_dirty());
-        assert_eq!(resumed.read(0x0123), 0x55);
+        assert_eq!(resumed.read(0x0123, u64::MAX), 0x55);
         command(&mut resumed, 0x5555, 0xb0);
-        resumed.write(0, 1);
-        assert_eq!(resumed.read(0x0123), 0x22);
+        resumed.write(0, 1, 0);
+        assert_eq!(resumed.read(0x0123, u64::MAX), 0x22);
         command(&mut resumed, 0x5555, 0x80);
         command(&mut resumed, 0x0123, 0x30);
-        assert_eq!(resumed.read(0x0123), 0xff);
+        assert_eq!(resumed.read(0x0123, u64::MAX), 0xff);
         command(&mut resumed, 0x5555, 0xb0);
-        resumed.write(0, 0);
-        assert_eq!(resumed.read(0x0123), 0x55);
+        resumed.write(0, 0, 0);
+        assert_eq!(resumed.read(0x0123, u64::MAX), 0x55);
+    }
+
+    #[test]
+    fn flash_reads_busy_after_programming_and_erasing() {
+        let mut save = Save::new(SaveType::Flash128);
+        command(&mut save, 0x5555, 0xa0);
+        save.write(0x0123, 0x55, 1000);
+        assert_eq!(save.read(0x0123, 1000 + PROGRAM_CYCLES - 1), 0x80);
+        assert_eq!(save.read(0x0123, 1000 + PROGRAM_CYCLES), 0x55);
+        command(&mut save, 0x5555, 0x80);
+        save.write(0x5555, 0xaa, 0);
+        save.write(0x2aaa, 0x55, 0);
+        save.write(0x0000, 0x30, 5000);
+        assert_eq!(save.read(0x0123, 5000 + ERASE_CYCLES - 1), 0x00);
+        assert_eq!(save.read(0x0123, 5000 + ERASE_CYCLES), 0xff);
     }
 }
