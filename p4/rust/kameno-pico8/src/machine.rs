@@ -44,7 +44,7 @@ const REPEAT_RATE: u8 = 4;
 
 pub struct Machine {
     pub mem: Box<[u8; 0x10000]>,
-    rom: Box<[u8; ROM_SIZE]>,
+    rom: Box<[u8]>,
     /// Held buttons per player (bit per button), now and repeat state.
     buttons: [u8; 8],
     held_frames: [[u8; 8]; 8],
@@ -65,7 +65,7 @@ impl Machine {
         mem[..ROM_SIZE].copy_from_slice(&cart.rom);
         let mut machine = Machine {
             mem,
-            rom: Box::new(cart.rom),
+            rom: cart.rom.clone(),
             buttons: [0; 8],
             held_frames: [[0; 8]; 8],
             pressed: [0; 8],

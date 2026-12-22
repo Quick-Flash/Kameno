@@ -100,6 +100,13 @@ pub fn benchmark_buttons(frame: u32) -> u16 {
     })
 }
 
+/// Parse a cart and run its top level. Never inlined: its stack frame (the
+/// PNG decoder's) would become part of the emulator task's, for every system.
+#[inline(never)]
+fn load(rom: &[u8]) -> Result<Result<Box<Player>, alloc::string::String>, kameno_pico8::CartError> {
+    Ok(Player::new(&Cart::load(rom)?).map(Box::new))
+}
+
 /// Start a cart and run it until another game replaces it.
 pub async fn run(
     rom: PsramBuf,
@@ -113,10 +120,7 @@ pub async fn run(
     // Parsing the cart and running its top level recurse like a frame does,
     // and the cart is large: both happen on the deep-stack lane.
     let started = offload::run_on(&offload::DEEP, move || {
-        let started = match Cart::load(rom.as_slice()) {
-            Ok(cart) => Ok(Player::new(&cart).map(Box::new)),
-            Err(error) => Err(error),
-        };
+        let started = load(rom.as_slice());
         drop(rom);
         Exclusive(started)
     })

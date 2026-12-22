@@ -738,3 +738,10 @@ device itself. `hid-gamepad` has the formats: HID by report descriptor, Switch
 Pro (handshake, then report 0x30), Xbox 360 and Xbox One. Tested on the frame
 with a PowerA wired Switch pad (20d6:a713), also during a GBA battle: no
 gaps. The Switch Pro and Xbox paths have only host tests with made-up reports.
+
+PICO-8 crash. Starting a `.p8.png` cart overflowed core 0's stack whenever the
+emulator task happened to run there (core 1's is larger): the cart loader was
+inlined into that task, whose frame held two 17 KiB cart ROMs, 36 KiB in all,
+under the PNG decoder's 23 KiB. Now the ROM is on the heap and the loader is
+its own function: frame 17 KiB, deepest use of core 0's stack 45 of 51 KiB (it
+needed 62). 24 cart starts in a row, on both cores; before, the second failed.

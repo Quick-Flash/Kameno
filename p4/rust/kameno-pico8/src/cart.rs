@@ -8,6 +8,8 @@
 //! The formats follow the PICO-8 manual's description of the cartridge
 //! layout and the published notes on its compressed code formats.
 
+use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 
 /// Bytes of cartridge data below the code: sprites, map, flags, music, sfx.
@@ -25,8 +27,9 @@ const SFX: usize = 0x3200;
 
 /// A loaded cartridge.
 pub struct Cart {
-    /// Cartridge data as it appears at the start of PICO-8 memory.
-    pub rom: [u8; ROM_SIZE],
+    /// Cartridge data as it appears at the start of PICO-8 memory:
+    /// [`ROM_SIZE`] bytes, on the heap, as stacks here are short.
+    pub rom: Box<[u8]>,
     /// Lua source, in P8SCII.
     pub code: Vec<u8>,
 }
@@ -43,7 +46,7 @@ pub enum CartError {
 impl Cart {
     /// A cart with no data or code.
     pub fn empty() -> Self {
-        Cart { rom: [0; ROM_SIZE], code: Vec::new() }
+        Cart { rom: vec![0; ROM_SIZE].into(), code: Vec::new() }
     }
 
     /// Load a cartridge from either file format, detected by content.
@@ -58,7 +61,7 @@ impl Cart {
     /// The `.p8` text format: `__lua__`, `__gfx__`, `__gff__`, `__map__`,
     /// `__sfx__` and `__music__` sections.
     pub fn from_p8(text: &str) -> Result<Self, CartError> {
-        let mut cart = Cart { rom: [0; ROM_SIZE], code: Vec::new() };
+        let mut cart = Cart { rom: vec![0; ROM_SIZE].into(), code: Vec::new() };
         let mut section = "";
         let mut row = 0usize;
         for line in text.lines() {
@@ -129,8 +132,7 @@ impl Cart {
         if image.len() < IMAGE_SIZE {
             return Err(CartError::ImageTooSmall);
         }
-        let mut rom = [0; ROM_SIZE];
-        rom.copy_from_slice(&image[..ROM_SIZE]);
+        let rom = image[..ROM_SIZE].into();
         let code = decompress_code(&image[ROM_SIZE..])?;
         Ok(Cart { rom, code })
     }
