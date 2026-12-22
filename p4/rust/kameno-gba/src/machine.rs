@@ -5,7 +5,8 @@
 use alloc::boxed::Box;
 
 use crate::arm7tdmi::{
-    Arm7tdmiCore,
+    Arm7tdmiCore, CpuMode, CpuState,
+    exception::IRQ_STUB_RETURN,
     memory::{Addr, BusIO, MemoryAccess, MemoryInterface},
 };
 use crate::audio::Audio;
@@ -30,6 +31,9 @@ const INTERRUPTS: u16 = 0x3fff;
 
 /// Minimal guest IRQ trampoline for high-level BIOS mode. The game supplies
 /// the ARM callback address at the top of mirrored internal work RAM.
+///
+/// The CPU core runs it in one go where it can (`irq_through_stub` and
+/// `return_through_stub`, which must match it).
 fn firmware_irq_byte(address: u32) -> u8 {
     const IRQ: [u32; 6] = [
         0xe92d_500f, // push {r0-r3,r12,lr}
@@ -46,6 +50,9 @@ fn firmware_irq_byte(address: u32) -> u8 {
     };
     (word >> ((address & 3) * 8)) as u8
 }
+
+/// More than either half of the stub takes with its stack in work RAM.
+const STUB_CYCLES: u64 = 32;
 
 // Quarter-wave 1.14 fixed-point sine for the BIOS affine services.
 const SINE_1_14: [i32; 65] = [
@@ -385,12 +392,13 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
     }
 
     /// Execute instructions until the next scheduled event, without the
-    /// per-instruction DMA, interrupt and halt checks. I/O writes that may
-    /// start DMA, raise or unmask an interrupt, or halt end the batch.
+    /// per-instruction DMA and halt checks. I/O writes that may start DMA
+    /// or halt end the batch, and so does an interrupt the CPU can take.
     #[inline]
-    fn run_batch<const WAITING_IRQ: bool>(&mut self, end: u64) {
+    fn run_batch(&mut self, end: u64) {
         let bus = &mut self.cpu.bus;
         bus.sync_clock();
+        bus.batch_break = false;
         // Count in 32 bits in the loop; events are never far apart.
         let budget = bus
             .next_event()
@@ -399,16 +407,50 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             .min(u64::from(u32::MAX)) as u32;
         while self.cpu.bus.ticks < budget
             && !self.cpu.bus.batch_break
-            && (!WAITING_IRQ || self.cpu.cpsr.irq_disabled())
+            && !(self.cpu.bus.irq_waiting() && !self.cpu.cpsr.irq_disabled())
         {
             #[cfg(feature = "jit")]
             if self.jit.is_some() && self.jit_try(budget) {
+                continue;
+            }
+            if self.leave_irq_stub(budget) {
                 continue;
             }
             self.cpu.bus.work.interpreted = self.cpu.bus.work.interpreted.wrapping_add(1);
             self.cpu.step();
         }
         self.cpu.bus.sync_clock();
+    }
+
+    /// Take an interrupt. Without a BIOS image, run its stub up to the
+    /// game's handler natively, unless an event is due inside it.
+    fn take_irq(&mut self, end: u64) {
+        if self.cpu.cpsr.irq_disabled() {
+            return;
+        }
+        let bus = &self.cpu.bus;
+        let left = bus.next_event().min(end).saturating_sub(bus.now());
+        if bus.bios.is_none() && left >= STUB_CYCLES && self.cpu.banks.gpr_banked_r13[CpuMode::Irq.bank_index()] >> 24 == 3 {
+            self.cpu.irq_through_stub();
+        } else {
+            self.cpu.irq();
+        }
+    }
+
+    /// The end of the interrupt stub, natively, if the CPU is there and no
+    /// event is due inside it.
+    fn leave_irq_stub(&mut self, budget: u32) -> bool {
+        let cpu = &mut self.cpu;
+        if cpu.get_next_pc() != IRQ_STUB_RETURN
+            || cpu.bus.bios.is_some()
+            || cpu.cpsr.state() != CpuState::ARM
+            || cpu.gpr[13] >> 24 != 3
+            || u64::from(budget - cpu.bus.ticks) < STUB_CYCLES
+        {
+            return false;
+        }
+        cpu.return_through_stub();
+        true
     }
 
     /// Run until the start of VBlank or the caller's cycle budget. One CPU
@@ -433,24 +475,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
                     self.cpu.bus.halted = false;
                 }
                 if self.cpu.bus.irq_master {
-                    self.cpu.irq();
+                    self.take_irq(end);
                 }
             }
             if self.cpu.bus.halted {
                 self.cpu.bus.sync_clock();
                 self.cpu.bus.cycles = self.cpu.bus.next_event().min(end);
             } else if !self.advance_idle_branch(end) {
-                self.cpu.bus.batch_break = false;
-                self.cpu.step();
-                if !self.cpu.bus.batch_break {
-                    if pending && self.cpu.bus.irq_master {
-                        // An IRQ handler can execute many instructions before
-                        // acknowledging IF. Stop as soon as CPSR permits entry.
-                        self.run_batch::<true>(end);
-                    } else {
-                        self.run_batch::<false>(end);
-                    }
-                }
+                self.run_batch(end);
                 if self.cpu.bus.loop_branch {
                     self.cpu.bus.loop_branch = false;
                     self.skip_idle_loop(end);
@@ -992,9 +1024,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     fn write_io(&mut self, address: Addr, value: u16) {
         let offset = address & 0x3fe;
         // Writes that can start DMA, move the next timer event, change bus
-        // timing, raise or unmask an interrupt, or halt end the batch.
-        // Graphics and sound registers cannot.
-        // (IE, IF and IME: only if one can be taken now, see below.)
+        // timing or halt end the batch. Graphics and sound registers cannot,
+        // and `run_batch` looks for interrupts itself.
         if matches!(offset, 0x0b0..=0x0de | 0x100..=0x10e | 0x132 | 0x204 | 0x300) {
             self.batch_break = true;
         }
@@ -1102,14 +1133,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 self.key_control = value & 0xc3ff;
                 self.update_key_irq();
             }
-            0x200 => {
-                self.enabled_irq = value & INTERRUPTS;
-                self.batch_break |= self.irq_waiting();
-            }
-            0x202 => {
-                self.irq_flags &= !value;
-                self.batch_break |= self.irq_waiting();
-            }
+            0x200 => self.enabled_irq = value & INTERRUPTS,
+            0x202 => self.irq_flags &= !value,
             0x204 => {
                 self.wait_control = value & 0x5fff;
                 let timing = access_timing(self.wait_control);
@@ -1120,10 +1145,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 }
                 self.timing = timing;
             }
-            0x208 => {
-                self.irq_master = value & 1 != 0;
-                self.batch_break |= self.irq_waiting();
-            }
+            0x208 => self.irq_master = value & 1 != 0,
             0x300 => {
                 self.post_boot |= value & 1;
                 self.halted = true;
@@ -1797,6 +1819,56 @@ mod tests {
             machine.cpu.gpr[0], 0,
             "the IRQ must precede the next guest instruction"
         );
+    }
+
+    /// Without a BIOS image the interrupt stub runs in one go: the same
+    /// state at every cycle count as stepping through the same code.
+    #[test]
+    fn native_irq_stub_matches_its_instructions() {
+        let mut bios = Box::new([0; BIOS_SIZE]);
+        for (addr, byte) in bios.iter_mut().enumerate() {
+            *byte = firmware_irq_byte(addr as u32);
+        }
+        // Counts in r4 (Thumb); an HBlank interrupt handler counts in r5.
+        let mut rom = [0; 0x100 / 4];
+        rom[0] = 0x3401_3401; // add r4, #1 (twice)
+        rom[1] = 0xe7fc_3401; // add r4, #1; b 0
+        rom[0x80 / 4..0x80 / 4 + 5].copy_from_slice(&[
+            0xe285_5001, // add r5, r5, #1
+            0xe280_0c02, // add r0, r0, #0x200
+            0xe3a0_1002, // mov r1, #2
+            0xe1c0_10b2, // strh r1, [r0, #2]
+            0xe12f_ff1e, // bx lr
+        ]);
+        let make = |boot| {
+            let mut machine = GameBoyAdvance::new(rom, boot).unwrap();
+            let cpu = &mut machine.cpu;
+            cpu.cpsr.set(0x3f);
+            cpu.banks.gpr_banked_r13[CpuMode::Irq.bank_index()] = 0x0300_7fa0;
+            cpu.gpr = [0; 15];
+            cpu.gpr[13] = 0x0300_7f00;
+            cpu.pc = GAMEPAK;
+            cpu.reload_pipeline16();
+            cpu.bus.ticks = 0;
+            cpu.bus.iwram.write_32(0x0300_7ffc, GAMEPAK + 0x80);
+            cpu.bus.video.dispstat.write(1 << 4);
+            cpu.bus.enabled_irq = 2;
+            cpu.bus.irq_master = true;
+            machine
+        };
+        let (mut native, mut stepped) = (make(Boot::Cartridge), make(Boot::Bios(bios)));
+        for slice in 0..20_000 {
+            let budget = 1 + slice * 7 % 97;
+            assert!(native.run(budget) == stepped.run(budget));
+            let state = |machine: &GameBoyAdvance<_>| {
+                let cpu = &machine.cpu;
+                (machine.cycles(), cpu.gpr, cpu.pc, cpu.cpsr.get(), cpu.spsr.get(), cpu.bus.effects)
+            };
+            assert_eq!(state(&native), state(&stepped), "slice {slice}");
+            assert_eq!(native.cpu.next_fetch_access() as u8, stepped.cpu.next_fetch_access() as u8);
+        }
+        assert!(native.cpu.gpr[5] > 500);
+        assert!(native.work().interpreted < stepped.work().interpreted);
     }
 
     #[test]

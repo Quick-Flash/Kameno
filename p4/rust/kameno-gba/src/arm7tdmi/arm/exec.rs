@@ -140,7 +140,7 @@ impl<I: MemoryInterface> Arm7tdmiCore<I> {
         }
     }
 
-    fn transfer_spsr_mode(&mut self) {
+    pub(crate) fn transfer_spsr_mode(&mut self) {
         let spsr = self.spsr;
         // If SPSR has an invalid mode field (e.g., SYS/USR mode where SPSR is
         // unpredictable and may be zero-initialised), skip the restore entirely.

@@ -212,7 +212,9 @@ unsafe extern "C" fn helper_store<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *
         _ => bus.store_32(addr, value, access),
     }
     sync_out(bus, ctx);
-    let status = u32::from(bus.batch_break || bus.code.pending());
+    // The write may let a waiting interrupt in (I/O registers).
+    let irq = bus.irq_waiting() && ctx.control & 0x80 == 0;
+    let status = u32::from(bus.batch_break || irq || bus.code.pending());
     ctx.status |= status;
     u64::from(status)
 }
@@ -258,8 +260,8 @@ unsafe extern "C" fn helper_psr<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *mu
     ctx.set_cpsr_flags(cpu.cpsr.get());
     ctx.control = cpu.cpsr.get() & 0x0fff_ffff;
     // An interrupt that waited for this is taken now.
-    cpu.bus.batch_break |= !cpu.cpsr.irq_disabled() && cpu.bus.irq_waiting();
-    u64::from(cpu.bus.batch_break || cpu.cpsr.state() != state)
+    let irq = cpu.bus.irq_waiting() && !cpu.cpsr.irq_disabled();
+    u64::from(irq || cpu.cpsr.state() != state)
 }
 
 unsafe extern "C" fn helper_shift(ctx: *mut JitCtx, val: u32, amount: u32, kind: u32) -> u64 {

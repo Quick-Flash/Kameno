@@ -719,11 +719,11 @@ on USB alone never sleeps; under 2.5 V counts as no reading.
   Host: 8000 frames and an in-game save give the interpreter's pictures and
   save file.
 
-GBA battle start, sound gaps (partly fixed). Emerald's battle swirl takes an
-interrupt on all 228 lines. Handlers now stay in translated code: MRS/MSR are
-translated, and IE/IF/IME writes end a batch only if an interrupt can be
-taken. Same battle on the frame: 36 gaps, 566 ms silent -> 30 gaps, 269 ms.
-Still open: a swirl frame takes about 25 ms (21 ms without drawing) and the
-budget is 16.7 ms. It retires 3.7 M instructions against 1.35 M normally;
-most of the extra is the run loop around each interrupt, not translated code.
-Next: count instructions per stage of `GameBoyAdvance::run`.
+GBA battle start, sound gaps. Emerald's battle swirl takes an interrupt on
+all 228 lines, and each one left translated code about ten times: 25 ms a
+frame, budget 16.7 ms. Now MRS/MSR are translated; the BIOS interrupt stub
+runs natively in one go, with the same cycles (a test compares it with its
+instructions); a batch ends only for an interrupt the CPU can take. Swirl
+frames: 24.7 -> 17.4 ms on average, which the audio buffer covers. Same battle
+on the frame: 36 gaps, 566 ms silent -> 0 to 2 short gaps in three runs, when
+the battle scene loads (one 33 ms frame, mostly first-time translation).
