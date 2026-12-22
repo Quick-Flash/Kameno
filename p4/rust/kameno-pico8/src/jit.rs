@@ -30,7 +30,7 @@ use crate::compile::{Function, MULTI, Op, Reg, Site};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
 use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, SCREEN, SPRITE_FLAGS};
-use crate::value::{CellId, Heap, Layout, StrId, TableId, Value, tag};
+use crate::value::{CellId, Heap, Layout, SPREAD, StrId, TableId, Value, tag};
 use crate::vm::Frame;
 
 /// What generated code works with besides the frame's registers.
@@ -686,7 +686,7 @@ impl<'a> Translator<'a> {
         self.asm.branch(Cond::Ne, T0, ZERO, fail);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(name);
-        self.seen_key(seen, missing, fail);
+        self.find_key(seen, T5, missing, fail);
         self.load_at(missing);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(fail);
@@ -746,7 +746,7 @@ impl<'a> Translator<'a> {
         self.address();
         self.asm.jump(old);
         self.asm.bind(name);
-        self.seen_key(seen, fail, fail);
+        self.find_key(seen, T5, fail, fail);
         self.address();
         self.put_at(fail);
         self.asm.bind(fail);
@@ -763,9 +763,59 @@ impl<'a> Translator<'a> {
     }
 
     /// T1 = where the table at T4 has the key T2 and T3 among its values,
-    /// and T2 = those.
-    fn seen_key(&mut self, seen: u32, absent: Label, unknown: Label) {
+    /// and T2 = those. Numbers are looked for as `Keys::find` does: tables
+    /// used as maps get new ones all the time. Others must have been seen.
+    /// Changes `index`.
+    fn find_key(&mut self, seen: u32, index: rv::Reg, absent: Label, unknown: Label) {
         let layout = self.layout;
+        let (other, few, probe, next) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        let (scan, found, end) = (self.asm.label(), self.asm.label(), self.asm.label());
+        self.asm.branch(Cond::Ne, T2, A2, other);
+        self.asm.emit(rv::lw(index, T4, layout.table_keys));
+        self.asm.emit(rv::lw(T0, index, layout.keys_index + layout.vec_len));
+        self.asm.emit(rv::lw(T2, index, layout.keys_list + layout.vec_ptr));
+        self.asm.branch(Cond::Eq, T0, ZERO, few);
+        self.asm.li(T6, SPREAD);
+        self.asm.emit(rv::mul(T1, T3, T6));
+        self.asm.emit(rv::mulhu(T6, T3, T6));
+        self.asm.emit(rv::xor(T1, T1, T6));
+        self.asm.emit(rv::lw(index, index, layout.keys_index + layout.vec_ptr));
+        self.asm.emit(rv::addi(T0, T0, -1));
+        // T6 = the address after the key's, in both searches.
+        self.asm.bind(probe);
+        self.asm.emit(rv::and(T1, T1, T0));
+        self.asm.emit(rv::slli(T6, T1, 2));
+        self.asm.emit(rv::add(T6, T6, index));
+        self.asm.emit(rv::lw(T6, T6, 0));
+        self.asm.branch(Cond::Eq, T6, ZERO, absent);
+        self.asm.emit(rv::slli(T6, T6, 3));
+        self.asm.emit(rv::add(T6, T6, T2));
+        self.asm.emit(rv::lw(SPARE, T6, -4));
+        self.asm.branch(Cond::Ne, SPARE, T3, next);
+        self.asm.emit(rv::lw(SPARE, T6, -8));
+        self.asm.branch(Cond::Eq, SPARE, A2, found);
+        self.asm.bind(next);
+        self.asm.emit(rv::addi(T1, T1, 1));
+        self.asm.jump(probe);
+        self.asm.bind(few);
+        self.asm.emit(rv::lw(T0, index, layout.keys_list + layout.vec_len));
+        self.asm.emit(rv::slli(T0, T0, 3));
+        self.asm.emit(rv::add(T0, T0, T2));
+        self.asm.emit(rv::addi(T6, T2, 0));
+        self.asm.bind(scan);
+        self.asm.branch(Cond::Eq, T6, T0, absent);
+        self.asm.emit(rv::addi(T6, T6, 8));
+        self.asm.emit(rv::lw(SPARE, T6, -4));
+        self.asm.branch(Cond::Ne, SPARE, T3, scan);
+        self.asm.emit(rv::lw(SPARE, T6, -8));
+        self.asm.branch(Cond::Ne, SPARE, A2, scan);
+        self.asm.bind(found);
+        self.asm.emit(rv::sub(T1, T6, T2));
+        self.asm.emit(rv::srai(T1, T1, 3));
+        self.asm.emit(rv::addi(T1, T1, -1));
+        self.asm.emit(rv::lw(T2, T4, layout.table_values + layout.vec_ptr));
+        self.asm.jump(end);
+        self.asm.bind(other);
         self.asm.emit(rv::lw(T0, T4, layout.table_keys_id));
         self.seen(T0, seen);
         for (part, wanted) in [(offset_of!(Seen, keys), T0), (offset_of!(Seen, key), T3), (offset_of!(Seen, tag), T2)] {
@@ -776,6 +826,7 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::lw(T0, T4, layout.table_values + layout.vec_len));
         self.asm.emit(rv::lw(T2, T4, layout.table_values + layout.vec_ptr));
         self.asm.branch(Cond::Geu, T1, T0, absent);
+        self.asm.bind(end);
     }
 
     /// T1 = the address of item T1 of those at T2.
@@ -1535,8 +1586,8 @@ impl<'a> Translator<'a> {
         self.asm.li(T3, 0);
         self.asm.jump(items);
         self.asm.bind(number);
-        self.array_index(fail);
-        self.asm.branch(Cond::Geu, T1, length, fail);
+        self.array_index(keys);
+        self.asm.branch(Cond::Geu, T1, length, keys);
         self.asm.emit(rv::addi(T3, T1, 1));
         self.asm.bind(items);
         self.asm.emit(rv::lw(T2, T4, layout.table_array + layout.vec_ptr));
@@ -1558,9 +1609,9 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::sw(T0, slot, 8));
         self.asm.emit(rv::sw(T1, slot, 12));
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
-        // The key was a name, or the items are done.
+        // The key is not in the array, or the items are done.
         self.asm.bind(keys);
-        self.seen_key(seen, fail, fail);
+        self.find_key(seen, length, fail, fail);
         self.asm.emit(rv::addi(T3, T1, 1));
         let go = self.asm.label();
         self.asm.jump(go);

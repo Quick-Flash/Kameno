@@ -432,6 +432,30 @@ fn appending_beside_other_keys() {
     assert_eq!(output, "3 5405091 3 567 7\n9 8 [nil] 1 7 [nil] [nil] 80[nil]\n".repeat(3));
 }
 
+/// Tables as maps: numbers of every kind beside other keys, with few and
+/// with many, while more are added and some taken away.
+#[test]
+fn numbers_as_keys() {
+    let output = run(
+        "r='' function s(t,k,v) t[k]=v end function g(t,k) return t[k] end\n\
+         for n=1,60,7 do local t={} t.x=5 t[true]=6 local bad=0\n\
+         for i=1,n do local k=i*37.25-300\n\
+         if (g(t,k)!=nil) bad+=1\n\
+         s(t,k,i) if (g(t,k)!=i) bad+=1\n\
+         s(t,k,i+1) if (g(t,k)!=i+1) bad+=1 end\n\
+         for i=1,n,3 do s(t,i*37.25-300,nil) end\n\
+         local c=0 for i=1,n do local v=g(t,i*37.25-300) if (v) c+=1 if (v!=i+1) bad+=1 end\n\
+         for i=1,n,3 do s(t,i*37.25-300,-i) if (g(t,i*37.25-300)!=-i) bad+=1 end\n\
+         local e=0 for k,v in pairs(t) do e+=1 end\n\
+         r=r..n..' '..bad..' '..c..' '..e..' '..t.x..tostr(t[true])..tostr(g(t,3))..'\\n' end",
+    );
+    let mut expected = String::new();
+    for n in (1..=60).step_by(7) {
+        expected += &format!("{n} 0 {} {} 56[nil]\n", n - (n + 2) / 3, n + 2);
+    }
+    assert_eq!(output, expected);
+}
+
 /// Pixels at the edges of the screen and the clip, with every other state
 /// that counts.
 #[test]

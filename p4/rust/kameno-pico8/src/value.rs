@@ -141,11 +141,14 @@ impl Value {
     }
 }
 
+/// The factor of [`spread`].
+pub const SPREAD: u32 = 0x9e37_79b1;
+
 /// Mix a 32-bit key into both halves of a hash: the hash table takes its
 /// position from the low bits and its tag from the high ones, of 32 bits on
 /// the frame and of 64 elsewhere.
 const fn spread(key: u32) -> u64 {
-    let product = key as u64 * 0x9e37_79b1;
+    let product = key as u64 * SPREAD as u64;
     let mixed = (product >> 32) as u32 ^ product as u32;
     (mixed as u64) << 32 | mixed as u64
 }
@@ -175,8 +178,10 @@ struct Keys {
     /// Different for every list there ever was.
     id: u32,
     keys: Vec<Value>,
-    /// Finds a key's position, for more than [`FEW_KEYS`].
-    index: HashTable<u32>,
+    /// Finds a key's position, for more than [`FEW_KEYS`]: positions plus 1,
+    /// each at its key's hash or in the next free place after it, 0 where
+    /// there is none. At most half full. Generated code reads it too.
+    index: Vec<u32>,
     /// Where `__index` is.
     index_at: Cell<u32>,
     /// Whether a [`Hint`] says that a key is not here: with another one a
@@ -204,7 +209,7 @@ impl Keys {
         Keys {
             id: new_id(),
             keys: Vec::new(),
-            index: HashTable::new(),
+            index: Vec::new(),
             index_at: Cell::new(UNKNOWN),
             missed: Cell::new(false),
             numbered: 0,
@@ -234,23 +239,35 @@ impl Keys {
         if self.keys.len() <= FEW_KEYS {
             return self.keys.iter().position(|k| k.raw_eq(key));
         }
-        self.index
-            .find(key.key_hash(), |&i| self.keys[i as usize].raw_eq(key))
-            .map(|&i| i as usize)
+        let mut slot = key.key_hash() as usize;
+        loop {
+            let i = (self.index[slot & (self.index.len() - 1)] as usize).checked_sub(1)?;
+            if self.keys[i].raw_eq(key) {
+                return Some(i);
+            }
+            slot += 1;
+        }
     }
 
     fn push(&mut self, key: Value) {
         self.numbered |= u32::from(array_index(&key).is_some());
         self.keys.push(key);
-        let keys = &self.keys;
-        let hash = |&i: &u32| keys[i as usize].key_hash();
-        let first = match keys.len() - 1 {
-            FEW_KEYS => 0,
-            last if last > FEW_KEYS => last,
-            _ => return,
-        };
-        for i in first as u32..keys.len() as u32 {
-            self.index.insert_unique(hash(&i), i, hash);
+        let count = self.keys.len();
+        if count <= FEW_KEYS {
+            return;
+        }
+        let mut first = count - 1;
+        if count * 2 > self.index.len() {
+            self.index = alloc::vec![0; (count * 2).next_power_of_two()];
+            first = 0;
+        }
+        let mask = self.index.len() - 1;
+        for i in first..count {
+            let mut slot = self.keys[i].key_hash() as usize & mask;
+            while self.index[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.index[slot] = i as u32 + 1;
         }
     }
 
@@ -319,6 +336,7 @@ pub struct Layout {
     pub keys_numbered: i32,
     /// The keys themselves.
     pub keys_list: i32,
+    pub keys_index: i32,
     pub text_size: usize,
     /// Where a string's bytes are, and how many.
     pub text_ptr: i32,
@@ -426,6 +444,7 @@ impl Layout {
             keys_id: keys_at as i32 + offset_of!(Keys, id) as i32,
             keys_numbered: keys_at as i32 + offset_of!(Keys, numbered) as i32,
             keys_list: keys_at as i32 + offset_of!(Keys, keys) as i32,
+            keys_index: keys_at as i32 + offset_of!(Keys, index) as i32,
             text_size: size_of::<Text>(),
             text_ptr: offset_of!(Text, bytes) as i32 + bytes_at[0],
             text_len: offset_of!(Text, bytes) as i32 + bytes_at[1],

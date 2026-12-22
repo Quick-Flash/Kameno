@@ -641,16 +641,13 @@ impl Vm {
     /// Tell generated code where a table has a key that is not in code.
     #[cfg(feature = "jit")]
     pub(crate) fn remember(&mut self, object: Value, index: Value) {
-        let (tag, word) = match index {
-            Value::Str(name) => (tag::STR, name.word()),
-            Value::Num(number) => (tag::NUM, number.0 as u32),
-            _ => return,
-        };
-        if let Value::Table(t) = object
+        // Generated code looks for numbers itself.
+        if let Value::Str(name) = index
+            && let Value::Table(t) = object
             && let Some(jit) = &mut self.jit
         {
             let (keys, at) = self.heap.table(t).place(index);
-            jit.remember(keys, tag, word, at);
+            jit.remember(keys, tag::STR, name.word(), at);
         }
     }
 
