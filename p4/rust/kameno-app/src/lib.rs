@@ -45,6 +45,7 @@ mod games;
 mod update;
 mod upload;
 mod viewer;
+mod weather;
 mod wifi;
 
 use embassy_executor::Spawner;

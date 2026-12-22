@@ -212,6 +212,7 @@ async fn wifi_task() {
                     crate::start_tcp_protocol(spawner);
                     crate::task_stats::spawn(spawner, "upload_wifi", upload_task(false).unwrap());
                     crate::task_stats::spawn(spawner, "clock", crate::clock::keep_set().unwrap());
+                    crate::task_stats::spawn(spawner, "weather", crate::weather::keep().unwrap());
                     tcp_started = true;
                 }
             }

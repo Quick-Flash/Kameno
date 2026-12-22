@@ -114,6 +114,15 @@ the time zone chosen there (US zones and UTC). The frame asks
 `pool.ntp.org` over the home Wi-Fi at start and every 12 hours; on its own
 network it has no time and shows no clock.
 
+## Weather
+
+Settings, "Weather on photos": type a town or ZIP code (or set
+`weather_place` with `protocol_ping.py TARGET settings weather_place=...`).
+The temperature (Fahrenheit), the sky and today's high and low then show
+beside the clock, renewed every 15 minutes. They come from
+[Open-Meteo](https://open-meteo.com), over plain HTTP: the place goes to
+them unencrypted, and nothing is sent while no place is set.
+
 ## SD card
 
 Without a card at start, the frame looks for one every 2 s. Changing cards

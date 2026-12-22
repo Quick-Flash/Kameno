@@ -37,9 +37,14 @@ extend_registry! {
         /// Eastern, UTC (`frame_ui::clock::ZONES`).
         clock_zone: u8 = 4 in 0..=7,
     }
+    pub struct WeatherSettings {
+        /// Town or ZIP code whose weather the photos show (empty: none).
+        weather_place: [u8; 32] = "",
+    }
     registry {
         hardware_settings: HardwareSettings,
         player_settings: PlayerSettings,
         clock_settings: ClockSettings,
+        weather_settings: WeatherSettings,
     }
 }

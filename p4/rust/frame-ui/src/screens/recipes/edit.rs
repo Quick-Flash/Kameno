@@ -119,7 +119,7 @@ fn key_at(row: i32, x: i32, w: i32) -> Rect {
 }
 
 /// Every key and where it is.
-fn keys() -> impl Iterator<Item = (Target, Rect)> {
+pub(crate) fn keys() -> impl Iterator<Item = (Target, Rect)> {
     let step = KEY_W + GAP;
     let grid = LETTERS
         .into_iter()
@@ -544,56 +544,26 @@ impl Draft {
                 Target::Earlier => widgets::button(c, r, "Move up", Kind::Normal, down),
                 Target::Later => widgets::button(c, r, "Move down", Kind::Normal, down),
                 Target::Done => widgets::button(c, r, "Done", Kind::Primary, down),
-                Target::Key(k) => {
-                    c.round_rect(
-                        r,
-                        12,
-                        if down { theme::ACCENT } else { theme::CARD_HI },
-                        255,
-                    );
-                    let k = if self.shift {
-                        k.to_ascii_uppercase()
-                    } else {
-                        k
-                    };
-                    let label = if k == b' ' {
-                        "space"
-                    } else {
-                        core::str::from_utf8(core::slice::from_ref(&k)).unwrap_or("?")
-                    };
-                    c.text_centered(
-                        &LABEL,
-                        r,
-                        if down { theme::ON_ACCENT } else { theme::TEXT },
-                        label,
-                    );
-                }
-                Target::Shift => {
-                    let on = self.shift || down;
-                    c.round_rect(r, 12, if on { theme::ACCENT } else { theme::CARD_HI }, 255);
-                    c.text_centered(
-                        &BODY,
-                        r,
-                        if on { theme::ON_ACCENT } else { theme::TEXT },
-                        "Shift",
-                    );
-                }
-                Target::Backspace => {
-                    c.round_rect(
-                        r,
-                        12,
-                        if down { theme::ACCENT } else { theme::CARD_HI },
-                        255,
-                    );
-                    c.text_centered(
-                        &BODY,
-                        r,
-                        if down { theme::ON_ACCENT } else { theme::TEXT },
-                        "Erase",
-                    );
-                }
-                _ => {}
+                _ => draw_key(c, t, r, self.shift, down),
             }
         }
     }
+}
+
+/// Draw a key of the keyboard ([`keys`]).
+pub(crate) fn draw_key(c: &mut Canvas<'_>, key: Target, r: Rect, shift: bool, down: bool) {
+    let capital;
+    let (font, label) = match key {
+        Target::Key(b' ') => (&LABEL, "space"),
+        Target::Key(k) => {
+            capital = if shift { k.to_ascii_uppercase() } else { k };
+            (&LABEL, core::str::from_utf8(core::slice::from_ref(&capital)).unwrap_or("?"))
+        }
+        Target::Shift => (&BODY, "Shift"),
+        Target::Backspace => (&BODY, "Erase"),
+        _ => return,
+    };
+    let on = down || (shift && key == Target::Shift);
+    c.round_rect(r, 12, if on { theme::ACCENT } else { theme::CARD_HI }, 255);
+    c.text_centered(font, r, if on { theme::ON_ACCENT } else { theme::TEXT }, label);
 }

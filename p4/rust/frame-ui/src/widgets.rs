@@ -180,7 +180,7 @@ pub fn setting_label(c: &mut Canvas<'_>, r: Rect, name: &str, hint: &str) {
 
 /// The area of a setting row that holds its control.
 pub fn setting_control(r: Rect, width: i32) -> Rect {
-    Rect::new(r.right() - 24 - width, r.y + 10, width, r.h - 20)
+    Rect::new(r.right() - 24 - width, r.y + 5, width, r.h - 10)
 }
 
 /// A pill-shaped label, e.g. "NES".

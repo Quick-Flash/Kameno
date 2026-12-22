@@ -27,6 +27,7 @@ FILE_LIST_REQ, FILE_ENTRY, FILE_LIST_DONE = 0xB0, 0xB1, 0xB2
 FILE_UPLOAD_REQ, FILE_UPLOAD_RESP = 0xBD, 0xBE
 FILE_READ_REQ, FILE_READ_RESP = 0xB3, 0xB4
 GET_SCHEMA_REQ, ENTITY_INFO, SCHEMA_DONE, GROUP_INFO = 0x10, 0x11, 0x12, 0x13
+GET_REQ, GET_RESP = 0x30, 0x31
 SET_REQ, SET_RESP, SYNC_REQ, SYNC_RESP = 0x40, 0x41, 0x90, 0x91
 GET_ALL_SETTINGS_REQ, GET_ALL_INSTANCES_REQ, INSTANCE_CONTEXT = 0x70, 0x76, 0x77
 FLAG_UTF8 = 0x01
@@ -240,6 +241,21 @@ def show(entity, raw):
     return str(int.from_bytes(raw, "little"))
 
 
+def load_values(link, seq, entities):
+    """All settings; the bulk answer leaves out texts, so ask for each."""
+    values = {}
+    for t, p in stream(link, GET_ALL_SETTINGS_REQ, seq, GET_ALL_DONE):
+        if t == VALUE_CHUNK:
+            values.update(value_items(p))
+    for ident, e in entities.items():
+        if ident not in values and e["flags"] & FLAG_UTF8:
+            link.send(frame(GET_REQ, seq, encode_varint(ident)))
+            t, _, p = link.recv_frame()
+            if t == GET_RESP:
+                values.update(value_items(p))
+    return values
+
+
 def settings(link, assignments):
     """The GUI's load sequence (schema, values, instances), then optional Sets."""
     groups, entities = {}, {}
@@ -254,10 +270,7 @@ def settings(link, assignments):
             i += 16  # constraints
             n, i = varint(p, i)
             entities[ident] = {"name": p[i:i + n].decode(), "flags": flags, "group": group}
-    values = {}
-    for t, p in stream(link, GET_ALL_SETTINGS_REQ, 11, GET_ALL_DONE):
-        if t == VALUE_CHUNK:
-            values.update(value_items(p))
+    values = load_values(link, 11, entities)
     instances = 0
     for t, p in stream(link, GET_ALL_INSTANCES_REQ, 12, GET_ALL_DONE):
         instances += t == INSTANCE_CONTEXT
@@ -275,7 +288,12 @@ def settings(link, assignments):
             sys.exit(f"no setting named {name}")
         ident, e = by_name[name]
         width = len(values[ident])
-        raw = int(text).to_bytes(width, "little")
+        if e["flags"] & FLAG_UTF8:
+            raw = text.encode().ljust(width, b"\0")
+            if len(raw) > width:
+                sys.exit(f"{name} holds {width} bytes")
+        else:
+            raw = int(text).to_bytes(width, "little")
         link.send(frame(SET_REQ, seq & 0xFF, encode_varint(ident) + encode_varint(len(raw)) + raw))
         t, _, p = link.recv_frame()
         if t != SET_RESP:
@@ -285,10 +303,7 @@ def settings(link, assignments):
     if t != SYNC_RESP:
         sys.exit(f"Sync failed: 0x{t:02x} {p.hex()}")
     print(f"Synced (queue {p[0]})")
-    after = {}
-    for t, p in stream(link, GET_ALL_SETTINGS_REQ, 41, GET_ALL_DONE):
-        if t == VALUE_CHUNK:
-            after.update(value_items(p))
+    after = load_values(link, 41, entities)
     for item in assignments:
         name, text = item.split("=", 1)
         ident, e = by_name[name]

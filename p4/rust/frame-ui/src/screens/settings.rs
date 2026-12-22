@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Settings: brightness, volume, photo time, start screen, GBA picture
-//! size, the clock; and the way to the status screen.
+//! size, the clock, the weather; and the way to the status screen.
 
 use crate::clock::ZONES;
 use crate::fonts::LABEL;
@@ -12,7 +12,7 @@ use crate::{Canvas, Rect};
 
 /// What the screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Model {
+pub struct Model<'a> {
     pub brightness: u8,
     pub volume: u8,
     pub slide_seconds: u16,
@@ -23,6 +23,8 @@ pub struct Model {
     pub clock: bool,
     /// The time zone, in `clock::ZONES`.
     pub zone: u8,
+    /// The weather, or why there is none.
+    pub weather: &'a str,
     /// The control under the finger.
     pub pressed: Option<Target>,
 }
@@ -42,6 +44,7 @@ pub enum Target {
     ClockOn,
     ZoneBack,
     ZoneNext,
+    Weather,
     Status,
     /// The back button.
     Done,
@@ -59,13 +62,15 @@ pub enum Action {
     GbaFit(bool),
     Clock(bool),
     Zone(u8),
+    /// Choose the place.
+    Weather,
     Status,
     /// Back to Home.
     Done,
 }
 
 const CARD: Rect = Rect::new(40, 116, 944, 462);
-const ROW_H: i32 = 66;
+const ROW_H: i32 = 57;
 
 fn row(i: i32) -> Rect {
     Rect::new(CARD.x, CARD.y + i * ROW_H, CARD.w, ROW_H)
@@ -82,11 +87,11 @@ fn target_rect(t: Target) -> Rect {
         Target::Volume => slider_area(1),
         Target::SlideLess => {
             let c = widgets::setting_control(row(2), 300);
-            Rect::new(c.x, c.y + 4, 76, c.h - 8)
+            Rect::new(c.x, c.y, 76, c.h)
         }
         Target::SlideMore => {
             let c = widgets::setting_control(row(2), 300);
-            Rect::new(c.right() - 76, c.y + 4, 76, c.h - 8)
+            Rect::new(c.right() - 76, c.y, 76, c.h)
         }
         Target::StartPhotos => widgets::segment(widgets::setting_control(row(3), 340), 2, 0),
         Target::StartStatus => widgets::segment(widgets::setting_control(row(3), 340), 2, 1),
@@ -102,12 +107,13 @@ fn target_rect(t: Target) -> Rect {
             let c = widgets::setting_control(row(6), 340);
             Rect::new(c.right() - 76, c.y, 76, c.h)
         }
+        Target::Weather => widgets::setting_control(row(7), 160),
         Target::Status => Rect::new(764, 30, 220, 56),
         Target::Done => widgets::BACK,
     }
 }
 
-const TARGETS: [Target; 14] = [
+const TARGETS: [Target; 15] = [
     Target::Brightness,
     Target::Volume,
     Target::SlideLess,
@@ -120,6 +126,7 @@ const TARGETS: [Target; 14] = [
     Target::ClockOn,
     Target::ZoneBack,
     Target::ZoneNext,
+    Target::Weather,
     Target::Status,
     Target::Done,
 ];
@@ -127,10 +134,10 @@ const TARGETS: [Target; 14] = [
 /// Slide time steps: 2 s to an hour.
 pub const SLIDE_STEPS: [u16; 9] = [2, 4, 8, 15, 30, 60, 300, 900, 3600];
 
-pub fn draw(c: &mut Canvas<'_>, m: &Model) {
+pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::top_bar(c, "Settings", "Saved on the frame as you change them", m.pressed == Some(Target::Done));
     widgets::card(c, CARD);
-    for i in 1..7 {
+    for i in 1..8 {
         c.fill_rect(Rect::new(CARD.x + 24, row(i).y, CARD.w - 48, 1), theme::LINE);
     }
     let mut buf = [0u8; 16];
@@ -138,12 +145,12 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
     widgets::setting_label(c, row(0), "Brightness", "");
     widgets::slider(c, slider_area(0), f32::from(m.brightness) / 100.0);
     let s = percent(&mut buf, m.brightness);
-    c.text(&LABEL, slider_area(0).right() + 34, row(0).y + 42, theme::TEXT, s);
+    c.text(&LABEL, slider_area(0).right() + 34, row(0).y + 38, theme::TEXT, s);
 
     widgets::setting_label(c, row(1), "Volume", "");
     widgets::slider(c, slider_area(1), f32::from(m.volume) / 100.0);
     let s = if m.volume == 0 { "Off" } else { percent(&mut buf, m.volume) };
-    c.text(&LABEL, slider_area(1).right() + 34, row(1).y + 42, theme::TEXT, s);
+    c.text(&LABEL, slider_area(1).right() + 34, row(1).y + 38, theme::TEXT, s);
 
     widgets::setting_label(c, row(2), "Each photo for", "Slideshow time");
     let step = widgets::setting_control(row(2), 300);
@@ -173,6 +180,9 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
     let name = ZONES.get(usize::from(m.zone)).map_or("", |z| z.name);
     c.text_centered(&LABEL, Rect::new(zone.x + 76, zone.y, zone.w - 152, zone.h), theme::TEXT, name);
 
+    widgets::setting_label(c, row(7), "Weather on photos", m.weather);
+    widgets::button(c, target_rect(Target::Weather), "Change", Kind::Normal, m.pressed == Some(Target::Weather));
+
     widgets::button(c, target_rect(Target::Status), "Frame status", Kind::Quiet, m.pressed == Some(Target::Status));
 }
 
@@ -180,14 +190,19 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model) {
 pub fn target(x: i32, y: i32) -> Option<Target> {
     TARGETS.into_iter().find(|&t| {
         let r = target_rect(t);
-        // Sliders are easier to grab with some slack above and below.
-        let r = if matches!(t, Target::Brightness | Target::Volume) { Rect::new(r.x - 20, r.y - 10, r.w + 40, r.h + 20) } else { r };
+        // Easier to hit with the whole height of the row; sliders also
+        // with some slack at the ends.
+        let r = match t {
+            Target::Status | Target::Done => r,
+            Target::Brightness | Target::Volume => Rect::new(r.x - 20, r.y - 5, r.w + 40, r.h + 10),
+            _ => Rect::new(r.x, r.y - 5, r.w, r.h + 10),
+        };
         r.contains(x, y)
     })
 }
 
 /// What a tap (or a drag along a slider) at (x, y) does.
-pub fn hit(m: &Model, x: i32, y: i32) -> Option<Action> {
+pub fn hit(m: &Model<'_>, x: i32, y: i32) -> Option<Action> {
     Some(match target(x, y)? {
         Target::Brightness => slider_action(Target::Brightness, x)?,
         Target::Volume => slider_action(Target::Volume, x)?,
@@ -201,6 +216,7 @@ pub fn hit(m: &Model, x: i32, y: i32) -> Option<Action> {
         Target::ClockOn => Action::Clock(true),
         Target::ZoneBack => Action::Zone(((usize::from(m.zone) + ZONES.len() - 1) % ZONES.len()) as u8),
         Target::ZoneNext => Action::Zone(((usize::from(m.zone) + 1) % ZONES.len()) as u8),
+        Target::Weather => Action::Weather,
         Target::Status => Action::Status,
         Target::Done => Action::Done,
     })
@@ -275,8 +291,8 @@ pub(crate) fn write_num(buf: &mut [u8], mut v: u32, at: usize) -> usize {
 mod tests {
     use super::*;
 
-    fn model() -> Model {
-        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, gba_fit: false, clock: true, zone: 4, pressed: Some(Target::Done) }
+    fn model() -> Model<'static> {
+        Model { brightness: 70, volume: 25, slide_seconds: 8, start_in_photos: true, gba_fit: false, clock: true, zone: 4, weather: "Denver, Colorado", pressed: Some(Target::Done) }
     }
 
     #[test]

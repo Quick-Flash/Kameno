@@ -10,6 +10,7 @@ pub mod home;
 pub mod library;
 pub mod music;
 pub mod overlay;
+pub mod place;
 pub mod recipes;
 pub mod scores;
 pub mod settings;

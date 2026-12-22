@@ -22,7 +22,7 @@
 //! its file: `Lasagna.jpg`, `Lasagna_2.jpg`, `Lasagna 3.jpg` for
 //! `Lasagna.txt` ([`picture_of`]). The recipe's Photos button shows them.
 
-pub mod edit;
+pub(crate) mod edit;
 
 use crate::fonts::{BODY, LABEL, SMALL, TITLE};
 use crate::widgets::{self, Kind, theme};

@@ -15,6 +15,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
 use frame_ui::clock::{Face, Time};
 use frame_ui::screens::overlay;
+use frame_ui::weather::Weather;
 use log::{info, warn};
 use platform::board::Display;
 use platform::dma::{DmaCopier, RectCopier};
@@ -63,7 +64,8 @@ pub struct Screen {
     /// The buffers with the controls drawn, by address: dragging a slider
     /// then redraws only the sliders.
     buffers: [Option<(usize, Drawn)>; 3],
-    clock_drawn: Option<Time>,
+    /// The clock and weather last drawn.
+    clock_drawn: (Option<Time>, Option<Weather>),
     clock_face: Box<Face>,
     /// Photo generation last drawn (`u32::MAX`: none yet).
     drawn_generation: u32,
@@ -104,7 +106,7 @@ impl Screen {
             volume: None,
             controls_drawn: (false, None, 0, 0, 0),
             buffers: [None; 3],
-            clock_drawn: None,
+            clock_drawn: (None, None),
             // SAFETY: a face of zeros is `Face::EMPTY`.
             clock_face: unsafe { Box::<Face>::new_zeroed().assume_init() },
             drawn_generation: u32::MAX,
@@ -290,7 +292,7 @@ impl Screen {
             redraw = true;
         }
         // Where the clock is, the controls have their buttons.
-        let clock = crate::clock::on_photos().filter(|_| !overlay_now.0);
+        let clock = if overlay_now.0 { (None, None) } else { (crate::clock::on_photos(), crate::weather::on_photos()) };
         if clock != self.clock_drawn {
             self.clock_drawn = clock;
             redraw = true;
@@ -358,8 +360,8 @@ impl Screen {
                                 .draw(&mut fb);
                     });
                 }
-                if let Some(time) = clock.filter(|_| drew) {
-                    self.clock_face.draw(&mut super::canvas(&mut fb), time);
+                if drew && clock != (None, None) {
+                    self.clock_face.draw(&mut super::canvas(&mut fb), clock.0, clock.1);
                 }
                 if overlay_now.0 {
                     // Copied out: drawing takes milliseconds, too long

@@ -262,6 +262,11 @@ fn listen(n: &mut Net, port: u16) -> Result<SocketHandle, NetError> {
 /// `ETIMEDOUT`.
 const TIMED_OUT: NetError = NetError(110);
 
+/// A port for a client, above the ones used here.
+fn local_port() -> u16 {
+    49_152 + (crate::now_us() % 16_000) as u16
+}
+
 /// The IPv4 address of `name`. One lookup at a time.
 async fn resolve(name: &str) -> Result<Ipv4Address, NetError> {
     let (dns, query) = with(|n| {
@@ -311,8 +316,7 @@ pub async fn network_time(host: &str) -> Result<i64, NetError> {
     let socket = with(|n| {
         let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 2], vec![0; 256]);
         let mut socket = udp::Socket::new(buffer(), buffer());
-        // Any free port above the ones used here.
-        socket.bind(49_152 + (crate::now_us() % 16_000) as u16).map_err(|_| NOT_SUPPORTED)?;
+        socket.bind(local_port()).map_err(|_| NOT_SUPPORTED)?;
         socket.send_slice(&request, server).map_err(|_| NOT_SUPPORTED)?;
         Ok(Socket(n.sockets.add(socket)))
     })
@@ -388,6 +392,37 @@ pub struct TcpStream {
 }
 
 impl TcpStream {
+    /// Connect to `host`, for a short exchange (small buffers).
+    pub async fn connect(host: &str, port: u16) -> Result<Self, NetError> {
+        let server = IpEndpoint::new(resolve(host).await?.into(), port);
+        let handle = with(|n| {
+            let mut s = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; 8 * 1024]), tcp::SocketBuffer::new(vec![0; 1024]));
+            // Also ends a close the server never answers.
+            s.set_timeout(Some(smoltcp::time::Duration::from_secs(10)));
+            s.connect(n.iface.context(), server, local_port()).map_err(|_| NOT_SUPPORTED)?;
+            Ok(n.sockets.add(s))
+        })
+        .ok_or(NOT_SUPPORTED)??;
+        // Closed when dropped, connected or not.
+        let mut stream = Self { handle };
+        WAKE.signal(());
+        poll_fn(|cx| {
+            let r = stream.socket(|s| {
+                if s.may_send() {
+                    Poll::Ready(Ok(()))
+                } else if !s.is_active() {
+                    Poll::Ready(Err(TIMED_OUT))
+                } else {
+                    s.register_send_waker(cx.waker());
+                    Poll::Pending
+                }
+            });
+            r.unwrap_or_else(|e| Poll::Ready(Err(e)))
+        })
+        .await?;
+        Ok(stream)
+    }
+
     fn socket<R>(&mut self, f: impl FnOnce(&mut tcp::Socket<'static>) -> R) -> Result<R, NetError> {
         let h = self.handle;
         with(|n| f(n.sockets.get_mut::<tcp::Socket>(h))).ok_or(RESET)
