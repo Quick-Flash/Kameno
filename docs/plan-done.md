@@ -777,3 +777,32 @@ Pictures, sound and save files are identical to before in three replays.
 Tried and dropped: hardware instruction prefetch (the chip crashes, also when
 switched on later), and compiling the emulator for size (0.3 ms better in the
 swirl, normal frames slower).
+
+PICO-8 at full rate (2026-12-22). 31 carts were put on the card; `dank_tomb`
+ran 541 of 600 frames late, and `snekburd` crashed. Measured on the frame,
+600 frames of each cart with scripted buttons: in the second half (play, not
+loading) 29 carts miss no picture and two miss one. `dank_tomb`, the
+heaviest, takes 16 of its 16.7 ms.
+- Cart code is translated to RISC-V (`kameno-pico8/src/jit.rs`, with the GBA
+  translator's assembler). What it does not cover goes to the interpreter one
+  instruction at a time. All 31 carts give the same pictures and sound with
+  and without it. Big carts wait for memory, not for instructions, so the
+  size of the generated code counts most: shared routines, one-word calls.
+- Garbage is marked a little after each frame, and tables are swept when new
+  ones are needed: no more pauses of 11 ms. Whatever stores into a table must
+  go through `Heap::table_mut`, or check `watched` in generated code; the test
+  `marking_in_parts_keeps_what_moves` fails without.
+- `for x in all(t)` makes no objects (it made four).
+- The heap uses TLSF: allocations took up to 20 us once games had run.
+- Screen buffers are aligned to 128 bytes. At 64 the scaler refused every
+  picture and the CPU did its work, for the GBA too (1-4 ms a frame).
+- Decoders and cart loading run on a 192 KB stack in PSRAM (`offload::DEEP`):
+  core 0's own stack was too small for some carts.
+- Still late: single frames in which carts load or restart (`hot_wax` 1.2 s
+  at its start), and `dusk_child`'s fade, eight frames at 42 instead of 33 ms:
+  it reads and writes 14,336 pixels one by one.
+- Tried and dropped: state of `all` in a table (three uncached lines each
+  time, slower than the closure), a sweep without branches (writes more
+  memory, twice as slow).
+The Emerald battle after all this: swirl frames 14.6 ms on average, slowest
+16.0; two loading frames at 18.4 and 19.1 ms, no sound gaps.

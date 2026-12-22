@@ -31,6 +31,8 @@ What needs the user: hands, eyes or a decision. Updated 2026-12-22.
   shuffle; restart and check they come back.
 - [ ] **Sound and picture in games:** no crackle; a GBA save survives
   leaving and reloading.
+- [ ] **PICO-8:** play some of the 31 carts: smooth, and picture and sound
+  as they should be (only timing was measured on the frame).
 - [ ] **Battery:** with a cell, the level reads sensibly and drops.
 - [ ] **Controller:** Settings, Controller: every button lights its cell;
   change one, restart, and check it stayed. Unplug while holding a direction:
