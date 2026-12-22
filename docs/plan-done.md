@@ -822,3 +822,15 @@ Finding unvisited code ahead of time does not work: following branches from
 known code finds a few percent to 40 % of what comes next, and all code
 reachable from the ROM's function pointers is 15 MiB translated (the arena
 has 6).
+
+Emerald battles played by the thousand frames on the PC (22 seeds of random
+buttons, random trainers and moves poked into RAM) found a hang: some battle
+animations call the BIOS's ArcTan2, which our replacement lacked, and the game
+stopped for good. ArcTan, ArcTan2 and the two run-length unpackers Emerald
+uses are there now; no seed hung after. Calls still missing, for other games:
+0x0d, 0x10, 0x13, 0x16-0x18 and the sound ones.
+The same runs gave a list of battle code: the one from real play held 50-73 %
+of what a random battle uses, lists from 11 seeds 96-99.7 % of the other 11.
+It was merged into the card's `.gba.jit` (23,770 blocks; only that card has
+it). A trainer battle on the frame, 500 frames from the swirl on: late frames
+4 -> 2, slowest 20.7 -> 18.8 ms, no sound gap with either list.
