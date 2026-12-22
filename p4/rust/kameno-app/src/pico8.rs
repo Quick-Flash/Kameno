@@ -172,6 +172,7 @@ pub async fn run(
     // On the heap: this future lives in the emulator task's static pool.
     let mut pcm = alloc::vec![0i16; 2 * MAX_FRAME_SAMPLES];
     let mut mono = alloc::vec![0i16; MAX_FRAME_SAMPLES];
+    let mut saver = Saver { image: Box::new([0; 256]), pending: false };
     let mut since_save = 0;
     let mut frame = 0u32;
     let autoplay_limit = AUTOPLAY_LIMIT.and_then(|limit| limit.parse::<u32>().ok());
@@ -190,7 +191,7 @@ pub async fn run(
         if !crate::games::game_visible()
             && let Some(name) = &save
         {
-            store_cart_data(&mut player, name).await;
+            saver.finish(&mut player.vm.machine, name).await;
         }
         if !crate::games::wait_for_game(output).await {
             break;
@@ -326,7 +327,7 @@ pub async fn run(
         since_save += 1;
         if since_save >= SAVE_INTERVAL_FRAMES {
             if let Some(name) = &save {
-                store_cart_data(&mut player, name).await;
+                saver.poll(&mut player.vm.machine, name).await;
             }
             since_save = 0;
         }
@@ -348,7 +349,7 @@ pub async fn run(
         }
     }
     if let Some(name) = &save {
-        store_cart_data(&mut player, name).await;
+        saver.finish(&mut player.vm.machine, name).await;
     }
     // The interpreter's values are dropped on the lane that used them last.
     if idle_screen.is_none() {
@@ -486,12 +487,48 @@ fn counters() -> (u32, u32) {
     (cycles, retired)
 }
 
-/// Persist the cart's 64 saved numbers if it changed them.
-async fn store_cart_data(player: &mut Player, name: &SaveName) {
-    let machine = &mut player.vm.machine;
-    if machine.cart_data_dirty && crate::files::store_save(name, machine.cart_data_bytes()).await {
-        machine.cart_data_dirty = false;
-        info!("pico8: saved {}", name.as_str());
+/// Writes the cart's 64 saved numbers when it changes them.
+struct Saver {
+    /// What the card is writing.
+    image: Box<[u8; 256]>,
+    pending: bool,
+}
+
+impl Saver {
+    /// Advance the save in the background: the card may take longer than a
+    /// frame has.
+    async fn poll(&mut self, machine: &mut kameno_pico8::Machine, name: &SaveName) {
+        if self.pending {
+            let Some(written) = crate::files::save_finished() else { return };
+            self.pending = false;
+            if written {
+                info!("pico8: saved {}", name.as_str());
+            } else {
+                warn!("pico8: could not write {}", name.as_str());
+                machine.cart_data_dirty = true;
+            }
+        }
+        if machine.cart_data_dirty {
+            self.image.copy_from_slice(machine.cart_data_bytes());
+            self.pending = crate::files::store_save_start(name, &self.image[..]).await;
+            machine.cart_data_dirty = !self.pending;
+        }
+    }
+
+    /// Leaving the cart: finish the write in the background, then write what
+    /// is left and wait for it.
+    async fn finish(&mut self, machine: &mut kameno_pico8::Machine, name: &SaveName) {
+        while self.pending {
+            embassy_time::Timer::after_millis(5).await;
+            if let Some(written) = crate::files::save_finished() {
+                self.pending = false;
+                machine.cart_data_dirty |= !written;
+            }
+        }
+        if machine.cart_data_dirty && crate::files::store_save(name, machine.cart_data_bytes()).await {
+            machine.cart_data_dirty = false;
+            info!("pico8: saved {}", name.as_str());
+        }
     }
 }
 
