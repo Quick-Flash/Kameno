@@ -69,6 +69,31 @@ fn sine(angle: u8) -> i32 {
     if angle & 128 == 0 { value } else { -value }
 }
 
+/// The BIOS's arc tangent (`ArcTan`): of a slope with 14 fraction bits, in
+/// 65536ths of a turn.
+fn arc_tan(slope: i32) -> i32 {
+    let square = -(slope.wrapping_mul(slope) >> 14);
+    let sum = [0x390, 0x91c, 0xfb6, 0x16aa, 0x2081, 0x3651, 0xa2f9]
+        .iter()
+        .fold(0xa9i32, |sum, term| (sum.wrapping_mul(square) >> 14) + term);
+    slope.wrapping_mul(sum) >> 16
+}
+
+/// The BIOS's `ArcTan2`: the direction of (x, y), 0 to 0xffff for a turn.
+fn arc_tan2(x: i32, y: i32) -> u16 {
+    let slope = |a: i32, b: i32| arc_tan((a << 14).wrapping_div(b));
+    let angle = if y == 0 {
+        if x < 0 { 0x8000 } else { 0 }
+    } else if x == 0 {
+        if y < 0 { 0xc000 } else { 0x4000 }
+    } else if x.unsigned_abs() >= y.unsigned_abs() {
+        slope(y, x) + if x < 0 { 0x8000 } else { 0 }
+    } else {
+        (if y < 0 { 0xc000 } else { 0x4000 }) - slope(x, y)
+    };
+    angle as u16
+}
+
 /// Little-endian ROM words from cartridge bytes, zero-padded to a whole word.
 /// The emulator reads ROM as words; a host that already holds the ROM in
 /// 4-byte-aligned memory can view it as words instead of copying.
@@ -1472,6 +1497,51 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
     }
 
+    /// `RLUnCompWram`, `RLUnCompVram`: runs of one byte, and bytes as they are.
+    fn unpack_runs(&mut self, mut source: u32, destination: u32, halfword_output: bool) {
+        use MemoryAccess::Seq;
+        let header = self.load_32(source, MemoryAccess::NonSeq);
+        let length = header >> 8;
+        if header as u8 & 0xf0 != 0x30
+            || length > 0x40000
+            || !(0x02..=0x0d).contains(&(source >> 24))
+            || !matches!(destination >> 24, 2 | 3 | 5 | 6)
+        {
+            return;
+        }
+        source = source.wrapping_add(4);
+        let mut next = |bus: &mut Self| {
+            let byte = bus.load_8(source, Seq);
+            source = source.wrapping_add(1);
+            byte
+        };
+        let mut written = 0;
+        let mut low = 0;
+        while written < length {
+            let flags = next(self);
+            let run = flags & 0x80 != 0;
+            let count = u32::from(flags & 0x7f) + if run { 3 } else { 1 };
+            let mut byte = if run { next(self) } else { 0 };
+            for _ in 0..count.min(length - written) {
+                if !run {
+                    byte = next(self);
+                }
+                let addr = destination.wrapping_add(written);
+                if !halfword_output {
+                    self.store_8(addr, byte, Seq);
+                } else if written & 1 == 0 {
+                    low = byte;
+                } else {
+                    self.store_16(addr & !1, u16::from_le_bytes([low, byte]), Seq);
+                }
+                written += 1;
+            }
+        }
+        if halfword_output && written & 1 != 0 {
+            self.store_16(destination.wrapping_add(written - 1), u16::from(low), Seq);
+        }
+    }
+
     /// Cartridge GPIO registers, when the RTC has made them readable.
     #[inline]
     fn gpio_read(&self, addr: Addr) -> Option<u16> {
@@ -1848,11 +1918,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I>
                 registers[3] = quotient.unsigned_abs();
             }
             8 => registers[0] = registers[0].isqrt(),
+            9 => registers[0] = arc_tan(registers[0] as i32) as u32,
+            0x0a => registers[0] = arc_tan2(registers[0] as i16 as i32, registers[1] as i16 as i32).into(),
             0x0b | 0x0c => {
                 self.copy_firmware(registers[0], registers[1], registers[2], number == 0x0c)
             }
             0x0e | 0x0f => self.affine_firmware(registers, number == 0x0f),
             0x11 | 0x12 => self.decompress_lz77(registers[0], registers[1], number == 0x12),
+            0x14 | 0x15 => self.unpack_runs(registers[0], registers[1], number == 0x15),
             _ => {
                 self.unhandled_bios_call = Some(number);
                 return false;
@@ -1885,7 +1958,39 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I>
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
+
+    #[test]
+    fn arc_tangents_match_the_directions() {
+        for (x, y, angle) in [(1, 0, 0), (0, 5, 0x4000), (-3, 0, 0x8000), (0, -9, 0xc000)] {
+            assert_eq!(arc_tan2(x, y), angle);
+        }
+        // 45 degrees apart, the eighths of a turn; and in between.
+        for (x, y) in [(100i32, 100i32), (-100, 100), (-100, -100), (100, -100), (32767, 1), (-32768, -32768), (30, -70), (-7, 250)] {
+            let exact = f64::from(y).atan2(f64::from(x)) / core::f64::consts::TAU * 65536.0;
+            let error = f64::from(arc_tan2(x, y).wrapping_sub(exact.round() as i32 as u16) as i16);
+            assert!(error.abs() < 16.0, "{x} {y}: {error}");
+        }
+    }
+
+    #[test]
+    fn runs_unpack_to_both_kinds_of_memory() {
+        let mut machine = GameBoyAdvance::new([0u32; 0xc0 / 4], Boot::Cartridge).unwrap();
+        let bus = &mut machine.cpu.bus;
+        // 9 bytes: five times 7, then 1, 2, 3, 4.
+        for (i, byte) in [0x30, 9, 0, 0, 0x82, 7, 3, 1, 2, 3, 4].into_iter().enumerate() {
+            bus.write_8(0x0200_0000 + i as u32, byte);
+        }
+        for (number, to) in [(0x14, 0x0200_1000), (0x15, 0x0600_0000)] {
+            let mut registers = [0; 15];
+            registers[..2].copy_from_slice(&[0x0200_0000, to]);
+            assert!(bus.firmware_call(number, &mut registers));
+            let bytes: std::vec::Vec<u8> = (0..9).map(|i| bus.load_8(to + i, MemoryAccess::Seq)).collect();
+            assert_eq!(bytes, [7, 7, 7, 7, 7, 1, 2, 3, 4]);
+        }
+    }
 
     #[test]
     fn pending_irq_stops_the_batch_when_cpsr_unmasks_it() {
