@@ -13,6 +13,11 @@ target = "riscv32imafc-unknown-none-elf"
 [env]
 # Put the emulator hot paths in RAM: see kameno-p4/rwtext_hook.x.
 ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
+# Bounded allocation time: the default searches a list of every free piece,
+# up to 20 us an allocation once games have run. Its table takes 3 KB of
+# internal RAM for each region, and the only one is PSRAM (platform-p4/src/heap.rs).
+ESP_ALLOC_CONFIG_HEAP_ALGORITHM = "TLSF"
+ESP_ALLOC_CONFIG_MAX_REGIONS = "1"
 
 [alias]
 kameno = "build -p kameno-p4 --release -Zbuild-std=core,alloc"

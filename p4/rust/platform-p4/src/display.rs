@@ -22,8 +22,9 @@ use esp_hal::time::Duration;
 pub const WIDTH: usize = 1024;
 pub const HEIGHT: usize = 600;
 const FB_BYTES: usize = WIDTH * HEIGHT * 2;
-/// esp-hal requires 64-byte aligned frame buffers.
-const FB_ALIGN: usize = 64;
+/// The DMA and the PPA write whole 128-byte cache lines; without this the PPA
+/// refuses every picture and the CPU scales them. (esp-hal needs only 64.)
+const FB_ALIGN: usize = 128;
 
 /// Lane select (`EK79007_PAD_CONTROL`, 2 lanes), then vendor registers.
 const INIT: [(u8, u8); 8] = [

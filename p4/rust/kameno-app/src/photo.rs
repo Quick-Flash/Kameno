@@ -499,13 +499,13 @@ async fn load(
     }
     let _read_us = platform::now_us().wrapping_sub(start);
     if input.as_slice().starts_with(b"\x89PNG") {
-        let image = platform::offload::run(move || decode_png(input.as_slice().get(..pos).unwrap_or(&[]))).await?;
+        let image = platform::offload::run_on(&platform::offload::DEEP, move || decode_png(input.as_slice().get(..pos).unwrap_or(&[]))).await?;
         return Ok((image, image_meta::Orientation::default()));
     }
     // Cameras store photos sideways and say so in EXIF: turn them when scaling.
     let orientation = image_meta::jpeg_orientation(input.as_slice().get(..pos).unwrap_or(&[]));
     // Decoding blocks on the JPEG engine: run it on the I/O thread.
-    let image = platform::offload::run(move || decode_jpeg(&input, pos)).await.map_err(|e| match e {
+    let image = platform::offload::run_on(&platform::offload::DEEP, move || decode_jpeg(&input, pos)).await.map_err(|e| match e {
         platform::gfx::JpegError::Header(_) => "not a baseline JPEG",
         platform::gfx::JpegError::TooLarge { .. } => "too large",
         platform::gfx::JpegError::Decode(_) => "decode error",
