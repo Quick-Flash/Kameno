@@ -12,6 +12,7 @@
 #![no_std]
 
 pub mod clock;
+pub mod cover;
 pub mod screens;
 mod sky;
 pub mod weather;
@@ -272,6 +273,28 @@ impl<'a> Canvas<'a> {
                     ((radf - d + 0.5).clamp(0.0, 1.0) * 255.0) as u32
                 };
                 self.put(x, y, c, a * alpha / 255);
+            }
+        }
+    }
+
+    /// The picture `px`, `r.w * r.h` pixels, with rounded, anti-aliased
+    /// corners.
+    pub fn image(&mut self, r: Rect, radius: i32, px: &[u16]) {
+        let rad = radius as f32;
+        let (xs, ys) = self.bounds(r.x, r.right(), r.y, r.bottom());
+        for y in ys {
+            // How far into the corners' rows this one is (0: none).
+            let dy = (r.y + radius - y).max(y - (r.bottom() - 1 - radius)).max(0) as f32;
+            for x in xs.clone() {
+                let dx = (r.x + radius - x).max(x - (r.right() - 1 - radius)).max(0) as f32;
+                let a = if dx == 0.0 || dy == 0.0 {
+                    255
+                } else {
+                    ((rad - sqrt(dx * dx + dy * dy) + 0.5).clamp(0.0, 1.0) * 255.0) as u32
+                };
+                if let Some(&c) = px.get(((y - r.y) * r.w + x - r.x) as usize) {
+                    self.put(x, y, c, a);
+                }
             }
         }
     }

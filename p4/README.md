@@ -142,7 +142,8 @@ The app and the upload page put files here; copying them by hand works too.
   A note `Tags: dinner, quick` under the title lets the list filter by
   tag. Pictures of a recipe sit next to it, named after its file:
   `Lasagna.jpg`, `Lasagna_2.jpg` for `Lasagna.txt` (the app makes them
-  1024x600; the frame shows them with the recipe's Photos button).
+  1024x600). The first is the recipe's tile in the list; tap the picture
+  in the quick look, or Photos while cooking, to see them all.
 - `/ROMS`: games.
 
 ## Protocol link

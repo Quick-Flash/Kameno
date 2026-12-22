@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Recipes: plain-text files from `/RECIPES`, read while cooking. A list of
-//! recipes, then one recipe: its ingredients on the left, to tick off as
+//! Recipes: plain-text files from `/RECIPES`, read while cooking. Photo
+//! tiles to pick from; a quick look at one (its picture, notes and
+//! ingredients; swipe for the next); then cooking it: its ingredients on the left, to tick off as
 //! they go in (and scale for more or fewer people); one step at a time on
 //! the right, ticked off with Done; and kitchen timers, found in the steps
 //! ("bake 25 minutes") or set by hand, that keep running while you move on
@@ -20,7 +21,8 @@
 //!
 //! Pictures of a recipe are JPEGs next to it in `/RECIPES`, named after
 //! its file: `Lasagna.jpg`, `Lasagna_2.jpg`, `Lasagna 3.jpg` for
-//! `Lasagna.txt` ([`picture_of`]). The recipe's Photos button shows them.
+//! `Lasagna.txt` ([`picture_of`]). The first is the recipe's tile; a tap on
+//! the quick look's picture, or Photos while cooking, shows them all.
 
 pub(crate) mod edit;
 
@@ -46,18 +48,33 @@ pub const MAX_TAGS: usize = 32;
 /// Longest tag kept (bytes).
 const TAG_MAX: usize = 24;
 
-/// Recipes per page: 2 columns x 4 rows.
-const PAGE: usize = 8;
+/// Recipes per page: 3 columns x 2 rows.
+pub const PAGE: usize = 6;
+const COLUMNS: usize = 3;
 /// The tags to filter by, over the list.
 const CHIPS: Rect = Rect::new(40, 104, 944, 48);
 const CHIP_GAP: i32 = 10;
 const MORE_TAGS_W: i32 = 56;
-const GRID: Rect = Rect::new(40, 166, 840, 364);
-const TILE_H: i32 = 82;
+const GRID: Rect = Rect::new(40, 166, 840, 414);
+const TILE_H: i32 = 201;
 const GAP: i32 = 12;
-const UP: Rect = Rect::new(904, 166, 80, 176);
-const DOWN: Rect = Rect::new(904, 354, 80, 176);
+const UP: Rect = Rect::new(904, 166, 80, 201);
+const DOWN: Rect = Rect::new(904, 379, 80, 201);
 const NEW: Rect = Rect::new(786, 30, 198, 56);
+/// The size of a tile's picture, set in from its edges.
+pub const TILE_PICTURE: (u32, u32) = (256, 136);
+const TILE_INSET: i32 = 8;
+
+/// The quick look: Cook this, the picture, the ingredients, and under the
+/// picture the notes between the recipe before and the next.
+const COOK: Rect = NEW;
+const LOOK: Rect = Rect::new(40, 120, 560, 328);
+/// The size of the quick look's picture.
+pub const LOOK_PICTURE: (u32, u32) = (LOOK.w as u32, LOOK.h as u32);
+const LOOK_LIST: Rect = Rect::new(620, 120, 364, 460);
+const LOOK_ROWS: usize = 11;
+const BEFORE: Rect = Rect::new(40, 482, 80, 80);
+const AFTER: Rect = Rect::new(520, 482, 80, 80);
 
 /// In the recipe's top bar.
 const PICTURES: Rect = Rect::new(538, 30, 138, 56);
@@ -118,6 +135,10 @@ pub enum Target {
     Tag(usize),
     /// Show the next tags that did not fit.
     MoreTags,
+    /// From the quick look: the recipe before or after, or cook this one.
+    Before,
+    After,
+    Cook,
     /// Show the recipe's pictures.
     Pictures,
     StartOver,
@@ -151,13 +172,13 @@ pub enum Action {
     None,
     Home,
     /// Read recipe `i` (its name: [`Book::name`]) into
-    /// [`Book::text_buffer`], then [`Book::open`] it.
+    /// [`Book::look_buffer`], then [`Book::look`] at it.
     Load(usize),
     /// Write [`Book::saved`] to the card, then delete [`Book::replaced`].
     Save,
     /// Delete [`Book::cooking`], then [`Book::forget`] it.
     Delete,
-    /// Show the pictures of [`Book::cooking`] ([`picture_of`]).
+    /// Show the pictures of [`Book::viewed`] ([`picture_of`]).
     Pictures,
 }
 
@@ -189,6 +210,8 @@ enum Armed {
     Nothing = 0,
     StartOver,
     Delete,
+    /// Cooking another recipe would stop the timers.
+    Cook,
 }
 
 /// The recipes and the one being read; all-zero is valid (no recipes),
@@ -222,6 +245,11 @@ pub struct Book {
     replaced: [u8; NAME_MAX],
     replaced_len: usize,
     open: bool,
+    /// The recipe in the quick look, plus one; 0: none. Its text is apart
+    /// from the one being cooked, whose ticks and timers stay.
+    look: usize,
+    look_text: [u8; TEXT_MAX],
+    look_len: usize,
     editing: bool,
     draft: edit::Draft,
     armed: Armed,
@@ -252,6 +280,7 @@ impl Book {
     pub fn clear(&mut self) {
         self.count = 0;
         self.scroll = 0;
+        self.look = 0;
         self.tag_count = 0;
         self.filter = 0;
         self.first_tag = 0;
@@ -347,19 +376,19 @@ impl Book {
 
     /// The first recipe of the last page (a whole row, so columns stay).
     fn last_scroll(&self) -> usize {
-        self.shown().count().saturating_sub(PAGE).next_multiple_of(2)
+        self.shown().count().saturating_sub(PAGE).next_multiple_of(COLUMNS)
     }
 
     /// A finger that went down at (x, y) has moved (dx, dy), further than a
     /// tap: it scrolls the list or the ingredients it started on.
     pub fn drag(&mut self, x: i32, y: i32, _dx: i32, dy: i32) {
-        let (list, cook) = (!self.open && !self.editing, self.open && !self.editing);
+        let (list, cook) = (self.listing(), self.open && !self.editing);
         if !self.dragging {
             self.dragging = true;
             self.anchor = if list { self.scroll } else { self.more };
         }
         if list && GRID.contains(x, y) {
-            self.scroll = crate::touch::scrolled(self.anchor, dy, TILE_H + GAP, 2, self.last_scroll());
+            self.scroll = crate::touch::scrolled(self.anchor, dy, TILE_H + GAP, COLUMNS, self.last_scroll());
         } else if cook && INGREDIENTS.contains(x, y) {
             let last = rows(self.recipe()).count().saturating_sub(ROWS);
             self.more = crate::touch::scrolled(self.anchor, dy, ROW_H, 1, last);
@@ -367,12 +396,85 @@ impl Book {
     }
 
     /// The finger lifted after a drag: a sideways swipe over the step goes
-    /// to the next step (leftwards) or the one before.
-    pub fn drag_end(&mut self, x: i32, y: i32, dx: i32, dy: i32, now_ms: u32) {
+    /// to the next step (leftwards) or the one before; anywhere on the
+    /// quick look, to the next recipe or the one before.
+    pub fn drag_end(&mut self, x: i32, y: i32, dx: i32, dy: i32, now_ms: u32) -> Action {
         self.dragging = false;
-        if self.open && !self.editing && STEP.contains(x, y) && dx.abs() > SWIPE && dx.abs() > dy.abs() {
-            self.tap(if dx < 0 { Target::Next } else { Target::Prev }, now_ms);
+        let next = dx < 0;
+        if self.editing || dx.abs() <= SWIPE || dx.abs() <= dy.abs() {
+            Action::None
+        } else if self.open && STEP.contains(x, y) {
+            self.tap(if next { Target::Next } else { Target::Prev }, now_ms)
+        } else if !self.open && self.look > 0 {
+            self.tap(if next { Target::After } else { Target::Before }, now_ms)
+        } else {
+            Action::None
         }
+    }
+
+    /// The list is on screen.
+    fn listing(&self) -> bool {
+        self.browsing() && self.look == 0
+    }
+
+    /// The list or the quick look is on screen: nothing being cooked or
+    /// written.
+    pub fn browsing(&self) -> bool {
+        !self.open && !self.editing
+    }
+
+    /// The recipe in the quick look.
+    pub fn looking(&self) -> Option<usize> {
+        self.look.checked_sub(1).filter(|_| self.browsing())
+    }
+
+    /// The recipe on tile `i` of the list, when the list is on screen.
+    pub fn on_tile(&self, i: usize) -> Option<usize> {
+        self.shown().nth(self.scroll + i).filter(|_| self.listing() && i < PAGE)
+    }
+
+    /// The recipe before or after the one in the quick look, among those
+    /// the filter keeps.
+    fn beside(&self, after: bool) -> Option<usize> {
+        let i = self.looking()?;
+        if after {
+            self.shown().find(|&s| s > i)
+        } else {
+            self.shown().take_while(|&s| s < i).last()
+        }
+    }
+
+    /// The buffer to read a recipe into; then [`Book::look`] with its length.
+    pub fn look_buffer(&mut self) -> &mut [u8; TEXT_MAX] {
+        &mut self.look_text
+    }
+
+    /// Show recipe `i`, read into [`Book::look_buffer`], in the quick look.
+    pub fn look(&mut self, i: usize, len: usize) {
+        self.look_len = len.min(TEXT_MAX);
+        // Back goes to the page it is on.
+        let at = self.shown().position(|s| s == i);
+        if let Some(at) = at
+            && !(self.scroll..self.scroll + PAGE).contains(&at)
+        {
+            self.scroll = (at / COLUMNS * COLUMNS).min(self.last_scroll());
+        }
+        self.look = i + 1;
+    }
+
+    /// The file name of the recipe on screen: looked at or cooked.
+    pub fn viewed(&self) -> &[u8] {
+        match self.looking() {
+            Some(i) => self.name(i),
+            None => self.cooking(),
+        }
+    }
+
+    fn looked_at(&self) -> Recipe<'_> {
+        let text = self.look_text.get(..self.look_len).unwrap_or(&[]);
+        // Up to the last whole character.
+        let whole = core::str::from_utf8(text).map_or_else(|e| e.valid_up_to(), str::len);
+        Recipe::parse(core::str::from_utf8(&text[..whole]).unwrap_or(""))
     }
 
     pub fn set_message(&mut self, message: &'static str) {
@@ -385,13 +487,8 @@ impl Book {
         self.names.get(i).and_then(|n| n.get(..len)).unwrap_or(&[])
     }
 
-    /// The buffer to read a recipe into; then [`Book::open`] with its length.
-    pub fn text_buffer(&mut self) -> &mut [u8; TEXT_MAX] {
-        &mut self.text
-    }
-
-    /// Show recipe `i`, read into [`Book::text_buffer`], from the start.
-    pub fn open(&mut self, i: usize, len: usize) {
+    /// Cook recipe `i`, whose text is in `text`, from the start.
+    fn open(&mut self, i: usize, len: usize) {
         self.text_len = len.min(TEXT_MAX);
         // Cut at the last whole character.
         while core::str::from_utf8(&self.text[..self.text_len]).is_err() {
@@ -402,6 +499,7 @@ impl Book {
         loaded[..name.len()].copy_from_slice(name);
         (self.loaded, self.loaded_len) = (loaded, name.len());
         self.open = true;
+        self.look = 0;
         self.start_over();
     }
 
@@ -415,14 +513,19 @@ impl Book {
     /// Show the recipe being cooked (a timer rang on another screen).
     pub fn show_recipe(&mut self) {
         self.open = self.loaded_len > 0;
+        self.look = 0;
         self.editing = false;
+    }
+
+    /// Recipe `i` is the one being cooked.
+    fn is_cooking(&self, i: usize) -> bool {
+        self.loaded_len > 0 && self.name(i) == self.cooking()
     }
 
     /// How many pictures the recipe being cooked has.
     fn cooking_pictures(&self) -> usize {
-        let cooking = self.cooking();
         (0..self.count)
-            .find(|&i| !cooking.is_empty() && self.name(i) == cooking)
+            .find(|&i| self.is_cooking(i))
             .map_or(0, |i| usize::from(self.pictures[i]))
     }
 
@@ -545,12 +648,13 @@ impl Book {
             }
             Target::Back if self.editing => self.editing = false,
             Target::Back if self.open => self.open = false,
+            Target::Back if self.look > 0 => self.look = 0,
             Target::Back => return Action::Home,
             Target::Recipe(i) => {
                 let Some(i) = self.shown().nth(self.scroll + i) else {
                     return Action::None;
                 };
-                if self.loaded_len > 0 && self.name(i) == self.cooking() {
+                if self.is_cooking(i) {
                     self.open = true;
                 } else {
                     return Action::Load(i);
@@ -562,6 +666,22 @@ impl Book {
             Target::Tag(t) if t < MAX_TAGS => (self.filter, self.scroll) = (self.filter ^ 1 << t, 0),
             Target::Tag(_) => {}
             Target::MoreTags => self.first_tag = chips(self).next,
+            Target::Before | Target::After => {
+                return self.beside(t == Target::After).map_or(Action::None, Action::Load);
+            }
+            Target::Cook => {
+                let Some(i) = self.looking() else {
+                    return Action::None;
+                };
+                if self.is_cooking(i) {
+                    self.show_recipe();
+                } else if self.ticking() && armed != Armed::Cook {
+                    self.armed = Armed::Cook;
+                } else {
+                    self.text.copy_from_slice(&self.look_text);
+                    self.open(i, self.look_len);
+                }
+            }
             Target::Pictures => return Action::Pictures,
             Target::New => {
                 self.draft.clear();
@@ -992,8 +1112,8 @@ fn scaled<'a>(line: &str, (num, den): (u32, u32), buf: &'a mut [u8; 24]) -> (&'a
 }
 
 fn tile(i: usize) -> Rect {
-    let (col, row) = ((i % 2) as i32, (i / 2) as i32);
-    let w = (GRID.w - GAP) / 2;
+    let (col, row) = ((i % COLUMNS) as i32, (i / COLUMNS) as i32);
+    let w = (GRID.w - GAP * (COLUMNS as i32 - 1)) / COLUMNS as i32;
     Rect::new(
         GRID.x + col * (w + GAP),
         GRID.y + row * (TILE_H + GAP),
@@ -1103,7 +1223,9 @@ fn chips(b: &Book) -> Chips {
 /// The controls on screen and where they are.
 fn targets(b: &Book) -> impl Iterator<Item = (Target, Rect)> + '_ {
     let editing = b.editing;
-    let list = !b.open && !editing;
+    let list = b.listing();
+    let look = b.looking();
+    let look_pictures = look.is_some_and(|i| b.pictures[i] > 0);
     let cook = b.open && !editing;
     let shown = if list {
         b.shown().count().saturating_sub(b.scroll).min(PAGE)
@@ -1133,6 +1255,10 @@ fn targets(b: &Book) -> impl Iterator<Item = (Target, Rect)> + '_ {
         .chain((0..shown).map(|i| (Target::Recipe(i), tile(i))))
         .chain((list && b.scroll > 0).then_some((Target::Up, UP)))
         .chain((list && b.scroll < b.last_scroll()).then_some((Target::Down, DOWN)))
+        .chain(look.map(|_| (Target::Cook, COOK)))
+        .chain(look_pictures.then_some((Target::Pictures, LOOK)))
+        .chain(b.beside(false).map(|_| (Target::Before, BEFORE)))
+        .chain(b.beside(true).map(|_| (Target::After, AFTER)))
         .chain(pictures.then_some((Target::Pictures, PICTURES)))
         .chain(cook.then_some((Target::StartOver, START_OVER)))
         .chain(cook.then_some((Target::Edit, EDIT)))
@@ -1310,7 +1436,17 @@ fn left(t: Timer, now_ms: u32) -> u32 {
     t.end.wrapping_sub(now_ms).div_ceil(1000)
 }
 
-pub fn draw(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target>) {
+/// The pictures loaded for what is on screen, upright RGB565, a row after
+/// another.
+#[derive(Default)]
+pub struct Pictures<'a> {
+    /// For each tile ([`Book::on_tile`]), [`TILE_PICTURE`] in size.
+    pub tiles: [Option<&'a [u16]>; PAGE],
+    /// For the quick look ([`Book::looking`]), [`LOOK_PICTURE`] in size.
+    pub look: Option<&'a [u16]>,
+}
+
+pub fn draw(c: &mut Canvas<'_>, b: &Book, pictures: &Pictures<'_>, now_ms: u32, pressed: Option<Target>) {
     if b.editing {
         let draft = match pressed {
             Some(Target::Draft(t)) => Some(t),
@@ -1324,16 +1460,109 @@ pub fn draw(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target>) 
         );
     } else if b.open {
         draw_recipe(c, b, now_ms, pressed);
+    } else if let Some(i) = b.looking() {
+        draw_look(c, b, i, pictures.look, pressed);
     } else {
-        draw_list(c, b, pressed);
+        draw_list(c, b, &pictures.tiles, pressed);
     }
 }
 
-fn draw_list(c: &mut Canvas<'_>, b: &Book, pressed: Option<Target>) {
+/// A recipe's picture, or its first letter until there is one.
+fn draw_picture(c: &mut Canvas<'_>, r: Rect, picture: Option<&[u16]>, title: &str) {
+    match picture {
+        Some(px) => c.image(r, 12, px),
+        None => {
+            c.round_rect(r, 12, theme::ACCENT_DIM, 255);
+            c.text_centered(&TITLE, r, theme::TEXT, title.chars().next().map_or("?", |f| &title[..f.len_utf8()]));
+        }
+    }
+}
+
+/// What a recipe is, to decide on it: picture, notes, ingredients.
+fn draw_look(c: &mut Canvas<'_>, b: &Book, i: usize, picture: Option<&[u16]>, pressed: Option<Target>) {
+    let r = b.looked_at();
+    let steps = r.steps().count();
+    let minutes = r.steps().filter_map(duration).sum::<u32>().div_ceil(60);
+    let at = b.shown().position(|s| s == i).unwrap_or(0) + 1;
+    let mut buf = [0u8; 80];
+    let mut w = Text { buf: &mut buf, len: 0 };
+    {
+        use core::fmt::Write;
+        let _ = write!(w, "{at} of {}  -  {steps} step{}", b.shown().count(), if steps == 1 { "" } else { "s" });
+        let _ = match (minutes / 60, minutes % 60) {
+            (0, 0) => Ok(()),
+            (0, m) => write!(w, "  -  timers {m} min"),
+            (h, 0) => write!(w, "  -  timers {h} h"),
+            (h, m) => write!(w, "  -  timers {h} h {m} min"),
+        };
+    }
+    let Text { buf, len } = w;
+    widgets::top_bar(c, "", core::str::from_utf8(&buf[..len]).unwrap_or(""), pressed == Some(Target::Back));
+    c.text_fit(&TITLE, 116, 62, COOK.x - 132, theme::TEXT, r.title);
+    draw_picture(c, LOOK, picture, r.title);
+
+    let notes = r.notes().filter(|l| tags_line(l).is_none());
+    let (x, width) = (BEFORE.right() + 16, AFTER.x - BEFORE.right() - 32);
+    for (k, line) in notes.flat_map(|l| wrap(&BODY, l, width)).take(3).enumerate() {
+        let w = BODY.width(line).min(width);
+        c.text_fit(&BODY, x + (width - w) / 2, LOOK.bottom() + 44 + k as i32 * 34, width, theme::TEXT, line);
+    }
+
+    c.round_rect(LOOK_LIST, 20, theme::CARD, 255);
+    let x = LOOK_LIST.x + PAD;
+    c.text(&LABEL, x, LOOK_LIST.y + 40, theme::ACCENT, "Ingredients");
+    // Each ingredient's first line has a dot.
+    let lines = r.ingredients().flat_map(|l| {
+        wrap(&BODY, l, LOOK_LIST.w - 2 * PAD - 20).enumerate().map(|(k, text)| (k == 0, text))
+    });
+    let count = lines.clone().count();
+    let fit = if count > LOOK_ROWS { LOOK_ROWS - 1 } else { LOOK_ROWS };
+    let base = |k: usize| LOOK_LIST.y + 82 + k as i32 * 35;
+    for (k, (first, text)) in lines.clone().take(fit).enumerate() {
+        if first {
+            c.circle(x + 5, base(k) - 8, 4, theme::ACCENT, 255);
+        }
+        c.text_fit(&BODY, x + 20, base(k), LOOK_LIST.w - 2 * PAD - 20, theme::TEXT, text);
+    }
+    if count > fit {
+        let more = lines.skip(fit).filter(|(first, _)| *first).count();
+        let mut buf = [0; 24];
+        let more = if more == 0 { "..." } else { format(&mut buf, format_args!("{more} more")) };
+        c.text(&BODY, x + 20, base(fit), theme::MUTED, more);
+    } else if count == 0 {
+        c.text(&BODY, x, base(0), theme::MUTED, "None listed");
+    }
+
+    for (t, area) in targets(b) {
+        let down = pressed == Some(t);
+        match t {
+            Target::Cook => {
+                let label = if b.is_cooking(i) {
+                    "Keep cooking"
+                } else if b.armed == Armed::Cook {
+                    "Stop timers?"
+                } else {
+                    "Cook this"
+                };
+                widgets::button(c, area, label, Kind::Primary, down);
+            }
+            Target::Before | Target::After => {
+                let (cx, cy) = area.center();
+                c.round_rect(area, 14, if down { theme::CARD_HI } else { theme::CARD }, 255);
+                let s = if t == Target::After { 1.0 } else { -1.0 };
+                let (x, y) = (cx as f32, cy as f32);
+                c.triangle([(x + s * 12.0, y), (x - s * 8.0, y - 13.0), (x - s * 8.0, y + 13.0)], theme::TEXT);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn draw_list(c: &mut Canvas<'_>, b: &Book, pictures: &[Option<&[u16]>; PAGE], pressed: Option<Target>) {
     let shown = b.shown().count();
     let mut sub = [0u8; 48];
     let subtitle = match (b.count, b.filter) {
-        (0, _) => "Tap a recipe to cook it",
+        (0, _) => "Tap a recipe to look at it",
         (1, 0) => "1 recipe",
         (n, 0) => format(&mut sub, format_args!("{n} recipes")),
         (n, _) => format(&mut sub, format_args!("{shown} of {n} recipes")),
@@ -1348,7 +1577,6 @@ fn draw_list(c: &mut Canvas<'_>, b: &Book, pressed: Option<Target>) {
             "Add a note like \"Tags: dinner, quick\" to a recipe to sort recipes by tag.",
         );
     }
-    let accent = crate::rgb(96, 196, 112);
     for (t, r) in targets(b) {
         let down = pressed == Some(t);
         match t {
@@ -1375,31 +1603,25 @@ fn draw_list(c: &mut Canvas<'_>, b: &Book, pressed: Option<Target>) {
             }
             Target::Recipe(i) => {
                 c.round_rect(r, 16, if down { theme::CARD_HI } else { theme::CARD }, 255);
-                let Some(index) = b.shown().nth(b.scroll + i) else {
+                let Some(index) = b.on_tile(i) else {
                     continue;
                 };
-                let name = b.name(index);
                 let mut buf = [0; NAME_MAX];
-                let shown = display_name(name, &mut buf);
-                let mark = Rect::new(r.x + 14, r.y + 14, r.h - 28, r.h - 28);
-                c.round_rect(mark, 12, accent, 255);
-                c.text_centered(
-                    &LABEL,
-                    mark,
-                    theme::ON_ACCENT,
-                    shown.get(..1).unwrap_or("?"),
-                );
-                let cooking = b.loaded_len > 0 && name == b.cooking();
+                let shown = display_name(b.name(index), &mut buf);
+                let (pw, ph) = (TILE_PICTURE.0 as i32, TILE_PICTURE.1 as i32);
+                let picture = Rect::new(r.x + TILE_INSET, r.y + TILE_INSET, pw, ph);
+                draw_picture(c, picture, pictures[i], shown);
+                let cooking = b.is_cooking(index);
                 let mut detail = [0u8; 96];
                 let detail = tile_detail(b, index, &mut detail);
                 let two = cooking || !detail.is_empty();
-                let x = mark.right() + 16;
-                let w = r.right() - x - 18;
-                c.text_fit(&BODY, x, if two { r.y + 38 } else { r.y + 50 }, w, theme::TEXT, shown);
+                let (x, w) = (r.x + 14, r.w - 28);
+                let font = if BODY.width(shown) <= w { &BODY } else { &SMALL };
+                c.text_fit(font, x, picture.bottom() + if two { 25 } else { 36 }, w, theme::TEXT, shown);
                 if cooking {
-                    c.text(&SMALL, x, r.y + 66, theme::ACCENT, "Cooking now");
+                    c.text(&SMALL, x, picture.bottom() + 48, theme::ACCENT, "Cooking now");
                 } else if two {
-                    c.text_fit(&SMALL, x, r.y + 66, w, theme::MUTED, detail);
+                    c.text_fit(&SMALL, x, picture.bottom() + 48, w, theme::MUTED, detail);
                 }
             }
             Target::Up => arrow(c, r, true, down),
@@ -1421,20 +1643,13 @@ fn draw_list(c: &mut Canvas<'_>, b: &Book, pressed: Option<Target>) {
     }
 }
 
-/// Under a recipe's name in the list: its tags and how many pictures.
+/// Under a recipe's name in the list: its tags.
 fn tile_detail<'a>(b: &Book, i: usize, buf: &'a mut [u8; 96]) -> &'a str {
     use core::fmt::Write;
     let mut w = Text { buf, len: 0 };
     let mask = b.recipe_tags.get(i).copied().unwrap_or(0);
     for t in (0..b.tag_count).filter(|&t| mask & 1 << t != 0) {
         let _ = write!(w, "{}{}", if w.len > 0 { ", " } else { "" }, b.tag(t));
-    }
-    match b.pictures.get(i).copied().unwrap_or(0) {
-        0 => {}
-        n => {
-            let sep = if w.len > 0 { "  -  " } else { "" };
-            let _ = write!(w, "{sep}{n} photo{}", if n == 1 { "" } else { "s" });
-        }
     }
     let Text { buf, len } = w;
     let text = &buf[..len];

@@ -513,10 +513,45 @@ async fn load(
     Ok((image, orientation))
 }
 
+/// The picture `name` in `/RECIPES`, upright and cropped to fill `size`.
+async fn recipe_picture(fs: &'static FatFs, name: &str, (w, h): (u32, u32)) -> Option<Image> {
+    let start = platform::now_us();
+    let dir = fs.root_dir().open_dir(crate::files::RECIPES_DIR).await.ok()?;
+    let (image, orientation) = match crate::card::apart(load(&dir, name, 0)).await {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            warn!("photo: {} skipped: {}", name, e);
+            return None;
+        }
+    };
+    let small = platform::offload::run(move || {
+        let mut small = Image::blank(w, h)?;
+        let source = frame_ui::cover::Source {
+            px: image.pixels(),
+            stride: image.pic_w as usize,
+            w: image.width as usize,
+            h: image.height as usize,
+            turns_cw: orientation.turns_cw,
+            mirror: orientation.mirror,
+        };
+        frame_ui::cover::cover(&source, small.pixels_mut(), w as usize, h as usize);
+        Some(small)
+    })
+    .await;
+    info!("photo: {} at {}x{} in {} ms", name, w, h, platform::now_us().wrapping_sub(start) / 1000);
+    small
+}
+
 /// Act on a card request from inside the slideshow loop.
 async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names: &mut [PhotoName], count_out: &mut usize) {
     let mut count = *count_out;
-    if let crate::files::Served::Uploaded { name, name_len, folder, size, kind } = crate::files::serve(fs, request).await {
+    let served = crate::files::serve(fs, request).await;
+    if let crate::files::Served::RecipePicture { name, name_len, size } = served {
+        let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
+        crate::files::recipe_picture_done(recipe_picture(fs, name, size).await).await;
+        return;
+    }
+    if let crate::files::Served::Uploaded { name, name_len, folder, size, kind } = served {
         let name = name.get(..name_len).unwrap_or(&[]);
         if kind == crate::files::Kind::Album {
             // A new album, or the one shown changed.

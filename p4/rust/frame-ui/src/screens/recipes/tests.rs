@@ -19,7 +19,7 @@ fn book(text: &str) -> Box<Book> {
     ] {
         b.add(name);
     }
-    b.text_buffer()[..text.len()].copy_from_slice(text.as_bytes());
+    b.text[..text.len()].copy_from_slice(text.as_bytes());
     b
 }
 
@@ -27,6 +27,11 @@ fn cooking(text: &str) -> Box<Book> {
     let mut b = book(text);
     b.open(0, text.len());
     b
+}
+
+fn look_at(b: &mut Book, i: usize, text: &str) {
+    b.look_buffer()[..text.len()].copy_from_slice(text.as_bytes());
+    b.look(i, text.len());
 }
 
 fn hit(b: &Book, r: Rect) -> Option<Target> {
@@ -298,8 +303,19 @@ fn wraps() {
 #[test]
 fn snapshot() {
     let mut px = std::vec![0u16; 1024 * 600];
+    // Stand-ins for photos.
+    let photo = |(w, h): (u32, u32), tint: u32| -> std::vec::Vec<u16> {
+        (0..w * h).map(|i| crate::rgb((i % w * 255 / w) as u8, (i / w * 255 / h) as u8, (tint * 50) as u8)).collect()
+    };
+    let tiles: std::vec::Vec<_> = (0..PAGE as u32).map(|t| photo(TILE_PICTURE, t)).collect();
+    let look = photo(LOOK_PICTURE, 2);
     let mut shot = |b: &Book, now: u32, name: &str| {
-        draw(&mut Canvas::new(&mut px, 1024, 600), b, now, None);
+        // The third has none.
+        let pictures = Pictures {
+            tiles: core::array::from_fn(|t| tiles.get(t).filter(|_| t != 2).map(|p| p.as_slice())),
+            look: Some(&look),
+        };
+        draw(&mut Canvas::new(&mut px, 1024, 600), b, &pictures, now, None);
         crate::snapshot::save(name, &px, 1024, 600);
     };
     let mut b = book(PANCAKES);
@@ -330,6 +346,9 @@ fn snapshot() {
     let mut b = tagged();
     b.tap(Target::Tag(1), 0);
     shot(&b, 0, "recipes-tags");
+    look_at(&mut b, 0, PANCAKES);
+    b.tap(Target::All, 0);
+    shot(&b, 0, "recipes-look");
 }
 
 /// Five recipes, three with tags, one with pictures.
@@ -419,16 +438,16 @@ fn drags_and_swipes() {
         let n = format(&mut name, format_args!("R{i}.txt")).len();
         b.add(&name[..n]);
     }
-    // 20 recipes: dragging up a row shows two more.
+    // 20 recipes: dragging up a row shows three more.
     let (x, y) = tile(4).center();
-    b.drag(x, y, 0, -60);
-    assert_eq!(b.scroll, 2);
+    b.drag(x, y, 0, -150);
+    assert_eq!(b.scroll, 3);
     b.drag(x, y, 0, -2000);
-    assert_eq!(b.scroll, 12);
+    assert_eq!(b.scroll, 15);
     b.drag_end(x, y, 0, -2000, 0);
-    b.drag(x, y, 0, 100);
-    assert_eq!(b.scroll, 10);
-    b.drag_end(x, y, 0, 100, 0);
+    b.drag(x, y, 0, 150);
+    assert_eq!(b.scroll, 12);
+    b.drag_end(x, y, 0, 150, 0);
     // A swipe left over the step is Next; right is Back.
     let mut b = cooking(PANCAKES);
     let (x, y) = STEP.center();
@@ -444,3 +463,57 @@ fn drags_and_swipes() {
     assert_eq!(b.step, 0);
 }
 
+
+#[test]
+fn looks_before_cooking() {
+    let mut b = tagged();
+    assert_eq!(hit(&b, tile(3)), Some(Target::Recipe(3)));
+    assert_eq!(b.on_tile(3), Some(3));
+    assert_eq!(b.tap(Target::Recipe(3), 0), Action::Load(3));
+    look_at(&mut b, 3, "Lasagna\nServes 6\nIngredients\n- pasta\nSteps\nBake 40 min\n");
+    assert_eq!((b.looking(), b.on_tile(3), b.viewed()), (Some(3), None, b"Lasagna.txt".as_slice()));
+    // Its picture opens them all.
+    assert_eq!(hit(&b, LOOK), Some(Target::Pictures));
+    // Swipes go to the recipes beside it, and stop at the ends.
+    let (x, y) = LOOK.center();
+    assert_eq!(b.drag_end(x, y, -120, 10, 0), Action::Load(4));
+    assert_eq!(b.drag_end(x, y, 120, 10, 0), Action::Load(2));
+    assert_eq!(b.drag_end(x, y, 40, 0, 0), Action::None);
+    look_at(&mut b, 4, "Salad\n");
+    assert_eq!(hit(&b, AFTER), None);
+    assert_eq!(b.drag_end(x, y, -120, 10, 0), Action::None);
+    // Only among those the filter keeps.
+    b.tap(Target::Back, 0);
+    assert!(b.listing());
+    b.tap(Target::Tag(1), 0);
+    look_at(&mut b, 3, "Lasagna\n");
+    assert_eq!(b.tap(Target::Before, 0), Action::Load(1));
+    // Cook it; Back is the list again.
+    look_at(&mut b, 0, PANCAKES);
+    assert_eq!(b.tap(Target::Cook, 0), Action::None);
+    assert!(b.open && b.cooking() == b"Fluffy_pancakes.txt" && b.recipe().steps().count() == 4);
+    b.tap(Target::Back, 0);
+    assert!(b.listing());
+}
+
+#[test]
+fn looking_keeps_what_is_cooking() {
+    let mut b = cooking(PANCAKES);
+    b.tap(Target::Dot(2), 0);
+    b.tap(Target::StepTimer, 0);
+    b.tap(Target::Back, 0);
+    look_at(&mut b, 1, "Chili\nSteps\nSimmer\n");
+    assert!(b.ticking() && b.recipe().title == "Fluffy pancakes");
+    // Cooking the other stops the timers: asks first.
+    b.tap(Target::Cook, 0);
+    assert!(!b.open && b.ticking());
+    // The one being cooked goes on where it was.
+    look_at(&mut b, 0, PANCAKES);
+    b.tap(Target::Cook, 0);
+    assert!(b.open && b.ticking() && b.step == 2);
+    b.tap(Target::Back, 0);
+    look_at(&mut b, 1, "Chili\nSteps\nSimmer\n");
+    b.tap(Target::Cook, 0);
+    b.tap(Target::Cook, 0);
+    assert!(b.open && !b.ticking() && b.recipe().title == "Chili");
+}

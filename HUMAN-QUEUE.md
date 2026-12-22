@@ -27,6 +27,8 @@ What needs the user: hands, eyes or a decision. Updated 2026-12-21.
 - [ ] **Touch, after the screens were reworked:** photos (swipe, tap for the
   controls, long press for Home), sliders, Music, Scores, Recipes, Games,
   and a game with on-screen controls (NES, GB, GBA, PICO-8).
+- [ ] **Recipe browsing:** photo tiles, tap one for the quick look, swipe to
+  the next, tap its picture for full screen, Cook this.
 - [ ] **Recipes:** tick, run two timers (hear the beep), Back/Next,
   Half/Double; write one on the frame; change one in the app.
 - [ ] **Playlists and albums:** switch from the photo controls and Home;

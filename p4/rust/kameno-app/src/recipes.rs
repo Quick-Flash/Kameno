@@ -7,10 +7,11 @@
 //! draws them). One allocation in PSRAM, made on first use and kept; only
 //! the render task uses it.
 
-use frame_ui::screens::recipes::{Book, MAX_RECIPES, NAME_MAX, TEXT_MAX, picture_of};
+use frame_ui::screens::recipes::{Book, LOOK_PICTURE, MAX_RECIPES, NAME_MAX, PAGE, Pictures, TEXT_MAX, TILE_PICTURE, picture_of};
 use kameno_protocol::file_ops::FILE_PATH_MAX_LEN;
 
 use crate::files::{FileOp, Kind, ListRequest, Path, RECIPES_DIR, ReadBlock};
+use platform::gfx::Image;
 
 /// Most pictures in `/RECIPES` counted.
 const MAX_PICTURES: usize = 128;
@@ -23,15 +24,28 @@ pub struct Cook {
     /// The pictures in `/RECIPES`, while listing.
     pictures: [[u8; NAME_MAX]; MAX_PICTURES],
     picture_lens: [u8; MAX_PICTURES],
+    /// The pictures decoded: each recipe's tile, and the quick look's with
+    /// its recipe. `failed`: it has none, or it could not be read.
+    tiles: [Option<Image>; MAX_RECIPES],
+    tile_failed: [bool; MAX_RECIPES],
+    look: Option<Image>,
+    look_of: usize,
+    look_failed: bool,
     path: Path,
     block: ReadBlock,
 }
 
-/// All-zero is a valid `Cook` (arrays and integers; `Book` says so).
 #[inline(never)]
 pub fn new() -> &'static mut Cook {
-    // SAFETY: as above.
-    alloc::boxed::Box::leak(unsafe { alloc::boxed::Box::<Cook>::new_zeroed().assume_init() })
+    let mut cook = alloc::boxed::Box::<Cook>::new_zeroed();
+    let p = cook.as_mut_ptr();
+    // SAFETY: `p` is the allocation. All-zero is valid for every field
+    // (arrays and integers; `Book` says so) but the pictures, written here.
+    alloc::boxed::Box::leak(unsafe {
+        (&raw mut (*p).tiles).write([const { None }; MAX_RECIPES]);
+        (&raw mut (*p).look).write(None);
+        cook.assume_init()
+    })
 }
 
 fn set_path(path: &mut Path, dir: &str, name: &[u8]) {
@@ -48,6 +62,7 @@ fn set_path(path: &mut Path, dir: &str, name: &[u8]) {
 /// tags (read from its file) and pictures.
 pub async fn refresh(cook: &mut Cook) {
     let count = list(cook).await;
+    release(cook);
     let mut pictures = 0;
     for i in 0..count {
         let name = cook.book.name(i);
@@ -101,15 +116,69 @@ async fn list(cook: &mut Cook) -> usize {
     }
 }
 
-/// Read recipe `i` and show it.
+/// Free the decoded pictures; [`load_picture`] gets them again.
+pub fn release(cook: &mut Cook) {
+    cook.tiles.fill_with(|| None);
+    cook.tile_failed = [false; MAX_RECIPES];
+    cook.look = None;
+    cook.look_failed = false;
+}
+
+/// The first picture of recipe `i`: `Lasagna.jpg` before `Lasagna_2.jpg`.
+fn first_picture(cook: &Cook, i: usize) -> Option<&[u8]> {
+    let recipe = cook.book.name(i);
+    let names = cook.pictures.iter().zip(cook.picture_lens).filter_map(|(p, len)| p.get(..usize::from(len)));
+    names.filter(|p| picture_of(recipe, p)).min_by_key(|p| (p.len(), *p))
+}
+
+/// Decode the next picture the screen lacks; false when it has them all.
+pub async fn load_picture(cook: &mut Cook) -> bool {
+    if let Some(i) = cook.book.looking() {
+        if cook.look_of == i && (cook.look.is_some() || cook.look_failed) {
+            return false;
+        }
+        cook.look = None;
+        cook.look = match first_picture(cook, i) {
+            Some(name) => crate::files::recipe_picture(name, LOOK_PICTURE).await,
+            None => None,
+        };
+        (cook.look_of, cook.look_failed) = (i, cook.look.is_none());
+        return true;
+    }
+    let missing = (0..PAGE)
+        .filter_map(|t| cook.book.on_tile(t))
+        .find(|&i| cook.tiles.get(i).is_some_and(|t| t.is_none()) && !cook.tile_failed.get(i).copied().unwrap_or(true));
+    let Some(i) = missing else { return false };
+    let tile = match first_picture(cook, i) {
+        Some(name) => crate::files::recipe_picture(name, TILE_PICTURE).await,
+        None => None,
+    };
+    if let (Some(slot), Some(failed)) = (cook.tiles.get_mut(i), cook.tile_failed.get_mut(i)) {
+        *failed = tile.is_none();
+        *slot = tile;
+    }
+    true
+}
+
+/// The decoded pictures of what is on screen.
+pub fn pictures(cook: &Cook) -> Pictures<'_> {
+    let tile = |t| cook.tiles.get(cook.book.on_tile(t)?)?.as_ref().map(Image::pixels);
+    Pictures {
+        tiles: core::array::from_fn(tile),
+        look: cook.look.as_ref().filter(|_| cook.book.looking() == Some(cook.look_of)).map(Image::pixels),
+    }
+}
+
+/// Read recipe `i` and show it in the quick look, with its picture.
 pub async fn load(cook: &mut Cook, i: usize) {
     let short = cook.shorts.get(i).map_or(&[][..], |s| &s[..usize::from(cook.short_lens[i])]);
     set_path(&mut cook.path, RECIPES_DIR, short);
     match crate::files::read_into(&cook.path, 0, &mut cook.block).await {
         Ok((_, len)) => {
             let len = len.min(TEXT_MAX);
-            cook.book.text_buffer()[..len].copy_from_slice(&cook.block.bytes()[..len]);
-            cook.book.open(i, len);
+            cook.book.look_buffer()[..len].copy_from_slice(&cook.block.bytes()[..len]);
+            cook.book.look(i, len);
+            load_picture(cook).await;
         }
         Err(_) => cook.book.set_message("Could not read that recipe."),
     }

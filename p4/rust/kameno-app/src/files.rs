@@ -16,6 +16,7 @@ use embassy_time::{Duration, with_timeout};
 use kameno_protocol::file_ops::{FILE_LIST_PAGE_MAX, FILE_NAME_MAX_LEN, FILE_PATH_MAX_LEN};
 
 use crate::card::FatFs;
+use platform::gfx::Image;
 
 pub struct ListRequest {
     pub path: [u8; FILE_PATH_MAX_LEN],
@@ -164,6 +165,8 @@ pub enum Request {
     /// Read up to a block of a file into the requester's [`ReadBlock`],
     /// which stays borrowed until it receives the answer on `READ_INTO_DONE`.
     ReadInto { path: LentPath, offset: u32, buf: SaveBuf },
+    /// Decode a picture in `/RECIPES`, cropped to fill `size`.
+    RecipePicture { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: (u32, u32) },
 }
 
 /// Most bytes one `read` returns: what fits a protocol frame.
@@ -547,6 +550,8 @@ pub enum Served {
     Nothing,
     /// A file was stored: its name, folder, size and kind.
     Uploaded { name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, size: u32, kind: Kind },
+    /// The slideshow, which decodes, is to answer [`recipe_picture`].
+    RecipePicture { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: (u32, u32) },
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
@@ -566,6 +571,7 @@ static SAVE_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static TRACKS_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static READ_INTO_DONE: Channel<CriticalSectionRawMutex, Result<(u32, usize), kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
 static READ_DONE: Channel<CriticalSectionRawMutex, Result<ReadReply, kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
+static PICTURE_DONE: Channel<CriticalSectionRawMutex, Option<Image>, 1> = Channel::new();
 static OP_DONE: Channel<CriticalSectionRawMutex, Result<(), kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
 /// One request in flight at a time (USB and TCP may both ask).
 static CLIENT: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
@@ -683,6 +689,23 @@ pub async fn read_into(path: &Path, offset: u32, block: &mut ReadBlock) -> Resul
     let buf = SaveBuf { ptr: block.0.as_mut_ptr(), len: block.0.len() };
     REQUESTS.send(Request::ReadInto { path: LentPath(path), offset, buf }).await;
     READ_INTO_DONE.receive().await
+}
+
+/// The picture `name` in `/RECIPES`, upright and cropped to fill `size`.
+pub async fn recipe_picture(name: &[u8], size: (u32, u32)) -> Option<Image> {
+    if !READY.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut request = [0; UPLOAD_NAME_MAX];
+    request.get_mut(..name.len())?.copy_from_slice(name);
+    let _guard = CLIENT.lock().await;
+    REQUESTS.send(Request::RecipePicture { name: request, name_len: name.len(), size }).await;
+    PICTURE_DONE.receive().await
+}
+
+/// Answer [`recipe_picture`].
+pub async fn recipe_picture_done(picture: Option<Image>) {
+    PICTURE_DONE.send(picture).await;
 }
 
 pub async fn read(path: Path, offset: u32) -> Result<ReadReply, kameno_protocol::messages::ErrorCode> {
@@ -803,7 +826,7 @@ pub fn try_next_request() -> Option<Request> {
 
 /// The owner's side: carry out `request` on `fs`.
 pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
-    if !matches!(request, Request::Read { .. } | Request::ReadInto { .. }) {
+    if !matches!(request, Request::Read { .. } | Request::ReadInto { .. } | Request::RecipePicture { .. }) {
         // Anything else may change the card under the read-ahead block.
         *READ_CACHE.lock().await = None;
     }
@@ -825,6 +848,7 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             SAVE_DONE.send(ok).await;
             Served::Nothing
         }
+        Request::RecipePicture { name, name_len, size } => Served::RecipePicture { name, name_len, size },
         Request::Op(op) => {
             // A track may have been deleted or renamed.
             crate::music::rescan();

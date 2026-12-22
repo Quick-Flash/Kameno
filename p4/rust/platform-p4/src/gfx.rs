@@ -210,7 +210,7 @@ impl Image {
         self.buf.ptr.cast()
     }
 
-    pub(crate) fn pixels(&self) -> &[u16] {
+    pub fn pixels(&self) -> &[u16] {
         // SAFETY: the buffer holds `pic_w * pic_h` aligned pixels.
         unsafe { core::slice::from_raw_parts(self.pixels_ptr(), (self.pic_w * self.pic_h) as usize) }
     }
