@@ -146,11 +146,14 @@ fn date_line(t: Time) -> Line {
     line(format_args!("{}, {} {}", day, month, t.day))
 }
 
+/// The parts a `Face` is drawn in, each well under a millisecond.
+pub const STEPS: usize = 8;
+
 /// `Face` draws only below this row.
 pub const TOP: i32 = 464;
 /// The clock's corner, lower left, and the weather's, lower right.
 const CLOCK: Rect = Rect::new(20, 468, 300, 124);
-const WEATHER: Rect = Rect::new(660, 468, 352, 124);
+const WEATHER: Rect = Rect::new(604, 468, 408, 124);
 const _: () = assert!(CLOCK.y >= TOP && WEATHER.y >= TOP);
 /// Room for the larger of the two.
 const AREA_PX: usize = (WEATHER.w * WEATHER.h) as usize;
@@ -183,11 +186,17 @@ struct Stamp {
 impl Stamp {
     const EMPTY: Self = Self { dots: [Dot { at: 0, color: 0, keep: 0, run: 0 }; AREA_PX], len: 0, scratch: [0; AREA_PX], shadow: [[0; AREA_PX]; 2] };
 
-    fn stamp(&self, c: &mut Canvas<'_>, area: Rect) {
+    /// One of `STEPS` parts of the stamp.
+    fn stamp(&self, c: &mut Canvas<'_>, area: Rect, step: usize) {
+        let part = self.len.div_ceil(STEPS).max(1);
+        let Some(dots) = self.dots.get(..self.len).and_then(|dots| dots.chunks(part).nth(step)) else { return };
+        let Some(first) = dots.first() else { return };
         // The dots go row by row; pixel 0 of the row, and which way it runs.
         let step = if c.turned { -1 } else { 1 };
-        let (mut row, mut row_at, mut start) = (0, 0, c.index(area.x, area.y) as isize);
-        for dot in self.dots.get(..self.len).unwrap_or(&[]) {
+        let mut row = i32::from(first.at) / area.w;
+        let mut row_at = row * area.w;
+        let mut start = c.index(area.x, area.y + row) as isize;
+        for dot in dots {
             let at = i32::from(dot.at);
             while at - row_at >= area.w {
                 row += 1;
@@ -290,20 +299,29 @@ impl Face {
     /// All zeros, so it can also be made in zeroed memory.
     pub const EMPTY: Self = Self { time: None, weather: None, clock: Stamp::EMPTY, sky: Stamp::EMPTY };
 
-    pub fn draw(&mut self, c: &mut Canvas<'_>, time: Option<Time>, weather: Option<Weather>) {
-        if let Some(t) = time {
-            if self.time != time {
-                self.time = time;
+    /// What to show from now on.
+    pub fn set(&mut self, time: Option<Time>, weather: Option<Weather>) {
+        if self.time != time {
+            self.time = time;
+            if let Some(t) = time {
                 self.clock.prepare(CLOCK, |c| draw_time(c, t));
             }
-            self.clock.stamp(c, CLOCK);
         }
-        if let Some(w) = weather {
-            if self.weather != weather {
-                self.weather = weather;
+        if self.weather != weather {
+            self.weather = weather;
+            if let Some(w) = weather {
                 self.sky.prepare(WEATHER, |c| draw_weather(c, w));
             }
-            self.sky.stamp(c, WEATHER);
+        }
+    }
+
+    /// Draw part `step` of [`STEPS`]: all of them make the picture.
+    pub fn draw(&self, c: &mut Canvas<'_>, step: usize) {
+        if self.time.is_some() {
+            self.clock.stamp(c, CLOCK, step);
+        }
+        if self.weather.is_some() {
+            self.sky.stamp(c, WEATHER, step);
         }
     }
 }
@@ -319,18 +337,27 @@ fn draw_time(c: &mut Canvas<'_>, t: Time) {
 /// right.
 fn draw_weather(c: &mut Canvas<'_>, w: Weather) {
     const DEGREE: i32 = 22;
+    const GAP: i32 = 14;
     let now = line(format_args!("{}", w.now));
-    // Today's high and low, unless there is rain or snow to tell of.
-    let range = match w.soon() {
-        Some((what, hour)) => line(format_args!("{} {} {}", what, twelve(hour), if hour < 12 { "AM" } else { "PM" })),
-        None => line(format_args!("H {}  L {}", w.high, w.low)),
-    };
-    let now_w = CLOCK_FONT.width(now.as_str());
-    let x = 992 - (now_w + DEGREE).max(DATE.width(range.as_str()));
+    let now_w = CLOCK_FONT.width(now.as_str()) + DEGREE;
+    let (high, low) = (line(format_args!("H {}", w.high)), line(format_args!("L {}", w.low)));
+    let (high_w, low_w) = (DATE.width(high.as_str()), DATE.width(low.as_str()));
+    let x;
+    if let Some((what, hour)) = w.soon() {
+        // High and low beside the temperature, what is coming below.
+        let coming = line(format_args!("{} {} {}", what, twelve(hour), if hour < 12 { "AM" } else { "PM" }));
+        x = 992 - (now_w + GAP + high_w.max(low_w)).max(DATE.width(coming.as_str()));
+        c.text(&DATE, x + now_w + GAP, 509, WHITE, high.as_str());
+        c.text(&DATE, x + now_w + GAP, 541, WHITE, low.as_str());
+        c.text(&DATE, x + 2, 577, WHITE, coming.as_str());
+    } else {
+        x = 992 - now_w.max(high_w + GAP + low_w);
+        c.text(&DATE, x + 2, 577, WHITE, high.as_str());
+        c.text(&DATE, x + 2 + high_w + GAP, 577, WHITE, low.as_str());
+    }
     c.text(&CLOCK_FONT, x, 542, WHITE, now.as_str());
     // The degree sign, too small in the font.
-    c.ring(x + now_w + 11, 497, 9, 4, WHITE);
-    c.text(&DATE, x + 2, 577, WHITE, range.as_str());
+    c.ring(x + now_w - DEGREE + 11, 497, 9, 4, WHITE);
     crate::sky::draw(c, x - 66, 532, w.sky());
 }
 
@@ -339,6 +366,11 @@ mod tests {
     extern crate std;
     use super::*;
     use crate::weather::SAMPLE;
+
+    fn all(face: &mut Face, c: &mut Canvas<'_>, time: Option<Time>, weather: Option<Weather>) {
+        face.set(time, weather);
+        (0..STEPS).for_each(|step| face.draw(c, step));
+    }
 
     const MOUNTAIN: usize = 4;
 
@@ -401,8 +433,8 @@ mod tests {
         let mut face = std::boxed::Box::new(Face::EMPTY);
         let t = Time { weekday: 3, month: 11, day: 28, hour: 22, minute: 48 };
         // The second time replaces the first.
-        face.draw(&mut Canvas::new(&mut std::vec![0; 1024 * 600], 1024, 600), Some(Time { minute: 8, ..t }), None);
-        face.draw(&mut Canvas::new(&mut px, 1024, 600), Some(t), Some(SAMPLE));
+        all(&mut face, &mut Canvas::new(&mut std::vec![0; 1024 * 600], 1024, 600), Some(Time { minute: 8, ..t }), None);
+        all(&mut face, &mut Canvas::new(&mut px, 1024, 600), Some(t), Some(SAMPLE));
 
         // Solid parts as drawn straight on the photo; far away, the photo.
         let mut direct = photo.clone();
@@ -413,13 +445,13 @@ mod tests {
         assert!(px[..1024 * 440] == photo[..1024 * 440]);
         // Turned, the same picture from the other end.
         let mut turned: std::vec::Vec<u16> = photo.iter().rev().copied().collect();
-        face.draw(&mut Canvas::new(&mut turned, 1024, 600).turned(), Some(t), Some(SAMPLE));
+        all(&mut face, &mut Canvas::new(&mut turned, 1024, 600).turned(), Some(t), Some(SAMPLE));
         assert!(turned.iter().rev().eq(&px));
         // And with only the rows from `TOP` down at hand, as in a slide.
         let rows = 600 - TOP;
         let mut band: std::vec::Vec<u16> = photo.iter().rev().take(1024 * rows as usize).copied().collect();
         let clip = Rect::new(0, TOP, 1024, rows);
-        face.draw(&mut Canvas::with_clip_stride(&mut band, 1024, 600, 1024, clip).turned(), Some(t), Some(SAMPLE));
+        all(&mut face, &mut Canvas::with_clip_stride(&mut band, 1024, 600, 1024, clip).turned(), Some(t), Some(SAMPLE));
         assert!(band == turned[..band.len()]);
         crate::snapshot::save("clock", &px, 1024, 600);
     }
@@ -434,7 +466,7 @@ mod tests {
         for (i, w) in crate::weather::samples().enumerate() {
             let back = [rgb(24, 40, 32), rgb(110, 150, 190), rgb(240, 242, 245)][i / 4 % 3];
             let mut px = std::vec![back; 1024 * 600];
-            face.draw(&mut Canvas::new(&mut px, 1024, 600), None, Some(w));
+            all(&mut face, &mut Canvas::new(&mut px, 1024, 600), None, Some(w));
             for y in 0..H {
                 let from = (WEATHER.y as usize + y) * 1024 + WEATHER.x as usize;
                 let to = (i / 4 * H + y) * W + i % 4 * WEATHER.w as usize;

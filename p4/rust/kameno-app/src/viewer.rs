@@ -150,7 +150,9 @@ pub async fn compose(
         } else {
             view.prev.map(|prev| [(prev, k, 0, s), (cur, 0, s, k)])
         };
-        if let (Some(copier), Some(regions)) = (rect.as_mut(), regions) {
+        if let (Some(copier), Some(mut regions)) = (rect.as_mut(), regions) {
+            // The wide one first: `over` then holds up the copy least.
+            regions.sort_unstable_by_key(|r| core::cmp::Reverse(r.3));
             let mut copy = async |from: usize, rows: usize| {
                 for (src, src_x, dst_x, width) in regions {
                     // SAFETY: these regions fit in distinct pictures. Each

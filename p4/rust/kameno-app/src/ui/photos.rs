@@ -14,7 +14,7 @@ use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
 use frame_ui::{Canvas, Rect};
-use frame_ui::clock::{Face, Time};
+use frame_ui::clock::{STEPS, Face, Time};
 use frame_ui::screens::overlay;
 use frame_ui::weather::Weather;
 use log::{info, warn};
@@ -344,9 +344,12 @@ impl Screen {
                 // to the right moves them left there, and the previous
                 // photo comes in from the stored right.
                 let stored = View { prev: view.next, current: view.current, next: view.prev };
-                // The clock and weather, in two steps: the copy beside them
-                // needs a hand now and then.
-                let face = &mut self.clock_face;
+                // The clock and weather, in steps: the copy beside them needs
+                // a hand now and then.
+                if !overlay_now.0 {
+                    self.clock_face.set(clock.0, clock.1);
+                }
+                let face = &self.clock_face;
                 let over = async {
                     const BAND: usize = crate::viewer::BAND;
                     // SAFETY: the buffer's first rows, which nothing else
@@ -354,9 +357,12 @@ impl Screen {
                     let band = unsafe { core::slice::from_raw_parts_mut(ptr, 1024 * BAND) };
                     let clip = Rect::new(0, 600 - BAND as i32, 1024, BAND as i32);
                     let mut c = Canvas::with_clip_stride(band, 1024, 600, 1024, clip).turned();
-                    face.draw(&mut c, clock.0, None);
-                    embassy_futures::yield_now().await;
-                    face.draw(&mut c, None, clock.1);
+                    if clock != (None, None) {
+                        for step in 0..STEPS {
+                            face.draw(&mut c, step);
+                            embassy_futures::yield_now().await;
+                        }
+                    }
                 };
                 let drew = match self.dma.as_mut() {
                     _ if sliders_only => true,

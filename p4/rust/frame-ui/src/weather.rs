@@ -158,7 +158,7 @@ fn sky(code: u8, day: bool) -> Sky {
 }
 
 #[cfg(test)]
-pub(crate) const SAMPLE: Weather = Weather { now: -8, high: 104, low: -12, code: 95, day: true, soon: None };
+pub(crate) const SAMPLE: Weather = Weather { now: -12, high: 104, low: -14, code: 3, day: true, soon: Some((66, 22)) };
 
 /// One of each sky.
 #[cfg(test)]
