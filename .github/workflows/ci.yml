@@ -34,7 +34,7 @@ jobs:
         run: >
           cargo test --locked --target x86_64-unknown-linux-gnu
           -p app-image -p image-meta -p frame-settings -p frame-ui -p frame-beacon
-          -p hid-gamepad -p kameno-gb -p kameno-nes -p kameno-gba -p kameno-pico8 -p update-sign -p scaled-jpeg
+          -p hid-gamepad -p kameno-gba -p kameno-pico8 -p update-sign -p scaled-jpeg
           -p kameno-protocol -p kameno-settings-macros -p kameno-math -p kameno-no-panic
           -p kameno-settings-model -p kameno-gb -p kameno-nes
       - name: Build firmware
