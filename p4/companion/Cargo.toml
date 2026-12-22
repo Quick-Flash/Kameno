@@ -21,8 +21,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # zgui with the Android services this app needs (Wi-Fi join, BLE scan records,
-# document names). Local checkout on branch supren/android-wifi-ble until it
-# is pushed to Quick-Flash/zgui; then pin it by git rev.
+# document names). A checkout of Quick-Flash/zgui, branch
+# supren/android-wifi-ble, next to this repository.
 zgui = { path = "../../../zgui/crates/zgui", optional = true }
 zgui-ui = { path = "../../../zgui/crates/zgui-ui", optional = true }
 zgui-ui-tokens = { path = "../../../zgui/crates/zgui-ui-tokens", optional = true }

@@ -34,7 +34,7 @@ jobs:
         run: >
           cargo test --locked --target x86_64-unknown-linux-gnu
           -p app-image -p image-meta -p frame-settings -p frame-ui -p frame-beacon
-          -p hid-gamepad -p kameno-gba -p kameno-pico8 -p update-sign -p scaled-jpeg
+          -p hid-gamepad -p kameno-gb -p kameno-nes -p kameno-gba -p kameno-pico8 -p update-sign -p scaled-jpeg
           -p kameno-protocol -p kameno-settings-macros -p kameno-math -p kameno-no-panic
           -p kameno-settings-model -p kameno-gb -p kameno-nes
       - name: Build firmware
@@ -58,6 +58,26 @@ jobs:
           name: firmware
           path: p4/rust/dist/*
           if-no-files-found: error
+
+  # The app's code without its interface (`ui` needs the Android build).
+  companion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: p4/companion
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Cargo reads the manifests of path dependencies even when unused.
+      - name: zgui
+        run: git clone --depth 1 --branch supren/android-wifi-ble https://github.com/Quick-Flash/zgui "$GITHUB_WORKSPACE/../zgui"
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: p4/companion
+      - name: Host tests
+        run: cargo test --locked --no-default-features
 
   release:
     needs: firmware

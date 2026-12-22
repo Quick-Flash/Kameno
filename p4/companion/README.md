@@ -26,8 +26,8 @@ No Java of its own: zgui's prebuilt `ZguiActivity` loads the Rust library.
 
 Needs Android SDK Platform 35, Build-Tools 35.0.0, NDK 28.2 (in
 `~/Android/Sdk` or `ANDROID_HOME`), a JDK 17 and the zgui checkout next to
-this repository (`../zgui`, branch `supren/android-wifi-ble` until it is
-pushed).
+this repository (`../zgui`: Quick-Flash/zgui, branch
+`supren/android-wifi-ble`).
 
 ```sh
 p4/companion/package.sh release
