@@ -31,7 +31,7 @@ pub const HEIGHT: u32 = 240;
 /// What is shown of the 256x240 picture, decided by the game itself.
 ///
 /// The top and bottom 8 lines are always hidden: NTSC TVs never showed them
-/// and games leave scroll garbage there (the RP2350 frontend does the same).
+/// and games leave scroll garbage there.
 ///
 /// The left and right 8 columns are hidden once the game blanks its left
 /// background column through PPUMASK (bit 1 clear while the background is
@@ -428,7 +428,7 @@ pub async fn run(
         warn!("nes: could not set the audio rate");
     }
     info!("nes: running ({} KiB ROM)", rom_len / 1024);
-    // Battery save: `<rom>.sav` in /ROMS, as on the RP2350.
+    // Battery save: `<rom>.sav` in /ROMS.
     let battery_len = nes.battery_len();
     let mut save = match save_name {
         Some(name) if battery_len > 0 => PsramBuf::new(battery_len).map(|image| (name, image)),

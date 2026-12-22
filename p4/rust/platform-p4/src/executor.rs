@@ -4,8 +4,7 @@
 
 //! One SMP executor worker per core (the `vendor/embassy-executor` fork).
 //!
-//! Same shape as `platform-idf/src/executor.rs` (branch crowpanel-idf), with the FreeRTOS task
-//! notification replaced by bare-metal parts:
+//! Built from:
 //!
 //! - `__pender(core)` sets that core's `PENDED` flag and, for the other
 //!   core, raises its software interrupt (FROM_CPU_INTR2 for core 0,

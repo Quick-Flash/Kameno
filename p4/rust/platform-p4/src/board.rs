@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Board drivers with `platform-idf` (ESP-IDF build, branch crowpanel-idf)'s `board` interface: panel, touch,
+//! Board drivers: panel, touch,
 //! frame buffer drawing, shared I2C bus.
 //!
 //! Hardware here: DSI scanout (`display`), backlight PWM (`backlight`), GT911
@@ -113,7 +113,7 @@ impl Blend {
 }
 
 /// Microseconds spent in (CPU) scaled blits and blends, for display
-/// statistics. Same meaning as on `platform-idf` (ESP-IDF build, branch crowpanel-idf), which measured the PPA.
+/// statistics.
 pub static PPA_SCALE_US: AtomicU32 = AtomicU32::new(0);
 pub static PPA_BLEND_US: AtomicU32 = AtomicU32::new(0);
 

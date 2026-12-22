@@ -72,7 +72,7 @@ games through the ARM/Thumb-to-RISC-V block translator (see
 Kameno runs from `ota_0`; the rescue app in the `factory` slot installs
 updates. Send a signed build (`kameno-update.bin` from a release) with the
 app, the upload page, or `curl --data-binary @kameno-update.bin
-'http://<frame>/upload?name=supren.bin'`. Kameno checks it while it is
+'http://<frame>/upload?name=kameno-update.bin'`. Kameno checks it while it is
 written to `/UPDATE/KAMENO.BIN` (ESP32-P4 image, chip revision range,
 appended SHA-256, Ed25519 signature), marks it `PENDING` and restarts into
 the rescue app. The rescue app checks the file again, writes `ota_0`,
@@ -107,7 +107,18 @@ A development build can carry a default network instead, read at build
 time: `KAMENO_WIFI_SSID=... KAMENO_WIFI_PASSWORD=... cargo kameno`. Never
 publish such a build.
 
+## Clock
+
+Settings, "Clock on photos" shows the time and date over the slideshow, in
+the time zone chosen there (US zones and UTC). The frame asks
+`pool.ntp.org` over the home Wi-Fi at start and every 12 hours; on its own
+network it has no time and shows no clock.
+
 ## SD card
+
+Without a card at start, the frame looks for one every 2 s. Changing cards
+while it runs needs a restart.
+
 
 The app and the upload page put files here; copying them by hand works too.
 
@@ -125,7 +136,7 @@ The app and the upload page put files here; copying them by hand works too.
 
 ## Protocol link
 
-The device serves the Supren protocol (`kameno-protocol`, as on the RP2350)
+The device serves the Supren protocol (`kameno-protocol`)
 on two links:
 
 - **USB:** the OTG USB-C port enumerates as a CDC-ACM serial device when

@@ -10,6 +10,8 @@ Sources (in `ref/waveshare7b/`): `bsp/` = Waveshare BSP 3.0.2, `esp_lcd_ek79007/
 and its text layer. `bsp/` file names are abbreviated: `bsp/board.h` = `bsp/include/bsp/esp32_p4_wifi6_touch_lcd_7b.h`,
 `bsp/display.h` = `bsp/include/bsp/display.h`, `bsp/board.c` = `bsp/esp32_p4_wifi6_touch_lcd_7b.c`.
 
+The board with a ruler, connectors labelled: [waveshare7b-board.jpg](waveshare7b-board.jpg).
+
 ## Community claims
 
 | Claim | Verdict | Evidence |

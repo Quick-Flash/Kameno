@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Heap usage type shared with `platform-idf` (ESP-IDF build, branch crowpanel-idf)'s interface.
+//! Heap usage type.
 
 /// Heap usage in bytes. On this port, "internal" is unused (0) and "psram"
 /// is the whole Rust heap.

@@ -7,7 +7,7 @@ name = "kameno-app"
 version = "0.1.0"
 license.workspace = true
 edition.workspace = true
-description = "Kameno firmware for ESP32-P4 HMI panels (Rust side, linked into ESP-IDF)."
+description = "The Kameno application: screens, photos, music, games, upload page, protocol."
 
 [lib]
 crate-type = ["rlib"]
@@ -44,7 +44,6 @@ zune-png = { version = "0.5.2", default-features = false }
 zune-core = { version = "0.5.3", default-features = false }
 platform = { package = "platform-p4", path = "../platform-p4" }
 hid-gamepad = { path = "../hid-gamepad" }
-# Shared with the RP2350 firmware.
 kameno-math = { path = "../kameno-math" }
 kameno-gba = { path = "../kameno-gba" }
 kameno-pico8 = { path = "../kameno-pico8" }

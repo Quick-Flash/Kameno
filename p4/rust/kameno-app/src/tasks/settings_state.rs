@@ -7,7 +7,7 @@ use core::cell::UnsafeCell;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::{Mutex, MutexGuard};
 
-/// A value behind a critical section (cross-core on the RP2350) that readers
+/// A value behind a critical section (cross-core) that readers
 /// borrow briefly and one serialized writer replaces whole.
 ///
 /// This is an `UnsafeCell` rather than a `RefCell` so `read` has no borrow

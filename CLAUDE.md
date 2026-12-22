@@ -10,10 +10,11 @@ radio firmware for the RP2350).
 
 Read before working:
 
-- `PLAN.md`: the current plan and decisions (pure-Rust esp-hal port to the
-  Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, chip v3). Tick off its checklists
-  as steps finish. For unattended work, follow its "How to run this plan"
-  section (loop, model tiers, when to stop and ask).
+- `PLAN.md`: decisions and open work for the pure-Rust firmware on the
+  Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (chip v3). Tick off its tasks as
+  they finish; finished steps are in `docs/plan-done.md`. For unattended
+  work, follow its "How to run this plan" section (loop, model tiers, when
+  to stop and ask).
 - `AGENTS.md`: repo conventions and constraints (MPL-2.0 headers, LF line
   endings, panic policy, no unused dependencies, no `libm`).
 - `p4/README.md`: build, flash, updates, Wi-Fi.

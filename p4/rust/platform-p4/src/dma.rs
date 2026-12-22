@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Hardware copies, fills and scaling, with `platform-idf` (ESP-IDF build, branch crowpanel-idf)'s `dma` interface.
+//! Hardware copies, fills and scaling.
 //!
 //! - Copies and fills run on one AXI-GDMA channel in memory-to-memory mode
 //!   with 128-byte bursts. Descriptors live in internal RAM (256 per side,
@@ -480,8 +480,7 @@ impl RectCopier {
     /// The renderer's single rectangular copy engine.
     ///
     /// # Safety
-    /// Only one instance may exist (as on `platform-idf` (ESP-IDF build, branch crowpanel-idf), where it owns a
-    /// completion signal).
+    /// Only one instance may exist.
     pub unsafe fn new() -> Result<Self, EspError> {
         Ok(Self(()))
     }

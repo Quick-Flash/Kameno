@@ -16,7 +16,7 @@ use kameno_no_panic::no_panic;
 /// Trait for storage backend implementations.
 ///
 /// This abstraction allows different storage implementations:
-/// - `FlashBackend`: Sequential storage on embedded flash (RP2350, etc.)
+/// - `FlashBackend`: Sequential storage on embedded flash
 /// - `RamBackend`: In-memory HashMap for testing
 /// - `FileBackend`: File system storage for desktop testing
 ///

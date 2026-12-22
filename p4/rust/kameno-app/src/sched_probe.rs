@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Phase 0 scheduler probe: measures the SMP executor on FreeRTOS.
+//! Scheduler probe: measures the SMP executor.
 //!
 //! - Per-core load from worker idle time (1 - idle/elapsed), once a second.
 //! - Wake latency: `ping` signals `pong` and times how long until `pong`

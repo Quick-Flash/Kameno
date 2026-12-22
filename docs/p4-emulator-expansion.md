@@ -113,7 +113,7 @@ separately.
    heap with major services running. Re-measure from the shipping build.
    [P4 bring-up and memory measurements](esp32p4-port-plan.md)
 2. **Generalize the launcher once.** Replace the NES/GB boolean in
-   `sd_probe.rs` with a system ID and one file-type table for detection,
+   `games.rs` with a system ID and one file-type table for detection,
    per-system size limits and capabilities. Apply it to `files.rs`,
    boot discovery, library filters and the companion's upload choices.
    Keep existing `/ROMS` paths and GB/NES save names readable. Give new

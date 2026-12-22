@@ -1,4 +1,4 @@
-# Supren Protocol
+# Kameno protocol
 
 Binary communication protocol for embedded devices with automatic schema generation.
 

@@ -3,17 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Kameno protocol over USB-Serial-JTAG (the board's "USB" port) and TCP (Wi-Fi), using
-//! the same `kameno-protocol` crate as the RP2350 firmware and Supren's desktop GUI.
+//! the `kameno-protocol` crate.
 //! Each link has its own COBS decoder; requests are handled identically on
-//! both. TCP uses lwIP directly from Rust (`platform::net`).
+//! both.
 //!
 //! Settings requests (schema, get/set, defaults, sync, reset) go through
-//! `kameno_protocol::session`, the same engine the RP2350 firmware uses,
+//! `kameno_protocol::session`,
 //! with [`P4App`] dispatching to the `extend_registry!` registry in
-//! `board_settings`. Handled here, as on the RP2350: `GetAllInstances`,
-//! telemetry (RP2350 IDs), subscriptions (events every 50 ms tick), and the
+//! `board_settings`. Handled here: `GetAllInstances`,
+//! telemetry, subscriptions (events every 50 ms tick), and the
 //! SD file requests (list, delete, mkdir, rename, chunked upload), and
-//! `StartGame` with a `/ROMS` file name. RP2350-only requests (calibration,
+//! `StartGame` with a `/ROMS` file name. Requests for Supren's radio (calibration,
 //! mass storage) answer
 //! `Error(UnknownMessage)`.
 
@@ -79,7 +79,6 @@ const fn build_number(text: Option<&str>) -> u32 {
 }
 
 fn storage_err_to_code(e: StorageError) -> ErrorCode {
-    // Same mapping as the RP2350 firmware's protocol_handler.
     match e {
         StorageError::QueueFull => ErrorCode::QueueFull,
         _ => ErrorCode::StorageFailed,
@@ -447,8 +446,7 @@ async fn handle(link: &mut Out<'_>, session: &mut Session, msg_type: u8, seq: u8
 
 /// Every instance of every entity group (profiles), for the GUI's offline
 /// profile view. Non-active instances are read from flash into a copy of the
-/// cache; the live selection is untouched. Same stream as the RP2350's
-/// `protocol_handler::send_all_instances`.
+/// cache; the live selection is untouched.
 async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -> Result<(), ()> {
     let descriptors = all_setting_descriptors();
     let base_cache = get_cached_app_cache();
@@ -522,7 +520,7 @@ async fn send_all_instances<T: FrameTransport>(transport: &mut T, seq: u8) -> Re
     send_frame(transport, MessageType::GetAllDone, seq, payload_buf.get(..done_n).unwrap_or_default(), &mut out_buf).await
 }
 
-/// Answer a file change: a status of 0, or an `Error` frame (as the RP2350).
+/// Answer a file change: a status of 0, or an `Error` frame.
 async fn file_status(link: &mut Out<'_>, msg_type: MessageType, seq: u8, result: Result<(), ErrorCode>) {
     let mut buf = [0u8; ERROR_MAX_SIZE];
     match result {

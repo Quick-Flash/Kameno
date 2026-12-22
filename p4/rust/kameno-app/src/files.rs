@@ -5,8 +5,7 @@
 //! SD card file service: directory listings for the protocol
 //! (`FileListReq`) and photo uploads from the phone (HTTP, see `upload`).
 //! The FAT filesystem is not `Sync`, so its owner (the SD task, see
-//! `photo::run`) answers requests between slideshow steps, like the RP2350
-//! firmware's `sd_service`.
+//! `photo::run`) answers requests between slideshow steps.
 
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
@@ -178,7 +177,7 @@ pub struct ReadReply {
     pub data: [u8; READ_MAX],
 }
 
-/// A change to the card's files, as the RP2350's `sd_card` task makes them.
+/// A change to the card's files.
 pub enum FileOp {
     /// A file or an empty directory.
     Delete(Path),
@@ -201,8 +200,8 @@ impl Path {
     }
 }
 
-/// A save file name: the ROM's name with `.sav` for its extension, as the
-/// RP2350 names saves (`Pokemon Crystal.sav`).
+/// A save file name: the ROM's name with `.sav` for its extension
+/// (`Pokemon Crystal.sav`).
 #[derive(Clone, Copy)]
 pub struct SaveName {
     buf: [u8; UPLOAD_NAME_MAX],

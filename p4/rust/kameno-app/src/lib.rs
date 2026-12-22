@@ -83,7 +83,6 @@ async fn boot(spawner: Spawner) {
     crate::task_stats::spawn(spawner, "load_monitor", load_monitor().unwrap());
     #[cfg(feature = "update-selftest")]
     update::selftest::spawn(spawner);
-    // Settings registry (same storage engine as the RP2350 firmware).
     match tasks::storage::init_storage().await {
         Ok(()) => info!("settings: registry loaded (schema hash {:08x})", board_settings::SCHEMA_HASH),
         Err(e) => log::warn!("settings: storage unavailable ({:?}); using defaults", e),

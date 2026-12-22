@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Boot chime: a short rising arpeggio through the speaker, synthesized
-//! with `kameno-math` (the same no-libm math as the RP2350 firmware).
+//! with `kameno-math`.
 
 use embassy_executor::Spawner;
 use log::{info, warn};

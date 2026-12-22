@@ -2,17 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Pictures, scaling and JPEG decoding with `platform-idf` (ESP-IDF build, branch crowpanel-idf)'s `gfx`
-//! interface. Scaling runs on the PPA (`dma::srm_scale`) when it can and in
-//! software otherwise; there is no JPEG engine yet.
-//!
-//! Differences from the ESP-IDF build:
-//! - Software scaling is nearest neighbour (the PPA interpolates), in 1/16
-//!   steps.
-//! - JPEG decoding is `zune-jpeg` on the CPU: much slower than the hardware
-//!   decoder, but it also reads progressive files.
-//! - Blits clip to the destination instead of rejecting a picture that
-//!   overhangs it.
+//! Pictures, scaling and JPEG decoding. Scaling runs on the PPA
+//! (`dma::srm_scale`) when it can and in software otherwise (nearest
+//! neighbour, in 1/16 steps). JPEGs go to the decode engine (`jpeg`), and
+//! to `zune-jpeg` on the CPU for what it does not take. Blits clip to the
+//! destination.
 
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 

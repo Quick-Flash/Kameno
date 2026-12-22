@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Embassy poll statistics for the dashboard. Time is measured on the worker
-//! that actually polls the future. A poll includes any FreeRTOS preemption
-//! during that poll, so this is elapsed poll time, not exclusive CPU time.
+//! that actually polls the future. A poll includes any interrupts
+//! during it, so this is elapsed poll time, not exclusive CPU time.
 
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};

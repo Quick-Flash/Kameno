@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Blocking work now runs inline on the calling executor: there are no
-//! helper threads on bare esp-hal. The API is the `platform-idf` (ESP-IDF build, branch crowpanel-idf) one so
-//! call sites stay unchanged; PLAN.md step 3 drops them later.
+//! helper threads on bare esp-hal.
 
 use core::sync::atomic::AtomicUsize;
 

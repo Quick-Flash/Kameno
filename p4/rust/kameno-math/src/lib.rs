@@ -4,7 +4,7 @@
 
 //! Float math for the firmware, in place of `libm`.
 //!
-//! `libm` computes `sinf`/`cosf`/`powf` in `f64`, which the RP2350's
+//! `libm` computes `sinf`/`cosf`/`powf` in `f64`, which the chip's
 //! single-precision FPU runs in software, and its table lookups carry bounds
 //! checks the `no-panic` prover cannot discharge. Everything here is `f32`,
 //! panic-free, and either one FPU instruction (`sqrt`, `floor`, `ceil`, `trunc`,

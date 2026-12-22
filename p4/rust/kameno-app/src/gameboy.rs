@@ -200,12 +200,12 @@ pub(crate) const MACHINE_BYTES: usize = core::mem::size_of::<Gb<P4Host>>();
 /// Cartridge battery RAM size reserved (largest MBC5 / MBC3 size).
 const CART_RAM: usize = 128 * 1024;
 
-/// Save after cartridge RAM has been quiet this many frames (1 s), as the
-/// RP2350 does: games write a save in bursts.
+/// Save after cartridge RAM has been quiet this many frames (1 s):
+/// games write a save in bursts.
 const SAVE_AFTER_FRAMES: u32 = 60;
 
-/// MBC3 clock after the RAM in a `.sav`, as VBA-M and mGBA write it (and
-/// the RP2350): the five registers, then the five latched ones, each a
+/// MBC3 clock after the RAM in a `.sav`, as VBA-M and mGBA write it:
+/// the five registers, then the five latched ones, each a
 /// little-endian `u32`, then 8 bytes of timestamp (unused: no wall clock).
 const RTC_FOOTER: usize = 48;
 

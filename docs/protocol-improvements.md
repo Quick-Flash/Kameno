@@ -1,13 +1,8 @@
 # Protocol: current design and completed improvements
 
-Crate: `p4/rust/kameno-protocol`. Host: `supren-gui`. Firmware dispatch:
-`supren/src/tasks/usb_serial.rs` and `supren/src/protocol_handler.rs`.
-
-Status: response-body migration and host transport fixes complete. Protocol version
-remains **1**, as requested. Structured payloads use shared postcard bodies; firmware encodes without allocation and GUI uses the same definitions.
-The wire format may break freely
-(firmware and `supren-gui` ship together and there are no other consumers), so changes land
-directly with no compatibility layer.
+Crate: `p4/rust/kameno-protocol`. Firmware side: `p4/rust/kameno-app/src/protocol.rs`.
+Written for Supren, whose desktop GUI (`supren-gui`) speaks the same protocol, version **1**.
+Paths under `supren/` below are in that repository.
 
 ## Wire format
 

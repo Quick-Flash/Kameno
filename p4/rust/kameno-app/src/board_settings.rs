@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! The settings registry: the frame base (`frame_settings`: volume and
-//! backlight) extended with this device's own, through the same
-//! `extend_registry!` the RP2350 board uses on `kameno_core::settings`. It generates the protocol descriptors and dispatch, the storage
-//! glue (`crate::tasks::storage`) and the combined `AppCache`.
+//! backlight) extended with this device's own, through
+//! `extend_registry!`. It generates the protocol descriptors and dispatch,
+//! the storage glue (`crate::tasks::storage`) and the combined `AppCache`.
 
 use kameno_settings_macros::extend_registry;
 

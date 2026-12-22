@@ -8,10 +8,11 @@ Kameno is firmware for a touchscreen home screen (photo frame, music, games
 and emulators, recipes, score keeper) on ESP32-P4 HMI panels, in pure Rust on
 esp-hal and Embassy. The board is the Waveshare ESP32-P4-WIFI6-Touch-LCD-7B
 (chip v3). It began as a fork of Supren (RC radio firmware for the RP2350);
-the radio code is gone, and some crates keep the `supren-` name. The frozen
+the radio code is gone. The frozen
 CrowPanel (chip v1.3) ESP-IDF build is on branch `crowpanel-idf`.
 
-- `PLAN.md`: the plan, decisions and checklists.
+- `PLAN.md`: decisions and open work; `docs/plan-done.md`: finished steps,
+  with what was measured and tried.
 - `p4/README.md`: build, flash, updates, Wi-Fi, protocol.
 - `p4/rust/`: the firmware workspace. `p4/companion/`: the Android app.
 - `docs/`: board facts (`waveshare7b-pins.md`), platform and esp-hal notes,
@@ -28,7 +29,7 @@ cargo clippy --target x86_64-unknown-linux-gnu -p <crate> --all-targets
 ```
 
 CI (`.github/workflows/ci.yml`) runs the host tests of the hardware-free
-crates, builds firmware and rescue, and signs releases. Companion app:
+crates and the companion app, builds firmware and rescue, and signs releases. Companion app:
 `p4/companion/README.md`.
 
 ## Key Constraints
@@ -51,7 +52,7 @@ crates, builds firmware and rescue, and signs releases. Companion app:
 - **Panics**: firmware code avoids them (no `unwrap`, indexing only where
   the bound is evident, `get` otherwise). The `#[no_panic]` attributes from
   `kameno-no-panic` remain in `kameno-math` and `kameno-protocol`, but their
-  prover ran on the RP2350 build only; porting it to RISC-V is in PLAN.md.
+  prover ran on the old ARM build only; porting it to RISC-V is in PLAN.md.
 - **Memory**: no allocation per request or per frame; allocate once in
   PSRAM and keep it. Statics and task futures live in internal RAM after
   `.bss`, and whatever remains is core 0's stack: put large state in PSRAM

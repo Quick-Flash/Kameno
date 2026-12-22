@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! SD card as a `block-device-driver` device (512-byte blocks) on esp-hal's
-//! SDMMC host (slot 0, 4-bit), so the same `embedded-fatfs` stack as the
-//! RP2350 firmware runs on top.
+//! SDMMC host (slot 0, 4-bit), with the `embedded-fatfs` stack on top.
 //!
 //! The card protocol comes from the `sdio` crate; esp-hal provides its
 //! async bus. Transfers are interrupt + IDMAC driven, so the executor keeps

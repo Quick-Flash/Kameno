@@ -2,12 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Settings storage, ported from the RP2350 firmware's `tasks/storage.rs`
-//! with the same API (the code `define_settings!` generates calls it):
+//! Settings storage (the code `define_settings!` generates calls it):
 //! one `AppCache` behind a short lock, a flash write queue drained by
 //! [`storage_task`], and a `sequential-storage` map — here on the
-//! "storage" flash partition instead of the RP2350's PERSISTENT_FLASH.
-//! Boot-config and game-data storage are not ported yet.
+//! "storage" flash partition.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 

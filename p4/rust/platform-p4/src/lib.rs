@@ -3,9 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Kameno platform layer on bare esp-hal (no ESP-IDF, no FreeRTOS).
-//!
-//! Replaces `platform-idf` (ESP-IDF build, branch crowpanel-idf) module by module, keeping its interface so
-//! `kameno-app` barely changes. See PLAN.md step 3.
+//! See `docs/platform-p4.md`.
 
 #![no_std]
 
