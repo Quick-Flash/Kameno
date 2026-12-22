@@ -234,7 +234,7 @@ const UNARY_PRECEDENCE: u8 = 12;
 
 impl Parser {
     fn intern(&mut self, name: &str) -> Name {
-        self.intern_bytes(name.as_bytes().into())
+        self.intern_bytes(name.chars().map(|c| c as u8).collect())
     }
 
     fn intern_bytes(&mut self, bytes: Rc<[u8]>) -> Name {
@@ -356,7 +356,7 @@ impl Parser {
         while !self.block_ends() {
             let line = self.line();
             if self.peek() == &Token::Return {
-                block.push(line, self.return_statement()?);
+                block.push(line, self.return_statement(false)?);
                 break;
             }
             if let Some(stmt) = self.statement()? {
@@ -371,7 +371,7 @@ impl Parser {
         let mut block = Block::default();
         while !self.block_ends() && self.line() == line {
             if self.peek() == &Token::Return {
-                block.push(line, self.return_statement()?);
+                block.push(line, self.return_statement(true)?);
                 break;
             }
             if let Some(stmt) = self.statement()? {
@@ -381,10 +381,12 @@ impl Parser {
         Ok(block)
     }
 
-    fn return_statement(&mut self) -> Result<Stmt, ParseError> {
+    /// `one_line`: the values must be on the same line as `return`.
+    fn return_statement(&mut self, one_line: bool) -> Result<Stmt, ParseError> {
         let line = self.line();
         self.advance();
-        let values = if self.block_ends() || self.peek() == &Token::Semicolon || self.line() != line && self.starts_statement() {
+        let next_line = self.line() != line;
+        let values = if self.block_ends() || self.peek() == &Token::Semicolon || next_line && (one_line || self.starts_statement()) {
             Vec::new()
         } else {
             self.expression_list()?
@@ -477,10 +479,7 @@ impl Parser {
                 Stmt::Label(name)
             }
             Token::Question => {
-                // `?a, b` prints the rest of the line.
-                self.advance();
-                let args = self.expression_list()?;
-                Stmt::Expr(Expr::Call(Box::new(Expr::Global(self.intern("print"))), args))
+                Stmt::Expr(self.print_shorthand()?)
             }
             _ => self.expression_statement()?,
         };
@@ -491,7 +490,8 @@ impl Parser {
         let line = self.line();
         self.advance();
         let cond = self.expression()?;
-        if !self.check(&Token::Then) {
+        // PICO-8 takes `do` for `then` too.
+        if !self.check(&Token::Then) && !self.check(&Token::Do) {
             // PICO-8's one-line `if (c) stmt [else stmt]`.
             self.begin_scope();
             let body = self.line_block(line)?;
@@ -517,7 +517,9 @@ impl Parser {
             match self.advance() {
                 Token::Elseif => {
                     let cond = self.expression()?;
-                    self.expect(Token::Then, "then")?;
+                    if !self.check(&Token::Do) {
+                        self.expect(Token::Then, "then")?;
+                    }
                     self.begin_scope();
                     let body = self.block()?;
                     self.end_scope();
@@ -610,11 +612,27 @@ impl Parser {
         Ok(Stmt::Assign(vec![target], vec![function]))
     }
 
+    /// The local or parameter called `_ENV` in scope, which holds the
+    /// globals (`name` is one) in place of the global table.
+    fn local_env(&mut self, name: &str) -> Option<Expr> {
+        if name == "_ENV" {
+            return None;
+        }
+        match self.resolve("_ENV".into()) {
+            Variable::Local(slot) => Some(Expr::Local(slot)),
+            Variable::Upvalue(index) => Some(Expr::Upvalue(index)),
+            Variable::Global(_) => None,
+        }
+    }
+
     fn variable_expr(&mut self, name: Rc<str>) -> Expr {
         match self.resolve(name) {
             Variable::Local(slot) => Expr::Local(slot),
             Variable::Upvalue(index) => Expr::Upvalue(index),
-            Variable::Global(name) => Expr::Global(self.intern(&name)),
+            Variable::Global(name) => match self.local_env(&name) {
+                Some(env) => Expr::Field(Box::new(env), self.intern(&name)),
+                None => Expr::Global(self.intern(&name)),
+            },
         }
     }
 
@@ -622,7 +640,10 @@ impl Parser {
         match self.resolve(name) {
             Variable::Local(slot) => Target::Local(slot),
             Variable::Upvalue(index) => Target::Upvalue(index),
-            Variable::Global(name) => Target::Global(self.intern(&name)),
+            Variable::Global(name) => match self.local_env(&name) {
+                Some(env) => Target::Field(env, self.intern(&name)),
+                None => Target::Global(self.intern(&name)),
+            },
         }
     }
 
@@ -758,15 +779,32 @@ impl Parser {
                 return Ok(Expr::Function(self.function_body("anonymous".into(), false)?));
             }
             Token::LBrace => return self.table(),
+            Token::Question => return self.print_shorthand(),
             _ => return self.suffixed_expression(),
         };
         self.advance();
         Ok(expr)
     }
 
+    /// `?a, b` prints the rest of the line (also in `return ?a, b`).
+    fn print_shorthand(&mut self) -> Result<Expr, ParseError> {
+        self.advance();
+        let args = self.expression_list()?;
+        Ok(Expr::Call(Box::new(Expr::Global(self.intern("print"))), args))
+    }
+
     fn primary_expression(&mut self) -> Result<Expr, ParseError> {
         match self.advance() {
-            Token::Name(name) => Ok(self.variable_expr(name)),
+            Token::Name(name) => {
+                let expr = self.variable_expr(name.clone());
+                // PICO-8's own functions can be called with any `_ENV`.
+                let called = matches!(self.peek(), Token::LParen | Token::Str(_) | Token::LBrace);
+                if called && matches!(expr, Expr::Field(..)) && crate::api::is_native(&name) {
+                    let native = Expr::Global(self.intern(&name));
+                    return Ok(Expr::Or(Box::new(expr), Box::new(native)));
+                }
+                Ok(expr)
+            }
             Token::LParen => {
                 let inner = self.expression()?;
                 self.expect(Token::RParen, ")")?;

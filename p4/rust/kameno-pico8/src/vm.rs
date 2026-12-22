@@ -128,6 +128,15 @@ pub struct Vm {
     yield_request: bool,
     /// Defer soft-threshold collections to an embedding's safe boundary.
     defer_gc: bool,
+    /// The cart called `run()`.
+    pub(crate) restart: bool,
+    /// What `run(text)` passed, for `stat(6)`.
+    pub(crate) parameter: Vec<u8>,
+    /// The yield requested is `flip`'s.
+    flipping: bool,
+    /// Where the main program continues after a `flip`, like a
+    /// coroutine's `resume_at`; its stack and frames stay in place.
+    flipped_at: Option<(usize, u16)>,
 }
 
 impl Vm {
@@ -145,6 +154,10 @@ impl Vm {
             transfer: Vec::new(),
             yield_request: false,
             defer_gc: false,
+            restart: false,
+            parameter: Vec::new(),
+            flipping: false,
+            flipped_at: None,
         }
     }
 
@@ -157,6 +170,60 @@ impl Vm {
             upvalues: Vec::new(),
         });
         self.call_global_value(Value::Function(closure))
+    }
+
+    /// Like `run_main`, but `flip` can suspend it. Returns whether it
+    /// finished; if not, `continue_main` goes on.
+    pub fn start_main(&mut self, main: Rc<Proto>) -> Result<bool> {
+        let function =
+            compile(&main).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
+        let closure = self.heap.new_closure(Closure {
+            function,
+            upvalues: Vec::new(),
+        });
+        self.start_suspendable(Value::Function(closure))
+    }
+
+    /// Call a global function if it exists; `flip` can suspend it. Returns
+    /// whether it finished.
+    pub fn start_global(&mut self, name: &[u8]) -> Result<bool> {
+        match self.global(name) {
+            Value::Nil => Ok(true),
+            function => self.start_suspendable(function),
+        }
+    }
+
+    fn start_suspendable(&mut self, function: Value) -> Result<bool> {
+        self.stack.clear();
+        self.stack.push(function);
+        let outcome = self.start_coroutine();
+        self.suspended_or_done(outcome)
+    }
+
+    /// Go on after a `flip`, if there was one; returns whether the program
+    /// finished.
+    pub fn continue_main(&mut self) -> Result<bool> {
+        let Some((at, wanted)) = self.flipped_at.take() else { return Ok(true) };
+        let outcome = self.continue_at(at, wanted, Vec::new());
+        self.suspended_or_done(outcome)
+    }
+
+    fn suspended_or_done(&mut self, outcome: Result<Exit>) -> Result<bool> {
+        if matches!(outcome, Ok(Exit::Yield)) {
+            return Ok(false);
+        }
+        self.frames.clear();
+        self.stack.clear();
+        outcome.map(|_| true)
+    }
+
+    /// `flip()`: suspend the main program until the next frame. Inside a
+    /// coroutine or a native's callback it does nothing.
+    pub(crate) fn request_flip(&mut self) {
+        if self.running.is_none() {
+            self.yield_request = true;
+            self.flipping = true;
+        }
     }
 
     /// Call a global function with no arguments if it exists; returns
@@ -220,6 +287,10 @@ impl Vm {
     /// grows one extra minimum batch past the threshold.
     pub fn set_gc_deferred(&mut self, deferred: bool) {
         self.defer_gc = deferred;
+    }
+
+    pub(crate) fn gc_deferred(&self) -> bool {
+        self.defer_gc
     }
 
     /// Whether the heap has crossed its ordinary collection threshold.
@@ -366,7 +437,9 @@ impl Vm {
                         len: args,
                     },
                 )?;
-                if core::mem::take(&mut self.yield_request) {
+                if core::mem::take(&mut self.yield_request)
+                    && !core::mem::take(&mut self.flipping)
+                {
                     return Err(Error::new("attempt to yield across a native call"));
                 }
                 Ok(self.move_results(at, self.stack.len() - count, count))
@@ -856,7 +929,10 @@ impl Vm {
                                 for i in 0..count {
                                     self.stack[at + i] = core::mem::take(&mut self.stack[from + i]);
                                 }
-                                if core::mem::take(&mut self.yield_request) {
+                                let flipping = core::mem::take(&mut self.flipping);
+                                if core::mem::take(&mut self.yield_request)
+                                    && (resumable || !flipping)
+                                {
                                     if !resumable {
                                         fail!(Error::new("attempt to yield across a native call"));
                                     }
@@ -869,8 +945,12 @@ impl Vm {
                                         self.transfer.push(value);
                                     }
                                     self.stack.truncate(frame_end);
-                                    if let Some(id) = self.running {
-                                        self.heap.coroutine_mut(id).resume_at = Some((at, results));
+                                    match self.running {
+                                        Some(id) => {
+                                            self.heap.coroutine_mut(id).resume_at =
+                                                Some((at, results));
+                                        }
+                                        None => self.flipped_at = Some((at, results)),
                                     }
                                     return Ok(Exit::Yield);
                                 }
@@ -1105,17 +1185,7 @@ impl Vm {
                 self.stack.extend(args);
                 self.start_coroutine()
             }
-            Some((at, wanted)) => {
-                let count = args.len();
-                self.stack.truncate(at);
-                self.stack.extend(args);
-                let frame_end = self
-                    .frames
-                    .last()
-                    .map_or(0, |f| f.base + usize::from(f.function.registers));
-                let top = self.adjust_results(at, count, wanted, frame_end);
-                self.execute(0, true, top)
-            }
+            Some((at, wanted)) => self.continue_at(at, wanted, args),
         };
         let (result, suspended) = match outcome {
             Ok(Exit::Return(count)) => {
@@ -1147,6 +1217,19 @@ impl Vm {
             Status::Dead
         };
         result
+    }
+
+    /// Go on after a yield: `values` become the results of the call at `at`.
+    fn continue_at(&mut self, at: usize, wanted: u16, values: Vec<Value>) -> Result<Exit> {
+        let count = values.len();
+        self.stack.truncate(at);
+        self.stack.extend(values);
+        let frame_end = self
+            .frames
+            .last()
+            .map_or(0, |f| f.base + usize::from(f.function.registers));
+        let top = self.adjust_results(at, count, wanted, frame_end);
+        self.execute(0, true, top)
     }
 
     /// Call the function at the bottom of a fresh coroutine stack.

@@ -82,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let start = Instant::now();
-    let mut player = Player::new(&cart)?;
+    let mut player = Player::new(cart)?;
     let allocations_before = ALLOCATIONS.load(Ordering::Relaxed);
     let mut times = Vec::new();
     let (mut collections, mut collected) = (0, Vec::new());

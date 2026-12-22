@@ -26,127 +26,183 @@ function all(c)
 end
 ";
 
+const NATIVES: &[(&str, crate::vm::NativeFn)] = &[
+    // Tables.
+    ("add", add),
+    ("del", del),
+    ("deli", deli),
+    ("count", count),
+    ("foreach", foreach),
+    ("pairs", pairs),
+    ("ipairs", ipairs),
+    ("next", next),
+    ("inext", inext),
+    ("select", select),
+    ("unpack", unpack),
+    ("pack", pack),
+    ("setmetatable", setmetatable),
+    ("getmetatable", getmetatable),
+    ("rawget", rawget),
+    ("rawset", rawset),
+    ("rawequal", rawequal),
+    ("rawlen", rawlen),
+    ("type", type_of),
+    ("assert", assert),
+    // Coroutines.
+    ("cocreate", cocreate),
+    ("coresume", coresume),
+    ("costatus", costatus),
+    ("yield", yield_),
+    // Strings.
+    ("tostr", tostr),
+    ("tostring", tostr),
+    ("tonum", tonum),
+    ("tonumber", tonum),
+    ("sub", sub),
+    ("chr", chr),
+    ("ord", ord),
+    ("split", split),
+    // Math.
+    ("flr", flr),
+    ("ceil", ceil),
+    ("abs", abs),
+    ("sgn", sgn),
+    ("min", min),
+    ("max", max),
+    ("mid", mid),
+    ("sqrt", sqrt),
+    ("sin", sin),
+    ("cos", cos),
+    ("atan2", atan2),
+    ("rnd", rnd),
+    ("srand", srand),
+    ("band", band),
+    ("bor", bor),
+    ("bxor", bxor),
+    ("bnot", bnot),
+    ("shl", shl),
+    ("shr", shr),
+    ("lshr", lshr),
+    ("rotl", rotl),
+    ("rotr", rotr),
+    // Graphics.
+    ("cls", cls),
+    ("pset", pset),
+    ("pget", pget),
+    ("sget", sget),
+    ("sset", sset),
+    ("fget", fget),
+    ("fset", fset),
+    ("mget", mget),
+    ("mset", mset),
+    ("line", line),
+    ("rect", rect),
+    ("rectfill", rectfill),
+    ("circ", circ),
+    ("circfill", circfill),
+    ("oval", oval),
+    ("ovalfill", ovalfill),
+    ("spr", spr),
+    ("sspr", sspr),
+    ("map", map),
+    ("mapdraw", map),
+    ("print", print),
+    ("cursor", cursor),
+    ("color", color),
+    ("camera", camera),
+    ("clip", clip),
+    ("pal", pal),
+    ("palt", palt),
+    ("fillp", fillp),
+    ("flip", flip),
+    // Every frame does this.
+    ("_update_buttons", nothing),
+    ("rrect", rrect),
+    ("rrectfill", rrectfill),
+    ("tline", tline),
+    // Memory.
+    ("peek", peek),
+    ("peek2", peek2),
+    ("peek4", peek4),
+    ("poke", poke),
+    ("poke2", poke2),
+    ("poke4", poke4),
+    ("memcpy", memcpy),
+    ("memset", memset),
+    ("reload", reload),
+    ("cstore", nothing),
+    ("cartdata", cartdata),
+    ("dget", dget),
+    ("dset", dset),
+    // Input, time and system.
+    ("btn", btn),
+    ("btnp", btnp),
+    ("time", time),
+    ("t", time),
+    ("stat", stat),
+    ("printh", nothing),
+    ("menuitem", nothing),
+    ("extcmd", extcmd),
+    // Other cartridges are not there to load: the call fails.
+    ("load", nothing),
+    ("reset", reset),
+    ("stop", nothing),
+    ("run", run),
+    // Sound is played by the host's synthesizer.
+    ("sfx", sfx),
+    ("music", music),
+];
+
+/// Whether PICO-8 itself has a function called `name`.
+pub(crate) fn is_native(name: &str) -> bool {
+    name == "all" || NATIVES.iter().any(|&(native, _)| native == name)
+}
+
 pub fn register(vm: &mut Vm) {
-    let natives: &[(&str, crate::vm::NativeFn)] = &[
-        // Tables.
-        ("add", add),
-        ("del", del),
-        ("deli", deli),
-        ("count", count),
-        ("foreach", foreach),
-        ("pairs", pairs),
-        ("ipairs", ipairs),
-        ("next", next),
-        ("inext", inext),
-        ("select", select),
-        ("unpack", unpack),
-        ("pack", pack),
-        ("setmetatable", setmetatable),
-        ("getmetatable", getmetatable),
-        ("rawget", rawget),
-        ("rawset", rawset),
-        ("rawequal", rawequal),
-        ("rawlen", rawlen),
-        ("type", type_of),
-        ("assert", assert),
-        // Coroutines.
-        ("cocreate", cocreate),
-        ("coresume", coresume),
-        ("costatus", costatus),
-        ("yield", yield_),
-        // Strings.
-        ("tostr", tostr),
-        ("tostring", tostr),
-        ("tonum", tonum),
-        ("tonumber", tonum),
-        ("sub", sub),
-        ("chr", chr),
-        ("ord", ord),
-        ("split", split),
-        // Math.
-        ("flr", flr),
-        ("ceil", ceil),
-        ("abs", abs),
-        ("sgn", sgn),
-        ("min", min),
-        ("max", max),
-        ("mid", mid),
-        ("sqrt", sqrt),
-        ("sin", sin),
-        ("cos", cos),
-        ("atan2", atan2),
-        ("rnd", rnd),
-        ("srand", srand),
-        ("band", band),
-        ("bor", bor),
-        ("bxor", bxor),
-        ("bnot", bnot),
-        ("shl", shl),
-        ("shr", shr),
-        ("lshr", lshr),
-        ("rotl", rotl),
-        ("rotr", rotr),
-        // Graphics.
-        ("cls", cls),
-        ("pset", pset),
-        ("pget", pget),
-        ("sget", sget),
-        ("sset", sset),
-        ("fget", fget),
-        ("fset", fset),
-        ("mget", mget),
-        ("mset", mset),
-        ("line", line),
-        ("rect", rect),
-        ("rectfill", rectfill),
-        ("circ", circ),
-        ("circfill", circfill),
-        ("oval", oval),
-        ("ovalfill", ovalfill),
-        ("spr", spr),
-        ("sspr", sspr),
-        ("map", map),
-        ("mapdraw", map),
-        ("print", print),
-        ("cursor", cursor),
-        ("color", color),
-        ("camera", camera),
-        ("clip", clip),
-        ("pal", pal),
-        ("palt", palt),
-        ("fillp", fillp),
-        ("flip", nothing),
-        // Memory.
-        ("peek", peek),
-        ("peek2", peek2),
-        ("peek4", peek4),
-        ("poke", poke),
-        ("poke2", poke2),
-        ("poke4", poke4),
-        ("memcpy", memcpy),
-        ("memset", memset),
-        ("reload", reload),
-        ("cstore", nothing),
-        ("cartdata", cartdata),
-        ("dget", dget),
-        ("dset", dset),
-        // Input, time and system.
-        ("btn", btn),
-        ("btnp", btnp),
-        ("time", time),
-        ("t", time),
-        ("stat", stat),
-        ("printh", nothing),
-        ("menuitem", nothing),
-        ("extcmd", nothing),
-        ("stop", nothing),
-        // Sound is played by the host's synthesizer.
-        ("sfx", sfx),
-        ("music", music),
-    ];
-    for &(name, function) in natives {
+    for &(name, function) in NATIVES {
         vm.register(name, function);
     }
+    // Glyphs are variables: the buttons, and fill patterns.
+    let glyphs = [
+        (0x8b, Fix::from_int(0)),
+        (0x91, Fix::from_int(1)),
+        (0x94, Fix::from_int(2)),
+        (0x83, Fix::from_int(3)),
+        (0x8e, Fix::from_int(4)),
+        (0x97, Fix::from_int(5)),
+        (0x81, Fix(0x5a5a_8000)),
+        (0x84, Fix(0x7d7d_8000)),
+    ];
+    for (glyph, value) in glyphs {
+        vm.set_global(&[glyph], Value::Num(value));
+    }
+}
+
+/// `run([text])`: start the cart again, with `text` in `stat(6)`. The error
+/// unwinds to `Player::frame`.
+fn run(vm: &mut Vm, args: Args) -> Result<usize> {
+    let mut parameter = Vec::new();
+    append_string(&mut parameter, &vm.arg(args, 0));
+    vm.parameter = parameter;
+    vm.restart = true;
+    Err(vm.error("run"))
+}
+
+fn extcmd(vm: &mut Vm, args: Args) -> Result<usize> {
+    if matches!(vm.arg_ref(args, 0), Some(Value::Str(s)) if &**s == b"reset") {
+        return run(vm, Args { base: args.base, len: 0 });
+    }
+    Ok(0)
+}
+
+fn reset(vm: &mut Vm, _: Args) -> Result<usize> {
+    vm.machine.reset_draw_state();
+    Ok(0)
+}
+
+fn flip(vm: &mut Vm, _: Args) -> Result<usize> {
+    vm.request_flip();
+    Ok(0)
 }
 
 fn nothing(_: &mut Vm, _: Args) -> Result<usize> {
@@ -826,6 +882,33 @@ fn rectfill(vm: &mut Vm, args: Args) -> Result<usize> {
     Ok(0)
 }
 
+/// `rrect(x, y, w, h, [r], [color])`
+fn rounded(vm: &mut Vm, args: Args, fill: bool) -> Result<usize> {
+    let (x, y, w, h) = (vm.int(args, 0), vm.int(args, 1), vm.int(args, 2), vm.int(args, 3));
+    let radius = vm.int(args, 4);
+    let color = vm.machine.shape_color(vm.opt_int(args, 5));
+    vm.machine.rrect(x, y, w, h, radius, color, fill);
+    Ok(0)
+}
+
+fn rrect(vm: &mut Vm, args: Args) -> Result<usize> {
+    rounded(vm, args, false)
+}
+
+fn rrectfill(vm: &mut Vm, args: Args) -> Result<usize> {
+    rounded(vm, args, true)
+}
+
+/// `tline(x0, y0, x1, y1, mx, my, [mdx, mdy], [layers])`
+fn tline(vm: &mut Vm, args: Args) -> Result<usize> {
+    let line = (vm.int(args, 0), vm.int(args, 1), vm.int(args, 2), vm.int(args, 3));
+    let start = (vm.num(args, 4), vm.num(args, 5));
+    let step = (vm.opt_num(args, 6).unwrap_or(Fix(0x2000)), vm.num(args, 7));
+    let layers = vm.int(args, 8) as u8;
+    vm.machine.tline(line, start, step, layers);
+    Ok(0)
+}
+
 fn oval(vm: &mut Vm, args: Args) -> Result<usize> {
     let (x0, y0, x1, y1, color) = rect_args(vm, args);
     vm.machine.oval(x0, y0, x1, y1, color, false);
@@ -893,14 +976,14 @@ fn print(vm: &mut Vm, args: Args) -> Result<usize> {
     if args.len >= 3 && !matches!(vm.arg(args, 1), Value::Nil) {
         let (x, y) = (vm.int(args, 1), vm.int(args, 2));
         let color = vm.machine.shape_color(vm.opt_int(args, 3));
-        let end = vm.machine.print(&text, x, y, color);
-        let (_, cy) = vm.machine.camera();
-        vm.machine.set_cursor(x - vm.machine.camera().0, y + 6 - cy);
-        return vm.ret(Value::num(end));
+        let printed = vm.machine.print(&text, x, y, color);
+        let (cx, cy) = vm.machine.camera();
+        vm.machine.set_cursor(printed.cursor.0 - cx, printed.cursor.1 - cy);
+        return vm.ret(Value::num(printed.right));
     }
     let color = vm.machine.shape_color(if args.len == 2 { vm.opt_int(args, 1) } else { None });
-    vm.machine.print_cursor(&text, color);
-    Ok(0)
+    let right = vm.machine.print_cursor(&text, color);
+    vm.ret(Value::num(right))
 }
 
 fn cursor(vm: &mut Vm, args: Args) -> Result<usize> {
@@ -1111,6 +1194,10 @@ fn stat(vm: &mut Vm, args: Args) -> Result<usize> {
         16..=19 => vm.machine.audio.channel_sfx(vm.int(args, 0) as usize - 16),
         20..=23 => vm.machine.audio.channel_note(vm.int(args, 0) as usize - 20),
         24 => vm.machine.audio.music_pattern(),
+        6 => {
+            let parameter = Value::str(&vm.parameter);
+            return vm.ret(parameter);
+        }
         _ => Fix::ZERO,
     };
     vm.ret_num(value)

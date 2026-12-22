@@ -24,12 +24,13 @@ const CURSOR_X: usize = 0x5f26;
 const CURSOR_Y: usize = 0x5f27;
 const CAMERA: usize = 0x5f28;
 const FILL_PATTERN: usize = 0x5f31;
+const TLINE: usize = 0x5f38;
 const CART_DATA: usize = 0x5e00;
 const SPRITE_FLAGS: usize = 0x3000;
 
 /// The font: 16 glyphs per row in 8×8 cells, one bit per pixel, most
 /// significant bit leftmost.
-static FONT: &[u8; 1360] = include_bytes!("../data/font.bin");
+pub(crate) static FONT: &[u8; 1360] = include_bytes!("../data/font.bin");
 
 /// PICO-8's 16 colors and its 16 secondary colors, as RGB888.
 pub const PALETTE: [u32; 32] = [
@@ -316,7 +317,7 @@ impl Machine {
 
     /// Write a screen pixel in screen coordinates, inside the clip.
     #[inline]
-    fn plot(&mut self, x: i32, y: i32, color: u8) {
+    pub(crate) fn plot(&mut self, x: i32, y: i32, color: u8) {
         let (x0, y0, x1, y1) = self.clip_rect();
         if x < x0 || y < y0 || x >= x1 || y >= y1 {
             return;
@@ -420,6 +421,70 @@ impl Machine {
         for y in y0 + 1..y1 {
             self.shape_pixel(x0, y, color);
             self.shape_pixel(x1, y, color);
+        }
+    }
+
+    /// A rectangle of `w` by `h` with corners of radius `r`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rrect(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, color: u8, fill: bool) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let r = r.clamp(0, w.min(h) / 2);
+        // How far a row starts inside the rectangle: the circle's edge.
+        let inset = |row: i32| {
+            let dy = r - row.min(h - 1 - row);
+            if dy <= 0 {
+                return 0;
+            }
+            let mut half = 0;
+            while (half + 1) * (half + 1) + dy * dy < r * r + r {
+                half += 1;
+            }
+            r - half
+        };
+        let right = x + w - 1;
+        for row in 0..h {
+            let (py, start) = (y + row, inset(row));
+            // An outline row reaches to where the row outside it starts.
+            let outer = if row < h - 1 - row { row - 1 } else { row + 1 };
+            let end = inset(outer.clamp(0, h - 1)).max(start + 1);
+            if fill || row == 0 || row == h - 1 || 2 * end >= w {
+                self.rectfill(x + start, py, right - start, py, color);
+            } else {
+                self.rectfill(x + start, py, x + end - 1, py, color);
+                self.rectfill(right - end + 1, py, right - start, py, color);
+            }
+        }
+    }
+
+    /// A line textured from the map: `(mx, my)` in tiles at its start,
+    /// moved by `step` each pixel.
+    pub fn tline(&mut self, (x0, y0, x1, y1): (i32, i32, i32, i32), (mx, my): (Fix, Fix), step: (Fix, Fix), layers: u8) {
+        let (cx, cy) = self.camera();
+        let (x0, y0, x1, y1) = (x0 - cx, y0 - cy, x1 - cx, y1 - cy);
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let length = dx.abs().max(dy.abs());
+        // Only the pixels whose longer axis is inside the clip.
+        let (clip_x0, clip_y0, clip_x1, clip_y1) = self.clip_rect();
+        let (from, forward, low, high) =
+            if dx.abs() >= dy.abs() { (x0, dx >= 0, clip_x0, clip_x1) } else { (y0, dy >= 0, clip_y0, clip_y1) };
+        let (first, last) = if forward { (low - from, high - 1 - from) } else { (from - (high - 1), from - low) };
+        // Tiles wrap every so many (0: 256) and start at an offset.
+        let [wrap_x, wrap_y, offset_x, offset_y] = core::array::from_fn(|i| self.mem[TLINE + i]);
+        let (wrap_x, wrap_y) = (i32::from(wrap_x.wrapping_sub(1)), i32::from(wrap_y.wrapping_sub(1)));
+        for i in first.max(0)..=last.min(length) {
+            let along = |start: i32, delta: i32| {
+                start + (2 * delta * i + length).div_euclid((2 * length).max(1))
+            };
+            let (u, v) = (mx.0.wrapping_add(step.0.0.wrapping_mul(i)), my.0.wrapping_add(step.1.0.wrapping_mul(i)));
+            let tile = self.mget((u >> 16 & wrap_x) + i32::from(offset_x), (v >> 16 & wrap_y) + i32::from(offset_y));
+            if tile == 0 || (layers != 0 && self.fget(i32::from(tile)) & layers != layers) {
+                continue;
+            }
+            let (tx, ty) = (i32::from(tile & 15) * 8, i32::from(tile >> 4) * 8);
+            let color = self.sget(tx + (u >> 13 & 7), ty + (v >> 13 & 7));
+            self.sprite_pixel(along(x0, dx), along(y0, dy), color);
         }
     }
 
@@ -628,55 +693,6 @@ impl Machine {
                 self.spr(i32::from(tile), sx + tx * 8, sy + ty * 8, Fix::ONE, Fix::ONE, false, false);
             }
         }
-    }
-
-    /// Draw text at a world position; returns the x after the last
-    /// character. Characters 128 and up are double width.
-    pub fn print(&mut self, text: &[u8], x: i32, y: i32, color: u8) -> i32 {
-        let (cx, cy) = self.camera();
-        let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
-        let (mut px, mut py) = (x, y);
-        for &c in text {
-            match c {
-                b'\n' => {
-                    px = x;
-                    py += 6;
-                    continue;
-                }
-                b'\r' => {
-                    px = x;
-                    continue;
-                }
-                _ => {}
-            }
-            let width = if c >= 128 { 8 } else { 4 };
-            let (gx, gy) = (usize::from(c % 16) * 8, usize::from(c / 16) * 8);
-            for row in 0..5 {
-                let Some(&bits) = FONT.get((gy + row) * 16 + gx / 8) else { continue };
-                for column in 0..width - 1 {
-                    if bits >> (7 - column) & 1 != 0 {
-                        self.plot(px - cx + column, py - cy + row as i32, mapped);
-                    }
-                }
-            }
-            px += width;
-        }
-        px
-    }
-
-    /// Print at the cursor and move it down a line, scrolling the screen
-    /// up when the text reaches the bottom.
-    pub fn print_cursor(&mut self, text: &[u8], color: u8) {
-        let (x, mut y) = self.cursor();
-        if y > 122 {
-            self.mem.copy_within(SCREEN + 6 * 64..SCREEN + 0x2000, SCREEN);
-            self.mem[SCREEN + 122 * 64..SCREEN + 0x2000].fill(0);
-            y = 116;
-        }
-        let lines = text.iter().filter(|&&c| c == b'\n').count() as i32 + 1;
-        let (cx, cy) = self.camera();
-        self.print(text, x + cx, y + cy, color);
-        self.set_cursor(x, y + 6 * lines);
     }
 
     /// The sixteen screen colors as RGB565, through the screen palette.

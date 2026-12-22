@@ -104,7 +104,7 @@ pub fn benchmark_buttons(frame: u32) -> u16 {
 /// PNG decoder's) would become part of the emulator task's, for every system.
 #[inline(never)]
 fn load(rom: &[u8]) -> Result<Result<Box<Player>, alloc::string::String>, kameno_pico8::CartError> {
-    Ok(Player::new(&Cart::load(rom)?).map(Box::new))
+    Ok(Player::new(Cart::load(rom)?).map(Box::new))
 }
 
 /// Start a cart and run it until another game replaces it.

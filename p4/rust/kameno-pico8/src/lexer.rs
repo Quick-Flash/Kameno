@@ -8,6 +8,7 @@
 //! binary and fractional hex numbers.
 
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::fix::Fix;
@@ -240,7 +241,7 @@ impl Lexer<'_> {
         let line = self.line;
         let Some(&c) = self.chars.get(self.position) else { return Ok((Token::Eof, line)) };
         let token = match c {
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.name(),
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' | 0x80.. => self.name(),
             b'0'..=b'9' => self.number()?,
             b'.' if self.peek_at(1).is_ascii_digit() => self.number()?,
             b'"' | b'\'' => {
@@ -258,11 +259,13 @@ impl Lexer<'_> {
 
     fn name(&mut self) -> Token {
         let start = self.position;
-        while matches!(self.peek(), b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_') {
+        while matches!(self.peek(), b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | 0x80..) {
             self.position += 1;
         }
-        let word = core::str::from_utf8(&self.chars[start..self.position]).unwrap_or("");
-        match word {
+        // Glyphs (0x80 up) are letters too; the parser's `intern` turns
+        // these characters back into P8SCII bytes.
+        let word: String = self.chars[start..self.position].iter().map(|&c| c as char).collect();
+        match word.as_str() {
             "and" => Token::And,
             "break" => Token::Break,
             "do" => Token::Do,
@@ -285,7 +288,7 @@ impl Lexer<'_> {
             "true" => Token::True,
             "until" => Token::Until,
             "while" => Token::While,
-            _ => Token::Name(word.into()),
+            word => Token::Name(word.into()),
         }
     }
 
@@ -299,20 +302,12 @@ impl Lexer<'_> {
             }
         } else {
             while self.peek().is_ascii_digit() || self.peek() == b'.' {
-                // `1..2` is a concatenation, not a number.
+                // `1..2` is a concatenation, not a number. There are no
+                // exponents: `0e0` is a number and a name, like `1else`.
                 if self.peek() == b'.' && self.peek_at(1) == b'.' {
                     break;
                 }
                 self.position += 1;
-            }
-            if matches!(self.peek(), b'e' | b'E') {
-                self.position += 1;
-                if matches!(self.peek(), b'+' | b'-') {
-                    self.position += 1;
-                }
-                while self.peek().is_ascii_digit() {
-                    self.position += 1;
-                }
             }
         }
         let text = core::str::from_utf8(&self.chars[start..self.position]).unwrap_or("");
@@ -358,8 +353,13 @@ impl Lexer<'_> {
                             }
                             text.push(value as u8);
                         }
-                        // P8SCII control codes (\^, \#, \*, ...) keep the backslash
-                        // meaning of PICO-8: the following byte is kept as is.
+                        // P8SCII control codes.
+                        b'*' => text.push(1),
+                        b'#' => text.push(2),
+                        b'-' => text.push(3),
+                        b'|' => text.push(4),
+                        b'+' => text.push(5),
+                        b'^' => text.push(6),
                         other => {
                             text.push(b'\\');
                             text.push(other);
@@ -440,7 +440,6 @@ impl Lexer<'_> {
                 return Ok(token.clone());
             }
         }
-        // Any other byte (P8SCII glyphs outside strings) is an error.
         Err(self.error("unexpected character"))
     }
 }

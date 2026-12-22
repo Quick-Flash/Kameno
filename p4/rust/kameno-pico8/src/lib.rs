@@ -20,6 +20,7 @@ pub mod lexer;
 pub mod machine;
 mod operators;
 pub mod parser;
+mod text;
 pub mod value;
 pub mod vm;
 
@@ -34,26 +35,50 @@ pub use vm::Vm;
 /// A running cartridge.
 pub struct Player {
     pub vm: Vm,
+    /// For `run()`.
+    cart: Cart,
     /// `_update60` instead of `_update`.
     sixty: bool,
+    stage: Stage,
+}
+
+/// What of the cart runs, or runs next. `flip` ends a frame anywhere.
+#[derive(Clone, Copy)]
+enum Stage {
+    Main,
+    Init,
+    Update,
+    Draw,
 }
 
 impl Player {
-    /// Load, compile and start a cartridge (runs its top level and `_init`).
-    pub fn new(cart: &Cart) -> Result<Self, String> {
-        let mut vm = Vm::new(Machine::new(cart));
+    /// Load, compile and start a cartridge (runs its top level and `_init`,
+    /// up to the first `flip`).
+    pub fn new(cart: Cart) -> Result<Self, String> {
+        let mut vm = Vm::new(Machine::new(&cart));
         api::register(&mut vm);
         let prelude = parser::parse(api::PRELUDE.as_bytes()).map_err(|e| format!("prelude {}: {}", e.line, e.message))?;
         vm.run_main(prelude).map_err(|e| e.message)?;
         let main = parser::parse(&cart.code).map_err(|e| format!("syntax error line {}: {}", e.line, e.message))?;
-        vm.run_main(main).map_err(|e| e.message)?;
-        let sixty = !matches!(vm.global(b"_update60"), value::Value::Nil);
-        vm.machine.fps = if sixty { 60 } else { 30 };
-        vm.call_global(b"_init").map_err(|e| e.message)?;
-        Ok(Player { vm, sixty })
+        vm.set_global(b"_ENV", value::Value::Table(vm.globals));
+        let done = vm.start_main(main).map_err(|e| e.message)?;
+        let mut player = Player { vm, cart, sixty: false, stage: Stage::Main };
+        if done && player.finish_main()? {
+            player.stage = Stage::Update;
+        }
+        Ok(player)
     }
 
-    /// Frames per second the cart wants: 30 or 60.
+    /// The top level is done: start `_init`. Returns whether that finished.
+    fn finish_main(&mut self) -> Result<bool, String> {
+        self.sixty = !matches!(self.vm.global(b"_update60"), value::Value::Nil);
+        self.vm.machine.fps = self.fps();
+        self.stage = Stage::Init;
+        self.vm.start_global(b"_init").map_err(|e| e.message)
+    }
+
+    /// Frames per second the cart wants: 30 or 60. Known once its top level
+    /// has run, so it can change after a `flip` there.
     pub fn fps(&self) -> u32 {
         if self.sixty { 60 } else { 30 }
     }
@@ -62,10 +87,52 @@ impl Player {
     /// O, X).
     pub fn frame(&mut self, buttons: u8) -> Result<(), String> {
         self.vm.machine.set_buttons(0, buttons);
-        let update: &[u8] = if self.sixty { b"_update60" } else { b"_update" };
-        self.vm.call_global(update).map_err(|e| e.message)?;
-        self.vm.call_global(b"_draw").map_err(|e| e.message)?;
+        let result = self.step();
+        if self.vm.restart {
+            return self.restart();
+        }
+        result
+    }
+
+    fn step(&mut self) -> Result<(), String> {
         self.vm.machine.frames += 1;
+        let mut done = self.vm.continue_main().map_err(|e| e.message)?;
+        while done {
+            done = match self.stage {
+                Stage::Main => self.finish_main()?,
+                Stage::Init => {
+                    self.stage = Stage::Update;
+                    true
+                }
+                Stage::Update => {
+                    let update: &[u8] = if self.sixty { b"_update60" } else { b"_update" };
+                    let done = self.vm.start_global(update).map_err(|e| e.message)?;
+                    self.stage = Stage::Draw;
+                    done
+                }
+                Stage::Draw => {
+                    let done = self.vm.start_global(b"_draw").map_err(|e| e.message)?;
+                    self.stage = Stage::Update;
+                    if done {
+                        return Ok(());
+                    }
+                    done
+                }
+            };
+        }
+        Ok(())
+    }
+
+    /// Start the cart again; its saved numbers stay.
+    #[inline(never)]
+    fn restart(&mut self) -> Result<(), String> {
+        let mut next = Player::new(core::mem::replace(&mut self.cart, Cart::empty()))?;
+        let (old, new) = (&mut self.vm.machine, &mut next.vm.machine);
+        new.cart_data_bytes().copy_from_slice(old.cart_data_bytes());
+        new.cart_data_dirty |= old.cart_data_dirty;
+        next.vm.parameter = core::mem::take(&mut self.vm.parameter);
+        next.vm.set_gc_deferred(self.vm.gc_deferred());
+        *self = next;
         Ok(())
     }
 }
