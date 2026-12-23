@@ -837,6 +837,18 @@ heaviest, takes 16 of its 16.7 ms.
   that `palt` sets (`dank_tomb` writes 0x80).
 - Builds with `KAMENO_BENCH_MUTE` save volume 0 and backlight 5 in the
   frame's settings, which stay for the next firmware.
+- An effect no longer silences the music's channel until the next pattern,
+  and finds a channel when the music uses all four (17 carts hit one of the
+  two within 1200 frames; `dank_tomb` after its light orb). Checked by tests,
+  not against a real PICO-8. Custom instruments (sfx 0-7 as waveforms) are
+  still played as plain ones.
+- Starting a game ends the running one first: with a 2 MiB Game Boy ROM in
+  the middle, 22 MiB free held no 16 MiB block for a GBA ROM.
+- Wi-Fi: seen once, the frame received but nothing it sent arrived (TCP
+  connections timed out, ARP unanswered) while the C6 reported a good
+  connection. Cause unknown. The router is now pinged every 20 s and the C6
+  reset after three missed answers; not yet seen to act. The frame itself
+  never answers a ping: test with TCP port 5155.
 - Tried and dropped: shorter call, return and global routines (`dusk_child`
   39.2 instead of 39.0 ms: loads take the time, three cycles each); state of `all` in a table (three uncached lines each
   time, slower than the closure), a sweep without branches (writes more
