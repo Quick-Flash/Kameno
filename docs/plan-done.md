@@ -823,6 +823,20 @@ heaviest, takes 16 of its 16.7 ms.
   through the interpreter: few instructions, but some 400 cycles each. A key
   list's index is now a plain array that translated code searches itself.
   `dank_tomb`: 92 -> 10-18 late frames, 1.5 ms less a frame.
+- `run()` keeps the compiled program: `freezing_knights` restarts in 38 ms,
+  not 181.
+- Some late frames were the collector's: marking ran past the frame's end,
+  and the last step (2 ms) came whether or not there was time. It waits now.
+  `dank_tomb`: 14 -> 4 late frames. `oblivion_eve` still has 7: it has no
+  frame with 2 ms to spare in that stretch. Next: sweep closures, cells and
+  strings in parts, as tables are.
+- Of the 58 late frames counted above, 25 run more VM instructions than
+  PICO-8's 4 million a second allow (`hot_wax` 21 times as many, all 17 of
+  `dusk_child` 3.2 times): they are late there too.
+- Any upper bit of a draw palette entry means transparent, not only the 0x10
+  that `palt` sets (`dank_tomb` writes 0x80).
+- Builds with `KAMENO_BENCH_MUTE` save volume 0 and backlight 5 in the
+  frame's settings, which stay for the next firmware.
 - Tried and dropped: shorter call, return and global routines (`dusk_child`
   39.2 instead of 39.0 ms: loads take the time, three cycles each); state of `all` in a table (three uncached lines each
   time, slower than the closure), a sweep without branches (writes more
