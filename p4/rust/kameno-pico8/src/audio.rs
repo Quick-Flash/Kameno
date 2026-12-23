@@ -42,26 +42,27 @@ impl Note {
     }
 }
 
-fn fill_notes(memory: &[u8], sfx: usize, notes: &mut [Note; 32]) {
-    for (index, note) in notes.iter_mut().enumerate() {
-        *note = Note::read(memory, sfx, index);
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct SfxParams {
+/// A sound effect as read from memory.
+#[derive(Default)]
+struct Sound {
+    sfx: Option<usize>,
+    notes: [Note; 32],
     note_length: u32,
     loop_start: usize,
     loop_end: usize,
 }
 
-fn read_sfx_params(memory: &[u8], sfx: usize) -> SfxParams {
-    let base = SFX + sfx * 68;
-    let speed = u32::from(memory[base + 65]).max(1);
-    SfxParams {
-        note_length: speed * SAMPLES_PER_TICK,
-        loop_start: usize::from(memory[base + 66]),
-        loop_end: usize::from(memory[base + 67]),
+impl Sound {
+    fn read(memory: &[u8], sfx: Option<usize>) -> Self {
+        let Some(index) = sfx else { return Self::default() };
+        let base = SFX + index * 68;
+        Self {
+            sfx,
+            notes: core::array::from_fn(|note| Note::read(memory, index, note)),
+            note_length: u32::from(memory[base + 65]).max(1) * SAMPLES_PER_TICK,
+            loop_start: usize::from(memory[base + 66]),
+            loop_end: usize::from(memory[base + 67]),
+        }
     }
 }
 
@@ -78,8 +79,6 @@ struct Channel {
     previous: Note,
     noise: u32,
     noise_value: f32,
-    /// Started by the music player, not by `sfx`.
-    from_music: bool,
     /// `sfx(-2)`: finish without looping again.
     released: bool,
     /// The last pitch played and its phase increment per sample.
@@ -89,10 +88,14 @@ struct Channel {
 
 #[derive(Default)]
 pub struct Audio {
-    channels: [Channel; 4],
+    effects: [Channel; 4],
+    /// The music's channels. One is silent, but goes on, while an effect
+    /// plays on the same channel.
+    music: [Channel; 4],
     pattern: Option<usize>,
-    /// Channels the music may use, and the pattern's progress in samples.
-    music_mask: u8,
+    /// Channels that effects take only when asked for by number while music
+    /// plays, and the pattern's progress in samples.
+    reserved: u8,
     music_sample: u32,
     pattern_length: u32,
     music_volume: f32,
@@ -112,16 +115,10 @@ impl Audio {
                     c.released = true;
                 }
             };
-            match usize::try_from(channel)
-                .ok()
-                .and_then(|c| self.channels.get_mut(c))
-            {
-                Some(c) => stop(c),
-                None => self
-                    .channels
-                    .iter_mut()
-                    .filter(|c| !c.from_music)
-                    .for_each(stop),
+            match usize::try_from(channel).ok().filter(|&c| c < 4) {
+                Some(c) if self.effects[c].sfx.is_some() => stop(&mut self.effects[c]),
+                Some(c) => stop(&mut self.music[c]),
+                None => self.effects.iter_mut().for_each(stop),
             }
             return;
         }
@@ -130,27 +127,26 @@ impl Audio {
             Some(c) => c,
             None => {
                 // Prefer a channel already playing this effect, then a
-                // free one, then one the music is not using.
-                let free = self
-                    .channels
-                    .iter()
-                    .position(|c| c.sfx == Some(sfx) && !c.from_music);
-                let free = free.or_else(|| self.channels.iter().position(|c| c.sfx.is_none()));
-                let free = free.or_else(|| {
-                    (0..4).find(|&c| self.music_mask >> c & 1 == 0 && !self.channels[c].from_music)
-                });
-                match free {
+                // silent one, then one with only music.
+                let reserved = if self.pattern.is_some() { self.reserved } else { 0 };
+                let pick = |wanted: &dyn Fn(usize) -> bool| (0..4).find(|&c| reserved >> c & 1 == 0 && wanted(c));
+                let effect = |c: usize| self.effects[c].sfx;
+                match pick(&|c| effect(c) == Some(sfx))
+                    .or_else(|| pick(&|c| effect(c).is_none() && self.music[c].sfx.is_none()))
+                    .or_else(|| pick(&|c| effect(c).is_none()))
+                    .or_else(|| pick(&|_| true))
+                {
                     Some(c) => c,
                     None => return,
                 }
             }
         };
         let offset = offset.clamp(0, 31) as usize;
-        self.channels[index] = Channel {
+        self.effects[index] = Channel {
             sfx: Some(sfx),
             note: offset,
             end: (offset + length.clamp(0, 32) as usize).min(32),
-            noise: self.channels[index].noise | 1,
+            noise: self.effects[index].noise | 1,
             ..Channel::default()
         };
     }
@@ -165,7 +161,7 @@ impl Audio {
             }
             return;
         }
-        self.music_mask = if mask == 0 { 15 } else { mask as u8 & 15 };
+        self.reserved = mask as u8 & 15;
         self.music_volume = if fade > 0 { 0.0 } else { 1.0 };
         self.fade_step = if fade > 0 {
             1.0 / (fade as f32 * SAMPLE_RATE as f32 / 1000.0)
@@ -177,11 +173,8 @@ impl Audio {
 
     fn stop_music(&mut self) {
         self.pattern = None;
-        for channel in &mut self.channels {
-            if channel.from_music {
-                channel.sfx = None;
-                channel.from_music = false;
-            }
+        for channel in &mut self.music {
+            channel.sfx = None;
         }
     }
 
@@ -192,11 +185,8 @@ impl Audio {
         let mut length = None;
         let mut longest = 0;
         for (index, &byte) in bytes.iter().enumerate() {
-            let channel = &mut self.channels[index];
-            if channel.from_music {
-                channel.sfx = None;
-                channel.from_music = false;
-            }
+            let channel = &mut self.music[index];
+            channel.sfx = None;
             if byte & 0x40 != 0 {
                 continue;
             }
@@ -212,7 +202,6 @@ impl Audio {
             *channel = Channel {
                 sfx: Some(sfx),
                 end: 32,
-                from_music: true,
                 noise: channel.noise | 1,
                 ..Channel::default()
             };
@@ -245,22 +234,24 @@ impl Audio {
         self.start_pattern(memory, next);
     }
 
+    /// What is heard on a channel, if anything.
+    fn heard(&self, channel: usize) -> Option<&Channel> {
+        let playing = |channels: &'_ [Channel; 4]| channels.get(channel).is_some_and(|c| c.sfx.is_some());
+        if playing(&self.effects) {
+            self.effects.get(channel)
+        } else if playing(&self.music) {
+            self.music.get(channel)
+        } else {
+            None
+        }
+    }
+
     pub fn channel_sfx(&self, channel: usize) -> Fix {
-        Fix::from_int(
-            self.channels
-                .get(channel)
-                .and_then(|c| c.sfx)
-                .map_or(-1, |s| s as i32),
-        )
+        Fix::from_int(self.heard(channel).and_then(|c| c.sfx).map_or(-1, |s| s as i32))
     }
 
     pub fn channel_note(&self, channel: usize) -> Fix {
-        Fix::from_int(
-            self.channels
-                .get(channel)
-                .filter(|c| c.sfx.is_some())
-                .map_or(-1, |c| c.note as i32),
-        )
+        Fix::from_int(self.heard(channel).map_or(-1, |c| c.note as i32))
     }
 
     pub fn music_pattern(&self) -> Fix {
@@ -272,16 +263,8 @@ impl Audio {
         if out.is_empty() {
             return;
         }
-        let mut cached_sfx = [None; 4];
-        let mut notes = [[Note::default(); 32]; 4];
-        let mut params = [SfxParams::default(); 4];
-        for index in 0..4 {
-            if let Some(sfx) = self.channels[index].sfx {
-                fill_notes(memory, sfx, &mut notes[index]);
-                params[index] = read_sfx_params(memory, sfx);
-                cached_sfx[index] = Some(sfx);
-            }
-        }
+        let effects = self.effects.map(|c| Sound::read(memory, c.sfx));
+        let mut music = self.music.map(|c| Sound::read(memory, c.sfx));
         let mut out = out;
         while !out.is_empty() {
             let mut run = out.len().min(RUN_MAX);
@@ -301,9 +284,10 @@ impl Audio {
             }
             let mut mix = [0.0; RUN_MAX];
             let mix = &mut mix[..run];
-            for (index, channel) in self.channels.iter_mut().enumerate() {
-                let gain = if channel.from_music { self.music_volume } else { 1.0 };
-                channel.add(params[index], &notes[index], gain, mix);
+            for index in 0..4 {
+                let covered = self.effects[index].sfx.is_some();
+                self.effects[index].add(&effects[index], 1.0, mix);
+                self.music[index].add(&music[index], if covered { 0.0 } else { self.music_volume }, mix);
             }
             let (samples, rest) = out.split_at_mut(run);
             for (sample, mix) in samples.iter_mut().zip(mix) {
@@ -314,16 +298,9 @@ impl Audio {
                 self.music_sample += run as u32;
                 if self.music_sample >= self.pattern_length {
                     self.next_pattern(memory);
-                    for index in 0..4 {
-                        let sfx = self.channels[index].sfx;
-                        if sfx != cached_sfx[index] {
-                            if let Some(sfx) = sfx {
-                                fill_notes(memory, sfx, &mut notes[index]);
-                                params[index] = read_sfx_params(memory, sfx);
-                            } else {
-                                params[index] = SfxParams::default();
-                            }
-                            cached_sfx[index] = sfx;
+                    for (sound, channel) in music.iter_mut().zip(&self.music) {
+                        if sound.sfx != channel.sfx {
+                            *sound = Sound::read(memory, channel.sfx);
                         }
                     }
                 }
@@ -362,8 +339,8 @@ impl FloorApprox for f32 {
 
 impl Channel {
     /// Add the next samples of this channel, each in [-1, 1] times `gain`.
-    fn add(&mut self, params: SfxParams, notes: &[Note; 32], gain: f32, mut mix: &mut [f32]) {
-        let SfxParams { note_length, loop_start, loop_end } = params;
+    fn add(&mut self, sound: &Sound, gain: f32, mut mix: &mut [f32]) {
+        let &Sound { ref notes, note_length, loop_start, loop_end, .. } = sound;
         while self.sfx.is_some() && !mix.is_empty() {
             if self.sample >= note_length {
                 self.sample = 0;
@@ -381,7 +358,7 @@ impl Channel {
             let left = note_length.saturating_sub(self.sample).max(1) as usize;
             let (run, rest) = mix.split_at_mut(left.min(mix.len()));
             mix = rest;
-            if note.volume == 0.0 {
+            if note.volume * gain == 0.0 {
                 self.sample += run.len() as u32;
             } else if note.effect != 0 || note.waveform >= 6 {
                 for mix in run {
@@ -519,4 +496,69 @@ fn pulse(t: f32) -> f32 {
 
 fn organ(t: f32) -> f32 {
     (triangle(t) + triangle(fraction_nonnegative(t * 2.0)) * 0.5) * 0.66
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::{vec, vec::Vec};
+
+    /// Sfx `sfx`: 32 loud square notes, one tick each.
+    fn loud(memory: &mut [u8], sfx: usize) {
+        for note in 0..32 {
+            let bits: u16 = 33 | 3 << 6 | 7 << 9;
+            memory[SFX + sfx * 68 + note * 2..][..2].copy_from_slice(&bits.to_le_bytes());
+        }
+        memory[SFX + sfx * 68 + 65] = 1;
+    }
+
+    /// Render `ticks` note lengths; the loudest sample.
+    fn play(audio: &mut Audio, memory: &[u8], ticks: usize) -> i16 {
+        let mut out = vec![0; ticks * SAMPLES_PER_TICK as usize];
+        audio.render(memory, &mut out);
+        out.iter().map(|s| s.abs()).max().unwrap_or(0)
+    }
+
+    fn cart(channels: usize) -> Vec<u8> {
+        let mut memory = vec![0; 0x8000];
+        for sfx in 0..4 {
+            loud(&mut memory, sfx);
+            memory[MUSIC + sfx] = if sfx < channels { sfx as u8 } else { 0x40 };
+        }
+        // An effect of four notes: the rest is silent, and it ends there.
+        loud(&mut memory, 9);
+        memory
+    }
+
+    #[test]
+    fn music_goes_on_after_an_effect_on_its_channel() {
+        let memory = cart(1);
+        let mut audio = Audio::default();
+        audio.music(&memory, 0, 0, 0);
+        assert!(play(&mut audio, &memory, 2) > 0);
+        audio.sfx(9, 0, 0, 4);
+        play(&mut audio, &memory, 2);
+        assert_eq!(audio.channel_sfx(0), Fix::from_int(9), "the effect covers the music");
+        play(&mut audio, &memory, 3);
+        assert_eq!(audio.channel_sfx(0), Fix::from_int(0));
+        assert!(play(&mut audio, &memory, 1) > 0, "heard again");
+        assert!(audio.channel_note(0) >= Fix::from_int(7), "where it would have been");
+    }
+
+    #[test]
+    fn effects_borrow_channels_the_music_does_not_reserve() {
+        let memory = cart(4);
+        let mut audio = Audio::default();
+        audio.music(&memory, 0, 0, 0b0111);
+        audio.sfx(9, -1, 0, 4);
+        assert_eq!(audio.channel_sfx(3), Fix::from_int(9), "the one left over");
+        audio.music(&memory, 0, 0, 15);
+        audio.sfx(-1, -1, 0, 0);
+        audio.sfx(9, -1, 0, 4);
+        assert!((0..4).all(|c| audio.channel_sfx(c) == Fix::from_int(c as i32)), "all reserved");
+        audio.sfx(9, 2, 0, 4);
+        assert_eq!(audio.channel_sfx(2), Fix::from_int(9), "unless asked for");
+        audio.sfx(-1, 2, 0, 0);
+        assert_eq!(audio.channel_sfx(2), Fix::from_int(2), "music again");
+    }
 }
