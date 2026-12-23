@@ -29,7 +29,7 @@ use crate::ast::UnOp;
 use crate::compile::{Function, MULTI, Op, Reg, Site};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
-use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, SCREEN, SPRITE_FLAGS};
+use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, SCREEN, SPRITE_FLAGS, TRANSPARENT};
 use crate::value::{CellId, Heap, Layout, SPREAD, StrId, TableId, Value, tag};
 use crate::vm::Frame;
 
@@ -1169,7 +1169,7 @@ impl<'a> Translator<'a> {
                 self.asm.emit(rv::lbu(T0, T2, 0));
                 self.asm.emit(rv::srli(T3, T3, 16));
                 self.asm.emit(rv::andi(T3, T3, 15));
-                self.asm.emit(rv::andi(T0, T0, 0x10));
+                self.asm.emit(rv::andi(T0, T0, i32::from(TRANSPARENT)));
                 self.asm.emit(rv::or(T0, T0, T3));
                 self.asm.emit(rv::sb(T0, T2, 0));
                 gives = false;

@@ -17,6 +17,9 @@ use crate::fix::Fix;
 pub const WIDTH: usize = 128;
 pub const SCREEN: usize = 0x6000;
 pub(crate) const DRAW_PALETTE: usize = 0x5f00;
+/// Any of these bits of a color there make it transparent for sprites:
+/// `palt` sets 0x10, but some carts write others (`dank_tomb` 0x80).
+pub(crate) const TRANSPARENT: u8 = 0xf0;
 const SCREEN_PALETTE: usize = 0x5f10;
 pub(crate) const CLIP: usize = 0x5f20;
 pub(crate) const PEN: usize = 0x5f25;
@@ -285,12 +288,12 @@ impl Machine {
     pub fn pal(&mut self, from: usize, to: u8, screen: bool) {
         let base = if screen { SCREEN_PALETTE } else { DRAW_PALETTE };
         let slot = &mut self.mem[base + (from & 15)];
-        *slot = if screen { to } else { (*slot & 0x10) | (to & 15) };
+        *slot = if screen { to } else { (*slot & TRANSPARENT) | (to & 15) };
     }
 
     pub fn pal_reset(&mut self) {
         for i in 0..16 {
-            self.mem[DRAW_PALETTE + i] = (self.mem[DRAW_PALETTE + i] & 0x10) | i as u8;
+            self.mem[DRAW_PALETTE + i] = (self.mem[DRAW_PALETTE + i] & TRANSPARENT) | i as u8;
             self.mem[SCREEN_PALETTE + i] = i as u8;
         }
         self.mem[FILL_PATTERN..FILL_PATTERN + 3].fill(0);
@@ -665,7 +668,7 @@ impl Machine {
     #[inline]
     fn sprite_pixel(&mut self, x: i32, y: i32, color: u8) {
         let mapped = self.mem[DRAW_PALETTE + usize::from(color & 15)];
-        if mapped & 0x10 == 0 {
+        if mapped & TRANSPARENT == 0 {
             self.plot(x, y, mapped & 15);
         }
     }
@@ -695,13 +698,13 @@ impl Machine {
             if width == 8 {
                 let at = source_row + sx as usize / 2;
                 let word = u32::from_le_bytes(core::array::from_fn(|i| self.mem[at + i]));
-                if word == 0 && palette[0] & 0x10 != 0 {
+                if word == 0 && palette[0] & TRANSPARENT != 0 {
                     continue;
                 }
                 for column in columns.clone() {
                     let from = if flip_x { 7 - column } else { column };
                     let mapped = palette[(word >> (from * 4) & 15) as usize];
-                    if mapped & 0x10 == 0 {
+                    if mapped & TRANSPARENT == 0 {
                         let out_x = (dx + column) as usize;
                         let out = &mut self.mem[out_row + out_x / 2];
                         *out = if out_x & 1 == 0 { (*out & 0xf0) | (mapped & 15) } else { (*out & 0x0f) | (mapped & 15) << 4 };
@@ -717,7 +720,7 @@ impl Machine {
                 let byte = self.mem[source_row + source_x as usize / 2];
                 let color = if source_x & 1 == 0 { byte & 15 } else { byte >> 4 };
                 let mapped = palette[usize::from(color)];
-                if mapped & 0x10 != 0 {
+                if mapped & TRANSPARENT != 0 {
                     continue;
                 }
                 let out_x = (dx + column) as usize;
@@ -756,7 +759,7 @@ impl Machine {
             for column in columns.clone() {
                 let color = self.sget(if forward { from + u } else { from - u }, source_y);
                 let mapped = palette[usize::from(color)];
-                if mapped & 0x10 == 0 {
+                if mapped & TRANSPARENT == 0 {
                     let x = (dx + column) as usize;
                     let out = &mut self.mem[SCREEN + (dy + row) as usize * 64 + x / 2];
                     *out = if x & 1 == 0 { (*out & 0xf0) | (mapped & 15) } else { (*out & 0x0f) | (mapped & 15) << 4 };

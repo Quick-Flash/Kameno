@@ -505,6 +505,19 @@ fn pixels_agree() {
     assert!(output.contains(' '), "{output}");
 }
 
+/// Any upper bit of a palette entry hides the color in sprites, and `pal`
+/// keeps it.
+#[test]
+fn upper_palette_bits_are_transparent() {
+    assert_eq!(
+        run("r='' for x=0,7 do sset(x,0,3) sset(x,1,4) end\n\
+             for b in all{0,0x10,0x20,0x80} do cls(1) poke(0x5f03,b+3) spr(0,0,0) r=r..pget(2,0)..pget(2,1)\n\
+             pal(3,5) spr(0,8,0) r=r..pget(9,0) sspr(0,0,8,2,0,20,16,4) r=r..pget(4,20)..pget(4,23)..' ' end\n\
+             palt(3,false) spr(0,0,0) r=r..pget(2,0)"),
+        "34554 14114 14114 14114 5"
+    );
+}
+
 /// The parts of a text are remembered, but each result is the cart's own.
 #[test]
 fn split_gives_a_new_table_each_time() {
