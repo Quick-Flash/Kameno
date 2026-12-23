@@ -2,7 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Kameno companion: an Android app (zgui) that finds a Kameno screen on the Wi-Fi,
+# Kameno companion: an Android and desktop app (zgui) that finds a Kameno screen on the Wi-Fi,
 # joins its hotspot or reaches it on the LAN, sends photos, ROMs and signed
 # firmware, and edits its settings over the Kameno protocol. Build and
 # install: see README.md. Its own workspace: it builds with zgui's toolchain.
@@ -13,7 +13,7 @@ name = "kameno-companion"
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
-description = "Kameno companion app for Android (zgui)"
+description = "Kameno companion app (zgui)"
 
 [lib]
 # cdylib for Android (NativeActivity loads libkameno_companion.so); rlib for host tests.
@@ -39,10 +39,18 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 # The zgui interface. Host tests of `core` run without it
 # (`cargo test --no-default-features`), so they need no display libraries.
 default = ["ui"]
-ui = ["dep:zgui", "dep:zgui-ui", "dep:zgui-ui-tokens", "dep:tracing", "dep:tracing-subscriber"]
+ui = ["dep:zgui", "dep:zgui-ui", "dep:zgui-ui-tokens", "dep:tracing", "dep:tracing-subscriber", "dep:rfd", "dep:pollster"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 zgui-tokio = { path = "../../../zgui/crates/zgui-tokio" }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = { version = "0.17.2", optional = true }
+pollster = { version = "0.4", optional = true }
+
+[[bin]]
+name = "kameno-companion"
+required-features = ["ui"]
 
 [profile.release]
 lto = "thin"

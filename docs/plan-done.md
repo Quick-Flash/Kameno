@@ -957,3 +957,6 @@ other seven levels take 4-9 ms; a level's start takes 35-90 ms once.
   opening draws 8000 one-row lines a frame: `line` reads its five numbers
   in one go and skips the fill pattern's colors (171 -> 92 frames over
   30 ms, worst 34 ms, only in that opening).
+- The companion also runs on a Linux computer, the same app and code
+  (`src/main.rs`, `install-desktop.sh`): file dialogs through `rfd`, the wheel
+  zooms, the user joins a new frame's hotspot by hand. Windows is not built.

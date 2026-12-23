@@ -161,8 +161,8 @@ fn connection_detail(s: State) -> String {
     }
     match (s.online.get(), s.known.get()) {
         (true, _) => s.frame.get().map(|f| f.ip.to_string()).unwrap_or_default(),
-        (false, Some(_)) => "Still trying. Is it on, and your phone on the same Wi-Fi?".into(),
-        (false, None) => "Turn it on, with your phone on the same Wi-Fi.".into(),
+        (false, Some(_)) => format!("Still trying. Is it on, and your {} on the same Wi-Fi?", platform::DEVICE),
+        (false, None) => format!("Turn it on, with your {} on the same Wi-Fi.", platform::DEVICE),
     }
 }
 
@@ -188,7 +188,11 @@ fn FindTab() -> impl IntoView {
         Err(_) => s.find_status.set("That is not an IPv4 address, like 192.168.1.20.".into()),
     };
     let set_up = move |_: &mut EventCx<'_, events::Click>| {
-        s.find_status.set("Joining the frame's network (confirm on the phone)...".into());
+        s.find_status.set(if cfg!(target_os = "android") {
+            "Joining the frame's network (confirm on the phone)...".into()
+        } else {
+            "Looking for the frame's network...".into()
+        });
         join_then_use(s, Frame::hotspot());
     };
     // The frames to choose from: all but the one in use.
@@ -238,7 +242,7 @@ fn FindTab() -> impl IntoView {
             column(class = "card") {
                 OpenRow(title = "Set up a new frame", open = setting_up)
                 if move || setting_up.get() {
-                    text(class = "muted") {"Plug the frame in and wait a minute. Tap below, let the phone join \"Kameno\", then pick your Wi-Fi from the list. Also for a frame that shows \"Not connected\"."}
+                    text(class = "muted") {{if cfg!(target_os = "android") { "Plug the frame in and wait a minute. Tap below, let the phone join \"Kameno\", then pick your Wi-Fi from the list. Also for a frame that shows \"Not connected\"." } else { "Plug the frame in and wait a minute. Join the Wi-Fi \"Kameno\" on this computer, press below, then pick your Wi-Fi from the list. Also for a frame that shows \"Not connected\"." }}}
                     Button(on:click = set_up) {"Set up frame"}
                 }
             }
@@ -286,7 +290,7 @@ fn find_after_joining(s: State, ssid: &str) {
     s.online.set(false);
     s.frame.set(None);
     s.found.set(Vec::new());
-    s.find_status.set(format!("The frame joins {ssid}. With your phone on {ssid} too, the app finds it in a moment."));
+    s.find_status.set(format!("The frame joins {ssid}. With your {} on {ssid} too, the app finds it in a moment.", platform::DEVICE));
     s.tab.set("frame".into());
 }
 
@@ -808,7 +812,11 @@ pub const STYLE: &str = include_str!("style.css");
 /// Start the app on `driver` (Android's NativeActivity or a desktop window).
 pub fn run(driver: impl FnOnce(Box<dyn zgui::platform::AppHandler>) -> Result<(), zgui::platform::PlatformError>) {
     let _ = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_ansi(false).try_init();
+    #[cfg(not(target_os = "android"))]
+    let fonts = Fonts::system();
+    #[cfg(target_os = "android")]
     let fonts = Fonts::shipped_only();
+    #[cfg(target_os = "android")]
     for file in ["/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf"] {
         if let Ok(bytes) = std::fs::read(file) {
             let _ = fonts.register(std::sync::Arc::new(bytes), Some("Body"));
@@ -818,6 +826,8 @@ pub fn run(driver: impl FnOnce(Box<dyn zgui::platform::AppHandler>) -> Result<()
     app()
         .with_title("Kameno")
         .with_application_id("dev.kameno.companion")
+        .with_size(900.0, 860.0)
+        .with_min_size(420.0, 560.0)
         .with_fonts(fonts)
         .with_stylesheet(STYLE)
         .with_context(|| provide_local_context(State::new()))

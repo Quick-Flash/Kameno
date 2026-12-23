@@ -2,7 +2,7 @@
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 
-# Kameno companion (Android)
+# Kameno companion (Android and desktop)
 
 A Rust app on [zgui](https://github.com/Quick-Flash/zgui) for the ESP32-P4
 frame:
@@ -26,7 +26,20 @@ frame:
 
 No Java of its own: zgui's prebuilt `ZguiActivity` loads the Rust library.
 
-## Build
+On a computer it is the same app, with these differences: files come from the
+system's file dialog, the mouse wheel zooms a photo, and to set up a new frame
+you join its hotspot yourself in the network settings.
+
+## Build for a Linux computer
+
+Needs the zgui checkout next to this repository (see below) and a GPU driver
+with Vulkan. This builds it and adds "Kameno" to the app menu:
+
+```sh
+p4/companion/install-desktop.sh
+```
+
+## Build for Android
 
 Needs Android SDK Platform 35, Build-Tools 35.0.0, NDK 28.2 (in
 `~/Android/Sdk` or `ANDROID_HOME`), a JDK 17 and the zgui checkout next to

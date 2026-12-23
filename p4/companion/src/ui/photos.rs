@@ -707,6 +707,17 @@ fn CropView(photos: Photos) -> impl IntoView {
         }
     };
     let up_cancel = up.clone();
+    // A mouse cannot pinch.
+    let wheel = move |ev: &mut EventCx<'_, events::Wheel>| {
+        let mut crop = p.crop.get_untracked();
+        if crop.fit {
+            return;
+        }
+        ev.prevent_default();
+        let down = ev.delta.to_pixels(zgui::geom::CssPx(40.0)).height.0;
+        crop.zoom = (crop.zoom * (-down / 400.0).exp()).clamp(1.0, 6.0);
+        p.crop.set(crop);
+    };
     let place = move || p.shown.get().map(|shown| placement(&shown, &p.crop.get()));
     let px = |v: f32| Some(format!("{v}px"));
     view! {
@@ -714,6 +725,7 @@ fn CropView(photos: Photos) -> impl IntoView {
             class = "crop-view",
             style:width = move || px(VIEW_W),
             style:height = move || px(VIEW_H),
+            on:wheel = wheel,
             on:pointer_down = down,
             on:pointer_move = moved,
             on:pointer_up = move |ev| { ev.release_pointer(); up(ev.id.raw()) },
@@ -856,7 +868,7 @@ fn Editor(photos: Photos) -> impl IntoView {
             text(class = "muted") {{move || if p.crop.get().fit {
                 "The whole photo, over a blurred copy of itself."
             } else {
-                "Drag to choose what shows; pinch to zoom."
+                if cfg!(target_os = "android") { "Drag to choose what shows; pinch to zoom." } else { "Drag to choose what shows; scroll to zoom." }
             }}}
             CropView(photos = p)
             if move || selected_error().is_some() {
@@ -975,7 +987,7 @@ fn OnFrame(photos: Photos) -> impl IntoView {
                                         1 => "Delete this photo from the frame?".to_string(),
                                         n => format!("Delete {n} photos from the frame?"),
                                     }}}
-                                    AlertDialogDescription {"They are removed from the frame's SD card. The copies on this phone stay."}
+                                    AlertDialogDescription {{format!("They are removed from the frame's SD card. The copies on this {} stay.", platform::DEVICE)}}
                                 }
                                 AlertDialogFooter {
                                     AlertDialogCancel {"Keep"}

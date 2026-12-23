@@ -2,9 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! The phone services the app uses, through zgui's Android layer. Off
-//! Android they report that they are unavailable, so the UI still runs on a
-//! desktop for development.
+//! What the app needs of the phone (through zgui's Android layer) or the
+//! computer it runs on.
 
 /// A file the user picked.
 pub struct Picked {
@@ -79,13 +78,53 @@ mod imp {
 #[cfg(not(target_os = "android"))]
 mod imp {
     use super::*;
+    use std::path::PathBuf;
 
+    /// The user joins the hotspot, in the computer's network settings: here
+    /// only see whether they have.
     pub fn join_hotspot(report: impl Fn(Result<bool, String>) + Send + Sync + 'static) {
-        report(Err("joining the hotspot needs the Android app; join it in your network settings".into()));
+        std::thread::spawn(move || {
+            let address = crate::core::Frame::hotspot().protocol();
+            report(match std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(4)) {
+                Ok(_) => Ok(true),
+                Err(_) => Err(format!(
+                    "Join the Wi-Fi network \"{}\" (password {}) in this computer's network settings, then press \"Set up frame\" again.",
+                    frame_beacon::HOTSPOT_SSID,
+                    frame_beacon::HOTSPOT_PASSWORD
+                )),
+            });
+        });
     }
 
-    pub fn pick(_mime: &str, done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
-        done(Err("the file picker needs the Android app".into()));
+    pub fn pick(mime: &str, done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
+        let dialog = match mime {
+            "image/*" => rfd::AsyncFileDialog::new().add_filter("Pictures", &["jpg", "jpeg", "png", "webp", "gif"]),
+            "audio/mpeg" => rfd::AsyncFileDialog::new().add_filter("MP3 songs", &["mp3"]),
+            "text/plain" => rfd::AsyncFileDialog::new().add_filter("Recipes", &["txt", "md"]),
+            _ => rfd::AsyncFileDialog::new(),
+        };
+        let chosen = dialog.pick_files();
+        std::thread::spawn(move || {
+            let files = pollster::block_on(chosen).unwrap_or_default();
+            done(files.iter().map(|file| {
+                let bytes = std::fs::read(file.path()).map_err(|e| format!("{}: {e}", file.file_name()))?;
+                Ok(Picked { name: file.file_name(), bytes })
+            }).collect());
+        });
+    }
+
+    /// `kameno` in the first of the folders `variables` name, or in the home
+    /// folder's `fallback`; made if missing.
+    fn folder(variables: &[&str], fallback: &str) -> PathBuf {
+        let base = variables
+            .iter()
+            .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
+            .find(|path| path.is_absolute())
+            .or_else(|| std::env::home_dir().map(|home| home.join(fallback)))
+            .unwrap_or_else(std::env::temp_dir);
+        let path = base.join("kameno");
+        let _ = std::fs::create_dir_all(&path);
+        path
     }
 
     pub fn on_shared(_got: impl Fn(Result<Vec<Picked>, String>) + Send + Sync + 'static) {}
@@ -94,14 +133,17 @@ mod imp {
         false
     }
 
-    pub fn cache_dir() -> std::path::PathBuf {
-        std::env::temp_dir()
+    pub fn cache_dir() -> PathBuf {
+        folder(&["XDG_CACHE_HOME", "LOCALAPPDATA"], ".cache")
     }
 
-    pub fn data_dir() -> std::path::PathBuf {
-        std::env::temp_dir()
+    pub fn data_dir() -> PathBuf {
+        folder(&["XDG_DATA_HOME", "APPDATA"], ".local/share")
     }
 }
+
+/// What the user holds or sits at.
+pub const DEVICE: &str = if cfg!(target_os = "android") { "phone" } else { "computer" };
 
 pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, pick, vpn_active};
 
