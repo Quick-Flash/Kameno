@@ -2,7 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Kameno companion: an Android app (zgui) that finds a Kameno screen over BLE,
+# Kameno companion: an Android app (zgui) that finds a Kameno screen on the Wi-Fi,
 # joins its hotspot or reaches it on the LAN, sends photos, ROMs and signed
 # firmware, and edits its settings over the Kameno protocol. Build and
 # install: see README.md. Its own workspace: it builds with zgui's toolchain.
@@ -20,7 +20,7 @@ description = "Kameno companion app for Android (zgui)"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# zgui with the Android services this app needs (Wi-Fi join, BLE scan records,
+# zgui with the Android services this app needs (Wi-Fi join,
 # document names). A checkout of Quick-Flash/zgui, branch
 # supren/android-wifi-ble, next to this repository.
 zgui = { path = "../../../zgui/crates/zgui", optional = true }

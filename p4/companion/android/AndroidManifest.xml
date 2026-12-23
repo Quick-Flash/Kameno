@@ -10,14 +10,6 @@
   <!-- Joining the frame's hotspot and binding sockets to it (system::join_wifi). -->
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-  <!-- Finding frames by their BLE beacon. Without neverForLocation: that flag
-       makes Android drop beacon-like advertisements. -->
-  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-  <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-  <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
-  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
   <uses-feature android:name="android.hardware.wifi" android:required="false" />
   <application android:label="Kameno" android:hasCode="true" android:debuggable="true" android:allowBackup="false"
       android:theme="@android:style/Theme.Material.NoActionBar" android:enableOnBackInvokedCallback="true">

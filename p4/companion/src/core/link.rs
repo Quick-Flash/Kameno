@@ -64,6 +64,11 @@ impl Link {
                 Err(e) => return Err(format!("cannot reach the frame: {e}")),
             }
         };
+        Self::over(stream)
+    }
+
+    /// A link over a connection already made.
+    pub fn over(stream: TcpStream) -> Result<Self, String> {
         stream.set_read_timeout(Some(Duration::from_millis(200))).map_err(|e| e.to_string())?;
         let _ = stream.set_nodelay(true);
         Ok(Link { stream, decoder: CobsDecoder::new(), seq: 0, pending: Vec::new() })
@@ -242,7 +247,7 @@ fn values(replies: &[Reply]) -> Vec<(u16, Vec<u8>)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::net::TcpListener;
     use kameno_protocol::codec::{
@@ -251,7 +256,7 @@ mod tests {
     };
 
     /// A frame that answers Hello and telemetry, one byte at a time.
-    fn fake_frame() -> SocketAddr {
+    pub fn fake_frame() -> SocketAddr {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = server.local_addr().unwrap();
         std::thread::spawn(move || {

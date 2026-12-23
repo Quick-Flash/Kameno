@@ -7,9 +7,10 @@
 A Rust app on [zgui](https://github.com/Quick-Flash/zgui) for the ESP32-P4
 frame:
 
-- **Frame:** finds frames by their BLE beacon (`p4/rust/frame-beacon`),
-  joins a frame's own hotspot when it has no Wi-Fi details (Android asks
-  once; the app's sockets are bound to that network), or takes an address.
+- **Frame:** connects to the frame used last by itself, or to the only one
+  on the phone's Wi-Fi (it asks every address of the /24), and keeps trying
+  while there is none. To set up a new frame it joins the frame's own
+  hotspot (Android asks once; the app's sockets are bound to that network).
 - **Send:** photos, each placed for the frame's 1024x600 screen in an
   editor (turned upright from EXIF, drag and pinch to choose the crop,
   turn, or show the whole photo over a blurred copy; "Send all" uses the

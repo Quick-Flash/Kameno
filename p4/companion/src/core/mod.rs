@@ -7,6 +7,7 @@
 //! preparation, the same update checks the frame runs, and fetching the
 //! newest published build.
 
+pub mod find;
 pub mod firmware;
 pub mod http;
 pub mod link;
@@ -28,16 +29,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn from_beacon(b: frame_beacon::Beacon) -> Option<Self> {
-        b.reachable().then(|| Frame {
-            ip: Ipv4Addr::from(b.ip),
-            tcp_port: b.tcp_port,
-            http_port: b.http_port,
-            hotspot: b.hotspot,
-        })
-    }
-
-    /// The frame's hotspot address, for when no beacon was seen.
+    /// The frame's address on its own hotspot.
     pub fn hotspot() -> Self {
         Frame { ip: Ipv4Addr::new(192, 168, 4, 1), tcp_port: 5155, http_port: 80, hotspot: true }
     }
@@ -99,12 +91,5 @@ mod tests {
         assert_eq!(FileKind::of("Pancakes.TXT"), Some(FileKind::Recipe));
         assert_eq!(FileKind::of("notes.doc"), None);
         assert_eq!(FileKind::of("noext"), None);
-    }
-
-    #[test]
-    fn beacon_to_frame() {
-        let b = frame_beacon::Beacon { hotspot: false, ip: [192, 168, 1, 9], tcp_port: 5155, http_port: 80 };
-        assert_eq!(Frame::from_beacon(b), Some(Frame::at(Ipv4Addr::new(192, 168, 1, 9))));
-        assert_eq!(Frame::from_beacon(frame_beacon::Beacon { ip: [0; 4], ..b }), None);
     }
 }

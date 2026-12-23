@@ -21,15 +21,17 @@ use zgui_ui_tokens::prelude::*;
 
 use crate::core::link::{Link, Settings};
 use kameno_settings_model::{Entry, Kind};
-use crate::core::{Frame, firmware, http, update};
+use crate::core::{Frame, find, firmware, http, update};
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use games::{GamesTab, GamesTabProps};
 use shelf::{ShelfTab, ShelfTabProps};
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use photos::{PhotosTab, PhotosTabProps};
-use platform::Found;
 
-const FIND_HINT: &str = "Look for frames nearby, or enter an address.";
+/// How often the app looks after its connection, and how many of those
+/// rounds pass between checks that a connected frame still answers.
+const ROUND: Duration = Duration::from_secs(3);
+const CHECK_ROUNDS: u32 = 5;
 
 /// Application state. Signals that worker threads update are thread-safe;
 /// text being edited stays local.
@@ -37,8 +39,15 @@ const FIND_HINT: &str = "Look for frames nearby, or enter an address.";
 pub struct State {
     tab: RwSignal<String, LocalStorage>,
     frame: RwSignal<Option<Frame>>,
-    found: RwSignal<Vec<Found>>,
-    scanning: RwSignal<bool>,
+    /// The frames on the phone's network, as last looked for.
+    found: RwSignal<Vec<Ipv4Addr>>,
+    searching: RwSignal<bool>,
+    /// The address of the frame used last, connected to without asking.
+    known: RwSignal<Option<Ipv4Addr>>,
+    /// The frame answered the last time it was asked.
+    online: RwSignal<bool>,
+    /// A frame is being asked.
+    contacting: RwSignal<bool>,
     find_status: RwSignal<String>,
     manual_ip: RwSignal<String, LocalStorage>,
     on_hotspot: RwSignal<bool>,
@@ -65,8 +74,11 @@ impl State {
             tab: RwSignal::new_local("frame".into()),
             frame: RwSignal::new(None),
             found: RwSignal::new(Vec::new()),
-            scanning: RwSignal::new(false),
-            find_status: RwSignal::new(FIND_HINT.into()),
+            searching: RwSignal::new(false),
+            known: RwSignal::new(None),
+            online: RwSignal::new(false),
+            contacting: RwSignal::new(false),
+            find_status: RwSignal::new(String::new()),
             manual_ip: RwSignal::new_local(String::new()),
             on_hotspot: RwSignal::new(false),
             sending: RwSignal::new(false),
@@ -97,124 +109,161 @@ fn in_background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, t
     });
 }
 
-fn found_line(found: &Found) -> String {
-    match found.frame() {
-        Some(frame) => format!("{}  •  {} dBm", describe(&frame), found.rssi),
-        None => format!("starting up  •  {} dBm", found.rssi),
+/// Look for frames on the phone's network.
+fn search(s: State) {
+    if s.searching.get_untracked() {
+        return;
+    }
+    s.searching.set(true);
+    in_background(find::frames, move |found| {
+        s.searching.set(false);
+        s.found.set(found);
+        // The router may have given the known frame a new address. With
+        // several frames about, the person chooses.
+        if let ([ip], false) = (s.found.get_untracked().as_slice(), s.online.get_untracked()) {
+            use_frame(s, Frame::at(*ip));
+        }
+    });
+}
+
+/// Look after the connection: every [`ROUND`], check on the frame in use, or
+/// try the known one and look for others.
+fn keep_connected(s: State, round: u32) {
+    if s.contacting.get_untracked() || s.sending.get_untracked() {
+        return;
+    }
+    let online = s.online.get_untracked();
+    if online && round % CHECK_ROUNDS != 0 {
+        return;
+    }
+    if let Some(frame) = s.frame.get_untracked().or(s.known.get_untracked().map(Frame::at)) {
+        use_frame(s, frame);
+    }
+    if !online && !s.on_hotspot.get_untracked() {
+        search(s);
     }
 }
 
-fn describe(frame: &Frame) -> String {
-    format!("{} {}", frame.ip, if frame.hotspot { "(its hotspot)" } else { "(your network)" })
+fn connection_line(s: State) -> &'static str {
+    match (s.online.get(), s.frame.get(), s.known.get()) {
+        (true, Some(frame), _) if frame.hotspot => "Connected to the frame's own network",
+        (true, _, _) => "Connected over Wi-Fi",
+        (false, None, None) => "Looking for your frame...",
+        (false, _, _) => "Can't reach your frame",
+    }
+}
+
+fn connection_detail(s: State) -> String {
+    let status = s.find_status.get();
+    if !status.is_empty() {
+        return status;
+    }
+    match (s.online.get(), s.known.get()) {
+        (true, _) => s.frame.get().map(|f| f.ip.to_string()).unwrap_or_default(),
+        (false, Some(_)) => "Still trying. Is it on, and your phone on the same Wi-Fi?".into(),
+        (false, None) => "Turn it on, with your phone on the same Wi-Fi.".into(),
+    }
+}
+
+/// A card's heading with a button that opens and closes the rest of it.
+#[component]
+fn OpenRow(title: &'static str, open: RwSignal<bool, LocalStorage>) -> impl IntoView {
+    view! {
+        row(class = "setting") {
+            text(class = "section-title") {{title}}
+            spacer()
+            Button(variant = ButtonVariant::Outline, on:click = move |_| open.update(|open| *open = !*open)) {
+                {move || if open.get() { "Close" } else { "Open" }}
+            }
+        }
+    }
 }
 
 #[component]
 fn FindTab() -> impl IntoView {
     let s = State::current();
-    let scan = move |_: &mut EventCx<'_, events::Click>| {
-        if s.scanning.get_untracked() {
-            platform::stop_scan();
-            s.scanning.set(false);
-            return;
-        }
-        s.found.set(Vec::new());
-        s.scanning.set(true);
-        s.find_status.set("Looking for frames over Bluetooth...".into());
-        let ui = ui();
-        let ui_fail = ui.clone();
-        platform::scan(
-            move |found| {
-                ui.post(move || {
-                    s.found.update(|all| match all.iter_mut().find(|f| f.address == found.address) {
-                        Some(known) => *known = found,
-                        None => all.push(found),
-                    });
-                })
-            },
-            move |error| {
-                ui_fail.post(move || {
-                    s.scanning.set(false);
-                    s.find_status.set(error);
-                })
-            },
-        );
-    };
-    let pick = move |found: Found| {
-        platform::stop_scan();
-        s.scanning.set(false);
-        match found.frame() {
-            Some(frame) if frame.hotspot && !s.on_hotspot.get_untracked() => {
-                s.find_status.set("This frame runs its own hotspot: joining it (confirm on the phone)...".into());
-                join_then_use(s, frame);
-            }
-            Some(frame) => use_frame(s, frame),
-            None => s.find_status.set("The frame has no network address yet; try again shortly.".into()),
-        }
-    };
     let manual = move |_: &mut EventCx<'_, events::Click>| match s.manual_ip.get_untracked().trim().parse::<Ipv4Addr>() {
         Ok(ip) => use_frame(s, Frame::at(ip)),
         Err(_) => s.find_status.set("That is not an IPv4 address, like 192.168.1.20.".into()),
     };
-    let hotspot = move |_: &mut EventCx<'_, events::Click>| {
-        s.find_status.set("Joining Kameno (confirm on the phone)...".into());
+    let set_up = move |_: &mut EventCx<'_, events::Click>| {
+        s.find_status.set("Joining the frame's network (confirm on the phone)...".into());
         join_then_use(s, Frame::hotspot());
     };
+    // The frames to choose from: all but the one in use.
+    let others = move || {
+        let used = s.frame.get().filter(|_| s.online.get()).map(|f| f.ip);
+        s.found.get().into_iter().filter(|&ip| Some(ip) != used).collect::<Vec<_>>()
+    };
+    let setting_up = RwSignal::new_local(s.known.with_untracked(Option::is_none));
+    let details = RwSignal::new_local(false);
     view! {
         column(class = "stack") {
-            if move || s.frame.get().is_some() {
-                column(class = "card connected") {
-                    text(class = "eyebrow") {"CONNECTED"}
-                    text(class = "section-title") {{move || s.frame.get().map(|f| describe(&f)).unwrap_or_default()}}
+            column(class = "card", class:connected = move || s.online.get()) {
+                text(class = "section-title") {{move || connection_line(s)}}
+                text(class = "detail") {{move || connection_detail(s)}}
+                if move || s.frame.get().is_some() {
                     text(class = "detail") {{move || update_line(s)}}
-                    if move || s.update_progress.get().is_some() {
-                        Progress(value = Signal::derive_local(move || s.update_progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending the update")
-                    }
-                    if move || can_install(s) {
-                        Button(class = "wide", on:click = move |_| install(s)) {
-                            {move || s.newest.get().map_or("Install".to_string(), |b| format!("Install build {}", b.number))}
-                        }
+                }
+                if move || s.update_progress.get().is_some() {
+                    Progress(value = Signal::derive_local(move || s.update_progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending the update")
+                }
+                if move || can_install(s) {
+                    Button(class = "wide", on:click = move |_| install(s)) {
+                        {move || s.newest.get().map_or("Install".to_string(), |b| format!("Install build {}", b.number))}
                     }
                 }
             }
-            column(class = "card") {
-                text(class = "section-title") {{move || if s.frame.get().is_some() { "Use another frame" } else { "Find your frame" }}}
-                text(class = "muted") {{move || s.find_status.get()}}
-                row(class = "actions") {
-                    Button(on:click = scan) {{move || if s.scanning.get() { "Stop looking" } else { "Look nearby" }}}
-                }
-                column(class = "list") {
-                    for found in move || s.found.get(), key = |f: &Found| f.address.clone() {
-                        row(class = "frame-row", on:click = { let f = found.clone(); move |_| pick(f.clone()) }) {
-                            column(class = "frame-text") {
-                                text {"Kameno"}
-                                text(class = "muted") {{found_line(&found)}}
+            if move || !others().is_empty() {
+                column(class = "card") {
+                    text(class = "section-title") {"Frames on your Wi-Fi"}
+                    column(class = "list") {
+                        for ip in move || others(), key = |ip: &Ipv4Addr| *ip {
+                            row(class = "frame-row", on:click = move |_| use_frame(s, Frame::at(ip))) {
+                                column(class = "frame-text") {
+                                    text {"Kameno"}
+                                    text(class = "muted") {{ip.to_string()}}
+                                }
+                                spacer()
+                                text(class = "chevron") {"›"}
                             }
-                            spacer()
-                            text(class = "chevron") {"›"}
                         }
                     }
                 }
             }
             column(class = "card") {
-                text(class = "section-title") {"Other ways"}
-                text(class = "muted") {"A frame without your Wi-Fi details runs the hotspot Kameno. Or type the address the frame shows."}
-                Button(variant = ButtonVariant::Outline, on:click = hotspot) {"Join the frame's hotspot"}
-                row(class = "actions") {
-                    Input(value = s.manual_ip, label = "Frame address", placeholder = "192.168.1.20", class = "touch-input grow")
-                    Button(variant = ButtonVariant::Outline, on:click = manual) {"Use"}
+                OpenRow(title = "Set up a new frame", open = setting_up)
+                if move || setting_up.get() {
+                    text(class = "muted") {"Plug the frame in. Until it knows your Wi-Fi it makes its own network, Kameno. Join that here, then enter your Wi-Fi; the app finds the frame again by itself."}
+                    Button(on:click = set_up) {"Set up frame"}
+                }
+            }
+            column(class = "card") {
+                OpenRow(title = "Connection details", open = details)
+                if move || details.get() {
+                    text(class = "muted") {"The address the frame shows, if the app cannot find it."}
+                    row(class = "actions") {
+                        Input(value = s.manual_ip, label = "Frame address", placeholder = "192.168.1.20", class = "touch-input grow")
+                        Button(variant = ButtonVariant::Outline, on:click = manual) {"Connect"}
+                    }
+                    Button(variant = ButtonVariant::Outline, on:click = move |_| search(s)) {
+                        {move || if s.searching.get() { "Looking..." } else { "Look for other frames" }}
+                    }
                 }
             }
         }
     }
 }
 
-/// Join the frame's hotspot, then use `frame` once Android routes to it.
+/// Join the frame's hotspot, then use `frame` once Android routes to it, to
+/// give it the home Wi-Fi.
 fn join_then_use(s: State, frame: Frame) {
     let ui = ui();
     platform::join_hotspot(move |result| {
         ui.post(move || match result {
             Ok(true) => {
                 s.on_hotspot.set(true);
+                s.tab.set("settings".into());
                 use_frame(s, frame);
             }
             Ok(false) => {
@@ -226,49 +275,73 @@ fn join_then_use(s: State, frame: Frame) {
     });
 }
 
+/// The frame was given a Wi-Fi network and restarts: back to the phone's
+/// own network, and find it there.
+fn find_after_restart(s: State) {
+    platform::leave_hotspot();
+    s.on_hotspot.set(false);
+    s.online.set(false);
+    s.frame.set(None);
+    s.found.set(Vec::new());
+    s.find_status.set("The frame restarts to join the Wi-Fi. Finding it again...".into());
+    s.tab.set("frame".into());
+}
+
 fn last_frame_file() -> std::path::PathBuf {
     platform::data_dir().join("last-frame")
 }
 
-/// Connect to the frame used last time, if it was on the home network.
-fn reconnect(s: State) {
-    let Some(ip) = std::fs::read_to_string(last_frame_file()).ok().and_then(|t| t.trim().parse::<Ipv4Addr>().ok()) else {
-        return;
-    };
-    s.manual_ip.set(ip.to_string());
-    use_frame(s, Frame::at(ip));
+fn remember(s: State, ip: Ipv4Addr) {
+    if s.known.get_untracked() != Some(ip) {
+        let _ = std::fs::write(last_frame_file(), ip.to_string());
+        s.manual_ip.set(ip.to_string());
+        s.known.set(Some(ip));
+    }
 }
 
-/// Check that `frame` answers, then select it.
+/// Ask whether `frame` answers, and use it if so.
 fn use_frame(s: State, frame: Frame) {
-    s.find_status.set(format!("Contacting {}...", frame.ip));
+    s.contacting.set(true);
     in_background(
         move || Link::connect(frame.protocol()).and_then(|mut link| link.hello()),
-        move |hello| match hello {
-            Ok(hello) => {
-                s.frame_build.set(Some(hello.fw_version));
-                s.frame.set(Some(frame));
-                s.settings.set(None);
-                s.photos.forget_frame();
-                s.games.forget_frame();
-                s.music.forget_frame();
-                s.recipes.forget_frame();
-                s.find_status.set(FIND_HINT.into());
-                load_settings(s);
-                photos::refresh(s.photos, frame);
-                games::refresh(s.games, frame);
-                shelf::refresh(s.music, frame);
-                shelf::refresh(s.recipes, frame);
-                if !frame.hotspot {
-                    let _ = std::fs::write(last_frame_file(), frame.ip.to_string());
+        move |hello| {
+            s.contacting.set(false);
+            match hello {
+                Ok(hello) => {
+                    s.online.set(true);
+                    s.find_status.set(String::new());
+                    s.frame_build.set(Some(hello.fw_version));
+                    if s.frame.get_untracked() == Some(frame) {
+                        return;
+                    }
+                    s.frame.set(Some(frame));
+                    if !frame.hotspot {
+                        remember(s, frame.ip);
+                    }
+                    s.settings.set(None);
+                    s.photos.forget_frame();
+                    s.games.forget_frame();
+                    s.music.forget_frame();
+                    s.recipes.forget_frame();
+                    load_settings(s);
+                    photos::refresh(s.photos, frame);
+                    games::refresh(s.games, frame);
+                    shelf::refresh(s.music, frame);
+                    shelf::refresh(s.recipes, frame);
+                }
+                // Another frame was asked than the one in use.
+                Err(e) if s.online.get_untracked() && s.frame.get_untracked() != Some(frame) => s.find_status.set(e),
+                Err(_) => {
+                    s.online.set(false);
+                    if frame.hotspot && platform::vpn_active() {
+                        s.find_status.set(
+                            "Joined the frame's network, but a VPN (such as Tailscale) is carrying this app's traffic. \
+                             Exclude Kameno in the VPN app's settings, or pause the VPN."
+                                .into(),
+                        );
+                    }
                 }
             }
-            Err(_) if frame.hotspot && platform::vpn_active() => s.find_status.set(
-                "Joined the frame's hotspot, but a VPN (such as Tailscale) is carrying this app's traffic. \
-                 Exclude Kameno in the VPN app's settings, or pause the VPN, then try again."
-                    .into(),
-            ),
-            Err(e) => s.find_status.set(format!("{} did not answer: {e}", frame.ip)),
         },
     );
 }
@@ -292,7 +365,7 @@ fn update_line(s: State) -> String {
     let Some(newest) = s.newest.get() else { return s.update_status.get() };
     let n = newest.number;
     let line = match (s.frame.get(), s.frame_build.get()) {
-        (None, _) | (_, None) => format!("Build {n} is ready. Find a frame to install it."),
+        (None, _) | (_, None) => format!("Build {n} is ready. It installs once a frame is connected."),
         (_, Some(0)) => format!("The frame runs a local build; build {n} is ready."),
         (_, Some(b)) if b == n => format!("The frame runs the newest build ({n})."),
         (_, Some(b)) if b > n => format!("The frame runs build {b}, newer than the published {n}."),
@@ -377,7 +450,7 @@ fn install_file(s: State) {
                     s.sending.set(false);
                     s.update_progress.set(None);
                     s.update_status.set(match result {
-                        Ok(()) => "Installing. The frame restarts; find it again in a minute.".into(),
+                        Ok(()) => "Installing. The frame restarts, and the app connects again by itself.".into(),
                         Err(e) => e,
                     });
                 },
@@ -400,7 +473,7 @@ fn wait_for_build(frame: Frame, number: u32) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_secs(3));
     }
-    Err("The frame took the build but has not come back yet. Find it again in a minute.".into())
+    Err("The frame took the build but has not come back yet.".into())
 }
 
 #[component]
@@ -453,10 +526,7 @@ fn WifiCard() -> impl IntoView {
         in_background(
             move || crate::core::http::set_wifi(frame.http(), &ssid, &password),
             move |result| match result {
-                Ok(reply) if reply.ok() => status.set(
-                    "Saved. The frame restarts and joins it; if it cannot, it makes its own network \"Kameno\" again. Find it again in a minute."
-                        .into(),
-                ),
+                Ok(reply) if reply.ok() => find_after_restart(s),
                 Ok(reply) => status.set(reply.body),
                 Err(e) => status.set(e),
             },
@@ -465,7 +535,7 @@ fn WifiCard() -> impl IntoView {
     view! {
         column(class = "card") {
             text(class = "section-title") {"Frame Wi-Fi"}
-            text(class = "muted") {"The network the frame joins. Your phone must be on the same one to find it there."}
+            text(class = "muted") {"The network the frame joins; your phone must be on the same one. If the frame cannot join it, it makes its own network, Kameno, again."}
             Input(value = ssid, label = "Network name", placeholder = "network name", class = "touch-input")
             Input(value = password, secure = true, label = "Password", placeholder = "password", class = "touch-input")
             row(class = "actions") {
@@ -590,7 +660,16 @@ fn SettingRow(id: u16) -> impl IntoView {
 pub fn App() -> impl IntoView {
     let s = State::current();
     check_for_update(s);
-    reconnect(s);
+    if let Some(ip) = std::fs::read_to_string(last_frame_file()).ok().and_then(|line| line.trim().parse().ok()) {
+        remember(s, ip);
+    }
+    keep_connected(s, 0);
+    let mut round = 0;
+    let rounds = set_interval(ROUND, move || {
+        round += 1;
+        keep_connected(s, round);
+    });
+    on_cleanup_local(move || drop(rounds));
     view! {
         ThemeProvider(scheme = Signal::derive_local(|| ColorScheme::System)) {
             column(class = "app") {
