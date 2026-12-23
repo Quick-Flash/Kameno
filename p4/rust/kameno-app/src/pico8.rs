@@ -63,6 +63,8 @@ const SAVE_INTERVAL_FRAMES: u32 = 60;
 /// Time left at the end of a frame that is not for collecting garbage: one
 /// step of marking (large tables) can take that long.
 const GC_FRAME_RESERVE_US: u64 = 1000;
+/// A collection is expected to take at least this long after marking.
+const COLLECT_US: u64 = 2000;
 /// Mono samples per frame at 30 fps, the most a frame needs.
 const MAX_FRAME_SAMPLES: usize = (SAMPLE_RATE / 30) as usize;
 
@@ -180,8 +182,8 @@ pub async fn run(
     let autoplay_limit = AUTOPLAY_LIMIT.and_then(|limit| limit.parse::<u32>().ok());
     let mut cart_time = (0u64, 0u32);
     let mut collections = player.vm.heap.collections;
-    // How long the last collection took, after marking.
-    let mut collect_us = 0;
+    // The longest that a collection took, after marking.
+    let mut collect_us = COLLECT_US;
     // SAFETY: this is the emulator task, and the last cart's screens were
     // waited for.
     unsafe { clear_zoomed() };
@@ -297,7 +299,7 @@ pub async fn run(
         // much garbage that the cart's next allocation collects it.
         let before = platform::now_us();
         if marked && before.wrapping_sub(start) + collect_us < frame_us && player.vm.collect_pending_garbage() {
-            collect_us = platform::now_us().wrapping_sub(before);
+            collect_us = collect_us.max(platform::now_us().wrapping_sub(before));
         }
         let elapsed = platform::now_us().wrapping_sub(start) as u32;
         #[cfg(feature = "bench")]
