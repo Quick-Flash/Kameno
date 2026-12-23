@@ -930,3 +930,6 @@ Translated code counts on the default addresses: `Machine::plain` says whether
 they are in force, and `poke` to those registers goes through the native.
 Birds With Guns still fails when a direction and O are pressed in the same
 frame on the last bird: its own bug.
+
+Saves: a game gets its 64 numbers before its code starts, and whatever it
+changes in that memory is stored, also with `poke` (Snekburd, Bloodmoon).

@@ -828,3 +828,14 @@ fn numbers_are_text_to_split_and_ord() {
 fn items_can_be_removed_while_visited() {
     assert_eq!(run("t={1,2,3,4,x=5} n=0 for k in pairs(t) do t[k]=nil n+=1 end r=n..'|'..tostr(next(t))"), "5|[nil]");
 }
+
+#[test]
+fn saved_numbers_are_there_from_the_start() {
+    let mut cart = Cart::empty();
+    cart.code = b"r=''..@0x5e02 cartdata('x') r=r..@0x5e02 function _init() poke(0x5e03,9) end".to_vec();
+    let mut saved = [0; 256];
+    saved[2] = 5;
+    let mut player = Player::after(cart, Some(kameno_pico8::Handover::saved(&saved))).unwrap();
+    assert_eq!(text(&player, "r"), "55");
+    assert_eq!(player.vm.machine.cart_data_bytes()[2..4], [5, 9]);
+}

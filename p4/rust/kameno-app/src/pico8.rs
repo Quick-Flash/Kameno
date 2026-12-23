@@ -168,10 +168,19 @@ pub async fn run(
     if !PICTURES.allocate(SIDE, SIDE) {
         return Err(StartError::NoMemory);
     }
+    let mut saver = Saver { image: Box::new([0; 256]), pending: false, failed: false };
+    if let Some(name) = &save {
+        if crate::files::load_save(name, &mut saver.image[..]).await {
+            info!("pico8: loaded {}", name.as_str());
+        } else {
+            saver.image.fill(0);
+        }
+    }
     // Parsing the cart and running its top level recurse like a frame does,
     // and the cart is large: both happen on the deep-stack lane.
+    let handover = Handover::saved(&saver.image);
     let started = offload::run_on(&offload::DEEP, move || {
-        let started = load(rom.as_slice(), None);
+        let started = load(rom.as_slice(), Some(handover));
         drop(rom);
         Exclusive(started)
     })
@@ -195,13 +204,6 @@ pub async fn run(
             return Ok(());
         }
     };
-    if let Some(name) = &save {
-        let mut bytes = [0u8; 256];
-        if crate::files::load_save(name, &mut bytes).await {
-            player.vm.machine.cart_data_bytes().copy_from_slice(&bytes);
-            info!("pico8: loaded {}", name.as_str());
-        }
-    }
     if output.set_rate(SAMPLE_RATE).is_err() {
         warn!("pico8: could not configure the audio rate");
     }
@@ -216,7 +218,6 @@ pub async fn run(
     // On the heap: this future lives in the emulator task's static pool.
     let mut pcm = alloc::vec![0i16; 2 * MAX_FRAME_SAMPLES];
     let mut mono = alloc::vec![0i16; MAX_FRAME_SAMPLES];
-    let mut saver = Saver { image: Box::new([0; 256]), pending: false };
     let mut since_save = 0;
     let mut frame = 0u32;
     let autoplay_limit = AUTOPLAY_LIMIT.and_then(|limit| limit.parse::<u32>().ok());
@@ -550,29 +551,42 @@ fn counters() -> (u32, u32) {
 
 /// Writes the cart's 64 saved numbers when it changes them.
 struct Saver {
-    /// What the card is writing.
+    /// What the card has, or is writing.
     image: Box<[u8; 256]>,
     pending: bool,
+    failed: bool,
 }
 
 impl Saver {
+    fn written(&mut self, written: bool, name: &SaveName) {
+        (self.pending, self.failed) = (false, !written);
+        if written {
+            info!("pico8: saved {}", name.as_str());
+        } else {
+            warn!("pico8: could not write {}", name.as_str());
+        }
+    }
+
+    /// Whether the cart changed its numbers (with `dset` or in memory);
+    /// `image` has them then.
+    fn changed(&mut self, machine: &mut kameno_pico8::Machine) -> bool {
+        if machine.cart_data_id.is_none() || (!self.failed && self.image[..] == *machine.cart_data_bytes()) {
+            return false;
+        }
+        self.image.copy_from_slice(machine.cart_data_bytes());
+        true
+    }
+
     /// Advance the save in the background: the card may take longer than a
     /// frame has.
     async fn poll(&mut self, machine: &mut kameno_pico8::Machine, name: &SaveName) {
         if self.pending {
             let Some(written) = crate::files::save_finished() else { return };
-            self.pending = false;
-            if written {
-                info!("pico8: saved {}", name.as_str());
-            } else {
-                warn!("pico8: could not write {}", name.as_str());
-                machine.cart_data_dirty = true;
-            }
+            self.written(written, name);
         }
-        if machine.cart_data_dirty {
-            self.image.copy_from_slice(machine.cart_data_bytes());
+        if self.changed(machine) {
             self.pending = crate::files::store_save_start(name, &self.image[..]).await;
-            machine.cart_data_dirty = !self.pending;
+            self.failed = !self.pending;
         }
     }
 
@@ -582,13 +596,12 @@ impl Saver {
         while self.pending {
             embassy_time::Timer::after_millis(5).await;
             if let Some(written) = crate::files::save_finished() {
-                self.pending = false;
-                machine.cart_data_dirty |= !written;
+                self.written(written, name);
             }
         }
-        if machine.cart_data_dirty && crate::files::store_save(name, machine.cart_data_bytes()).await {
-            machine.cart_data_dirty = false;
-            info!("pico8: saved {}", name.as_str());
+        if self.changed(machine) {
+            let written = crate::files::store_save(name, &self.image[..]).await;
+            self.written(written, name);
         }
     }
 }

@@ -47,7 +47,7 @@ const PAGES: usize = 0x5f54;
 const PLANES: usize = 0x5f5e;
 /// Writing any of these needs [`Machine::poke`]: see [`Registers`].
 pub(crate) const REGISTERS: core::ops::Range<usize> = COLOR_BITS..PLANES + 1;
-const CART_DATA: usize = 0x5e00;
+pub(crate) const CART_DATA: usize = 0x5e00;
 pub(crate) const SPRITE_FLAGS: usize = 0x3000;
 
 /// The font: 16 glyphs per row in 8×8 cells, one bit per pixel, most
@@ -77,8 +77,7 @@ pub struct Machine {
     /// Frames since the cart started, and the update rate.
     pub frames: u32,
     pub fps: u32,
-    /// Set by `cartdata` and `dset`: the cart's 64 numbers need saving.
-    pub cart_data_dirty: bool,
+    /// Set by `cartdata`: the cart's 64 numbers are to be saved.
     pub cart_data_id: Option<alloc::string::String>,
     pub audio: Audio,
     registers: Registers,
@@ -127,7 +126,6 @@ impl Machine {
             rng: [0x2a6f_1b4d, 0x9e37_79b9],
             frames: 0,
             fps: 30,
-            cart_data_dirty: false,
             cart_data_id: None,
             audio: Audio::default(),
             registers: Registers { sheet: 0, screen: 0, map: 0, map_width: 0, map_height: 0, keep: 0, take: 0 },
@@ -256,7 +254,6 @@ impl Machine {
 
     pub fn set_cart_data(&mut self, index: usize, value: Fix) {
         self.poke4((CART_DATA + index * 4) as u32, value.0 as u32);
-        self.cart_data_dirty = true;
     }
 
     /// The 256 bytes of saved numbers, to store and restore.

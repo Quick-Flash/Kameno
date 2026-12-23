@@ -63,10 +63,16 @@ pub struct Handover {
     came_from: Option<String>,
     parameter: alloc::vec::Vec<u8>,
     memory: alloc::boxed::Box<[u8; 0x10000]>,
-    cart_data_dirty: bool,
 }
 
 impl Handover {
+    /// For the first cart: its saved numbers, which it may read right away.
+    pub fn saved(data: &[u8; 256]) -> Self {
+        let mut memory = alloc::boxed::Box::new([0; 0x10000]);
+        memory[machine::CART_DATA..machine::CART_DATA + 256].copy_from_slice(data);
+        Handover { name: String::new(), came_from: None, parameter: alloc::vec::Vec::new(), memory }
+    }
+
     /// The files that can have the cart, the likeliest first.
     pub fn files(&self) -> [String; 2] {
         let name = self.name.trim_start_matches('#');
@@ -78,7 +84,6 @@ impl Handover {
 
     fn give(self, vm: &mut Vm) {
         vm.machine.inherit(&self.memory);
-        vm.machine.cart_data_dirty = self.cart_data_dirty;
         vm.parameter = self.parameter;
         vm.cart_name = self.name;
         vm.came_from = self.came_from;
@@ -158,7 +163,6 @@ impl Player {
             came_from,
             parameter: core::mem::take(&mut self.vm.parameter),
             memory: core::mem::replace(&mut self.vm.machine.mem, alloc::boxed::Box::new([0; 0x10000])),
-            cart_data_dirty: self.vm.machine.cart_data_dirty,
         })
     }
 
@@ -235,7 +239,6 @@ impl Player {
         let mut next = Self::begin(vm, cart, self.programs.clone())?;
         let new = &mut next.vm.machine;
         new.cart_data_bytes().copy_from_slice(&data);
-        new.cart_data_dirty |= self.vm.machine.cart_data_dirty;
         next.vm.set_gc_deferred(self.vm.gc_deferred());
         *self = next;
         Ok(())
