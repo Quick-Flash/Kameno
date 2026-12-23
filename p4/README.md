@@ -160,7 +160,8 @@ The app and the upload page put files here; copying them by hand works too.
   `Lasagna.jpg`, `Lasagna_2.jpg` for `Lasagna.txt` (the app makes them
   1024x600). The first is the recipe's tile in the list; tap the picture
   in the quick look, or Photos while cooking, to see them all.
-- `/ROMS`: games.
+- `/ROMS`: games. PICO-8 carts that a game loads go in a folder named like
+  the game: `/ROMS/snekburd/snekburd_2.p8.png` for `/ROMS/snekburd.p8.png`.
 
 ## Protocol link
 
