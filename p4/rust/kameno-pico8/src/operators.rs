@@ -12,7 +12,7 @@ use crate::ast::UnOp;
 use crate::compile::Site;
 use crate::fix::Fix;
 use crate::lexer::BinOp;
-use crate::value::{Heap, NEWINDEX, Value};
+use crate::value::{Heap, NEWINDEX, TableId, Value};
 use crate::vm::{Result, Vm};
 
 /// What a table gives for a key.
@@ -57,7 +57,10 @@ impl Vm {
             let Some(meta) = table.meta else { return Ok(Found::Value(Value::Nil)) };
             match self.heap.table(meta).index_handler() {
                 Value::Nil => return Ok(Found::Value(Value::Nil)),
-                handler @ (Value::Function(_) | Value::Native(_)) => return Ok(Found::Call(handler, [Value::Table(t), *key])),
+                handler @ (Value::Function(_) | Value::Native(_)) => match self.delegated(handler, t) {
+                    Some(next) => current = next,
+                    None => return Ok(Found::Call(handler, [Value::Table(t), *key])),
+                },
                 next => current = next,
             }
         }
@@ -93,11 +96,26 @@ impl Vm {
             let Some(meta) = self.heap.table(t).meta else { return Ok(Found::Value(Value::Nil)) };
             match self.heap.table(meta).index_handler() {
                 Value::Nil => return Ok(Found::Value(Value::Nil)),
-                handler @ (Value::Function(_) | Value::Native(_)) => return Ok(Found::Call(handler, [Value::Table(t), Value::Str(site.key)])),
+                handler @ (Value::Function(_) | Value::Native(_)) => match self.delegated(handler, t) {
+                    Some(next) => current = next,
+                    None => return Ok(Found::Call(handler, [Value::Table(t), Value::Str(site.key)])),
+                },
                 next => current = next,
             }
         }
         Err(self.error("'__index' chain too long"))
+    }
+
+    /// Where the `__index` function `handler` of table `t` looks, if it does
+    /// nothing else ([`Function::delegate`]).
+    fn delegated(&mut self, handler: Value, t: TableId) -> Option<Value> {
+        let Value::Function(id) = handler else { return None };
+        // SAFETY: a site of the function, which the closure keeps.
+        let site = unsafe { self.heap.closure(id).function.delegate.as_ref() }?;
+        let next = self.heap.table(t).get_hinted(site.key, &site.hint);
+        #[cfg(feature = "jit")]
+        self.remember(Value::Table(t), Value::Str(site.key));
+        (!matches!(next, Value::Nil)).then_some(next)
     }
 
     /// Indexing a non-table: a string gives the character at a position,
@@ -203,8 +221,10 @@ impl Vm {
         if a.raw_eq(b) {
             return Ok(true);
         }
-        if let (Value::Table(_), Value::Table(_)) = (a, b) {
-            let handler = self.metamethod(a, b"__eq");
+        if let (Value::Table(t), Value::Table(_)) = (a, b)
+            && let Some(meta) = self.heap.table(*t).meta
+        {
+            let handler = self.heap.table(meta).eq_handler();
             if !matches!(handler, Value::Nil) {
                 return Ok(self.call_one(handler, &[a.clone(), b.clone()])?.truthy());
             }

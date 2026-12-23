@@ -30,7 +30,7 @@ use crate::compile::{Function, MULTI, Op, Reg, Site};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
 use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, REGISTERS, SCREEN, SPRITE_FLAGS, TRANSPARENT};
-use crate::value::{CellId, Heap, Layout, SPREAD, StrId, Table, TableId, Value, tag};
+use crate::value::{ABSENT, CellId, Heap, Layout, SPREAD, StrId, Table, TableId, Value, tag};
 use crate::vm::Frame;
 
 /// What generated code works with besides the frame's registers.
@@ -47,6 +47,8 @@ pub(crate) struct View {
     /// `Machine::plain`: 0 if the screen, sheet or map are not where
     /// translated code expects them.
     pub plain: *const u32,
+    /// [`SITE`] while another one is looked up.
+    pub site: u32,
     pub heap: *mut u8,
     /// Collect when more objects than this were made since the last time.
     pub allocated_max: usize,
@@ -93,6 +95,7 @@ impl Default for View {
             globals: null(),
             rng: null_mut(),
             plain: null(),
+            site: 0,
             heap: null_mut(),
             allocated_max: 0,
             upvalues: null(),
@@ -117,6 +120,7 @@ const UPVALUES: i32 = offset_of!(View, upvalues) as i32;
 const CLOSURES: i32 = offset_of!(View, closures) as i32;
 const GLOBALS: i32 = offset_of!(View, globals) as i32;
 const RNG: i32 = offset_of!(View, rng) as i32;
+const KEPT_SITE: i32 = offset_of!(View, site) as i32;
 const PLAIN: i32 = offset_of!(View, plain) as i32;
 const STRINGS: i32 = offset_of!(View, strings) as i32;
 const STACK: i32 = offset_of!(View, stack) as i32;
@@ -586,6 +590,7 @@ impl<'a> Translator<'a> {
     /// needs the interpreter.
     fn named_routine(&mut self, seen: u32) {
         let (fail, inherit, none) = (self.asm.label(), self.asm.label(), self.asm.label());
+        let (function, next) = (self.asm.label(), self.asm.label());
         let layout = self.layout;
         let (values, length, pointer) = (layout.table_values, layout.vec_len, layout.vec_ptr);
         self.asm.branch(Cond::Ne, T0, A3, fail);
@@ -601,7 +606,9 @@ impl<'a> Translator<'a> {
         self.asm.branch(Cond::Eq, T0, ZERO, none);
         self.asm.emit(rv::addi(COUNT, COUNT, -1));
         self.asm.branch(Cond::Eq, COUNT, ZERO, fail);
-        // The metatable's `__index`, if it is a table.
+        // The metatable's `__index`: a table, or a function that only looks
+        // in another one (`Function::delegate`).
+        self.asm.mv(SPARE, T4);
         self.table_at(T4, T2);
         self.asm.emit(rv::lw(T2, T4, layout.table_keys));
         self.asm.emit(rv::lw(T0, T4, values + length));
@@ -612,10 +619,29 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::add(T2, T2, T3));
         self.asm.emit(rv::lw(T0, T2, 0));
         self.asm.emit(rv::lw(T2, T2, 4));
-        self.asm.branch(Cond::Ne, T0, A3, fail);
+        self.asm.branch(Cond::Ne, T0, A3, function);
+        self.asm.bind(next);
         self.table_at(T4, T2);
         self.found(offset_of!(Site, inherited), seen, up, fail);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
+        self.asm.bind(function);
+        self.asm.li(T3, tag::FUNCTION);
+        self.asm.branch(Cond::Ne, T0, T3, fail);
+        self.asm.li(T0, layout.closure_size as u32);
+        self.asm.emit(rv::mul(T2, T2, T0));
+        self.asm.emit(rv::lw(T0, A1, CLOSURES));
+        self.asm.emit(rv::add(T2, T2, T0));
+        self.asm.emit(rv::lw(T2, T2, layout.closure_function));
+        self.asm.emit(rv::lw(T2, T2, layout.rc_value + offset_of!(Function, delegate) as i32));
+        self.asm.branch(Cond::Eq, T2, ZERO, fail);
+        self.asm.mv(T4, SPARE);
+        self.asm.emit(rv::sw(SITE, A1, KEPT_SITE));
+        self.asm.mv(SITE, T2);
+        self.found(offset_of!(Site, hint), seen, fail, fail);
+        self.asm.emit(rv::lw(SITE, A1, KEPT_SITE));
+        self.asm.branch(Cond::Ne, T0, A3, fail);
+        self.asm.mv(T2, T1);
+        self.asm.jump(next);
         self.asm.bind(none);
         self.asm.li(T0, 0);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
@@ -1467,7 +1493,7 @@ impl<'a> Translator<'a> {
     /// T1 = whether the values with tags T0 and T1 and payloads T2 and T3
     /// are equal.
     fn equal_routine(&mut self) {
-        let (same, different) = (self.asm.label(), self.asm.label());
+        let (same, different, fail) = (self.asm.label(), self.asm.label(), self.asm.label());
         self.asm.branch(Cond::Ne, T0, T1, different);
         self.asm.branch(Cond::Eq, T2, T3, same);
         self.asm.branch(Cond::Eq, T0, ZERO, same);
@@ -1475,6 +1501,19 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::addi(T1, T0, -(tag::NUM as i32)));
         self.asm.emit(rv::sltiu(T1, T1, (tag::STR - tag::NUM + 1) as i32));
         self.asm.branch(Cond::Ne, T1, ZERO, different);
+        // Tables without `__eq` are different too.
+        let layout = self.layout;
+        self.asm.branch(Cond::Ne, T0, A3, fail);
+        self.table_at(T4, T2);
+        self.asm.emit(rv::lw(T0, T4, layout.table_has_meta));
+        self.asm.emit(rv::lw(T2, T4, layout.table_meta));
+        self.asm.branch(Cond::Eq, T0, ZERO, different);
+        self.table_at(T4, T2);
+        self.asm.emit(rv::lw(T2, T4, layout.table_keys));
+        self.asm.emit(rv::lw(T2, T2, layout.keys_eq_at));
+        self.asm.li(T0, ABSENT);
+        self.asm.branch(Cond::Eq, T2, T0, different);
+        self.asm.bind(fail);
         self.fail(0);
         self.asm.bind(same);
         self.asm.li(T1, 1);
@@ -2238,9 +2277,8 @@ impl<'a> Translator<'a> {
     }
 
     /// Jump if the values are equal (or if not), as `Vm::equals` has it;
-    /// leaves for two different tables, which may have `__eq`.
+    /// leaves for two different tables if they have `__eq`.
     fn jump_if_equal(&mut self, left: Reg, right: Reg, when: bool, target: u32) {
-        let leave = self.leave();
         let next = self.asm.label();
         self.load_tag(T0, left);
         self.load_tag(T1, right);
@@ -2253,18 +2291,19 @@ impl<'a> Translator<'a> {
             self.jump_if(Cond::Ne, T0, T1, target);
             self.asm.branch(Cond::Eq, T2, T3, next);
         }
-        // Different payloads: numbers and strings differ then, nils do
-        // not, and the rest is for the interpreter.
+        // Different payloads: numbers and strings differ then, the rest is
+        // for `equal_routine`.
         self.asm.emit(rv::addi(T1, T0, -(tag::NUM as i32)));
         self.asm.emit(rv::sltiu(T1, T1, (tag::STR - tag::NUM + 1) as i32));
         if when {
             self.asm.branch(Cond::Ne, T1, ZERO, next);
-            self.asm.branch(Cond::Ne, T0, ZERO, leave);
-            self.asm.jump(self.starts[target as usize]);
         } else {
             self.jump_if(Cond::Ne, T1, ZERO, target);
-            self.asm.branch(Cond::Ne, T0, ZERO, leave);
         }
+        self.asm.mv(T1, T0);
+        self.asm.li(PC, self.at as u32);
+        self.asm.near(LINK, self.routines.equal);
+        self.jump_if(if when { Cond::Ne } else { Cond::Eq }, T1, ZERO, target);
         self.asm.bind(next);
     }
 

@@ -185,6 +185,10 @@ pub struct Function {
     pub vararg: bool,
     /// Neither `vararg` nor `param_cells`: a call only passes its arguments.
     pub plain: bool,
+    /// The site of `NAME` if all this does is `return self.NAME[key]` with
+    /// its two parameters, else null. As `__index` such a function is not
+    /// called but followed.
+    pub delegate: *const Site,
     /// Parameters that closures capture, made cells on entry.
     pub param_cells: Vec<Reg>,
     /// Registers a frame needs.
@@ -266,6 +270,16 @@ impl<'a> Compiler<'a> {
     }
 
     fn finish(self, proto: &Proto) -> Function {
+        let plain = !proto.vararg && proto.params.iter().all(|b| !b.captured);
+        let delegate = match self.code[..] {
+            [Op::GetField { dst, object: 0, key }, Op::GetIndex { dst: found, object, index: 1 }, Op::Return { base, count: 1 }, ..]
+                if plain && proto.params.len() == 2 && dst == object && found == base =>
+            {
+                // The vector does not change any more.
+                &raw const self.sites[usize::from(key)]
+            }
+            _ => core::ptr::null(),
+        };
         Function {
             name: proto.name.clone(),
             lines: self.lines,
@@ -280,7 +294,8 @@ impl<'a> Compiler<'a> {
             start: core::cell::Cell::new(0),
             params: proto.params.len() as u16,
             vararg: proto.vararg,
-            plain: !proto.vararg && proto.params.iter().all(|b| !b.captured),
+            plain,
+            delegate,
             param_cells: proto.params.iter().filter(|b| b.captured).map(|b| b.slot).collect(),
             // The interpreter relies on this to skip bounds checks.
             registers: self.code.iter().map(Op::highest).fold(self.max, Reg::max) + 1,

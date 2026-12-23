@@ -933,3 +933,9 @@ frame on the last bird: its own bug.
 
 Saves: a game gets its 64 numbers before its code starts, and whatever it
 changes in that memory is stored, also with `poke` (Snekburd, Bloodmoon).
+
+Celeste 2 was slow in Glacial Caves (37 ms a frame of 33): its objects find
+fields through a function (`return self.base[i]`) and compare tables that
+have a metatable, and translated code left for the interpreter each time.
+It now does both itself (`Function::delegate`, `Keys::eq_at`): 13 ms. The
+other seven levels take 4-9 ms; a level's start takes 35-90 ms once.

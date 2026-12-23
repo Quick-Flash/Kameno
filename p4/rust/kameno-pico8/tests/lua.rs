@@ -839,3 +839,38 @@ fn saved_numbers_are_there_from_the_start() {
     assert_eq!(text(&player, "r"), "55");
     assert_eq!(player.vm.machine.cart_data_bytes()[2..4], [5, 9]);
 }
+
+#[test]
+fn fields_looked_up_by_a_function() {
+    assert_eq!(
+        run("lookup={} function lookup.__index(self,i) return self.base[i] end
+             root={hp=3} function root.name(self) return 'n'..self.hp..self.own end
+             kind=setmetatable({base=root,w=4},lookup) wide=setmetatable({base=kind,w=9,extra=1},lookup)
+             r='' for i=1,4 do for k in all{kind,wide} do
+               local o=setmetatable({base=k,own=i},lookup) if i>2 then o.hp=7 end
+               r=r..o:name()..o.w..tostr(o.none)..tostr(o['w'])..' '
+             end end"),
+        "n314[nil]4 n319[nil]9 n324[nil]4 n329[nil]9 n734[nil]4 n739[nil]9 n744[nil]4 n749[nil]9 "
+    );
+    // Not only a look elsewhere, a table that changes, and none at all.
+    assert_eq!(
+        run("m={__index=function(t,k) n=(n or 0)+1 return t.base[k] end} o=setmetatable({base={a=1}},m) r=o.a..o.a..n
+             l={__index=function(t,k) return t.base[k] end} p=setmetatable({base={a=1}},l)
+             for i=1,3 do r=r..p.a p.base={a=i+1} end p.base='xy' r=r..tostr(p[2])"),
+        "112123y"
+    );
+}
+
+#[test]
+fn comparing_tables_with_metatables() {
+    assert_eq!(
+        run("m={} m.__index=m m.x=1 a=setmetatable({},m) b=setmetatable({},m) r='' f=function() end g=function() end
+             for i=1,4 do
+               if i==3 then m.__eq=function(p,q) return p.x==q.x end end
+               if a==b then r=r..'=' else r=r..'-' end if a~=b then r=r..'-' else r=r..'=' end
+               r=r..tostr(a==b)..tostr({}==a)..tostr(a==m)..tostr(f==g)..tostr(a==a)
+               if f==g then r=r..'?' end if a==nil then r=r..'?' end
+             end"),
+        "--falsefalsefalsefalsetrue--falsefalsefalsefalsetrue==truefalsetruefalsetrue==truefalsetruefalsetrue"
+    );
+}

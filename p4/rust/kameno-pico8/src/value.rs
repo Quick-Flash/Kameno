@@ -49,6 +49,7 @@ pub struct StrId(u32);
 /// Names the interpreter looks up itself; every heap starts with them.
 pub const INDEX: StrId = StrId(0);
 pub const NEWINDEX: StrId = StrId(1);
+pub const EQ: StrId = StrId(2);
 
 /// A whole word for the tag leaves no padding after it, which the compiler
 /// would copy byte by byte with every value.
@@ -166,7 +167,7 @@ const FEW_KEYS: usize = 8;
 const SHARED_KEYS_MAX: usize = 64;
 const SHARED_LISTS_MAX: usize = 2048;
 /// Where a [`Hint`] says that its list does not have the key.
-const ABSENT: u32 = u32::MAX;
+pub(crate) const ABSENT: u32 = u32::MAX;
 /// [`Keys::index_at`] before anyone asked.
 const UNKNOWN: u32 = u32::MAX - 1;
 
@@ -184,6 +185,8 @@ struct Keys {
     index: Vec<u32>,
     /// Where `__index` is.
     index_at: Cell<u32>,
+    /// The same for `__eq`.
+    eq_at: Cell<u32>,
     /// Whether a [`Hint`] says that a key is not here: with another one a
     /// list that is not shared must get a new id.
     missed: Cell<bool>,
@@ -211,6 +214,7 @@ impl Keys {
             keys: Vec::new(),
             index: Vec::new(),
             index_at: Cell::new(UNKNOWN),
+            eq_at: Cell::new(UNKNOWN),
             missed: Cell::new(false),
             numbered: 0,
             shared,
@@ -332,6 +336,7 @@ pub struct Layout {
     /// From a table to its [`Keys`], and from there to `index_at`.
     pub table_keys: i32,
     pub keys_index_at: i32,
+    pub keys_eq_at: i32,
     pub keys_id: i32,
     pub keys_numbered: i32,
     /// The keys themselves.
@@ -441,6 +446,7 @@ impl Layout {
             table_has_meta: offset_of!(Table, meta) as i32 + 4 * (1 - meta_at as i32),
             table_keys: offset_of!(Table, keys) as i32,
             keys_index_at: keys_at as i32 + offset_of!(Keys, index_at) as i32,
+            keys_eq_at: keys_at as i32 + offset_of!(Keys, eq_at) as i32,
             keys_id: keys_at as i32 + offset_of!(Keys, id) as i32,
             keys_numbered: keys_at as i32 + offset_of!(Keys, numbered) as i32,
             keys_list: keys_at as i32 + offset_of!(Keys, keys) as i32,
@@ -513,14 +519,23 @@ impl Table {
 
     /// The value of `__index`, for a metatable.
     pub fn index_handler(&self) -> Value {
-        let mut at = self.keys.index_at.get();
+        self.handler(&self.keys.index_at, INDEX)
+    }
+
+    /// The value of `__eq`, for a metatable.
+    pub fn eq_handler(&self) -> Value {
+        self.handler(&self.keys.eq_at, EQ)
+    }
+
+    fn handler(&self, known: &Cell<u32>, name: StrId) -> Value {
+        let mut at = known.get();
         if at == UNKNOWN {
-            at = match self.keys.find(&Value::Str(INDEX)) {
+            at = match self.keys.find(&Value::Str(name)) {
                 Some(at) => at as u32,
                 None if self.keys.shared.is_some() => ABSENT,
                 None => return Value::Nil,
             };
-            self.keys.index_at.set(at);
+            known.set(at);
         }
         self.values.get(at as usize).copied().unwrap_or_default()
     }
@@ -1090,8 +1105,8 @@ impl Default for Heap {
             collections: 0,
             made: [0; 3],
         };
-        let names = (heap.pin(b"__index"), heap.pin(b"__newindex"));
-        debug_assert_eq!(names, (INDEX, NEWINDEX));
+        let names = (heap.pin(b"__index"), heap.pin(b"__newindex"), heap.pin(b"__eq"));
+        debug_assert_eq!(names, (INDEX, NEWINDEX, EQ));
         heap
     }
 }
