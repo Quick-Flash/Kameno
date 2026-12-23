@@ -312,11 +312,15 @@ async fn library_touch(input: &Input, dirty: &mut bool) -> Option<Mode> {
 }
 
 async fn library_frame(display: &mut Display, stale: &mut bool, dirty: &mut bool) {
-    if !core::mem::take(dirty) {
+    let failed = crate::games::START_FAILED.swap(false, AcqRel);
+    if !core::mem::take(dirty) && !failed {
         return tick().await;
     }
     if core::mem::take(stale) {
         crate::library::refresh().await;
+    }
+    if failed {
+        crate::library::start_failed();
     }
     crate::library::draw(&mut canvas(&mut display.back_buffer()));
     present(display).await;

@@ -57,6 +57,11 @@ static ROM_REQUEST: embassy_sync::signal::Signal<CriticalSectionRawMutex, RomReq
     embassy_sync::signal::Signal::new();
 
 static GAME_VISIBLE: AtomicBool = AtomicBool::new(false);
+/// The emulator task has a game, and it is asked to end it ([`stop`]).
+static PLAYING: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
+/// A game did not start: the library says so and takes taps again.
+pub static START_FAILED: AtomicBool = AtomicBool::new(false);
 static GAME_CHANGED: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> =
     embassy_sync::signal::Signal::new();
 
@@ -65,15 +70,28 @@ pub fn set_game_visible(visible: bool) {
     GAME_CHANGED.signal(());
 }
 
+/// End the running game, which saves first, and wait until its memory is
+/// free: beside a small game there may be no room for a large ROM in one
+/// piece. Not for the card's task, which does the saving.
+pub async fn stop() {
+    STOP.store(true, Ordering::Release);
+    GAME_CHANGED.signal(());
+    while PLAYING.load(Ordering::Acquire) || ROM_REQUEST.signaled() {
+        embassy_time::Timer::after_millis(5).await;
+    }
+    STOP.store(false, Ordering::Release);
+}
+
 pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
+    let ending = || ROM_REQUEST.signaled() || STOP.load(Ordering::Acquire);
     // Called every frame: nothing to do while the game is on screen.
-    if GAME_VISIBLE.load(Ordering::Acquire) && !ROM_REQUEST.signaled() {
+    if GAME_VISIBLE.load(Ordering::Acquire) && !ending() {
         return true;
     }
     // The game waits off screen: the slideshow may have its pictures back
     // (the game's own memory stays put), and music may play.
     crate::photo::resume();
-    while !ROM_REQUEST.signaled() {
+    while !ending() {
         if GAME_VISIBLE.load(Ordering::Acquire) {
             crate::photo::release_for_game().await;
             return true;
@@ -111,6 +129,7 @@ pub async fn start_rom(fs: &'static FatFs, open_name: &[u8], save: Option<crate:
         GAME_CHANGED.signal(());
     } else {
         warn!("rom: could not load /ROMS/{}", name);
+        START_FAILED.store(true, Ordering::Release);
     }
 }
 
@@ -253,37 +272,26 @@ async fn emulator() {
             embassy_futures::select::Either::First(request) => request,
             embassy_futures::select::Either::Second(never) => match never {},
         };
+        PLAYING.store(true, Ordering::Release);
         ROM_NAME.lock(|name| name.set(save.map(|save| (system, save))));
-        match system {
-            GameSystem::Nes => {
-                if let Err(error) = crate::nes::run(rom, &mut audio, show, save).await {
-                    match error {
-                        crate::nes::StartError::NoMemory => warn!("nes: not started: out of memory"),
-                        crate::nes::StartError::Init(e) => warn!("nes: cartridge rejected: {:?}", e),
-                    }
-                }
-            }
-            GameSystem::GameBoy => {
-                if let Err(e) = crate::gameboy::run(rom, &mut audio, show, save).await {
-                    warn!("gb: not started: {:?}", e);
-                }
-            }
-            GameSystem::Pico8 => {
-                if let Err(e) = crate::pico8::run(rom, &mut audio, show, save).await {
-                    match e {
-                        crate::pico8::StartError::NoMemory => warn!("pico8: not started: out of memory"),
-                        crate::pico8::StartError::BadCart(reason) => warn!("pico8: cartridge rejected: {:?}", reason),
-                    }
-                }
-            }
-            GameSystem::Gba => {
-                if let Err(e) = crate::gba::run(rom, bios, &mut audio, show, save).await {
-                    match e {
-                        crate::gba::StartError::NoMemory => warn!("gba: not started: out of memory"),
-                        crate::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
-                    }
-                }
-            }
+        let started = match system {
+            GameSystem::Nes => crate::nes::run(rom, &mut audio, show, save).await.map_err(|error| match error {
+                crate::nes::StartError::NoMemory => warn!("nes: not started: out of memory"),
+                crate::nes::StartError::Init(e) => warn!("nes: cartridge rejected: {:?}", e),
+            }),
+            GameSystem::GameBoy => crate::gameboy::run(rom, &mut audio, show, save).await.map_err(|e| warn!("gb: not started: {:?}", e)),
+            GameSystem::Pico8 => crate::pico8::run(rom, &mut audio, show, save).await.map_err(|error| match error {
+                crate::pico8::StartError::NoMemory => warn!("pico8: not started: out of memory"),
+                crate::pico8::StartError::BadCart(reason) => warn!("pico8: cartridge rejected: {:?}", reason),
+            }),
+            GameSystem::Gba => crate::gba::run(rom, bios, &mut audio, show, save).await.map_err(|error| match error {
+                crate::gba::StartError::NoMemory => warn!("gba: not started: out of memory"),
+                crate::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
+            }),
+        };
+        PLAYING.store(false, Ordering::Release);
+        if started.is_err() {
+            START_FAILED.store(true, Ordering::Release);
         }
         // Back from the game (or it never started): photos may load again.
         crate::photo::resume();

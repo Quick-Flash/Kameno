@@ -608,6 +608,7 @@ pub async fn start_rom(entry: &Entry) -> bool {
     let Some(name) = SaveName::for_game(entry.name.get(..usize::from(entry.name_len)).unwrap_or(&[]), system) else {
         return false;
     };
+    crate::games::stop().await;
     let _guard = CLIENT.lock().await;
     REQUESTS.send(Request::StartRom { short: entry.short, short_len: entry.short_len, name, size: entry.size, kind }).await;
     true

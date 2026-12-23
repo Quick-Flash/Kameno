@@ -256,6 +256,13 @@ fn with_model<R>(state: &State, use_model: impl FnOnce(&Model<'_>) -> R) -> R {
     })
 }
 
+/// The game that was loading did not start.
+pub fn start_failed() {
+    let state = &mut library().state;
+    state.starting = None;
+    state.message = "Could not start that game.";
+}
+
 pub fn draw(canvas: &mut Canvas<'_>) {
     with_model(&library().state, |model| library::draw(canvas, model));
 }
