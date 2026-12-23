@@ -384,11 +384,11 @@ impl Machine {
     /// Print at the cursor and move it down a line, scrolling the screen
     /// up when the text reaches the bottom.
     pub fn print_cursor(&mut self, text: &[u8], color: u8) -> i32 {
-        const SCREEN: u32 = crate::machine::SCREEN as u32;
         let (x, mut y) = self.cursor();
-        if y > 122 {
-            self.memcpy(SCREEN, SCREEN + 6 * 64, 122 * 64);
-            self.memset(SCREEN + 122 * 64, 0, 6 * 64);
+        if y > 122 && self.peek(0x5f36) & 0x40 == 0 {
+            let screen = self.screen() as u32;
+            self.memcpy(screen, screen + 6 * 64, 122 * 64);
+            self.memset(screen + 122 * 64, 0, 6 * 64);
             y = 116;
         }
         let (cx, cy) = self.camera();

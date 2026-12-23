@@ -661,6 +661,21 @@ impl Table {
                 self.migrate_from_hash();
                 return;
             }
+            if value.truthy_or_false() && self.fills_gap(i) {
+                self.array.resize(i, Value::Nil);
+                for at in len..i {
+                    if let Some(found) = self.keys.find(&Value::num(at as i32 + 1))
+                        && !matches!(self.values[found], Value::Nil)
+                    {
+                        self.array[at] = core::mem::take(&mut self.values[found]);
+                        self.dead += 1;
+                    }
+                }
+                self.array.push(value);
+                self.remove_hash(&key);
+                self.migrate_from_hash();
+                return;
+            }
         }
         match self.keys.find(&key) {
             Some(i) => {
@@ -693,6 +708,25 @@ impl Table {
                 self.values.push(value);
             }
         }
+    }
+
+    /// Whether to have a value beyond the end of the array part in it, with
+    /// nils between. `#` depends on it, and programs on that: as Lua does,
+    /// when its hash part (a power of two) is full and more than half of the
+    /// array part (another one) is in use then.
+    #[inline(never)]
+    fn fills_gap(&self, i: usize) -> bool {
+        let hashed = self.values.len();
+        if hashed != 0 && !hashed.is_power_of_two() {
+            return false;
+        }
+        let room = (i + 1).next_power_of_two();
+        if (self.array.len() + hashed + 1) * 2 <= room {
+            return false;
+        }
+        let listed = self.array.iter().filter(|value| !matches!(value, Value::Nil)).count();
+        let numbered = |(key, value): &(&Value, &Value)| !matches!(value, Value::Nil) && array_index(key).is_some_and(|at| at < room && at != i);
+        (listed + self.keys.keys.iter().zip(&self.values).filter(numbered).count() + 1) * 2 > room
     }
 
     fn remove_hash(&mut self, key: &Value) {
@@ -771,7 +805,12 @@ impl Table {
             Value::Nil => 0,
             _ => match array_index(key) {
                 Some(i) if i < self.array.len() => i + 1,
-                _ => self.array.len() + 1 + self.keys.find(key)?,
+                at => match (self.keys.find(key), at) {
+                    (Some(found), _) => self.array.len() + 1 + found,
+                    // Removed while visited, and the array part ends before.
+                    (None, Some(_)) => self.array.len(),
+                    (None, None) => return None,
+                },
             },
         };
         for i in start..self.array.len() {
@@ -1083,7 +1122,7 @@ impl Heap {
             .map(|&id| StrId(id))
     }
 
-    fn intern(&mut self, bytes: &[u8]) -> StrId {
+    pub fn intern(&mut self, bytes: &[u8]) -> StrId {
         let hash = hash_bytes(bytes);
         if let Some(id) = self.find_hashed(hash, bytes) {
             return id;

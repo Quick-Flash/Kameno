@@ -29,7 +29,7 @@ use crate::ast::UnOp;
 use crate::compile::{Function, MULTI, Op, Reg, Site};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
-use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, SCREEN, SPRITE_FLAGS, TRANSPARENT};
+use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, REGISTERS, SCREEN, SPRITE_FLAGS, TRANSPARENT};
 use crate::value::{CellId, Heap, Layout, SPREAD, StrId, Table, TableId, Value, tag};
 use crate::vm::Frame;
 
@@ -44,6 +44,9 @@ pub(crate) struct View {
     pub globals: *const Value,
     /// The state of `rnd`.
     pub rng: *mut u32,
+    /// `Machine::plain`: 0 if the screen, sheet or map are not where
+    /// translated code expects them.
+    pub plain: *const u32,
     pub heap: *mut u8,
     /// Collect when more objects than this were made since the last time.
     pub allocated_max: usize,
@@ -89,6 +92,7 @@ impl Default for View {
             strings: null(),
             globals: null(),
             rng: null_mut(),
+            plain: null(),
             heap: null_mut(),
             allocated_max: 0,
             upvalues: null(),
@@ -113,6 +117,7 @@ const UPVALUES: i32 = offset_of!(View, upvalues) as i32;
 const CLOSURES: i32 = offset_of!(View, closures) as i32;
 const GLOBALS: i32 = offset_of!(View, globals) as i32;
 const RNG: i32 = offset_of!(View, rng) as i32;
+const PLAIN: i32 = offset_of!(View, plain) as i32;
 const STRINGS: i32 = offset_of!(View, strings) as i32;
 const STACK: i32 = offset_of!(View, stack) as i32;
 const STACK_END: i32 = offset_of!(View, stack_end) as i32;
@@ -1048,6 +1053,11 @@ impl<'a> Translator<'a> {
             self.asm.emit(rv::lw(to, T1, 8 * i + 4));
             self.asm.branch(Cond::Ne, T0, wanted, fail);
         }
+        if matches!(which, Quick::Mget | Quick::Sget | Quick::Pget | Quick::Pset | Quick::Mset) {
+            self.asm.emit(rv::lw(T0, A1, PLAIN));
+            self.asm.emit(rv::lw(T0, T0, 0));
+            self.asm.branch(Cond::Eq, T0, ZERO, fail);
+        }
         let least = |this: &mut Self, to: rv::Reg, other: rv::Reg, most: bool| {
             let keep = this.asm.label();
             let (a, b) = if most { (other, to) } else { (to, other) };
@@ -1147,8 +1157,13 @@ impl<'a> Translator<'a> {
                 }
             }
             Quick::Peek | Quick::Poke => {
-                self.asm.branch(Cond::Lt, T2, ZERO, fail);
                 self.asm.emit(rv::srli(T2, T2, 16));
+                if which == Quick::Poke {
+                    self.asm.li(T0, REGISTERS.start as u32);
+                    self.asm.emit(rv::sub(T0, T2, T0));
+                    self.asm.li(T4, REGISTERS.len() as u32);
+                    self.asm.branch(Cond::Ltu, T0, T4, fail);
+                }
                 self.asm.li(T0, memory);
                 self.asm.emit(rv::add(T2, T2, T0));
                 if which == Quick::Peek {
@@ -1179,8 +1194,15 @@ impl<'a> Translator<'a> {
                 self.asm.emit(rv::sb(T3, T0, 0));
                 self.asm.emit(rv::srli(T3, T2, 24));
                 self.asm.emit(rv::sb(T3, T0, 1));
+                // As `Machine::set_fill_flags`.
                 self.asm.emit(rv::srli(T3, T2, 15));
                 self.asm.emit(rv::andi(T3, T3, 1));
+                self.asm.emit(rv::srli(T4, T2, 13));
+                self.asm.emit(rv::andi(T4, T4, 2));
+                self.asm.emit(rv::or(T3, T3, T4));
+                self.asm.emit(rv::srli(T4, T2, 11));
+                self.asm.emit(rv::andi(T4, T4, 4));
+                self.asm.emit(rv::or(T3, T3, T4));
                 self.asm.emit(rv::sb(T3, T0, 2));
                 gives = false;
             }
@@ -1276,6 +1298,8 @@ impl<'a> Translator<'a> {
                 self.asm.li(state, memory + DRAW_PALETTE as u32);
                 self.asm.emit(rv::lbu(T0, state, at(FILL_PATTERN)));
                 self.asm.emit(rv::lbu(SPARE, state, at(FILL_PATTERN + 1)));
+                self.asm.emit(rv::or(T0, T0, SPARE));
+                self.asm.emit(rv::lbu(SPARE, state, at(FILL_PATTERN + 2)));
                 self.asm.emit(rv::or(T0, T0, SPARE));
                 self.asm.branch(Cond::Ne, T0, ZERO, fail);
                 self.asm.emit(rv::srai(T4, T4, 16));
@@ -2409,11 +2433,9 @@ impl<'a> Translator<'a> {
                 self.store_number(dst, T1);
             }
             Op::Unary { op: UnOp::Peek, dst, src } => {
-                let leave = self.leave();
                 self.need_number(src);
                 self.load(T1, src);
                 self.asm.li(T0, self.layout.memory);
-                self.asm.branch(Cond::Lt, T1, ZERO, leave);
                 self.asm.emit(rv::srli(T1, T1, 16));
                 self.asm.emit(rv::add(T1, T1, T0));
                 self.asm.emit(rv::lbu(T1, T1, 0));

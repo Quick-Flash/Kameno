@@ -166,7 +166,7 @@ const NATIVES: &[(&str, crate::vm::NativeFn)] = &[
     ("menuitem", nothing),
     ("extcmd", extcmd),
     // Other cartridges are not there to load: the call fails.
-    ("load", nothing),
+    ("load", load),
     ("reset", reset),
     ("stop", nothing),
     ("run", run),
@@ -217,10 +217,36 @@ fn run(vm: &mut Vm, args: Args) -> Result<usize> {
 }
 
 fn extcmd(vm: &mut Vm, args: Args) -> Result<usize> {
-    if matches!(vm.arg_ref(args, 0), Some(Value::Str(s)) if vm.heap.string(*s) == b"reset") {
-        return run(vm, Args { base: args.base, len: 0 });
+    let command = match vm.arg_ref(args, 0) {
+        Some(Value::Str(s)) => vm.heap.string(*s),
+        _ => return Ok(0),
+    };
+    match command {
+        b"reset" => run(vm, Args { base: args.base, len: 0 }),
+        b"breadcrumb" | b"go_back" if vm.came_from.is_some() => {
+            vm.load = vm.came_from.take().map(|name| (name, None));
+            Err(vm.error("load"))
+        }
+        _ => Ok(0),
     }
-    Ok(0)
+}
+
+/// `load(name, [breadcrumb], [parameter])`: go on with another cart. The
+/// error unwinds to `Player::frame`.
+fn load(vm: &mut Vm, args: Args) -> Result<usize> {
+    let Value::Str(name) = vm.arg(args, 0) else { return Ok(0) };
+    let name = String::from_utf8_lossy(vm.heap.string(name)).into_owned();
+    if name.is_empty() {
+        return Ok(0);
+    }
+    let mut parameter = Vec::new();
+    if let Some(Value::Str(_) | Value::Num(_)) = vm.arg_ref(args, 2) {
+        append_string(&mut parameter, &vm.heap, &vm.arg(args, 2));
+    }
+    vm.parameter = parameter;
+    let back = matches!(vm.arg_ref(args, 1), Some(Value::Str(_))).then(|| vm.cart_name.clone());
+    vm.load = Some((name, back));
+    Err(vm.error("load"))
 }
 
 fn reset(vm: &mut Vm, _: Args) -> Result<usize> {
@@ -609,7 +635,7 @@ fn chr(vm: &mut Vm, args: Args) -> Result<usize> {
 }
 
 fn ord(vm: &mut Vm, args: Args) -> Result<usize> {
-    let Value::Str(id) = vm.arg(args, 0) else { return Ok(0) };
+    let Some(id) = text_arg(vm, args) else { return Ok(0) };
     let start = vm.opt_int(args, 1).unwrap_or(1);
     let count = vm.opt_int(args, 2).unwrap_or(1).max(0);
     let mut pushed = 0;
@@ -622,8 +648,19 @@ fn ord(vm: &mut Vm, args: Args) -> Result<usize> {
 }
 
 /// `split(s, [sep], [convert])`: a separator string or a field width.
+/// The first argument as text; numbers are too.
+fn text_arg(vm: &mut Vm, args: Args) -> Option<StrId> {
+    let value = vm.arg(args, 0);
+    if let Value::Num(_) = value {
+        let mut text = Vec::new();
+        append_string(&mut text, &vm.heap, &value);
+        return Some(vm.heap.intern(&text));
+    }
+    if let Value::Str(text) = value { Some(text) } else { None }
+}
+
 fn split(vm: &mut Vm, args: Args) -> Result<usize> {
-    let Value::Str(text) = vm.arg(args, 0) else { return Ok(0) };
+    let Some(text) = text_arg(vm, args) else { return Ok(0) };
     let separator = vm.arg(args, 1);
     let convert = !matches!(vm.arg_ref(args, 2), Some(Value::Bool(false)));
     let slot = text.word() as usize % SPLITS;
@@ -888,7 +925,7 @@ fn cls(vm: &mut Vm, args: Args) -> Result<usize> {
 
 fn pset(vm: &mut Vm, args: Args) -> Result<usize> {
     let (x, y) = (vm.int(args, 0), vm.int(args, 1));
-    let color = vm.machine.shape_color(vm.opt_int(args, 2));
+    let color = vm.machine.shape_color(vm.opt_num(args, 2));
     vm.machine.pset(x, y, color);
     Ok(0)
 }
@@ -905,7 +942,7 @@ fn sget(vm: &mut Vm, args: Args) -> Result<usize> {
 
 fn sset(vm: &mut Vm, args: Args) -> Result<usize> {
     let (x, y) = (vm.int(args, 0), vm.int(args, 1));
-    let color = vm.machine.shape_color(vm.opt_int(args, 2));
+    let color = vm.machine.shape_color(vm.opt_num(args, 2));
     vm.machine.sset(x, y, color);
     Ok(0)
 }
@@ -942,15 +979,27 @@ fn mset(vm: &mut Vm, args: Args) -> Result<usize> {
 }
 
 fn line(vm: &mut Vm, args: Args) -> Result<usize> {
-    let (x0, y0, x1, y1) = (vm.int(args, 0), vm.int(args, 1), vm.int(args, 2), vm.int(args, 3));
-    let color = vm.machine.shape_color(vm.opt_int(args, 4));
-    vm.machine.line(x0, y0, x1, y1, color);
+    if args.len == 0 {
+        vm.machine.forget_line();
+        return Ok(0);
+    }
+    let (x0, y0) = (vm.int(args, 0), vm.int(args, 1));
+    // `line(x, y, [color])` goes on from the last one.
+    let (from, to, color) = match (vm.opt_int(args, 2), vm.opt_int(args, 3)) {
+        (Some(x1), Some(y1)) => (Some((x0, y0)), (x1, y1), 4),
+        _ => (vm.machine.line_end(), (x0, y0), 2),
+    };
+    let color = vm.machine.shape_color(vm.opt_num(args, color));
+    vm.machine.set_line_end(to);
+    if let Some(from) = from {
+        vm.machine.line(from.0, from.1, to.0, to.1, color);
+    }
     Ok(0)
 }
 
 fn rect_args(vm: &mut Vm, args: Args) -> (i32, i32, i32, i32, u8) {
     let (x0, y0, x1, y1) = (vm.int(args, 0), vm.int(args, 1), vm.int(args, 2), vm.int(args, 3));
-    let color = vm.machine.shape_color(vm.opt_int(args, 4));
+    let color = vm.machine.shape_color(vm.opt_num(args, 4));
     (x0, y0, x1, y1, color)
 }
 
@@ -962,7 +1011,7 @@ fn rect(vm: &mut Vm, args: Args) -> Result<usize> {
 
 fn rectfill(vm: &mut Vm, args: Args) -> Result<usize> {
     let (x0, y0, x1, y1, color) = rect_args(vm, args);
-    vm.machine.rectfill(x0, y0, x1, y1, color);
+    vm.machine.filled_rect(x0, y0, x1, y1, color);
     Ok(0)
 }
 
@@ -970,7 +1019,7 @@ fn rectfill(vm: &mut Vm, args: Args) -> Result<usize> {
 fn rounded(vm: &mut Vm, args: Args, fill: bool) -> Result<usize> {
     let (x, y, w, h) = (vm.int(args, 0), vm.int(args, 1), vm.int(args, 2), vm.int(args, 3));
     let radius = vm.int(args, 4);
-    let color = vm.machine.shape_color(vm.opt_int(args, 5));
+    let color = vm.machine.shape_color(vm.opt_num(args, 5));
     vm.machine.rrect(x, y, w, h, radius, color, fill);
     Ok(0)
 }
@@ -1008,7 +1057,7 @@ fn ovalfill(vm: &mut Vm, args: Args) -> Result<usize> {
 fn circle(vm: &mut Vm, args: Args, fill: bool) -> Result<usize> {
     let (x, y) = (vm.int(args, 0), vm.int(args, 1));
     let r = vm.opt_int(args, 2).unwrap_or(4);
-    let color = vm.machine.shape_color(vm.opt_int(args, 3));
+    let color = vm.machine.shape_color(vm.opt_num(args, 3));
     vm.machine.circ(x, y, r, color, fill);
     Ok(0)
 }
@@ -1043,8 +1092,9 @@ fn sspr(vm: &mut Vm, args: Args) -> Result<usize> {
 fn map(vm: &mut Vm, args: Args) -> Result<usize> {
     let (cx, cy) = (vm.int(args, 0), vm.int(args, 1));
     let (sx, sy) = (vm.int(args, 2), vm.int(args, 3));
-    let w = vm.opt_int(args, 4).unwrap_or(128);
-    let h = vm.opt_int(args, 5).unwrap_or(32);
+    let (width, height) = vm.machine.map_size();
+    let w = vm.opt_int(args, 4).unwrap_or(width);
+    let h = vm.opt_int(args, 5).unwrap_or(height);
     let layers = vm.int(args, 6) as u8;
     vm.machine.map(cx, cy, sx, sy, w, h, layers);
     Ok(0)
@@ -1067,28 +1117,29 @@ fn print(vm: &mut Vm, args: Args) -> Result<usize> {
 fn print_text(vm: &mut Vm, args: Args, text: &[u8]) -> i32 {
     if args.len >= 3 && !matches!(vm.arg(args, 1), Value::Nil) {
         let (x, y) = (vm.int(args, 1), vm.int(args, 2));
-        let color = vm.machine.shape_color(vm.opt_int(args, 3));
+        let color = vm.machine.shape_color(vm.opt_num(args, 3));
         let printed = vm.machine.print(text, x, y, color);
         let (cx, cy) = vm.machine.camera();
         vm.machine.set_cursor(printed.cursor.0 - cx, printed.cursor.1 - cy);
         return printed.right;
     }
-    let color = vm.machine.shape_color(if args.len == 2 { vm.opt_int(args, 1) } else { None });
+    let color = vm.machine.shape_color(if args.len == 2 { vm.opt_num(args, 1) } else { None });
     vm.machine.print_cursor(text, color)
 }
 
 fn cursor(vm: &mut Vm, args: Args) -> Result<usize> {
     let (x, y) = (vm.int(args, 0), vm.int(args, 1));
     vm.machine.set_cursor(x, y);
-    if let Some(color) = vm.opt_int(args, 2) {
-        vm.machine.set_pen(color as u8);
+    if let Some(color) = vm.opt_num(args, 2) {
+        vm.machine.shape_color(Some(color));
     }
     Ok(0)
 }
 
 fn color(vm: &mut Vm, args: Args) -> Result<usize> {
     let previous = vm.machine.pen();
-    vm.machine.set_pen(vm.opt_int(args, 0).unwrap_or(6) as u8);
+    let color = vm.opt_num(args, 0).unwrap_or(Fix::from_int(6));
+    vm.machine.shape_color(Some(color));
     vm.ret(Value::num(i32::from(previous)))
 }
 
@@ -1113,21 +1164,25 @@ fn pal(vm: &mut Vm, args: Args) -> Result<usize> {
         return Ok(0);
     }
     if let Some(t) = vm.table_arg(args, 0) {
-        let screen = vm.int(args, 1) == 1;
+        let palette = vm.int(args, 1);
         let mut key = Value::Nil;
         while let Some((k, v)) = vm.heap.table(t).next(&key) {
             if matches!(k, Value::Nil) {
                 break;
             }
             if let (Some(from), Some(to)) = (to_number(&vm.heap, &k), to_number(&vm.heap, &v)) {
-                vm.machine.pal(from.floor() as usize, to.floor() as u8, screen);
+                vm.machine.pal(from.floor() as usize, to.floor() as u8, palette);
             }
             key = k;
         }
         return Ok(0);
     }
-    let (from, to) = (vm.int(args, 0), vm.int(args, 1));
-    vm.machine.pal(from as usize, to as u8, vm.int(args, 2) == 1);
+    let from = vm.int(args, 0);
+    let Some(to) = vm.opt_int(args, 1) else {
+        vm.machine.reset_palette(from);
+        return Ok(0);
+    };
+    vm.machine.pal(from as usize, to as u8, vm.int(args, 2));
     Ok(0)
 }
 
@@ -1159,7 +1214,7 @@ fn fillp(vm: &mut Vm, args: Args) -> Result<usize> {
 // ---- Memory -----------------------------------------------------------------------
 
 fn address(vm: &Vm, args: Args, i: usize) -> u32 {
-    vm.int(args, i) as u32
+    vm.int(args, i) as u32 & 0xffff
 }
 
 fn peek(vm: &mut Vm, args: Args) -> Result<usize> {
@@ -1282,9 +1337,17 @@ fn stat(vm: &mut Vm, args: Args) -> Result<usize> {
         0 => Fix::from_int(vm.heap.live() as i32 / 16),
         1 | 2 => Fix(0x4000),
         7 | 8 => Fix::from_int(vm.machine.fps as i32),
-        16..=19 => vm.machine.audio.channel_sfx(vm.int(args, 0) as usize - 16),
-        20..=23 => vm.machine.audio.channel_note(vm.int(args, 0) as usize - 20),
-        24 => vm.machine.audio.music_pattern(),
+        n @ (16..=19 | 46..=49) => vm.machine.audio.channel_sfx((n as usize - 16) % 30),
+        n @ (20..=23 | 50..=53) => vm.machine.audio.channel_note((n as usize - 20) % 30),
+        24 | 54 => vm.machine.audio.music_pattern(),
+        57 => return vm.ret(Value::Bool(vm.machine.audio.music_pattern() >= Fix::ZERO)),
+        // No keyboard, clipboard or website.
+        28 | 30 => return vm.ret(Value::Bool(false)),
+        4 | 31 => {
+            let text = vm.heap.text(b"");
+            return vm.ret(text);
+        }
+        100 | 101 => return vm.ret(Value::Nil),
         6 => {
             let parameter = core::mem::take(&mut vm.parameter);
             let text = vm.heap.text(&parameter);

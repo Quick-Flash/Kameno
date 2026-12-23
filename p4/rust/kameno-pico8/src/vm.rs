@@ -169,6 +169,12 @@ pub struct Vm {
     pub(crate) restart: bool,
     /// What `run(text)` passed, for `stat(6)`.
     pub(crate) parameter: Vec<u8>,
+    /// `load`: the cart asked for, and the one it can go back to.
+    pub(crate) load: Option<(String, Option<String>)>,
+    /// What `load` called this cart: empty for the one started first.
+    pub(crate) cart_name: String,
+    /// The cart that `extcmd("breadcrumb")` goes back to.
+    pub(crate) came_from: Option<String>,
     /// The yield requested is `flip`'s.
     flipping: bool,
     /// Where the main program continues after a `flip`, like a
@@ -198,6 +204,9 @@ impl Vm {
             defer_gc: false,
             restart: false,
             parameter: Vec::new(),
+            load: None,
+            cart_name: String::new(),
+            came_from: None,
             flipping: false,
             flipped_at: None,
         }
@@ -927,6 +936,7 @@ impl Vm {
                             frames_end: frames.add(self.frames.capacity().min(MAX_DEPTH)),
                             globals: self.heap.table(self.globals).places(),
                             rng: self.machine.rng.as_mut_ptr(),
+                            plain: &self.machine.plain,
                             ..self.heap.view(self.defer_gc)
                         };
                         pc = jit.run(entry, stack.add(base), &mut view);

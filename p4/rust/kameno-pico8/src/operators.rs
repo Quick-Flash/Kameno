@@ -306,7 +306,7 @@ impl Vm {
     }
 
     fn address(&self, value: &Value) -> u32 {
-        to_number(&self.heap, value).map_or(0, |n| n.floor() as u32)
+        to_number(&self.heap, value).map_or(0, |n| n.floor() as u32 & 0xffff)
     }
 }
 

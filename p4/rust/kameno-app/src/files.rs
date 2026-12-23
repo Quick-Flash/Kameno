@@ -692,11 +692,16 @@ pub async fn tracks(playlist: Folder, out: &mut Tracks) -> bool {
 /// the file's size and the bytes read. For HTTP downloads, which want more
 /// than a protocol frame at a time.
 pub async fn read_into(path: &Path, offset: u32, block: &mut ReadBlock) -> Result<(u32, usize), kameno_protocol::messages::ErrorCode> {
+    read_part(path, offset, &mut block.0).await
+}
+
+/// As [`read_into`], into a buffer of any size.
+pub async fn read_part(path: &Path, offset: u32, data: &mut [u8]) -> Result<(u32, usize), kameno_protocol::messages::ErrorCode> {
     if !READY.load(Ordering::Acquire) {
         return Err(kameno_protocol::messages::ErrorCode::StorageFailed);
     }
     let _guard = CLIENT.lock().await;
-    let buf = SaveBuf { ptr: block.0.as_mut_ptr(), len: block.0.len() };
+    let buf = SaveBuf { ptr: data.as_mut_ptr(), len: data.len() };
     REQUESTS.send(Request::ReadInto { path: LentPath(path), offset, buf }).await;
     READ_INTO_DONE.receive().await
 }
@@ -1013,8 +1018,9 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
     // Firmware is checked as it is written and always staged under one name.
     let mut image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform::ota::update_capacity()));
     let text = if image.is_some() { crate::update::IMAGE } else { text };
-    // Albums and playlists only: other kinds go to their folder.
-    let folder = if matches!(kind, Kind::Photo | Kind::Music) && !recipe { folder } else { Folder::TOP };
+    // Albums, playlists and the carts that a PICO-8 game loads: other
+    // kinds go to their folder.
+    let folder = if matches!(kind, Kind::Photo | Kind::Music | Kind::Pico8) && !recipe { folder } else { Folder::TOP };
     // A recipe's picture goes next to the recipe.
     let recipe = recipe && kind == Kind::Photo;
     let top = if recipe { RECIPES_DIR } else { kind.dir() };

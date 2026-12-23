@@ -56,18 +56,58 @@ enum Stage {
     Draw,
 }
 
+/// What a cart leaves to the one it loads.
+pub struct Handover {
+    /// The cart asked for, as in `load`; empty for the one started first.
+    pub name: String,
+    came_from: Option<String>,
+    parameter: alloc::vec::Vec<u8>,
+    memory: alloc::boxed::Box<[u8; 0x10000]>,
+    cart_data_dirty: bool,
+}
+
+impl Handover {
+    /// The files that can have the cart, the likeliest first.
+    pub fn files(&self) -> [String; 2] {
+        let name = self.name.trim_start_matches('#');
+        let name = name.rsplit_once('/').map_or(name, |(_, file)| file);
+        let name = name.strip_suffix(".png").unwrap_or(name);
+        let name = name.strip_suffix(".p8").unwrap_or(name);
+        [format!("{name}.p8.png"), format!("{name}.p8")]
+    }
+
+    fn give(self, vm: &mut Vm) {
+        vm.machine.inherit(&self.memory);
+        vm.machine.cart_data_dirty = self.cart_data_dirty;
+        vm.parameter = self.parameter;
+        vm.cart_name = self.name;
+        vm.came_from = self.came_from;
+    }
+}
+
 impl Player {
     /// Load, compile and start a cartridge (runs its top level and `_init`,
     /// up to the first `flip`).
     pub fn new(cart: Cart) -> Result<Self, String> {
-        let vm = Vm::new(Machine::new(&cart));
+        Self::after(cart, None)
+    }
+
+    /// As `new`, for a cart that another one loaded.
+    pub fn after(cart: Cart, last: Option<Handover>) -> Result<Self, String> {
+        let mut vm = Vm::new(Machine::new(&cart));
+        if let Some(last) = last {
+            last.give(&mut vm);
+        }
         Self::start(vm, cart)
     }
 
-    /// As `new`, translating the cart's code to `code` (see `jit`).
+    /// As `after`, translating the cart's code to `code` (see `jit`).
     #[cfg(feature = "jit")]
-    pub fn with_jit(cart: Cart, code: alloc::boxed::Box<dyn kameno_gba::jit::code::CodeMemory>) -> Result<Self, String> {
+    pub fn with_jit(cart: Cart, last: Option<Handover>, code: alloc::boxed::Box<dyn kameno_gba::jit::code::CodeMemory>) -> Result<Self, String> {
         let mut vm = Vm::new(Machine::new(&cart));
+        if let Some(last) = last {
+            last.give(&mut vm);
+        }
         vm.jit = jit::Jit::new(code);
         Self::start(vm, cart)
     }
@@ -85,12 +125,41 @@ impl Player {
         let [prelude, main] = programs.clone();
         vm.run_compiled(prelude).map_err(|e| e.message)?;
         vm.set_global(b"_ENV", value::Value::Table(vm.globals));
-        let done = vm.start_compiled(main).map_err(|e| e.message)?;
+        let done = vm.start_compiled(main);
         let mut player = Player { vm, cart, programs, sixty: false, stage: Stage::Main };
-        if done && player.finish_main()? {
-            player.stage = Stage::Update;
+        let started = match done {
+            Ok(true) => player.finish_main(),
+            done => done.map_err(|e| e.message),
+        };
+        match started {
+            Ok(true) => player.stage = Stage::Update,
+            // The next frame does what it asked for.
+            Err(_) if player.leaves() => {}
+            started => _ = started?,
         }
         Ok(player)
+    }
+
+    /// The cart asked for a restart or for another cart.
+    fn leaves(&self) -> bool {
+        self.vm.restart || self.vm.load.is_some()
+    }
+
+    pub fn asks_for_cart(&self) -> bool {
+        self.vm.load.is_some()
+    }
+
+    /// The other cart that this one asked for. With one, this player is
+    /// done: start the next with [`after`](Self::after).
+    pub fn take_handover(&mut self) -> Option<Handover> {
+        let (name, came_from) = self.vm.load.take()?;
+        Some(Handover {
+            name,
+            came_from,
+            parameter: core::mem::take(&mut self.vm.parameter),
+            memory: core::mem::replace(&mut self.vm.machine.mem, alloc::boxed::Box::new([0; 0x10000])),
+            cart_data_dirty: self.vm.machine.cart_data_dirty,
+        })
     }
 
     /// The top level is done: start `_init`. Returns whether that finished.
@@ -108,14 +177,14 @@ impl Player {
     }
 
     /// Run one frame with these buttons held (bits: left, right, up, down,
-    /// O, X).
+    /// O, X). Then see [`take_handover`](Self::take_handover).
     pub fn frame(&mut self, buttons: u8) -> Result<(), String> {
         self.vm.machine.set_buttons(0, buttons);
-        let result = self.step();
+        let result = if self.leaves() { Ok(()) } else { self.step() };
         if self.vm.restart {
             return self.restart();
         }
-        result
+        if self.vm.load.is_some() { Ok(()) } else { result }
     }
 
     fn step(&mut self) -> Result<(), String> {
@@ -155,6 +224,9 @@ impl Player {
         let mut data = [0; 256];
         data.copy_from_slice(self.vm.machine.cart_data_bytes());
         let mut vm = self.vm.renew(Machine::new(&cart));
+        vm.parameter = core::mem::take(&mut self.vm.parameter);
+        vm.cart_name = core::mem::take(&mut self.vm.cart_name);
+        vm.came_from = self.vm.came_from.take();
         api::register(&mut vm);
         #[cfg(feature = "jit")]
         for program in &self.programs {
@@ -164,7 +236,6 @@ impl Player {
         let new = &mut next.vm.machine;
         new.cart_data_bytes().copy_from_slice(&data);
         new.cart_data_dirty |= self.vm.machine.cart_data_dirty;
-        next.vm.parameter = core::mem::take(&mut self.vm.parameter);
         next.vm.set_gc_deferred(self.vm.gc_deferred());
         *self = next;
         Ok(())

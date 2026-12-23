@@ -14,14 +14,17 @@ fn run(code: &str) -> String {
     #[cfg(all(feature = "jit", target_arch = "x86"))]
     {
         let code = Box::new(kameno_gba::jit::code::HeapCode::at_host_address(1 << 20));
-        assert_eq!(self::result(Player::with_jit(cart(), code)), result, "translated");
+        assert_eq!(self::result(Player::with_jit(cart(), None, code)), result, "translated");
     }
     result
 }
 
 fn result(player: Result<Player, String>) -> String {
-    let player = player.unwrap_or_else(|e| panic!("{e}"));
-    match player.vm.global(b"r") {
+    text(&player.unwrap_or_else(|e| panic!("{e}")), "r")
+}
+
+fn text(player: &Player, global: &str) -> String {
+    match player.vm.global(global.as_bytes()) {
         Value::Str(s) => String::from_utf8_lossy(player.vm.heap.string(s)).into_owned(),
         other => format!("{other:?}"),
     }
@@ -248,7 +251,7 @@ fn each_restart_begins_afresh() {
     };
     check(Player::new(cart()));
     #[cfg(all(feature = "jit", target_arch = "x86"))]
-    check(Player::with_jit(cart(), Box::new(kameno_gba::jit::code::HeapCode::at_host_address(1 << 20))));
+    check(Player::with_jit(cart(), None, Box::new(kameno_gba::jit::code::HeapCode::at_host_address(1 << 20))));
 }
 
 #[test]
@@ -616,7 +619,7 @@ fn marking_in_parts_keeps_what_moves() {
         #[cfg(all(feature = "jit", target_arch = "x86"))]
         {
             let code = Box::new(kameno_gba::jit::code::HeapCode::at_host_address(1 << 20));
-            assert_eq!(result(Player::with_jit(cart(), code), parts), whole, "translated");
+            assert_eq!(result(Player::with_jit(cart(), None, code), parts), whole, "translated");
         }
     }
 }
@@ -692,4 +695,136 @@ fn items_agree() {
          end\n",
     );
     assert!(output.contains("9 1 2 3"), "{output}");
+}
+
+#[test]
+fn memory_above_the_middle() {
+    assert_eq!(
+        run("poke(0x8000,7) poke2(0xc000,0x1234) poke4(0xfffc,0x1.8) poke(36352,9)
+             memcpy(0x9000,0x8000,1) memset(0xa000,3,2)
+             r=''
+             for i=1,2 do r=r..@0x8000 ..' '..%0xc000 ..' '..$0xfffc ..' '..peek(36352)..' '..peek(0x9000)..' '..@0xa001 ..' ' end"),
+        "7 4660 1.5 9 7 3 7 4660 1.5 9 7 3 "
+    );
+}
+
+#[test]
+fn moved_sheet_screen_and_map() {
+    assert_eq!(
+        run("r='' function p(v) r=r..tostr(v)..' ' end
+             for i=1,3 do
+               poke(0x8000,0x21) sset(0,0,5) mset(1,1,8) pset(3,0,4)
+               p(sget(0,0)) p(mget(1,1)) p(pget(3,0))
+               poke(0x5f54,0x80) p(sget(0,0)) p(sget(1,0)) spr(0,8,8) p(pget(8,8))
+               poke(0x5f56,0xfe,32) mset(1,1,6) p(@0xfe21) p(mget(1,1)) p(mget(32,0)) p(mget(0,15)) p(mget(0,16))
+               poke(0x5f55,0x90) pset(3,0,2) p(@0x9001) p(pget(3,0))
+               poke(0x5f54,0,0x60,0x20,0x80) p(sget(0,0)) p(mget(1,1)) p(pget(3,0)) r=r..'/' cls()
+             end"),
+        "5 8 4 1 2 1 6 6 0 0 0 32 2 5 8 4 /".repeat(3)
+    );
+}
+
+#[test]
+fn values_from_outside() {
+    assert_eq!(
+        run("r='' for i=1,2 do r=r..sget(-1,0)..mget(0,99)..pget(200,0) poke(0x5f59,3,4,5) poke(0x5f36,0x10)
+             r=r..sget(-1,0)..mget(0,99)..pget(200,0)..' ' poke(0x5f36,0) end"),
+        "000345 000345 "
+    );
+}
+
+#[test]
+fn bit_planes_and_inverted_shapes() {
+    assert_eq!(
+        run("r='' for i=1,2 do cls(3) poke(0x5f5e,0b10001000) circfill(9,9,4,8) rectfill(20,9,25,9,8) pset(30,0,15) poke(0x5f5e,0xff)
+             r=r..pget(9,9)..pget(9,1)..' '..pget(21,9)..pget(26,9)..' '..pget(30,0)..' '
+             cls(1) poke(0x5f34,2) circfill(64,64,10,0x1807) poke(0x5f34,0)
+             r=r..pget(64,64)..pget(0,0)..pget(127,64)..pget(64,53)..pget(64,54)..' ' end"),
+        "113 113 11 17771 113 113 11 17771 "
+    );
+}
+
+#[test]
+fn palettes_reset_one_by_one() {
+    assert_eq!(
+        run("r='' for i=1,2 do pal(0,7) pal(3,4) pal(5,6,1) palt(2,true) pal(1) r=r..@0x5f03 ..@0x5f15 ..' ' pal(0) r=r..@0x5f03 ..@0x5f02 ..@0x5f00 ..' ' end"),
+        "45 3216 45 3216 "
+    );
+}
+
+#[test]
+fn clearing_ends_the_clip() {
+    assert_eq!(run("clip(0,0,4,4) cls() pset(100,100,7) r=tostr(pget(100,100))"), "7");
+}
+
+#[test]
+fn fill_patterns_on_sprites() {
+    assert_eq!(
+        run("sset(8,0,12) sset(9,0,12) pal(12,0x87,2) fillp(0b0101111111111111.01) spr(1,0,0) r=pget(0,0)..' '..pget(1,0)
+             fillp(0b0101111111111111.11) cls() spr(1,0,0) r=r..' '..pget(0,0)..pget(1,0)
+             fillp(0b0101111111111111.001) rectfill(0,0,1,0,12) r=r..' '..pget(0,0)..pget(1,0)"),
+        "7 8 70 78"
+    );
+}
+
+#[test]
+fn the_smaller_screen() {
+    let mut machine = kameno_pico8::Machine::new(&Cart::empty());
+    machine.pset(5, 6, 9);
+    let pixel = |machine: &kameno_pico8::Machine, x: usize, y: usize| {
+        let mut out = [0; 0x2000];
+        machine.copy_screen(&mut out);
+        out[y * 64 + x / 2] >> (x % 2 * 4) & 15
+    };
+    assert_eq!(pixel(&machine, 5, 6), 9);
+    machine.poke(0x5f2c, 3);
+    assert_eq!([pixel(&machine, 10, 12), pixel(&machine, 11, 13), pixel(&machine, 5, 6)], [9, 9, 0]);
+}
+
+#[test]
+fn a_cart_loads_another_and_goes_back() {
+    let cart = |code: &str| {
+        let mut cart = Cart::empty();
+        cart.code = code.as_bytes().to_vec();
+        cart
+    };
+    let first = "if @0x4300==1 then r='back '..stat(6)..'.'..@0x9000 else poke(0x4300,1) poke(0,5) poke(0x5f54,3) load('#dir/two.p8','menu','hello') r='not here' end";
+    let mut player = Player::new(cart(first)).unwrap();
+    player.frame(0).unwrap();
+    let next = player.take_handover().unwrap();
+    assert_eq!(next.files(), ["two.p8.png", "two.p8"]);
+    let mut player = Player::after(cart("a=stat(6)..@0x4300 ..@0 ..@0x5f54 poke(0x9000,7) function _update() extcmd('breadcrumb') end"), Some(next)).unwrap();
+    assert_eq!(text(&player, "a"), "hello100");
+    player.frame(0).unwrap();
+    let back = player.take_handover().unwrap();
+    assert!(back.name.is_empty());
+    let mut player = Player::after(cart(first), Some(back)).unwrap();
+    assert_eq!(text(&player, "r"), "back hello.7");
+    player.frame(0).unwrap();
+    assert!(player.take_handover().is_none());
+}
+
+#[test]
+fn lines_go_on_from_the_last() {
+    assert_eq!(run("line() line(5,5,8) r=pget(5,5) line(8,5) line(8,9,7) r=r..pget(5,5)..pget(8,5)..pget(8,9)..pget(0,0)"), "08770");
+}
+
+#[test]
+fn lists_with_gaps_are_as_long_as_in_lua() {
+    assert_eq!(
+        run("local a,b={5,6,nil,0},{} for k,v in next,a do b[k]=v end
+             local c={} c[1]=1 c[2]=1 c[8]=1 local d={} d[4]=4 d[2]=2 d[3]=3
+             r=#a..#b..select('#',unpack(b))..#c..#d..d[2]..d[3]..d[4] b[4]=nil r=r..#b d[1]=1 r=r..#d"),
+        "4442423424"
+    );
+}
+
+#[test]
+fn numbers_are_text_to_split_and_ord() {
+    assert_eq!(run("r=split(115)[1]..'|'..#split(115)..'|'..ord(7)..'|'..split(1.5,'.')[2]"), "115|1|55|5");
+}
+
+#[test]
+fn items_can_be_removed_while_visited() {
+    assert_eq!(run("t={1,2,3,4,x=5} n=0 for k in pairs(t) do t[k]=nil n+=1 end r=n..'|'..tostr(next(t))"), "5|[nil]");
 }

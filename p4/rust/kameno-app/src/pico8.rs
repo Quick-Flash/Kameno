@@ -10,6 +10,8 @@
 //! to RGB565 into one of three pictures that the display scales to 600x600.
 
 use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -19,7 +21,7 @@ use platform::gfx::PsramBuf;
 use platform::offload;
 use kameno_pico8::audio::SAMPLE_RATE;
 use kameno_pico8::machine::WIDTH;
-use kameno_pico8::{Cart, Player};
+use kameno_pico8::{Cart, Handover, Player};
 
 use crate::chime::EmulatorAudio;
 use crate::files::SaveName;
@@ -103,16 +105,57 @@ pub fn benchmark_buttons(frame: u32) -> u16 {
 
 /// Parse a cart and run its top level. Never inlined: its stack frame (the
 /// PNG decoder's) would become part of the emulator task's, for every system.
+/// `last` is what the cart that loads this one leaves to it.
 #[inline(never)]
-fn load(rom: &[u8]) -> Result<Result<Box<Player>, alloc::string::String>, kameno_pico8::CartError> {
+fn load(rom: &[u8], last: Option<Handover>) -> Result<Result<Box<Player>, String>, kameno_pico8::CartError> {
     let cart = Cart::load(rom)?;
+    Ok(start(cart, last).map(|mut player| {
+        // Garbage is collected between frames, unless there is a lot.
+        player.vm.collect_garbage();
+        player.vm.set_gc_deferred(true);
+        Box::new(player)
+    }))
+}
+
+#[inline(never)]
+fn start(cart: Cart, last: Option<Handover>) -> Result<Player, String> {
     // One chunk holds the code of the largest cart; the games before left
     // room, or the cart runs without.
     #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
     if let Some(code) = crate::jit_code::PsramCode::new(crate::jit_code::CHUNK, 4 << 20) {
-        return Ok(Player::with_jit(cart, Box::new(code)).map(Box::new));
+        return Player::with_jit(cart, last, Box::new(code));
     }
-    Ok(Player::new(cart).map(Box::new))
+    Player::after(cart, last)
+}
+
+/// Read the cart that the game `game` loads. A game's other carts are in
+/// `/ROMS/<its name>/`; it may also go back to its first one.
+async fn read_cart(next: &Handover, game: Option<&SaveName>) -> Result<PsramBuf, String> {
+    let game = game.map_or("", SaveName::as_str).trim_end_matches(".sav").trim_end_matches(".p8");
+    let [png, text] = if next.name.is_empty() {
+        [format!("ROMS/{game}.p8.png"), format!("ROMS/{game}.p8")]
+    } else {
+        next.files().map(|file| format!("ROMS/{game}/{file}"))
+    };
+    for file in [&png, &text] {
+        if let Some(rom) = read_file(file).await {
+            info!("pico8: going on with {}", file.as_str());
+            return Ok(rom);
+        }
+    }
+    Err(format!("this game needs another cart on the card: /{png}"))
+}
+
+async fn read_file(name: &str) -> Option<PsramBuf> {
+    let mut path = crate::files::Path { bytes: [0; kameno_protocol::file_ops::FILE_PATH_MAX_LEN], len: name.len() };
+    path.bytes.get_mut(..name.len())?.copy_from_slice(name.as_bytes());
+    let (size, _) = crate::files::read_part(&path, 0, &mut []).await.ok()?;
+    if size > crate::files::GameSystem::Pico8.rom_limit() {
+        return None;
+    }
+    let mut rom = PsramBuf::new(size as usize)?;
+    let (_, len) = crate::files::read_part(&path, 0, rom.as_mut_slice()).await.ok()?;
+    (len == size as usize).then_some(rom)
 }
 
 /// Start a cart and run it until another game replaces it.
@@ -128,7 +171,7 @@ pub async fn run(
     // Parsing the cart and running its top level recurse like a frame does,
     // and the cart is large: both happen on the deep-stack lane.
     let started = offload::run_on(&offload::DEEP, move || {
-        let started = load(rom.as_slice());
+        let started = load(rom.as_slice(), None);
         drop(rom);
         Exclusive(started)
     })
@@ -162,9 +205,6 @@ pub async fn run(
     if output.set_rate(SAMPLE_RATE).is_err() {
         warn!("pico8: could not configure the audio rate");
     }
-    // Garbage is collected between frames, unless there is a lot.
-    player.vm.collect_garbage();
-    player.vm.set_gc_deferred(true);
     info!("pico8: running at {} fps", player.fps());
     PICTURE_SLOT_DROPS.store(0, Ordering::Relaxed);
     PICTURES_PUBLISHED.store(0, Ordering::Relaxed);
@@ -196,14 +236,15 @@ pub async fn run(
     let mut last_slot_drops = 0u32;
     let mut last_pictures_published = 0u32;
     let mut window = (platform::now_us(), 0u32);
-    loop {
+    // The player, unless the cart after it did not start.
+    let ended = loop {
         if !crate::games::game_visible()
             && let Some(name) = &save
         {
             saver.finish(&mut player.vm.machine, name).await;
         }
         if !crate::games::wait_for_game(output).await {
-            break;
+            break Some(player);
         }
         let fps = player.fps();
         let frame_us = 1_000_000 / u64::from(fps);
@@ -246,23 +287,23 @@ pub async fn run(
         .await;
         player = moved.0;
         if let Err(message) = result.0 {
-            warn!("pico8: {}", message.as_str());
-            // With all of them here, none is being drawn.
-            let mut screens = [const { None }; SCREENS];
-            for screen in &mut screens {
-                *screen = Some(SCREEN_IDLE.receive().await);
+            stay_on_error(message, output).await;
+            break Some(player);
+        }
+        if player.asks_for_cart() {
+            output.pause();
+            if let Some(name) = &save {
+                saver.finish(&mut player.vm.machine, name).await;
             }
-            let mut message = Some(message);
-            for mut screen in screens.into_iter().flatten() {
-                if let Some(message) = message.take() {
-                    screen = show_error(message, screen).await;
+            match Box::pin(go_on(player, save.as_ref())).await {
+                Ok(next) => player = next,
+                Err(message) => {
+                    stay_on_error(message, output).await;
+                    break None;
                 }
-                SCREEN_IDLE.send(screen).await;
             }
-            while crate::games::wait_for_game(output).await {
-                embassy_time::Timer::after_millis(100).await;
-            }
-            break;
+            collections = player.vm.heap.collections;
+            continue;
         }
         let interpreted = platform::now_us().wrapping_sub(start) as u32;
         if interpreted > 30_000 {
@@ -365,10 +406,11 @@ pub async fn run(
             info!("pico8: autoplay finished after {frame} frames");
             output.pause();
             crate::games::SHOW_LIBRARY.store(true, Ordering::Release);
-            break;
+            break Some(player);
         }
-    }
-    if let Some(name) = &save {
+    };
+    let mut player = ended;
+    if let (Some(name), Some(player)) = (&save, &mut player) {
         saver.finish(&mut player.vm.machine, name).await;
     }
     // The interpreter's values are dropped on the lane that used them last.
@@ -417,9 +459,7 @@ impl Screen {
     }
 
     fn capture(&mut self, machine: &kameno_pico8::Machine) {
-        self.rows
-            .as_flattened_mut()
-            .copy_from_slice(machine.screen_rows().as_flattened());
+        machine.copy_screen(self.rows.as_flattened_mut());
         self.colors = machine.colors_rgb565();
     }
 }
@@ -553,9 +593,47 @@ impl Saver {
     }
 }
 
+/// Start the cart that `player` asked for in its place.
+async fn go_on(mut player: Box<Player>, game: Option<&SaveName>) -> Result<Box<Player>, String> {
+    let next = player.take_handover();
+    let rom = match &next {
+        Some(next) => read_cart(next, game).await,
+        None => Err(String::new()),
+    };
+    let moved = Exclusive((player, next, rom));
+    offload::run_on(&offload::DEEP, move || {
+        let Exclusive((player, next, rom)) = { moved };
+        // Its memory is needed.
+        drop(player);
+        Exclusive(rom.and_then(|rom| load(rom.as_slice(), next).unwrap_or_else(|error| Err(format!("bad cart: {error:?}")))))
+    })
+    .await
+    .0
+}
+
+/// Show an error until another game is asked for.
+async fn stay_on_error(message: String, output: &mut EmulatorAudio) {
+    warn!("pico8: {}", message.as_str());
+    // With all of them here, none is being drawn.
+    let mut screens = [const { None }; SCREENS];
+    for screen in &mut screens {
+        *screen = Some(SCREEN_IDLE.receive().await);
+    }
+    let mut message = Some(message);
+    for mut screen in screens.into_iter().flatten() {
+        if let Some(message) = message.take() {
+            screen = show_error(message, screen).await;
+        }
+        SCREEN_IDLE.send(screen).await;
+    }
+    while crate::games::wait_for_game(output).await {
+        embassy_time::Timer::after_millis(100).await;
+    }
+}
+
 /// Show an error the way PICO-8 does: text on a blank screen. The machine
 /// is large, so it is drawn on the deep-stack lane.
-async fn show_error(message: alloc::string::String, mut screen: Box<Screen>) -> Box<Screen> {
+async fn show_error(message: String, mut screen: Box<Screen>) -> Box<Screen> {
     let screen = offload::run_on(&offload::DEEP, move || {
         let mut machine = kameno_pico8::Machine::new(&Cart::empty());
         machine.cls(0);
