@@ -222,10 +222,27 @@ impl Vm {
         let function =
             compile(main, &mut self.heap).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
         #[cfg(feature = "jit")]
+        self.keep_globals(&function);
+        #[cfg(feature = "jit")]
         if let Some(jit) = &mut self.jit {
             jit.translate(&function, &mut self.heap, self.globals, self.machine.mem.as_ptr() as usize);
         }
         Ok(function)
+    }
+
+    /// Give the globals in `function` places that its generated code can
+    /// rely on. After a restart the same calls give the same places.
+    #[cfg(feature = "jit")]
+    pub(crate) fn keep_globals(&mut self, function: &Function) {
+        for op in &function.code {
+            if let Op::GetGlobal { key, .. } | Op::SetGlobal { key, .. } = *op {
+                let name = Value::Str(function.sites[usize::from(key)].key);
+                self.heap.table_mut(self.globals).keep(name);
+            }
+        }
+        for inner in &function.functions {
+            self.keep_globals(inner);
+        }
     }
 
     /// Compile and run a parsed chunk.
@@ -908,6 +925,8 @@ impl Vm {
                             top: stack.wrapping_add(top),
                             floor: frames.add(entry_frame),
                             frames_end: frames.add(self.frames.capacity().min(MAX_DEPTH)),
+                            globals: self.heap.table(self.globals).places(),
+                            rng: self.machine.rng.as_mut_ptr(),
                             ..self.heap.view(self.defer_gc)
                         };
                         pc = jit.run(entry, stack.add(base), &mut view);

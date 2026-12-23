@@ -477,6 +477,8 @@ pub struct Table {
     keys: Rc<Keys>,
     /// Nils in `values`.
     dead: usize,
+    /// The first this many `keys` keep their places, with a value or not.
+    kept: usize,
     /// Not 0 if the collector must know when something is stored here, as it
     /// has looked already.
     watched: u32,
@@ -499,6 +501,7 @@ impl Table {
             meta: None,
             keys,
             dead: 0,
+            kept: 0,
             watched: 0,
         }
     }
@@ -670,7 +673,7 @@ impl Table {
             }
             None if matches!(value, Value::Nil) => {}
             None => {
-                if self.dead > 8 && self.dead * 2 > self.values.len() {
+                if self.dead > self.kept + 8 && self.dead * 2 > self.values.len() {
                     self.compact();
                 }
                 if let Some(keys) = self.keys.next(&key) {
@@ -718,16 +721,37 @@ impl Table {
         }
     }
 
+    /// Give `key` a place that it keeps, for generated code.
+    #[cfg(feature = "jit")]
+    pub fn keep(&mut self, key: Value) {
+        if self.keys.find(&key).is_none() {
+            self.set(key, Value::Bool(false));
+            self.set(key, Value::Nil);
+        }
+        self.kept = self.values.len();
+    }
+
+    /// The values, in the places that [`Self::place`] tells; good until a
+    /// key is added.
+    #[cfg(feature = "jit")]
+    pub fn places(&self) -> *const Value {
+        self.values.as_ptr()
+    }
+
     /// Drop the keys whose values are nil.
     fn compact(&mut self) {
         let mut keys = Keys::new(None);
-        for (&key, value) in self.keys.keys.iter().zip(&self.values) {
-            if !matches!(value, Value::Nil) {
+        let mut values = Vec::with_capacity(self.values.len());
+        self.dead = 0;
+        for (at, (&key, &value)) in self.keys.keys.iter().zip(&self.values).enumerate() {
+            let dead = matches!(value, Value::Nil);
+            if !dead || at < self.kept {
                 keys.push(key);
+                values.push(value);
+                self.dead += usize::from(dead);
             }
         }
-        self.values.retain(|v| !matches!(v, Value::Nil));
-        self.dead = 0;
+        self.values = values;
         self.set_keys(Rc::new(keys));
     }
 
@@ -787,6 +811,7 @@ impl Table {
         self.values.clear();
         self.set_keys(root.clone());
         self.dead = 0;
+        self.kept = 0;
         self.watched = 0;
         self.meta = None;
     }

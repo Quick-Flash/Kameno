@@ -53,7 +53,7 @@ pub struct Machine {
     buttons: [u8; 8],
     held_frames: [[u8; 8]; 8],
     pressed: [u8; 8],
-    rng: (u32, u32),
+    pub(crate) rng: [u32; 2],
     /// Frames since the cart started, and the update rate.
     pub frames: u32,
     pub fps: u32,
@@ -83,7 +83,7 @@ impl Machine {
             buttons: [0; 8],
             held_frames: [[0; 8]; 8],
             pressed: [0; 8],
-            rng: (0x2a6f_1b4d, 0x9e37_79b9),
+            rng: [0x2a6f_1b4d, 0x9e37_79b9],
             frames: 0,
             fps: 30,
             cart_data_dirty: false,
@@ -217,10 +217,10 @@ impl Machine {
 
     /// A random 32-bit raw value (xorshift on two words).
     pub fn random(&mut self) -> u32 {
-        let (mut hi, mut lo) = self.rng;
+        let [mut hi, mut lo] = self.rng;
         hi = hi.rotate_left(16).wrapping_add(lo);
         lo = lo.wrapping_add(hi);
-        self.rng = (hi, lo);
+        self.rng = [hi, lo];
         hi
     }
 
@@ -235,7 +235,7 @@ impl Machine {
 
     pub fn srand(&mut self, seed: Fix) {
         let seed = seed.0 as u32;
-        self.rng = (if seed == 0 { 0x6000_9755 } else { seed ^ 0xbead_29ba }, 0x9e37_79b9);
+        self.rng = [if seed == 0 { 0x6000_9755 } else { seed ^ 0xbead_29ba }, 0x9e37_79b9];
         for _ in 0..32 {
             self.random();
         }

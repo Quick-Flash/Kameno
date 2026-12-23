@@ -30,7 +30,7 @@ use crate::compile::{Function, MULTI, Op, Reg, Site};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
 use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, SCREEN, SPRITE_FLAGS, TRANSPARENT};
-use crate::value::{CellId, Heap, Layout, SPREAD, StrId, TableId, Value, tag};
+use crate::value::{CellId, Heap, Layout, SPREAD, StrId, Table, TableId, Value, tag};
 use crate::vm::Frame;
 
 /// What generated code works with besides the frame's registers.
@@ -40,6 +40,10 @@ pub(crate) struct View {
     pub cells: *const u8,
     pub closures: *const u8,
     pub strings: *const u8,
+    /// The values of the table of globals (see `Table::places`).
+    pub globals: *const Value,
+    /// The state of `rnd`.
+    pub rng: *mut u32,
     pub heap: *mut u8,
     /// Collect when more objects than this were made since the last time.
     pub allocated_max: usize,
@@ -83,6 +87,8 @@ impl Default for View {
             cells: null(),
             closures: null(),
             strings: null(),
+            globals: null(),
+            rng: null_mut(),
             heap: null_mut(),
             allocated_max: 0,
             upvalues: null(),
@@ -105,6 +111,8 @@ const TABLES: i32 = offset_of!(View, tables) as i32;
 const CELLS: i32 = offset_of!(View, cells) as i32;
 const UPVALUES: i32 = offset_of!(View, upvalues) as i32;
 const CLOSURES: i32 = offset_of!(View, closures) as i32;
+const GLOBALS: i32 = offset_of!(View, globals) as i32;
+const RNG: i32 = offset_of!(View, rng) as i32;
 const STRINGS: i32 = offset_of!(View, strings) as i32;
 const STACK: i32 = offset_of!(View, stack) as i32;
 const STACK_END: i32 = offset_of!(View, stack_end) as i32;
@@ -143,7 +151,7 @@ const ANY: u16 = MULTI - 1;
 
 /// Native functions that have generated code of their own, for this many
 /// arguments, and how many values they give.
-const QUICK: [(Quick, &str, u16, u16); 29] = [
+const QUICK: [(Quick, &str, u16, u16); 33] = [
     (Quick::Flr, "flr", 1, 1),
     (Quick::Ceil, "ceil", 1, 1),
     (Quick::Abs, "abs", 1, 1),
@@ -173,6 +181,10 @@ const QUICK: [(Quick, &str, u16, u16); 29] = [
     (Quick::Pget, "pget", 2, 1),
     (Quick::Pset, "pset", 3, 0),
     (Quick::Unpack, "unpack", 1, ANY),
+    (Quick::Rnd, "rnd", 1, 1),
+    (Quick::RndOne, "rnd", 0, 1),
+    (Quick::Mset, "mset", 3, 0),
+    (Quick::Add, "add", 2, 1),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -207,6 +219,11 @@ enum Quick {
     Pset,
     FillpOff,
     Unpack,
+    Rnd,
+    /// Below 1.
+    RndOne,
+    Mset,
+    Add,
 }
 
 /// Set in an entry whose code relies on what the instructions before it
@@ -266,21 +283,21 @@ impl Jit {
             for (byte, id) in (0..=255).zip(self.characters.iter_mut()) {
                 *id = heap.pin(&[byte]).word();
             }
-            self.routines = self.place_routines(function);
+            self.routines = self.place_routines(function, heap.table(globals));
         }
         if let Some(routines) = self.routines {
-            self.translate_all(function, routines);
+            self.translate_all(function, routines, heap.table(globals));
         }
         if self.used > start {
             self.code.publish(start, self.used - start);
         }
     }
 
-    fn place_routines(&mut self, function: &Function) -> Option<Routines> {
+    fn place_routines(&mut self, function: &Function, globals: &Table) -> Option<Routines> {
         let seen = self.seen.as_ptr() as usize as u32;
         let characters = self.characters.as_ptr() as usize as u32;
         let mut place = |emit: &dyn Fn(&mut Translator)| {
-            let mut translator = Translator::new(function, &self.layout, Routines::default(), &[], 0);
+            let mut translator = Translator::new(function, &self.layout, Routines::NONE, &[], globals, 0);
             emit(&mut translator);
             let mut words = Vec::new();
             translator.asm.finish(0, &mut words)?;
@@ -305,7 +322,6 @@ impl Jit {
         Some(Routines {
             named: place(&|t| t.named_routine(seen))?,
             put,
-            global: place(&|t| t.global_routine(seen))?,
             set_global: place(&|t| t.set_global_routine(put))?,
             equal: place(&|t| t.equal_routine())?,
             table: place(&|t| t.table_routine())?,
@@ -318,12 +334,12 @@ impl Jit {
         })
     }
 
-    fn translate_all(&mut self, function: &Function, routines: Routines) {
+    fn translate_all(&mut self, function: &Function, routines: Routines, globals: &Table) {
         for inner in &function.functions {
-            self.translate_all(inner, routines);
+            self.translate_all(inner, routines, globals);
         }
         // Short jumps first; a long function may need the long form.
-        let run = |near| Translator::new(function, &self.layout, routines, &self.quick, near).run();
+        let run = |near| Translator::new(function, &self.layout, routines, &self.quick, globals, near).run();
         let Some((mut words, calls, entries)) = run(NEAR).or_else(|| run(0)) else {
             return;
         };
@@ -415,6 +431,8 @@ const NEAR: usize = 40;
 const ENTRY_BIAS: u32 = 4;
 /// Asides wait at most this many bytes to be placed.
 const POOL_REACH: usize = 2500;
+/// At most how long the code for a [`SetAside`] is.
+const SET_ASIDE_BYTES: usize = 40;
 /// Registers past this are out of reach of a load's offset.
 const REGISTERS_MAX: Reg = 250;
 
@@ -422,7 +440,7 @@ const REGISTERS_MAX: Reg = 250;
 type Translated = (Vec<u32>, Vec<(usize, u32)>, Vec<u32>);
 
 /// Addresses of the code that all functions share.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Routines {
     /// [`Translator::named_routine`]
     named: u32,
@@ -438,8 +456,6 @@ struct Routines {
     call: u32,
     /// [`Translator::return_routine`]
     give: u32,
-    /// [`Translator::global_routine`]
-    global: u32,
     /// [`Translator::set_global_routine`]
     set_global: u32,
     /// [`Translator::equal_routine`]
@@ -450,6 +466,32 @@ struct Routines {
     quick: [u32; QUICK.len()],
 }
 
+impl Routines {
+    /// For the code of the routines themselves.
+    const NONE: Self = Routines {
+        named: 0,
+        put: 0,
+        item: 0,
+        put_item: 0,
+        divide: 0,
+        call: 0,
+        give: 0,
+        set_global: 0,
+        equal: 0,
+        table: 0,
+        quick: [0; QUICK.len()],
+    };
+}
+
+/// Out of the way: set a global that is nil, becomes nil or is watched.
+struct SetAside {
+    label: Label,
+    back: Label,
+    at: usize,
+    key: u16,
+    src: Reg,
+}
+
 struct Translator<'a> {
     function: &'a Function,
     layout: &'a Layout,
@@ -457,6 +499,7 @@ struct Translator<'a> {
     /// The names of [`QUICK`], and which of them each register got last.
     quick: &'a [Option<StrId>],
     called: Vec<Option<StrId>>,
+    globals: &'a Table,
     near: usize,
     asm: Asm,
     /// Where each instruction's code starts.
@@ -468,12 +511,14 @@ struct Translator<'a> {
     numbers: Vec<bool>,
     /// Returns to the interpreter not placed yet: label and instruction.
     asides: Vec<(Label, usize)>,
+    /// Globals set the long way, not placed yet either.
+    set_asides: Vec<SetAside>,
     oldest_aside: usize,
     at: usize,
 }
 
 impl<'a> Translator<'a> {
-    fn new(function: &'a Function, layout: &'a Layout, routines: Routines, quick: &'a [Option<StrId>], near: usize) -> Self {
+    fn new(function: &'a Function, layout: &'a Layout, routines: Routines, quick: &'a [Option<StrId>], globals: &'a Table, near: usize) -> Self {
         let mut targets = vec![false; function.code.len() + 1];
         for op in &function.code {
             if let Some(target) = target(op) {
@@ -488,12 +533,14 @@ impl<'a> Translator<'a> {
             routines,
             quick,
             called: vec![None; usize::from(function.registers) + 4],
+            globals,
             near,
             asm,
             starts,
             targets,
             numbers: vec![false; usize::from(function.registers) + 4],
             asides: Vec::new(),
+            set_asides: Vec::new(),
             oldest_aside: 0,
             at: 0,
         }
@@ -844,60 +891,11 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::jalr(ZERO, rv::RA, 0));
     }
 
-    /// T0 and T1 = the global with the name at `SITE`.
-    fn global_routine(&mut self, seen: u32) {
-        let (fail, missing, moved) = (self.asm.label(), self.asm.label(), self.asm.label());
-        self.known_global(moved);
-        self.asm.emit(rv::lw(T0, T1, 0));
-        self.asm.emit(rv::lw(T1, T1, 4));
-        self.asm.emit(rv::jalr(ZERO, LINK, 0));
-        self.asm.bind(moved);
-        self.found(offset_of!(Site, hint), seen, missing, fail);
-        self.asm.emit(rv::jalr(ZERO, LINK, 0));
-        self.asm.bind(missing);
-        self.asm.li(T0, 0);
-        self.asm.emit(rv::jalr(ZERO, LINK, 0));
-        self.asm.bind(fail);
-        self.fail(0);
-    }
-
     /// The global with the name at `SITE` = the value at address `COUNT`.
     fn set_global_routine(&mut self, put: u32) {
-        let other = self.asm.label();
-        self.known_global(other);
-        self.asm.emit(rv::lw(T2, T1, 0));
-        self.asm.emit(rv::lw(T0, COUNT, 0));
-        self.asm.emit(rv::lw(T3, COUNT, 4));
-        self.asm.emit(rv::lw(SPARE, T4, self.layout.table_watched));
-        self.asm.branch(Cond::Eq, T2, ZERO, other);
-        self.asm.branch(Cond::Eq, T0, ZERO, other);
-        self.asm.branch(Cond::Ne, SPARE, ZERO, other);
-        self.asm.emit(rv::sw(T0, T1, 0));
-        self.asm.emit(rv::sw(T3, T1, 4));
-        self.asm.emit(rv::jalr(ZERO, LINK, 0));
-        self.asm.bind(other);
         self.asm.li(T0, tag::TABLE);
         self.asm.li(T4, self.layout.globals / self.layout.table_size as u32);
         self.asm.near(ZERO, put);
-    }
-
-    /// T4 = the table of globals, T1 = where the one with the name at `SITE`
-    /// was last time; goes to `moved` if that may not be so now. Nothing
-    /// runs as often as this: no jumps on the way.
-    fn known_global(&mut self, moved: Label) {
-        let layout = self.layout;
-        let hint = offset_of!(Site, hint) as i32;
-        self.asm.emit(rv::lw(T4, A1, TABLES));
-        self.asm.addi_any(T4, T4, layout.globals as i32, T0);
-        self.asm.emit(rv::lw(T2, SITE, hint + layout.hint_keys));
-        self.asm.emit(rv::lw(T0, T4, layout.table_keys_id));
-        self.asm.emit(rv::lw(T1, SITE, hint + layout.hint_at));
-        self.asm.emit(rv::lw(T3, T4, layout.table_values + layout.vec_len));
-        self.asm.branch(Cond::Ne, T0, T2, moved);
-        self.asm.emit(rv::lw(T2, T4, layout.table_values + layout.vec_ptr));
-        self.asm.branch(Cond::Geu, T1, T3, moved);
-        self.asm.emit(rv::slli(T1, T1, 3));
-        self.asm.emit(rv::add(T1, T1, T2));
     }
 
     /// T0 and T1 = the value of the name at `SITE` in the table at T4; goes
@@ -1031,9 +1029,10 @@ impl<'a> Translator<'a> {
         self.asm.branch(Cond::Ne, T2, T4, other);
         // The arguments, in T2, T3 and T4.
         let count = match which {
-            Quick::Mid | Quick::Sub | Quick::Pset => 3,
-            Quick::Flr | Quick::Ceil | Quick::Abs | Quick::Sgn | Quick::Fget | Quick::Peek | Quick::Fillp | Quick::Ord | Quick::Unpack => 1,
-            Quick::FillpOff => 0,
+            Quick::Mid | Quick::Sub | Quick::Pset | Quick::Mset => 3,
+            Quick::Flr | Quick::Ceil | Quick::Abs | Quick::Sgn | Quick::Fget | Quick::Peek | Quick::Fillp | Quick::Ord | Quick::Unpack | Quick::Rnd => 1,
+            // The second argument of `add` can be anything.
+            Quick::FillpOff | Quick::RndOne | Quick::Add => 0,
             _ => 2,
         };
         for (i, to) in (1..=count).zip([T2, T3, T4]) {
@@ -1196,6 +1195,53 @@ impl<'a> Translator<'a> {
                 self.unpack(fail);
                 gives = false;
             }
+            Quick::Rnd | Quick::RndOne => {
+                // As `Machine::rnd`.
+                if which == Quick::RndOne {
+                    self.asm.li(T2, Fix::ONE.0 as u32);
+                }
+                let positive = self.asm.label();
+                self.asm.emit(rv::lw(T6, A1, RNG));
+                self.asm.emit(rv::lw(T0, T6, 0));
+                self.asm.emit(rv::lw(T3, T6, 4));
+                self.asm.emit(rv::srli(T4, T0, 16));
+                self.asm.emit(rv::slli(T0, T0, 16));
+                self.asm.emit(rv::or(T0, T0, T4));
+                self.asm.emit(rv::add(T0, T0, T3));
+                self.asm.emit(rv::add(T3, T3, T0));
+                self.asm.emit(rv::sw(T0, T6, 0));
+                self.asm.emit(rv::sw(T3, T6, 4));
+                self.asm.branch(Cond::Lt, ZERO, T2, positive);
+                self.asm.li(T2, 1);
+                self.asm.bind(positive);
+                self.asm.emit(rv::remu(T2, T0, T2));
+            }
+            Quick::Mset => {
+                let (low, nothing) = (self.asm.label(), self.asm.label());
+                self.asm.emit(rv::srai(T2, T2, 16));
+                self.asm.emit(rv::srai(T3, T3, 16));
+                self.asm.emit(rv::srai(T4, T4, 16));
+                self.asm.li(T0, 128);
+                self.asm.branch(Cond::Geu, T2, T0, nothing);
+                self.asm.li(T0, 64);
+                self.asm.branch(Cond::Geu, T3, T0, nothing);
+                self.asm.emit(rv::slli(T6, T3, 7));
+                self.asm.emit(rv::add(T6, T6, T2));
+                self.asm.li(T0, 32);
+                self.asm.branch(Cond::Geu, T3, T0, low);
+                self.asm.li(T0, 0x2000);
+                self.asm.emit(rv::add(T6, T6, T0));
+                self.asm.bind(low);
+                self.asm.li(T0, memory);
+                self.asm.emit(rv::add(T6, T6, T0));
+                self.asm.emit(rv::sb(T4, T6, 0));
+                self.asm.bind(nothing);
+                gives = false;
+            }
+            Quick::Add => {
+                self.add(fail);
+                gives = false;
+            }
             Quick::SetMeta => {
                 self.table_at(T4, T2);
                 self.asm.emit(rv::lw(T0, T4, self.layout.table_watched));
@@ -1316,6 +1362,43 @@ impl<'a> Translator<'a> {
         self.asm.bind(fail);
         self.asm.bind(other);
         self.asm.near(ZERO, call);
+    }
+
+    /// Append the value at address T1 plus 16 to the table in the register
+    /// before it, if its array has room and no key belongs after the new
+    /// item; the value is the result.
+    fn add(&mut self, fail: Label) {
+        let layout = self.layout;
+        let (array, values) = (layout.table_array, layout.table_values);
+        let alone = self.asm.label();
+        self.asm.emit(rv::lw(T0, T1, 8));
+        self.asm.emit(rv::lw(T4, T1, 12));
+        self.asm.branch(Cond::Ne, T0, A3, fail);
+        self.table_at(T4, T4);
+        self.asm.emit(rv::lw(T3, T1, 16));
+        self.asm.emit(rv::lw(T0, T4, layout.table_watched));
+        self.asm.branch(Cond::Eq, T3, ZERO, fail);
+        self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        self.asm.emit(rv::lw(T2, T4, array + layout.vec_len));
+        self.asm.emit(rv::lw(T0, T4, array + layout.vec_capacity));
+        self.asm.branch(Cond::Geu, T2, T0, fail);
+        self.asm.emit(rv::lw(T0, T4, values + layout.vec_len));
+        self.asm.emit(rv::lw(T6, T4, layout.table_dead));
+        self.asm.branch(Cond::Eq, T0, T6, alone);
+        self.asm.emit(rv::lw(T0, T4, layout.table_keys));
+        self.asm.emit(rv::lw(T0, T0, layout.keys_numbered));
+        self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        self.asm.bind(alone);
+        self.asm.emit(rv::addi(T0, T2, 1));
+        self.asm.emit(rv::sw(T0, T4, array + layout.vec_len));
+        self.asm.emit(rv::lw(T0, T4, array + layout.vec_ptr));
+        self.asm.emit(rv::slli(T2, T2, 3));
+        self.asm.emit(rv::add(T2, T2, T0));
+        self.asm.emit(rv::lw(T0, T1, 20));
+        for to in [T2, T1] {
+            self.asm.emit(rv::sw(T3, to, 0));
+            self.asm.emit(rv::sw(T0, to, 4));
+        }
     }
 
     /// Return the items of table T2 at address T1, as many as `WANTED`.
@@ -1658,8 +1741,19 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::slli(A0, A0, 3));
         self.asm.emit(rv::add(A0, A0, T0));
         self.asm.emit(rv::lhu(WANTED, T4, offset_of!(Frame, results) as i32));
+        let (some, several) = (self.asm.label(), self.asm.label());
+        // Mostly one value.
+        self.asm.li(T2, 1);
+        self.asm.branch(Cond::Ne, COUNT, T2, several);
+        self.asm.branch(Cond::Ne, WANTED, T2, several);
+        self.asm.emit(rv::lw(T0, T1, 0));
+        self.asm.emit(rv::lw(T2, T1, 4));
+        self.asm.emit(rv::sw(T0, A0, 0));
+        self.asm.emit(rv::sw(T2, A0, 4));
+        self.asm.emit(rv::addi(A0, A0, 8));
+        self.asm.jump(done);
+        self.asm.bind(several);
         self.asm.li(T0, u32::from(MULTI));
-        let some = self.asm.label();
         self.asm.branch(Cond::Ne, WANTED, T0, some);
         self.asm.mv(WANTED, COUNT);
         self.asm.bind(some);
@@ -1720,16 +1814,24 @@ impl<'a> Translator<'a> {
         {
             return label;
         }
-        if self.asides.is_empty() {
-            self.oldest_aside = self.position();
-        }
+        self.note_aside();
         let label = self.asm.label();
         self.asides.push((label, self.at));
         label
     }
 
+    /// Called before one more is added.
+    fn note_aside(&mut self) {
+        if self.asides.is_empty() && self.set_asides.is_empty() {
+            self.oldest_aside = self.position();
+        }
+    }
+
     fn place_asides(&mut self, ended: bool) {
-        if self.asides.is_empty() || !ended && self.position() - self.oldest_aside < POOL_REACH {
+        let waiting = self.set_asides.len() * SET_ASIDE_BYTES;
+        if self.asides.is_empty() && self.set_asides.is_empty()
+            || !ended && self.position() + waiting - self.oldest_aside < POOL_REACH
+        {
             return;
         }
         let over = self.asm.label();
@@ -1740,6 +1842,14 @@ impl<'a> Translator<'a> {
             self.asm.bind(label);
             self.asm.li(A0, at as u32);
             self.asm.emit(rv::jalr(ZERO, rv::RA, 0));
+        }
+        for SetAside { label, back, at, key, src } in core::mem::take(&mut self.set_asides) {
+            self.asm.bind(label);
+            self.asm.li(PC, at as u32);
+            self.asm.li(SITE, self.site_address(key));
+            self.asm.addi_any(COUNT, A0, i32::from(src) * 8, T0);
+            self.asm.near(LINK, self.routines.set_global);
+            self.asm.jump(back);
         }
         self.asm.bind(over);
     }
@@ -1824,7 +1934,24 @@ impl<'a> Translator<'a> {
     /// `PC` and `SITE` for name `key`.
     fn site(&mut self, key: u16) {
         self.asm.li(PC, self.at as u32);
-        self.asm.li(SITE, core::ptr::from_ref(&self.function.sites[usize::from(key)]) as usize as u32);
+        self.asm.li(SITE, self.site_address(key));
+    }
+
+    fn site_address(&self, key: u16) -> u32 {
+        core::ptr::from_ref(&self.function.sites[usize::from(key)]) as usize as u32
+    }
+
+    /// T4 = an address, and the offset from there of the global with name
+    /// `key`, which `Vm::keep_globals` gave its place.
+    fn global(&mut self, key: u16) -> Option<i32> {
+        let (_, at) = self.globals.place(Value::Str(self.function.sites[usize::from(key)].key));
+        let offset = i32::try_from(at).ok()?.checked_mul(8)?;
+        self.asm.emit(rv::lw(T4, A1, GLOBALS));
+        if offset < 2040 {
+            return Some(offset);
+        }
+        self.asm.addi_any(T4, T4, offset, T0);
+        Some(0)
     }
 
     /// What the item routines take: `PC`, the table and the key.
@@ -2199,14 +2326,35 @@ impl<'a> Translator<'a> {
                 self.put(src);
             }
             Op::GetGlobal { dst, key } => {
-                self.site(key);
-                self.asm.near(LINK, self.routines.global);
+                let Some(offset) = self.global(key) else { return false };
+                self.asm.emit(rv::lw(T0, T4, offset));
+                self.asm.emit(rv::lw(T1, T4, offset + 4));
                 self.store(dst, T0, T1);
             }
             Op::SetGlobal { key, src } => {
-                self.site(key);
-                self.asm.addi_any(COUNT, A0, i32::from(src) * 8, T0);
-                self.asm.near(LINK, self.routines.set_global);
+                let Some(offset) = self.global(key) else { return false };
+                self.note_aside();
+                let (label, back) = (self.asm.label(), self.asm.label());
+                self.set_asides.push(SetAside { label, back, at: self.at, key, src });
+                self.asm.emit(rv::lw(T2, T4, offset));
+                // The collector does not care about numbers.
+                let tag = if self.numbers[usize::from(src)] {
+                    A2
+                } else {
+                    let layout = self.layout;
+                    self.asm.emit(rv::lw(T3, A1, TABLES));
+                    self.asm.addi_any(T3, T3, layout.globals as i32 + layout.table_watched, T0);
+                    self.load_tag(T0, src);
+                    self.asm.emit(rv::lw(T3, T3, 0));
+                    self.asm.branch(Cond::Eq, T0, ZERO, label);
+                    self.asm.branch(Cond::Ne, T3, ZERO, label);
+                    T0
+                };
+                self.load(T1, src);
+                self.asm.branch(Cond::Eq, T2, ZERO, label);
+                self.asm.emit(rv::sw(tag, T4, offset));
+                self.asm.emit(rv::sw(T1, T4, offset + 4));
+                self.asm.bind(back);
             }
             Op::GetField { dst, object, key } => {
                 self.named(object, key);
@@ -2372,11 +2520,31 @@ impl<'a> Translator<'a> {
                 self.count(args, 8);
                 self.asm.li(WANTED, u32::from(results));
                 let name = self.called[usize::from(base)];
+                // The last argument is a call's results: probably one.
+                let expected = match self.at.checked_sub(1).map(|before| &self.function.code[before]) {
+                    Some(Op::Call { base: last, .. }) if args == MULTI => last - base,
+                    _ => args,
+                };
                 let quick = |&((_, _, count, gives), id): &(&(Quick, &str, u16, u16), &Option<StrId>)| {
-                    name.is_some() && *id == name && *count == args && (results <= *gives || results == MULTI)
+                    name.is_some() && *id == name && *count == expected && (results <= *gives || results == MULTI)
                 };
                 let quick = QUICK.iter().zip(self.quick).position(|native| quick(&native));
-                self.asm.near(LINK, quick.map_or(self.routines.call, |i| self.routines.quick[i]));
+                let (other, done) = (self.asm.label(), self.asm.label());
+                if let Some(i) = quick {
+                    if args == MULTI {
+                        self.asm.li(T0, u32::from(expected));
+                        self.asm.branch(Cond::Ne, COUNT, T0, other);
+                    }
+                    self.asm.near(LINK, self.routines.quick[i]);
+                    if args == MULTI {
+                        self.asm.jump(done);
+                    }
+                }
+                self.asm.bind(other);
+                if quick.is_none() || args == MULTI {
+                    self.asm.near(LINK, self.routines.call);
+                }
+                self.asm.bind(done);
             }
             // `push_frame` shortened the stack for extra arguments: the
             // interpreter's return makes it whole again.

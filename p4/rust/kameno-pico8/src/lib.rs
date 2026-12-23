@@ -156,6 +156,10 @@ impl Player {
         data.copy_from_slice(self.vm.machine.cart_data_bytes());
         let mut vm = self.vm.renew(Machine::new(&cart));
         api::register(&mut vm);
+        #[cfg(feature = "jit")]
+        for program in &self.programs {
+            vm.keep_globals(program);
+        }
         let mut next = Self::begin(vm, cart, self.programs.clone())?;
         let new = &mut next.vm.machine;
         new.cart_data_bytes().copy_from_slice(&data);
