@@ -203,29 +203,46 @@ impl Vm {
         }
     }
 
-    fn compile_main(&mut self, main: &Proto) -> Result<FuncId> {
+    /// A new machine's `Vm` for the programs this one compiled.
+    pub(crate) fn renew(&mut self, mut machine: Machine) -> Self {
+        // Generated code has the address of the memory.
+        core::mem::swap(&mut machine.mem, &mut self.machine.mem);
+        machine.mem.copy_from_slice(&*self.machine.mem);
+        let mut next = Vm::new(machine);
+        next.heap.take_strings(&mut self.heap);
+        #[cfg(feature = "jit")]
+        {
+            next.jit = self.jit.take();
+        }
+        debug_assert_eq!(next.globals, self.globals);
+        next
+    }
+
+    pub(crate) fn compile(&mut self, main: &Proto) -> Result<Rc<Function>> {
         let function =
             compile(main, &mut self.heap).map_err(|e| Error::new(format!("line {}: {}", e.line, e.message)))?;
         #[cfg(feature = "jit")]
         if let Some(jit) = &mut self.jit {
             jit.translate(&function, &mut self.heap, self.globals, self.machine.mem.as_ptr() as usize);
         }
-        Ok(self.heap.new_closure(Closure {
-            function,
-            upvalues: Vec::new(),
-        }))
+        Ok(function)
     }
 
     /// Compile and run a parsed chunk.
     pub fn run_main(&mut self, main: Rc<Proto>) -> Result<()> {
-        let closure = self.compile_main(&main)?;
+        let function = self.compile(&main)?;
+        self.run_compiled(function)
+    }
+
+    pub(crate) fn run_compiled(&mut self, function: Rc<Function>) -> Result<()> {
+        let closure = self.heap.new_closure(Closure { function, upvalues: Vec::new() });
         self.call_global_value(Value::Function(closure))
     }
 
-    /// Like `run_main`, but `flip` can suspend it. Returns whether it
+    /// Like `run_compiled`, but `flip` can suspend it. Returns whether it
     /// finished; if not, `continue_main` goes on.
-    pub fn start_main(&mut self, main: Rc<Proto>) -> Result<bool> {
-        let closure = self.compile_main(&main)?;
+    pub(crate) fn start_compiled(&mut self, function: Rc<Function>) -> Result<bool> {
+        let closure = self.heap.new_closure(Closure { function, upvalues: Vec::new() });
         self.start_suspendable(Value::Function(closure))
     }
 

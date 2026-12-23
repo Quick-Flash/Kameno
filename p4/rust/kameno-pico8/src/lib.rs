@@ -27,6 +27,7 @@ pub mod value;
 pub mod vm;
 
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 
 pub use cart::{Cart, CartError};
@@ -39,6 +40,8 @@ pub struct Player {
     pub vm: Vm,
     /// For `run()`.
     cart: Cart,
+    /// The prelude and the cart's code.
+    programs: [Rc<compile::Function>; 2],
     /// `_update60` instead of `_update`.
     sixty: bool,
     stage: Stage,
@@ -72,11 +75,18 @@ impl Player {
     fn start(mut vm: Vm, cart: Cart) -> Result<Self, String> {
         api::register(&mut vm);
         let prelude = parser::parse(api::PRELUDE.as_bytes()).map_err(|e| format!("prelude {}: {}", e.line, e.message))?;
-        vm.run_main(prelude).map_err(|e| e.message)?;
+        let prelude = vm.compile(&prelude).map_err(|e| e.message)?;
         let main = parser::parse(&cart.code).map_err(|e| format!("syntax error line {}: {}", e.line, e.message))?;
+        let main = vm.compile(&main).map_err(|e| e.message)?;
+        Self::begin(vm, cart, [prelude, main])
+    }
+
+    fn begin(mut vm: Vm, cart: Cart, programs: [Rc<compile::Function>; 2]) -> Result<Self, String> {
+        let [prelude, main] = programs.clone();
+        vm.run_compiled(prelude).map_err(|e| e.message)?;
         vm.set_global(b"_ENV", value::Value::Table(vm.globals));
-        let done = vm.start_main(main).map_err(|e| e.message)?;
-        let mut player = Player { vm, cart, sixty: false, stage: Stage::Main };
+        let done = vm.start_compiled(main).map_err(|e| e.message)?;
+        let mut player = Player { vm, cart, programs, sixty: false, stage: Stage::Main };
         if done && player.finish_main()? {
             player.stage = Stage::Update;
         }
@@ -137,21 +147,19 @@ impl Player {
         Ok(())
     }
 
-    /// Start the cart again; its saved numbers stay.
+    /// Start the cart again; its saved numbers stay, and so does its
+    /// compiled code.
     #[inline(never)]
     fn restart(&mut self) -> Result<(), String> {
         let cart = core::mem::replace(&mut self.cart, Cart::empty());
-        #[cfg(feature = "jit")]
-        let mut next = match self.vm.jit.take() {
-            // The code of the old run is overwritten: nothing runs it now.
-            Some(jit) => Player::with_jit(cart, jit.into_code())?,
-            None => Player::new(cart)?,
-        };
-        #[cfg(not(feature = "jit"))]
-        let mut next = Player::new(cart)?;
-        let (old, new) = (&mut self.vm.machine, &mut next.vm.machine);
-        new.cart_data_bytes().copy_from_slice(old.cart_data_bytes());
-        new.cart_data_dirty |= old.cart_data_dirty;
+        let mut data = [0; 256];
+        data.copy_from_slice(self.vm.machine.cart_data_bytes());
+        let mut vm = self.vm.renew(Machine::new(&cart));
+        api::register(&mut vm);
+        let mut next = Self::begin(vm, cart, self.programs.clone())?;
+        let new = &mut next.vm.machine;
+        new.cart_data_bytes().copy_from_slice(&data);
+        new.cart_data_dirty |= self.vm.machine.cart_data_dirty;
         next.vm.parameter = core::mem::take(&mut self.vm.parameter);
         next.vm.set_gc_deferred(self.vm.gc_deferred());
         *self = next;

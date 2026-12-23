@@ -1033,6 +1033,20 @@ impl Default for Heap {
 }
 
 impl Heap {
+    /// Take the strings of `old`, whose other objects are gone: compiled
+    /// code has the ids of its own. The next collection frees the rest.
+    pub(crate) fn take_strings(&mut self, old: &mut Heap) {
+        self.strings = core::mem::take(&mut old.strings);
+        self.names = core::mem::take(&mut old.names);
+        self.strings.marked = 0;
+        self.strings.unswept = 0..0;
+        for mark in &mut self.strings.marks {
+            if *mark == Mark::Seen {
+                *mark = Mark::Unseen;
+            }
+        }
+    }
+
     /// The string with these bytes, if there is one.
     pub fn find_string(&self, bytes: &[u8]) -> Option<StrId> {
         self.find_hashed(hash_bytes(bytes), bytes)

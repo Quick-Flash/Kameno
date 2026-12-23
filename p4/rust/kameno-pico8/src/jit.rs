@@ -256,11 +256,6 @@ impl Jit {
         })
     }
 
-    /// The code memory again, for another program.
-    pub fn into_code(self) -> Box<dyn CodeMemory> {
-        self.code
-    }
-
     /// Translate `function` and those inside it, while there is room.
     pub fn translate(&mut self, function: &Function, heap: &mut Heap, globals: TableId, memory: usize) {
         let start = self.used;

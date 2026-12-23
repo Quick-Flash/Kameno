@@ -219,6 +219,38 @@ fn run_restarts_the_cart_and_keeps_its_saved_numbers() {
     assert!(matches!(player.vm.global(b"n"), Value::Num(n) if n == kameno_pico8::Fix::ONE));
 }
 
+/// The compiled program stays when a cart restarts, nothing else does:
+/// each run ends with the same text, whatever the ones before left behind.
+#[test]
+fn each_restart_begins_afresh() {
+    let code = "r='' t={} c={__index=function(t,k) return k..'!' end}\n\
+        function _init() cartdata('t') left=(left or 0)+1+@0x4300+pget(3,4) end\n\
+        function _update() n=(n or 0)+1\n\
+        for i=1,300 do t['k'..i..'-'..n..'-'..dget(0)]={i} end\n\
+        t[n*1.5]=setmetatable({},c) string=nil\n\
+        poke(0x4300,7) pset(3,4,8) pal(1,2)\n\
+        if n==5 then local count=0 for k in pairs(t) do count+=1 end\n\
+        r=left..' '..count..t[3].zz..tostr(t[2]) if (stat(6)!='') r=r..'p'\n\
+        elseif n==6 then dset(0,dget(0)+1) run('again') end end";
+    let cart = || Cart::from_p8(&format!("__lua__\n{code}\n")).unwrap();
+    let check = |player: Result<Player, String>| {
+        let mut player = player.unwrap_or_else(|e| panic!("{e}"));
+        for run in 0..40 {
+            for _ in 0..5 {
+                player.frame(0).unwrap();
+            }
+            let Value::Str(r) = player.vm.global(b"r") else { panic!("no text") };
+            let expected = if run == 0 { "1 1505zz![nil]" } else { "1 1505zz![nil]p" };
+            assert_eq!(player.vm.heap.string(r), expected.as_bytes(), "run {run}");
+            player.frame(0).unwrap();
+        }
+        assert!(player.vm.heap.slots()[0] < 20_000, "{:?}", player.vm.heap.slots());
+    };
+    check(Player::new(cart()));
+    #[cfg(all(feature = "jit", target_arch = "x86"))]
+    check(Player::with_jit(cart(), Box::new(kameno_gba::jit::code::HeapCode::at_host_address(1 << 20))));
+}
+
 #[test]
 fn one_line_if_return_ends_at_the_line() {
     assert_eq!(run("if 2<1 do r='no' elseif 1<2 do r='do' else r='else' end"), "do");
