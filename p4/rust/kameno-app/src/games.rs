@@ -88,6 +88,17 @@ pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
     if GAME_VISIBLE.load(Ordering::Acquire) && !ending() {
         return true;
     }
+    // One that just started is about to be shown: loading photos now would
+    // slow its first frames.
+    for _ in 0..50 {
+        embassy_time::Timer::after_millis(5).await;
+        if ending() {
+            break;
+        }
+        if GAME_VISIBLE.load(Ordering::Acquire) {
+            return true;
+        }
+    }
     // The game waits off screen: the slideshow may have its pictures back
     // (the game's own memory stays put), and music may play.
     crate::photo::resume();
