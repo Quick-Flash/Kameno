@@ -30,6 +30,8 @@ const INVALID_ARG: EspError = EspError(0x102);
 const FAIL: EspError = EspError(-1);
 /// `ESP_ERR_INVALID_STATE`: the C6 restarted on its own.
 const C6_RESTARTED: EspError = EspError(0x103);
+/// The router stopped answering ([`net::Lease::Unheard`]).
+const UNHEARD: EspError = EspError(110);
 /// `ESP_ERR_TIMEOUT`.
 const TIMEOUT: EspError = EspError(0x107);
 
@@ -414,6 +416,10 @@ impl Wifi {
                     log::warn!("wifi: the C6 restarted");
                     self.recover().await;
                 }
+                Ok(Err(UNHEARD)) => {
+                    log::warn!("wifi: the router stopped answering");
+                    self.recover().await;
+                }
                 Ok(Err(e)) => {
                     self.errors += 1;
                     log::warn!("wifi: link error {e:?} ({} in a row)", self.errors);
@@ -526,6 +532,7 @@ impl Wifi {
                 self.events.push_back(LinkEvent::GotIp(ip));
             }
             Some(net::Lease::Lost) => IP.store(0, Ordering::Relaxed),
+            Some(net::Lease::Unheard) => return Err(UNHEARD),
             None => {}
         }
         while let Some(frame) = net::transmit() {

@@ -21,11 +21,11 @@ use critical_section::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
-use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
-use smoltcp::socket::{dhcpv4, dns, tcp, udp};
+use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
+use smoltcp::socket::{dhcpv4, dns, icmp, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
-    DhcpMessageType, DhcpPacket, DhcpRepr, DnsQueryType, EthernetAddress, HardwareAddress, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
+    DhcpMessageType, DhcpPacket, DhcpRepr, DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
 };
 
 /// Socket-level failure.
@@ -55,6 +55,7 @@ struct Net {
     dhcp: Dhcp,
     /// Asks the name server the DHCP lease named.
     dns: SocketHandle,
+    watch: Watch,
     rx: VecDeque<Vec<u8>>,
     tx: VecDeque<Vec<u8>>,
     /// Sockets dropped by their owner, removed once closed.
@@ -64,6 +65,63 @@ struct Net {
 enum Dhcp {
     Client(SocketHandle),
     Server(Server),
+}
+
+/// How often the router is pinged, and how many answers in a row may be
+/// missing.
+const PING_EVERY: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(20);
+const PINGS_MISSED: u32 = 3;
+const PING_IDENT: u16 = 0x4b61;
+
+/// Pings the router. The C6 can stop delivering what it is given to send
+/// while it still receives and reports a good connection; only a missing
+/// answer shows it.
+struct Watch {
+    socket: SocketHandle,
+    router: Option<Ipv4Address>,
+    next: Instant,
+    /// Pings sent since the last answer; `None` until the first one, for
+    /// routers that never answer.
+    unanswered: Option<u32>,
+}
+
+impl Watch {
+    fn new(sockets: &mut SocketSet<'static>) -> Self {
+        let buffer = || icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 2], vec![0; 64]);
+        let mut socket = icmp::Socket::new(buffer(), buffer());
+        let _ = socket.bind(icmp::Endpoint::Ident(PING_IDENT));
+        Self { socket: sockets.add(socket), router: None, next: Instant::ZERO, unanswered: None }
+    }
+
+    fn start(&mut self, router: Option<Ipv4Address>) {
+        self.router = router;
+        self.unanswered = None;
+        self.next = now();
+    }
+
+    /// Send a ping if one is due and take answers; true if the router went
+    /// quiet.
+    fn poll(&mut self, sockets: &mut SocketSet<'static>) -> bool {
+        let Some(router) = self.router else { return false };
+        let socket = sockets.get_mut::<icmp::Socket>(self.socket);
+        while socket.recv().is_ok() {
+            self.unanswered = Some(0);
+        }
+        if now() < self.next {
+            return false;
+        }
+        self.next = now() + PING_EVERY;
+        if self.unanswered.is_some_and(|n| n >= PINGS_MISSED) {
+            self.router = None;
+            return true;
+        }
+        let ping = Icmpv4Repr::EchoRequest { ident: PING_IDENT, seq_no: 0, data: &[] };
+        if let Ok(buffer) = socket.send(ping.buffer_len(), router.into()) {
+            ping.emit(&mut Icmpv4Packet::new_unchecked(buffer), &ChecksumCapabilities::default());
+            self.unanswered = self.unanswered.map(|n| n + 1);
+        }
+        false
+    }
 }
 
 static NET: Mutex<RefCell<Option<Net>>> = Mutex::new(RefCell::new(None));
@@ -135,7 +193,8 @@ fn install(mac: [u8; 6], setup: impl FnOnce(&mut Interface, &mut SocketSet<'stat
     let mut sockets = SocketSet::new(Vec::new());
     let dhcp = setup(&mut iface, &mut sockets);
     let dns = sockets.add(dns::Socket::new(&[], vec![None]));
-    let net = Net { iface, sockets, dhcp, dns, rx, tx, closing: Vec::new() };
+    let watch = Watch::new(&mut sockets);
+    let net = Net { iface, sockets, dhcp, dns, watch, rx, tx, closing: Vec::new() };
     critical_section::with(|cs| *NET.borrow(cs).borrow_mut() = Some(net));
 }
 
@@ -172,6 +231,8 @@ pub(crate) fn transmit() -> Option<Vec<u8>> {
 pub(crate) enum Lease {
     Got([u8; 4]),
     Lost,
+    /// The router stopped answering: nothing we send arrives.
+    Unheard,
 }
 
 /// Run the stack; returns a DHCP change, if any, and how long until the
@@ -182,7 +243,10 @@ pub(crate) fn poll() -> (Option<Lease>, Option<embassy_time::Duration>) {
         let mut dev = Queues { rx: &mut n.rx, tx: &mut n.tx };
         n.iface.poll(t, &mut dev, &mut n.sockets);
         let lease = match &mut n.dhcp {
-            Dhcp::Client(h) => client_poll(&mut n.iface, &mut n.sockets, *h, n.dns),
+            Dhcp::Client(h) => match client_poll(&mut n.iface, &mut n.sockets, *h, n.dns, &mut n.watch) {
+                None if n.watch.poll(&mut n.sockets) => Some(Lease::Unheard),
+                lease => lease,
+            },
             Dhcp::Server(server) => {
                 if server.serve(&mut n.sockets) {
                     // Send the reply now, not at the next timer.
@@ -206,7 +270,7 @@ pub(crate) fn poll() -> (Option<Lease>, Option<embassy_time::Duration>) {
     .unwrap_or((None, None))
 }
 
-fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: SocketHandle, dns: SocketHandle) -> Option<Lease> {
+fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: SocketHandle, dns: SocketHandle, watch: &mut Watch) -> Option<Lease> {
     match sockets.get_mut::<dhcpv4::Socket>(h).poll() {
         Some(dhcpv4::Event::Configured(c)) => {
             iface.update_ip_addrs(|a| {
@@ -221,6 +285,7 @@ fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: Socke
                     iface.routes_mut().remove_default_ipv4_route();
                 }
             }
+            watch.start(c.router);
             let address = c.address.address().octets();
             let server = c.dns_servers.first().map(|&s| IpAddress::Ipv4(s));
             sockets.get_mut::<dns::Socket>(dns).update_servers(server.as_slice());
@@ -229,6 +294,7 @@ fn client_poll(iface: &mut Interface, sockets: &mut SocketSet<'static>, h: Socke
         Some(dhcpv4::Event::Deconfigured) => {
             iface.update_ip_addrs(|a| a.clear());
             iface.routes_mut().remove_default_ipv4_route();
+            watch.start(None);
             Some(Lease::Lost)
         }
         None => None,
@@ -247,6 +313,7 @@ pub(crate) fn link_down() {
             let h = *h;
             n.sockets.get_mut::<dhcpv4::Socket>(h).reset();
             n.iface.update_ip_addrs(|a| a.clear());
+            n.watch.start(None);
         }
     });
 }
