@@ -638,10 +638,14 @@ impl Gpu {
             let page_end = (((at >> 10) + 1) << 10).min(end);
             if let Some(run) = self.renderer.vram.get_mut(at..page_end) {
                 // Whole aligned words word by word (pages start aligned).
-                let changed = if at % 4 == 0 && run.len() % 4 == 0 {
-                    let changed = run.chunks_exact(4).any(|word| word != pattern);
+                let word = u32::from_ne_bytes(pattern);
+                // SAFETY: any four bytes are a `u32`.
+                let changed = if at % 4 == 0
+                    && let ([], words, []) = unsafe { run.align_to_mut::<u32>() }
+                {
+                    let changed = words.iter().any(|&w| w != word);
                     if changed {
-                        run.chunks_exact_mut(4).for_each(|word| word.copy_from_slice(&pattern));
+                        words.fill(word);
                     }
                     changed
                 } else {

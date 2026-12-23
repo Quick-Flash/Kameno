@@ -88,6 +88,37 @@ impl<const WORDS: usize, S: Words<WORDS>> Ram<WORDS, S> {
         self.0.as_mut().as_mut_ptr().cast()
     }
 
+    /// Fill `bytes` bytes (short of the mirror) from `addr` with `value`'s
+    /// halfwords, as that many writes of it would. Both are even.
+    pub(crate) fn fill(&mut self, mut addr: u32, mut bytes: u32, value: u32) {
+        if addr & 2 != 0 && bytes != 0 {
+            self.write_16(addr, value as u16);
+            (addr, bytes) = (addr + 2, bytes - 2);
+        }
+        let start = Self::index(addr);
+        if let Some(words) = self.0.as_mut().get_mut(start..start + bytes as usize / 4) {
+            words.fill(value);
+        }
+        if bytes & 2 != 0 {
+            self.write_16(addr + bytes - 2, value as u16);
+        }
+    }
+
+    /// Repeat the `count` bytes from `back` bytes before `addr` at `addr`,
+    /// one after the other: they may overlap. All short of the mirror.
+    pub(crate) fn repeat(&mut self, addr: u32, back: u32, count: u32) {
+        let at = (addr & Self::MASK) as usize;
+        let words = self.0.as_mut();
+        // SAFETY: u8 has alignment 1 and no invalid bit patterns, and the
+        // view covers exactly the words' memory for the same lifetime.
+        let bytes = unsafe { core::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), WORDS * 4) };
+        let back = back as usize;
+        let Some(bytes) = at.checked_sub(back).and_then(|from| bytes.get_mut(from..at + count as usize)) else { return };
+        for i in back..bytes.len() {
+            bytes[i] = bytes[i - back];
+        }
+    }
+
     /// Zero the bytes in `range`, which must be word-aligned.
     pub(crate) fn clear(&mut self, range: Range<usize>) {
         if let Some(words) = self.0.as_mut().get_mut(range.start / 4..range.end / 4) {

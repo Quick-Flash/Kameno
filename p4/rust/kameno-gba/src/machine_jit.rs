@@ -46,6 +46,24 @@ impl CodeTrack {
         }
     }
 
+    /// As writes to all of the `bytes` bytes from `addr`, which end short of
+    /// the mirror.
+    pub(super) fn write_range(&mut self, addr: u32, bytes: u32) {
+        let mask = if addr >> 24 == 3 { 0x7fff } else { 0x3ffff };
+        let end = ((addr & mask) + bytes).div_ceil(4);
+        let mut index = (addr & mask) >> 2;
+        while index < end {
+            let bitmap = if addr >> 24 == 3 { &self.iw } else { &self.ew };
+            // Mostly no code at all: 32 words at a time.
+            if index & 31 == 0 && bitmap.get(index as usize >> 5).is_none_or(|&word| word == 0) {
+                index += 32;
+                continue;
+            }
+            self.write((addr & !mask) + index * 4);
+            index += 1;
+        }
+    }
+
     #[cold]
     fn hit(&mut self, addr: u32) {
         self.hit_total += 1;

@@ -1251,24 +1251,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         if count == 0 || source < 0x0200_0000 || count > 0x40000 / width {
             return;
         }
-        // A fill of VRAM short of the mirror (scene changes clear all of
-        // it): in bulk, as `count` stores would.
-        let offset = destination & 0x1_ffff;
-        if fill && destination >> 24 == 6 && offset + count * width <= 0x1_8000 {
-            let value = if word {
-                self.load_32(source, NonSeq)
-            } else {
-                let half = u32::from(self.load_16(source, NonSeq));
-                half | half << 16
-            };
-            self.ticks += self.bus_cycles(destination, NonSeq, word) + (count - 1) * self.bus_cycles(destination, Seq, word);
-            self.effects = self.effects.wrapping_add(count);
-            self.video.fill_vram(offset, count * width, value);
-            return;
-        }
-        // Work RAM to work RAM or video memory, each side inside one
-        // mirror (the per-frame sprite copy to OAM, buffer copies): the
-        // same stores without the bus decode per access.
+        // Whether all of it at `addr` is short of the mirror.
         let inside = |addr: u32| {
             let (mirror, size) = match addr >> 24 {
                 2 => (0x4_0000, 0x4_0000),
@@ -1279,6 +1262,30 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             };
             (addr & (mirror - 1)) + count * width <= size
         };
+        // A fill of work RAM or VRAM (scene changes clear all of it): in
+        // bulk, as `count` stores would.
+        if fill && matches!(destination >> 24, 2 | 3 | 6) && inside(destination) {
+            let value = if word {
+                self.load_32(source, NonSeq)
+            } else {
+                let half = u32::from(self.load_16(source, NonSeq));
+                half | half << 16
+            };
+            self.ticks += self.bus_cycles(destination, NonSeq, word) + (count - 1) * self.bus_cycles(destination, Seq, word);
+            self.effects = self.effects.wrapping_add(count);
+            let bytes = count * width;
+            match destination >> 24 {
+                2 => self.ewram.fill(destination, bytes, value),
+                3 => self.iwram.fill(destination, bytes, value),
+                _ => return self.video.fill_vram(destination & 0x1_ffff, bytes, value),
+            }
+            #[cfg(feature = "jit")]
+            self.code.write_range(destination, bytes);
+            return;
+        }
+        // Work RAM to work RAM or video memory, each side inside one
+        // mirror (the per-frame sprite copy to OAM, buffer copies): the
+        // same stores without the bus decode per access.
         if matches!(source >> 24, 2 | 3) && inside(source) && inside(destination) {
             let to = destination >> 24;
             self.ticks += self.bus_cycles(source, NonSeq, word)
@@ -1447,9 +1454,13 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         if halfword_output && destination >> 24 == 6 && (destination & 0x1_ffff) + length <= 0x1_8000 {
             return self.decompress_to_vram(source, destination & 0x1_ffff, length);
         }
+        // Bytes to work RAM short of the mirror: without the bus for each.
+        let size = if destination >> 24 == 2 { 0x4_0000 } else { 0x8000 };
+        let direct = !halfword_output && matches!(destination >> 24, 2 | 3) && (destination & (size - 1)) + length <= size;
+        let cycles = self.bus_cycles(destination, Seq, false);
         let mut written = 0;
         let mut low = 0;
-        while written < length {
+        'all: while written < length {
             let flags = self.load_8(source, Seq);
             source = source.wrapping_add(1);
             for bit in (0..8).rev() {
@@ -1470,7 +1481,21 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                     (1, 0)
                 };
                 if offset > written {
-                    return;
+                    break 'all;
+                }
+                if direct {
+                    let addr = destination + written;
+                    let count = count.min(length - written);
+                    match (copy, destination >> 24) {
+                        (false, 2) => self.ewram.write_8(addr, encoded),
+                        (false, _) => self.iwram.write_8(addr, encoded),
+                        (true, 2) => self.ewram.repeat(addr, offset, count),
+                        (true, _) => self.iwram.repeat(addr, offset, count),
+                    }
+                    self.ticks += count * cycles * if copy { 2 } else { 1 };
+                    self.effects = self.effects.wrapping_add(count);
+                    written += count;
+                    continue;
                 }
                 for _ in 0..count.min(length - written) {
                     let addr = destination.wrapping_add(written);
@@ -1492,7 +1517,11 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 }
             }
         }
-        if halfword_output && written & 1 != 0 {
+        #[cfg(feature = "jit")]
+        if direct {
+            self.code.write_range(destination, written);
+        }
+        if halfword_output && written == length && written & 1 != 0 {
             self.store_16(destination.wrapping_add(written - 1), u16::from(low), Seq);
         }
     }
@@ -2268,6 +2297,43 @@ mod tests {
         let (used, bytes) = unpack(0x0600_03f0);
         assert_eq!((used, bytes), unpack(0x0300_03f0));
         assert_eq!(bytes[..8], [1, 2, 3, 3, 3, 3, 3, 3]);
+        // Bytes: in bulk, and one by one across the mirror.
+        for (start, across) in [(0x0200_03f1, 0x0203_fff1), (0x0300_03f1, 0x0300_7ff1)] {
+            let mut results = [start, across].map(|destination| {
+                let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+                let bus = &mut machine.cpu.bus;
+                let (ticks, effects) = (bus.ticks, bus.effects);
+                bus.decompress_lz77(GAMEPAK, destination, false);
+                let used = (bus.ticks - ticks, bus.effects.wrapping_sub(effects));
+                (used, core::array::from_fn::<u8, 50, _>(|at| bus.load_8(destination + at as u32, MemoryAccess::Seq)))
+            });
+            assert_eq!(results[0], results[1]);
+            results[0].1[47] = bytes[47];
+            assert_eq!(results[0].1, bytes);
+        }
+    }
+
+    /// Fills in bulk do what those store by store do, which cross the
+    /// mirror here.
+    #[test]
+    fn bulk_fills_match_single_stores() {
+        for (region, size) in [(0x0200_0000, 0x4_0000), (0x0300_0000, 0x8000)] {
+            for (offset, options) in [(0, 0x0500_0009), (2, 0x0100_0009), (4, 0x0100_0007), (2, 0x0100_0001), (6, 0x0100_0010)] {
+                let fill = |destination: u32| {
+                    let mut machine = GameBoyAdvance::new([0x1234_5678; 0x100 / 4], Boot::Cartridge).unwrap();
+                    let bus = &mut machine.cpu.bus;
+                    let (ticks, effects) = (bus.ticks, bus.effects);
+                    bus.copy_firmware(GAMEPAK, destination, options, false);
+                    let used = (bus.ticks - ticks, bus.effects.wrapping_sub(effects));
+                    let at = destination - 8;
+                    (used, core::array::from_fn::<u8, 64, _>(|i| bus.load_8(at + i as u32, MemoryAccess::Seq)))
+                };
+                let (single, bulk) = (fill(region + size - 8 + offset), fill(region + 0x100 + offset));
+                assert_eq!(single, bulk, "{region:x} {offset} {options:x}");
+                assert_ne!(bulk.1[8..10], [0, 0]);
+                assert_eq!(bulk.1[..8], [0; 8]);
+            }
+        }
     }
 
     /// Code learned in one session is translated before the game runs in

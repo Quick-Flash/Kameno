@@ -847,6 +847,12 @@ asked for 1.5 MiB in one piece. The table and the lists beside it are now made
 at the start and never grow; when the table is full the oldest code goes (same
 3,000 pictures with a table a sixteenth the size). 40 minutes after that
 without a halt; about 460 KiB stay free, steady.
+The late frame most starts had was the game clearing memory: BIOS fills of
+work RAM took 117 cycles a word. They are done in bulk now, as is unpacking
+to work RAM, for the same guest cycles (3,000 pictures unchanged). The same
+nine battles: 10 -> 3 late frames, seven starts without any instead of three,
+slowest 19.9 -> 17.5 ms. Clearing all of VRAM still takes 1.07 million
+cycles, mostly waiting for memory.
 
 Emerald battles played by the thousand frames on the PC (22 seeds of random
 buttons, random trainers and moves poked into RAM) found a hang: some battle
