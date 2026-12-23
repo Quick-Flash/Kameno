@@ -983,6 +983,12 @@ fn line(vm: &mut Vm, args: Args) -> Result<usize> {
         vm.machine.forget_line();
         return Ok(0);
     }
+    if let Some([x0, y0, x1, y1, color]) = vm.numbers(args) {
+        let color = vm.machine.shape_color(Some(color));
+        vm.machine.set_line_end((x1.floor(), y1.floor()));
+        vm.machine.line(x0.floor(), y0.floor(), x1.floor(), y1.floor(), color);
+        return Ok(0);
+    }
     let (x0, y0) = (vm.int(args, 0), vm.int(args, 1));
     // `line(x, y, [color])` goes on from the last one.
     let (from, to, color) = match (vm.opt_int(args, 2), vm.opt_int(args, 3)) {

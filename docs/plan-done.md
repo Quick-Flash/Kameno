@@ -951,3 +951,9 @@ other seven levels take 4-9 ms; a level's start takes 35-90 ms once.
   (`ui/choice.rs`).
 - App: photos and songs in folders are listed too (it said "No photos yet"
   with 36 of them in two albums). `GET /photo?name=` takes `folder/file`.
+- PICO-8, all 31 games timed for 640 frames each: 30 keep their speed but
+  for single frames where they load a level or build a picture (`hot_wax`
+  384 ms, `bloodmoon` 108, the rest under 70). `puzzles_of_the_paladin`'s
+  opening draws 8000 one-row lines a frame: `line` reads its five numbers
+  in one go and skips the fill pattern's colors (171 -> 92 frames over
+  30 ms, worst 34 ms, only in that opening).

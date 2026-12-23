@@ -464,6 +464,21 @@ impl Vm {
         }
     }
 
+    /// The first `N` arguments, if all are there and are numbers: cheaper
+    /// than one at a time, for what games call thousands of times a frame.
+    #[inline(always)]
+    pub fn numbers<const N: usize>(&self, args: Args) -> Option<[Fix; N]> {
+        if args.len < N {
+            return None;
+        }
+        let mut numbers = [Fix::ZERO; N];
+        for (number, value) in numbers.iter_mut().zip(self.stack.get(args.base..args.base + N)?) {
+            let Value::Num(n) = value else { return None };
+            *number = *n;
+        }
+        Some(numbers)
+    }
+
     pub fn opt_int(&self, args: Args, i: usize) -> Option<i32> {
         self.opt_num(args, i).map(Fix::floor)
     }

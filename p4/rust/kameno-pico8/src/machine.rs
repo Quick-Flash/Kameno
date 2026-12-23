@@ -613,6 +613,13 @@ impl Machine {
         if left >= right || top >= bottom {
             return;
         }
+        if self.fill_pattern() == 0 && self.mem[FILL_PATTERN + 2] & 4 == 0 {
+            let color = self.mem[DRAW_PALETTE + usize::from(color & 15)] & 15;
+            for y in top..bottom {
+                self.fill_span(y, left, right, color);
+            }
+            return;
+        }
         let brush = self.brush(color);
         for y in top..bottom {
             if brush.pattern == 0 {
