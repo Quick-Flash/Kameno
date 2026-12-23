@@ -43,6 +43,21 @@ pub struct Time {
     pub minute: u8,
 }
 
+/// What the clock's corner shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    Time(Time),
+    /// Why there is no time.
+    NoTime(NoTime),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoTime {
+    Joining,
+    NoWifi,
+    NoAnswer,
+}
+
 const DAY: i64 = 24 * 60;
 
 impl Time {
@@ -289,22 +304,24 @@ fn green(p: Color) -> u8 {
 
 /// The clock and the weather over a photo. Large: keep it off the stack.
 pub struct Face {
-    time: Option<Time>,
+    corner: Option<Corner>,
     weather: Option<Weather>,
     clock: Stamp,
     sky: Stamp,
 }
 
 impl Face {
-    /// All zeros, so it can also be made in zeroed memory.
-    pub const EMPTY: Self = Self { time: None, weather: None, clock: Stamp::EMPTY, sky: Stamp::EMPTY };
+    /// Zeroed memory does as well: `set` comes before the first `draw`.
+    pub const EMPTY: Self = Self { corner: None, weather: None, clock: Stamp::EMPTY, sky: Stamp::EMPTY };
 
     /// What to show from now on.
-    pub fn set(&mut self, time: Option<Time>, weather: Option<Weather>) {
-        if self.time != time {
-            self.time = time;
-            if let Some(t) = time {
-                self.clock.prepare(CLOCK, |c| draw_time(c, t));
+    pub fn set(&mut self, corner: Option<Corner>, weather: Option<Weather>) {
+        if self.corner != corner {
+            self.corner = corner;
+            match corner {
+                Some(Corner::Time(t)) => self.clock.prepare(CLOCK, |c| draw_time(c, t)),
+                Some(Corner::NoTime(why)) => self.clock.prepare(CLOCK, |c| draw_no_time(c, why)),
+                None => {}
             }
         }
         if self.weather != weather {
@@ -317,7 +334,7 @@ impl Face {
 
     /// Draw part `step` of [`STEPS`]: all of them make the picture.
     pub fn draw(&self, c: &mut Canvas<'_>, step: usize) {
-        if self.time.is_some() {
+        if self.corner.is_some() {
             self.clock.stamp(c, CLOCK, step);
         }
         if self.weather.is_some() {
@@ -331,6 +348,14 @@ const WHITE: Color = rgb(255, 255, 255);
 fn draw_time(c: &mut Canvas<'_>, t: Time) {
     c.text(&CLOCK_FONT, 32, 542, WHITE, time_line(t).as_str());
     c.text(&DATE, 36, 577, WHITE, date_line(t).as_str());
+}
+
+fn draw_no_time(c: &mut Canvas<'_>, why: NoTime) {
+    c.text(&DATE, 36, 577, WHITE, match why {
+        NoTime::Joining => "Joining Wi-Fi...",
+        NoTime::NoWifi => "No Wi-Fi",
+        NoTime::NoAnswer => "Wi-Fi, no internet",
+    });
 }
 
 /// The sky, the temperature, and what else there is to know, against the
@@ -368,7 +393,7 @@ mod tests {
     use crate::weather::SAMPLE;
 
     fn all(face: &mut Face, c: &mut Canvas<'_>, time: Option<Time>, weather: Option<Weather>) {
-        face.set(time, weather);
+        face.set(time.map(Corner::Time), weather);
         (0..STEPS).for_each(|step| face.draw(c, step));
     }
 

@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kameno setup</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0 auto;max-width:480px;padding:24px;background:#111;color:#eee}
+h1{font-size:1.5em;margin:0 0 4px}
+p{color:#aaa;line-height:1.5}
+button,input{display:block;box-sizing:border-box;width:100%;margin:10px 0;padding:16px;border:1px solid #444;border-radius:12px;background:#1c1c1c;color:#eee;font:inherit;text-align:left}
+button.go{background:#2f6fed;border-color:#2f6fed;text-align:center;font-weight:600}
+button:disabled{opacity:.5}
+#say{min-height:3em;font-size:1.1em;color:#eee}
+.err{color:#f88!important}.ok{color:#8d8!important}
+a{color:#8bf}
+[hidden]{display:none}
+</style></head><body>
+<h1>Set up the frame</h1>
+<div id="pick"><p>Choose your home Wi-Fi.</p><div id="list"><p>Looking...</p></div>
+<button id="other">Another network</button></div>
+<form id="join" hidden>
+<p>The frame joins this network and is then found by the Kameno app.</p>
+<input id="name" placeholder="Network name" autocomplete="off" autocapitalize="none" maxlength="32">
+<input id="pass" type="text" placeholder="Password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="63">
+<button class="go" id="go">Join</button><button type="button" id="back">Back</button></form>
+<p id="say" role="status"></p>
+<p><a href="/files">Send photos and games without home Wi-Fi</a></p>
+<script>
+const $=id=>document.getElementById(id);
+const say=(text,kind)=>{$('say').textContent=text;$('say').className=kind||''};
+const show=(name,open)=>{$('pick').hidden=true;$('join').hidden=false;$('name').value=name;$('name').readOnly=!!name;$('pass').hidden=open;$('pass').value='';say('');(name?$('pass'):$('name')).focus()};
+const state=async()=>{const [first,...nets]=(await(await fetch('/wifi')).text()).split('\n');const [word,text]=first.split('\t');return{word,text,nets}};
+$('other').onclick=()=>show('',false);
+$('back').onclick=()=>{$('join').hidden=true;$('pick').hidden=false;say('')};
+$('join').onsubmit=async e=>{
+ e.preventDefault();const name=$('name').value;if(!name)return;
+ $('go').disabled=true;say('Joining '+name+'...');
+ try{
+  const sent=await fetch('/wifi',{method:'POST',body:name+'\n'+$('pass').value});
+  if(!sent.ok)throw new Error(await sent.text());
+  for(let missed=0;;){
+   await new Promise(r=>setTimeout(r,700));
+   let now;try{now=await state();missed=0}catch{if(++missed<12)continue;now={word:'joined'}}
+   if(now.word=='failed')throw new Error(now.text);
+   if(now.word=='joined'){say('Done. The frame is on '+name+'. Put your phone back on '+name+' and open the Kameno app.','ok');$('join').hidden=true;return}
+  }
+ }catch(err){say(err.message,'err')}finally{$('go').disabled=false}
+};
+fetch('/time?unix='+Math.floor(Date.now()/1000),{method:'POST'}).catch(()=>{});
+state().then(({nets})=>{
+ $('list').textContent='';
+ for(const net of nets){if(!net)continue;const [lock,name]=net.split('\t');
+  const b=document.createElement('button');b.textContent=name+(lock=='1'?' \u{1F512}':'');b.onclick=()=>show(name,lock!='1');$('list').append(b)}
+}).catch(()=>{$('list').textContent='The frame did not answer. Open this page again.'});
+</script></body></html>

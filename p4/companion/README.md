@@ -10,7 +10,8 @@ frame:
 - **Frame:** connects to the frame used last by itself, or to the only one
   on the phone's Wi-Fi (it asks every address of the /24), and keeps trying
   while there is none. To set up a new frame it joins the frame's own
-  hotspot (Android asks once; the app's sockets are bound to that network).
+  hotspot (Android asks once; the app's sockets are bound to that network)
+  and shows the networks the frame sees, to pick one.
 - **Send:** photos, each placed for the frame's 1024x600 screen in an
   editor (turned upright from EXIF, drag and pinch to choose the crop,
   turn, or show the whole photo over a blurred copy; "Send all" uses the

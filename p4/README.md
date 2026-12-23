@@ -92,16 +92,17 @@ signature, not Secure Boot (which would burn eFuses).
 
 ## Wi-Fi
 
-The frame joins the network set from the app (Settings, "Frame Wi-Fi") or
-the upload page ("Frame Wi-Fi"), both through `POST /wifi`, and saved in
-flash. Without one it is its own network: join `Kameno` with password
-`kameno-photos` and open `http://192.168.4.1/`. If your phone asks about
-the lack of internet access, choose to stay connected. Use the regular
-browser if the Wi-Fi sign-in window cannot open the file picker.
-
-If the frame gets no address within 45 s (wrong password, network gone), it
-restarts as its own network; if nobody uses that within 10 minutes it
-restarts and tries the saved network again.
+The frame's Wi-Fi screen (tap the line under "Kameno" on Home) shows whether
+it is connected, or why not. A frame without a network it knows in reach makes
+its own, `Kameno` with password `kameno-photos`: scan the code on that screen
+with a phone's camera. The phone then opens the setup page by itself
+(otherwise `http://192.168.4.1/`); choose a network there and it says at once
+whether the password was right. The Kameno app does the same with "Set up a
+new frame". If your phone asks about a network without internet, stay on it.
+The frame remembers the last five networks. It changes between them and its
+own without a restart, and while nobody has used it for 5 minutes tries the
+known ones every minute. `http://192.168.4.1/files` sends files without any
+other network.
 
 A development build can carry a default network instead, read at build
 time: `KAMENO_WIFI_SSID=... KAMENO_WIFI_PASSWORD=... cargo kameno`. Never

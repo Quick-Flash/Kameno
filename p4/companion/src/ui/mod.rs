@@ -214,6 +214,9 @@ fn FindTab() -> impl IntoView {
                     }
                 }
             }
+            if move || s.on_hotspot.get() && s.online.get() {
+                WifiCard()
+            }
             if move || !others().is_empty() {
                 column(class = "card") {
                     text(class = "section-title") {"Frames on your Wi-Fi"}
@@ -234,7 +237,7 @@ fn FindTab() -> impl IntoView {
             column(class = "card") {
                 OpenRow(title = "Set up a new frame", open = setting_up)
                 if move || setting_up.get() {
-                    text(class = "muted") {"Plug the frame in. Until it knows your Wi-Fi it makes its own network, Kameno. Join that here, then enter your Wi-Fi; the app finds the frame again by itself."}
+                    text(class = "muted") {"Plug the frame in and wait a minute. Tap below, let the phone join \"Kameno\", then pick your Wi-Fi from the list. Also for a frame that shows \"Not connected\"."}
                     Button(on:click = set_up) {"Set up frame"}
                 }
             }
@@ -263,7 +266,6 @@ fn join_then_use(s: State, frame: Frame) {
         ui.post(move || match result {
             Ok(true) => {
                 s.on_hotspot.set(true);
-                s.tab.set("settings".into());
                 use_frame(s, frame);
             }
             Ok(false) => {
@@ -275,15 +277,15 @@ fn join_then_use(s: State, frame: Frame) {
     });
 }
 
-/// The frame was given a Wi-Fi network and restarts: back to the phone's
-/// own network, and find it there.
-fn find_after_restart(s: State) {
+/// The frame joins `ssid`: back to the phone's own network, and find it
+/// there.
+fn find_after_joining(s: State, ssid: &str) {
     platform::leave_hotspot();
     s.on_hotspot.set(false);
     s.online.set(false);
     s.frame.set(None);
     s.found.set(Vec::new());
-    s.find_status.set("The frame restarts to join the Wi-Fi. Finding it again...".into());
+    s.find_status.set(format!("The frame joins {ssid}. With your phone on {ssid} too, the app finds it in a moment."));
     s.tab.set("frame".into());
 }
 
@@ -302,8 +304,15 @@ fn remember(s: State, ip: Ipv4Addr) {
 /// Ask whether `frame` answers, and use it if so.
 fn use_frame(s: State, frame: Frame) {
     s.contacting.set(true);
+    let fresh = s.frame.get_untracked() != Some(frame);
     in_background(
-        move || Link::connect(frame.protocol()).and_then(|mut link| link.hello()),
+        move || {
+            let hello = Link::connect(frame.protocol()).and_then(|mut link| link.hello());
+            if fresh && hello.is_ok() {
+                let _ = http::tell_time(frame.http());
+            }
+            hello
+        },
         move |hello| {
             s.contacting.set(false);
             match hello {
@@ -512,35 +521,121 @@ fn SettingsTab() -> impl IntoView {
     }
 }
 
-/// The Wi-Fi network the frame joins. Sent over the frame's upload page;
-/// it restarts to join it.
+/// Have the frame join `ssid`, and wait until it did, or tell why not.
+/// Call on a worker thread.
+fn join_network(frame: Frame, ssid: &str, password: &str) -> Result<(), String> {
+    let reply = http::set_wifi(frame.http(), ssid, password)?;
+    if !reply.ok() {
+        return Err(reply.body);
+    }
+    // From another network, or with older firmware, it restarts to join.
+    if !frame.hotspot || ssid.is_empty() {
+        return Ok(());
+    }
+    let mut missed = 0;
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(700));
+        match http::wifi(frame.http()) {
+            Ok(around) => {
+                missed = 0;
+                match around.joining {
+                    http::Joining::Waiting => {}
+                    http::Joining::Joined => return Ok(()),
+                    http::Joining::Failed(why) => return Err(why),
+                }
+            }
+            // Its own network ends when it has joined.
+            Err(_) => {
+                missed += 1;
+                if missed == 3 {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err("The frame is still trying. Look at its Wi-Fi screen.".into())
+}
+
+/// Choose the Wi-Fi network the frame joins, from those it sees.
 #[component]
 fn WifiCard() -> impl IntoView {
     let s = State::current();
     let ssid = RwSignal::new_local(String::new());
     let password = RwSignal::new_local(String::new());
+    let networks = RwSignal::new(Vec::<(String, bool)>::new());
+    // The network being set up; an empty name is typed.
+    let chosen = RwSignal::new_local(None::<(String, bool)>);
+    let busy = RwSignal::new(false);
     let status = RwSignal::new(String::new());
-    let send = move |ssid: String, password: String| {
-        let Some(frame) = s.frame.get_untracked() else { return };
-        status.set("Sending...".into());
+    if let Some(frame) = s.frame.get_untracked() {
         in_background(
-            move || crate::core::http::set_wifi(frame.http(), &ssid, &password),
-            move |result| match result {
-                Ok(reply) if reply.ok() => find_after_restart(s),
-                Ok(reply) => status.set(reply.body),
-                Err(e) => status.set(e),
+            move || http::wifi(frame.http()),
+            move |around| networks.set(around.map(|a| a.networks).unwrap_or_default()),
+        );
+    }
+    let choose = move |network: (String, bool)| {
+        ssid.set(network.0.clone());
+        password.set(String::new());
+        status.set(String::new());
+        chosen.set(Some(network));
+    };
+    let send = move |name: String, secret: String| {
+        let Some(frame) = s.frame.get_untracked() else { return };
+        busy.set(true);
+        s.sending.set(true);
+        status.set(format!("The frame joins {name}..."));
+        let (to, key) = (name.clone(), secret);
+        in_background(
+            move || join_network(frame, &to, &key),
+            move |result| {
+                busy.set(false);
+                s.sending.set(false);
+                match result {
+                    Ok(()) => find_after_joining(s, &name),
+                    Err(e) => status.set(e),
+                }
             },
         );
     };
+    let typed = move || chosen.get().is_some_and(|(name, _)| name.is_empty());
+    let locked = move || chosen.get().is_some_and(|(_, lock)| lock);
     view! {
         column(class = "card") {
-            text(class = "section-title") {"Frame Wi-Fi"}
-            text(class = "muted") {"The network the frame joins; your phone must be on the same one. If the frame cannot join it, it makes its own network, Kameno, again."}
-            Input(value = ssid, label = "Network name", placeholder = "network name", class = "touch-input")
-            Input(value = password, secure = true, label = "Password", placeholder = "password", class = "touch-input")
-            row(class = "actions") {
-                Button(on:click = move |_| send(ssid.get_untracked(), password.get_untracked())) {"Join"}
-                Button(variant = ButtonVariant::Outline, on:click = move |_| send(String::new(), String::new())) {"Use the frame's own network"}
+            text(class = "section-title") {{move || match chosen.get() {
+                Some((name, _)) if !name.is_empty() => format!("Join {name}"),
+                _ => "Choose the frame's Wi-Fi".to_string(),
+            }}}
+            if move || chosen.get().is_none() {
+                text(class = "muted") {"Pick your home Wi-Fi. The frame remembers the last five networks, so it also works where you take it."}
+                column(class = "list") {
+                    for network in move || networks.get(), key = |network: &(String, bool)| network.0.clone() {
+                        row(class = "frame-row", on:click = { let network = network.clone(); move |_| choose(network.clone()) }) {
+                            text {{network.0.clone()}}
+                            spacer()
+                            text(class = "muted") {{if network.1 { "" } else { "open" }}}
+                            text(class = "chevron") {"›"}
+                        }
+                    }
+                }
+                Button(variant = ButtonVariant::Outline, on:click = move |_| choose((String::new(), true))) {"Another network"}
+            } else {
+                if move || typed() {
+                    Input(value = ssid, label = "Network name", placeholder = "network name", class = "touch-input")
+                }
+                if move || locked() {
+                    Input(value = password, label = "Password", placeholder = "password", class = "touch-input")
+                }
+                row(class = "actions") {
+                    Button(disabled = Signal::derive_local(move || busy.get()), on:click = move |_| {
+                        let name = ssid.get_untracked();
+                        if name.is_empty() {
+                            status.set("Type the network's name.".into());
+                        } else {
+                            send(name, password.get_untracked());
+                        }
+                    }) {"Join"}
+                    Button(variant = ButtonVariant::Outline, disabled = Signal::derive_local(move || busy.get()), on:click = move |_| chosen.set(None)) {"Back"}
+                }
             }
             if move || !status.get().is_empty() {
                 text(class = "muted") {{move || status.get()}}

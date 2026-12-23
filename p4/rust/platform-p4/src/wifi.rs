@@ -42,6 +42,7 @@ const REQ_WIFI_SET_PS: u32 = 270;
 const REQ_WIFI_INIT: u32 = 278;
 const REQ_WIFI_START: u32 = 280;
 const REQ_WIFI_CONNECT: u32 = 282;
+const REQ_WIFI_DISCONNECT: u32 = 283;
 const REQ_WIFI_SET_CONFIG: u32 = 284;
 const REQ_SCAN_START: u32 = 286;
 const REQ_SCAN_GET_AP_RECORDS: u32 = 289;
@@ -55,6 +56,8 @@ const EVENT_STA_DISCONNECTED: u32 = 776;
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 /// A pump that takes longer is stuck on the link.
 const PUMP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the pump waits for something to move.
+const IDLE_WAIT: Duration = Duration::from_millis(500);
 /// Link errors in a row before the C6 is reset.
 const MAX_ERRORS: u32 = 3;
 
@@ -191,6 +194,8 @@ pub struct Wifi {
     join: Option<(String, String)>,
     /// Interface the data frames use: station, or access point.
     data_if: u8,
+    /// The station's MAC address.
+    mac: [u8; 6],
     /// The access point to bring back after a C6 reset.
     access_point: Option<(String, String)>,
     /// Link errors in a row.
@@ -220,12 +225,13 @@ impl Wifi {
                 events: VecDeque::new(),
                 join: None,
                 data_if: IF_STA,
+                mac: [0; 6],
                 access_point: None,
                 errors: 0,
             };
         wifi.start_radio().await?;
-        let mac = wifi.mac(0).await?; // WIFI_IF_STA
-        net::start(mac);
+        wifi.mac = wifi.mac(0).await?; // WIFI_IF_STA
+        net::start(wifi.mac);
         Ok(wifi)
     }
 
@@ -269,7 +275,7 @@ impl Wifi {
         Ok(())
     }
 
-    /// Reset the C6 and bring back what it was doing. A station reports
+    /// Reset the C6 and bring back what it was doing. The station reports
     /// `Disconnected` (its owner connects again); an access point comes back
     /// with the same name, address and sockets.
     async fn recover(&mut self) {
@@ -301,9 +307,8 @@ impl Wifi {
         if self.data_if == IF_AP {
             IP.store(net::address().map_or(0, u32::from_be_bytes), Ordering::Relaxed);
             log::info!("wifi: access point back");
-        } else {
-            self.events.push_back(LinkEvent::Disconnected { reason: 0 });
         }
+        self.events.push_back(LinkEvent::Disconnected { reason: 0 });
     }
 
     /// MAC address of interface `iface` (0 station, 1 access point).
@@ -325,7 +330,7 @@ impl Wifi {
         Ok(mac)
     }
 
-    /// Scan all channels; returns the number of entries filled in `out`.
+    /// Scan all channels (not while joining); returns the number of entries filled in `out`.
     pub async fn scan(&mut self, out: &mut [AccessPoint; MAX_APS]) -> Result<usize, EspError> {
         let mut req = Vec::new();
         pb::uint(&mut req, 2, 1); // block until done
@@ -356,7 +361,8 @@ impl Wifi {
     }
 
     /// Become a WPA2 access point at `address` (a.b.c.d, a /24 of its
-    /// own) instead of a station, handing out addresses to who joins.
+    /// own), handing out addresses to who joins. Data goes to who joined
+    /// it; the station can still scan and [`connect`](Self::connect).
     /// Keep a task in [`Wifi::next_event`] afterwards to move frames.
     pub async fn start_access_point(&mut self, ssid: &str, password: &str, address: &str) -> Result<(), EspError> {
         let mut ip = [0u8; 4];
@@ -364,18 +370,34 @@ impl Wifi {
         for b in &mut ip {
             *b = parts.next().and_then(|p| p.parse().ok()).ok_or(INVALID_ARG)?;
         }
+        // An unfinished join would refuse the next one.
+        self.join = None;
+        let _ = self.call(REQ_WIFI_DISCONNECT, &[]).await;
         self.configure_access_point(ssid, password).await?;
         let mac = self.mac(1).await?;
-        net::start_access_point(mac, ip);
+        net::become_access_point(mac, ip);
         self.data_if = IF_AP;
         self.access_point = Some((ssid.into(), password.into()));
         IP.store(u32::from_be_bytes(ip), Ordering::Relaxed);
         Ok(())
     }
 
+    /// End the access point once the station has connected
+    /// ([`LinkEvent::Connected`]) and ask for an address there.
+    pub async fn become_station(&mut self) -> Result<(), EspError> {
+        let mut req = Vec::new();
+        pb::int(&mut req, 1, 1); // WIFI_MODE_STA
+        self.call(REQ_SET_MODE, &req).await?;
+        self.access_point = None;
+        self.data_if = IF_STA;
+        IP.store(0, Ordering::Relaxed);
+        net::become_station(self.mac);
+        Ok(())
+    }
+
     async fn configure_access_point(&mut self, ssid: &str, password: &str) -> Result<(), EspError> {
         let mut req = Vec::new();
-        pb::int(&mut req, 1, 2); // WIFI_MODE_AP
+        pb::int(&mut req, 1, 3); // WIFI_MODE_APSTA
         self.call(REQ_SET_MODE, &req).await?;
 
         let mut pmf = Vec::new();
@@ -398,17 +420,21 @@ impl Wifi {
         Ok(())
     }
 
-    /// Run the link until the next state change.
-    pub async fn next_event(&mut self) -> LinkEvent {
+    /// Run the link until the next state change, or until `deadline`.
+    pub async fn next_event(&mut self, deadline: Instant) -> Option<LinkEvent> {
         loop {
             if let Some(e) = self.events.pop_front() {
-                return e;
+                return Some(e);
+            }
+            // Between packets: dropping a transfer half done loses its data.
+            if Instant::now() >= deadline {
+                return None;
             }
             if let Some((ssid, password)) = self.join.take()
                 && let Err(e) = self.join_network(&ssid, &password).await
             {
                 log::warn!("wifi: connect failed: {e:?}");
-                return LinkEvent::Disconnected { reason: 0 };
+                return Some(LinkEvent::Disconnected { reason: 0 });
             }
             match embassy_time::with_timeout(PUMP_TIMEOUT, self.pump()).await {
                 Ok(Ok(())) => self.errors = 0,
@@ -439,7 +465,8 @@ impl Wifi {
 
     async fn join_network(&mut self, ssid: &str, password: &str) -> Result<(), EspError> {
         let mut threshold = Vec::new();
-        pb::int(&mut threshold, 2, 3); // weakest auth: WPA2-PSK
+        // Weakest auth: WPA2-PSK, or none for a network without a password.
+        pb::int(&mut threshold, 2, if password.is_empty() { 0 } else { 3 });
         let mut pmf = Vec::new();
         pb::uint(&mut pmf, 1, 1); // PMF capable
         let mut sta = Vec::new();
@@ -540,7 +567,9 @@ impl Wifi {
             busy = true;
         }
         if !busy {
-            let delay = delay.unwrap_or(Duration::from_millis(500));
+            // The stack may have nothing due for hours, but a wait past
+            // PUMP_TIMEOUT counts as a stuck link.
+            let delay = delay.unwrap_or(IDLE_WAIT).min(IDLE_WAIT);
             select3(self.link.wait(), net::WAKE.wait(), Timer::after(delay)).await;
         }
         Ok(())
@@ -570,8 +599,10 @@ impl Wifi {
             (3, EVENT_STA_DISCONNECTED) => {
                 let reason =
                     pb::bytes_field(body, 2).and_then(|d| pb::int_field(d, 4)).unwrap_or(0) as u32;
-                IP.store(0, Ordering::Relaxed);
-                net::link_down();
+                if self.data_if == IF_STA {
+                    IP.store(0, Ordering::Relaxed);
+                    net::link_down();
+                }
                 self.events.push_back(LinkEvent::Disconnected { reason });
             }
             (3, EVENT_AP_STA_CONNECTED) => log::info!("wifi: a device joined"),

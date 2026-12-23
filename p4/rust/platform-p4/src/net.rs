@@ -15,6 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::future::poll_fn;
+use core::sync::atomic::{AtomicU32, Ordering};
 use core::task::Poll;
 
 use critical_section::Mutex;
@@ -22,7 +23,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
-use smoltcp::socket::{dhcpv4, dns, icmp, tcp, udp};
+use smoltcp::socket::{Socket, dhcpv4, dns, icmp, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
     DhcpMessageType, DhcpPacket, DhcpRepr, DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
@@ -185,36 +186,85 @@ impl Device for Queues<'_> {
     }
 }
 
-fn install(mac: [u8; 6], setup: impl FnOnce(&mut Interface, &mut SocketSet<'static>) -> Dhcp) {
+/// Start the stack on the station's MAC address and ask for a lease.
+pub(crate) fn start(mac: [u8; 6]) {
     let mut rx = VecDeque::new();
     let mut tx = VecDeque::new();
     let config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
-    let mut iface = Interface::new(config, &mut Queues { rx: &mut rx, tx: &mut tx }, now());
+    let iface = Interface::new(config, &mut Queues { rx: &mut rx, tx: &mut tx }, now());
     let mut sockets = SocketSet::new(Vec::new());
-    let dhcp = setup(&mut iface, &mut sockets);
+    let dhcp = Dhcp::Client(sockets.add(dhcpv4::Socket::new()));
     let dns = sockets.add(dns::Socket::new(&[], vec![None]));
     let watch = Watch::new(&mut sockets);
     let net = Net { iface, sockets, dhcp, dns, watch, rx, tx, closing: Vec::new() };
     critical_section::with(|cs| *NET.borrow(cs).borrow_mut() = Some(net));
 }
 
-/// Start the stack on the station's MAC address and ask for a lease.
-pub(crate) fn start(mac: [u8; 6]) {
-    install(mac, |_, sockets| Dhcp::Client(sockets.add(dhcpv4::Socket::new())));
+/// Change the MAC address and what gives out addresses. Listening sockets
+/// stay; connections end.
+fn change_role(mac: [u8; 6], ip: Option<[u8; 4]>) {
+    LAST_READ.store(0, Ordering::Relaxed);
+    with(|n| {
+        match &n.dhcp {
+            Dhcp::Client(h) => _ = n.sockets.remove(*h),
+            Dhcp::Server(server) => {
+                n.sockets.remove(server.socket);
+                n.sockets.remove(server.names);
+            }
+        }
+        for (_, socket) in n.sockets.iter_mut() {
+            if let Socket::Tcp(s) = socket
+                && s.is_active()
+            {
+                s.abort();
+            }
+        }
+        n.rx.clear();
+        n.tx.clear();
+        n.watch.start(None);
+        n.iface.set_hardware_addr(HardwareAddress::Ethernet(EthernetAddress(mac)));
+        n.iface.routes_mut().remove_default_ipv4_route();
+        n.iface.update_ip_addrs(|a| {
+            a.clear();
+            if let Some(ip) = ip {
+                let _ = a.push(IpCidr::Ipv4(Ipv4Cidr::new(Ipv4Address::from(ip), 24)));
+            }
+        });
+        n.dhcp = match ip {
+            None => Dhcp::Client(n.sockets.add(dhcpv4::Socket::new())),
+            Some(ip) => {
+                let mut server = |port: u16| {
+                    let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0; 2048]);
+                    let mut socket = udp::Socket::new(buffer(), buffer());
+                    let _ = socket.bind(port);
+                    n.sockets.add(socket)
+                };
+                let (socket, names) = (server(DHCP_SERVER_PORT), server(DNS_PORT));
+                Dhcp::Server(Server { socket, names, ip, leases: [None; LEASES], next: 0 })
+            }
+        };
+    });
 }
 
-/// Start the stack at `ip`/24 on the access point's MAC address, handing
-/// out the rest of the /24 to clients.
-pub(crate) fn start_access_point(mac: [u8; 6], ip: [u8; 4]) {
-    install(mac, |iface, sockets| {
-        iface.update_ip_addrs(|a| {
-            let _ = a.push(IpCidr::Ipv4(Ipv4Cidr::new(Ipv4Address::from(ip), 24)));
-        });
-        let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0; 2048]);
-        let mut socket = udp::Socket::new(buffer(), buffer());
-        let _ = socket.bind(DHCP_SERVER_PORT);
-        Dhcp::Server(Server { socket: sockets.add(socket), ip, leases: [None; LEASES], next: 0 })
-    });
+/// Be `ip`/24 on the access point's MAC address, handing out the rest of
+/// the /24 to clients.
+pub(crate) fn become_access_point(mac: [u8; 6], ip: [u8; 4]) {
+    change_role(mac, Some(ip));
+}
+
+/// Ask for a lease on the station's MAC address.
+pub(crate) fn become_station(mac: [u8; 6]) {
+    change_role(mac, None);
+}
+
+/// When a connection last received something, in seconds after the start
+/// (0: never in this role).
+static LAST_READ: AtomicU32 = AtomicU32::new(0);
+
+/// Whether a connection received something in the last `seconds`.
+pub fn used_within(seconds: u32) -> bool {
+    let last = LAST_READ.load(Ordering::Relaxed);
+    last != 0 && ((crate::now_us() / 1_000_000) as u32).wrapping_sub(last) < seconds
 }
 
 /// Queue a frame the C6 received.
@@ -368,8 +418,8 @@ const NTP_UNIX: i64 = 2_208_988_800;
 /// Right to about a second: the network delay is not taken off.
 pub async fn network_time(host: &str) -> Result<i64, NetError> {
     /// Removed when the wait ends or is dropped.
-    struct Socket(SocketHandle);
-    impl Drop for Socket {
+    struct Query(SocketHandle);
+    impl Drop for Query {
         fn drop(&mut self) {
             with(|n| n.sockets.remove(self.0));
         }
@@ -385,7 +435,7 @@ pub async fn network_time(host: &str) -> Result<i64, NetError> {
         let mut socket = udp::Socket::new(buffer(), buffer());
         socket.bind(local_port()).map_err(|_| NOT_SUPPORTED)?;
         socket.send_slice(&request, server).map_err(|_| NOT_SUPPORTED)?;
-        Ok(Socket(n.sockets.add(socket)))
+        Ok(Query(n.sockets.add(socket)))
     })
     .ok_or(NOT_SUPPORTED)??;
     WAKE.signal(());
@@ -514,6 +564,9 @@ impl TcpStream {
             }
         })
         .await;
+        if matches!(r, Ok(n) if n > 0) {
+            LAST_READ.store((crate::now_us() / 1_000_000) as u32, Ordering::Relaxed);
+        }
         // The window opened: let the pump send an update.
         WAKE.signal(());
         r
@@ -575,15 +628,46 @@ impl Drop for TcpListener {
     }
 }
 
+const DNS_PORT: u16 = 53;
 const DHCP_SERVER_PORT: u16 = 67;
 const DHCP_CLIENT_PORT: u16 = 68;
 /// Clients remembered; past this the oldest address is handed out again.
 const LEASES: usize = 8;
 const LEASE_SECS: u32 = 2 * 60 * 60;
 
+/// Turn the DNS query in `buf[..len]` into its answer, `ip` for any name
+/// (none for a question other than an address); returns the answer's length.
+fn name_reply(buf: &mut [u8], len: usize, ip: [u8; 4]) -> Option<usize> {
+    const HEAD: usize = 12;
+    let query = buf.get(..len)?;
+    // A query with one question.
+    if len < HEAD || query[2] & 0xf8 != 0 || query[4..6] != [0, 1] {
+        return None;
+    }
+    let mut end = HEAD;
+    while *query.get(end)? != 0 {
+        end += 1 + usize::from(query[end]);
+    }
+    end += 5;
+    let address = *query.get(end - 4..end)? == [0, 1, 0, 1];
+    buf[2] = 0x84 | buf[2] & 1;
+    buf[3] = 0;
+    buf[6..HEAD].copy_from_slice(&[0, u8::from(address), 0, 0, 0, 0]);
+    if !address {
+        return Some(end);
+    }
+    // The question's name, an address, for 1 s, 4 bytes.
+    let answer = [0xc0, HEAD as u8, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, ip[0], ip[1], ip[2], ip[3]];
+    buf.get_mut(end..end + answer.len())?.copy_from_slice(&answer);
+    Some(end + answer.len())
+}
+
 /// DHCP server for the access point: client `i` gets `.(2 + i)`.
 struct Server {
     socket: SocketHandle,
+    /// Answers every name with the frame's address, so a phone that joins
+    /// opens the setup page by itself.
+    names: SocketHandle,
     ip: [u8; 4],
     leases: [Option<EthernetAddress>; LEASES],
     next: usize,
@@ -606,8 +690,14 @@ impl Server {
 
     /// Answer waiting requests; true if any reply was queued.
     fn serve(&mut self, sockets: &mut SocketSet<'static>) -> bool {
-        let mut sent = false;
         let mut buf = [0u8; 600];
+        let mut sent = false;
+        let names = sockets.get_mut::<udp::Socket>(self.names);
+        while let Ok((len, from)) = names.recv_slice(&mut buf) {
+            if let Some(len) = name_reply(&mut buf, len, self.ip) {
+                sent |= names.send_slice(&buf[..len], from.endpoint).is_ok();
+            }
+        }
         loop {
             let socket = sockets.get_mut::<udp::Socket>(self.socket);
             let Ok((len, _)) = socket.recv_slice(&mut buf) else { break };
@@ -645,7 +735,7 @@ impl Server {
                 client_identifier: None,
                 server_identifier: Some(server),
                 parameter_request_list: None,
-                dns_servers: None,
+                dns_servers: (!nak).then(|| [server].into_iter().collect()),
                 max_size: None,
                 lease_duration: (!nak).then_some(LEASE_SECS),
                 renew_duration: None,

@@ -19,6 +19,9 @@ const BODY_MAX: usize = 16 * 1024 * 1024;
 const IDLE: Duration = Duration::from_secs(20);
 const HEADER_IDLE: Duration = Duration::from_secs(4);
 
+/// What a phone that joined the frame's own network sees first.
+const SETUP_PAGE: &str = include_str!("setup.html");
+
 const PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kameno photo frame</title>
@@ -39,7 +42,7 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 <h1>Frame Wi-Fi</h1>
 <form id="w"><input id="ws" placeholder="Network name" autocomplete="off"><input id="wp" type="password" placeholder="Password">
 <input type="submit" value="Join this network"></form>
-<p>The frame restarts and joins it; if it cannot, it makes its own network again. Send an empty name to go back to its own network.</p>
+<p>The frame restarts and joins it; if it cannot, it makes its own network again. It remembers the last five networks. Send an empty name to forget them all.</p>
 <script>
 document.getElementById('w').onsubmit=async e=>{
  e.preventDefault();
@@ -118,7 +121,7 @@ picker.onchange=async()=>{
 </script></body></html>"#;
 
 /// Serve uploads forever (the network must be up).
-pub async fn run(captive: bool) {
+pub async fn run() {
     let listener = match TcpListener::bind(PORT) {
         Ok(l) => l,
         Err(e) => {
@@ -130,19 +133,19 @@ pub async fn run(captive: bool) {
     // Mobile browsers can open idle sockets and send portal probes while
     // another socket is transferring a file. File writes remain serialized.
     embassy_futures::join::join3(
-        serve_client(&listener, captive),
-        serve_client(&listener, captive),
-        serve_client(&listener, captive),
+        serve_client(&listener),
+        serve_client(&listener),
+        serve_client(&listener),
     ).await;
 }
 
-async fn serve_client(listener: &TcpListener, captive: bool) {
+async fn serve_client(listener: &TcpListener) {
     loop {
         let mut stream = listener.accept().await;
         // No overall deadline: a big file over a slow link may take minutes.
         // Stalls are caught per read (`IDLE`), which aborts the upload
         // cleanly instead of abandoning the SD writer mid-file.
-        handle(&mut stream, captive).await;
+        handle(&mut stream).await;
     }
 }
 
@@ -182,11 +185,8 @@ async fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body:
     }
 }
 
-/// Someone opened the page (or a phone that joined probed it).
-pub static USED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-
-async fn handle(stream: &mut TcpStream, captive: bool) {
-    USED.store(true, core::sync::atomic::Ordering::Relaxed);
+async fn handle(stream: &mut TcpStream) {
+    let captive = crate::wifi::ACCESS_POINT.load(core::sync::atomic::Ordering::Relaxed);
     let mut head = [0u8; HEAD_MAX];
     let mut filled = 0usize;
     // Read until the end of the headers.
@@ -215,7 +215,12 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
         .unwrap_or(0);
 
     match (method, target.split_once('?').map_or(target, |(p, _)| p)) {
-        ("GET", "/") => {
+        ("GET", "/") if captive => {
+            info!("upload: a phone opened the setup page");
+            respond(stream, "200 OK", "text/html; charset=utf-8", SETUP_PAGE.as_bytes()).await;
+        }
+        ("GET", "/wifi") => wifi_state(stream).await,
+        ("GET", "/" | "/files") => {
             info!("upload: browser requested the upload page");
             respond(stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()).await;
         }
@@ -301,6 +306,13 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
                 }
             }
         }
+        // The phone's time (Unix seconds), for a network without internet.
+        ("POST", "/time") => {
+            if let Some(unix) = param(target, "unix").and_then(|t| t.parse().ok()) {
+                crate::clock::set_if_unknown(unix);
+            }
+            respond(stream, "204 No Content", "text/plain", b"").await;
+        }
         ("POST", "/wifi") => set_wifi(stream, head.get(head_end..filled).unwrap_or(&[]), content_length).await,
         ("GET" | "HEAD", _) if captive => {
             use core::fmt::Write;
@@ -316,9 +328,26 @@ async fn handle(stream: &mut TcpStream, captive: bool) {
     }
 }
 
+/// `GET /wifi`: how joining the last network entered goes (a word, a tab,
+/// what to tell the person), then a line for each network around: 1 if it
+/// has a password, a tab, its name.
+async fn wifi_state(stream: &mut TcpStream) {
+    use core::fmt::Write;
+    let mut text = alloc::string::String::new();
+    let (word, tell) = crate::wifi::JOINING.lock(|j| j.get()).describe();
+    let _ = write!(text, "{word}\t{tell}");
+    crate::wifi::AROUND.lock(|around| {
+        for ap in around.borrow().iter() {
+            let _ = write!(text, "\n{}\t{}", u8::from(ap.auth != 0), ap.ssid());
+        }
+    });
+    respond(stream, "200 OK", "text/plain; charset=utf-8", text.as_bytes()).await;
+}
+
 /// `POST /wifi`: the body is the network name, a newline, and the
-/// password (an empty body forgets the network). Saved, then the frame
-/// restarts to join it.
+/// password (an empty body forgets all networks). Saved, then the frame
+/// joins it: at once from its own access point (`GET /wifi` tells how that
+/// goes), else after a restart.
 async fn set_wifi(stream: &mut TcpStream, early: &[u8], content_length: usize) {
     let mut body = [0u8; 128];
     let Some(room) = body.get_mut(..content_length) else {
@@ -343,8 +372,12 @@ async fn set_wifi(stream: &mut TcpStream, early: &[u8], content_length: usize) {
             return;
         }
     };
-    if crate::tasks::storage::store_blob(crate::tasks::storage::WIFI_KEY, item).await.is_err() {
+    if crate::wifi::remember(item).await.is_err() {
         respond(stream, "500 Internal Server Error", "text/plain", b"could not save it").await;
+        return;
+    }
+    if crate::wifi::join(item) {
+        respond(stream, "200 OK", "text/plain", b"saved: the frame joins it now").await;
         return;
     }
     info!("upload: Wi-Fi network saved; restarting to join it");

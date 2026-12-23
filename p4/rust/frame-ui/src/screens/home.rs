@@ -27,8 +27,9 @@ const APPS: [App; 4] = [App::Photos, App::Games, App::Recipes, App::Scores];
 pub struct Model<'a> {
     /// Under each tile's name, e.g. "7 photos".
     pub details: [&'a str; 4],
-    /// Under the title, e.g. the network.
+    /// Under the title: the network, and its light's colour.
     pub subtitle: &'a str,
+    pub light: Color,
     pub music: Music,
     pub title: &'a str,
     /// The playlist's name, and how many there are.
@@ -46,6 +47,8 @@ pub enum Target {
     Playlist,
     /// The rest of the music card: the song list.
     Music,
+    /// The line under the title.
+    Wifi,
 }
 
 const TILE_Y: i32 = 128;
@@ -75,6 +78,7 @@ fn rect(t: Target) -> Rect {
         Target::Next => button(NEXT),
         Target::Playlist => PLAYLIST,
         Target::Music => PLAYER,
+        Target::Wifi => Rect::new(24, 20, 640, 100),
     }
 }
 
@@ -102,7 +106,8 @@ fn name(app: App) -> &'static str {
 pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::background(c);
     c.text(&TITLE, 40, 70, theme::TEXT, "Kameno");
-    c.text_fit(&SMALL, 42, 102, 600, theme::MUTED, m.subtitle);
+    c.circle(50, 96, 6, m.light, 255);
+    c.text_fit(&SMALL, 66, 102, 580, if m.pressed == Some(Target::Wifi) { theme::TEXT } else { theme::MUTED }, m.subtitle);
     let settings = m.pressed == Some(Target::App(App::Settings));
     c.circle(SETTINGS.0, SETTINGS.1, 36, if settings { theme::CARD_HI } else { theme::CARD }, 255);
     icon(c, App::Settings, SETTINGS, theme::MUTED);
@@ -224,7 +229,7 @@ pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
         .map(Target::App)
         .chain([Target::PlayPause, Target::Next].into_iter().filter(|_| m.music != Music::Empty))
         .chain([Target::Playlist].into_iter().filter(|_| m.playlists > 1))
-        .chain([Target::Music])
+        .chain([Target::Music, Target::Wifi])
         .find(|&t| rect(t).contains(x, y))
 }
 
@@ -235,7 +240,8 @@ mod tests {
     fn model(music: Music) -> Model<'static> {
         Model {
             details: ["7 photos", "12 games", "5 recipes", "Board games"],
-            subtitle: "Wi-Fi: home network   10.0.0.175",
+            subtitle: "home network   10.0.0.175",
+            light: theme::ACCENT,
             music,
             title: "Clair de lune - Claude Debussy",
             playlist: "Christmas",
@@ -261,7 +267,8 @@ mod tests {
         assert_eq!(target(&m, SETTINGS.0, SETTINGS.1), Some(Target::App(App::Settings)));
         assert_eq!(target(&m, PLAY.0, PLAY.1), Some(Target::PlayPause));
         assert_eq!(target(&model(Music::Empty), PLAY.0, PLAY.1), Some(Target::Music));
-        assert_eq!(target(&m, 512, 20), None);
+        assert_eq!(target(&m, 700, 20), None);
+        assert_eq!(target(&m, 100, 96), Some(Target::Wifi));
         assert_eq!(target(&m, PLAYLIST.x + 10, PLAYLIST.y + 10), Some(Target::Playlist));
         assert_eq!(target(&Model { playlists: 1, ..m }, PLAYLIST.x + 10, PLAYLIST.y + 10), Some(Target::Music));
         assert_eq!(target(&m, PLAYER.x + 200, PLAYER.y + 40), Some(Target::Music));

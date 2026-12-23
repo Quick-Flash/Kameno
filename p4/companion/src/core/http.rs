@@ -110,17 +110,61 @@ fn download(addr: SocketAddr, what: &str, name: &str) -> Result<Vec<u8>, String>
 }
 
 /// Has the frame join Wi-Fi network `ssid` with `password` (empty: an
-/// open network; an empty `ssid` forgets the network and the frame makes
-/// its own). The frame saves it and restarts.
+/// open network; an empty `ssid` forgets all networks and the frame makes
+/// its own). From its own network the frame joins at once ([`wifi`] tells
+/// how that goes); from another it restarts first.
 pub fn set_wifi(addr: SocketAddr, ssid: &str, password: &str) -> Result<Reply, String> {
     if ssid.contains('\n') {
         return Err("The network name cannot hold a line break.".into());
     }
-    let body = format!("{ssid}\n{password}");
+    ask(addr, "POST /wifi", &format!("{ssid}\n{password}"))
+}
+
+/// How the frame's joining goes, and the networks it sees.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Around {
+    pub joining: Joining,
+    /// Strongest first; true if it asks for a password.
+    pub networks: Vec<(String, bool)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Joining {
+    /// Nothing asked, or still at it.
+    #[default]
+    Waiting,
+    Joined,
+    /// Why not, for the person.
+    Failed(String),
+}
+
+/// Asks how joining the network last given to [`set_wifi`] goes.
+pub fn wifi(addr: SocketAddr) -> Result<Around, String> {
+    let reply = ask(addr, "GET /wifi", "")?;
+    let mut lines = reply.body.lines();
+    let (word, tell) = lines.next().and_then(|l| l.split_once('\t').or(Some((l, "")))).unwrap_or_default();
+    let joining = match word {
+        _ if !reply.ok() => return Err("this frame's firmware does not list networks".into()),
+        "joined" => Joining::Joined,
+        "failed" => Joining::Failed(tell.to_string()),
+        _ => Joining::Waiting,
+    };
+    let networks = lines.filter_map(|l| l.split_once('\t')).map(|(lock, name)| (name.to_string(), lock == "1")).collect();
+    Ok(Around { joining, networks })
+}
+
+/// Tells the frame the time, which it takes if it has no internet to ask.
+pub fn tell_time(addr: SocketAddr) -> Result<Reply, String> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
+    ask(addr, &format!("POST /time?unix={}", now.as_secs()), "")
+}
+
+/// A short request (method and path) and its answer.
+fn ask(addr: SocketAddr, what: &str, body: &str) -> Result<Reply, String> {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
     let head = format!(
-        "POST /wifi HTTP/1.1\r\nHost: {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "{what} HTTP/1.1\r\nHost: {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         addr.ip(),
         body.len()
     );
@@ -162,6 +206,26 @@ mod tests {
         assert_eq!(reply.body, "saved");
         frame.join().unwrap();
         assert!(set_wifi(addr, "a\nb", "x").is_err());
+    }
+
+    #[test]
+    fn lists_the_networks() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            for body in ["idle\t\n1\tHome Sweet Home\n0\tCafe", "failed\tThe network refused the password.", "joined\tJoined."] {
+                let (mut s, _) = server.accept().unwrap();
+                let mut buf = [0u8; 512];
+                let n = s.read(&mut buf).unwrap();
+                assert!(buf[..n].starts_with(b"GET /wifi HTTP/1.1"));
+                s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+            }
+        });
+        let around = wifi(addr).unwrap();
+        assert_eq!(around, Around { joining: Joining::Waiting, networks: vec![("Home Sweet Home".into(), true), ("Cafe".into(), false)] });
+        assert_eq!(wifi(addr).unwrap().joining, Joining::Failed("The network refused the password.".into()));
+        assert_eq!(wifi(addr).unwrap().joining, Joining::Joined);
+        worker.join().unwrap();
     }
 
     #[test]

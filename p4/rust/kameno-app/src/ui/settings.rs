@@ -205,6 +205,7 @@ async fn apply(action: Action) -> Option<Mode> {
         Action::Zone(zone) => update_and_queue_clock_settings(|s| s.clock_zone = zone).await,
         Action::Done => return Some(Mode::Home),
         Action::Status => return Some(Mode::Status),
+        Action::Wifi => return Some(Mode::Wifi),
         _ => return None,
     };
     if result.is_err() {

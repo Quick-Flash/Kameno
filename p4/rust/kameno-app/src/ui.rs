@@ -16,6 +16,7 @@ mod recipes;
 mod scores;
 mod settings;
 mod status;
+mod wifi;
 
 use core::sync::atomic::Ordering::{AcqRel, Relaxed};
 
@@ -100,6 +101,8 @@ pub enum Mode {
     Recipes,
     /// The song list (`frame_ui::screens::music`).
     Music,
+    /// The network (`frame_ui::screens::wifi`).
+    Wifi,
 }
 
 /// Upright drawing on the back buffer, stored turned (see `FrameBuffer`).
@@ -171,6 +174,7 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut recipes = recipes::Screen::default();
     let mut settings = settings::Screen::default();
     let mut status = status::Screen::default();
+    let mut wifi = wifi::Screen::default();
     let mut photos = photos::Screen::new();
     let mut game = game::Screen::new();
     // The game library re-reads /ROMS each time it is opened.
@@ -229,6 +233,13 @@ async fn render(mut display: Display, spawner: Spawner) {
         if crate::games::SHOW_LIBRARY.swap(false, AcqRel) {
             mode = Mode::Library;
         }
+        // A new frame: nothing to look at yet but how to set it up.
+        if crate::wifi::NEW_FRAME.swap(false, AcqRel)
+            && matches!(mode, Mode::Photo | Mode::Status | Mode::Home)
+            && crate::photo::GALLERY.lock(|g| g.borrow().count) == 0
+        {
+            mode = Mode::Wifi;
+        }
         let next = match mode {
             Mode::Home => home.touch(&input, &mut dirty),
             Mode::Music => music.touch(&input, &mut dirty).await,
@@ -236,6 +247,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Recipes => recipes.touch(&input, &mut dirty).await,
             Mode::Settings => settings.touch(&input, &mut dirty).await,
             Mode::Status => status.touch(&input),
+            Mode::Wifi => wifi.touch(&input, &mut dirty),
             Mode::Game => game.touch(&input, &mut swallow),
             Mode::Library => library_touch(&input, &mut dirty).await,
             // Handled as it draws: a swipe moves the photo.
@@ -262,6 +274,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             home = home::Screen::default();
             settings = settings::Screen::default();
             status = status::Screen::default();
+            wifi = wifi::Screen::default();
             scores.reset();
             recipes.reset();
             photos.reset();
@@ -285,6 +298,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Recipes => recipes.frame(&mut display, now_ms, &mut dirty).await,
             Mode::Settings => settings.frame(&mut display, &mut dirty).await,
             Mode::Status => status.frame(&mut display).await,
+            Mode::Wifi => wifi.frame(&mut display, &mut dirty).await,
             Mode::Game => game.frame(&mut display).await,
             Mode::Library => library_frame(&mut display, &mut library_stale, &mut dirty).await,
             Mode::Photo => {

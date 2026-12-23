@@ -8,6 +8,7 @@ use core::fmt::Write;
 use core::sync::atomic::Ordering::Relaxed;
 
 use frame_ui::screens::home::{self, App, Target};
+use frame_ui::screens::wifi::{Link, light};
 use frame_ui::touch::Event;
 use platform::board::{Display, FrameBuffer};
 
@@ -18,8 +19,8 @@ use crate::music::{Command, command};
 #[derive(Default)]
 pub struct Screen {
     press: Option<Target>,
-    /// The player's state last drawn.
-    seen: u32,
+    /// The player's and the network's state last drawn.
+    seen: (u32, u32),
 }
 
 impl Screen {
@@ -27,7 +28,7 @@ impl Screen {
         match input.event {
             Event::Down => {
                 let (music, playlists) = crate::music::now(|n| (n.music, n.playlists));
-                let model = home::Model { details: [""; 4], subtitle: "", music, title: "", playlist: "", playlists, pressed: None };
+                let model = home::Model { details: [""; 4], subtitle: "", light: 0, music, title: "", playlist: "", playlists, pressed: None };
                 let (x, y) = input.at();
                 self.press = home::target(&model, x, y);
                 *dirty = true;
@@ -43,6 +44,7 @@ impl Screen {
                     Target::App(App::Recipes) => return Some(Mode::Recipes),
                     Target::App(App::Settings) => return Some(Mode::Settings),
                     Target::Music => return Some(Mode::Music),
+                    Target::Wifi => return Some(Mode::Wifi),
                     Target::PlayPause => command(Command::PlayPause),
                     Target::Next => command(Command::Next),
                     Target::Playlist => command(Command::NextPlaylist),
@@ -54,7 +56,7 @@ impl Screen {
     }
 
     pub async fn frame(&mut self, display: &mut Display, dirty: &mut bool) {
-        let changed = crate::music::CHANGED.load(Relaxed);
+        let changed = (crate::music::CHANGED.load(Relaxed), crate::wifi::CHANGED.load(Relaxed));
         if core::mem::take(dirty) || changed != self.seen {
             self.seen = changed;
             draw(&mut display.back_buffer(), self.press);
@@ -66,10 +68,19 @@ impl Screen {
 }
 
 fn draw(fb: &mut FrameBuffer<'_>, pressed: Option<home::Target>) {
-    let wifi = crate::wifi::STATUS.lock(|s| *s.borrow());
     let mut subtitle = Summary::new();
     super::battery::write_level(&mut subtitle);
-    let _ = subtitle.write_str(wifi.as_str());
+    let light = crate::wifi::link(|link| {
+        let _ = match *link {
+            Link::Starting => subtitle.write_str("Wi-Fi is starting"),
+            Link::Joining(ssid) => write!(subtitle, "Joining {ssid}..."),
+            Link::Connected { ssid, address } => write!(subtitle, "{ssid}   {address}"),
+            Link::Own { missed: "", .. } => subtitle.write_str("No Wi-Fi yet. Tap here to set it up"),
+            Link::Own { missed, .. } => write!(subtitle, "Not connected to {missed}. Tap for help"),
+            Link::Broken => subtitle.write_str("Wi-Fi does not work"),
+        };
+        light(link)
+    });
     let photos = crate::photo::GALLERY.lock(|g| g.borrow().count);
     let mut photo_line = Summary::new();
     match photos {
@@ -88,6 +99,7 @@ fn draw(fb: &mut FrameBuffer<'_>, pressed: Option<home::Target>) {
     let model = home::Model {
         details: [photo_line.as_str(), "Your library", "Step by step", "Board games"],
         subtitle: subtitle.as_str(),
+        light,
         music,
         title: &title,
         playlist: &playlist,

@@ -14,7 +14,7 @@ use embedded_graphics::pixelcolor::{Rgb565, RgbColor};
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
 use frame_ui::{Canvas, Rect};
-use frame_ui::clock::{STEPS, Face, Time};
+use frame_ui::clock::{Corner, STEPS, Face};
 use frame_ui::screens::overlay;
 use frame_ui::weather::Weather;
 use log::{info, warn};
@@ -66,7 +66,7 @@ pub struct Screen {
     /// then redraws only the sliders.
     buffers: [Option<(usize, Drawn)>; 3],
     /// The clock and weather last drawn.
-    clock_drawn: (Option<Time>, Option<Weather>),
+    clock_drawn: (Option<Corner>, Option<Weather>),
     clock_face: Box<Face>,
     /// Photo generation last drawn (`u32::MAX`: none yet).
     drawn_generation: u32,
@@ -108,7 +108,7 @@ impl Screen {
             controls_drawn: (false, None, 0, 0, 0),
             buffers: [None; 3],
             clock_drawn: (None, None),
-            // SAFETY: a face of zeros is `Face::EMPTY`.
+            // SAFETY: zeros are a face (see `Face::EMPTY`).
             clock_face: unsafe { Box::<Face>::new_zeroed().assume_init() },
             drawn_generation: u32::MAX,
             drawn_position: (0, false),

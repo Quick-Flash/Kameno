@@ -891,3 +891,19 @@ of what a random battle uses, lists from 11 seeds 96-99.7 % of the other 11.
 It was merged into the card's `.gba.jit` (23,770 blocks; only that card has
 it). A trainer battle on the frame, 500 frames from the swirl on: late frames
 4 -> 2, slowest 20.7 -> 18.8 ms, no sound gap with either list.
+
+## No more restarts away from home; phone setup (2026-12-22)
+
+The frame restarted by itself, in the middle of games: 45 s after the start
+when its network was not there, and every 10 minutes after that to look for
+it (seen in a log at 602 s: "nobody joined; restarting to try the network
+again"). It now changes between station and access point in place
+(`net::change_role`: listening sockets stay, connections end) and tries the
+known networks from the access point, which the C6 allows (AP and station at
+once).
+Setup from a phone: the access point answers DNS, so phones open the setup
+page by themselves; the page lists the networks around and tells whether the
+password was right; a QR code on the frame's Wi-Fi screen joins its network;
+five networks are remembered instead of one; networks without a password work.
+Home, the Wi-Fi screen and the clock's corner say whether the frame is
+connected. A phone sets the clock when there is no internet.
