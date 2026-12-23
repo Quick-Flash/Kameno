@@ -233,7 +233,8 @@ fn with_model<R>(state: &State, use_model: impl FnOnce(&Model<'_>) -> R) -> R {
         .zip(&mut names)
         .zip(games.skip(state.scroll))
     {
-        *name = display_name(game, buffer);
+        let file = game.name.get(..usize::from(game.name_len)).unwrap_or(&[]);
+        *name = library::title(file, buffer);
         shown += 1;
     }
     let message = if state.starting.is_some() {
@@ -257,24 +258,6 @@ fn with_model<R>(state: &State, use_model: impl FnOnce(&Model<'_>) -> R) -> R {
 
 pub fn draw(canvas: &mut Canvas<'_>) {
     with_model(&library().state, |model| library::draw(canvas, model));
-}
-
-/// The name without its extension, at most 60 characters.
-fn display_name<'a>(e: &Entry, buf: &'a mut [u8; 64]) -> &'a str {
-    let name = e.name.get(..usize::from(e.name_len)).unwrap_or(&[]);
-    let stem = name
-        .iter()
-        .rposition(|&c| c == b'.')
-        .map_or(name, |dot| name.get(..dot).unwrap_or(name));
-    let n = stem.len().min(60);
-    for (d, &c) in buf.iter_mut().zip(stem.iter().take(n)) {
-        *d = if c.is_ascii_graphic() || c == b' ' {
-            if c == b'_' { b' ' } else { c }
-        } else {
-            b'?'
-        };
-    }
-    core::str::from_utf8(buf.get(..n).unwrap_or(&[])).unwrap_or("?")
 }
 
 pub async fn tap(x: i32, y: i32) -> Action {

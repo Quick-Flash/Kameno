@@ -232,8 +232,71 @@ pub fn hit(m: &Model<'_>, x: i32, y: i32) -> Option<Action> {
     })
 }
 
+/// The title of a game file, at most 60 characters: without extension,
+/// region and version (`_USA_`, `(V1.1)`) or a cart's revision (`-3`), and
+/// with capitals.
+pub fn title<'a>(file: &[u8], buf: &'a mut [u8; 64]) -> &'a str {
+    let ends = |ext: &[u8]| file.len() > ext.len() && file[file.len() - ext.len()..].eq_ignore_ascii_case(ext);
+    let cart = [&b".p8.png"[..], b".p8"].into_iter().find(|ext| ends(ext));
+    let mut stem = match cart {
+        Some(ext) => &file[..file.len() - ext.len()],
+        None => file.iter().rposition(|&c| c == b'.').map_or(file, |dot| &file[..dot]),
+    };
+    if cart.is_some()
+        && let Some(dash) = stem.iter().rposition(|&c| c == b'-').filter(|&at| at > 0)
+        && stem.len() > dash + 1
+        && stem[dash + 1..].iter().all(u8::is_ascii_digit)
+    {
+        stem = &stem[..dash];
+    }
+    // Uploads turn the brackets of a tag into `_`.
+    if let Some(tag) = stem.windows(2).position(|w| w[0] == b' ' && matches!(w[1], b'_' | b'(' | b'[')).filter(|&at| at > 0) {
+        stem = &stem[..tag];
+    }
+    let n = stem.len().min(60);
+    for (d, &c) in buf.iter_mut().zip(&stem[..n]) {
+        *d = match c {
+            b'_' => b' ',
+            c if c.is_ascii_graphic() || c == b' ' => c,
+            _ => b'?',
+        };
+    }
+    for (i, word) in buf[..n].split_mut(|&c| c == b' ').enumerate() {
+        match &*word {
+            b"rpg" => word.make_ascii_uppercase(),
+            b"a" | b"an" | b"and" | b"in" | b"of" | b"on" | b"the" | b"to" if i > 0 => {}
+            _ => {
+                if let Some(first) = word.first_mut() {
+                    first.make_ascii_uppercase();
+                }
+            }
+        }
+    }
+    core::str::from_utf8(&buf[..n]).unwrap_or("?")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn titles_are_names() {
+        for (file, title) in [
+            ("soulbound_recursed-3.p8.png", "Soulbound Recursed"),
+            ("celeste_classic_2-5.p8.png", "Celeste Classic 2"),
+            ("puzzles_of_the_paladin.p8.png", "Puzzles of the Paladin"),
+            ("king_bullet_hell_rpg.P8", "King Bullet Hell RPG"),
+            ("the_x-12a.p8", "The X-12a"),
+            ("2048.p8.png", "2048"),
+            ("-3.p8", "-3"),
+            ("Pokemon - Emerald Version _USA_ Europe_.gba", "Pokemon - Emerald Version"),
+            ("Pokemon - Crystal Version _V1.1_.gbc", "Pokemon - Crystal Version"),
+            ("Super Mario Bros. 3 (USA).nes", "Super Mario Bros. 3"),
+            ("caf\u{e9}-2.gb", "Caf??-2"),
+            ("", ""),
+        ] {
+            assert_eq!(super::title(file.as_bytes(), &mut [0; 64]), title);
+        }
+    }
+
     use super::*;
 
     const NAMES: [&str; 10] = [
