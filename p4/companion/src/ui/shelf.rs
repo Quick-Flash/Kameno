@@ -11,6 +11,7 @@
 use zgui::prelude::*;
 use zgui_ui::prelude::*;
 
+use super::choice::{self, Choice, ChoiceRowProps};
 use super::games::{size_text, title};
 use super::platform::{self, Picked};
 use super::{State, in_background};
@@ -92,15 +93,20 @@ pub struct Shelf {
     steps: RwSignal<String>,
     /// Recipes: the pictures in the folder (`<recipe>.jpg`, `<recipe>_2.jpg`).
     pictures: RwSignal<Vec<String>>,
-    /// Music: the playlist files, the one being changed, and its songs.
+    /// Music: the playlists to send to (folders and playlist files), the
+    /// files, the one being changed, and its songs.
+    places: RwSignal<Vec<String>>,
     playlists: RwSignal<Vec<String>>,
     playlist: RwSignal<Option<String>>,
     members: RwSignal<Vec<String>>,
+    /// The playlist sent songs go in.
+    into: Choice,
 }
 
 impl Shelf {
     pub(super) fn new(spec: &'static Spec) -> Self {
         let text = || RwSignal::new(String::new());
+        let places = RwSignal::new(Vec::new());
         Shelf {
             spec,
             tracks: RwSignal::new(None),
@@ -113,9 +119,11 @@ impl Shelf {
             ingredients: text(),
             steps: text(),
             pictures: RwSignal::new(Vec::new()),
+            places,
             playlists: RwSignal::new(Vec::new()),
             playlist: RwSignal::new(None),
             members: RwSignal::new(Vec::new()),
+            into: Choice::new(places, list::PLAYLIST),
         }
     }
 
@@ -124,6 +132,7 @@ impl Shelf {
         self.status.set(String::new());
         self.editing.set(None);
         self.playlist.set(None);
+        self.into.forget();
     }
 
     /// Open the editor on `r`, the frame's file `name` ("" for a new one).
@@ -151,12 +160,16 @@ fn check(spec: &Spec, name: &str, bytes: &[u8]) -> Result<(), String> {
 pub fn refresh(m: Shelf, frame: Frame) {
     let spec = m.spec;
     in_background(
-        move || Link::connect(frame.protocol()).and_then(|mut link| link.list(spec.folder)),
+        move || Link::connect(frame.protocol()).and_then(|mut link| match spec.kind {
+            FileKind::Music => link.list_all(spec.folder),
+            _ => Ok((link.list(spec.folder)?, Vec::new())),
+        }),
         move |result| match result {
-            Ok(files) => {
+            Ok((files, folders)) => {
                 let named = |keep: &dyn Fn(&str) -> bool| files.iter().filter(|f| keep(&f.name)).map(|f| f.name.clone()).collect::<Vec<_>>();
                 m.pictures.set(named(&|n| FileKind::of(n) == Some(FileKind::Photo)));
-                m.playlists.set(named(&|n| list::is(n, list::PLAYLIST)));
+                m.playlists.set(named(&|n| list::is(n, list::PLAYLIST) && !n.contains('/')));
+                m.places.set(folders.into_iter().chain(m.playlists.get_untracked()).collect());
                 let mut tracks: Vec<_> = files.into_iter().filter(|f| FileKind::of(&f.name) == Some(spec.kind)).collect();
                 tracks.sort_by_key(|f| f.name.to_ascii_lowercase());
                 m.tracks.set(Some(tracks));
@@ -166,6 +179,7 @@ pub fn refresh(m: Shelf, frame: Frame) {
                 m.tracks.set(Some(Vec::new()));
                 m.pictures.set(Vec::new());
                 m.playlists.set(Vec::new());
+                m.places.set(Vec::new());
             }
         },
     );
@@ -173,12 +187,18 @@ pub fn refresh(m: Shelf, frame: Frame) {
 
 fn send(s: State, m: Shelf, frame: Frame, files: Vec<Picked>) {
     let spec = m.spec;
+    let into = match m.into.file() {
+        Ok(into) => into,
+        Err(e) => return m.status.set(e),
+    };
+    let folder = m.into.folder(&into);
     let total = files.len();
     s.sending.set(true);
     m.progress.set(Some(0.0));
     let ui = ui();
     std::thread::spawn(move || {
         let mut failures = Vec::new();
+        let mut names = Vec::new();
         for (n, file) in files.into_iter().enumerate() {
             let name = file.name.clone();
             ui.post({
@@ -188,24 +208,33 @@ fn send(s: State, m: Shelf, frame: Frame, files: Vec<Picked>) {
             let progress_ui = ui.clone();
             let size = file.bytes.len().max(1) as f64;
             let result = check(spec, &name, &file.bytes).and_then(|()| {
-                let reply = http::upload(frame.http(), "", &name, &file.bytes, move |done| {
+                let reply = http::upload(frame.http(), &folder, &name, &file.bytes, move |done| {
                     let part = (n as f64 + done as f64 / size) / total as f64;
                     progress_ui.post(move || m.progress.set(Some(part)));
                 })?;
                 if reply.ok() { Ok(()) } else { Err(reply.body) }
             });
-            if let Err(e) = result {
-                failures.push(format!("{name}: {e}"));
+            match result {
+                Ok(()) => names.push(name),
+                Err(e) => failures.push(format!("{name}: {e}")),
             }
         }
+        let put = choice::put(m.into, frame, spec.folder, &into, &names);
         ui.post(move || {
             s.sending.set(false);
             m.progress.set(None);
-            m.status.set(match (total - failures.len(), failures.is_empty()) {
-                (1, true) => format!("Sent the {}.", spec.one),
-                (n, true) => format!("Sent {n} {}.", spec.many),
-                (_, false) => failures.join("\n"),
+            m.status.set(match (names.len(), failures.is_empty()) {
+                (1, true) => format!("Sent the {}.{put}", spec.one),
+                (n, true) => format!("Sent {n} {}.{put}", spec.many),
+                (_, false) => format!("{}{put}", failures.join("\n")),
             });
+            if let (Some((file, _)), false) = (into, names.is_empty()) {
+                // Being changed: its switches need the new songs.
+                if m.playlist.get_untracked().as_ref() == Some(&file) {
+                    open_playlist(s, m, frame, file.clone());
+                }
+                m.into.made(file);
+            }
             refresh(m, frame);
         });
     });
@@ -647,6 +676,9 @@ pub fn ShelfTab(m: Shelf) -> impl IntoView {
                         }
                         if move || !m.status.get().is_empty() {
                             text(class = "muted") {{move || m.status.get()}}
+                        }
+                        if move || spec.kind == FileKind::Music {
+                            ChoiceRow(choice = m.into, none = "No playlist", label = "New playlist", example = "Or type a new playlist")
                         }
                         Button(class = "wide", disabled = Signal::derive_local(move || s.sending.get()), on:click = choose) {{spec.choose}}
                     }

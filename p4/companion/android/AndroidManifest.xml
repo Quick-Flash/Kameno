@@ -13,10 +13,17 @@
   <uses-feature android:name="android.hardware.wifi" android:required="false" />
   <application android:label="Kameno" android:hasCode="true" android:debuggable="true" android:allowBackup="false"
       android:theme="@android:style/Theme.Material.NoActionBar" android:enableOnBackInvokedCallback="true">
-    <activity android:name="dev.zgui.android.ZguiActivity" android:exported="true" android:launchMode="singleTop" android:resizeableActivity="true"
+    <activity android:name="dev.zgui.android.ZguiActivity" android:exported="true" android:launchMode="singleTask" android:resizeableActivity="true"
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
       <meta-data android:name="android.app.lib_name" android:value="kameno_companion" />
       <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+      <!-- Pictures shared from the gallery. -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="image/*" />
+      </intent-filter>
     </activity>
     <provider android:name="dev.zgui.android.ZguiFiles" android:authorities="dev.kameno.companion.zgui.files" android:exported="false" android:grantUriPermissions="true" />
   </application>

@@ -131,6 +131,27 @@ async fn touch_or_tick() {
     let _ = with_timeout(Duration::from_millis(16), TOUCH_CHANGED.wait()).await;
 }
 
+/// How long a screen may stand unused before the photos come back, ms
+/// (`None`: it stays).
+fn stays_for(mode: Mode, recipes: &recipes::Screen) -> Option<u32> {
+    // Who starts in the status screen does not want the photos.
+    if crate::tasks::storage::read_cached(|c| c.hardware_settings.start_in_photos) == 0
+        || crate::photo::GALLERY.lock(|g| g.borrow().count) == 0
+    {
+        return None;
+    }
+    let minutes = match mode {
+        Mode::Home | Mode::Library | Mode::Music | Mode::Settings | Mode::Status => 5,
+        // It is saved, and waits.
+        Mode::Game => 15,
+        Mode::Recipes if recipes.browsing() => 5,
+        Mode::Wifi if crate::wifi::link(|l| matches!(l, frame_ui::screens::wifi::Link::Connected { .. })) => 5,
+        // Someone cooks, plays a board game, or sets the frame up.
+        Mode::Recipes | Mode::Scores | Mode::Wifi | Mode::Photo => return None,
+    };
+    Some(minutes * 60_000)
+}
+
 /// The fingers on the panel this time round.
 struct Input {
     now_ms: u32,
@@ -187,6 +208,8 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut finger = Finger::new();
     let mut battery = battery::Watch::new();
     let mut applied_brightness = None;
+    // When a finger, the controller or another screen was there last.
+    let mut used_ms = 0;
 
     loop {
         let now_ms = (platform::now_us() / 1000) as u32;
@@ -264,6 +287,12 @@ async fn render(mut display: Display, spawner: Spawner) {
         if crate::controller::MODE_REQUEST.swap(false, AcqRel) && mode != Mode::Settings {
             // Out of the game, or back to it.
             mode = if mode != Mode::Game && crate::games::running_system().is_some() { Mode::Game } else { Mode::Library };
+        }
+        if input.held() || swallow || mode != shown || crate::controller::held() {
+            used_ms = now_ms;
+        } else if stays_for(mode, &recipes).is_some_and(|ms| now_ms.wrapping_sub(used_ms) > ms) {
+            info!("render: {:?} unused, back to the photos", mode);
+            mode = Mode::Photo;
         }
         game.press(&input, mode == Mode::Game && !swallow);
 

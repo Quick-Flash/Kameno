@@ -24,6 +24,13 @@ pub static MODE_REQUEST: AtomicBool = AtomicBool::new(false);
 /// Set while something is held; the game screen consumes it.
 pub static USED: AtomicBool = AtomicBool::new(false);
 
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Something is held on the controller.
+pub fn held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
 /// The [`MapTable`] in flash, beside `storage::WIFI_KEY`.
 const MAPS_KEY: u16 = 0xF1F3;
 const _: () = assert!(MapTable::SIZE <= storage::WIFI_MAX);
@@ -63,6 +70,7 @@ pub async fn run() {
         crate::gameboy::JOYPAD.store(!(keys as u8), Ordering::Relaxed);
         crate::nes::BUTTONS.store(crate::nes::buttons_from(a, b, select, start, up, down, left, right), Ordering::Relaxed);
         crate::gba::BUTTONS.store(keys, Ordering::Relaxed);
+        HELD.store(held != 0, Ordering::Relaxed);
         if held != 0 {
             USED.store(true, Ordering::Relaxed);
         }

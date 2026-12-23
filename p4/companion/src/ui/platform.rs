@@ -19,7 +19,7 @@ pub struct Handle(#[cfg(target_os = "android")] #[allow(dead_code)] zgui::app::a
 mod imp {
     use super::*;
     use std::io::Read;
-    use zgui::app::android::{document, system};
+    use zgui::app::android::{document, intent, system};
 
     pub fn join_hotspot(report: impl Fn(Result<bool, String>) + Send + Sync + 'static) {
         let report = std::sync::Arc::new(report);
@@ -48,18 +48,27 @@ mod imp {
         system::network().ok().flatten().is_some_and(|n| n.vpn)
     }
 
+    fn read(mut d: document::Document) -> Result<Picked, String> {
+        let mut bytes = Vec::new();
+        d.file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(Picked { name: d.name, bytes })
+    }
+
+    /// Pictures shared to this app, also those that started it.
+    pub fn on_shared(got: impl Fn(Result<Vec<Picked>, String>) + Send + Sync + 'static) {
+        let got = std::sync::Arc::new(got);
+        intent::on_intent(move |intent| {
+            if intent.streams.is_empty() {
+                return;
+            }
+            let got = got.clone();
+            std::thread::spawn(move || got(intent.streams.iter().map(|uri| read(document::shared(uri)?)).collect()));
+        });
+    }
+
     pub fn pick(mime: &str, done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
         let asked = document::open_many(mime, move |result| {
-            done(result.and_then(|docs| {
-                docs.unwrap_or_default()
-                    .into_iter()
-                    .map(|mut d| {
-                        let mut bytes = Vec::new();
-                        d.file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-                        Ok(Picked { name: d.name, bytes })
-                    })
-                    .collect()
-            }));
+            done(result.and_then(|docs| docs.unwrap_or_default().into_iter().map(read).collect()));
         });
         if let Err(e) = asked {
             tracing::warn!("file picker failed: {e}");
@@ -79,6 +88,8 @@ mod imp {
         done(Err("the file picker needs the Android app".into()));
     }
 
+    pub fn on_shared(_got: impl Fn(Result<Vec<Picked>, String>) + Send + Sync + 'static) {}
+
     pub fn vpn_active() -> bool {
         false
     }
@@ -92,7 +103,7 @@ mod imp {
     }
 }
 
-pub use imp::{cache_dir, data_dir, join_hotspot, pick, vpn_active};
+pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, pick, vpn_active};
 
 static WIFI: std::sync::Mutex<Option<Handle>> = std::sync::Mutex::new(None);
 

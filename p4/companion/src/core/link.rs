@@ -19,6 +19,8 @@ use kameno_protocol::frame::{CobsDecoder, Frame, MAX_FRAME_SIZE, MAX_PAYLOAD_SIZ
 use kameno_protocol::messages::{HelloInfo, MessageType};
 use kameno_settings_model::Entry;
 
+use super::list;
+
 /// A frame received, owned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
@@ -166,7 +168,26 @@ impl Link {
     /// The files (not folders) in `dir`, such as `PHOTOS`, sorted by name.
     /// A missing folder is an empty one.
     pub fn list(&mut self, dir: &str) -> Result<Vec<FileInfo>, String> {
+        Ok(self.entries(dir)?.0)
+    }
+
+    /// The files in `dir` and in the folders there (named `folder/file`),
+    /// and those folders: albums or playlists.
+    pub fn list_all(&mut self, dir: &str) -> Result<(Vec<FileInfo>, Vec<String>), String> {
+        let (mut files, mut folders) = self.entries(dir)?;
+        folders.retain(|f| list::is_folder(f));
+        for folder in &folders {
+            for file in self.list(&format!("{dir}/{folder}"))? {
+                files.push(FileInfo { name: format!("{folder}/{}", file.name), ..file });
+            }
+        }
+        Ok((files, folders))
+    }
+
+    /// The files in `dir` and its folders, sorted by name.
+    fn entries(&mut self, dir: &str) -> Result<(Vec<FileInfo>, Vec<String>), String> {
         let mut files = Vec::new();
+        let mut folders = Vec::new();
         let mut start_index = 0;
         loop {
             let mut buf = [0u8; MAX_PAYLOAD_SIZE];
@@ -174,15 +195,18 @@ impl Link {
             let replies = match self.request(MessageType::FileListReq, &buf[..n], |t| t == MessageType::FileListDone as u8) {
                 Ok(replies) => replies,
                 // The frame answers FileNotFound for a folder it has not made yet.
-                Err(_) if files.is_empty() && start_index == 0 => return Ok(Vec::new()),
+                Err(_) if files.is_empty() && start_index == 0 => return Ok((Vec::new(), Vec::new())),
                 Err(e) => return Err(e),
             };
             let mut more = None;
             for r in &replies {
                 if r.msg_type == MessageType::FileEntry as u8 {
                     let e: FileEntryBody = decode_body(&r.payload).ok_or("unreadable file entry")?;
-                    if !e.is_dir {
-                        files.push(FileInfo { name: String::from_utf8_lossy(e.name).into_owned(), size: e.size });
+                    let name = String::from_utf8_lossy(e.name).into_owned();
+                    if e.is_dir {
+                        folders.push(name);
+                    } else {
+                        files.push(FileInfo { name, size: e.size });
                     }
                 } else if r.msg_type == MessageType::FileListDone as u8 {
                     let done: FileListDoneBody = decode_body(&r.payload).ok_or("unreadable file list")?;
@@ -195,7 +219,8 @@ impl Link {
             }
         }
         files.sort_by_key(|f| f.name.to_lowercase());
-        Ok(files)
+        folders.sort_by_key(|f| f.to_lowercase());
+        Ok((files, folders))
     }
 
     /// Deletes `path`, such as `PHOTOS/beach.jpg`.
@@ -320,6 +345,10 @@ pub(super) mod tests {
         let mut link = Link::connect(fake_frame()).unwrap();
         let names: Vec<_> = link.list("PHOTOS").unwrap().into_iter().map(|f| f.name).collect();
         assert_eq!(names, ["A.jpg", "b.jpg"]);
+        let (files, folders) = link.list_all("PHOTOS").unwrap();
+        let names: Vec<_> = files.into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["A.jpg", "b.jpg", "SUB/A.jpg", "SUB/b.jpg"]);
+        assert_eq!(folders, ["SUB"]);
         assert!(link.delete("PHOTOS/b.jpg").is_ok());
         assert!(link.delete("PHOTOS/c.jpg").is_err());
     }

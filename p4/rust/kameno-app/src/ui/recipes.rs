@@ -28,6 +28,11 @@ impl Screen {
         self.cook.get_or_insert_with(crate::recipes::new)
     }
 
+    /// No recipe is open or being written.
+    pub fn browsing(&self) -> bool {
+        self.cook.as_ref().is_none_or(|cook| cook.book.browsing())
+    }
+
     /// Another screen comes up, or this one does.
     pub fn reset(&mut self) {
         self.press = None;

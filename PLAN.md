@@ -124,7 +124,6 @@ Ways to keep token use down:
       e8:f6:0a:ec:20:68) take no DCS command over DSI. The picture is turned
       in software, so nothing depends on it. What was tried and what is
       left to try: `docs/plan-done.md`, step 16.
-- [ ] Companion app: choose the album or playlist when sending.
 
 ### For the user
 
@@ -132,20 +131,19 @@ In `HUMAN-QUEUE.md`.
 
 ### Later, roughly by value
 
-1. Return to the photos after a while without a touch.
-2. Dim the screen at night (the clock is there: `kameno-app/src/clock.rs`).
-3. Keep the score keeper's game across a power cut.
-4. A code shown on the frame before `POST /wifi` is accepted: today any
+1. Dim the screen at night (the clock is there: `kameno-app/src/clock.rs`).
+2. Keep the score keeper's game across a power cut.
+3. A code shown on the frame before `POST /wifi` is accepted: today any
    device on the network can change the frame's Wi-Fi.
-5. Battery: tell USB-only (no cell) and charging apart from a full cell,
+4. Battery: tell USB-only (no cell) and charging apart from a full cell,
    e.g. a reading that stays over 4.15 V and never drops; show a plug
    instead of "100%".
-6. The frame checks GitHub for updates itself (HTTPS on the device).
-7. esp-hal: on chip v3 `set_pad_hold` writes the v1 HP_SYS registers (lost
+5. The frame checks GitHub for updates itself (HTTPS on the device).
+6. esp-hal: on chip v3 `set_pad_hold` writes the v1 HP_SYS registers (lost
    in deep sleep); fix it in `vendor/esp-hal` (LP_SYS `pad_rtc_hold_ctrl`)
    and report upstream. `platform::battery` works around it.
-8. Port the no-panic prover to RISC-V so it covers the whole firmware.
-9. A Rust bootloader, in place of ESP-IDF's.
+7. Port the no-panic prover to RISC-V so it covers the whole firmware.
+8. A Rust bootloader, in place of ESP-IDF's.
 
 ## Sources
 

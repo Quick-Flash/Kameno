@@ -16,6 +16,8 @@ frame:
   editor (turned upright from EXIF, drag and pinch to choose the crop,
   turn, or show the whole photo over a blurred copy; "Send all" uses the
   automatic placement) and sent as a baseline JPEG,
+  into an album if you choose one; pictures shared from the phone's gallery
+  arrive here too,
   Game Boy/NES ROMs, and signed firmware (`kameno-update.bin`, checked
   with the frame's own `app-image` code before sending; the frame installs
   it and restarts).

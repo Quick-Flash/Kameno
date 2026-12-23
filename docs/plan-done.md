@@ -939,3 +939,15 @@ fields through a function (`return self.base[i]`) and compare tables that
 have a metatable, and translated code left for the interpreter each time.
 It now does both itself (`Function::delegate`, `Keys::eq_at`): 13 ms. The
 other seven levels take 4-9 ms; a level's start takes 35-90 ms once.
+
+## Usability (2026-12-23)
+
+- The photos come back by themselves: after 5 minutes unused in a menu, 15
+  in a game (which is saved and waits). Not from an open recipe, the score
+  keeper, or the Wi-Fi screen of a frame that is not connected, and not when
+  "Start in" is Status (`stays_for` in `kameno-app/src/ui.rs`).
+- App: pictures shared from the gallery wait in the Photos tab. Photos and
+  songs can go in an album or playlist, or a new one, as they are sent
+  (`ui/choice.rs`).
+- App: photos and songs in folders are listed too (it said "No photos yet"
+  with 36 of them in two albums). `GET /photo?name=` takes `folder/file`.

@@ -29,6 +29,15 @@ pub fn text(paths: &[String]) -> String {
     paths.iter().map(|p| format!("{p}\n")).collect()
 }
 
+/// `paths` with `names` at its end, or without them (case ignored).
+pub fn changed(mut paths: Vec<String>, names: &[String], add: bool) -> Vec<String> {
+    paths.retain(|path| !names.iter().any(|n| n.eq_ignore_ascii_case(path)));
+    if add {
+        paths.extend(names.iter().cloned());
+    }
+    paths
+}
+
 /// The file for a list called `name`: letters, digits, spaces and `-_`
 /// kept, cut to fit the frame, then `ext`. `None` when nothing is left.
 pub fn file_name(name: &str, ext: &str) -> Option<String> {
@@ -47,6 +56,16 @@ pub fn is(file: &str, ext: &str) -> bool {
     file.len() > ext.len() && file.get(file.len() - ext.len()..).is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
+/// Whether the frame takes the folder `name` as an album or playlist
+/// (`Folder::from_name` in `kameno-app`'s `files`).
+pub fn is_folder(name: &str) -> bool {
+    name.len() <= NAME_MAX
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.'))
+        && !name.starts_with(['.', ' '])
+        && !name.ends_with(['.', ' '])
+        && !name.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +78,14 @@ mod tests {
     }
 
     #[test]
+    fn puts_in_and_takes_out() {
+        let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let old = list(&["A.jpg", "b.jpg"]);
+        assert_eq!(changed(old.clone(), &list(&["a.JPG", "c.jpg"]), true), ["b.jpg", "a.JPG", "c.jpg"]);
+        assert_eq!(changed(old, &list(&["B.jpg"]), false), ["A.jpg"]);
+    }
+
+    #[test]
     fn names() {
         assert_eq!(file_name(" Kids & dogs! ", ALBUM).as_deref(), Some("Kids  dogs.album"));
         assert_eq!(file_name("A very long playlist name that goes on", PLAYLIST).as_deref(), Some("A very long playlist name th.m3u"));
@@ -66,5 +93,6 @@ mod tests {
         assert_eq!(title("Kids.album"), "Kids");
         assert!(is("Road trip.M3U", PLAYLIST));
         assert!(!is(".m3u", PLAYLIST));
+        assert!(is_folder("Temples 2025") && !is_folder("..") && !is_folder(""));
     }
 }

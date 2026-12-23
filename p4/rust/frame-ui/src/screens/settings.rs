@@ -182,7 +182,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     }
     c.text_centered(&LABEL, Rect::new(step.x + 76, step.y, step.w - 152, step.h), theme::TEXT, duration(&mut buf, m.slide_seconds));
 
-    widgets::setting_label(c, row(3), "Start in", "After power-on");
+    widgets::setting_label(c, row(3), "Start in", "And go back to when unused");
     widgets::segments(c, widgets::setting_control(row(3), 340), &["Photos", "Status"], if m.start_in_photos { 0 } else { 1 });
 
     widgets::setting_label(c, row(4), "GBA picture", "Under the controls, or between");

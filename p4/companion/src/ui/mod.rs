@@ -6,6 +6,7 @@
 //! settings. Network work runs on worker threads and posts results back to
 //! the UI thread (`ui().post`).
 
+mod choice;
 pub mod games;
 pub mod shelf;
 pub mod photos;
@@ -758,6 +759,13 @@ pub fn App() -> impl IntoView {
     if let Some(ip) = std::fs::read_to_string(last_frame_file()).ok().and_then(|line| line.trim().parse().ok()) {
         remember(s, ip);
     }
+    let ui = ui();
+    platform::on_shared(move |shared| {
+        ui.post(move || {
+            s.tab.set("photos".into());
+            photos::shared(s.photos, shared);
+        })
+    });
     keep_connected(s, 0);
     let mut round = 0;
     let rounds = set_interval(ROUND, move || {

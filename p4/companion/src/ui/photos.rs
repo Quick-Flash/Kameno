@@ -23,6 +23,7 @@ use image::DynamicImage;
 use zgui::prelude::*;
 use zgui_ui::prelude::*;
 
+use super::choice::{self, Choice, ChoiceRowProps};
 use super::platform::{self, Picked};
 use super::{State, in_background};
 use crate::core::link::{FileInfo, Link};
@@ -35,7 +36,7 @@ const VIEW_H: f32 = VIEW_W * photo::SCREEN_H as f32 / photo::SCREEN_W as f32;
 const PREVIEW: u32 = 1200;
 /// Side of a strip thumbnail, px.
 const THUMB: u32 = 160;
-/// The frame's photo folder.
+/// The frame's photo folder. Those in folders there are `folder/photo.jpg`.
 const FOLDER: &str = "PHOTOS";
 
 /// One picked photo.
@@ -87,14 +88,18 @@ pub struct Photos {
     frame_status: RwSignal<String>,
     /// Changes when a frame photo's thumbnail arrives.
     thumbs: RwSignal<u64>,
-    /// The album files, the one shown, and its photos.
+    /// The albums (folders and album files), the one shown, and, for a
+    /// file, its photos.
     albums: RwSignal<Vec<String>>,
     album: RwSignal<Option<String>>,
     members: RwSignal<Vec<String>>,
+    /// The album sent photos go in.
+    into: Choice,
 }
 
 impl Photos {
     pub(super) fn new() -> Self {
+        let albums = RwSignal::new(Vec::new());
         Photos {
             items: RwSignal::new(Vec::new()),
             selected: RwSignal::new(None),
@@ -106,9 +111,10 @@ impl Photos {
             marked: RwSignal::new(Vec::new()),
             frame_status: RwSignal::new(String::new()),
             thumbs: RwSignal::new(0),
-            albums: RwSignal::new(Vec::new()),
+            albums,
             album: RwSignal::new(None),
             members: RwSignal::new(Vec::new()),
+            into: Choice::new(albums, list::ALBUM),
         }
     }
 
@@ -119,6 +125,7 @@ impl Photos {
         self.marked.set(Vec::new());
         self.frame_status.set(String::new());
         self.album.set(None);
+        self.into.forget();
     }
 }
 
@@ -315,6 +322,11 @@ fn send_all(s: State, p: Photos, frame: Frame) {
     if items.is_empty() {
         return;
     }
+    let into = match p.into.file() {
+        Ok(into) => into,
+        Err(e) => return p.status.set(e),
+    };
+    let folder = p.into.folder(&into);
     let total = items.len();
     s.sending.set(true);
     p.progress.set(Some(0.0));
@@ -322,14 +334,14 @@ fn send_all(s: State, p: Photos, frame: Frame) {
     p.items.update(|items| items.iter_mut().for_each(|i| i.error = None));
     let ui = ui();
     std::thread::spawn(move || {
-        let mut sent = 0;
+        let mut names = Vec::new();
         for (n, item) in items.into_iter().enumerate() {
             let progress_ui = ui.clone();
-            let result = send_one(frame, &item, move |part| {
+            let result = send_one(frame, &folder, &item, move |part| {
                 let done = (n as f64 + part) / total as f64;
                 progress_ui.post(move || p.progress.set(Some(done)));
             });
-            sent += usize::from(result.is_ok());
+            let result = result.map(|name| names.push(name));
             let id = item.id;
             ui.post(move || {
                 match result {
@@ -345,21 +357,29 @@ fn send_all(s: State, p: Photos, frame: Frame) {
                 }
             });
         }
+        let put = choice::put(p.into, frame, FOLDER, &into, &names);
         ui.post(move || {
             s.sending.set(false);
             p.progress.set(None);
-            p.status.set(match (sent, total - sent) {
-                (1, 0) => "Sent the photo.".into(),
-                (n, 0) => format!("Sent {n} photos."),
-                (n, _) => format!("Sent {n} of {total}. Tap a photo marked ! to see why it failed."),
+            p.status.set(match (names.len(), total - names.len()) {
+                (1, 0) => format!("Sent the photo.{put}"),
+                (n, 0) => format!("Sent {n} photos.{put}"),
+                (n, _) => format!("Sent {n} of {total}.{put} Tap a photo marked ! to see why it failed."),
             });
+            if let (Some((file, _)), false) = (into, names.is_empty()) {
+                if p.album.get_untracked().as_ref() == Some(&file) {
+                    show_album(s, p, frame, Some(file.clone()));
+                }
+                p.into.made(file);
+            }
             refresh(p, frame);
         });
     });
 }
 
-/// Render, encode and upload one photo; keep a thumbnail of what the frame got.
-fn send_one(frame: Frame, item: &Item, progress: impl Fn(f64) + 'static) -> Result<(), String> {
+/// Render, encode and upload one photo into `folder`; keep a thumbnail of what the frame
+/// got. Returns its name there.
+fn send_one(frame: Frame, folder: &str, item: &Item, progress: impl Fn(f64) + 'static) -> Result<String, String> {
     let picked = &item.picked;
     let full = match CURRENT.lock().ok().and_then(|c| c.as_ref().filter(|c| c.id == item.id).map(|c| Arc::clone(&c.full))) {
         Some(full) => full,
@@ -369,16 +389,16 @@ fn send_one(frame: Frame, item: &Item, progress: impl Fn(f64) + 'static) -> Resu
     let picture = photo::render(&full, &crop);
     let (send_name, jpeg) = photo::encode(&picked.name, &picture)?;
     let size = jpeg.len().max(1) as f64;
-    let reply = http::upload(frame.http(), "", &send_name, &jpeg, |done| progress(done as f64 / size))?;
+    let reply = http::upload(frame.http(), folder, &send_name, &jpeg, |done| progress(done as f64 / size))?;
     if !reply.ok() {
         return Err(reply.body);
     }
-    let thumb = frame_thumb(&send_name);
+    let thumb = frame_thumb(&if folder.is_empty() { send_name.clone() } else { format!("{folder}/{send_name}") });
     if let Some(dir) = thumb.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = DynamicImage::ImageRgb8(picture).thumbnail(320, 320).save(thumb);
-    Ok(())
+    Ok(send_name)
 }
 
 /// Bumped to stop the thumbnail fetcher (a new listing or another frame).
@@ -415,14 +435,14 @@ fn fetch_thumbs(p: Photos, frame: Frame, files: Vec<FileInfo>) {
 pub fn refresh(p: Photos, frame: Frame) {
     p.frame_status.set("Loading...".into());
     in_background(
-        move || Link::connect(frame.protocol()).and_then(|mut link| link.list(FOLDER)),
+        move || Link::connect(frame.protocol()).and_then(|mut link| link.list_all(FOLDER)),
         move |result| match result {
-            Ok(files) => {
+            Ok((files, folders)) => {
                 p.frame_status.set(String::new());
                 let (albums, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| list::is(&f.name, list::ALBUM));
                 let files: Vec<_> = files.into_iter().filter(|f| FileKind::of(&f.name) == Some(FileKind::Photo)).collect();
                 p.marked.update(|m| m.retain(|name| files.iter().any(|f| &f.name == name)));
-                p.albums.set(albums.into_iter().map(|f| f.name).collect());
+                p.albums.set(folders.into_iter().chain(albums.into_iter().map(|f| f.name)).collect());
                 if p.album.get_untracked().is_some_and(|a| !p.albums.with_untracked(|all| all.contains(&a))) {
                     p.album.set(None);
                 }
@@ -475,6 +495,10 @@ fn show_album(s: State, p: Photos, frame: Frame, file: Option<String>) {
         p.album.set(None);
         return;
     };
+    if !list::is(&file, list::ALBUM) {
+        p.album.set(Some(file));
+        return;
+    }
     s.sending.set(true);
     in_background(
         {
@@ -503,22 +527,7 @@ fn change_album(s: State, p: Photos, frame: Frame, file: String, add: bool) {
     in_background(
         {
             let file = file.clone();
-            move || {
-                let mut photos = if known { http::list(frame.http(), &file)? } else { Vec::new() };
-                photos.retain(|photo| !marked.iter().any(|m| m.eq_ignore_ascii_case(photo)));
-                if add {
-                    photos.extend(marked);
-                }
-                if photos.is_empty() {
-                    Link::connect(frame.protocol())?.delete(&format!("{FOLDER}/{file}"))?;
-                } else {
-                    let reply = http::upload(frame.http(), "", &file, list::text(&photos).as_bytes(), |_| {})?;
-                    if !reply.ok() {
-                        return Err(reply.body);
-                    }
-                }
-                Ok(photos)
-            }
+            move || choice::change(frame, FOLDER, &file, known, &marked, add)
         },
         move |result: Result<Vec<String>, String>| {
             s.sending.set(false);
@@ -596,11 +605,13 @@ fn AlbumActions(photos: Photos) -> impl IntoView {
     let busy = Signal::derive_local(move || s.sending.get());
     // The album shown, or one typed.
     let name = RwSignal::new_local(String::new());
+    // The album shown, if photos can be put in it: not a folder.
+    let album_file = move || p.album.get().filter(|a| list::is(a, list::ALBUM));
     let put = move |_: &mut EventCx<'_, events::Click>| {
         let Some(frame) = s.frame.get_untracked() else { return };
         let typed = name.get_untracked();
         let file = match typed.trim() {
-            "" => p.album.get_untracked(),
+            "" => album_file(),
             typed => list::file_name(typed, list::ALBUM).map(|file| p.albums.with_untracked(|a| a.iter().find(|a| a.eq_ignore_ascii_case(&file)).cloned()).unwrap_or(file)),
         };
         match file {
@@ -617,13 +628,13 @@ fn AlbumActions(photos: Photos) -> impl IntoView {
         }
     };
     view! {
-        if move || p.album.get().is_some() {
-            text(class = "muted") {{move || format!("Leave the name empty for {}.", p.album.get().map(|f| list::title(&f).to_string()).unwrap_or_default())}}
+        if move || album_file().is_some() {
+            text(class = "muted") {{move || format!("Leave the name empty for {}.", album_file().map(|f| list::title(&f).to_string()).unwrap_or_default())}}
         }
         row(class = "actions") {
             Input(value = name, label = "Album", placeholder = "Family", class = "touch-input grow")
             Button(variant = ButtonVariant::Outline, disabled = busy, on:click = put) {"Put in album"}
-            if move || p.album.get().is_some() {
+            if move || album_file().is_some() {
                 Button(variant = ButtonVariant::Ghost, disabled = busy, on:click = take_out) {"Take out"}
             }
         }
@@ -877,6 +888,9 @@ fn Editor(photos: Photos) -> impl IntoView {
                     text(class = "strip-plus") {"+"}
                 }
             }
+            if move || p.on_frame.with(Option::is_some) {
+                ChoiceRow(choice = p.into, none = "No album", label = "New album", example = "Or type a new album")
+            }
             if move || p.progress.get().is_some() {
                 Progress(value = Signal::derive_local(move || p.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending photos")
             }
@@ -895,12 +909,15 @@ fn Editor(photos: Photos) -> impl IntoView {
 
 fn pick_photos(p: Photos) {
     let ui = ui();
-    platform::pick("image/*", move |picked| {
-        ui.post(move || match picked {
-            Err(e) => p.status.set(e),
-            Ok(files) => add(p, files),
-        });
-    });
+    platform::pick("image/*", move |picked| ui.post(move || shared(p, picked)));
+}
+
+/// Picked here, or shared from another app.
+pub fn shared(p: Photos, files: Result<Vec<Picked>, String>) {
+    match files {
+        Err(e) => p.status.set(e),
+        Ok(files) => add(p, files),
+    }
 }
 
 /// The photos on the frame, to look through and delete.
@@ -915,6 +932,9 @@ fn OnFrame(photos: Photos) -> impl IntoView {
         let all = p.on_frame.get().unwrap_or_default();
         match p.album.get() {
             None => all,
+            Some(folder) if !list::is(&folder, list::ALBUM) => {
+                all.into_iter().filter(|f| f.name.strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/'))).collect()
+            }
             Some(_) => p.members.with(|m| all.into_iter().filter(|f| m.iter().any(|n| n.eq_ignore_ascii_case(&f.name))).collect()),
         }
     };

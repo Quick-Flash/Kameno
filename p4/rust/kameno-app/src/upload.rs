@@ -450,7 +450,8 @@ async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
 }
 
 /// `<kind's folder>/<name>` for `?name=<name>`, percent-decoded. Only a
-/// file of that kind in that folder: no separators or `..`.
+/// file of that kind in that folder or in an album or playlist there
+/// (`<folder>/<file>`): no `..`.
 fn file_path(target: &str, kind: Kind, path: &mut crate::files::Path) -> Option<()> {
     let value = param(target, "name")?;
     let dir = kind.dir().as_bytes();
@@ -458,13 +459,23 @@ fn file_path(target: &str, kind: Kind, path: &mut crate::files::Path) -> Option<
     *path.bytes.get_mut(dir.len())? = b'/';
     path.len = dir.len() + 1;
     for b in decoded(value) {
-        if b == b'/' || b == b'\\' || b == 0 {
+        if b == b'\\' || b == 0 {
             return None;
         }
         *path.bytes.get_mut(path.len)? = b;
         path.len += 1;
     }
-    let name = path.bytes.get(dir.len() + 1..path.len)?;
+    let mut name = path.bytes.get(dir.len() + 1..path.len)?;
+    if let Some(at) = name.iter().position(|&b| b == b'/') {
+        let folder = name.get(..at)?;
+        if folder.is_empty() || crate::files::Folder::from_name(folder).as_str().as_bytes() != folder {
+            return None;
+        }
+        name = name.get(at + 1..)?;
+        if name.contains(&b'/') {
+            return None;
+        }
+    }
     let ok = !name.is_empty() && name != b".." && Kind::of(name) == Some(kind);
     ok.then_some(())
 }
