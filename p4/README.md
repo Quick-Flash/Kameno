@@ -158,16 +158,21 @@ The app and the upload page put files here; copying them by hand works too.
   Others don't play: the chip decodes JPEG, not H.264. A folder in it is an
   album. An `.album` file is an album too: a text file naming files in
   `/PHOTOS`, one path a line (`beach.jpg`, `Trip/day1.jpg`), so one photo
-  can be in many albums.
+  can be in many albums. The frame makes and changes `.album` files
+  (tap a photo, then Album); it leaves folders as they are.
 - `/MUSIC`: MP3s. A folder in it is a playlist, and so is an `.m3u` file
-  naming songs in `/MUSIC`, one path a line (`#` lines are skipped).
+  naming songs in `/MUSIC`, one path a line (`#` lines are skipped). The
+  frame's Playlists screen makes and changes these files.
 - `/RECIPES`: `.txt` recipes (format: `frame-ui/src/screens/recipes.rs`).
-  A note `Tags: dinner, quick` under the title lets the list filter by
-  tag. Pictures of a recipe sit next to it, named after its file:
+  A note `Tags: dinner, quick` under the title puts it under those tags
+  in the list; the frame can make tags and tick recipes for them.
+  Pictures of a recipe sit next to it, named after its file:
   `Lasagna.jpg`, `Lasagna_2.jpg` for `Lasagna.txt` (the app makes them
   1024x600). The first is the recipe's tile in the list; tap the picture
   in the quick look, or Photos while cooking, to see them all.
-- `/ROMS`: games. Console tabs grow as games are found. GBA uploads accept
+- `/ROMS`: games. A `.group` file here is a group of them for the Games screen:
+  a text file naming files in `/ROMS`, one a line. "+ New group" and "Change"
+  on that screen write these files. GBA uploads accept
   up to 32 MiB. Above 16 MiB, Kameno keeps the first MiB directly readable
   and compresses the rest in 32 KiB pages at launch. Games that compress
   poorly can still exceed available PSRAM. PICO-8 carts that a game loads go in a folder named like

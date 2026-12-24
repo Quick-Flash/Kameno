@@ -1128,3 +1128,15 @@ full speed):
   most of it, so `NAP_SECONDS` is what to raise.
 - [ ] [HUMAN] Put it to sleep, wake it with a tap, and measure the current
   with a USB meter.
+
+## Groups on the frame (2026-12-24)
+
+- Games, recipes, photos and playlists are grouped on the frame itself: a list
+  on the left, tiles on the right (`frame-ui/src/screens/shelf.rs`), and one
+  screen to make, tick and delete (`screens/groups.rs`,
+  `kameno-app/src/ui/groups.rs`).
+- A group is a list file (`.group`, `.album`, `.m3u`), a recipe's group is its
+  `Tags:` line. Albums and playlists that are folders can't be ticked.
+- Board-tested: games, recipes and albums made, changed and deleted; pictures
+  about 0.1 s each; stack high-water 22,484 of 26,596 bytes.
+- [ ] [HUMAN] Make a playlist and drag the lists with a finger.

@@ -5,6 +5,8 @@ panels: a photo frame, music player, game console (NES, Game Boy, GBA,
 PICO-8), recipe helper and board-game score keeper, with an Android
 companion app.
 
+[![Watch the tour of Kameno, 2 minutes](docs/tour.jpg)](https://youtu.be/0_JGtj_T5jg)
+
 Kameno began as a fork of [Supren](https://codeberg.org/QuickFlash/Supren),
 RC radio transmitter firmware for the RP2350, and keeps its SMP Embassy
 executor, protocol, settings system and emulator cores.
