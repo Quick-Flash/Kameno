@@ -51,6 +51,12 @@ fn firmware_irq_byte(address: u32) -> u8 {
     (word >> ((address & 3) * 8)) as u8
 }
 
+/// What reads past the cartridge space give. A real GBA gives the opcodes it
+/// fetched last; this is a Thumb `nop` twice, as following the fetches would
+/// cost every instruction. It must not be zero: The Minish Cap reads a list
+/// there after its introduction, and only a nonzero length ends it.
+const OPEN_BUS: u32 = 0x46c0_46c0;
+
 /// More than either half of the stub takes with its stack in work RAM.
 const STUB_CYCLES: u64 = 32;
 
@@ -500,11 +506,17 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             }
             let pending = self.cpu.bus.enabled_irq & self.cpu.bus.irq_flags != 0;
             if pending {
-                if self.cpu.bus.bios_wait == 0
-                    || self.cpu.bus.bios_wait & self.cpu.bus.irq_flags != 0
-                {
+                if self.cpu.bus.bios_wait & self.cpu.bus.irq_flags != 0 {
                     self.cpu.bus.bios_wait = 0;
                     self.cpu.bus.halted = false;
+                } else if self.cpu.bus.bios_wait == 0 || self.cpu.bus.wait_again {
+                    self.cpu.bus.halted = false;
+                } else if self.cpu.bus.irq_master && !self.cpu.cpsr.irq_disabled() {
+                    // Not the interrupt waited for: its handler runs now and
+                    // returns to the BIOS call, which waits on.
+                    self.cpu.bus.halted = false;
+                    self.cpu.bus.wait_again = true;
+                    self.cpu.pc = self.cpu.pc.wrapping_sub(self.cpu.word_size() as u32);
                 }
                 if self.cpu.bus.irq_master {
                     self.take_irq(end);
@@ -590,7 +602,11 @@ struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     /// Idle loops may be skipped only up to here: when a timer counter read
     /// twice with the same value next changes.
     skip_limit: u64,
+    /// The interrupts a BIOS call waits for; the CPU is halted until then.
     bios_wait: u16,
+    /// The handler of another interrupt interrupted that wait and returns to
+    /// the BIOS call.
+    wait_again: bool,
     unhandled_bios_call: Option<u8>,
     /// Work counters for diagnosing slow frames.
     work: Work,
@@ -643,6 +659,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             last_timer_read: u32::MAX,
             skip_limit: u64::MAX,
             bios_wait: 0,
+            wait_again: false,
             unhandled_bios_call: None,
             work: Work::default(),
             #[cfg(feature = "jit")]
@@ -1759,6 +1776,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                     .unwrap_or_else(|| ((addr >> 1) >> (8 * (addr & 1))) as u8),
             },
             14 | 15 => self.read_save(addr),
+            16.. => (OPEN_BUS >> (8 * (addr & 3))) as u8,
             _ => 0,
         }
     }
@@ -2013,6 +2031,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I>
                 self.video.write_dispcnt(0x80);
             }
             2 | 3 => self.halted = true,
+            4 | 5 if core::mem::take(&mut self.wait_again) => self.halted = self.bios_wait != 0,
             4 | 5 => {
                 let vblank = number == 5;
                 self.bios_wait = if vblank {
@@ -2223,6 +2242,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reads_past_the_cartridge_are_not_zero() {
+        let mut machine = GameBoyAdvance::new(alloc::vec![0u32; 64], Boot::Cartridge).unwrap();
+        let bus = &mut machine.cpu.bus;
+        assert_eq!(bus.read_32(0xeaff_fffc), OPEN_BUS);
+        assert_eq!(bus.read_16(0xeaff_fffe), 0x46c0);
+        assert_eq!((bus.read_8(0xeaff_fffe), bus.read_8(0xeaff_ffff)), (0xc0, 0x46));
+    }
+
     /// BIOS calls that only copy or compute run without leaving translated
     /// code, with the same state and time as stepping through them.
     #[cfg(feature = "jit")]
@@ -2256,6 +2284,47 @@ mod tests {
             assert_eq!(jit.work().bios_calls, interpreter.work().bios_calls);
             let share = jit.work().interpreted as f32 / interpreter.work().interpreted as f32;
             assert!(share < 0.05, "call {call:#x}: {share}");
+        }
+    }
+
+    /// VBlankIntrWait lets the handlers of other interrupts run when they are
+    /// due, and waits on after them.
+    #[test]
+    fn a_wait_for_vblank_runs_other_handlers_on_time() {
+        let mut rom = [0; 0x100 / 4];
+        rom[0] = 0x3401_df05; // swi 5; add r4, #1
+        rom[1] = 0x46c0_e7fc; // b 0
+        rom[0x80 / 4..0x80 / 4 + 6].copy_from_slice(&[
+            0xe285_5001, // add r5, r5, #1
+            0xe1d0_60b6, // ldrh r6, [r0, #6]
+            0xe280_0c02, // add r0, r0, #0x200
+            0xe1d0_10b2, // ldrh r1, [r0, #2]
+            0xe1c0_10b2, // strh r1, [r0, #2]
+            0xe12f_ff1e, // bx lr
+        ]);
+        let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+        let cpu = &mut machine.cpu;
+        cpu.cpsr.set(0x3f);
+        cpu.banks.gpr_banked_r13[CpuMode::Irq.bank_index()] = 0x0300_7fa0;
+        cpu.gpr = [0; 15];
+        cpu.gpr[13] = 0x0300_7f00;
+        cpu.pc = GAMEPAK;
+        cpu.reload_pipeline16();
+        cpu.bus.ticks = 0;
+        cpu.bus.iwram.write_32(0x0300_7ffc, GAMEPAK + 0x80);
+        cpu.bus.video.dispstat.write(80 << 8 | 1 << 5 | 1 << 3); // VCount 80 and VBlank
+        cpu.bus.enabled_irq = 5;
+        for frame in 0..3 {
+            while machine.cpu.bus.video.regs.vcount != 90 {
+                machine.run(1000);
+            }
+            let r = machine.registers();
+            assert_eq!((r[4], r[5], r[6]), (frame, 2 * frame + 1, 80));
+            while machine.cpu.bus.video.regs.vcount != 170 {
+                machine.run(1000);
+            }
+            let r = machine.registers();
+            assert_eq!((r[4], r[5], r[6]), (frame + 1, 2 * frame + 2, 160));
         }
     }
 

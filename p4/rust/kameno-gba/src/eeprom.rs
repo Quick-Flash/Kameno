@@ -188,15 +188,10 @@ impl Eeprom {
                 self.state = State::Command;
                 self.command_first = None;
             }
-            State::ReadStop { address } => {
-                // The read command's trailing zero is followed by four dummy
-                // zero bits, then the 64 data bits.
-                if !one {
-                    self.state = State::ReadBits { address, bit: 0 };
-                } else {
-                    self.state = State::Command;
-                }
-            }
+            // The read command's last bit is followed by four dummy zero
+            // bits, then the 64 data bits. The chip ignores that bit: A Link
+            // to the Past sends a one when it checks its save.
+            State::ReadStop { address } => self.state = State::ReadBits { address, bit: 0 },
             State::ReadBits { .. } => self.state = State::Command,
         }
     }
@@ -278,6 +273,17 @@ mod tests {
         assert!(loaded.load(&snapshot));
         assert!(!loaded.is_dirty());
         assert!(!loaded.load(&[0; 8]));
+    }
+
+    #[test]
+    fn read_ignores_the_stop_bit() {
+        let mut e = Eeprom::new(EepromSize::Bytes8K);
+        write_block(&mut e, 14, 0x5449_4e49_ffff_ffff);
+        send_num(&mut e, 0b11, 2);
+        send_num(&mut e, 14, 14);
+        send(&mut e, true);
+        let value = (0..68).fold(0u128, |v, _| (v << 1) | u128::from(e.read_bit()));
+        assert_eq!(value, 0x5449_4e49_ffff_ffff);
     }
 
     #[test]
