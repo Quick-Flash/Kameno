@@ -1033,7 +1033,8 @@ full speed):
 - [ ] [HUMAN] Play a game for two; unplug and replug one meanwhile.
 - Two-player PICO-8 carts on the card, from the Lexaloffle BBS (CC BY-NC-SA):
   Bubble Bobble, Bomb Jack, Brutal Pico Race, Cotris, Slime Soccer, Mushroom
-  Rivals, PICO-BALL (with `pico_ball_match`, which it loads). Scripted play
+  Rivals, PICO-BALL (with `pico_ball_match`, which it loads: a game's other
+  carts may be in `/ROMS` too, where the app puts them). Scripted play
   for two on the board: full speed, after the changes below. `p8run --keys2`
   plays the second player on the PC.
 - Bomb Jack draws its background with 2500 one-row `rectfill` calls a frame:

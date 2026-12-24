@@ -129,21 +129,18 @@ fn start(cart: Cart, last: Option<Handover>) -> Result<Player, String> {
 }
 
 /// Read the cart that the game `game` loads. A game's other carts are in
-/// `/ROMS/<its name>/`; it may also go back to its first one.
+/// `/ROMS/<its name>/`, or in `/ROMS` where the app sends them; it may also go
+/// back to its first one.
 async fn read_cart(next: &Handover, game: Option<&SaveName>) -> Result<PsramBuf, String> {
     let game = game.map_or("", SaveName::as_str).trim_end_matches(".sav").trim_end_matches(".p8");
-    let [png, text] = if next.name.is_empty() {
-        [format!("ROMS/{game}.p8.png"), format!("ROMS/{game}.p8")]
-    } else {
-        next.files().map(|file| format!("ROMS/{game}/{file}"))
-    };
-    for file in [&png, &text] {
-        if let Some(rom) = read_file(file).await {
+    let [png, text] = if next.name.is_empty() { [format!("{game}.p8.png"), format!("{game}.p8")] } else { next.files() };
+    for file in [format!("ROMS/{game}/{png}"), format!("ROMS/{game}/{text}"), format!("ROMS/{png}"), format!("ROMS/{text}")] {
+        if let Some(rom) = read_file(&file).await {
             info!("pico8: going on with {}", file.as_str());
             return Ok(rom);
         }
     }
-    Err(format!("this game needs another cart on the card: /{png}"))
+    Err(format!("this game needs another cart on the card: /ROMS/{png}"))
 }
 
 async fn read_file(name: &str) -> Option<PsramBuf> {
