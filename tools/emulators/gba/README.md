@@ -9,6 +9,53 @@ small host reference adapters. The fixture exercises ARM instructions, a
 switch to Thumb code, DMA3, bitmap mode 3, and RGB555 output. It is generated
 locally by `fixture.py`; it does not contain commercial game data.
 
+## Red Rescue Team battle regression
+
+Run from `p4/rust` with a local USA/Australia cartridge (B24E). Both
+commands use a blank in-memory save and leave the ROM and SD card alone.
+
+```sh
+export RED_RESCUE_ROM="/path/to/Red Rescue Team.gba"
+cargo test --release --target x86_64-unknown-linux-gnu -p kameno-gba --lib tiny_woods -- --ignored --nocapture
+cargo test --release --target x86_64-unknown-linux-gnu -p kameno-gba --lib --features jit tiny_woods -- --ignored --nocapture
+```
+
+The first run uses the interpreter. The second runs translated RV32 code
+in a 2 MiB arena reused 256 KiB at a time. Both replay 14,401 frames and compare eight
+screen hashes against the uncompressed interpreter. The script answers
+the quiz, confirms both names, then attacks in place in Tiny Woods.
+Frame 13,600 shows Wurmple and Sunkern together.
+
+The test counts decompression work after frame 10,100. It fails at 8 MiB
+decoded, independent of host speed. The original 16-slot cache decoded
+665.4 MiB. With 56 slots of 32 KiB, the same replay decoded 2,144 KiB.
+On the Waveshare P4, two fresh boots with those same inputs, save I/O
+disabled and no learned JIT list gave these readings. FPS uses the GBA
+frame counter and device uptime interpolated at the window boundaries.
+Peak time is the highest 300-frame emulation maximum in each window.
+
+| Frames | Scene | Old FPS | New FPS | Old peak | New peak |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 7,800–9,000 | Player naming | 58.3 | 59.7 | 64 ms | 19 ms |
+| 10,800–14,400 | Tiny Woods | 34.6 | 59.5 | 130 ms | 106 ms |
+| 13,200–14,100 | Wurmple and Sunkern | 36.2 | 59.7 | 127 ms | 45 ms |
+
+Each row compares one run per layout. The first fight still has a long
+frame. The 32 KiB pages and larger cache cost about 1.65 MiB more PSRAM
+for this cartridge, leaving less space for translated code.
+
+FPS here counts emulated frames, not pictures shown. When the renderer on
+the other core needs more than 16.7 ms a picture, frames go undrawn while
+FPS stays near 60. For smoothness read the UART lines `gba renderer:
+drawing`, `not drawn` and `new pictures presented`.
+
+The same replay on 2026-12-23, frames 10,800–14,400, counting pictures:
+of every 300 frames 0–15 were not drawn and 0–10 replaced before they were
+shown (about 2 % together), with no audio gaps. Drawing takes 16–19 ms a
+picture there: two render tasks draw alternate frames, each on whichever
+core is free. The longest frame, when a scene's code is first translated,
+is still 52–62 ms.
+
 ## Pinned source checkouts
 
 The currently inspected checkouts were pinned to these commits:

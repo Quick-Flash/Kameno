@@ -10,17 +10,29 @@
 //!     cargo run --no-default-features --example frame-cli -- <ip> send <file>
 //!     cargo run --no-default-features --example frame-cli -- <ip> ls <folder>
 //!     cargo run --no-default-features --example frame-cli -- <ip> rm <folder/file>
+//!     cargo run --no-default-features --example frame-cli -- <ip> show <album/photo or video>
+//!     cargo run --no-default-features --example frame-cli -- <ip> mv <folder/file> <folder/file>
 //!     cargo run --no-default-features --example frame-cli -- prepare <photo dir> <out dir>
+//!     cargo run --no-default-features --example frame-cli -- convert <video> <out.avi>
+//!     cargo run --no-default-features --example frame-cli -- recipe <link, text file or photo>
 //!
-//! `prepare` makes screen-ready JPEGs (1024x600, upright, filled or fitted
+//! `recipe` prints the recipe found there (for a photo, the reader is
+//! downloaded to the temporary folder first). `convert` makes a video the frame plays (for its /PHOTOS), as `send`
+//! does with one. `prepare` makes screen-ready JPEGs (1024x600, upright, filled or fitted
 //! as the app would) for copying to the card's /PHOTOS by hand.
 
-use kameno_companion::core::{FileKind, Frame, firmware, http, link::Link, photo};
+use kameno_companion::core::{FileKind, Frame, firmware, http, link::Link, photo, scan, sort, video, web};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("prepare") {
         return prepare_dir(args.get(1).ok_or("photo dir")?, args.get(2).ok_or("out dir")?);
+    }
+    if args.first().map(String::as_str) == Some("convert") {
+        return convert(args.get(1).ok_or("video")?, std::path::Path::new(args.get(2).ok_or("out file")?));
+    }
+    if args.first().map(String::as_str) == Some("recipe") {
+        return recipe(args.get(1).ok_or("link, text file or photo")?);
     }
     let frame = Frame::at(args.first().ok_or("usage: frame-cli <ip> <command>")?.parse().map_err(|e| format!("{e}"))?);
     match args.get(1).map(String::as_str) {
@@ -52,10 +64,19 @@ fn main() -> Result<(), String> {
             }
         }
         Some("rm") => Link::connect(frame.protocol())?.delete(args.get(2).ok_or("path")?)?,
+        Some("mv") => Link::connect(frame.protocol())?.rename(args.get(2).ok_or("path")?, args.get(3).ok_or("new path")?)?,
+        Some("show") => Link::connect(frame.protocol())?.start_game(args.get(2).ok_or("path in /PHOTOS")?)?,
         Some("send") => {
             let path = args.get(2).ok_or("file")?;
-            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or("file");
+            if FileKind::of(name) == Some(FileKind::Video) {
+                let made = std::env::temp_dir().join(format!("kameno-{}.avi", std::process::id()));
+                let reply = convert(path, &made).and_then(|()| http::upload_file(frame.http(), args.get(3).map_or("", String::as_str), &video::name(name), &made, |_| {}));
+                let _ = std::fs::remove_file(&made);
+                println!("{:?}", reply?);
+                return Ok(());
+            }
+            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             let (name, data) = match FileKind::of(name).ok_or("unsupported file type")? {
                 FileKind::Photo => photo::prepare(name, &bytes)?,
                 FileKind::Firmware => {
@@ -63,7 +84,7 @@ fn main() -> Result<(), String> {
                     println!("firmware for {} chips, {} bytes", info.family(), info.image_len);
                     (name.to_string(), bytes)
                 }
-                FileKind::Rom | FileKind::Music | FileKind::Recipe => (name.to_string(), bytes),
+                FileKind::Rom | FileKind::Music | FileKind::Recipe | FileKind::Video => (name.to_string(), bytes),
             };
             let folder = args.get(3).map_or("", String::as_str);
             let reply = http::upload(frame.http(), folder, &name, &data, |_| {})?;
@@ -72,6 +93,21 @@ fn main() -> Result<(), String> {
         _ => return Err("commands: hello, settings, set <name> <value>, send <file> [album or playlist], ls <folder>, rm <path>".into()),
     }
     Ok(())
+}
+
+fn convert(input: &str, out: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    let mut source = std::fs::File::open(input).map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "android"))]
+    let mut source = std::path::PathBuf::from(input);
+    let mut last = 0;
+    video::convert(&mut source, out, &mut |done| {
+        let percent = (done * 100.0) as u32;
+        if percent >= last + 10 {
+            last = percent;
+            println!("{percent} %");
+        }
+    })
 }
 
 fn prepare_dir(input: &str, output: &str) -> Result<(), String> {
@@ -94,5 +130,27 @@ fn prepare_dir(input: &str, output: &str) -> Result<(), String> {
         }
     }
     println!("{done} photos ready in {output}; copy them to the card's /PHOTOS");
+    Ok(())
+}
+
+fn recipe(from: &str) -> Result<(), String> {
+    let recipe = if from.starts_with("http") {
+        let (recipe, picture) = web::recipe(from)?;
+        println!("(picture: {} bytes)", picture.map_or(0, |p| p.len()));
+        recipe
+    } else {
+        let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
+        if FileKind::of(from) == Some(FileKind::Photo) {
+            let dir = std::env::temp_dir();
+            scan::download(&dir, |_| {})?;
+            let start = std::time::Instant::now();
+            let text = scan::read(&dir, &photo::open(from, &bytes)?)?;
+            println!("{text}\n({:?})\n", start.elapsed());
+            sort::sort(&text, true)
+        } else {
+            sort::sort(&String::from_utf8_lossy(&bytes), false)
+        }
+    };
+    println!("{}", recipe.text());
     Ok(())
 }

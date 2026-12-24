@@ -46,4 +46,4 @@ blocking mutex shared by its users: `board::with_i2c(|bus| ...)`.
 | `net` | TCP, DHCP, DNS and network time on smoltcp |
 | `ota` | Update slots and the rescue app |
 | `battery` | Cell voltage and power-off |
-| `gamepad` | USB host on the USB-A port: one controller, no hubs. BLE is a stub (PLAN.md) |
+| `gamepad` | USB host on the USB-A port, at full speed (12 Mbit/s): two controllers through a hub, or one directly. BLE is a stub (PLAN.md) |

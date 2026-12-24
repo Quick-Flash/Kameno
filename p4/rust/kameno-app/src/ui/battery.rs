@@ -39,7 +39,7 @@ impl Watch {
         self.checked = now_ms;
         let mv = platform::battery::millivolts().unwrap_or(0);
         MV.store(mv, Relaxed);
-        let flat = (platform::battery::ABSENT_MV..OFF_MV).contains(&mv)
+        let flat = platform::battery::is_flat(OFF_MV)
             || option_env!("KAMENO_TEST_BATTERY_OFF").is_some();
         self.flat = if flat { self.flat + 1 } else { 0 };
         if self.flat >= OFF_READINGS {

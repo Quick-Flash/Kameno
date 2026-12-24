@@ -39,8 +39,13 @@ pub async fn start_boot_rom(fs: &'static FatFs) {
 
 pub static SHOW_UPLOADED_GAME: AtomicBool = AtomicBool::new(false);
 pub static SHOW_LIBRARY: AtomicBool = AtomicBool::new(false);
+struct LoadedRom {
+    bytes: platform::gfx::PsramBuf,
+    tail: Option<kameno_gba::packed::Tail>,
+}
+
 struct RomRequest {
-    rom: platform::gfx::PsramBuf,
+    rom: LoadedRom,
     system: GameSystem,
     bios: kameno_gba::Boot,
     show: bool,
@@ -146,7 +151,7 @@ pub async fn start_rom(fs: &'static FatFs, open_name: &[u8], save: Option<crate:
 
 /// Load the first supported ROM in /ROMS at boot.
 #[cfg(not(feature = "gba-probe"))]
-async fn load_first_rom(fs: &'static FatFs) -> Option<(platform::gfx::PsramBuf, GameSystem, Option<SaveName>)> {
+async fn load_first_rom(fs: &'static FatFs) -> Option<(LoadedRom, GameSystem, Option<SaveName>)> {
     let dir = fs.root_dir().open_dir("ROMS").await.ok()?;
     let mut iter = dir.iter();
     let mut found: Option<([u8; 12], usize, u32, GameSystem, Option<SaveName>)> = None;
@@ -182,7 +187,7 @@ async fn load_first_rom(fs: &'static FatFs) -> Option<(platform::gfx::PsramBuf, 
     Some((load_rom(fs, name, len, system).await?, system, save))
 }
 
-async fn load_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform::gfx::PsramBuf> {
+async fn load_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<LoadedRom> {
     let rom = read_rom(fs, name, len, system).await;
     if rom.is_none() {
         // No game will start: give the slideshow its memory back.
@@ -191,7 +196,7 @@ async fn load_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) 
     rom
 }
 
-async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<platform::gfx::PsramBuf> {
+async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) -> Option<LoadedRom> {
     use embedded_io_async::Read;
     if len == 0 || len > system.rom_limit() {
         return None;
@@ -200,21 +205,40 @@ async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) 
     let mut file = dir.open_file(name).await.ok()?;
     // The ROM needs one large block: free the slideshow's pictures first.
     crate::photo::release_for_game().await;
-    let Some(mut buf) = platform::gfx::PsramBuf::new(len as usize) else {
+    use kameno_gba::packed::{PAGE, PREFIX, Tail};
+    use platform::gfx::PsramBuf;
+    let len = len as usize;
+    let direct = if system == GameSystem::Gba && len > 16 * 1024 * 1024 { PREFIX } else { len };
+    let Some(mut buf) = PsramBuf::new(direct) else {
         let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
         warn!("rom: no {} KiB block for /ROMS/{}: PSRAM free {} KiB, largest {} KiB", len / 1024, name, free / 1024, largest / 1024);
         return None;
     };
     let start = platform::now_us();
-    let mut pos = 0usize;
-    while pos < len as usize {
-        match file.read(buf.as_mut_slice().get_mut(pos..len as usize)?).await {
-            Ok(0) | Err(_) => return None,
-            Ok(k) => pos += k,
+    file.read_exact(buf.as_mut_slice()).await.ok()?;
+    let tail = if direct < len {
+        let mut tail = Tail::new(buf.as_slice())?;
+        let mut input = PsramBuf::new(PAGE + 16)?;
+        let mut scratch = PsramBuf::new(Tail::scratch_size())?;
+        let input = input.as_mut_slice();
+        input.get_mut(..16)?.copy_from_slice(buf.as_slice().get(direct - 16..)?);
+        for pos in (direct..len).step_by(PAGE) {
+            let size = PAGE.min(len - pos);
+            file.read_exact(input.get_mut(16..16 + size)?).await.ok()?;
+            // Leave room for emulator state and frame buffers.
+            if platform::heap_stats().psram_free < 3 * 1024 * 1024 {
+                warn!("gba: compressed cartridge exceeds available PSRAM");
+                return None;
+            }
+            tail.push(input.get(..16 + size)?, scratch.as_mut_slice())?;
+            input.copy_within(size..size + 16, 0);
         }
-    }
-    info!("rom: loaded /ROMS/{} ({} KiB) in {} ms", name, pos / 1024, platform::now_us().wrapping_sub(start) / 1000);
-    Some(buf)
+        Some(tail)
+    } else {
+        None
+    };
+    info!("rom: loaded /ROMS/{} ({} KiB) in {} ms", name, len / 1024, platform::now_us().wrapping_sub(start) / 1000);
+    Some(LoadedRom { bytes: buf, tail })
 }
 
 async fn load_bios(fs: &'static FatFs, system: GameSystem) -> kameno_gba::Boot {
@@ -271,7 +295,7 @@ async fn emulator() {
         let fixture = include_bytes!(env!("KAMENO_GBA_PROBE_ROM"));
         if let Some(mut rom) = platform::gfx::PsramBuf::new(fixture.len()) {
             rom.as_mut_slice().copy_from_slice(fixture);
-            crate::gba::run(rom, kameno_gba::Boot::Cartridge, &mut audio, true, None)
+            crate::gba::run(rom, None, kameno_gba::Boot::Cartridge, &mut audio, true, None)
                 .await
                 .unwrap_or_else(|error| warn!("gba probe: {:?}", error));
         }
@@ -279,7 +303,7 @@ async fn emulator() {
     loop {
         // No game: music may play until one is asked for.
         let request = embassy_futures::select::select(ROM_REQUEST.wait(), crate::music::play(&mut audio)).await;
-        let RomRequest { rom, system, show, save, bios } = match request {
+        let RomRequest { rom: LoadedRom { bytes: rom, tail }, system, show, save, bios } = match request {
             embassy_futures::select::Either::First(request) => request,
             embassy_futures::select::Either::Second(never) => match never {},
         };
@@ -295,7 +319,7 @@ async fn emulator() {
                 crate::pico8::StartError::NoMemory => warn!("pico8: not started: out of memory"),
                 crate::pico8::StartError::BadCart(reason) => warn!("pico8: cartridge rejected: {:?}", reason),
             }),
-            GameSystem::Gba => crate::gba::run(rom, bios, &mut audio, show, save).await.map_err(|error| match error {
+            GameSystem::Gba => crate::gba::run(rom, tail, bios, &mut audio, show, save).await.map_err(|error| match error {
                 crate::gba::StartError::NoMemory => warn!("gba: not started: out of memory"),
                 crate::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
             }),

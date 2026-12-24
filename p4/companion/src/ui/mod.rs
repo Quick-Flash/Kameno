@@ -11,6 +11,7 @@ pub mod games;
 pub mod shelf;
 pub mod photos;
 pub mod platform;
+mod recipes;
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use kameno_settings_model::{Entry, Kind};
 use crate::core::{Frame, find, firmware, http, update};
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use games::{GamesTab, GamesTabProps};
-use shelf::{ShelfTab, ShelfTabProps};
+use shelf::ShelfTabProps;
 #[allow(unused_imports, reason = "the view macro names the components through their props types")]
 use photos::{PhotosTab, PhotosTabProps};
 
@@ -765,9 +766,16 @@ pub fn App() -> impl IntoView {
     }
     let ui = ui();
     platform::on_shared(move |shared| {
-        ui.post(move || {
-            s.tab.set("photos".into());
-            photos::shared(s.photos, shared);
+        ui.post(move || match shared {
+            Ok(platform::Shared::Text(text)) => {
+                s.tab.set("recipes".into());
+                recipes::import(s, s.recipes, text);
+            }
+            Ok(platform::Shared::Files(files)) => {
+                s.tab.set("photos".into());
+                photos::shared(s.photos, Ok(files));
+            }
+            Err(e) => photos::shared(s.photos, Err(e)),
         })
     });
     keep_connected(s, 0);

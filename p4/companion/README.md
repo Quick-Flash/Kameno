@@ -21,6 +21,14 @@ frame:
   Game Boy/NES ROMs, and signed firmware (`kameno-update.bin`, checked
   with the frame's own `app-image` code before sending; the frame installs
   it and restarts).
+- **Videos:** any video, converted here for the frame and then sent: 1024x600
+  Motion JPEG with plain sound, at most 30 pictures a second (`core/video`).
+  A phone uses its own decoders; a computer needs `ffmpeg` and `ffprobe` on
+  the `PATH`. They are in the Photos tab, among the photos, as on the frame.
+- **Recipes:** from a link, pasted text, or photos of a card or a book page
+  (handwritten too), sorted into ingredients and steps to check before saving.
+  Photos are read on the device; the reader (86 MB) is downloaded the first
+  time. On a phone, share a page from the browser to the app.
 - **Settings:** the frame's settings over the Supren protocol (TCP 5155),
   using the same schema model as `supren-gui` (`kameno-settings-model`).
 

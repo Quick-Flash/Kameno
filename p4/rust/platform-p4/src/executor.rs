@@ -47,6 +47,9 @@ impl IdleStats {
 
 static IDLE: [IdleStats; CORES] = [IdleStats::new(), IdleStats::new()];
 
+/// Set each time the worker passes through its loop, cleared by [`both_alive`].
+static ALIVE: [AtomicBool; CORES] = [AtomicBool::new(false), AtomicBool::new(false)];
+
 /// Set by `__pender`, cleared by the worker before it decides to sleep.
 static PENDED: [AtomicBool; CORES] = [AtomicBool::new(false), AtomicBool::new(false)];
 
@@ -148,6 +151,17 @@ pub fn sleeps(core: usize) -> u32 {
     IDLE.get(core).map_or(0, |s| s.sleeps.load(Ordering::Relaxed))
 }
 
+/// Whether both workers passed through their loop since the last `true`.
+pub fn both_alive() -> bool {
+    let alive = ALIVE.iter().all(|core| core.load(Ordering::Relaxed));
+    if alive {
+        ALIVE.iter().for_each(|core| core.store(false, Ordering::Relaxed));
+    }
+    // An idle worker has to wake to show it is alive next time.
+    (0..CORES).for_each(|core| __pender(core as *mut ()));
+    alive
+}
+
 /// Sleeps until `__pender` targets this core. Returns at once if it already did.
 #[esp_hal::ram]
 fn wait(core: usize) {
@@ -168,6 +182,9 @@ fn wait(core: usize) {
 fn worker_loop(inner: &'static raw::Executor, core: usize) -> ! {
     let stats = IDLE.get(core);
     loop {
+        if let Some(alive) = ALIVE.get(core) {
+            alive.store(true, Ordering::Relaxed);
+        }
         // SAFETY: each executor is polled only by its own worker loop.
         if unsafe { inner.poll() } {
             let start = crate::now_us() as u32;

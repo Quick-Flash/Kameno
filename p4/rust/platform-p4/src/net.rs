@@ -40,11 +40,18 @@ const RESET: NetError = NetError(104);
 
 const MTU: usize = 1514;
 /// Receive window: room for a Wi-Fi round trip of uploads.
-const RX_BUFFER: usize = 64 * 1024;
+const RX_BUFFER: usize = 128 * 1024;
 const TX_BUFFER: usize = 16 * 1024;
 /// Listening sockets kept per port, so a second client can connect while
 /// the first is being served.
 const BACKLOG: usize = 2;
+/// Closed sockets kept: one per listener, which serve a client at a time.
+const SPARES: usize = 2;
+/// TCP sockets there is room for from the start: lists that grew during a
+/// game would split the heap too.
+const MOST_TCP: usize = 10;
+/// Likewise for frames waiting to be read or sent: two full windows.
+const MOST_FRAMES: usize = 2 * RX_BUFFER / 1024;
 
 /// Wakes the Wi-Fi pump: a socket has something to send or more room.
 pub(crate) static WAKE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
@@ -61,6 +68,10 @@ struct Net {
     tx: VecDeque<Vec<u8>>,
     /// Sockets dropped by their owner, removed once closed.
     closing: Vec<SocketHandle>,
+    /// Closed sockets with a server's buffers, for the next [`listen`]. New
+    /// buffers for a client during a game would lie in the middle of the
+    /// heap, and the next game's ROM needs up to 16 MiB in one piece.
+    spare: Vec<SocketHandle>,
 }
 
 enum Dhcp {
@@ -188,15 +199,15 @@ impl Device for Queues<'_> {
 
 /// Start the stack on the station's MAC address and ask for a lease.
 pub(crate) fn start(mac: [u8; 6]) {
-    let mut rx = VecDeque::new();
-    let mut tx = VecDeque::new();
+    let mut rx = VecDeque::with_capacity(MOST_FRAMES);
+    let mut tx = VecDeque::with_capacity(MOST_FRAMES);
     let config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
     let iface = Interface::new(config, &mut Queues { rx: &mut rx, tx: &mut tx }, now());
-    let mut sockets = SocketSet::new(Vec::new());
+    let mut sockets = SocketSet::new(Vec::with_capacity(MOST_TCP + 6));
     let dhcp = Dhcp::Client(sockets.add(dhcpv4::Socket::new()));
     let dns = sockets.add(dns::Socket::new(&[], vec![None]));
     let watch = Watch::new(&mut sockets);
-    let net = Net { iface, sockets, dhcp, dns, watch, rx, tx, closing: Vec::new() };
+    let net = Net { iface, sockets, dhcp, dns, watch, rx, tx, closing: Vec::with_capacity(MOST_TCP), spare: Vec::with_capacity(SPARES) };
     critical_section::with(|cs| *NET.borrow(cs).borrow_mut() = Some(net));
 }
 
@@ -305,11 +316,13 @@ pub(crate) fn poll() -> (Option<Lease>, Option<embassy_time::Duration>) {
                 None
             }
         };
-        let closing = &mut n.closing;
-        let sockets = &mut n.sockets;
+        let (closing, spare, sockets) = (&mut n.closing, &mut n.spare, &mut n.sockets);
         closing.retain(|&h| {
-            let closed = sockets.get::<tcp::Socket>(h).state() == tcp::State::Closed;
-            if closed {
+            let s = sockets.get::<tcp::Socket>(h);
+            let closed = s.state() == tcp::State::Closed;
+            if closed && s.recv_capacity() == RX_BUFFER && spare.len() < SPARES {
+                spare.push(h);
+            } else if closed {
                 sockets.remove(h);
             }
             !closed
@@ -368,12 +381,28 @@ pub(crate) fn link_down() {
     });
 }
 
-fn listen(n: &mut Net, port: u16) -> Result<SocketHandle, NetError> {
+/// A closed socket with a server's buffers.
+fn server_socket(n: &mut Net) -> SocketHandle {
     let rx = tcp::SocketBuffer::new(vec![0; RX_BUFFER]);
     let tx = tcp::SocketBuffer::new(vec![0; TX_BUFFER]);
-    let mut s = tcp::Socket::new(rx, tx);
+    n.sockets.add(tcp::Socket::new(rx, tx))
+}
+
+fn listen(n: &mut Net, port: u16) -> Result<SocketHandle, NetError> {
+    // One that only waits out late packets will do.
+    let waiting = n.closing.iter().position(|&h| {
+        let s = n.sockets.get::<tcp::Socket>(h);
+        s.state() == tcp::State::TimeWait && s.recv_capacity() == RX_BUFFER
+    });
+    let h = match (n.spare.pop(), waiting) {
+        (Some(h), _) => h,
+        (None, Some(at)) => n.closing.swap_remove(at),
+        (None, None) => server_socket(n),
+    };
+    let s = n.sockets.get_mut::<tcp::Socket>(h);
+    s.abort();
     s.listen(port).map_err(|_| NetError(22))?;
-    Ok(n.sockets.add(s))
+    Ok(h)
 }
 
 /// `ETIMEDOUT`.
@@ -471,6 +500,11 @@ impl TcpListener {
     /// Listen on `port` on all interfaces.
     pub fn bind(port: u16) -> Result<Self, NetError> {
         let handles = with(|n| -> Result<_, NetError> { Ok([listen(n, port)?, listen(n, port)?]) }).ok_or(NOT_SUPPORTED)??;
+        // For the first client.
+        with(|n| {
+            let h = server_socket(n);
+            n.spare.push(h);
+        });
         WAKE.signal(());
         Ok(Self { port, handles: RefCell::new(handles) })
     }

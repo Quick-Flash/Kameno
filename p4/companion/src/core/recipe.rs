@@ -7,6 +7,8 @@
 //! `Steps` heading with one step per line. The same rules as the frame's
 //! reader (`frame-ui`'s recipes screen).
 
+use super::sort::plain;
+
 /// The parts of a recipe, one line per entry.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recipe {
@@ -19,13 +21,13 @@ pub struct Recipe {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Section {
+pub(super) enum Section {
     Notes,
     Ingredients,
     Steps,
 }
 
-fn heading(line: &str) -> Option<Section> {
+pub(super) fn heading(line: &str) -> Option<Section> {
     let word = line.trim().trim_start_matches('#').trim().trim_end_matches(':').trim().to_ascii_lowercase();
     match word.as_str() {
         "ingredients" => Some(Section::Ingredients),
@@ -35,14 +37,15 @@ fn heading(line: &str) -> Option<Section> {
 }
 
 /// A list line without its mark (`-`, `*`, `1.`, `2)`).
-fn unmarked(line: &str) -> &str {
+pub(super) fn unmarked(line: &str) -> &str {
     let line = line.trim();
     if let Some(rest) = line.strip_prefix(['-', '*']) {
         return rest.trim_start();
     }
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     match line[digits..].strip_prefix(['.', ')']) {
-        Some(rest) if digits > 0 => rest.trim_start(),
+        // Not the 1 of "1.5 cups".
+        Some(rest) if digits > 0 && !rest.starts_with(|c: char| c.is_ascii_digit()) => rest.trim_start(),
         _ => line,
     }
 }
@@ -90,14 +93,15 @@ impl Recipe {
     }
 
     /// From the editor's fields: tags separated by commas, one entry per
-    /// line of each other box.
+    /// line of each other box, in the characters the frame shows.
     pub fn from_fields(title: &str, tags: &str, notes: &str, ingredients: &str, steps: &str) -> Self {
+        let [title, tags, notes, ingredients, steps] = [title, tags, notes, ingredients, steps].map(plain);
         Recipe {
             title: title.trim().to_string(),
-            tags: split_tags(tags),
-            notes: lines(notes),
-            ingredients: lines(ingredients).iter().map(|l| unmarked(l).to_string()).collect(),
-            steps: lines(steps).iter().map(|l| unmarked(l).to_string()).collect(),
+            tags: split_tags(&tags),
+            notes: lines(&notes),
+            ingredients: lines(&ingredients).iter().map(|l| unmarked(l).to_string()).collect(),
+            steps: lines(&steps).iter().map(|l| unmarked(l).to_string()).collect(),
         }
     }
 
@@ -218,6 +222,7 @@ mod tests {
         assert_eq!(r.ingredients, ["2 cans beans", "1 onion"]);
         assert_eq!(r.steps, ["Brown the onion", "Simmer 20 min"]);
         assert_eq!(r.file_name(), "Chili.txt");
+        assert_eq!(Recipe::parse("Dough\nIngredients\n1.5 cups flour\n2.water").ingredients, ["1.5 cups flour", "water"]);
         assert_eq!(Recipe::parse("Toast\nToast the bread.\n").steps, ["Toast the bread."]);
         let toast = Recipe::parse("Toast\ntags: quick\nToast the bread.\n");
         assert_eq!((toast.tags, toast.steps), (vec!["quick".to_string()], vec!["Toast the bread.".to_string()]));

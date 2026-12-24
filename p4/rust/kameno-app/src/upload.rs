@@ -35,8 +35,8 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 </style></head><body>
 <h1>Send to the frame</h1>
 <input id="a" placeholder="Album or playlist (optional)" autocomplete="off">
-<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.mp3,.txt,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. MP3s go to the music player, .txt recipes to Recipes; .m3u playlists and .album lists name files already on the frame. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
+<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.mp3,.txt,.avi,.bin" multiple></label>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. The Kameno app converts videos and sends them. MP3s go to the music player, .txt recipes to Recipes; .m3u playlists and .album lists name files already on the frame. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <h1>Frame Wi-Fi</h1>
@@ -100,7 +100,7 @@ picker.onchange=async()=>{
  for(const file of files){
   const row=document.createElement('div');log.prepend(row);
   try{
-   const photo=!/\.(gbc?|nes|gba|bin|mp3|txt|p8)$/i.test(file.name);
+   const photo=!/\.(gbc?|nes|gba|bin|mp3|txt|avi|p8)$/i.test(file.name);
    const name=photo&&!/\.jpe?g$/i.test(file.name)
     ? (file.name.replace(/\.[^.]+$/, '')||'Photo')+'.jpg' : file.name;
    row.textContent=file.name+(photo?' · preparing JPEG':' · connecting');
@@ -236,7 +236,7 @@ async fn handle(stream: &mut TcpStream) {
             let limit = size_limit(kind);
             if content_length == 0 || content_length > limit {
                 warn!("upload: rejected invalid filename or content length ({})", content_length);
-                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, or NES ROM (up to 8 MiB), a GBA ROM (up to 16 MiB), an MP3, a .txt recipe (up to 16 KiB), or a Kameno firmware .bin").await;
+                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, or NES ROM (up to 8 MiB), a GBA ROM (up to 32 MiB), an MP3, a video from the Kameno app (.avi), a .txt recipe (up to 16 KiB), or a Kameno firmware .bin").await;
                 return;
             }
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");
@@ -399,7 +399,8 @@ static DOWNLOAD: embassy_sync::mutex::Mutex<embassy_sync::blocking_mutex::raw::C
     embassy_sync::mutex::Mutex::new(None);
 
 /// Send `/PHOTOS/<name>` for `GET /photo?name=...` (the companion app
-/// makes its thumbnails from it), `/RECIPES/<name>` for
+/// makes its thumbnails from it, also from the start of a video),
+/// `/RECIPES/<name>` for
 /// `GET /recipe?name=...` (to change it), or a playlist or album file for
 /// `GET /playlist?name=...` and `GET /album?name=...`.
 async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
@@ -476,7 +477,7 @@ fn file_path(target: &str, kind: Kind, path: &mut crate::files::Path) -> Option<
             return None;
         }
     }
-    let ok = !name.is_empty() && name != b".." && Kind::of(name) == Some(kind);
+    let ok = !name.is_empty() && name != b".." && (Kind::of(name) == Some(kind) || kind == Kind::Photo && Kind::of(name) == Some(Kind::Video));
     ok.then_some(())
 }
 
@@ -486,6 +487,7 @@ pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
         Some(crate::files::Kind::Photo) => BODY_MAX,
         Some(crate::files::Kind::Firmware) => platform::ota::update_capacity() as usize,
         Some(crate::files::Kind::Music) => 64 * 1024 * 1024,
+        Some(crate::files::Kind::Video) => 2 * 1024 * 1024 * 1024 - 1,
         Some(crate::files::Kind::Recipe) => frame_ui::screens::recipes::TEXT_MAX,
         Some(crate::files::Kind::Playlist | crate::files::Kind::Album) => 64 * 1024,
         Some(kind) => kind.game().map_or(0, |game| game.rom_limit() as usize),

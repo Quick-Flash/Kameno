@@ -44,6 +44,7 @@ mod card;
 mod games;
 mod update;
 mod upload;
+mod video;
 mod viewer;
 mod weather;
 mod wifi;
@@ -60,6 +61,7 @@ static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 pub fn core_entry(core: u32) -> ! {
     if core == 0 {
         info!("core 0 worker starting");
+        platform::watch_for_freezes();
         EXECUTOR0
             .init(Executor::new_for_core(0))
             .run(|spawner| crate::task_stats::spawn(spawner, "boot", boot(spawner).unwrap()))
@@ -120,7 +122,8 @@ async fn boot(spawner: Spawner) {
 /// The USB driver is not `Send`, so this task keeps its boot pin.
 #[embassy_executor::task]
 async fn usb_host_task() {
-    platform::gamepad::run().await;
+    // Its buffers for every port of a hub would eat into core 0's stack.
+    alloc::boxed::Box::pin(platform::gamepad::run()).await;
 }
 
 #[embassy_executor::task]
@@ -151,7 +154,8 @@ pub(crate) fn start_tcp_protocol(spawner: embassy_executor::Spawner) {
 
 static PANEL_CENTI_HZ: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// Diagnostics: per-core worker wakes and offload progress every 10 s.
+/// Every 10 s: feeds the watchdog, and logs per-core worker wakes and
+/// offload progress.
 #[embassy_executor::task]
 async fn heartbeat() {
     // SAFETY: the future holds only plain data.
@@ -161,6 +165,7 @@ async fn heartbeat() {
     let mut previous_us = platform::now_us();
     loop {
         embassy_time::Timer::after(embassy_time::Duration::from_secs(10)).await;
+        platform::feed_watchdog();
         #[cfg(feature = "pc-profile")]
         platform::profile::alive();
         let now_us = platform::now_us();

@@ -15,8 +15,9 @@ use esp_hal::time::Duration;
 use esp_hal::timer::Timer as _;
 use esp_hal::timer::timg::{Timer, TimerGroup};
 
-/// Samples per ring (power of two).
-const RING: usize = 2048;
+/// Samples per ring (power of two): 2.5 times what comes between two drains.
+/// Internal RAM that core 0's stack goes without: 2048 left it too short.
+const RING: usize = 512;
 
 struct Ring {
     pcs: [AtomicU32; RING],

@@ -290,8 +290,13 @@ async fn receive_upload(state: &mut Option<PendingUpload>, payload: &[u8]) -> Re
     if done.file.finish().await { Ok(()) } else { Err(ErrorCode::StorageFailed) }
 }
 
-/// Start the `/ROMS` file whose long name is `name`.
+/// Start the `/ROMS` file whose long name is `name`, or show the photo or
+/// video at that path in `/PHOTOS`.
 async fn start_rom(name: &[u8]) -> Result<(), ()> {
+    if matches!(crate::files::Kind::of(name), Some(crate::files::Kind::Photo | crate::files::Kind::Video)) {
+        let path = core::str::from_utf8(name).ok().and_then(|name| crate::files::Path::join(&[name])).ok_or(())?;
+        return if crate::photo::show(path).await { Ok(()) } else { Err(()) };
+    }
     let mut request = crate::files::ListRequest { path: [0; kameno_protocol::file_ops::FILE_PATH_MAX_LEN], path_len: 4, start_index: 0 };
     request.path.get_mut(..4).ok_or(())?.copy_from_slice(b"ROMS");
     loop {

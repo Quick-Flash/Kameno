@@ -75,7 +75,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         let card = Rect::new(40, 116, 944, 200);
         widgets::card(c, card);
         c.text_centered(&BODY, Rect::new(card.x, card.y + 30, card.w, 70), theme::TEXT, "Plug a controller into the USB-A port");
-        c.text_centered(&SMALL, Rect::new(card.x, card.y + 100, card.w, 50), theme::MUTED, "Switch, Xbox, PlayStation and most USB gamepads, on a cable and without a hub");
+        c.text_centered(&SMALL, Rect::new(card.x, card.y + 100, card.w, 50), theme::MUTED, "Switch, Xbox, PlayStation and most USB gamepads, on a cable; two through a hub");
         return;
     };
     for (i, &control) in ORDER.iter().enumerate() {

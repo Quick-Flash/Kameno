@@ -8,21 +8,24 @@
 //! as many as you like); recipes are written and changed here, with their
 //! tags and pictures.
 
+use std::sync::Arc;
+
 use zgui::prelude::*;
 use zgui_ui::prelude::*;
 
 use super::choice::{self, Choice, ChoiceRowProps};
 use super::games::{size_text, title};
 use super::platform::{self, Picked};
+use super::recipes::{RecipeEditorProps, RecipeStartProps, open_recipe};
 use super::{State, in_background};
 use crate::core::link::{FileInfo, Link};
-use crate::core::recipe::{self, Recipe};
-use crate::core::{FileKind, Frame, http, list, photo};
+use crate::core::recipe::Recipe;
+use crate::core::{FileKind, Frame, http, list};
 
 /// What a tab holds, and its words.
 pub struct Spec {
     /// The frame's folder.
-    folder: &'static str,
+    pub(super) folder: &'static str,
     kind: FileKind,
     /// For the file picker.
     mime: &'static str,
@@ -35,9 +38,9 @@ pub struct Spec {
     one: &'static str,
     many: &'static str,
     heading: &'static str,
-    add: &'static str,
-    blurb: &'static str,
-    choose: &'static str,
+    pub(super) add: &'static str,
+    pub(super) blurb: &'static str,
+    pub(super) choose: &'static str,
     empty: &'static str,
     no_frame: &'static str,
 }
@@ -69,30 +72,48 @@ pub const RECIPES: Spec = Spec {
     one: "recipe",
     many: "recipes",
     heading: "Recipes",
-    add: "Add recipes",
-    blurb: "Write one here, or send plain-text files: the title on the first line, then an \"Ingredients\" heading with one per line, then a \"Steps\" heading with one step per line. A step that names a time (\"bake 25 minutes\") gets a timer on the frame. A line \"Tags: dinner, quick\" under the title lets the frame filter by them.",
+    add: "Add a recipe",
+    blurb: "Paste a link to a recipe, or the whole recipe as text. It is sorted into ingredients and steps for you to check.",
     choose: "Send recipe files",
     empty: "No recipes yet.",
     no_frame: "Connect to a frame to send it recipes.",
 };
 
+/// A picture not sent yet, made for the frame's screen.
+#[derive(Clone)]
+pub struct Waiting {
+    pub name: String,
+    pub jpeg: Arc<Vec<u8>>,
+}
+
+/// A photo a recipe was read from: a file, and its width over its height.
+#[derive(Clone, PartialEq)]
+pub struct Scan {
+    pub file: String,
+    pub ratio: f32,
+}
+
 #[derive(Clone, Copy)]
 pub struct Shelf {
-    spec: &'static Spec,
+    pub(super) spec: &'static Spec,
     /// Files on the frame; `None` until listed.
-    tracks: RwSignal<Option<Vec<FileInfo>>>,
-    status: RwSignal<String>,
+    pub(super) tracks: RwSignal<Option<Vec<FileInfo>>>,
+    pub(super) status: RwSignal<String>,
     /// 0..=1 while sending.
-    progress: RwSignal<Option<f64>>,
+    pub(super) progress: RwSignal<Option<f64>>,
     /// The recipe being written: its file on the frame ("" for a new one).
-    editing: RwSignal<Option<String>>,
-    title: RwSignal<String>,
-    tags: RwSignal<String>,
-    notes: RwSignal<String>,
-    ingredients: RwSignal<String>,
-    steps: RwSignal<String>,
+    pub(super) editing: RwSignal<Option<String>>,
+    pub(super) title: RwSignal<String>,
+    pub(super) tags: RwSignal<String>,
+    pub(super) notes: RwSignal<String>,
+    pub(super) ingredients: RwSignal<String>,
+    pub(super) steps: RwSignal<String>,
     /// Recipes: the pictures in the folder (`<recipe>.jpg`, `<recipe>_2.jpg`).
-    pictures: RwSignal<Vec<String>>,
+    pub(super) pictures: RwSignal<Vec<String>>,
+    /// Pictures to send once the recipe is saved.
+    pub(super) waiting: RwSignal<Vec<Waiting>>,
+    /// The photos it was read from, to check it against.
+    pub(super) scans: RwSignal<Vec<Scan>>,
     /// Music: the playlists to send to (folders and playlist files), the
     /// files, the one being changed, and its songs.
     places: RwSignal<Vec<String>>,
@@ -119,6 +140,8 @@ impl Shelf {
             ingredients: text(),
             steps: text(),
             pictures: RwSignal::new(Vec::new()),
+            waiting: RwSignal::new(Vec::new()),
+            scans: RwSignal::new(Vec::new()),
             places,
             playlists: RwSignal::new(Vec::new()),
             playlist: RwSignal::new(None),
@@ -130,13 +153,21 @@ impl Shelf {
     pub fn forget_frame(self) {
         self.tracks.set(None);
         self.status.set(String::new());
-        self.editing.set(None);
+        // One not saved yet belongs to no frame.
+        if self.editing.get_untracked().is_some_and(|file| !file.is_empty()) {
+            self.editing.set(None);
+        }
         self.playlist.set(None);
         self.into.forget();
     }
 
     /// Open the editor on `r`, the frame's file `name` ("" for a new one).
-    fn edit(self, name: String, r: &Recipe) {
+    pub(super) fn edit(self, name: String, r: &Recipe) {
+        self.waiting.set(Vec::new());
+        for scan in self.scans.get_untracked() {
+            let _ = std::fs::remove_file(scan.file);
+        }
+        self.scans.set(Vec::new());
         self.title.set(r.title.clone());
         self.tags.set(r.tags.join(", "));
         self.notes.set(r.notes.join("\n"));
@@ -240,7 +271,7 @@ fn send(s: State, m: Shelf, frame: Frame, files: Vec<Picked>) {
     });
 }
 
-fn delete(s: State, m: Shelf, frame: Frame, name: String) {
+pub(super) fn delete(s: State, m: Shelf, frame: Frame, name: String) {
     let folder = m.spec.folder;
     s.sending.set(true);
     in_background(
@@ -381,207 +412,6 @@ fn PlaylistChip(m: Shelf, file: String) -> impl IntoView {
     }
 }
 
-/// Read recipe `name` from the frame into the editor.
-fn open_recipe(s: State, m: Shelf, frame: Frame, name: String) {
-    s.sending.set(true);
-    m.status.set(format!("Opening {}...", title(&name)));
-    in_background(
-        {
-            let name = name.clone();
-            move || http::recipe(frame.http(), &name)
-        },
-        move |result| {
-            s.sending.set(false);
-            match result {
-                Ok(text) => {
-                    m.status.set(String::new());
-                    m.edit(name, &Recipe::parse(&text));
-                }
-                Err(e) => m.status.set(format!("{}: {e}", title(&name))),
-            }
-        },
-    );
-}
-
-/// Send the recipe in the editor; a renamed one replaces its old file.
-fn save_recipe(s: State, m: Shelf, frame: Frame, r: Recipe) {
-    let Some(old) = m.editing.get_untracked() else { return };
-    if r.title.is_empty() {
-        m.status.set("Give it a title first.".into());
-        return;
-    }
-    // Not over another recipe.
-    let taken: Vec<String> = m.tracks.get_untracked().unwrap_or_default().into_iter().map(|t| t.name.to_ascii_lowercase()).collect();
-    let base = r.file_name();
-    let stem = base.trim_end_matches(".txt").to_string();
-    let name = (1..100)
-        .map(|k| if k == 1 { base.clone() } else { format!("{stem}_{k}.txt") })
-        .find(|n| n.eq_ignore_ascii_case(&old) || !taken.contains(&n.to_ascii_lowercase()))
-        .unwrap_or(base);
-    let folder = m.spec.folder;
-    let pictures = m.pictures.get_untracked();
-    s.sending.set(true);
-    m.status.set("Saving...".into());
-    in_background(
-        {
-            let name = name.clone();
-            move || {
-                let reply = http::upload(frame.http(), "", &name, r.text().as_bytes(), |_| {})?;
-                if !reply.ok() {
-                    return Err(reply.body);
-                }
-                if !old.is_empty() && !old.eq_ignore_ascii_case(&name) {
-                    let mut link = Link::connect(frame.protocol())?;
-                    link.delete(&format!("{folder}/{old}"))?;
-                    // Its pictures follow it.
-                    for p in pictures.iter().filter(|p| recipe::picture_of(&old, p)) {
-                        link.rename(&format!("{folder}/{p}"), &format!("{folder}/{}", recipe::renamed_picture(&old, &name, p)))?;
-                    }
-                }
-                Ok(())
-            }
-        },
-        move |result: Result<(), String>| {
-            s.sending.set(false);
-            match result {
-                Ok(()) => {
-                    m.editing.set(None);
-                    m.status.set(format!("Saved {}.", title(&name)));
-                }
-                Err(e) => m.status.set(e),
-            }
-            refresh(m, frame);
-        },
-    );
-}
-
-/// Send `picked` as pictures of the recipe in `file`, each fitted to the
-/// frame's screen.
-fn add_pictures(s: State, m: Shelf, frame: Frame, file: String, picked: Vec<Picked>) {
-    let mut taken = m.pictures.get_untracked();
-    s.sending.set(true);
-    m.status.set("Sending pictures...".into());
-    in_background(
-        move || {
-            let mut failures = Vec::new();
-            for p in picked {
-                let sent = photo::prepare(&p.name, &p.bytes).and_then(|(_, jpeg)| {
-                    let name = recipe::picture_name(&file, &taken);
-                    let reply = http::upload_recipe_picture(frame.http(), &name, &jpeg)?;
-                    if !reply.ok() {
-                        return Err(reply.body);
-                    }
-                    taken.push(name);
-                    Ok(())
-                });
-                if let Err(e) = sent {
-                    failures.push(format!("{}: {e}", p.name));
-                }
-            }
-            failures
-        },
-        move |failures: Vec<String>| {
-            s.sending.set(false);
-            m.status.set(if failures.is_empty() { "Pictures sent.".into() } else { failures.join("\n") });
-            refresh(m, frame);
-        },
-    );
-}
-
-/// The pictures of the recipe being changed: add and delete them.
-// The view's `if` and `for` need closures, even around a single call.
-#[allow(clippy::redundant_closure)]
-#[component]
-fn RecipePictures(m: Shelf) -> impl IntoView {
-    let s = State::current();
-    let busy = Signal::derive_local(move || s.sending.get());
-    let file = move || m.editing.get().unwrap_or_default();
-    let mine = move || {
-        let file = file();
-        m.pictures.get().into_iter().filter(|p| recipe::picture_of(&file, p)).collect::<Vec<_>>()
-    };
-    let choose = move |_: &mut EventCx<'_, events::Click>| {
-        let Some(frame) = s.frame.get_untracked() else { return };
-        let file = file();
-        let ui = ui();
-        platform::pick("image/*", move |picked| {
-            ui.post(move || match picked {
-                Err(e) => m.status.set(e),
-                Ok(files) if files.is_empty() => {}
-                Ok(files) => add_pictures(s, m, frame, file, files),
-            });
-        });
-    };
-    view! {
-        column(class = "list") {
-            text(class = "section-title") {"Pictures"}
-            if move || file().is_empty() {
-                text(class = "muted") {"Save the recipe first, then change it to add pictures."}
-            } else {
-                text(class = "muted") {"Shown on the frame with the recipe's Photos button."}
-                for picture in move || mine(), key = |p: &String| p.clone() {
-                    PictureRow(m = m, name = picture)
-                }
-                Button(variant = ButtonVariant::Outline, disabled = busy, on:click = choose) {"Add pictures"}
-            }
-        }
-    }
-}
-
-#[component]
-fn PictureRow(m: Shelf, name: String) -> impl IntoView {
-    let s = State::current();
-    let busy = Signal::derive_local(move || s.sending.get());
-    let key = RwSignal::new_local(name.clone());
-    let on_delete = move |_: &mut EventCx<'_, events::Click>| {
-        if let Some(frame) = s.frame.get_untracked() {
-            delete(s, m, frame, key.get_untracked());
-        }
-    };
-    view! {
-        row(class = "rom-row") {
-            text(class = "rom-name") {{name}}
-            spacer()
-            Button(variant = ButtonVariant::Ghost, size = ButtonSize::Sm, disabled = busy, on:click = on_delete) {"Delete"}
-        }
-    }
-}
-
-/// Writing or changing a recipe.
-#[component]
-fn RecipeEditor(m: Shelf) -> impl IntoView {
-    let s = State::current();
-    let busy = Signal::derive_local(move || s.sending.get());
-    let heading = move || if m.editing.get().is_some_and(|n| n.is_empty()) { "New recipe" } else { "Change recipe" };
-    // The fields edit local copies (the text boxes need local signals).
-    let field = |from: RwSignal<String>| RwSignal::new_local(from.get_untracked());
-    let (title, tags, notes, ingredients, steps) = (field(m.title), field(m.tags), field(m.notes), field(m.ingredients), field(m.steps));
-    let save = move |_: &mut EventCx<'_, events::Click>| {
-        let Some(frame) = s.frame.get_untracked() else { return };
-        let r = Recipe::from_fields(&title.get_untracked(), &tags.get_untracked(), &notes.get_untracked(), &ingredients.get_untracked(), &steps.get_untracked());
-        save_recipe(s, m, frame, r);
-    };
-    view! {
-        column(class = "card") {
-            text(class = "section-title") {{heading}}
-            Input(value = title, label = "Title", placeholder = "Fluffy pancakes", class = "touch-input")
-            Input(value = tags, label = "Tags, separated by commas (the frame filters by them)", placeholder = "breakfast, quick", class = "touch-input")
-            Textarea(value = notes, label = "Notes", placeholder = "Serves 4. From Grandma's card.", class = "touch-input")
-            Textarea(value = ingredients, label = "Ingredients, one per line", placeholder = "2 cups flour\n2 eggs", class = "touch-input")
-            Textarea(value = steps, label = "Steps, one per line", placeholder = "Whisk the flour and eggs.\nRest the batter 10 minutes.", class = "touch-input")
-            text(class = "muted") {"A step that names a time (\"bake 25 minutes\") gets a timer on the frame."}
-            RecipePictures(m = m)
-            if move || !m.status.get().is_empty() {
-                text(class = "muted") {{move || m.status.get()}}
-            }
-            row(class = "actions") {
-                Button(disabled = busy, on:click = save) {"Save to the frame"}
-                Button(variant = ButtonVariant::Outline, on:click = move |_| { m.editing.set(None); m.status.set(String::new()) }) {"Cancel"}
-            }
-        }
-    }
-}
-
 #[component]
 fn TrackRow(m: Shelf, track: FileInfo) -> impl IntoView {
     let s = State::current();
@@ -634,21 +464,24 @@ fn TrackRow(m: Shelf, track: FileInfo) -> impl IntoView {
     }
 }
 
+/// Pick files of the tab's kind and send them.
+pub(super) fn choose_files(s: State, m: Shelf) {
+    let Some(frame) = s.frame.get_untracked() else { return };
+    let ui = ui();
+    platform::pick(m.spec.mime, move |picked| {
+        ui.post(move || match picked {
+            Err(e) => m.status.set(e),
+            Ok(files) if files.is_empty() => {}
+            Ok(files) => send(s, m, frame, files),
+        });
+    });
+}
+
 #[component]
 pub fn ShelfTab(m: Shelf) -> impl IntoView {
     let s = State::current();
     let spec = m.spec;
-    let choose = move |_: &mut EventCx<'_, events::Click>| {
-        let Some(frame) = s.frame.get_untracked() else { return };
-        let ui = ui();
-        platform::pick(spec.mime, move |picked| {
-            ui.post(move || match picked {
-                Err(e) => m.status.set(e),
-                Ok(files) if files.is_empty() => {}
-                Ok(files) => send(s, m, frame, files),
-            });
-        });
-    };
+    let choose = move |_: &mut EventCx<'_, events::Click>| choose_files(s, m);
     view! {
         column(class = "stack") {
             if move || s.frame.get().is_none() {
@@ -662,25 +495,22 @@ pub fn ShelfTab(m: Shelf) -> impl IntoView {
                     RecipeEditor(m = m)
                 } else {
                     if move || spec.kind == FileKind::Recipe {
+                        RecipeStart(m = m)
+                    } else {
                         column(class = "card") {
-                            text(class = "section-title") {"Write a recipe"}
-                            text(class = "muted") {"Type it here and save it to the frame. Recipes can be written and changed on the frame too."}
-                            Button(class = "wide", disabled = Signal::derive_local(move || s.sending.get()), on:click = move |_| m.edit(String::new(), &Recipe::default())) {"New recipe"}
+                            text(class = "section-title") {{spec.add}}
+                            text(class = "muted") {{spec.blurb}}
+                            if move || m.progress.get().is_some() {
+                                Progress(value = Signal::derive_local(move || m.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending")
+                            }
+                            if move || !m.status.get().is_empty() {
+                                text(class = "muted") {{move || m.status.get()}}
+                            }
+                            if move || spec.kind == FileKind::Music {
+                                ChoiceRow(choice = m.into, none = "No playlist", label = "New playlist", example = "Or type a new playlist")
+                            }
+                            Button(class = "wide", disabled = Signal::derive_local(move || s.sending.get()), on:click = choose) {{spec.choose}}
                         }
-                    }
-                    column(class = "card") {
-                        text(class = "section-title") {{spec.add}}
-                        text(class = "muted") {{spec.blurb}}
-                        if move || m.progress.get().is_some() {
-                            Progress(value = Signal::derive_local(move || m.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending")
-                        }
-                        if move || !m.status.get().is_empty() {
-                            text(class = "muted") {{move || m.status.get()}}
-                        }
-                        if move || spec.kind == FileKind::Music {
-                            ChoiceRow(choice = m.into, none = "No playlist", label = "New playlist", example = "Or type a new playlist")
-                        }
-                        Button(class = "wide", disabled = Signal::derive_local(move || s.sending.get()), on:click = choose) {{spec.choose}}
                     }
                     if move || spec.kind == FileKind::Music {
                         Playlists(m = m)

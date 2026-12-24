@@ -3,18 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Game controllers: what is held goes to the running game through the
-//! controller's button map. Menu (or Select+Start) leaves the game and
-//! returns to it.
+//! controller's button map. Menu (or Select+Start) on either leaves the
+//! game and returns to it.
 
 use core::cell::Cell;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, Timer};
 use hid_gamepad::map::{ButtonMap, MENU, MapTable, Pad, SELECT, START};
 use log::{info, warn};
-use platform::gamepad::{self, PadEvent, Port};
+use platform::gamepad::{self, PadEvent};
 
 use crate::tasks::storage;
 
@@ -23,6 +23,9 @@ pub static MODE_REQUEST: AtomicBool = AtomicBool::new(false);
 
 /// Set while something is held; the game screen consumes it.
 pub static USED: AtomicBool = AtomicBool::new(false);
+
+/// What the second player holds, one bit per control as in `gba::BUTTONS`.
+pub static SECOND: AtomicU16 = AtomicU16::new(0);
 
 static HELD: AtomicBool = AtomicBool::new(false);
 
@@ -60,26 +63,30 @@ pub async fn run() {
     loop {
         gamepad::changed().await;
         // Unplugged: nothing is held.
-        let held = match gamepad::port() {
-            Port::Pad(pad, state) => state.controls(&map(pad)),
-            _ => 0,
-        };
-        let on = |control: usize| held & 1 << control != 0;
-        let keys = held & !(1 << MENU);
-        let [a, b, select, start, right, left, up, down] = core::array::from_fn(on);
-        crate::gameboy::JOYPAD.store(!(keys as u8), Ordering::Relaxed);
-        crate::nes::BUTTONS.store(crate::nes::buttons_from(a, b, select, start, up, down, left, right), Ordering::Relaxed);
-        crate::gba::BUTTONS.store(keys, Ordering::Relaxed);
-        HELD.store(held != 0, Ordering::Relaxed);
-        if held != 0 {
+        let held = gamepad::pads().map(|pad| pad.map_or(0, |(pad, state)| state.controls(&map(pad))));
+        let [first, second] = held.map(|held| held & !(1 << MENU));
+        crate::gameboy::JOYPAD.store(!(first as u8), Ordering::Relaxed);
+        crate::nes::BUTTONS.store(nes_buttons(first) | nes_buttons(second) >> 8, Ordering::Relaxed);
+        crate::gba::BUTTONS.store(first, Ordering::Relaxed);
+        SECOND.store(second, Ordering::Relaxed);
+        let any = held != [0; gamepad::PLAYERS];
+        HELD.store(any, Ordering::Relaxed);
+        if any {
             USED.store(true, Ordering::Relaxed);
         }
-        let menu = on(MENU) || (on(SELECT) && on(START));
+        const LEAVE: u16 = 1 << SELECT | 1 << START;
+        let menu = held.iter().any(|held| held & 1 << MENU != 0 || held & LEAVE == LEAVE);
         if menu && !was_menu {
             MODE_REQUEST.store(true, Ordering::Release);
         }
         was_menu = menu;
     }
+}
+
+/// The controls held, as the NES has them for its first player.
+fn nes_buttons(held: u16) -> u16 {
+    let [a, b, select, start, right, left, up, down] = core::array::from_fn(|control| held & 1 << control != 0);
+    crate::nes::buttons_from(a, b, select, start, up, down, left, right)
 }
 
 /// Pair a Bluetooth controller (retrying until one connects), then keep

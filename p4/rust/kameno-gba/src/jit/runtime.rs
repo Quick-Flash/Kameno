@@ -11,6 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use alloc::sync::Arc;
+use core::ops::Range;
 
 use super::background::{self, Shared, Worker};
 use super::code::CodeMemory;
@@ -24,11 +25,30 @@ pub type Helper = unsafe extern "C" fn(*mut JitCtx, u32, u32, u32) -> u64;
 
 pub const HASH_ENTRIES: usize = 4096;
 const EMPTY: u32 = u32::MAX;
-/// Block table slots, all made at the start (1.5 MiB). Three quarters get
-/// used, enough for [`LEARNED_MAX`] and more; then the oldest code goes. It
-/// must not grow during play: that held up one frame for 19 ms, and once the
+/// Block table slots for an arena of `capacity` bytes, all made at the
+/// start: 65536 for 4 MiB and up. Blocks take about 150 bytes, and three
+/// quarters of the slots get used; then the oldest code goes. The table must
+/// not grow during play: that held up one frame for 19 ms, and once the
 /// memory was not there, which halts the firmware.
-const BLOCK_SLOTS: usize = 65536;
+const fn block_slots(capacity: usize) -> usize {
+    let slots = (capacity / 96).next_power_of_two();
+    if slots > 65536 { 65536 } else { slots }
+}
+
+/// The guest's work RAM: 256 KiB at 0x02, 32 KiB at 0x03, and mirrors.
+pub const WORK_RAM: Range<u32> = 0x0200_0000..0x0400_0000;
+
+/// A work RAM address with its mirrors folded.
+pub fn ram_address(addr: u32) -> u32 {
+    addr & if addr >> 24 == 3 { 0xff00_7fff } else { 0xff03_ffff }
+}
+
+/// Heap bytes a [`Runtime`] with this much code memory takes for its tables.
+pub const fn table_bytes(capacity: usize) -> usize {
+    let slot = size_of::<Option<(u32, Block)>>() + size_of::<Link>();
+    block_slots(capacity) * slot + LEARNED_MAX * 4 + HASH_ENTRIES * 16
+}
+
 /// Blocks remembered for the next session at most.
 pub const LEARNED_MAX: usize = 32768;
 /// Words of the IWRAM (32 KiB) and EWRAM (256 KiB) code bitmaps.
@@ -91,6 +111,7 @@ pub struct Memory {
     pub ewram: *mut u8,
     pub rom: *const u8,
     pub rom_len: usize,
+    pub rom_cache: *mut u8,
     pub iw_bitmap: *mut u32,
     pub ew_bitmap: *mut u32,
 }
@@ -107,6 +128,8 @@ pub struct Runtime {
     next: usize,
     /// The arena chunk being filled; entering another evicts it first.
     filling: usize,
+    /// End of the furthest block installed since the last flush.
+    written_end: usize,
     blocks: KeyMap<Block>,
     /// Keys of the blocks in work RAM (a few dozen): a write over code
     /// looks only through these, not the whole table.
@@ -167,6 +190,7 @@ const FRAME: i32 = 64;
 impl Runtime {
     pub fn new(mut code: Box<dyn CodeMemory>, helpers: [Helper; HELPER_SLOTS]) -> Self {
         let ctx = super::code::Context::new(&mut *code);
+        let slots = block_slots(code.capacity());
         let mut runtime = Self {
             code,
             ctx,
@@ -177,9 +201,10 @@ impl Runtime {
             shared_timing: None,
             next: 0,
             filling: 0,
-            blocks: KeyMap::with_slots(BLOCK_SLOTS),
+            written_end: 0,
+            blocks: KeyMap::with_slots(slots),
             ram_blocks: Vec::new(),
-            links: Vec::with_capacity(BLOCK_SLOTS),
+            links: Vec::with_capacity(slots),
             #[cfg(debug_assertions)]
             owner: Vec::new(),
             epoch: 0,
@@ -406,6 +431,7 @@ impl Runtime {
     /// Drop every block (the arena is reused from the start).
     pub fn flush(&mut self, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
         self.blocks.clear();
+        self.written_end = 0;
         self.ram_blocks.clear();
         self.links.clear();
         self.epoch = self.epoch.wrapping_add(1);
@@ -425,26 +451,34 @@ impl Runtime {
     /// space can be reused: links into them are unpatched, links out of them
     /// forgotten, and work RAM code marks recomputed.
     fn evict(&mut self, start: usize, end: usize, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
+        // Entering a fresh chunk needs no scan of the block table.
+        if start >= self.written_end {
+            return;
+        }
         let range = start as u32..end as u32;
-        let victims: BTreeSet<u32> =
-            self.blocks.iter().filter(|(_, block)| range.contains(&block.offset)).map(|(&key, _)| key).collect();
-        if victims.is_empty() {
+        // The block table already tells us which targets survived. Avoid
+        // allocating and searching a second tree of thousands of keys.
+        let mut removed = false;
+        let mut ram = false;
+        self.blocks.remove_matching(|key, block| {
+            if !range.contains(&block.offset) {
+                return false;
+            }
+            removed = true;
+            if matches!(block.start >> 24, 2 | 3) {
+                ram = true;
+                mark(block.start, block.end, iw_bitmap, ew_bitmap, false);
+            }
+            let slot = Self::slot(key);
+            if self.hash[slot][0] == key {
+                self.hash[slot] = [EMPTY, 0, 0, 0];
+            }
+            true
+        });
+        if !removed {
             return;
         }
         self.epoch = self.epoch.wrapping_add(1);
-        let mut ram = false;
-        for victim in &victims {
-            if let Some(block) = self.blocks.remove(victim) {
-                ram |= matches!(block.start >> 24, 2 | 3);
-                if ram {
-                    mark(block.start, block.end, iw_bitmap, ew_bitmap, false);
-                }
-            }
-            let slot = Self::slot(*victim);
-            if self.hash[slot][0] == *victim {
-                self.hash[slot] = [EMPTY, 0, 0, 0];
-            }
-        }
         let code = &mut self.code;
         let link_data = self.tramps.link_data;
         #[cfg(debug_assertions)]
@@ -454,7 +488,7 @@ impl Runtime {
             if range.contains(&(site as u32)) {
                 return false;
             }
-            if victims.contains(&link.target) {
+            if !self.blocks.contains_key(&link.target) {
                 #[cfg(debug_assertions)]
                 assert_eq!(owner[site / 4], link.source, "evict unpatch: site {:#x} now owned by {:#x}, link from {:#x}", link.site, owner[site / 4], link.source);
                 code.write(site, &rv::far_call(link.site, link_data));
@@ -464,7 +498,7 @@ impl Runtime {
             true
         });
         if ram {
-            self.ram_blocks.retain(|key| !victims.contains(key));
+            self.ram_blocks.retain(|key| self.blocks.contains_key(key));
             for block in self.ram_blocks.iter().filter_map(|key| self.blocks.get(key)) {
                 mark(block.start, block.end, iw_bitmap, ew_bitmap, true);
             }
@@ -770,6 +804,32 @@ impl Runtime {
             if let Some(dump) = self.dump {
                 dump(block_key, base, &out.words);
             }
+            #[cfg(debug_assertions)]
+            let original = out.words.clone();
+            // Resolve already translated branches before publishing. This
+            // saves a trip through the dispatcher and a second cache sync.
+            for &(word, target) in &out.sites {
+                if self.links.len() == self.links.capacity() {
+                    break;
+                }
+                let entry = if target == block_key {
+                    base
+                } else if let Some(block) = self.blocks.get(&target) {
+                    block.entry
+                } else {
+                    continue;
+                };
+                let site = base.wrapping_add(word as u32 * 4);
+                let Some(pair) = out.words.get_mut(word..word + 2) else { continue };
+                pair.copy_from_slice(&rv::far_jump(site, entry));
+                self.links.push(Link {
+                    site,
+                    target,
+                    #[cfg(debug_assertions)]
+                    source: block_key,
+                });
+                self.stats.links += 1;
+            }
             self.code.write(offset, &out.words);
             #[cfg(debug_assertions)]
             {
@@ -783,12 +843,13 @@ impl Runtime {
                 self.code.publish(offset, bytes);
             }
             self.next += bytes;
+            self.written_end = self.written_end.max(self.next);
             let entry = base;
             self.blocks.insert(block_key, Block { entry, start: out.start, end: out.end, offset: offset as u32,
                 #[cfg(debug_assertions)]
                 len: bytes as u32,
                 #[cfg(debug_assertions)]
-                words: out.words.clone(),
+                words: original,
             });
             if matches!(out.start >> 24, 2 | 3) {
                 self.ram_blocks.push(block_key);
@@ -855,50 +916,50 @@ impl Runtime {
         self.stats.links += 1;
     }
 
-    /// Remove blocks covering the guest word at `addr`.
-    pub fn invalidate(&mut self, addr: u32, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
-        let word = addr & !3;
-        let victims: Vec<u32> = self
-            .ram_blocks
-            .iter()
-            .copied()
-            .filter(|key| {
-                self.blocks
-                    .get(key)
-                    .is_some_and(|block| block.start < word.wrapping_add(4) && word < block.end && block.start >> 24 == addr >> 24)
-            })
-            .collect();
-        self.ram_blocks.retain(|key| !victims.contains(key));
-        for victim in victims {
-            let Some(block) = self.blocks.remove(&victim) else { continue };
-            let mut index = 0;
-            while index < self.links.len() {
-                let link = self.links[index];
-                if link.target != victim {
-                    index += 1;
-                    continue;
-                }
-                if let Some(offset) = self.code.offset_of(link.site) {
-                    #[cfg(debug_assertions)]
-                    assert_eq!(self.owner[offset / 4], link.source, "invalidate unpatch: site {:#x} now owned by {:#x}, link from {:#x}", link.site, self.owner[offset / 4], link.source);
-                    self.code.write(offset, &rv::far_call(link.site, self.tramps.link_data));
-                    self.code.publish(offset, 8);
-                }
-                self.links.swap_remove(index);
-            }
-            let slot = Self::slot(victim);
-            if self.hash[slot][0] == victim {
-                self.hash[slot] = [EMPTY, 0, 0, 0];
+    /// Remove the work RAM blocks that `ranges` ([`ram_address`]es) touch.
+    pub fn invalidate(&mut self, ranges: &[Range<u32>], iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
+        let before = self.ram_blocks.len();
+        let Self { ram_blocks, blocks, hash, .. } = self;
+        ram_blocks.retain(|key| {
+            let Some(block) = blocks.get(key) else { return false };
+            let start = ram_address(block.start);
+            let end = start + (block.end - block.start);
+            if !ranges.iter().any(|range| start < range.end && range.start < end) {
+                return true;
             }
             mark(block.start, block.end, iw_bitmap, ew_bitmap, false);
-            self.stats.invalidated += 1;
+            let slot = Self::slot(*key);
+            if hash[slot][0] == *key {
+                hash[slot] = [EMPTY, 0, 0, 0];
+            }
+            blocks.remove(key);
+            false
+        });
+        self.rejected.clear();
+        let removed = before - self.ram_blocks.len();
+        if removed == 0 {
+            return;
+        }
+        self.stats.invalidated += removed as u32;
+        let mut index = 0;
+        while let Some(&link) = self.links.get(index) {
+            if !matches!((link.target & !super::CHECKED) >> 24, 2 | 3) || self.blocks.contains_key(&link.target) {
+                index += 1;
+                continue;
+            }
+            if let Some(offset) = self.code.offset_of(link.site) {
+                #[cfg(debug_assertions)]
+                assert_eq!(self.owner[offset / 4], link.source, "invalidate unpatch: site {:#x} now owned by {:#x}, link from {:#x}", link.site, self.owner[offset / 4], link.source);
+                self.code.write(offset, &rv::far_call(link.site, self.tramps.link_data));
+                self.code.publish(offset, 8);
+            }
+            self.links.swap_remove(index);
         }
         // Blocks that still overlap the cleared range keep their bits.
         for block in self.ram_blocks.iter().filter_map(|key| self.blocks.get(key)) {
             mark(block.start, block.end, iw_bitmap, ew_bitmap, true);
         }
         self.refresh_pages(iw_bitmap, ew_bitmap);
-        self.rejected.clear();
     }
 
     /// Set the page summary bits for new code in `[start, end)` (work RAM
@@ -949,6 +1010,7 @@ impl Runtime {
             ctx.iwram = memory.iwram as u32;
             ctx.ewram = memory.ewram as u32;
             ctx.rom = memory.rom as u32;
+            ctx.rom_cache = memory.rom_cache as u32;
             ctx.rom_len = memory.rom_len as u32;
             ctx.iw_bitmap = memory.iw_bitmap as u32;
             ctx.ew_bitmap = memory.ew_bitmap as u32;
@@ -973,6 +1035,12 @@ impl Runtime {
             ctx.iwram = IWRAM_BASE;
             ctx.ewram = EWRAM_BASE;
             ctx.rom = ROM_BASE;
+            ctx.rom_cache = if memory.rom_cache.is_null() {
+                0
+            } else {
+                emu.map(ROM_CACHE_BASE, memory.rom_cache, crate::packed::CACHE_SIZE);
+                ROM_CACHE_BASE
+            };
             ctx.rom_len = memory.rom_len as u32;
             ctx.iw_bitmap = IWBMP_BASE;
             ctx.ew_bitmap = EWBMP_BASE;

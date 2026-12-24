@@ -51,6 +51,8 @@ pub struct Link {
 }
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// A large video takes the frame 10 s for each 100 MB.
+const DELETE_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl Link {
     /// The frame serves one connection at a time and refuses others, so a
@@ -85,7 +87,7 @@ impl Link {
         let n = encode_frame(Frame::new(msg as u8, seq, payload), &mut out).map_err(|e| format!("{e:?}"))?;
         self.stream.write_all(&out[..n]).map_err(|e| format!("send failed: {e}"))?;
         let mut replies = Vec::new();
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = Instant::now() + if msg == MessageType::FileDeleteReq { DELETE_TIMEOUT } else { TIMEOUT };
         loop {
             while let Some(byte) = self.pending.first().copied() {
                 self.pending.remove(0);

@@ -9,7 +9,7 @@
 //! layer bit masks with the window decided once per scanline.
 
 use super::regs::*;
-use super::render::text::{Covered, text_bg_behind, text_bg_pixels};
+use super::render::text::{Covered, Paint, text_bg_behind, text_bg_pixels, vram_words};
 use super::*;
 
 /// Layer bits, as used by BLDCNT and the window control registers.
@@ -43,6 +43,110 @@ const fn blend(upper: u16, lower: u16, upper_weight: u16, lower_weight: u16) -> 
     let over = (sum >> 5) & (1 | 1 << 10 | 1 << 21);
     let sum = (sum | over * 31) & 0x03e0_7c1f;
     (sum & 0x7c1f | (sum >> 16) & 0x03e0) as u16
+}
+
+/// A line's front-most layers so far, for painting front to back: colors,
+/// and for objects each one's priority with the index of its layer bit above
+/// it ([`BACKDROP_FRONT`] where nothing is painted).
+struct FrontMost<'a> {
+    row: &'a mut [u16],
+    front: &'a mut [u8; DISPLAY_WIDTH],
+    layer: u8,
+}
+
+/// The backdrop: priority 4, layer bit 5.
+const BACKDROP_FRONT: u8 = 4 | 5 << 4;
+
+/// A pixel's color and layer (as in [`FrontMost::front`]) in one word: a
+/// line of them is cleared and written with one store each.
+#[inline(always)]
+const fn with_layer(color: u16, layer: u8) -> u32 {
+    color as u32 | (layer as u32) << 16
+}
+
+impl Paint for FrontMost<'_> {
+    #[inline(always)]
+    fn tile(&mut self, x: usize, todo: u32, color: impl Fn(usize) -> u16) {
+        // The usual case: a whole tile.
+        if todo == 0xff
+            && let (Some(row), Some(front)) = (self.row.get_mut(x..x + 8), self.front.get_mut(x..x + 8))
+        {
+            for (i, (pixel, front)) in row.iter_mut().zip(front).enumerate() {
+                *pixel = color(i);
+                *front = self.layer;
+            }
+            return;
+        }
+        for (i, (pixel, front)) in self.row.iter_mut().zip(self.front.iter_mut()).skip(x).take(8).enumerate() {
+            if todo >> i & 1 != 0 {
+                *pixel = color(i);
+                *front = self.layer;
+            }
+        }
+    }
+}
+
+/// Replace each `pending` pixel of `row` by `effect(pixel, color below,
+/// layer below)`.
+#[inline(always)]
+fn apply(row: &mut [u16], below: &[u32], pending: &Covered, effect: impl Fn(u16, u16, u8) -> u16) {
+    for ((row, below), &bits) in row.chunks_mut(32).zip(below.chunks(32)).zip(&pending.0) {
+        let mut bits = bits;
+        for (pixel, &below) in row.iter_mut().zip(below) {
+            if bits == 0 {
+                break;
+            }
+            if bits & 1 != 0 {
+                *pixel = effect(*pixel, below as u16, (below >> 16) as u8);
+            }
+            bits >>= 1;
+        }
+    }
+}
+
+/// As [`FrontMost`], with the layer below for pixels that have a front one.
+struct TwoLayers<'a> {
+    top: FrontMost<'a>,
+    /// Pixels that had a front-most layer before this background.
+    painted: Covered,
+    /// Each pixel [`with_layer`].
+    below: &'a mut [u32; DISPLAY_WIDTH],
+}
+
+impl Paint for TwoLayers<'_> {
+    #[inline(always)]
+    fn tile(&mut self, x: usize, todo: u32, color: impl Fn(usize) -> u16) {
+        let under = self.painted.bits(x) & todo;
+        if under == 0xff
+            && let Some(below) = self.below.get_mut(x..x + 8)
+        {
+            for (i, below) in below.iter_mut().enumerate() {
+                *below = with_layer(color(i), self.top.layer);
+            }
+            return;
+        }
+        if under != 0 {
+            for (i, below) in self.below.iter_mut().skip(x).take(8).enumerate() {
+                if under >> i & 1 != 0 {
+                    *below = with_layer(color(i), self.top.layer);
+                }
+            }
+        }
+        if todo != under {
+            self.top.tile(x, todo & !under, color);
+        }
+    }
+}
+
+impl LineRegisters {
+    /// The line background `bg` shows here, with its vertical mosaic.
+    fn mosaic_line(&self, bg: usize) -> u32 {
+        if !self.bgcnt[bg].mosaic {
+            return self.vcount;
+        }
+        let height = self.mosaic.bg_vsize() + 1;
+        self.vcount / height * height
+    }
 }
 
 impl Renderer {
@@ -202,44 +306,35 @@ impl Renderer {
         let y = self.regs.vcount as usize;
         // The front layer at each pixel: priority, and the index of its
         // layer bit above it (the backdrop, bit 5, at priority 4).
-        let mut front = [4 | 5 << 4; DISPLAY_WIDTH];
+        let mut front = [BACKDROP_FRONT; DISPLAY_WIDTH];
         let row = output_row(&mut self.frame_buffer, &mut self.row, self.row_only, y);
         row.fill(backdrop);
         let objects = self.regs.dispcnt.enable_obj && layers & OBJ != 0;
         let horizontal_mosaic = self.regs.mosaic.bg_hsize() != 0;
-        if backgrounds.iter().any(|&(_, bg)| self.regs.bgcnt[bg].mosaic && horizontal_mosaic) {
-            for &(priority, bg) in backgrounds.iter().rev() {
-                text_bg_pixels(&self.regs, &self.vram, &self.palette_ram, bg, |x, color| {
-                    if let Some(pixel) = row.get_mut(x) {
-                        *pixel = color;
-                        if objects {
-                            front[x] = priority as u8 | (bg as u8) << 4;
-                        }
-                    }
-                });
-            }
-        } else {
+        let words = vram_words(&self.vram).filter(|_| !horizontal_mosaic || !backgrounds.iter().any(|&(_, bg)| self.regs.bgcnt[bg].mosaic));
+        if let Some(words) = words {
             // Front to back: each pixel is painted once, by the front-most
             // opaque background, and tiles already hidden are skipped.
             let mut covered = Covered::new();
             for &(priority, bg) in backgrounds.iter() {
-                let line = if self.regs.bgcnt[bg].mosaic {
-                    let block_h = self.regs.mosaic.bg_vsize() + 1;
-                    y as u32 / block_h * block_h
-                } else {
-                    y as u32
-                };
-                text_bg_behind(&self.regs, &self.vram, &self.palette_ram, bg, line, &mut covered, |x, color| {
-                    if let Some(pixel) = row.get_mut(x) {
-                        *pixel = color;
-                        if objects {
-                            front[x] = priority as u8 | (bg as u8) << 4;
-                        }
-                    }
-                });
+                let line = self.regs.mosaic_line(bg);
+                let mut out = FrontMost { row: &mut *row, front: &mut front, layer: priority as u8 | (bg as u8) << 4 };
+                let seen = text_bg_behind(&self.regs, words, &self.palette_ram, bg, line, &covered, &mut out);
+                for (covered, seen) in covered.0.iter_mut().zip(seen.0) {
+                    *covered |= seen;
+                }
                 if covered.full() {
                     break;
                 }
+            }
+        } else {
+            for &(priority, bg) in backgrounds.iter().rev() {
+                text_bg_pixels(&self.regs, &self.vram, &self.palette_ram, bg, |x, color| {
+                    if let Some(pixel) = row.get_mut(x) {
+                        *pixel = color;
+                        front[x] = priority as u8 | (bg as u8) << 4;
+                    }
+                });
             }
         }
         if !objects {
@@ -276,6 +371,157 @@ impl Renderer {
                 color
             };
         }
+    }
+
+    /// Whether an enabled background repeats pixels sideways, which
+    /// [`cover_scanline`](Self::cover_scanline) cannot draw.
+    pub(super) fn horizontal_mosaic(&self) -> bool {
+        self.regs.mosaic.bg_hsize() != 0 && (0..4).any(|bg| self.regs.dispcnt.enable_bg[bg] && self.regs.bgcnt[bg].mosaic)
+    }
+
+    /// Draw a mode 0 line with windows or color effects, without horizontal
+    /// mosaic, as [`blend_scanline`](Self::blend_scanline) does but front to
+    /// back: each pixel is painted once, and the layer below it is looked
+    /// for only where the effect mixes the two. Pokemon Mystery Dungeon has
+    /// windows and blending on for every line, for its text boxes.
+    pub(super) fn cover_scanline(&mut self) {
+        let Some(words) = vram_words(&self.vram) else { return };
+        let mut backgrounds = [(0u16, 0usize); 4];
+        let mut count = 0;
+        for bg in 0..4 {
+            if self.regs.dispcnt.enable_bg[bg] {
+                backgrounds[count] = (self.regs.bgcnt[bg].priority, bg);
+                count += 1;
+            }
+        }
+        let backgrounds = &mut backgrounds[..count];
+        backgrounds.sort_unstable();
+
+        let y = self.regs.vcount as usize;
+        let windows = self.window_masks();
+        let mode = self.regs.bldcnt.mode;
+        let (eva, evb, evy) = (self.regs.bldalpha.eva, self.regs.bldalpha.evb, self.regs.bldy);
+        let alpha = mode == BlendMode::BldAlpha;
+        // Games leave effects on at weights that change nothing.
+        let nothing = match mode {
+            BlendMode::BldNone => true,
+            BlendMode::BldAlpha => eva >= 16 && evb == 0,
+            BlendMode::BldWhite | BlendMode::BldBlack => evy == 0,
+        };
+        let target1 = if nothing { 0 } else { self.regs.bldcnt.target1.bits() };
+        let target2 = self.regs.bldcnt.target2.bits();
+        let backdrop = self.palette_ram.color(0);
+
+        // The front-most layer's color is in the row.
+        let row = output_row(&mut self.frame_buffer, &mut self.row, self.row_only, y);
+        row.fill(backdrop);
+        let mut front = [BACKDROP_FRONT; DISPLAY_WIDTH];
+        let mut below = [with_layer(backdrop, BACKDROP_FRONT); DISPLAY_WIDTH];
+        // Pixels that have a front-most layer; those where it takes the
+        // effect; those that need nothing from farther back.
+        let (mut top, mut pending, mut done) = (Covered::new(), Covered::new(), Covered::new());
+        for &(priority, bg) in backgrounds.iter() {
+            let closed = Covered(core::array::from_fn(|i| done.0[i] | !windows[bg].0[i]));
+            let layer = priority as u8 | (bg as u8) << 4;
+            let mut out =
+                TwoLayers { top: FrontMost { row: &mut *row, front: &mut front, layer }, painted: top, below: &mut below };
+            let seen = text_bg_behind(&self.regs, words, &self.palette_ram, bg, self.regs.mosaic_line(bg), &closed, &mut out);
+            for (i, seen) in seen.0.into_iter().enumerate() {
+                let effect = if target1 & 1 << bg != 0 { seen & !top.0[i] & windows[5].0[i] } else { 0 };
+                top.0[i] |= seen;
+                pending.0[i] |= effect;
+                done.0[i] |= if alpha { seen & !effect } else { seen };
+            }
+            if done.full() {
+                break;
+            }
+        }
+        if target1 & BACKDROP != 0 {
+            for ((pending, top), sfx) in pending.0.iter_mut().zip(top.0).zip(windows[5].0) {
+                *pending |= !top & sfx;
+            }
+        }
+
+        if self.regs.dispcnt.enable_obj {
+            for x in self.obj_touched.start..self.obj_touched.end.min(DISPLAY_WIDTH) {
+                let object = &self.obj_buffer[x];
+                if object.color.0 == TRANSPARENT || windows[4].bits(x) & 1 == 0 {
+                    continue;
+                }
+                let (color, priority) = (object.color.0, object.priority as u8);
+                if priority > front[x] & 15 {
+                    if priority <= (below[x] >> 16) as u8 & 15 {
+                        below[x] = with_layer(color, priority | 4 << 4);
+                    }
+                    continue;
+                }
+                let second = target2 & 1 << (front[x] >> 4) != 0;
+                row[x] = if object.alpha && second {
+                    blend(color, row[x], eva, evb)
+                } else if target1 & OBJ != 0 && windows[5].bits(x) & 1 != 0 {
+                    match mode {
+                        BlendMode::BldAlpha if second => blend(color, row[x], eva, evb),
+                        BlendMode::BldWhite => blend(color, 0x7fff, 16 - evy, evy),
+                        BlendMode::BldBlack => blend(color, 0, 16 - evy, evy),
+                        _ => color,
+                    }
+                } else {
+                    color
+                };
+                pending.0[x >> 5] &= !(1 << (x & 31));
+            }
+        }
+
+        // One loop per effect, with what is fixed for the line outside it.
+        let second = |layer: u8| target2 & 1 << (layer >> 4) != 0;
+        match mode {
+            BlendMode::BldNone => {}
+            BlendMode::BldAlpha if eva == 8 && evb == 8 => apply(row, &below, &pending, |top, color, layer| {
+                // The channels' halves, less the bit each shifts out.
+                if second(layer) { (top & color) + ((top ^ color) & 0x7bde) / 2 } else { top }
+            }),
+            BlendMode::BldAlpha => {
+                apply(row, &below, &pending, |top, color, layer| if second(layer) { blend(top, color, eva, evb) } else { top })
+            }
+            BlendMode::BldWhite => apply(row, &below, &pending, |top, _, _| blend(top, 0x7fff, 16 - evy, evy)),
+            BlendMode::BldBlack => apply(row, &below, &pending, |top, _, _| blend(top, 0, 16 - evy, evy)),
+        }
+    }
+
+    /// [`window_flags`](Self::window_flags) the other way around: for each
+    /// flag bit, the pixels that have it.
+    fn window_masks(&self) -> [Covered; 6] {
+        if !self.regs.dispcnt.is_using_windows() {
+            return [Covered([!0; 8]); 6];
+        }
+        let fill = |flags: u16, bit: usize| if flags & 1 << bit != 0 { !0u32 } else { 0 };
+        let outside = self.regs.winout_flags.bits();
+        let mut masks: [Covered; 6] = core::array::from_fn(|bit| Covered([fill(outside, bit); 8]));
+        let mut apply = |inside: &Covered, flags: u16| {
+            for (bit, mask) in masks.iter_mut().enumerate() {
+                let value = fill(flags, bit);
+                for (word, inside) in mask.0.iter_mut().zip(inside.0) {
+                    *word = *word & !inside | value & inside;
+                }
+            }
+        };
+        if self.regs.dispcnt.enable_obj_window {
+            let mut inside = Covered::new();
+            for x in self.obj_touched.start..self.obj_touched.end.min(DISPLAY_WIDTH) {
+                inside.0[x >> 5] |= u32::from(self.obj_buffer[x].window) << (x & 31);
+            }
+            apply(&inside, self.regs.winobj_flags.bits());
+        }
+        let y = self.regs.vcount as usize;
+        for (enabled, window) in [(self.regs.dispcnt.enable_window1, &self.regs.win1), (self.regs.dispcnt.enable_window0, &self.regs.win0)] {
+            if enabled && window.contains_y(y) && window.left() < window.right() {
+                // The bits from `x` up, of the word that starts at `at`.
+                let from = |x: usize, at: usize| if x >= at + 32 { 0 } else { !0u32 << x.saturating_sub(at) };
+                let inside = core::array::from_fn(|word| from(window.left(), word * 32) & !from(window.right(), word * 32));
+                apply(&Covered(inside), window.flags.bits());
+            }
+        }
+        masks
     }
 
     /// Draw a mode 0 line with windows or color effects: text backgrounds
@@ -446,6 +692,74 @@ mod tests {
             assert_eq!(painted, &renderer.frame_buffer[line], "layers {layers:#x}");
         }
         assert!(fast > 100 && hiding > 50 && object_effects > 100, "fast {fast}, hiding {hiding}, object effects {object_effects}");
+    }
+
+    /// The front-to-back path draws every line without horizontal mosaic as
+    /// the general path does, whatever the windows and effects.
+    #[test]
+    fn cover_path_matches_the_general_path() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u32
+        };
+        let mut renderer = Renderer::new(Gpu::new().regs);
+        // Mostly empty tile rows and pixels, so that layers show through.
+        for row in renderer.vram.chunks_exact_mut(4) {
+            let empty = next() % 2 == 0;
+            row.fill_with(|| if empty || next() % 3 == 0 { 0 } else { next() as u8 });
+        }
+        for index in 0..512 {
+            renderer.palette_ram.write_16(index * 2, next() as u16);
+        }
+        let mut modes = [0; 4];
+        for _ in 0..12_000 {
+            if next() % 16 == 0 {
+                renderer.oam.fill_with(|| next() as u8);
+            }
+            let bits = next() as u16;
+            let regs = &mut renderer.regs;
+            regs.dispcnt.write(bits & 0xff40);
+            for bg in 0..4 {
+                regs.bgcnt[bg].write(next() as u16);
+                regs.bg_hofs[bg] = next() as u16 & 0x1ff;
+                regs.bg_vofs[bg] = next() as u16 & 0x1ff;
+            }
+            // Vertical mosaic only.
+            regs.mosaic = RegMosaic(next() as u16 & 0xf0);
+            let mut window = || Window {
+                left: next() as u8,
+                right: next() as u8,
+                top: 0,
+                bottom: if next() % 4 == 0 { 80 } else { 160 },
+                flags: WindowFlags::from_bits_truncate(next() as u16),
+            };
+            (regs.win0, regs.win1) = (window(), window());
+            regs.winout_flags = WindowFlags::from_bits_truncate(next() as u16);
+            regs.winobj_flags = WindowFlags::from_bits_truncate(next() as u16);
+            regs.bldcnt.write(next() as u16);
+            // Sometimes weights that change nothing, or halves.
+            regs.bldalpha.write(match next() % 6 {
+                0 => 16,
+                1 => 0x0808,
+                _ => next() as u16 & 0x1f1f,
+            });
+            regs.bldy = if next() % 4 == 0 { 0 } else { (next() as u16 & 31).min(16) };
+            regs.vcount = next() % 160;
+            modes[regs.bldcnt.mode as usize] += 1;
+            renderer.obj_buffer.fill(ObjBufferEntry::default());
+            renderer.obj_touched = DISPLAY_WIDTH..0;
+            renderer.render_objs();
+            let y = renderer.regs.vcount as usize;
+            let line = y * DISPLAY_WIDTH..(y + 1) * DISPLAY_WIDTH;
+            renderer.cover_scanline();
+            let covered = renderer.frame_buffer[line.clone()].to_vec();
+            renderer.blend_scanline();
+            assert_eq!(covered, &renderer.frame_buffer[line], "dispcnt {bits:#x}, {:?}", renderer.regs.bldcnt);
+        }
+        assert!(modes.iter().all(|&count| count > 1000), "{modes:?}");
     }
 
     #[test]

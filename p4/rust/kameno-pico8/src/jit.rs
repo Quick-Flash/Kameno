@@ -30,7 +30,7 @@ use crate::compile::{Function, MULTI, Op, Reg, Site};
 use crate::fix::Fix;
 use crate::lexer::BinOp;
 use crate::machine::{CAMERA, CLIP, DRAW_PALETTE, FILL_PATTERN, PEN, REGISTERS, SCREEN, SPRITE_FLAGS, TRANSPARENT};
-use crate::value::{ABSENT, CellId, Heap, Layout, SPREAD, StrId, Table, TableId, Value, tag};
+use crate::value::{ABSENT, CellId, FEW_KEYS, Heap, Layout, SPREAD, StrId, Table, TableId, Value, tag};
 use crate::vm::Frame;
 
 /// What generated code works with besides the frame's registers.
@@ -160,7 +160,7 @@ const ANY: u16 = MULTI - 1;
 
 /// Native functions that have generated code of their own, for this many
 /// arguments, and how many values they give.
-const QUICK: [(Quick, &str, u16, u16); 33] = [
+const QUICK: [(Quick, &str, u16, u16); 35] = [
     (Quick::Flr, "flr", 1, 1),
     (Quick::Ceil, "ceil", 1, 1),
     (Quick::Abs, "abs", 1, 1),
@@ -194,6 +194,8 @@ const QUICK: [(Quick, &str, u16, u16); 33] = [
     (Quick::RndOne, "rnd", 0, 1),
     (Quick::Mset, "mset", 3, 0),
     (Quick::Add, "add", 2, 1),
+    (Quick::Rectfill, "rectfill", 5, 0),
+    (Quick::RectfillPen, "rectfill", 4, 0),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -233,6 +235,9 @@ enum Quick {
     RndOne,
     Mset,
     Add,
+    Rectfill,
+    /// In the color drawn with last.
+    RectfillPen,
 }
 
 /// Set in an entry whose code relies on what the instructions before it
@@ -334,6 +339,7 @@ impl Jit {
             set_global: place(&|t| t.set_global_routine(put))?,
             equal: place(&|t| t.equal_routine())?,
             table: place(&|t| t.table_routine())?,
+            list: place(&|t| t.list_routine())?,
             item: place(&|t| t.item_routine(seen))?,
             put_item: place(&|t| t.put_item_routine(seen))?,
             divide: place(&|t| t.divide_routine())?,
@@ -471,6 +477,8 @@ struct Routines {
     equal: u32,
     /// [`Translator::table_routine`]
     table: u32,
+    /// [`Translator::list_routine`]
+    list: u32,
     /// [`Translator::quick_routine`] for each of [`QUICK`].
     quick: [u32; QUICK.len()],
 }
@@ -488,6 +496,7 @@ impl Routines {
         set_global: 0,
         equal: 0,
         table: 0,
+        list: 0,
         quick: [0; QUICK.len()],
     };
 }
@@ -759,7 +768,7 @@ impl<'a> Translator<'a> {
         self.asm.branch(Cond::Ne, T0, ZERO, fail);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(name);
-        self.find_key(seen, T5, missing, fail);
+        self.find_key(seen, T5, missing, missing, fail);
         self.load_at(missing);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(fail);
@@ -819,11 +828,86 @@ impl<'a> Translator<'a> {
         self.address();
         self.asm.jump(old);
         self.asm.bind(name);
-        self.find_key(seen, T5, fail, fail);
+        let append = self.asm.label();
+        self.find_key(seen, T5, append, fail, fail);
         self.address();
         self.put_at(fail);
+        self.asm.bind(append);
+        self.append_key(T5, T1, fail);
         self.asm.bind(fail);
         self.fail(0);
+    }
+
+    /// Return with the value at address `COUNT` put into the table at T4
+    /// under a new key, the number T3 (see [`Self::find_key`] for `index`
+    /// and `place`), as `Table::set` does: if the table has a key list of
+    /// its own with room, and the key stays out of the array part.
+    fn append_key(&mut self, index: rv::Reg, place: rv::Reg, fail: Label) {
+        let layout = self.layout;
+        let (keys, count, values) = (T6, T2, layout.table_values);
+        let (apart, few, listed) = (self.asm.label(), self.asm.label(), self.asm.label());
+        self.asm.branch(Cond::Ge, ZERO, T3, fail);
+        self.asm.emit(rv::slli(T0, T3, 16));
+        self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        self.asm.emit(rv::lw(T0, COUNT, 0));
+        self.asm.branch(Cond::Eq, T0, ZERO, fail);
+        for part in [layout.table_has_meta, layout.table_dead] {
+            self.asm.emit(rv::lw(T0, T4, part));
+            self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        }
+        // Lists that tables share have more than one user.
+        self.asm.emit(rv::lw(keys, T4, layout.table_keys));
+        self.asm.emit(rv::lw(T0, keys, 0));
+        self.asm.emit(rv::lbu(SPARE, keys, layout.keys_missed));
+        self.asm.emit(rv::addi(T0, T0, -1));
+        self.asm.emit(rv::or(T0, T0, SPARE));
+        self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        self.asm.emit(rv::lw(count, T4, values + layout.vec_len));
+        for capacity in [(T4, values), (keys, layout.keys_list)] {
+            self.asm.emit(rv::lw(T0, capacity.0, capacity.1 + layout.vec_capacity));
+            self.asm.branch(Cond::Geu, count, T0, fail);
+        }
+        // `Table::fills_gap` says no for a count that is not a power of two,
+        // and for a key of at least twice as many as there will be.
+        self.asm.emit(rv::addi(T0, count, -1));
+        self.asm.emit(rv::and(T0, T0, count));
+        self.asm.branch(Cond::Ne, T0, ZERO, apart);
+        self.asm.emit(rv::lw(T0, T4, layout.table_array + layout.vec_len));
+        self.asm.emit(rv::add(T0, T0, count));
+        self.asm.emit(rv::addi(T0, T0, 1));
+        self.asm.emit(rv::slli(T0, T0, 1));
+        self.asm.emit(rv::srai(SPARE, T3, 16));
+        self.asm.branch(Cond::Ltu, SPARE, T0, fail);
+        self.asm.bind(apart);
+        self.asm.emit(rv::addi(SPARE, count, 1));
+        self.asm.emit(rv::lw(T0, keys, layout.keys_index + layout.vec_len));
+        self.asm.branch(Cond::Eq, T0, ZERO, few);
+        self.asm.emit(rv::srli(T0, T0, 1));
+        self.asm.branch(Cond::Ltu, T0, SPARE, fail);
+        self.asm.emit(rv::slli(T0, place, 2));
+        self.asm.emit(rv::add(T0, T0, index));
+        self.asm.emit(rv::sw(SPARE, T0, 0));
+        self.asm.jump(listed);
+        self.asm.bind(few);
+        self.asm.li(T0, FEW_KEYS as u32);
+        self.asm.branch(Cond::Geu, count, T0, fail);
+        self.asm.bind(listed);
+        self.asm.emit(rv::sw(SPARE, T4, values + layout.vec_len));
+        self.asm.emit(rv::sw(SPARE, keys, layout.keys_list + layout.vec_len));
+        self.asm.li(T0, 1);
+        self.asm.emit(rv::sw(T0, keys, layout.keys_numbered));
+        self.asm.emit(rv::slli(count, count, 3));
+        self.asm.emit(rv::lw(T0, keys, layout.keys_list + layout.vec_ptr));
+        self.asm.emit(rv::add(T0, T0, count));
+        self.asm.emit(rv::sw(A2, T0, 0));
+        self.asm.emit(rv::sw(T3, T0, 4));
+        self.asm.emit(rv::lw(T0, T4, values + layout.vec_ptr));
+        self.asm.emit(rv::add(T0, T0, count));
+        self.asm.emit(rv::lw(T1, COUNT, 0));
+        self.asm.emit(rv::lw(T2, COUNT, 4));
+        self.asm.emit(rv::sw(T1, T0, 0));
+        self.asm.emit(rv::sw(T2, T0, 4));
+        self.asm.emit(rv::jalr(ZERO, LINK, 0));
     }
 
     /// T1 = the place in the array of the number T3; `fail` if it is not
@@ -838,8 +922,9 @@ impl<'a> Translator<'a> {
     /// T1 = where the table at T4 has the key T2 and T3 among its values,
     /// and T2 = those. Numbers are looked for as `Keys::find` does: tables
     /// used as maps get new ones all the time. Others must have been seen.
-    /// Changes `index`.
-    fn find_key(&mut self, seen: u32, index: rv::Reg, absent: Label, unknown: Label) {
+    /// Changes `index`. At `absent` for a number, `index` is the address of
+    /// the list's index and T1 the free place in it, if it has one.
+    fn find_key(&mut self, seen: u32, index: rv::Reg, absent: Label, absent_name: Label, unknown: Label) {
         let layout = self.layout;
         let (other, few, probe, next) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
         let (scan, found, end) = (self.asm.label(), self.asm.label(), self.asm.label());
@@ -898,7 +983,7 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::lw(T1, T6, offset_of!(Seen, at) as i32));
         self.asm.emit(rv::lw(T0, T4, layout.table_values + layout.vec_len));
         self.asm.emit(rv::lw(T2, T4, layout.table_values + layout.vec_ptr));
-        self.asm.branch(Cond::Geu, T1, T0, absent);
+        self.asm.branch(Cond::Geu, T1, T0, absent_name);
         self.asm.bind(end);
     }
 
@@ -1063,7 +1148,7 @@ impl<'a> Translator<'a> {
             Quick::Mid | Quick::Sub | Quick::Pset | Quick::Mset => 3,
             Quick::Flr | Quick::Ceil | Quick::Abs | Quick::Sgn | Quick::Fget | Quick::Peek | Quick::Fillp | Quick::Ord | Quick::Unpack | Quick::Rnd => 1,
             // The second argument of `add` can be anything.
-            Quick::FillpOff | Quick::RndOne | Quick::Add => 0,
+            Quick::FillpOff | Quick::RndOne | Quick::Add | Quick::Rectfill | Quick::RectfillPen => 0,
             _ => 2,
         };
         for (i, to) in (1..=count).zip([T2, T3, T4]) {
@@ -1079,7 +1164,7 @@ impl<'a> Translator<'a> {
             self.asm.emit(rv::lw(to, T1, 8 * i + 4));
             self.asm.branch(Cond::Ne, T0, wanted, fail);
         }
-        if matches!(which, Quick::Mget | Quick::Sget | Quick::Pget | Quick::Pset | Quick::Mset) {
+        if matches!(which, Quick::Mget | Quick::Sget | Quick::Pget | Quick::Pset | Quick::Mset | Quick::Rectfill | Quick::RectfillPen) {
             self.asm.emit(rv::lw(T0, A1, PLAIN));
             self.asm.emit(rv::lw(T0, T0, 0));
             self.asm.branch(Cond::Eq, T0, ZERO, fail);
@@ -1354,6 +1439,7 @@ impl<'a> Translator<'a> {
                 self.asm.bind(done);
                 gives = false;
             }
+            Quick::Rectfill | Quick::RectfillPen => return self.rectfill(which == Quick::Rectfill, fail, other, call),
             Quick::Shl | Quick::Shr | Quick::Lshr => {
                 self.asm.emit(rv::srai(T3, T3, 16));
                 self.asm.li(T0, 32);
@@ -1408,6 +1494,122 @@ impl<'a> Translator<'a> {
         }
         self.asm.emit(rv::addi(T0, T1, 8 * gives_count));
         self.asm.emit(rv::sw(T0, A1, TOP));
+        self.asm.emit(rv::jalr(ZERO, LINK, 0));
+        self.asm.bind(fail);
+        self.asm.bind(other);
+        self.asm.near(ZERO, call);
+    }
+
+    /// The rest of the routine for `rectfill` without a fill pattern, as
+    /// `Machine::rectfill`; its arguments are after address T1, the last a
+    /// color if `colored`.
+    fn rectfill(&mut self, colored: bool, fail: Label, other: Label, call: u32) {
+        let done = self.asm.label();
+        let at = |address: usize| (address - DRAW_PALETTE) as i32;
+        let screen = at(SCREEN);
+        for i in 1..=if colored { 5 } else { 4 } {
+            self.asm.emit(rv::lw(T0, T1, 8 * i));
+            self.asm.branch(Cond::Ne, T0, A2, fail);
+        }
+        let (state, color) = (T6, SPARE);
+        self.asm.li(state, self.layout.memory + DRAW_PALETTE as u32);
+        self.asm.emit(rv::lbu(T0, state, at(FILL_PATTERN)));
+        for i in 1..3 {
+            self.asm.emit(rv::lbu(T2, state, at(FILL_PATTERN + i)));
+            self.asm.emit(rv::or(T0, T0, T2));
+        }
+        self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        // From here on nothing fails: the call's registers are free.
+        self.asm.emit(rv::sw(T1, A1, TOP));
+        if colored {
+            self.asm.emit(rv::lw(color, T1, 44));
+            self.asm.emit(rv::srai(color, color, 16));
+            self.asm.emit(rv::sb(color, state, at(PEN)));
+        } else {
+            self.asm.emit(rv::lbu(color, state, at(PEN)));
+        }
+        self.asm.emit(rv::andi(color, color, 15));
+        self.asm.emit(rv::add(color, color, state));
+        self.asm.emit(rv::lbu(color, color, 0));
+        self.asm.emit(rv::andi(color, color, 15));
+        self.asm.li(T0, 0x1111_1111);
+        self.asm.emit(rv::mul(color, color, T0));
+        // The first and last of columns and rows, on the screen; then where
+        // they end.
+        let (left, right, top, bottom) = (T2, T4, T3, T5);
+        for (i, (from, to)) in [(left, right), (top, bottom)].into_iter().enumerate() {
+            let offset = 8 * i as i32;
+            let (ordered, inside, ends) = (self.asm.label(), self.asm.label(), self.asm.label());
+            self.asm.emit(rv::lw(from, T1, 12 + offset));
+            self.asm.emit(rv::lw(to, T1, 28 + offset));
+            self.asm.emit(rv::srai(from, from, 16));
+            self.asm.emit(rv::srai(to, to, 16));
+            self.asm.branch(Cond::Ge, to, from, ordered);
+            self.asm.mv(T0, from);
+            self.asm.mv(from, to);
+            self.asm.mv(to, T0);
+            self.asm.bind(ordered);
+            self.asm.emit(rv::lh(T0, state, at(CAMERA + 2 * i)));
+            self.asm.emit(rv::sub(from, from, T0));
+            self.asm.emit(rv::sub(to, to, T0));
+            self.asm.emit(rv::addi(to, to, 1));
+            self.asm.emit(rv::lbu(T0, state, at(CLIP + i)));
+            self.asm.branch(Cond::Ge, from, T0, inside);
+            self.asm.mv(from, T0);
+            self.asm.bind(inside);
+            self.asm.emit(rv::lbu(T0, state, at(CLIP + 2 + i)));
+            self.asm.branch(Cond::Ge, T0, to, ends);
+            self.asm.mv(to, T0);
+            self.asm.bind(ends);
+            self.asm.branch(Cond::Ge, from, to, done);
+        }
+        let (rows, line) = (COUNT, T3);
+        self.asm.emit(rv::sub(rows, bottom, top));
+        self.asm.emit(rv::slli(line, top, 6));
+        self.asm.emit(rv::add(line, line, state));
+        let (byte, end, old, new) = (T0, T1, PC, T5);
+        let row = self.asm.here();
+        let (whole, single, last, next) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        self.asm.emit(rv::srli(byte, left, 1));
+        self.asm.emit(rv::srli(end, right, 1));
+        self.asm.emit(rv::add(byte, byte, line));
+        self.asm.emit(rv::add(end, end, line));
+        self.asm.emit(rv::andi(old, left, 1));
+        self.asm.branch(Cond::Eq, old, ZERO, whole);
+        self.asm.emit(rv::lbu(old, byte, screen));
+        self.asm.emit(rv::andi(old, old, 15));
+        self.asm.emit(rv::andi(new, color, 0xf0));
+        self.asm.emit(rv::or(old, old, new));
+        self.asm.emit(rv::sb(old, byte, screen));
+        self.asm.emit(rv::addi(byte, byte, 1));
+        // Two pixels a time, or eight.
+        self.asm.bind(whole);
+        self.asm.branch(Cond::Geu, byte, end, last);
+        self.asm.emit(rv::andi(old, byte, 3));
+        self.asm.emit(rv::sub(new, end, byte));
+        self.asm.branch(Cond::Ne, old, ZERO, single);
+        self.asm.emit(rv::sltiu(new, new, 4));
+        self.asm.branch(Cond::Ne, new, ZERO, single);
+        self.asm.emit(rv::sw(color, byte, screen));
+        self.asm.emit(rv::addi(byte, byte, 4));
+        self.asm.jump(whole);
+        self.asm.bind(single);
+        self.asm.emit(rv::sb(color, byte, screen));
+        self.asm.emit(rv::addi(byte, byte, 1));
+        self.asm.jump(whole);
+        self.asm.bind(last);
+        self.asm.emit(rv::andi(old, right, 1));
+        self.asm.branch(Cond::Eq, old, ZERO, next);
+        self.asm.emit(rv::lbu(old, end, screen));
+        self.asm.emit(rv::andi(old, old, 0xf0));
+        self.asm.emit(rv::andi(new, color, 15));
+        self.asm.emit(rv::or(old, old, new));
+        self.asm.emit(rv::sb(old, end, screen));
+        self.asm.bind(next);
+        self.asm.emit(rv::addi(line, line, 64));
+        self.asm.emit(rv::addi(rows, rows, -1));
+        self.asm.branch(Cond::Ne, rows, ZERO, row);
+        self.asm.bind(done);
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         self.asm.bind(fail);
         self.asm.bind(other);
@@ -1590,6 +1792,7 @@ impl<'a> Translator<'a> {
             layout.table_array + layout.vec_len,
             layout.table_values + layout.vec_len,
             layout.table_dead,
+            layout.table_watched,
             layout.table_has_meta,
         ] {
             self.asm.emit(rv::sw(ZERO, T4, part));
@@ -1609,6 +1812,40 @@ impl<'a> Translator<'a> {
         self.asm.bind(fail);
         self.asm.mv(A0, PC);
         self.asm.emit(rv::jalr(ZERO, rv::RA, 0));
+    }
+
+    /// Puts the `COUNT` values at address T1 into the new table T4, after
+    /// the `WANTED` items it has, if there is room and none is nil.
+    fn list_routine(&mut self) {
+        let layout = self.layout;
+        let (array, fail) = (layout.table_array, self.asm.label());
+        self.table_at(T4, T4);
+        for part in [layout.table_watched, layout.table_values + layout.vec_len] {
+            self.asm.emit(rv::lw(T0, T4, part));
+            self.asm.branch(Cond::Ne, T0, ZERO, fail);
+        }
+        self.asm.emit(rv::lw(T0, T4, array + layout.vec_len));
+        self.asm.emit(rv::lw(T2, T4, array + layout.vec_capacity));
+        self.asm.emit(rv::add(T6, WANTED, COUNT));
+        self.asm.branch(Cond::Ne, T0, WANTED, fail);
+        self.asm.branch(Cond::Ltu, T2, T6, fail);
+        self.asm.emit(rv::lw(T2, T4, array + layout.vec_ptr));
+        self.asm.emit(rv::slli(T0, WANTED, 3));
+        self.asm.emit(rv::add(T2, T2, T0));
+        let each = self.asm.here();
+        self.asm.emit(rv::lw(T0, T1, 0));
+        self.asm.emit(rv::lw(T3, T1, 4));
+        self.asm.branch(Cond::Eq, T0, ZERO, fail);
+        self.asm.emit(rv::sw(T0, T2, 0));
+        self.asm.emit(rv::sw(T3, T2, 4));
+        self.asm.emit(rv::addi(T1, T1, 8));
+        self.asm.emit(rv::addi(T2, T2, 8));
+        self.asm.emit(rv::addi(COUNT, COUNT, -1));
+        self.asm.branch(Cond::Ne, COUNT, ZERO, each);
+        self.asm.emit(rv::sw(T6, T4, array + layout.vec_len));
+        self.asm.emit(rv::jalr(ZERO, LINK, 0));
+        self.asm.bind(fail);
+        self.fail(0);
     }
 
     /// Calls the function in the register at address T1, from the
@@ -1752,7 +1989,7 @@ impl<'a> Translator<'a> {
         self.asm.emit(rv::jalr(ZERO, LINK, 0));
         // The key is not in the array, or the items are done.
         self.asm.bind(keys);
-        self.find_key(seen, length, fail, fail);
+        self.find_key(seen, length, fail, fail, fail);
         self.asm.emit(rv::addi(T3, T1, 1));
         let go = self.asm.label();
         self.asm.jump(go);
@@ -2574,6 +2811,14 @@ impl<'a> Translator<'a> {
                 self.asm.li(COUNT, u32::from(array));
                 self.asm.li(WANTED, u32::from(hash));
                 self.asm.near(LINK, self.routines.table);
+            }
+            Op::SetList { table, first, count, index } if count != 0 && count != MULTI => {
+                self.asm.addi_any(T1, A0, i32::from(first) * 8, T0);
+                self.asm.emit(rv::lw(T4, A0, i32::from(table) * 8 + 4));
+                self.asm.li(PC, self.at as u32);
+                self.asm.li(COUNT, u32::from(count));
+                self.asm.li(WANTED, index - 1);
+                self.asm.near(LINK, self.routines.list);
             }
             Op::Call { base, args, results } => {
                 self.asm.addi_any(T1, A0, i32::from(base) * 8, T0);

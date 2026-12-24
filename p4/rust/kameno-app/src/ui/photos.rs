@@ -72,6 +72,104 @@ pub struct Screen {
     drawn_generation: u32,
     drawn_position: (i32, bool),
     movement: Movement,
+    /// The video (its place in the album) that has played: not again until
+    /// another photo was there.
+    played: Option<usize>,
+    /// Go on to the next photo.
+    advance: bool,
+}
+
+/// Turn to the next photo, or the previous one.
+fn rotate(forward: bool) {
+    let old = GALLERY.lock(|g| {
+        let mut g = g.borrow_mut();
+        if forward {
+            let old = g.prev.take();
+            g.prev = g.current.take();
+            g.current = g.next.take();
+            g.prev_index = g.index;
+            g.index = g.next_index;
+            old
+        } else {
+            let old = g.next.take();
+            g.next = g.current.take();
+            g.current = g.prev.take();
+            g.next_index = g.index;
+            g.index = g.prev_index;
+            old
+        }
+    });
+    drop(old);
+    GALLERY_CHANGED.signal(());
+}
+
+/// The controls, the same over a photo and over a video of its album.
+pub(super) fn controls<R>(volume: u8, pressed: Option<overlay::Target>, recipe: bool, f: impl FnOnce(&overlay::Model<'_>) -> R) -> R {
+    // Copied out: drawing takes milliseconds, too long to hold the player's
+    // lock (interrupts off).
+    let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
+    let mut album = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
+    let mut music = crate::music::now(|n| {
+        let _ = title.push_str(n.title);
+        n.music
+    });
+    // It waits for the video.
+    if music == overlay::Music::Playing && crate::video::has_sound() {
+        music = overlay::Music::Paused;
+    }
+    let albums = crate::photo::album(|name, albums| {
+        let _ = album.push_str(name);
+        albums
+    });
+    let shuffled = crate::tasks::storage::read_cached(|c| c.slideshow_settings.photo_shuffle) == 1;
+    f(&overlay::Model {
+        brightness: BRIGHTNESS.load(Relaxed),
+        volume,
+        music,
+        nothing: "No music: send MP3s with the Kameno app",
+        title: &title,
+        songs: true,
+        album: &album,
+        albums,
+        order: Some(if shuffled { "Shuffled" } else { "In order" }).filter(|_| !recipe),
+        sound: Some(crate::video::sound_name()).filter(|_| !recipe),
+        pressed,
+    })
+}
+
+/// Do what a control of [`controls`] asks for; returns the screen to go to,
+/// if any.
+pub(super) async fn act(action: overlay::Action) -> Option<Mode> {
+    use crate::music::{Command, command};
+    match action {
+        overlay::Action::Home => return Some(Mode::Home),
+        overlay::Action::Songs => return Some(Mode::Music),
+        // The music in place of the video's sound.
+        overlay::Action::PlayPause if crate::video::has_sound() => crate::video::change_sound().await,
+        overlay::Action::PlayPause => command(Command::PlayPause),
+        overlay::Action::Next => command(Command::Next),
+        overlay::Action::Previous => command(Command::Previous),
+        overlay::Action::NextAlbum => crate::photo::next_album(),
+        overlay::Action::Order => {
+            if crate::board_settings::update_and_queue_slideshow_settings(|s| s.photo_shuffle ^= 1).await.is_err() {
+                warn!("overlay: order not saved");
+            }
+            crate::photo::reindex();
+        }
+        overlay::Action::Sound => crate::video::change_sound().await,
+        overlay::Action::Brightness(_) => {
+            let value = BRIGHTNESS.load(Relaxed);
+            if crate::board_settings::update_and_queue_global_settings(|s| s.backlight = value).await.is_err() {
+                warn!("overlay: brightness not saved");
+            }
+        }
+        overlay::Action::Volume(value) => {
+            if crate::board_settings::update_and_queue_global_settings(|s| s.volume = value).await.is_err() {
+                warn!("overlay: volume not saved");
+            }
+        }
+    }
+    None
 }
 
 impl Screen {
@@ -113,7 +211,17 @@ impl Screen {
             drawn_generation: u32::MAX,
             drawn_position: (0, false),
             movement: Movement::default(),
+            played: None,
+            advance: false,
         }
+    }
+
+    /// Back from the album's video.
+    pub fn after_video(&mut self, now_ms: u32, why: super::video::Leave) {
+        self.controls_until = (why == super::video::Leave::Changed).then(|| now_ms.wrapping_add(CONTROLS_MS));
+        self.played = GALLERY.lock(|g| Some(g.borrow().index));
+        self.advance = why == super::video::Leave::Ended;
+        self.last_input_ms = now_ms;
     }
 
     /// Another screen comes or goes: draw afresh.
@@ -125,6 +233,7 @@ impl Screen {
         self.controls_touch = false;
         self.press = None;
         self.volume = None;
+        self.played = None;
     }
 
     /// The pictures asked for are a recipe's (`photo::show_recipe`).
@@ -156,11 +265,8 @@ impl Screen {
         }
         let (x, y) = input.at();
         if input.held() && !self.controls_touch && !self.gesture.active() && self.controls_until.is_some() && overlay::covers(x, y) {
-            let (music, playlists) = crate::music::now(|n| (n.music, n.playlists));
-            let albums = crate::photo::album(|_, albums| albums);
             self.controls_touch = true;
-            let model = overlay::Model { brightness: 0, volume: 0, music, title: "", playlist: "", playlists, album: "", albums, pressed: None };
-            self.press = overlay::target(&model, x, y);
+            self.press = controls(0, None, self.recipe, |model| overlay::target(model, x, y));
         }
         if self.controls_touch {
             touch_x = None;
@@ -181,26 +287,17 @@ impl Screen {
                         self.controls_until = None;
                         return Some(self.home());
                     }
-                    Some(overlay::Action::PlayPause) => crate::music::command(crate::music::Command::PlayPause),
-                    Some(overlay::Action::Next) => crate::music::command(crate::music::Command::Next),
-                    Some(overlay::Action::Previous) => crate::music::command(crate::music::Command::Previous),
-                    Some(overlay::Action::NextPlaylist) => crate::music::command(crate::music::Command::NextPlaylist),
-                    Some(overlay::Action::NextAlbum) => crate::photo::next_album(),
-                    Some(overlay::Action::Songs) => {
-                        self.controls_until = None;
-                        return Some(Mode::Music);
-                    }
-                    Some(overlay::Action::Brightness(_)) => {
-                        let value = BRIGHTNESS.load(Relaxed);
-                        if crate::board_settings::update_and_queue_global_settings(|s| s.backlight = value).await.is_err() {
-                            warn!("overlay: brightness not saved");
+                    Some(mut action) => {
+                        // Where the finger was last seen.
+                        if let (overlay::Action::Volume(value), Some(last)) = (&mut action, self.volume.take()) {
+                            *value = last;
                         }
-                    }
-                    Some(overlay::Action::Volume(value)) => {
-                        if crate::board_settings::update_and_queue_global_settings(|s| s.volume = value).await.is_err() {
-                            warn!("overlay: volume not saved");
+                        // Drawn before with what may have changed now.
+                        self.buffers = [None; 3];
+                        if let Some(next) = act(action).await {
+                            self.controls_until = None;
+                            return Some(next);
                         }
-                        self.volume = None;
                     }
                     None => {}
                 }
@@ -215,6 +312,8 @@ impl Screen {
             Some((g.prev.take(), g.current.take(), g.next.take()))
         });
         if dropped.is_some() {
+            crate::photo::VIDEO.lock(|v| *v.borrow_mut() = None);
+            self.played = None;
             self.gesture = Gesture::new();
             GALLERY_CHANGED.signal(());
         }
@@ -238,6 +337,22 @@ impl Screen {
         }
 
         let mut redraw = false;
+        if core::mem::take(&mut self.advance) {
+            match has.1 {
+                true => self.gesture.auto_next(),
+                // Alone in its album: again.
+                false => self.played = None,
+            }
+        }
+        // A video plays once it has come to rest.
+        if touch_x.is_none() && !self.gesture.active() && self.controls_until.is_none() {
+            let index = GALLERY.lock(|g| g.borrow().index);
+            let video = crate::photo::VIDEO.lock(|v| v.borrow().filter(|(at, _)| *at == index && self.played != Some(index)));
+            if let Some((_, path)) = video {
+                crate::video::play(path);
+                return Some(Mode::Video);
+            }
+        }
         match self.gesture.update(touch_x, has, now_ms) {
             // A tap shows or hides the controls; a long press leaves.
             Outcome::Tap => {
@@ -250,26 +365,8 @@ impl Screen {
             Outcome::Step(dir) => {
                 // Rotate in the same frame the slide lands, so the photo
                 // that slid in stays put.
-                let old = GALLERY.lock(|g| {
-                    let mut g = g.borrow_mut();
-                    if dir > 0 {
-                        let old = g.prev.take();
-                        g.prev = g.current.take();
-                        g.current = g.next.take();
-                        g.prev_index = g.index;
-                        g.index = g.next_index;
-                        old
-                    } else {
-                        let old = g.next.take();
-                        g.next = g.current.take();
-                        g.current = g.prev.take();
-                        g.next_index = g.index;
-                        g.index = g.prev_index;
-                        old
-                    }
-                });
-                drop(old);
-                GALLERY_CHANGED.signal(());
+                rotate(dir > 0);
+                self.played = None;
                 redraw = true;
             }
             Outcome::None => {}
@@ -389,37 +486,11 @@ impl Screen {
                     });
                 }
                 if overlay_now.0 {
-                    // Copied out: drawing takes milliseconds, too long
-                    // to hold the player's lock (interrupts off).
-                    let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
-                    let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
-                    let mut album = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
-                    let (music, playlists) = crate::music::now(|n| {
-                        let _ = title.push_str(n.title);
-                        let _ = playlist.push_str(n.playlist);
-                        (n.music, n.playlists)
-                    });
-                    let albums = crate::photo::album(|name, albums| {
-                        let _ = album.push_str(name);
-                        albums
-                    });
-                    let model = overlay::Model {
-                        brightness: overlay_now.2,
-                        volume: overlay_now.4,
-                        music,
-                        title: &title,
-                        playlist: &playlist,
-                        playlists,
-                        album: &album,
-                        albums,
-                        pressed: self.press,
-                    };
                     let canvas = &mut super::canvas(&mut fb);
-                    if sliders_only {
-                        overlay::sliders(canvas, &model);
-                    } else {
-                        overlay::draw(canvas, &model);
-                    }
+                    controls(overlay_now.4, self.press, self.recipe, |model| match sliders_only {
+                        true => overlay::sliders(canvas, model),
+                        false => overlay::draw(canvas, model),
+                    });
                 }
             }
             let render_us = platform::now_us().wrapping_sub(start) as u32;

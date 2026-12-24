@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Controls a tap brings up over the photo: the music player along the top,
-//! screen brightness on the right, playlist and album along the bottom.
+//! Controls a tap brings up over a photo or a video: the music player along the top,
+//! screen brightness on the right, album and order at the bottom.
 
 use crate::fonts::{LABEL, SMALL};
 use crate::widgets::theme;
@@ -25,14 +25,19 @@ pub struct Model<'a> {
     /// Speaker volume, percent.
     pub volume: u8,
     pub music: Music,
+    /// What to say when there is none.
+    pub nothing: &'a str,
     /// The track's name.
     pub title: &'a str,
-    /// The playlist's name, and how many there are.
-    pub playlist: &'a str,
-    pub playlists: usize,
+    /// Whether there is a song list to open.
+    pub songs: bool,
     /// The album's name, and how many there are.
     pub album: &'a str,
     pub albums: usize,
+    /// Buttons that are there only with a text: the order of the photos,
+    /// and whose sound a video has.
+    pub order: Option<&'a str>,
+    pub sound: Option<&'a str>,
     /// The control under the finger.
     pub pressed: Option<Target>,
 }
@@ -47,12 +52,12 @@ pub enum Target {
     Next,
     Brightness,
     Volume,
-    /// The next playlist.
-    Playlist,
     /// The next album.
     Album,
     /// The song list.
     Songs,
+    Order,
+    Sound,
 }
 
 /// What a tap asks for.
@@ -66,10 +71,12 @@ pub enum Action {
     Brightness(u8),
     /// Percent.
     Volume(u8),
-    NextPlaylist,
     NextAlbum,
     /// Open the song list.
     Songs,
+    /// The next choice of each.
+    Order,
+    Sound,
 }
 
 const BAR: Rect = Rect::new(0, 0, 1024, 104);
@@ -90,11 +97,12 @@ const VOLUME_PANEL: Rect = Rect::new(828, 136, 84, 420);
 const TRACK_TOP: i32 = 176;
 const TRACK_H: i32 = 300;
 
-/// The song list, playlist and album buttons, bottom left (over the
-/// photo's caption).
-const SONGS: Rect = Rect::new(24, 470, 180, 72);
-const PLAYLIST: Rect = Rect::new(220, 470, 280, 72);
-const ALBUM: Rect = Rect::new(516, 470, 280, 72);
+/// The track's name: opens the song list.
+const SONGS: Rect = Rect::new(TEXT_X - 10, 0, PREVIOUS_X - BUTTON_R - TEXT_X - 8, 104);
+/// The album, order and sound buttons, along the bottom (over the photo's caption).
+const ALBUM: Rect = Rect::new(24, 470, 280, 72);
+const ORDER: Rect = Rect::new(320, 470, 220, 72);
+const SOUND: Rect = Rect::new(556, 470, 252, 72);
 
 fn track(panel: Rect) -> Rect {
     Rect::new(panel.x + panel.w / 2 - 4, TRACK_TOP, 8, TRACK_H)
@@ -113,16 +121,17 @@ fn target_rect(t: Target) -> Rect {
         Target::Next => button(NEXT_X, BUTTON_R),
         Target::Brightness => PANEL,
         Target::Volume => VOLUME_PANEL,
-        Target::Playlist => PLAYLIST,
         Target::Album => ALBUM,
         Target::Songs => SONGS,
+        Target::Order => ORDER,
+        Target::Sound => SOUND,
     }
 }
 
 /// Whether (x, y) is on the overlay's bar or panel (a touch there is not a
 /// swipe of the photo).
 pub fn covers(x: i32, y: i32) -> bool {
-    [BAR, PANEL, VOLUME_PANEL, SONGS, PLAYLIST, ALBUM].iter().any(|r| r.contains(x, y))
+    [BAR, PANEL, VOLUME_PANEL, ALBUM, ORDER, SOUND].iter().any(|r| r.contains(x, y))
 }
 
 /// Opaque: blending would read the frame buffer back, slowly (PSRAM) and
@@ -131,10 +140,15 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     c.fill_rect(BAR, theme::BG_BOTTOM);
     round(c, HOME_X, BUTTON_R, m.pressed == Some(Target::Home), theme::CARD_HI, |c, x, y, color| house(c, x, y, color));
     if m.music == Music::Empty {
-        c.text(&LABEL, TEXT_X, 62, theme::MUTED, "No music: send MP3s with the Kameno app");
+        c.text(&LABEL, TEXT_X, 62, theme::MUTED, m.nothing);
     } else {
         c.text(&SMALL, TEXT_X, 40, theme::MUTED, if m.music == Music::Playing { "Playing" } else { "Paused" });
-        c.text_fit(&LABEL, TEXT_X, 76, PREVIOUS_X - BUTTON_R - TEXT_X - 16, theme::TEXT, m.title);
+        let title = if m.pressed == Some(Target::Songs) { theme::ACCENT } else { theme::TEXT };
+        c.text_fit(&LABEL, TEXT_X, 76, PREVIOUS_X - BUTTON_R - TEXT_X - 48, title, m.title);
+        if m.songs {
+            let x = (SONGS.right() - 24) as f32;
+            c.triangle([(x - 7.0, 41.0), (x - 7.0, 63.0), (x + 7.0, 52.0)], theme::ACCENT);
+        }
         round(c, PREVIOUS_X, BUTTON_R, m.pressed == Some(Target::Previous), theme::CARD_HI, |c, x, y, color| {
             skip(c, x, y, color, false)
         });
@@ -152,14 +166,16 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         });
     }
 
-    if m.music != Music::Empty {
-        chooser(c, SONGS, "Music", "All songs", m.pressed == Some(Target::Songs));
-    }
-    if m.playlists > 1 {
-        chooser(c, PLAYLIST, "Playlist", m.playlist, m.pressed == Some(Target::Playlist));
-    }
     if m.albums > 1 {
         chooser(c, ALBUM, "Album", m.album, m.pressed == Some(Target::Album));
+    }
+    for (r, what, name, target) in [
+        (ORDER, "Order", m.order, Target::Order),
+        (SOUND, "Video sound", m.sound, Target::Sound),
+    ] {
+        if let Some(name) = name {
+            chooser(c, r, what, name, m.pressed == Some(target));
+        }
     }
 
     c.round_rect(VOLUME_PANEL, 24, theme::BG_BOTTOM, 255);
@@ -250,15 +266,17 @@ fn sun(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
 }
 
 /// The control at (x, y); music buttons only when there is music, the
-/// playlist and album buttons only when there is another to switch to.
+/// album button only when there is another to switch to.
 pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
-    [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume, Target::Songs, Target::Playlist, Target::Album]
+    [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume, Target::Songs, Target::Album, Target::Order, Target::Sound]
         .into_iter()
         .filter(|&t| match t {
             Target::Home | Target::Brightness | Target::Volume => true,
-            Target::Playlist => m.playlists > 1,
             Target::Album => m.albums > 1,
-            Target::Previous | Target::PlayPause | Target::Next | Target::Songs => m.music != Music::Empty,
+            Target::Order => m.order.is_some(),
+            Target::Sound => m.sound.is_some(),
+            Target::Songs => m.songs && m.music != Music::Empty,
+            Target::Previous | Target::PlayPause | Target::Next => m.music != Music::Empty,
         })
         .find(|&t| target_rect(t).contains(x, y))
 }
@@ -273,9 +291,10 @@ pub fn action(pressed: Target, y: i32) -> Action {
         Target::Next => Action::Next,
         Target::Brightness => Action::Brightness(slider_percent(y).max(5)),
         Target::Volume => Action::Volume(slider_percent(y)),
-        Target::Playlist => Action::NextPlaylist,
         Target::Album => Action::NextAlbum,
         Target::Songs => Action::Songs,
+        Target::Order => Action::Order,
+        Target::Sound => Action::Sound,
     }
 }
 
@@ -293,11 +312,13 @@ mod tests {
             brightness: 70,
             volume: 40,
             music,
+            nothing: "No music: send MP3s with the Kameno app",
             title: "Clair de lune - Claude Debussy",
-            playlist: "Christmas",
-            playlists: 2,
+            songs: true,
             album: "Nature",
             albums: 3,
+            order: Some("Shuffled"),
+            sound: Some("The video"),
             pressed: Some(Target::PlayPause),
         }
     }
@@ -344,10 +365,11 @@ mod tests {
         assert_eq!(action(Target::Brightness, TRACK_TOP + TRACK_H + 50), Action::Brightness(5));
         assert_eq!(action(Target::Volume, TRACK_TOP + TRACK_H + 50), Action::Volume(0));
         assert!(covers(10, 10) && covers(960, 300) && !covers(500, 300));
-        assert_eq!(target(&m, PLAYLIST.x + 10, PLAYLIST.y + 10), Some(Target::Playlist));
         assert_eq!(target(&m, ALBUM.x + 10, ALBUM.y + 10), Some(Target::Album));
-        assert_eq!(target(&Model { playlists: 1, albums: 1, ..m }, ALBUM.x + 10, ALBUM.y + 10), None);
+        assert_eq!(target(&Model { albums: 1, ..m }, ALBUM.x + 10, ALBUM.y + 10), None);
         assert_eq!(action(Target::Album, 0), Action::NextAlbum);
+        assert_eq!(target(&m, ORDER.x + 10, ORDER.y + 10), Some(Target::Order));
+        assert_eq!(target(&m, SOUND.x + 10, SOUND.y + 10), Some(Target::Sound));
         assert_eq!(target(&m, SONGS.x + 10, SONGS.y + 10), Some(Target::Songs));
     }
 }

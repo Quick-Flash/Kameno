@@ -73,6 +73,7 @@ fn set_summary(args: core::fmt::Arguments<'_>) {
 pub fn spawn(spawner: Spawner) {
     crate::task_stats::spawn(spawner, "card", card_task().unwrap());
     crate::task_stats::spawn(spawner, "music_reader", crate::music::reader().unwrap());
+    crate::task_stats::spawn(spawner, "video_reader", crate::video::reader().unwrap());
 }
 
 #[embassy_executor::task]

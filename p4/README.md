@@ -23,10 +23,11 @@ p4/
     frame-ui/              the touch UI's drawing and screens (host-tested)
     scaled-jpeg/           baseline JPEG at 1/2, 1/4, 1/8 size (host-tested)
     app-image/ update-sign/  update image checks and signing (host-tested)
-    hid-gamepad/ frame-beacon/ frame-settings/ image-meta/  (host-tested)
+    hid-gamepad/ frame-beacon/ frame-settings/ frame-video/ image-meta/  (host-tested)
     kameno-gba/ kameno-pico8/  emulators
   companion/               the Android app (zgui): see its README
-  updater/                 web page that sends the newest build to a frame
+  updater/                 web page that sends the newest build to a frame;
+                           app/: the app's downloads (Settings > App)
   tools/                   protocol_ping.py, prof_symbolize.py, WSL USB
 ```
 
@@ -129,10 +130,13 @@ set.
 
 ## Game controllers
 
-Plug one into the USB-A port, on its cable and without a hub: Switch Pro
+Plug one into the USB-A port, or two through a USB hub (not a hub behind
+another), on their cables. The first one found is player 1, the next player 2,
+in NES and PICO-8 games for two; Game Boy and GBA games have one player, as
+link cables are not emulated. Known are the Switch Pro
 Controller, Xbox, or a USB gamepad that describes itself (HID: most others,
 such as PowerA's wired Switch pads and PlayStation 4/5). Settings,
-Controller shows each control lit while held, and changes which button it is
+Controller shows each control of the one used last lit while held, and changes which button it is
 on; the frame remembers this per controller model (the last six). The D-pad
 and left stick always steer. Home on the pad, or Select and Start together,
 leaves the game and returns to it.
@@ -149,9 +153,12 @@ while it runs needs a restart.
 
 The app and the upload page put files here; copying them by hand works too.
 
-- `/PHOTOS`: JPEGs. A folder in it is an album. An `.album` file is an
-  album too: a text file naming photos in `/PHOTOS`, one path a line
-  (`beach.jpg`, `Trip/day1.jpg`), so one photo can be in many albums.
+- `/PHOTOS`: JPEGs, and videos: `.avi` files as the Kameno app makes them
+  from any video (`p4/companion`; `frame-video` describes the format).
+  Others don't play: the chip decodes JPEG, not H.264. A folder in it is an
+  album. An `.album` file is an album too: a text file naming files in
+  `/PHOTOS`, one path a line (`beach.jpg`, `Trip/day1.jpg`), so one photo
+  can be in many albums.
 - `/MUSIC`: MP3s. A folder in it is a playlist, and so is an `.m3u` file
   naming songs in `/MUSIC`, one path a line (`#` lines are skipped).
 - `/RECIPES`: `.txt` recipes (format: `frame-ui/src/screens/recipes.rs`).
@@ -160,7 +167,10 @@ The app and the upload page put files here; copying them by hand works too.
   `Lasagna.jpg`, `Lasagna_2.jpg` for `Lasagna.txt` (the app makes them
   1024x600). The first is the recipe's tile in the list; tap the picture
   in the quick look, or Photos while cooking, to see them all.
-- `/ROMS`: games. PICO-8 carts that a game loads go in a folder named like
+- `/ROMS`: games. Console tabs grow as games are found. GBA uploads accept
+  up to 32 MiB. Above 16 MiB, Kameno keeps the first MiB directly readable
+  and compresses the rest in 32 KiB pages at launch. Games that compress
+  poorly can still exceed available PSRAM. PICO-8 carts that a game loads go in a folder named like
   the game: `/ROMS/snekburd/snekburd_2.p8.png` for `/ROMS/snekburd.p8.png`.
 
 ## Protocol link

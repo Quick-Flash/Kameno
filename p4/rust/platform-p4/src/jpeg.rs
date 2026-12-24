@@ -65,8 +65,72 @@ pub struct Header {
 }
 
 impl Header {
+    /// To [`Header::parse`] into, for picture after picture.
+    pub fn empty() -> Box<Self> {
+        Box::new(Header {
+            info: Info { width: 0, height: 0, padded_width: 0, padded_height: 0 },
+            mcu_height: 0,
+            sampling: 0,
+            components: [(0, 0, 0, 0); 3],
+            quantization: [[0; 64]; 4],
+            huffman_counts: [[[0; 16]; 2]; 2],
+            huffman_values: [[[0; 256]; 2]; 2],
+            restart_interval: 0,
+            scan: 0,
+        })
+    }
+
     pub fn info(&self) -> Info {
         self.info
+    }
+
+    /// Parse the headers of a baseline JPEG up to its scan.
+    pub fn parse(&mut self, data: &[u8]) -> Result<(), Error> {
+        let bad = Error::Unsupported("broken header");
+        self.restart_interval = 0;
+        let (mut frame, mut tables) = (false, false);
+        let mut pos = 0;
+        loop {
+            let (&[0xff, marker], rest) = data.get(pos..).and_then(|d| d.split_first_chunk::<2>()).ok_or(bad)? else {
+                return Err(bad);
+            };
+            match marker {
+                0xd8 | 0xff => {
+                    // Start of image; or a fill byte before a marker.
+                    pos += if marker == 0xd8 { 2 } else { 1 };
+                    continue;
+                }
+                0xda => {
+                    self.scan = pos;
+                    break;
+                }
+                0xc1..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err(Error::Unsupported("not baseline")),
+                _ => {}
+            }
+            let len = usize::from(u16::from_be_bytes(*rest.first_chunk::<2>().ok_or(bad)?));
+            let body = rest.get(2..len).ok_or(bad)?;
+            match marker {
+                0xc0 => {
+                    parse_frame(self, body)?;
+                    frame = true;
+                }
+                0xc4 => {
+                    parse_huffman(self, body)?;
+                    tables = true;
+                }
+                0xdb => parse_quantization(self, body)?,
+                0xdd => self.restart_interval = u16::from_be_bytes(*body.first_chunk::<2>().ok_or(bad)?),
+                _ => {}
+            }
+            pos += 2 + len;
+        }
+        if !frame {
+            return Err(bad);
+        }
+        if !tables {
+            return Err(Error::Unsupported("no Huffman tables"));
+        }
+        Ok(())
     }
 }
 
@@ -77,65 +141,6 @@ const ZIGZAG: [u8; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57,
     50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
-
-/// Parse the headers of a baseline JPEG up to its scan.
-pub fn parse(data: &[u8]) -> Result<Box<Header>, Error> {
-    let bad = Error::Unsupported("broken header");
-    let mut header = Box::new(Header {
-        info: Info { width: 0, height: 0, padded_width: 0, padded_height: 0 },
-        mcu_height: 0,
-        sampling: 0,
-        components: [(0, 0, 0, 0); 3],
-        quantization: [[0; 64]; 4],
-        huffman_counts: [[[0; 16]; 2]; 2],
-        huffman_values: [[[0; 256]; 2]; 2],
-        restart_interval: 0,
-        scan: 0,
-    });
-    let (mut frame, mut tables) = (false, false);
-    let mut pos = 0;
-    loop {
-        let (&[0xff, marker], rest) = data.get(pos..).and_then(|d| d.split_first_chunk::<2>()).ok_or(bad)? else {
-            return Err(bad);
-        };
-        match marker {
-            0xd8 | 0xff => {
-                // Start of image; or a fill byte before a marker.
-                pos += if marker == 0xd8 { 2 } else { 1 };
-                continue;
-            }
-            0xda => {
-                header.scan = pos;
-                break;
-            }
-            0xc1..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => return Err(Error::Unsupported("not baseline")),
-            _ => {}
-        }
-        let len = usize::from(u16::from_be_bytes(*rest.first_chunk::<2>().ok_or(bad)?));
-        let body = rest.get(2..len).ok_or(bad)?;
-        match marker {
-            0xc0 => {
-                parse_frame(&mut header, body)?;
-                frame = true;
-            }
-            0xc4 => {
-                parse_huffman(&mut header, body)?;
-                tables = true;
-            }
-            0xdb => parse_quantization(&mut header, body)?,
-            0xdd => header.restart_interval = u16::from_be_bytes(*body.first_chunk::<2>().ok_or(bad)?),
-            _ => {}
-        }
-        pos += 2 + len;
-    }
-    if !frame {
-        return Err(bad);
-    }
-    if !tables {
-        return Err(Error::Unsupported("no Huffman tables"));
-    }
-    Ok(header)
-}
 
 fn parse_frame(header: &mut Header, body: &[u8]) -> Result<(), Error> {
     let bad = Error::Unsupported("broken frame header");

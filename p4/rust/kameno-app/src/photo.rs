@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Photo frame: cycles through the JPEGs of one album, decoded by the P4's
+//! Photo frame: cycles through the photos and videos of one album, JPEGs decoded by the P4's
 //! hardware JPEG engine. An album is a folder in `/PHOTOS` (photos directly
 //! in `/PHOTOS` are one too, listed first), or an `.album` file there that
 //! names photos in `/PHOTOS`, one path a line (so a photo can be in many).
@@ -12,13 +12,14 @@
 
 use core::cell::RefCell;
 
+use embassy_futures::select::{Either3, select3};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embedded_io_async::Read;
 use log::{info, warn};
 use platform::gfx::{Image, PsramBuf, decode_jpeg};
 
-use crate::files::{Folder, Folders};
+use crate::files::{Folder, Folders, Kind, Path};
 use crate::card::{FatFs, Summary};
 
 /// Seconds each photo stays on screen (from settings).
@@ -119,9 +120,32 @@ pub fn end_recipe() {
     reindex();
 }
 
+/// The photo or video to bring up, a path in `/PHOTOS`, and whether it was
+/// there.
+static SHOW_FILE: Mutex<CriticalSectionRawMutex, RefCell<Option<Path>>> = Mutex::new(RefCell::new(None));
+static SHOWN: embassy_sync::signal::Signal<CriticalSectionRawMutex, bool> = embassy_sync::signal::Signal::new();
+/// Asked to bring the photos to the front.
+pub static SHOW: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Bring up the photo or video at `path` in `/PHOTOS`, in its album. False
+/// if there is none.
+pub async fn show(path: Path) -> bool {
+    if showing_recipe() {
+        end_recipe();
+    }
+    SHOWN.reset();
+    SHOW_FILE.lock(|f| *f.borrow_mut() = Some(path));
+    GALLERY_CHANGED.signal(());
+    let found = embassy_time::with_timeout(embassy_time::Duration::from_secs(4), SHOWN.wait()).await == Ok(true);
+    if found {
+        SHOW.store(true, core::sync::atomic::Ordering::Release);
+    }
+    found
+}
+
 /// Nothing of the old list is shown or loaded until the service has
 /// listed the new one.
-fn reindex() {
+pub fn reindex() {
     GALLERY.lock(|g| {
         let mut g = g.borrow_mut();
         g.count = 0;
@@ -171,6 +195,10 @@ enum Slot {
 /// Name and position of the current photo, for the overlay.
 pub static CAPTION: Mutex<CriticalSectionRawMutex, RefCell<Summary>> = Mutex::new(RefCell::new(Summary::new()));
 
+/// The current photo is the first picture of this video: its index, and
+/// where the video is.
+pub static VIDEO: Mutex<CriticalSectionRawMutex, RefCell<Option<(usize, Path)>>> = Mutex::new(RefCell::new(None));
+
 /// Name (long name when present) and size of an indexed photo.
 #[derive(Clone, Copy)]
 struct PhotoName {
@@ -212,6 +240,17 @@ fn is_jpeg(short: &[u8]) -> bool {
     ends(b".JPG") || ends(b".JPE") || ends(b".JPEG") || ends(b".PNG")
 }
 
+fn is_video(name: &[u8]) -> bool {
+    Kind::of(name) == Some(Kind::Video)
+}
+
+/// Where the video `name` of `album` is. An album file has paths in
+/// `/PHOTOS`.
+fn video_path(album: &Folder, name: &str) -> Option<Path> {
+    let folder = if album.is_list() { "" } else { album.as_str() };
+    Path::join(&[crate::files::PHOTOS_DIR, folder, name])
+}
+
 /// Largest PNG decoded (in software, through PSRAM): 4 MP. Bigger ones are
 /// for `frame-cli prepare` or the companion app.
 const PNG_MAX_PIXELS: usize = 4_000_000;
@@ -241,6 +280,20 @@ fn decode_png(data: &[u8]) -> Result<Image, &'static str> {
         };
     }
     Ok(image)
+}
+
+/// Shuffle `names` if asked to (Fisher-Yates, xorshift from the time).
+fn shuffle(names: &mut [PhotoName]) {
+    if showing_recipe() || crate::tasks::storage::read_cached(|c| c.slideshow_settings.photo_shuffle) == 0 {
+        return;
+    }
+    let mut x = (platform::now_us() as u32) | 1;
+    for i in (1..names.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        names.swap(i, x as usize % (i + 1));
+    }
 }
 
 /// List the photos of `album` (or of the first album, when it is gone)
@@ -274,7 +327,7 @@ async fn index(fs: &'static FatFs, album: Folder, names: &mut [PhotoName]) -> (c
             // Paths in `/PHOTOS`; their size is found when they are opened.
             let mut count = 0;
             crate::files::read_lines(&top, album.as_str(), |line| {
-                if is_jpeg(line) && let Some(slot) = names.get_mut(count) {
+                if (is_jpeg(line) || is_video(line)) && let Some(slot) = names.get_mut(count) {
                     *slot = PhotoName::new(line, 0);
                     count += 1;
                 }
@@ -291,8 +344,9 @@ async fn index(fs: &'static FatFs, album: Folder, names: &mut [PhotoName]) -> (c
             Err(_) => (top, 0),
         },
     };
-    info!("photo: {} JPEGs in {:?}, {} albums", count, album.as_str(), albums.count);
+    info!("photo: {} photos and videos in {:?}, {} albums", count, album.as_str(), albums.count);
     ALBUMS.lock(|a| *a.borrow_mut() = Albums { list: albums, current: album });
+    shuffle(names.get_mut(..count).unwrap_or(&mut []));
     (dir, count)
 }
 
@@ -303,7 +357,7 @@ async fn list_photos(dir: &crate::files::FatDir, names: &mut [PhotoName], keep: 
     while let Some(entry) = iter.next().await {
         let Ok(entry) = entry else { break };
         let short = entry.short_file_name_as_bytes();
-        if entry.is_dir() || !is_jpeg(short) || entry.len() > u64::from(MAX_FILE) || count == names.len() {
+        if entry.is_dir() || !(is_video(short) || is_jpeg(short) && entry.len() <= u64::from(MAX_FILE)) || count == names.len() {
             continue;
         }
         let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
@@ -319,6 +373,24 @@ async fn list_photos(dir: &crate::files::FatDir, names: &mut [PhotoName], keep: 
     count
 }
 
+/// The renderer clears the slots, and starts from photo `index` of `count`.
+fn start_from(index: usize, count: usize) {
+    GALLERY.lock(|g| {
+        let mut g = g.borrow_mut();
+        g.count = count;
+        g.jump_to = Some(index);
+    });
+    GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+}
+
+/// The album shown is the one after a restart too.
+async fn save_album() {
+    let album = ALBUMS.lock(|a| a.borrow().current);
+    if crate::board_settings::update_and_queue_player_settings(|p| p.photo_album = album.padded()).await.is_err() {
+        warn!("photo: album not saved");
+    }
+}
+
 /// Run the photo service forever on the mounted card.
 pub async fn run(fs: &'static FatFs) {
     // In PSRAM, once (`run` runs once per boot): ~9 KiB kept out of this
@@ -331,16 +403,32 @@ pub async fn run(fs: &'static FatFs) {
     crate::files::mark_ready();
 
     GALLERY.lock(|g| g.borrow_mut().count = count);
+    // The upload going on.
+    let mut writing = None;
     loop {
+        // A piece of it each time round, between two photos.
+        if writing.is_some() && let Some(chunk) = crate::files::try_next_chunk() {
+            write(fs, chunk, &mut writing, names, &mut count).await;
+        }
         if REINDEX.swap(false, core::sync::atomic::Ordering::AcqRel) {
             let album = ALBUMS.lock(|a| a.borrow().current);
             (dir, count) = index(fs, album, names).await;
-            GALLERY.lock(|g| {
-                let mut g = g.borrow_mut();
-                g.count = count;
-                g.jump_to = Some(0);
-            });
-            GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+            start_from(0, count);
+            continue;
+        }
+        if let Some(path) = SHOW_FILE.lock(|f| f.borrow_mut().take()) {
+            let (folder, name) = path.as_str().map_or(("", ""), |p| p.rsplit_once('/').unwrap_or(("", p)));
+            let album = Folder::from_name(folder.as_bytes());
+            let other = ALBUMS.lock(|a| a.borrow().current != album);
+            if other {
+                (dir, count) = index(fs, album, names).await;
+                save_album().await;
+            }
+            let found = names.iter().take(count).position(|n| n.as_str() == name);
+            if other || found.is_some() {
+                start_from(found.unwrap_or(0), count);
+            }
+            SHOWN.signal(found.is_some());
             continue;
         }
         if NEXT_ALBUM.swap(false, core::sync::atomic::Ordering::AcqRel) {
@@ -350,19 +438,19 @@ pub async fn run(fs: &'static FatFs) {
             });
             if let Some(next) = next {
                 (dir, count) = index(fs, next, names).await;
-                let album = ALBUMS.lock(|a| a.borrow().current);
-                if crate::board_settings::update_and_queue_player_settings(|p| p.photo_album = album.padded()).await.is_err() {
-                    warn!("photo: album not saved");
-                }
-                // The renderer clears the slots and starts the album.
-                GALLERY.lock(|g| {
-                    let mut g = g.borrow_mut();
-                    g.count = count;
-                    g.jump_to = Some(0);
-                });
-                GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+                save_album().await;
+                start_from(0, count);
                 continue;
             }
+        }
+        // Round to the first photo: another order for the rest. The two
+        // held already, the last and the first, keep their places.
+        let round = GALLERY.lock(|g| {
+            let g = g.borrow();
+            g.index == 0 && g.current.is_some() && g.next.is_none() && g.prev.is_some() && g.prev_index + 1 == count
+        });
+        if round && let Some(rest) = names.get_mut(1..count - 1) {
+            shuffle(rest);
         }
         // Fill the most useful empty slot: current, then next, then prev.
         let want = GALLERY.lock(|g| {
@@ -385,7 +473,7 @@ pub async fn run(fs: &'static FatFs) {
         // A ROM load or save waiting on the card goes before a decode
         // (each takes ~1.5 s, and a new game waits for its save file).
         if let Some(request) = crate::files::try_next_request() {
-            serve_request(fs, request, names, &mut count).await;
+            serve_request(fs, request, &mut writing).await;
             continue;
         }
         if let Some((slot, index)) = want {
@@ -393,7 +481,11 @@ pub async fn run(fs: &'static FatFs) {
             let start = platform::now_us();
             // Polled in a frame of its own: decoding needs ~30 KiB of stack, which
             // must not sit under every card request this loop serves.
-            let image = match crate::card::apart(load(&dir, name.as_str(), name.file_len)).await {
+            let loaded = match is_video(name.as_str().as_bytes()) {
+                true => first_picture(fs, name.as_str()).await,
+                false => crate::card::apart(load(&dir, name.as_str(), name.file_len)).await,
+            };
+            let image = match loaded {
                 // Scaling blocks on the PPA: run it on the I/O thread.
                 // Two more quarter turns: stored turned, like the screen
                 // (see `platform::board::FrameBuffer`).
@@ -454,16 +546,54 @@ pub async fn run(fs: &'static FatFs) {
             continue;
         }
         // Everything loaded: caption the current photo, then wait.
-        let (index, count_now) = GALLERY.lock(|g| (g.borrow().index, g.borrow().count));
+        let (index, count_now, jumps) = GALLERY.lock(|g| (g.borrow().index, g.borrow().count, g.borrow().jump_to.is_some()));
         match names.get(index).filter(|_| count_now > 0) {
             Some(name) => CAPTION.lock(|c| c.borrow_mut().set(format_args!("{}/{}  {}", index + 1, count_now, name.as_str()))),
             None => CAPTION.lock(|c| c.borrow_mut().set(format_args!("No photos yet: send some with the Kameno app"))),
         }
-        match embassy_futures::select::select(GALLERY_CHANGED.wait(), crate::files::next_request()).await {
-            embassy_futures::select::Either::First(()) => {}
-            embassy_futures::select::Either::Second(request) => serve_request(fs, request, names, &mut count).await,
+        let video = names.get(index).filter(|n| count_now > 0 && !jumps && !showing_recipe() && is_video(n.as_str().as_bytes()));
+        let video = video.and_then(|n| Some((index, video_path(&ALBUMS.lock(|a| a.borrow().current), n.as_str())?)));
+        VIDEO.lock(|v| *v.borrow_mut() = video);
+        let chunk = async {
+            match writing.is_some() {
+                true => crate::files::next_chunk().await,
+                false => core::future::pending().await,
+            }
+        };
+        match select3(GALLERY_CHANGED.wait(), crate::files::next_request(), chunk).await {
+            Either3::First(()) => {}
+            Either3::Second(request) => serve_request(fs, request, &mut writing).await,
+            Either3::Third(chunk) => write(fs, chunk, &mut writing, names, &mut count).await,
         }
     }
+}
+
+/// The first picture of the album's video `name`. It is stored turned, as
+/// the screen is, so it is given as one to turn back.
+async fn first_picture(fs: &'static FatFs, name: &str) -> Result<(Image, image_meta::Orientation), &'static str> {
+    use frame_video::{Demux, Event, FRAME_MAX};
+    const BLOCK: usize = 64 * 1024;
+    let path = video_path(&ALBUMS.lock(|a| a.borrow().current), name).ok_or("path too long")?;
+    let mut file = fs.root_dir().open_file(path.as_str().unwrap_or("")).await.map_err(|_| "open failed")?;
+    let (mut data, mut block) = (PsramBuf::new(FRAME_MAX).ok_or("no memory")?, PsramBuf::new(BLOCK).ok_or("no memory")?);
+    let mut demux = Demux::new(data.as_mut_slice());
+    let len = 'found: loop {
+        let n = file.read(block.as_mut_slice()).await.map_err(|_| "read failed")?;
+        if n == 0 {
+            return Err("no picture in it");
+        }
+        let mut input = block.as_slice().get(..n).unwrap_or(&[]);
+        loop {
+            match demux.feed(&mut input) {
+                Event::More => break,
+                Event::Frame(len) if len > 0 => break 'found len,
+                Event::Frame(_) | Event::Sound(_) => {}
+                Event::Bad(why) => return Err(why),
+            }
+        }
+    };
+    let image = platform::offload::run_on(&platform::offload::DEEP, move || decode_jpeg(&data, len)).await.map_err(|_| "decode error")?;
+    Ok((image, image_meta::Orientation { turns_cw: 2, mirror: false }))
 }
 
 async fn load(
@@ -543,14 +673,27 @@ async fn recipe_picture(fs: &'static FatFs, name: &str, (w, h): (u32, u32)) -> O
 }
 
 /// Act on a card request from inside the slideshow loop.
-async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names: &mut [PhotoName], count_out: &mut usize) {
-    let mut count = *count_out;
-    let served = crate::files::serve(fs, request).await;
-    if let crate::files::Served::RecipePicture { name, name_len, size } = served {
-        let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
-        crate::files::recipe_picture_done(recipe_picture(fs, name, size).await).await;
-        return;
+async fn serve_request(fs: &'static FatFs, request: crate::files::Request, writing: &mut Option<crate::files::Writing>) {
+    match crate::files::serve(fs, request, writing.as_ref()).await {
+        crate::files::Served::RecipePicture { name, name_len, size } => {
+            let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
+            crate::files::recipe_picture_done(recipe_picture(fs, name, size).await).await;
+        }
+        crate::files::Served::Writing(begun) => *writing = Some(begun),
+        crate::files::Served::Nothing | crate::files::Served::Uploaded { .. } => {}
     }
+}
+
+/// Write a piece of the upload; the last one brings the file up.
+async fn write(fs: &'static FatFs, chunk: crate::files::Chunk, writing: &mut Option<crate::files::Writing>, names: &mut [PhotoName], count_out: &mut usize) {
+    let mut count = *count_out;
+    let Some(served) = (match writing.as_mut() {
+        Some(w) => w.write(chunk).await,
+        None => None,
+    }) else {
+        return;
+    };
+    *writing = None;
     if let crate::files::Served::Uploaded { name, name_len, folder, size, kind } = served {
         let name = name.get(..name_len).unwrap_or(&[]);
         if kind == crate::files::Kind::Album {
@@ -566,7 +709,7 @@ async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names
             }
             return;
         }
-        if kind != crate::files::Kind::Photo {
+        if !matches!(kind, Kind::Photo | Kind::Video) {
             crate::games::start_uploaded_rom(fs, name, size, kind).await;
             return;
         }
@@ -600,13 +743,7 @@ async fn serve_request(fs: &'static FatFs, request: crate::files::Request, names
                 p.file_len = size;
                 p.failed = false;
             }
-            // The renderer clears the slots and jumps there.
-            GALLERY.lock(|g| {
-                let mut g = g.borrow_mut();
-                g.count = count;
-                g.jump_to = Some(i);
-            });
-            GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+            start_from(i, count);
         }
     }
     *count_out = count;

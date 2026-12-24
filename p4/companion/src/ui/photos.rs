@@ -2,15 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Photos tab. Picked photos wait in a strip; the selected one is shown in
+//! Photos tab. Picked videos are converted and sent at once. Picked photos wait in a strip; the selected one is shown in
 //! a screen-shaped (1024:600) window, upright, placed by
 //! [`photo::Crop::auto`]: drag to move it, pinch to zoom, switch fill and
 //! whole, turn it. Each photo keeps its own placement. Send renders each
-//! 1024x600 JPEG from the full photo and uploads it. Below, the photos on
+//! 1024x600 JPEG from the full photo and uploads it. Below, what is on
 //! the frame: select some to put them in an album (an `.album` file: a
-//! photo can be in many), take them out, or delete them; pick an album to
-//! see only its photos. Their thumbnails are the ones this phone kept when
-//! it sent them.
+//! photo can be in many), take them out, delete them, or show one; pick an
+//! album to see only what is in it. Their thumbnails are the ones this
+//! phone kept when it sent them, or are made from the frame's files.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,10 +24,10 @@ use zgui::prelude::*;
 use zgui_ui::prelude::*;
 
 use super::choice::{self, Choice, ChoiceRowProps};
-use super::platform::{self, Picked};
+use super::platform::{self, Picked, PickedVideo};
 use super::{State, in_background};
 use crate::core::link::{FileInfo, Link};
-use crate::core::{FileKind, Frame, http, list, photo};
+use crate::core::{FileKind, Frame, http, list, photo, video};
 
 /// The editing window on the phone, CSS px (1024:600).
 const VIEW_W: f32 = 340.0;
@@ -131,6 +131,10 @@ impl Photos {
 
 fn cache_file(name: &str) -> PathBuf {
     platform::cache_dir().join(name)
+}
+
+fn is_video(name: &str) -> bool {
+    FileKind::of(name) == Some(FileKind::Video)
 }
 
 /// Where the thumbnail of the frame's photo `name` is kept. The card's
@@ -401,6 +405,84 @@ fn send_one(frame: Frame, folder: &str, item: &Item, progress: impl Fn(f64) + 's
     Ok(send_name)
 }
 
+/// Convert `files` and send them, one after the other.
+fn send_videos(s: State, p: Photos, frame: Frame, files: Vec<PickedVideo>) {
+    let into = match p.into.file() {
+        Ok(into) => into,
+        Err(e) => return p.status.set(e),
+    };
+    let folder = p.into.folder(&into);
+    s.sending.set(true);
+    let ui = ui();
+    std::thread::spawn(move || {
+        let made = cache_file("video.avi");
+        let mut failures = Vec::new();
+        let mut names = Vec::new();
+        for mut file in files {
+            let name = video::name(&file.name);
+            let say = |what: &str| {
+                let text = format!("{what} {}...", file.name);
+                ui.post(move || {
+                    p.progress.set(Some(0.0));
+                    p.status.set(text);
+                });
+            };
+            // In steps of a percent: thousands of redraws help nobody.
+            let mut last = 0;
+            let mut show = |part: f64| {
+                let percent = (part * 100.0) as u32;
+                if percent != last {
+                    last = percent;
+                    ui.post(move || p.progress.set(Some(part)));
+                }
+            };
+            say("Converting");
+            let sent = video::convert(&mut file.source, &made, &mut show).and_then(|()| {
+                say("Sending");
+                let size = std::fs::metadata(&made).map_or(1, |m| m.len().max(1)) as f64;
+                let reply = http::upload_file(frame.http(), &folder, &name, &made, |done| show(done as f64 / size))?;
+                if reply.ok() { Ok(()) } else { Err(reply.body) }
+            });
+            let _ = std::fs::remove_file(&made);
+            match sent {
+                Ok(()) => {
+                    // The thumbnail of an older one of that name.
+                    let _ = std::fs::remove_file(frame_thumb(&if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") }));
+                    names.push(name);
+                }
+                Err(e) => failures.push(format!("{}: {e}", file.name)),
+            }
+        }
+        let put = choice::put(p.into, frame, FOLDER, &into, &names);
+        ui.post(move || {
+            s.sending.set(false);
+            p.progress.set(None);
+            p.status.set(match (names.len(), failures.is_empty()) {
+                (1, true) => format!("Sent the video.{put}"),
+                (n, true) => format!("Sent {n} videos.{put}"),
+                (_, false) => format!("{}{put}", failures.join("\n")),
+            });
+            if let (Some((file, _)), false) = (into, names.is_empty()) {
+                if p.album.get_untracked().as_ref() == Some(&file) {
+                    show_album(s, p, frame, Some(file.clone()));
+                }
+                p.into.made(file);
+            }
+            refresh(p, frame);
+        });
+    });
+}
+
+/// Bring up the marked photo or video on the frame.
+fn show_marked(s: State, p: Photos) {
+    let (Some(frame), Some(name)) = (s.frame.get_untracked(), p.marked.with_untracked(|m| m.first().cloned())) else { return };
+    p.marked.set(Vec::new());
+    in_background(
+        move || Link::connect(frame.protocol()).and_then(|mut link| link.start_game(&name)),
+        move |result| p.frame_status.set(result.map_or_else(|e| e, |()| "It is on the frame.".into())),
+    );
+}
+
 /// Bumped to stop the thumbnail fetcher (a new listing or another frame).
 static FETCH: AtomicU64 = AtomicU64::new(0);
 
@@ -418,7 +500,12 @@ fn fetch_thumbs(p: Photos, frame: Frame, files: Vec<FileInfo>) {
             if thumb.exists() {
                 continue;
             }
-            let made = http::photo(frame.http(), &file.name).and_then(|jpeg| photo::open(&file.name, &jpeg)).and_then(|full| {
+            let full = if is_video(&file.name) {
+                http::video_picture(frame.http(), &file.name).and_then(|jpeg| photo::open(&file.name, &jpeg)).map(|turned| turned.rotate180())
+            } else {
+                http::photo(frame.http(), &file.name).and_then(|jpeg| photo::open(&file.name, &jpeg))
+            };
+            let made = full.and_then(|full| {
                 if let Some(dir) = thumb.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
@@ -431,7 +518,7 @@ fn fetch_thumbs(p: Photos, frame: Frame, files: Vec<FileInfo>) {
     });
 }
 
-/// List the frame's photos.
+/// List the frame's photos and videos.
 pub fn refresh(p: Photos, frame: Frame) {
     p.frame_status.set("Loading...".into());
     in_background(
@@ -440,7 +527,7 @@ pub fn refresh(p: Photos, frame: Frame) {
             Ok((files, folders)) => {
                 p.frame_status.set(String::new());
                 let (albums, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| list::is(&f.name, list::ALBUM));
-                let files: Vec<_> = files.into_iter().filter(|f| FileKind::of(&f.name) == Some(FileKind::Photo)).collect();
+                let files: Vec<_> = files.into_iter().filter(|f| matches!(FileKind::of(&f.name), Some(FileKind::Photo | FileKind::Video))).collect();
                 p.marked.update(|m| m.retain(|name| files.iter().any(|f| &f.name == name)));
                 p.albums.set(folders.into_iter().chain(albums.into_iter().map(|f| f.name)).collect());
                 if p.album.get_untracked().is_some_and(|a| !p.albums.with_untracked(|all| all.contains(&a))) {
@@ -535,12 +622,7 @@ fn change_album(s: State, p: Photos, frame: Frame, file: String, add: bool) {
                 Ok(photos) => {
                     let n = p.marked.with_untracked(Vec::len);
                     let title = list::title(&file);
-                    p.frame_status.set(match (add, n) {
-                        (true, 1) => format!("Put 1 photo in {title}."),
-                        (true, n) => format!("Put {n} photos in {title}."),
-                        (false, 1) => format!("Took 1 photo out of {title}."),
-                        (false, n) => format!("Took {n} photos out of {title}."),
-                    });
+                    p.frame_status.set(if add { format!("Put {n} in {title}.") } else { format!("Took {n} out of {title}.") });
                     p.marked.set(Vec::new());
                     if p.album.get_untracked().as_ref() == Some(&file) {
                         p.members.set(photos);
@@ -562,9 +644,9 @@ fn AlbumChips(photos: Photos) -> impl IntoView {
         if move || p.albums.with(|a| !a.is_empty()) {
             row(class = "actions") {
                 if move || p.album.get().is_none() {
-                    Button(size = ButtonSize::Sm, on:click = all) {"All photos"}
+                    Button(size = ButtonSize::Sm, on:click = all) {"All"}
                 } else {
-                    Button(variant = ButtonVariant::Outline, size = ButtonSize::Sm, on:click = all) {"All photos"}
+                    Button(variant = ButtonVariant::Outline, size = ButtonSize::Sm, on:click = all) {"All"}
                 }
                 for file in move || p.albums.get(), key = |f: &String| f.clone() {
                     AlbumChip(photos = p, file = file)
@@ -788,6 +870,7 @@ fn StripItem(photos: Photos, item: Item) -> impl IntoView {
 #[component]
 fn Tile(photos: Photos, name: String) -> impl IntoView {
     let p = photos;
+    let video = is_video(&name);
     let thumb = frame_thumb(&name);
     let src = thumb.to_string_lossy().into_owned();
     let has_thumb = move || {
@@ -816,6 +899,9 @@ fn Tile(photos: Photos, name: String) -> impl IntoView {
                 image(class = "tile-photo", src = src.clone())
             } else {
                 text(class = "tile-name") {{name.clone()}}
+            }
+            if move || video {
+                text(class = "tile-video") {"Video"}
             }
             Show(when = marked) {
                 column(class = "tile-ring") {}
@@ -924,6 +1010,19 @@ fn pick_photos(p: Photos) {
     platform::pick("image/*", move |picked| ui.post(move || shared(p, picked)));
 }
 
+fn pick_videos(s: State, p: Photos) {
+    let Some(frame) = s.frame.get_untracked() else {
+        return p.status.set("Connect to a frame first (Frame tab).".into());
+    };
+    let ui = ui();
+    let asked = platform::pick_videos(move |files| {
+        ui.post(move || if !files.is_empty() { send_videos(s, p, frame, files) });
+    });
+    if let Err(e) = asked {
+        p.status.set(e);
+    }
+}
+
 /// Picked here, or shared from another app.
 pub fn shared(p: Photos, files: Result<Vec<Picked>, String>) {
     match files {
@@ -932,7 +1031,7 @@ pub fn shared(p: Photos, files: Result<Vec<Picked>, String>) {
     }
 }
 
-/// The photos on the frame, to look through and delete.
+/// The photos and videos on the frame, to look through, show and delete.
 // The view's `if` and `for` need closures, even around a single call.
 #[allow(clippy::redundant_closure)]
 #[component]
@@ -968,7 +1067,7 @@ fn OnFrame(photos: Photos) -> impl IntoView {
                 }
             }
             if move || s.frame.get().is_none() {
-                text(class = "muted") {"Connect to a frame to see its photos."}
+                text(class = "muted") {"Connect to a frame to see its photos and videos."}
                 Button(variant = ButtonVariant::Outline, on:click = move |_| s.tab.set("frame".into())) {"Find a frame"}
             } else {
                 if move || p.marked.with(|m| !m.is_empty()) {
@@ -978,14 +1077,17 @@ fn OnFrame(photos: Photos) -> impl IntoView {
                             n => format!("{n} selected"),
                         }}}
                         spacer()
+                        if move || p.marked.with(Vec::len) == 1 {
+                            Button(variant = ButtonVariant::Outline, on:click = move |_| show_marked(s, p)) {"Show"}
+                        }
                         Button(variant = ButtonVariant::Ghost, on:click = move |_| p.marked.set(Vec::new())) {"Clear"}
                         AlertDialog {
                             AlertDialogTrigger(variant = ButtonVariant::Destructive) {"Delete"}
                             AlertDialogContent {
                                 AlertDialogHeader {
                                     AlertDialogTitle {{move || match p.marked.with(Vec::len) {
-                                        1 => "Delete this photo from the frame?".to_string(),
-                                        n => format!("Delete {n} photos from the frame?"),
+                                        1 => "Delete it from the frame?".to_string(),
+                                        n => format!("Delete these {n} from the frame?"),
                                     }}}
                                     AlertDialogDescription {{format!("They are removed from the frame's SD card. The copies on this {} stay.", platform::DEVICE)}}
                                 }
@@ -1003,9 +1105,9 @@ fn OnFrame(photos: Photos) -> impl IntoView {
                         match count() {
                             _ if !status.is_empty() => status,
                             None => String::new(),
-                            Some(0) => "No photos yet.".into(),
-                            Some(1) => "1 photo. Tap photos to select them: put them in an album, or delete them.".into(),
-                            Some(n) => format!("{n} photos. Tap photos to select them: put them in an album, or delete them."),
+                            Some(0) => "Nothing yet.".into(),
+                            Some(1) => "1 photo or video. Tap it to show it, put it in an album, or delete it.".into(),
+                            Some(n) => format!("{n} photos and videos. Tap some to put them in an album or delete them, or one to show it."),
                         }
                     }}}
                 }
@@ -1024,18 +1126,26 @@ fn OnFrame(photos: Photos) -> impl IntoView {
 pub fn PhotosTab() -> impl IntoView {
     let s = State::current();
     let p = s.photos;
+    let busy = Signal::derive_local(move || s.sending.get());
     view! {
         column(class = "stack") {
             if move || p.items.with(|i| !i.is_empty()) {
                 Editor(photos = p)
             } else {
                 column(class = "card") {
-                    text(class = "section-title") {"Add photos"}
-                    text(class = "muted") {"Each photo is fitted to the frame's 1024 x 600 screen before it is sent. You choose what shows."}
+                    text(class = "section-title") {"Add photos and videos"}
+                    text(class = "muted") {"You choose what shows of each photo. A video is converted first, then sent: about 20 to 100 MB a minute, which takes about as long as watching it. It plays when its turn in the album comes."}
+                    if move || p.on_frame.with(Option::is_some) {
+                        ChoiceRow(choice = p.into, none = "No album", label = "New album", example = "Or type a new album")
+                    }
+                    if move || p.progress.get().is_some() {
+                        Progress(value = Signal::derive_local(move || p.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending")
+                    }
                     if move || !p.status.get().is_empty() {
                         text(class = "muted") {{move || p.status.get()}}
                     }
                     Button(class = "wide", on:click = move |_| pick_photos(p)) {"Choose photos"}
+                    Button(class = "wide", variant = ButtonVariant::Outline, disabled = busy, on:click = move |_| pick_videos(s, p)) {"Choose videos"}
                 }
             }
             OnFrame(photos = p)

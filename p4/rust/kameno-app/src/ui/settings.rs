@@ -10,6 +10,7 @@ use core::fmt::Write;
 use core::sync::atomic::Ordering::Acquire;
 
 use frame_ui::Canvas;
+use frame_ui::screens::app;
 use frame_ui::screens::settings::{self, Action, Model, Target};
 use frame_ui::screens::place::{self, Entry};
 use frame_ui::touch::Event;
@@ -33,6 +34,8 @@ pub struct Screen {
     key: Option<place::Target>,
     /// Setting up the controller.
     controller: Option<super::controller::Screen>,
+    /// Showing where the app is; whether its back button is pressed.
+    app: Option<bool>,
 }
 
 impl Screen {
@@ -48,6 +51,16 @@ impl Screen {
             return None;
         }
         let (x, y) = input.at();
+        if let Some(pressed) = &mut self.app {
+            match input.event {
+                Event::Down => *pressed = app::back(x, y),
+                Event::Tap if *pressed => self.app = None,
+                Event::Tap | Event::DragEnd => *pressed = false,
+                Event::Drag | Event::None => return None,
+            }
+            *dirty = true;
+            return None;
+        }
         let mut action = None;
         match input.event {
             Event::Down => {
@@ -76,6 +89,11 @@ impl Screen {
         if action == Action::Controller {
             self.press = None;
             self.controller = Some(super::controller::Screen::new());
+            return None;
+        }
+        if action == Action::App {
+            self.press = None;
+            self.app = Some(false);
             return None;
         }
         // On without a place yet: it needs one.
@@ -127,9 +145,10 @@ impl Screen {
             }
             let mut fb = display.back_buffer();
             let canvas = &mut super::canvas(&mut fb);
-            match &self.entry {
-                Some(entry) => entry.draw(canvas, self.key),
-                None => draw(canvas, self.press, self.preview),
+            match (&self.entry, self.app) {
+                (_, Some(pressed)) => app::draw(canvas, pressed),
+                (Some(entry), None) => entry.draw(canvas, self.key),
+                (None, None) => draw(canvas, self.press, self.preview),
             }
             super::present(display).await;
         } else {

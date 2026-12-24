@@ -214,13 +214,6 @@ impl Image {
         // SAFETY: the buffer holds `pic_w * pic_h` aligned pixels.
         unsafe { core::slice::from_raw_parts(self.pixels_ptr(), (self.pic_w * self.pic_h) as usize) }
     }
-
-    /// Draw `src` enlarged twice, each pixel an exact square, as this
-    /// picture, which must be exactly that size. By DMA; false if the DMA
-    /// was busy or failed.
-    pub fn double_from(&mut self, src: &Image) -> bool {
-        self.pic_w == src.pic_w * 2 && crate::dma::double(self.pixels_mut(), src.pixels(), src.pic_w as usize)
-    }
 }
 
 /// Why a JPEG could not be shown.
@@ -308,7 +301,8 @@ fn new_scaled_decoder() -> &'static mut scaled_jpeg::Decoder {
 
 /// [`decode_jpeg`] on the JPEG engine.
 pub fn decode_jpeg_hardware(data: &[u8]) -> Result<Image, crate::jpeg::Error> {
-    let header = crate::jpeg::parse(data)?;
+    let mut header = crate::jpeg::Header::empty();
+    header.parse(data)?;
     let info = header.info();
     if info.padded_width.saturating_mul(info.padded_height) > JPEG_MAX_PIXELS {
         return Err(crate::jpeg::Error::Unsupported("too large"));

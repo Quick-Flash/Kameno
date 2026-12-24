@@ -46,11 +46,18 @@ extend_registry! {
         /// Show the weather over the photos (1) or not (0).
         weather_on_photos: u8 = 1 in 0..=1,
     }
+    pub struct SlideshowSettings {
+        /// Show an album shuffled (1) or in order (0).
+        photo_shuffle: u8 = 0 in 0..=1,
+        /// Play a video's own sound (1), or let the music play on (0).
+        video_sound: u8 = 1 in 0..=1,
+    }
     registry {
         hardware_settings: HardwareSettings,
         player_settings: PlayerSettings,
         clock_settings: ClockSettings,
         weather_settings: WeatherSettings,
         weather_switch_settings: WeatherSwitchSettings,
+        slideshow_settings: SlideshowSettings,
     }
 }

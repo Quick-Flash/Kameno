@@ -9,7 +9,7 @@
 //! (`GET /playlist`, `GET /album`), and sets the network it joins
 //! (`POST /wifi`).
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
@@ -39,17 +39,25 @@ pub fn encode_name(name: &str) -> String {
 /// Uploads `data` as `name`, into the album or playlist `folder` (empty:
 /// the main one). `progress` gets the bytes sent so far.
 pub fn upload(addr: SocketAddr, folder: &str, name: &str, data: &[u8], progress: impl FnMut(usize)) -> Result<Reply, String> {
-    post(addr, &format!("name={}&folder={}", encode_name(name), encode_name(folder)), data, progress)
+    post(addr, &format!("name={}&folder={}", encode_name(name), encode_name(folder)), data, data.len() as u64, progress)
 }
 
 /// Uploads the JPEG `data` as `name`, a recipe's picture, next to the
 /// recipes (`<recipe file stem>.jpg`, `<stem>_2.jpg`, ...).
 pub fn upload_recipe_picture(addr: SocketAddr, name: &str, data: &[u8]) -> Result<Reply, String> {
-    post(addr, &format!("name={}&recipe=1", encode_name(name)), data, |_| {})
+    post(addr, &format!("name={}&recipe=1", encode_name(name)), data, data.len() as u64, |_| {})
 }
 
-/// `POST /upload?<query>` with `data`.
-fn post(addr: SocketAddr, query: &str, data: &[u8], mut progress: impl FnMut(usize)) -> Result<Reply, String> {
+/// Uploads the file at `path` as `name` into the album `folder` (empty:
+/// none), as it is read.
+pub fn upload_file(addr: SocketAddr, folder: &str, name: &str, path: &std::path::Path, progress: impl FnMut(usize)) -> Result<Reply, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    post(addr, &format!("name={}&folder={}", encode_name(name), encode_name(folder)), file, len, progress)
+}
+
+/// `POST /upload?<query>` with the `len` bytes of `data`.
+fn post(addr: SocketAddr, query: &str, mut data: impl Read, len: u64, mut progress: impl FnMut(usize)) -> Result<Reply, String> {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
     stream.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     // The frame verifies firmware and writes the SD card before it answers.
@@ -57,11 +65,17 @@ fn post(addr: SocketAddr, query: &str, data: &[u8], mut progress: impl FnMut(usi
     let head = format!(
         "POST /upload?{query} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         addr.ip(),
-        data.len()
+        len
     );
     stream.write_all(head.as_bytes()).map_err(|e| format!("send failed: {e}"))?;
     let mut sent = 0;
-    for chunk in data.chunks(16 * 1024) {
+    let mut buf = vec![0; 16 * 1024];
+    loop {
+        let n = data.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        let chunk = &buf[..n];
         stream.write_all(chunk).map_err(|e| format!("send failed after {sent} bytes: {e}"))?;
         sent += chunk.len();
         progress(sent);
@@ -87,26 +101,47 @@ pub fn list(addr: SocketAddr, name: &str) -> Result<Vec<String>, String> {
     download(addr, what, name).map(|bytes| crate::core::list::parse(&String::from_utf8_lossy(&bytes)))
 }
 
+/// The first picture of the video `name` in the frame's `PHOTOS` folder:
+/// only the start of the file is downloaded.
+pub fn video_picture(addr: SocketAddr, name: &str) -> Result<Vec<u8>, String> {
+    let (mut stream, _) = request(addr, "photo", name)?;
+    crate::core::video::first_picture(&mut stream).ok_or_else(|| "no picture in it".into())
+}
+
 /// `GET /<what>?name=<name>`: the file's bytes.
 fn download(addr: SocketAddr, what: &str, name: &str) -> Result<Vec<u8>, String> {
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
-    let head = format!("GET /{what}?name={} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", encode_name(name), addr.ip());
-    stream.write_all(head.as_bytes()).map_err(|e| format!("send failed: {e}"))?;
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).map_err(|e| format!("download failed: {e}"))?;
-    let end = response.windows(4).position(|w| w == b"\r\n\r\n").ok_or("the frame sent an unreadable answer")?;
-    let head = String::from_utf8_lossy(&response[..end]).to_string();
-    let body = response.split_off(end + 4);
-    let status = head.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()).ok_or("the frame sent an unreadable answer")?;
-    if status != 200 {
-        return Err(String::from_utf8_lossy(&body).trim().to_string());
-    }
-    let length = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|v| v.trim().parse::<usize>().ok());
+    let (mut stream, length) = request(addr, what, name)?;
+    let mut body = Vec::new();
+    stream.read_to_end(&mut body).map_err(|e| format!("download failed: {e}"))?;
     if length != Some(body.len()) {
         return Err("the download was cut off".into());
     }
     Ok(body)
+}
+
+/// Asks for a file: the connection, where its bytes come next, and how many.
+fn request(addr: SocketAddr, what: &str, name: &str) -> Result<(impl Read, Option<usize>), String> {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
+    let head = format!("GET /{what}?name={} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", encode_name(name), addr.ip());
+    stream.write_all(head.as_bytes()).map_err(|e| format!("send failed: {e}"))?;
+    let mut stream = BufReader::new(stream);
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let n = stream.read_until(b'\n', &mut head).map_err(|e| format!("download failed: {e}"))?;
+        if n == 0 || head.len() > 8192 {
+            return Err("the frame sent an unreadable answer".into());
+        }
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let status = head.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()).ok_or("the frame sent an unreadable answer")?;
+    if status != 200 {
+        let mut body = String::new();
+        let _ = stream.read_to_string(&mut body);
+        return Err(body.trim().to_string());
+    }
+    let length = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|v| v.trim().parse::<usize>().ok());
+    Ok((stream, length))
 }
 
 /// Has the frame join Wi-Fi network `ssid` with `password` (empty: an

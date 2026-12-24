@@ -258,6 +258,7 @@ pub async fn run(
         if AUTOPLAY {
             held |= kameno_pico8::autoplay::buttons(frame);
         }
+        player.vm.machine.set_buttons(1, buttons(crate::controller::SECOND.load(Ordering::Relaxed)));
         frame += 1;
         let moved = Exclusive(player);
         let exec = AUTOPLAY_EXEC.filter(|_| AUTOPLAY && frame == 300);

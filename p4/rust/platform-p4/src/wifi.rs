@@ -240,14 +240,14 @@ impl Wifi {
         // WIFI_INIT_CONFIG_DEFAULT as ESP-IDF builds it for the C6.
         let mut cfg = Vec::new();
         for (field, value) in [
-            (1, 10),  // static_rx_buf_num
-            (2, 32),  // dynamic_rx_buf_num
+            (1, 16),  // static_rx_buf_num
+            (2, 64),  // dynamic_rx_buf_num
             (3, 1),   // tx_buf_type: dynamic
             (5, 32),  // dynamic_tx_buf_num
             (8, 1),   // ampdu_rx_enable
             (9, 1),   // ampdu_tx_enable
             (11, 1),  // nvs_enable
-            (13, 6),  // rx_ba_win
+            (13, 32), // rx_ba_win
             (15, 752), // beacon_max_len
             (16, 32), // mgmt_sbuf_num
             (17, 1),  // feature_caps: WPA3-SAE

@@ -17,6 +17,9 @@ use kameno_gba::jit::JitCtx;
 use kameno_gba::jit::code::CodeMemory;
 
 pub const CHUNK: usize = 1 << 20;
+/// Code is replaced this much at a time when the arena is full: with a whole
+/// chunk, a game that leaves room for only one lost all its code at once.
+const RUN: usize = 256 << 10;
 const CHUNK_ALIGN: usize = 128;
 
 /// The translator's context, in internal RAM (generated code reaches it on
@@ -98,7 +101,7 @@ impl CodeMemory for PsramCode {
     }
 
     fn contiguous(&self) -> usize {
-        CHUNK
+        RUN
     }
 
     fn write(&mut self, offset: usize, words: &[u32]) {

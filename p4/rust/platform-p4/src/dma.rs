@@ -261,10 +261,15 @@ struct Lease {
 
 impl Lease {
     fn acquire() -> Option<Self> {
-        let Some(mut engine) = critical_section::with(|cs| ENGINE.borrow_ref_mut(cs).take()) else {
+        let lease = Self::try_acquire();
+        if lease.is_none() {
             count(DMA_BUSY);
-            return None;
-        };
+        }
+        lease
+    }
+
+    fn try_acquire() -> Option<Self> {
+        let mut engine = critical_section::with(|cs| ENGINE.borrow_ref_mut(cs).take())?;
         engine.rx_chain.0.clear();
         engine.tx_chain.0.clear();
         Some(Self { engine: Some(engine), running: None, queued: 0 })
@@ -1272,39 +1277,88 @@ struct Rows([u16; ROWS_PIXELS]);
 #[unsafe(link_section = ".dram2_uninit")]
 static mut ROWS: core::mem::MaybeUninit<Rows> = core::mem::MaybeUninit::uninit();
 
-/// Enlarge the `width`-pixel rows of `src` twice into `dst`, four times its
-/// size, each pixel an exact square. The CPU builds the rows in internal RAM
-/// and the DMA writes them out in whole blocks. Waits for the DMA (~0.1 ms a
-/// block): each yield queued behind a slice of the GBA renderer. False if
-/// the DMA was busy or failed; then any part may have been drawn.
-pub(crate) fn double(dst: &mut [u16], src: &[u16], width: usize) -> bool {
-    // Words per source row: two rows of `width` pixel pairs.
-    let block = width * 2;
-    if width == 0 || block * 2 > ROWS_PIXELS || dst.len() != src.len() * 4 || !dma_range(dst.as_ptr() as usize, dst.len() * 2) {
-        return false;
+/// Enlarges rows twice into `out` as they are drawn, each pixel an exact
+/// square. The CPU widens a few rows in internal RAM and the DMA writes them
+/// out while the caller draws the next ones. Without the DMA (busy, as when
+/// two of these run at once), the CPU writes them.
+pub struct Doubler<'a> {
+    // Before `out`: dropping it stops the DMA.
+    lease: Option<Lease>,
+    out: &'a mut [u16],
+}
+
+impl<'a> Doubler<'a> {
+    /// `out` takes the enlarged rows in order.
+    pub fn new(out: &'a mut [u16]) -> Self {
+        let lease = if dma_range(out.as_ptr() as usize, out.len() * 2) { Lease::try_acquire() } else { None };
+        Self { lease, out }
     }
-    let Some(mut lease) = Lease::acquire() else { return false };
-    // SAFETY: the lease is held, so no other call uses `ROWS`; it is
-    // 128-byte aligned, and any bit pattern is a valid word.
-    let rows = unsafe { core::slice::from_raw_parts_mut((&raw mut ROWS).cast::<u32>(), ROWS_PIXELS / 2) };
-    let per_batch = rows.len() / block;
-    for (lines, out) in src.chunks(width * per_batch).zip(dst.chunks_mut(width * per_batch * 4)) {
-        for (line, rows) in lines.chunks_exact(width).zip(rows.chunks_exact_mut(block)) {
-            let (first, second) = rows.split_at_mut(width);
-            for ((first, second), &pixel) in first.iter_mut().zip(second).zip(line) {
-                let pair = u32::from(pixel) | u32::from(pixel) << 16;
-                *first = pair;
-                *second = pair;
+
+    /// Enlarge the next rows, `width` pixels each (two a word, the left one in
+    /// the low half): at most [`ROWS_PIXELS`]
+    /// once enlarged, or the CPU does them.
+    pub fn push(&mut self, src: &[u32], width: usize) {
+        self.wait();
+        let size = src.len() * 8;
+        if width == 0 || self.out.len() < size {
+            return;
+        }
+        let (out, rest) = core::mem::take(&mut self.out).split_at_mut(size);
+        self.out = rest;
+        if size <= ROWS_PIXELS && let Some(lease) = self.lease.as_mut() {
+            // SAFETY: the lease is held and its last batch is done, so
+            // nothing else uses `ROWS`; any bit pattern is a valid pixel.
+            let rows = unsafe { core::slice::from_raw_parts_mut((&raw mut ROWS).cast::<u16>(), size) };
+            widen(rows, src, width);
+            // SAFETY: `out` stays borrowed by `self`'s lifetime, and is not
+            // touched again; `rows` holds as many bytes, elsewhere.
+            if unsafe { queue_copy(lease, out.as_mut_ptr().cast(), rows.as_ptr().cast(), size * 2) } && lease.start() {
+                return;
+            }
+            self.lease = None;
+        }
+        widen(out, src, width);
+    }
+
+    /// Until the DMA has written the rows pushed last.
+    fn wait(&mut self) {
+        let Some(lease) = self.lease.as_mut() else { return };
+        let start = crate::now_us();
+        while !lease.done() && crate::now_us().wrapping_sub(start) < TIMEOUT_US {
+            core::hint::spin_loop();
+        }
+        let ok = lease.done();
+        lease.finish();
+        if !ok {
+            count(DMA_FAIL);
+            self.lease = None;
+        }
+    }
+}
+
+impl Drop for Doubler<'_> {
+    fn drop(&mut self) {
+        self.wait();
+    }
+}
+
+/// `src`'s rows with every pixel twice, and every row twice. `width` is a
+/// multiple of 8.
+fn widen(out: &mut [u16], src: &[u32], width: usize) {
+    // SAFETY: two pixels are a valid word.
+    let (_, words, _) = unsafe { out.align_to_mut::<u32>() };
+    for (line, rows) in src.chunks_exact(width / 2).zip(words.chunks_exact_mut(width * 2)) {
+        let (first, second) = rows.split_at_mut(width);
+        // Eight pixels a turn.
+        let (first, second) = (first.as_chunks_mut::<8>().0, second.as_chunks_mut::<8>().0);
+        for ((first, second), pairs) in first.iter_mut().zip(second).zip(line.as_chunks::<4>().0) {
+            for (i, &pair) in pairs.iter().enumerate() {
+                let (left, right) = (pair & 0xffff | pair << 16, pair >> 16 | pair & 0xffff_0000);
+                (first[i * 2], first[i * 2 + 1]) = (left, right);
+                (second[i * 2], second[i * 2 + 1]) = (left, right);
             }
         }
-        // SAFETY: `out` is exclusively borrowed until the DMA is done below,
-        // and `rows` holds at least as many bytes, elsewhere.
-        let queued = unsafe { queue_copy(&mut lease, out.as_mut_ptr().cast(), rows.as_ptr().cast(), out.len() * 2) };
-        if !queued || !lease.run_blocking() {
-            return false;
-        }
     }
-    true
 }
 
 /// Scale the `width x height` RGB565 picture at `src` (`src_stride` pixels

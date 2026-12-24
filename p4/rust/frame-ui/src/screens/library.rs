@@ -359,6 +359,11 @@ mod tests {
         assert_eq!(hit(&m, x, y), Some(Action::Scroll(8)));
         let (x, y) = rect(Target::Resume).center();
         assert_eq!(hit(&m, x, y), None, "nothing running");
+        let last = Model { scroll: 136, total: 137, names: &NAMES[..1], ..m };
+        let (x, y) = tile(0).center();
+        assert_eq!(hit(&last, x, y), Some(Action::Open(136)));
+        let (x, y) = rect(Target::Down).center();
+        assert_eq!(hit(&last, x, y), None);
         let page2 = Model {
             names: &NAMES[8..],
             scroll: 8,

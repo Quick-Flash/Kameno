@@ -7,6 +7,7 @@
 //! translated work RAM code.
 
 use alloc::boxed::Box;
+use core::ops::Range;
 
 use super::{GameBoyAdvance, IRQ_STUB_RETURN, IWRAM_WORDS, SystemBus};
 use crate::arm7tdmi::CpuState;
@@ -21,11 +22,13 @@ use crate::ram::Words;
 pub(super) struct CodeTrack {
     pub(super) iw: Box<[u32]>,
     pub(super) ew: Box<[u32]>,
-    hits: [u32; 8],
+    /// The words of translated code written over, as address ranges.
+    hits: [Range<u32>; 8],
     count: usize,
-    /// Drop every block: too many hits, a RAM reset or a WAITCNT change.
+    /// Drop every block: a RAM reset or a WAITCNT change.
     flush: bool,
-    /// Writes to translated code, and flushes because too many came at once.
+    /// Writes to translated code, and how often they were in too many places:
+    /// then all code in work RAM is dropped.
     pub(super) hit_total: u32,
     pub(super) overflows: u32,
 }
@@ -33,7 +36,7 @@ pub(super) struct CodeTrack {
 impl CodeTrack {
     pub(super) fn new() -> Self {
         let (iw, ew) = runtime::bitmaps();
-        Self { iw, ew, hits: [0; 8], count: 0, flush: false, hit_total: 0, overflows: 0 }
+        Self { iw, ew, hits: [const { 0..0 }; 8], count: 0, flush: false, hit_total: 0, overflows: 0 }
     }
 
     #[inline(always)]
@@ -67,18 +70,22 @@ impl CodeTrack {
     #[cold]
     fn hit(&mut self, addr: u32) {
         self.hit_total += 1;
-        if self.hits[..self.count].contains(&addr) {
+        let addr = runtime::ram_address(addr) & !3;
+        let hits = &mut self.hits[..self.count];
+        if hits.iter().any(|hit| hit.contains(&addr)) {
             return;
         }
-        match self.hits.get_mut(self.count) {
-            Some(slot) => {
-                *slot = addr;
-                self.count += 1;
-            }
-            None => {
-                self.overflows += u32::from(!self.flush);
-                self.flush = true;
-            }
+        // Games copy whole routines: mostly the next word.
+        if let Some(hit) = hits.iter_mut().find(|hit| hit.end == addr) {
+            hit.end += 4;
+            return;
+        }
+        if let Some(slot) = self.hits.get_mut(self.count) {
+            *slot = addr..addr + 4;
+            self.count += 1;
+        } else {
+            self.overflows += 1;
+            self.hits[0] = runtime::WORK_RAM;
         }
     }
 
@@ -290,11 +297,14 @@ unsafe extern "C" fn helper_psr<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>>(ctx: *mu
     // SAFETY: as in `helper_load`.
     let ctx = unsafe { &mut *ctx };
     let spsr = insn >> 22 & 1 != 0;
+    const THUMB: u32 = 1 << 5;
     if insn >> 21 & 1 == 0 && !spsr {
-        return u64::from(ctx.control | ctx.cpsr_flags());
+        return u64::from(ctx.control & !THUMB | ctx.cpsr_flags());
     }
     let machine = unsafe { machine::<R, I>(ctx) };
     let cpu = &mut machine.cpu;
+    // Only ARM code gets here; the bit may be from when this run began.
+    cpu.cpsr.set_state(CpuState::ARM);
     cpu.cpsr.set_flag_bits(ctx.cpsr_flags());
     if insn >> 21 & 1 == 0 {
         return u64::from(cpu.spsr.get());
@@ -393,7 +403,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         self.jit = None;
     }
 
-    /// Writes to translated code, and flushes forced by bursts of them.
+    /// Writes to translated code, and those in too many places at once.
     pub fn jit_code_writes(&self) -> (u32, u32) {
         (self.cpu.bus.code.hit_total, self.cpu.bus.code.overflows)
     }
@@ -415,10 +425,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         if code.flush {
             jit.flush(&mut code.iw, &mut code.ew);
         } else {
-            for index in 0..code.count {
-                let addr = code.hits[index];
-                jit.invalidate(addr, &mut code.iw, &mut code.ew);
-            }
+            jit.invalidate(&code.hits[..code.count], &mut code.iw, &mut code.ew);
         }
         code.count = 0;
         code.flush = false;
@@ -513,6 +520,39 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         (cpu.get_next_pc(), cpu.cpsr.state() == CpuState::THUMB, irq)
     }
 
+    /// Run a game's `svc n; bx lr` routine from translated code, for BIOS
+    /// calls that only compute or copy memory: games make hundreds a frame.
+    /// Returns where the game goes on, and whether it does so after a
+    /// sequential fetch (false: at the `bx lr`, as the call ran out of time).
+    fn call_firmware(&mut self, ctx: &mut JitCtx, pc: u32) -> Option<(u32, bool, bool)> {
+        let bus = &mut self.cpu.bus;
+        let call = peek_code(bus, pc, true);
+        let copies = matches!(ctx.r[0] >> 24, 2 | 3 | 8..=12) && matches!(ctx.r[1] >> 24, 2 | 3 | 5..=7);
+        let supported = match call {
+            0xdf06..=0xdf08 => true,
+            0xdf0b | 0xdf0c => copies,
+            _ => false,
+        };
+        if !supported || bus.bios.is_some() || bus.skip_limit != u64::MAX || peek_code(bus, pc + 2, true) != 0x4770 {
+            return None;
+        }
+        sync_in(bus, ctx);
+        bus.ticks += bus.bus_cycles(pc + 4, MemoryAccess::Seq, false);
+        let registers = (&mut ctx.r[..15]).try_into().ok()?;
+        bus.firmware_call(call as u8, registers);
+        bus.batch_break = false;
+        if bus.ticks >= ctx.budget {
+            sync_out(bus, ctx);
+            return Some((pc + 2, true, false));
+        }
+        let to = ctx.r[14];
+        let thumb = to & 1 != 0;
+        let target = if thumb { to & !1 } else { to & !3 };
+        bus.ticks += bus.bus_cycles(pc + 6, MemoryAccess::NonSeq, false) + reload_cycles(&bus.timing, target, thumb);
+        sync_out(bus, ctx);
+        Some((target, thumb, true))
+    }
+
     pub(super) fn jit_try(&mut self, budget: u32) -> bool {
         if !matches!(self.cpu.next_fetch_access(), MemoryAccess::Seq) {
             return false;
@@ -556,6 +596,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             ewram: bus.ewram.as_mut_ptr(),
             rom: bus.rom.as_ref().as_ptr().cast(),
             rom_len: bus.rom.as_ref().len() * 4,
+            rom_cache: bus.tail.as_mut().map_or(core::ptr::null_mut(), |tail| tail.cache_ptr()),
             iw_bitmap: bus.code.iw.as_mut_ptr(),
             ew_bitmap: bus.code.ew.as_mut_ptr(),
         };
@@ -608,6 +649,19 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
                             entry = next;
                             continue;
                         }
+                    } else if target_thumb
+                        && jit.ctx.cycles_left > 0
+                        && let Some((pc, thumb, seq)) = self.call_firmware(&mut jit.ctx, target)
+                    {
+                        if seq
+                            && jit.ctx.cycles_left > 0
+                            && !self.cpu.bus.code.pending()
+                            && let Some(next) = self.jit_block(&mut jit, key(pc, thumb))
+                        {
+                            entry = next;
+                            continue;
+                        }
+                        break (pc, thumb, seq);
                     }
                     break (target, target_thumb, true);
                 }

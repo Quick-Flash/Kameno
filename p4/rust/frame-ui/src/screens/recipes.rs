@@ -854,7 +854,8 @@ fn unmarked(line: &str) -> &str {
         .get(digits..)
         .and_then(|rest| rest.strip_prefix(['.', ')']))
     {
-        Some(rest) if digits > 0 => rest.trim_start(),
+        // Not the 1 of "1.5 cups".
+        Some(rest) if digits > 0 && !rest.starts_with(|c: char| c.is_ascii_digit()) => rest.trim_start(),
         _ => line,
     }
 }

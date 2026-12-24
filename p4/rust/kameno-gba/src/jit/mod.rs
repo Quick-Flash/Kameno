@@ -50,6 +50,7 @@ pub struct JitCtx {
     pub ewram: u32,
     pub rom: u32,
     pub rom_len: u32,
+    pub rom_cache: u32,
     pub iw_bitmap: u32,
     pub ew_bitmap: u32,
     /// One bit per 1 KiB page of work RAM holding translated code.
@@ -102,6 +103,7 @@ impl JitCtx {
             ewram: 0,
             rom: 0,
             rom_len: 0,
+            rom_cache: 0,
             iw_bitmap: 0,
             ew_bitmap: 0,
             iw_pages: 0,
@@ -161,6 +163,7 @@ pub mod off {
     pub const IWRAM: i32 = offset_of!(JitCtx, iwram) as i32;
     pub const EWRAM: i32 = offset_of!(JitCtx, ewram) as i32;
     pub const ROM: i32 = offset_of!(JitCtx, rom) as i32;
+    pub const ROM_CACHE: i32 = offset_of!(JitCtx, rom_cache) as i32;
     pub const ROM_LEN: i32 = offset_of!(JitCtx, rom_len) as i32;
     pub const IW_BITMAP: i32 = offset_of!(JitCtx, iw_bitmap) as i32;
     pub const EW_BITMAP: i32 = offset_of!(JitCtx, ew_bitmap) as i32;

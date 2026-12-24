@@ -1210,6 +1210,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "frame-video"
+version = "0.1.0"
+
+[[package]]
 name = "fugit"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1477,6 +1481,7 @@ dependencies = [
  "frame-beacon",
  "frame-settings",
  "frame-ui",
+ "frame-video",
  "heapless 0.9.4",
  "hid-gamepad",
  "image-meta",
@@ -1512,6 +1517,7 @@ version = "0.1.0"
 dependencies = [
  "bitfield",
  "bitflags 2.13.2",
+ "lz4_flex",
 ]
 
 [[package]]
@@ -1663,6 +1669,12 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "lz4_flex"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
 
 [[package]]
 name = "managed"

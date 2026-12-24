@@ -18,6 +18,7 @@ pub const CTX_BASE: u32 = 0x1000_0000;
 pub const IWRAM_BASE: u32 = 0x2000_0000;
 pub const EWRAM_BASE: u32 = 0x3000_0000;
 pub const ROM_BASE: u32 = 0x4000_0000;
+pub const ROM_CACHE_BASE: u32 = 0x4200_0000;
 pub const CODE_BASE: u32 = 0x5000_0000;
 pub const HASH_BASE: u32 = 0x6000_0000;
 pub const IWBMP_BASE: u32 = 0x6800_0000;

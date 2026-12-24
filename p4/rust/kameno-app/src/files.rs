@@ -58,7 +58,7 @@ pub enum GameSystem {
 impl GameSystem {
     pub const fn rom_limit(self) -> u32 {
         match self {
-            Self::Gba => 16 * 1024 * 1024,
+            Self::Gba => 32 * 1024 * 1024,
             // A .p8 text cart with comments can exceed the 32 KiB image.
             Self::Pico8 => 1024 * 1024,
             Self::Nes | Self::GameBoy => 8 * 1024 * 1024,
@@ -85,6 +85,9 @@ pub enum Kind {
     Playlist,
     /// An album of photos (`.album`, one path in `/PHOTOS` per line), `/PHOTOS`.
     Album,
+    /// A video the app converted (`.avi`, see `frame_video`): in the
+    /// albums, as photos are.
+    Video,
 }
 
 impl Kind {
@@ -110,6 +113,8 @@ impl Kind {
             Some(Kind::Playlist)
         } else if ends(LIST_EXT[1]) {
             Some(Kind::Album)
+        } else if ends(b".avi") {
+            Some(Kind::Video)
         } else {
             None
         }
@@ -117,7 +122,7 @@ impl Kind {
 
     pub fn dir(self) -> &'static str {
         match self {
-            Kind::Photo | Kind::Album => PHOTOS_DIR,
+            Kind::Photo | Kind::Video | Kind::Album => PHOTOS_DIR,
             Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 => "ROMS",
             Kind::Firmware => crate::update::DIR,
             Kind::Music | Kind::Playlist => MUSIC_DIR,
@@ -185,7 +190,7 @@ pub enum FileOp {
     /// A file or an empty directory.
     Delete(Path),
     Mkdir(Path),
-    /// Within the same parent directory.
+    /// From, to: also into another directory.
     Rename(Path, Path),
 }
 
@@ -197,9 +202,27 @@ pub struct Path {
 }
 
 impl Path {
-    fn as_str(&self) -> Option<&str> {
+    /// `parts` with slashes between them; empty ones are left out.
+    pub fn join(parts: &[&str]) -> Option<Self> {
+        let mut path = Path { bytes: [0; FILE_PATH_MAX_LEN], len: 0 };
+        for part in parts.iter().filter(|part| !part.is_empty()) {
+            let slash: &[u8] = if path.len > 0 { b"/" } else { b"" };
+            for bytes in [slash, part.as_bytes()] {
+                path.bytes.get_mut(path.len..path.len + bytes.len())?.copy_from_slice(bytes);
+                path.len += bytes.len();
+            }
+        }
+        Some(path)
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
         let s = core::str::from_utf8(self.bytes.get(..self.len)?).ok()?;
         Some(s.trim_start_matches('/'))
+    }
+
+    /// Whether it is under `/PHOTOS`.
+    fn in_albums(&self) -> bool {
+        self.as_str().and_then(|p| p.split_once('/')).is_some_and(|(top, _)| top.eq_ignore_ascii_case(PHOTOS_DIR))
     }
 }
 
@@ -408,6 +431,7 @@ fn by_name(a: &str, b: &str) -> core::cmp::Ordering {
 }
 
 pub type FatDir = embedded_fatfs::Dir<'static, crate::card::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
+type FatFile = embedded_fatfs::File<'static, crate::card::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
 type FatEntry = embedded_fatfs::DirEntry<'static, crate::card::FatStorage, embedded_fatfs::DefaultTimeProvider, embedded_fatfs::LossyOemCpConverter>;
 
 /// An entry's long name when it is ASCII and fits `out`, else its 8.3 name.
@@ -436,6 +460,10 @@ pub fn entry_name(entry: &FatEntry, out: &mut [u8]) -> usize {
 /// system entries are left out.
 pub async fn list_folders(dir: &FatDir, top: bool, kind: Kind, out: &mut Folders) {
     out.count = 0;
+    if top && let Some(slot) = out.names.first_mut() {
+        *slot = Folder::TOP;
+        out.count = 1;
+    }
     let mut iter = dir.iter();
     while let Some(entry) = iter.next().await {
         let Ok(entry) = entry else { break };
@@ -452,14 +480,10 @@ pub async fn list_folders(dir: &FatDir, top: bool, kind: Kind, out: &mut Folders
         if folder.is_top() || folder.as_str().as_bytes() != name.get(..n).unwrap_or(&[]) {
             continue;
         }
-        if let Some(slot) = out.names.get_mut(out.count + usize::from(top)) {
+        if let Some(slot) = out.names.get_mut(out.count) {
             *slot = folder;
             out.count += 1;
         }
-    }
-    if top && let Some(slot) = out.names.get_mut(out.count) {
-        *slot = Folder::TOP;
-        out.count += 1;
     }
     out.sort();
 }
@@ -511,7 +535,7 @@ unsafe impl Send for LentPath {}
 
 /// A filled upload buffer handed to the SD owner.
 #[derive(Clone, Copy)]
-struct Chunk {
+pub struct Chunk {
     /// Index into `BUFFERS`.
     buf: usize,
     /// Bytes used; `ABORT` cancels the file.
@@ -521,7 +545,8 @@ struct Chunk {
 }
 
 const ABORT: usize = usize::MAX;
-const BUFFERS_N: usize = 2;
+/// A power of two. Enough for the network to go on while the card writes.
+const BUFFERS_N: usize = 8;
 
 /// Aligned PSRAM pages. The P4 SDMMC driver can DMA directly from them.
 /// FREE and CHUNKS hand each page exclusively between uploader and SD owner.
@@ -548,7 +573,7 @@ pub unsafe fn read_benchmark(card: &mut platform::sd::SdCard, chunks: u32) -> bo
     };
     BUFFERS.store(pages.leak().as_mut_ptr(), Ordering::Release);
     // SAFETY: the SD owner calls this before publishing READY. Uploads
-    // cannot claim either buffer until the owner starts the file service.
+    // cannot claim a buffer until the owner starts the file service.
     let bytes = unsafe { buffer(0) };
     let sectors = (CHUNK / platform::sd::BLOCK) as u32;
     (0..chunks).all(|i| card.read_raw(i * sectors, bytes).is_ok())
@@ -561,6 +586,8 @@ pub enum Served {
     Uploaded { name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, size: u32, kind: Kind },
     /// The slideshow, which decodes, is to answer [`recipe_picture`].
     RecipePicture { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: (u32, u32) },
+    /// An upload begins: its pieces come from [`next_chunk`].
+    Writing(Writing),
 }
 
 static READY: AtomicBool = AtomicBool::new(false);
@@ -584,6 +611,9 @@ static PICTURE_DONE: Channel<CriticalSectionRawMutex, Option<Image>, 1> = Channe
 static OP_DONE: Channel<CriticalSectionRawMutex, Result<(), kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
 /// One request in flight at a time (USB and TCP may both ask).
 static CLIENT: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
+/// One upload at a time. Apart from `CLIENT`: other requests go on during
+/// one, which takes minutes for a video.
+static UPLOADER: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
 /// Ask the SD owner for one page of `path`. `None` if it did not answer.
 pub async fn list(request: ListRequest) -> Option<ListReply> {
@@ -622,7 +652,7 @@ mod tests {
     fn gba_kind_limit_and_save_name() {
         assert_eq!(Kind::of(b"game.GBA"), Some(Kind::Gba));
         assert_eq!(Kind::Gba.game(), Some(GameSystem::Gba));
-        assert_eq!(GameSystem::Gba.rom_limit(), 16 * 1024 * 1024);
+        assert_eq!(GameSystem::Gba.rom_limit(), 32 * 1024 * 1024);
         assert_eq!(GameSystem::Nes.rom_limit(), 8 * 1024 * 1024);
         assert_eq!(
             SaveName::for_game(b"pokemon.gba", GameSystem::Gba)
@@ -765,7 +795,7 @@ async fn start_upload(folder: Folder, recipe: bool, name: &str) -> Option<Upload
     if !READY.load(Ordering::Acquire) || BUFFERS.load(Ordering::Acquire).is_null() {
         return None;
     }
-    let guard = CLIENT.lock().await;
+    let guard = UPLOADER.lock().await;
     if !FREE_INIT.swap(true, Ordering::AcqRel) {
         for i in 0..BUFFERS_N {
             let _ = FREE.try_send(i);
@@ -774,7 +804,10 @@ async fn start_upload(folder: Folder, recipe: bool, name: &str) -> Option<Upload
     let mut name_buf = [0u8; UPLOAD_NAME_MAX];
     let n = name.len().min(UPLOAD_NAME_MAX);
     name_buf.get_mut(..n)?.copy_from_slice(name.as_bytes().get(..n)?);
-    with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: name_buf, name_len: n, folder, recipe })).await.ok()?;
+    {
+        let _one = CLIENT.lock().await;
+        with_timeout(Duration::from_secs(3), REQUESTS.send(Request::Upload { name: name_buf, name_len: n, folder, recipe })).await.ok()?;
+    }
     // Every buffer returns to FREE after each upload, so one is available.
     let buf = FREE.receive().await;
     Some(Upload { _guard: guard, buf, len: 0 })
@@ -839,18 +872,34 @@ pub fn try_next_request() -> Option<Request> {
     REQUESTS.try_receive().ok()
 }
 
-/// The owner's side: carry out `request` on `fs`.
-pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
+/// The next piece of the upload that has begun.
+pub async fn next_chunk() -> Chunk {
+    CHUNKS.receive().await
+}
+
+/// One that has arrived, if any.
+pub fn try_next_chunk() -> Option<Chunk> {
+    CHUNKS.try_receive().ok()
+}
+
+/// The owner's side: carry out `request` on `fs`. `writing` is the upload
+/// going on meanwhile.
+pub async fn serve(fs: &'static FatFs, request: Request, writing: Option<&Writing>) -> Served {
+    let busy = |path: &Path| writing.is_some_and(|w| w.is_at(path));
     if !matches!(request, Request::Read { .. } | Request::ReadInto { .. } | Request::RecipePicture { .. }) {
         // Anything else may change the card under the read-ahead block.
         *READ_CACHE.lock().await = None;
+    }
+    if matches!(request, Request::Op(_) | Request::Upload { .. }) {
+        // It may be the file that goes.
+        *OPEN_VIDEO.lock().await = None;
     }
     match request {
         Request::List(list) => {
             serve_list(fs, &list).await;
             Served::Nothing
         }
-        Request::Upload { name, name_len, folder, recipe } => serve_upload(fs, name, name_len, folder, recipe).await,
+        Request::Upload { name, name_len, folder, recipe } => Served::Writing(begin_upload(fs, name, name_len, folder, recipe).await),
         Request::StartRom { short, short_len, name, size, kind } => {
             crate::games::start_rom(fs, short.get(..usize::from(short_len)).unwrap_or(&[]), Some(name), size, kind).await;
             Served::Nothing
@@ -864,10 +913,21 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             Served::Nothing
         }
         Request::RecipePicture { name, name_len, size } => Served::RecipePicture { name, name_len, size },
+        Request::Op(FileOp::Delete(path) | FileOp::Rename(path, _) | FileOp::Rename(_, path)) if busy(&path) => {
+            OP_DONE.send(Err(kameno_protocol::messages::ErrorCode::StorageFailed)).await;
+            Served::Nothing
+        }
         Request::Op(op) => {
             // A track may have been deleted or renamed.
             crate::music::rescan();
+            let in_album = match &op {
+                FileOp::Delete(path) | FileOp::Mkdir(path) => path.in_albums(),
+                FileOp::Rename(from, to) => from.in_albums() || to.in_albums(),
+            };
             OP_DONE.send(serve_op(fs, op).await).await;
+            if in_album {
+                crate::photo::reindex();
+            }
             Served::Nothing
         }
         Request::Read { path, offset } => {
@@ -884,7 +944,12 @@ pub async fn serve(fs: &'static FatFs, request: Request) -> Served {
             // SAFETY: the requester lent the path and `len` bytes at `ptr`,
             // and waits for READ_INTO_DONE before using them again.
             let (path, data) = unsafe { (&*path.0, core::slice::from_raw_parts_mut(buf.ptr, buf.len)) };
-            READ_INTO_DONE.send(serve_read_into(fs, path, offset, data).await).await;
+            READ_INTO_DONE
+                .send(match busy(path) {
+                    true => Err(kameno_protocol::messages::ErrorCode::FileNotFound),
+                    false => serve_read_into(fs, path, offset, data).await,
+                })
+                .await;
             Served::Nothing
         }
     }
@@ -894,7 +959,7 @@ async fn serve_tracks(fs: &'static FatFs, playlist: Folder, out: &mut Tracks) ->
     out.count = 0;
     out.playlists.count = 0;
     let Ok(music) = fs.root_dir().open_dir(MUSIC_DIR).await else { return true };
-    let top = list_tracks(&music, &mut *out).await > 0;
+    let top = list_tracks(&music, Kind::Music, &mut *out).await > 0;
     list_folders(&music, top, Kind::Playlist, &mut out.playlists).await;
     let playlists = out.playlists.as_slice();
     out.playlist = if playlists.contains(&playlist) { playlist } else { playlists.first().copied().unwrap_or(Folder::TOP) };
@@ -916,7 +981,7 @@ async fn serve_tracks(fs: &'static FatFs, playlist: Folder, out: &mut Tracks) ->
     } else if !out.playlist.is_top() {
         out.count = 0;
         if let Ok(dir) = music.open_dir(out.playlist.as_str()).await {
-            list_tracks(&dir, out).await;
+            list_tracks(&dir, Kind::Music, out).await;
         }
     }
     true
@@ -967,8 +1032,8 @@ fn list_line(line: &[u8]) -> Option<&[u8]> {
     (!line.is_empty() && !line.starts_with(b"#")).then_some(line)
 }
 
-/// The MP3s in `dir` into `out`, sorted; returns how many.
-async fn list_tracks(dir: &FatDir, out: &mut Tracks) -> usize {
+/// The files of `kind` in `dir` into `out`, sorted; returns how many.
+async fn list_tracks(dir: &FatDir, kind: Kind, out: &mut Tracks) -> usize {
     out.count = 0;
     let mut iter = dir.iter();
     while let Some(entry) = iter.next().await {
@@ -979,7 +1044,7 @@ async fn list_tracks(dir: &FatDir, out: &mut Tracks) -> usize {
         let mut name = TrackName { bytes: [0; UPLOAD_NAME_MAX], len: 0 };
         let n = entry_name(&entry, &mut name.bytes);
         name.len = n as u8;
-        if Kind::of(name.bytes.get(..n).unwrap_or(&[])) == Some(Kind::Music)
+        if Kind::of(name.bytes.get(..n).unwrap_or(&[])) == Some(kind)
             && let Some(slot) = out.names.get_mut(out.count)
         {
             *slot = name;
@@ -995,10 +1060,21 @@ async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mu
     use embedded_io_async::{Read, Seek, SeekFrom};
     use kameno_protocol::messages::ErrorCode;
     let name = path.as_str().ok_or(ErrorCode::PathTooLong)?;
-    let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
-    let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
+    let mut kept = OPEN_VIDEO.lock().await;
+    let video = Kind::of(name.as_bytes()) == Some(Kind::Video);
+    let open = if video { kept.take().filter(|open| open.path.as_str() == Some(name)) } else { None };
+    let (mut file, total, at) = match open {
+        Some(open) => (open.file, open.total, open.at),
+        None => {
+            let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
+            let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
+            (file, total, total)
+        }
+    };
     let start = offset.min(total);
-    file.seek(SeekFrom::Start(u64::from(start))).await.map_err(|_| ErrorCode::StorageFailed)?;
+    if start != at {
+        file.seek(SeekFrom::Start(u64::from(start))).await.map_err(|_| ErrorCode::StorageFailed)?;
+    }
     let want = data.len().min((total - start) as usize);
     let mut len = 0;
     while len < want {
@@ -1008,22 +1084,58 @@ async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mu
             Err(_) => return Err(ErrorCode::StorageFailed),
         }
     }
+    if video {
+        *kept = Some(OpenVideo { path: *path, file, total, at: start + len as u32 });
+    }
     Ok((total, len))
 }
 
-async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, recipe: bool) -> Served {
-    use embedded_io_async::Write;
+/// The video being read, kept open: finding a place in a large file walks
+/// its whole cluster chain, too long to do for each block.
+struct OpenVideo {
+    path: Path,
+    file: FatFile,
+    total: u32,
+    at: u32,
+}
+
+// SAFETY: only the SD owner task uses it.
+unsafe impl Send for OpenVideo {}
+
+static OPEN_VIDEO: Mutex<CriticalSectionRawMutex, Option<OpenVideo>> = Mutex::new(None);
+
+/// A file being uploaded: the owner writes it piece by piece, between its
+/// other work.
+pub struct Writing {
+    name: [u8; UPLOAD_NAME_MAX],
+    name_len: usize,
+    folder: Folder,
+    kind: Kind,
+    recipe: bool,
+    dir: Option<FatDir>,
+    file: Option<FatFile>,
+    image: Option<app_image::Verifier>,
+    /// Where it goes: nothing else may touch it meanwhile.
+    path: Option<Path>,
+    size: u32,
+    ok: bool,
+}
+
+async fn begin_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, recipe: bool) -> Writing {
     let text = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
     let kind = Kind::of(text.as_bytes()).unwrap_or(Kind::Photo);
     // Firmware is checked as it is written and always staged under one name.
-    let mut image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform::ota::update_capacity()));
+    let image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform::ota::update_capacity()));
     let text = if image.is_some() { crate::update::IMAGE } else { text };
     // Albums, playlists and the carts that a PICO-8 game loads: other
     // kinds go to their folder.
-    let folder = if matches!(kind, Kind::Photo | Kind::Music | Kind::Pico8) && !recipe { folder } else { Folder::TOP };
+    let folder = if matches!(kind, Kind::Photo | Kind::Video | Kind::Music | Kind::Pico8) && !recipe { folder } else { Folder::TOP };
     // A recipe's picture goes next to the recipe.
     let recipe = recipe && kind == Kind::Photo;
-    let top = if recipe { RECIPES_DIR } else { kind.dir() };
+    let top = match kind {
+        _ if recipe => RECIPES_DIR,
+        _ => kind.dir(),
+    };
     let mut dir = match fs.root_dir().open_dir(top).await {
         Ok(d) => Some(d),
         Err(_) => fs.root_dir().create_dir(top).await.ok(),
@@ -1042,55 +1154,71 @@ async fn serve_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX], name_len:
         // An existing file of that name is replaced.
         let _ = f.truncate().await;
     }
-    let mut size = 0u32;
-    let mut ok = file.is_some();
-    let mut aborted = false;
-    loop {
-        let chunk = CHUNKS.receive().await;
+    let path = Path::join(&[top, folder.as_str(), text]);
+    let ok = file.is_some();
+    Writing { name, name_len, folder, kind, recipe, dir, file, image, path, size: 0, ok }
+}
+
+impl Writing {
+    /// Whether `path` is the file being written: neither the old one nor
+    /// yet the new one.
+    fn is_at(&self, path: &Path) -> bool {
+        self.path.as_ref().and_then(Path::as_str).zip(path.as_str()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+
+    /// Write the next piece. The last one finishes the file.
+    pub async fn write(&mut self, chunk: Chunk) -> Option<Served> {
+        use embedded_io_async::Write;
         if chunk.len == ABORT {
             let _ = FREE.try_send(chunk.buf);
-            aborted = true;
-            break;
+            return Some(self.finish(true).await);
         }
         // SAFETY: the uploader handed `chunk.buf` over and takes it back
         // only from FREE, after this write.
         let data = unsafe { buffer(chunk.buf) }.get(..chunk.len).unwrap_or(&[]);
-        if let (true, Some(f)) = (ok, file.as_mut()) {
-            ok = f.write_all(data).await.is_ok();
-            size += chunk.len as u32;
+        if let (true, Some(f)) = (self.ok, self.file.as_mut()) {
+            self.ok = f.write_all(data).await.is_ok();
+            self.size += chunk.len as u32;
         }
-        if let Some(image) = image.as_mut() {
+        if let Some(image) = self.image.as_mut() {
             image.update(data);
         }
         let _ = FREE.try_send(chunk.buf);
-        if chunk.last {
-            break;
+        if chunk.last { Some(self.finish(false).await) } else { None }
+    }
+
+    async fn finish(&mut self, aborted: bool) -> Served {
+        use embedded_io_async::Write;
+        let Self { name, name_len, folder, kind, recipe, size, .. } = *self;
+        let (dir, image, mut ok) = (self.dir.take(), self.image.take(), self.ok);
+        let text = if image.is_some() { crate::update::IMAGE } else { core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("") };
+        if let Some(mut f) = self.file.take() {
+            ok &= f.flush().await.is_ok();
         }
-    }
-    if let Some(mut f) = file {
-        ok &= f.flush().await.is_ok();
-    }
-    if let (Some(image), false, true) = (image, aborted, ok) {
-        match image.finish(platform::ota::chip_revision(), &app_image::UPDATE_KEY) {
-            Ok(_) => {
-                // The rescue app installs only what this marker announces.
-                ok = match dir.as_ref() {
-                    Some(dir) => dir.create_file(crate::update::PENDING).await.is_ok(),
-                    None => false,
-                };
-            }
-            Err(e) => {
-                log::warn!("update: rejected uploaded image: {:?}", e);
-                ok = false;
+        if let (Some(image), false, true) = (image, aborted, ok) {
+            match image.finish(platform::ota::chip_revision(), &app_image::UPDATE_KEY) {
+                Ok(_) => {
+                    // The rescue app installs only what this marker announces.
+                    ok = match dir.as_ref() {
+                        Some(dir) => dir.create_file(crate::update::PENDING).await.is_ok(),
+                        None => false,
+                    };
+                }
+                Err(e) => {
+                    log::warn!("update: rejected uploaded image: {:?}", e);
+                    ok = false;
+                }
             }
         }
+        if (aborted || !ok) && let Some(dir) = dir.as_ref() {
+            let _ = dir.remove(text).await;
+        }
+        let stored = ok && !aborted && size > 0;
+        // What was read ahead may be of the old file.
+        *READ_CACHE.lock().await = None;
+        UPLOAD_RESULT.send(stored).await;
+        if stored && !recipe { Served::Uploaded { name, name_len, folder, size, kind } } else { Served::Nothing }
     }
-    if (aborted || !ok) && let Some(dir) = dir.as_ref() {
-        let _ = dir.remove(text).await;
-    }
-    let stored = ok && !aborted && size > 0;
-    UPLOAD_RESULT.send(stored).await;
-    if stored && !recipe { Served::Uploaded { name, name_len, folder, size, kind } } else { Served::Nothing }
 }
 
 async fn serve_op(fs: &'static FatFs, op: FileOp) -> Result<(), kameno_protocol::messages::ErrorCode> {
@@ -1101,7 +1229,16 @@ async fn serve_op(fs: &'static FatFs, op: FileOp) -> Result<(), kameno_protocol:
     let result = match &op {
         FileOp::Delete(p) => root.remove(p.as_str().ok_or(bad)?).await,
         FileOp::Mkdir(p) => root.create_dir(p.as_str().ok_or(bad)?).await.map(drop),
-        FileOp::Rename(from, to) => root.rename(from.as_str().ok_or(bad)?, &root, to.as_str().ok_or(bad)?).await,
+        FileOp::Rename(from, to) => {
+            // `rename` takes the folder apart: one in the new name is ignored,
+            // and the file ends up in `root`.
+            let to = to.as_str().ok_or(bad)?;
+            let (dir, name) = match to.rsplit_once('/') {
+                Some((dir, name)) => (root.open_dir(dir).await.map_err(|_| ErrorCode::FileNotFound)?, name),
+                None => (fs.root_dir(), to),
+            };
+            root.rename(from.as_str().ok_or(bad)?, &dir, name).await
+        }
     };
     result.map_err(|e| match e {
         Error::NotFound => ErrorCode::FileNotFound,

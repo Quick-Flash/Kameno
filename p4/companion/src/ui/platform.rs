@@ -11,6 +11,19 @@ pub struct Picked {
     pub bytes: Vec<u8>,
 }
 
+/// A video the user picked, not read yet: they are large.
+pub struct PickedVideo {
+    pub name: String,
+    pub source: crate::core::video::Source,
+}
+
+/// What another app shared to this one.
+pub enum Shared {
+    Files(Vec<Picked>),
+    /// A link, or text.
+    Text(String),
+}
+
 /// Keeps a Wi-Fi binding alive; dropping it stops it.
 pub struct Handle(#[cfg(target_os = "android")] #[allow(dead_code)] zgui::app::android::Guard);
 
@@ -18,7 +31,7 @@ pub struct Handle(#[cfg(target_os = "android")] #[allow(dead_code)] zgui::app::a
 mod imp {
     use super::*;
     use std::io::Read;
-    use zgui::app::android::{document, intent, system};
+    use zgui::app::android::{document, intent, media, system};
 
     pub fn join_hotspot(report: impl Fn(Result<bool, String>) + Send + Sync + 'static) {
         let report = std::sync::Arc::new(report);
@@ -53,16 +66,44 @@ mod imp {
         Ok(Picked { name: d.name, bytes })
     }
 
-    /// Pictures shared to this app, also those that started it.
-    pub fn on_shared(got: impl Fn(Result<Vec<Picked>, String>) + Send + Sync + 'static) {
+    /// What is shared to this app, also what started it.
+    pub fn on_shared(got: impl Fn(Result<Shared, String>) + Send + Sync + 'static) {
         let got = std::sync::Arc::new(got);
         intent::on_intent(move |intent| {
             if intent.streams.is_empty() {
+                if let Some(text) = intent.text {
+                    got(Ok(Shared::Text(text)));
+                }
                 return;
             }
             let got = got.clone();
-            std::thread::spawn(move || got(intent.streams.iter().map(|uri| read(document::shared(uri)?)).collect()));
+            std::thread::spawn(move || {
+                let files: Result<_, _> = intent.streams.iter().map(|uri| read(document::shared(uri)?)).collect();
+                got(files.map(Shared::Files));
+            });
         });
+    }
+
+    pub fn pick_videos(done: impl FnOnce(Vec<PickedVideo>) + Send + 'static) -> Result<(), String> {
+        document::open_many("video/*", move |result| match result {
+            Ok(docs) => done(docs.unwrap_or_default().into_iter().map(|d| PickedVideo { name: d.name, source: d.file }).collect()),
+            Err(e) => tracing::warn!("file picker failed: {e}"),
+        })
+    }
+
+    /// A photo from the phone's camera; none when it is closed without one.
+    pub fn take_photo(done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
+        let asked = media::capture_photo(move |taken| {
+            done(taken.and_then(|path| {
+                let Some(path) = path else { return Ok(Vec::new()) };
+                let bytes = std::fs::read(&path).map_err(|e| e.to_string());
+                let _ = std::fs::remove_file(path);
+                Ok(vec![Picked { name: "Photo.jpg".into(), bytes: bytes? }])
+            }));
+        });
+        if let Err(e) = asked {
+            tracing::warn!("camera failed: {e}");
+        }
     }
 
     pub fn pick(mime: &str, done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
@@ -113,6 +154,15 @@ mod imp {
         });
     }
 
+    pub fn pick_videos(done: impl FnOnce(Vec<PickedVideo>) + Send + 'static) -> Result<(), String> {
+        let chosen = rfd::AsyncFileDialog::new().add_filter("Videos", &["mp4", "m4v", "mov", "mkv", "webm", "avi", "3gp"]).pick_files();
+        std::thread::spawn(move || {
+            let files = pollster::block_on(chosen).unwrap_or_default();
+            done(files.iter().map(|file| PickedVideo { name: file.file_name(), source: file.path().to_path_buf() }).collect());
+        });
+        Ok(())
+    }
+
     /// `kameno` in the first of the folders `variables` name, or in the home
     /// folder's `fallback`; made if missing.
     fn folder(variables: &[&str], fallback: &str) -> PathBuf {
@@ -127,7 +177,10 @@ mod imp {
         path
     }
 
-    pub fn on_shared(_got: impl Fn(Result<Vec<Picked>, String>) + Send + Sync + 'static) {}
+    pub fn on_shared(_got: impl Fn(Result<Shared, String>) + Send + Sync + 'static) {}
+
+    /// Not offered: [`super::CAMERA`].
+    pub fn take_photo(_done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {}
 
     pub fn vpn_active() -> bool {
         false
@@ -145,7 +198,10 @@ mod imp {
 /// What the user holds or sits at.
 pub const DEVICE: &str = if cfg!(target_os = "android") { "phone" } else { "computer" };
 
-pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, pick, vpn_active};
+/// Whether [`take_photo`] works here.
+pub const CAMERA: bool = cfg!(target_os = "android");
+
+pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, pick, pick_videos, take_photo, vpn_active};
 
 static WIFI: std::sync::Mutex<Option<Handle>> = std::sync::Mutex::new(None);
 

@@ -874,3 +874,50 @@ fn comparing_tables_with_metatables() {
         "--falsefalsefalsefalsetrue--falsefalsefalsefalsetrue==truefalsetruefalsetrue==truefalsetruefalsetrue"
     );
 }
+
+/// Rectangles in translated code: corners in any order, camera and clip,
+/// colors from the pen, and patterns, which the native draws.
+#[test]
+fn rectangles_cover_what_they_should() {
+    assert_eq!(
+        run("cls(1) srand(3) shadow={} for i=0,1023 do shadow[i]=1 end bad=0 seen={}
+             for i=1,400 do
+               local x,y,w,h=rnd(180)-30,rnd(180)-30,rnd(40),rnd(6)
+               if i%7==0 then w=300 end if i%11==0 then w=-w end if i%5==0 then h=-20 end if i%13==0 then w=0 h=0 end
+               local cx,cy=flr(rnd(9))-4,flr(rnd(9))-4 camera(cx,cy)
+               local l,t,r,b=0,0,128,128
+               if i%3==0 then l,t,r,b=9,20,90,101 clip(l,t,r-l,b-t) else clip() end
+               pal(3,i%16) local c=i%23 local p=i%17==0 if p then fillp(0xffff) end
+               if i%2==0 then rectfill(x,y,x+w,y+h,c) else color(c) rectfill(x,y,x+w,y+h) end
+               fillp()
+               local x0,x1=flr(min(x,x+w))-cx,flr(max(x,x+w))-cx local y0,y1=flr(min(y,y+h))-cy,flr(max(y,y+h))-cy
+               camera() c=p and c\\16 or c%16 if c==3 then c=i%16 end
+               for k=0,1023 do local u,v=(k*37)%128,k\\8
+                 if u>=x0 and u<=x1 and v>=y0 and v<=y1 and u>=l and u<r and v>=t and v<b then shadow[k]=c seen[c]=true end
+                 if pget(u,v)~=shadow[k] then bad+=1 end end
+             end r=bad..' '..#seen"),
+        "0 15"
+    );
+}
+
+/// New whole numbers as keys, in the order they come, that stay out of the
+/// array part or go into it.
+#[test]
+fn numbers_become_keys_in_order() {
+    let list = "local function show(t) local s='#'..#t for k,v in pairs(t) do s..=' '..k..'='..tostr(v) end return s end r=''";
+    assert_eq!(
+        run(&format!("{list} for from in all{{40,2,9}} do local t={{}} for y=from,from+11 do t[y]=y*2 end t[from]=nil t[from+3]='x' r..=show(t)..'/' end")),
+        run(&format!("{list} for from in all{{40,2,9}} do local t={{}} for y=from,from+11 do rawset(t,y,y*2) end rawset(t,from,nil) rawset(t,from+3,'x') r..=show(t)..'/' end")),
+    );
+    // Copies of a table's own list, other keys between, a metatable, and
+    // values that the collector must keep.
+    let steps = "for i=1,300 do local t={} for j=0,20 do local k=(i*7+j*(i%5+1))%90 if t[k] then t[k]={t[k][1]+1} else t[k]={j} end
+         if i%4==0 and j==9 then t.name=i t[-k]=j t[k+.5]=j end if i%9==0 and j==12 then setmetatable(t,{__newindex=function(t,k,v) rawset(t,k,{99}) end}) end end
+         keep=t for k,v in pairs(t) do if k~='name' then h=(h*31+k+(type(v)=='table' and v[1] or v))%997 end end h=(h+#t)%997 end r=''..h";
+    assert_eq!(run(&format!("h=0 {steps}")), run(&format!("h=0 {}", steps.replace("t[k]={j}", "rawset(t,k,getmetatable(t) and {99} or {j})"))));
+    // Lists of values, also with nils and more than there was room for.
+    assert_eq!(
+        run("r='' for i=1,3 do local a,n={i,i+1},nil local b={a,n,i,{n,n}} local c={i,x=2,i*2,unpack(a)} r..=#a..#b..b[3]..#b[4]..#c..c[4]..' ' end"),
+        "241042 242043 243044 "
+    );
+}

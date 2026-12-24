@@ -33,8 +33,6 @@ pub struct Screen {
     /// Until when the menu buttons are, without them.
     menu_until: u64,
     overlay: ControlsOverlay,
-    /// The GBA picture enlarged by a whole factor, for the PPA's last step.
-    sharp: Option<platform::gfx::Image>,
     /// The Game Boy picture in RGB565.
     image: Option<platform::gfx::Image>,
     margins: GameMargins,
@@ -55,7 +53,6 @@ impl Screen {
             controls: option_env!("KAMENO_BENCH_PLAY").is_some(),
             menu_until: 0,
             overlay: ControlsOverlay::default(),
-            sharp: None,
             image: None,
             margins: GameMargins::default(),
             buffers: [(0, (Show::Nothing, 0, 0)); 3],
@@ -257,7 +254,7 @@ impl Screen {
                 let picture_height = (crate::gba::HEIGHT as f32 * SCALE) as u32;
                 let (x, y) = (((1024 - picture_width) / 2) & !1, ((600 - picture_height) / 2) & !1);
                 let Some((generation, _)) = crate::gba::PICTURES
-                    .blit_latest_sharp_blended(&mut fb, x, y, SCALE, &mut self.sharp, &[])
+                    .blit_latest_blended(&mut fb, x, y, SCALE / crate::gba::ENLARGED as f32, &[])
                     .await
                 else {
                     Timer::after(Duration::from_millis(2)).await;
@@ -312,7 +309,7 @@ impl Screen {
                 }
                 let blit_start = platform::now_us();
                 let Some((generation, blended)) = crate::gba::PICTURES
-                    .blit_latest_sharp_blended(&mut fb, picture_x, 0, SCALE, &mut self.sharp, &blends.0[..blends.1])
+                    .blit_latest_blended(&mut fb, picture_x, 0, SCALE / crate::gba::ENLARGED as f32, &blends.0[..blends.1])
                     .await
                 else {
                     Timer::after(Duration::from_millis(2)).await;

@@ -18,6 +18,7 @@ mod dma;
 mod eeprom;
 mod machine;
 mod psg;
+pub mod packed;
 mod ram;
 mod rtc;
 mod save;

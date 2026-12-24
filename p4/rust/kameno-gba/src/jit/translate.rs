@@ -1083,11 +1083,14 @@ impl<'a> Translator<'a> {
             self.asm.branch(Cond::Ne, T1, ZERO, slow);
         }
         self.ram_offset(25, mask_align);
-        self.asm.branch(Cond::Geu, T1, T6, slow);
+        let cached = self.asm.label();
+        let read_rom = self.asm.label();
+        self.asm.branch(Cond::Geu, T1, T6, cached);
         self.asm.emit(addi(T0, T1, -0xc0));
         self.asm.emit(sltiu(T0, T0, 16));
         self.asm.branch(Cond::Ne, T0, ZERO, slow);
         self.asm.emit(add(T1, T1, T5));
+        self.asm.bind(read_rom);
         if seq && rom_n != rom_s {
             // A sequential burst restarts at each 128 KiB boundary.
             let boundary = self.asm.label();
@@ -1103,6 +1106,24 @@ impl<'a> Translator<'a> {
             self.sub_cycles(if seq { rom_s } else { rom_n });
         }
         self.asm.emit(jalr(ZERO, RA, 0));
+
+        // T1 is a 25-bit ROM offset. Only fully decoded pages have a
+        // nonzero slot. A miss leaves A0 intact for the normal bus helper.
+        self.asm.bind(cached);
+        let shift = crate::packed::PAGE.trailing_zeros();
+        self.asm.emit(lw(T0, S0, off::ROM_CACHE));
+        self.asm.branch(Cond::Eq, T0, ZERO, slow);
+        self.asm.emit(srli(T1, T1, shift));
+        self.asm.emit(add(T1, T1, T0));
+        self.asm.emit(lbu(T1, T1, 0));
+        self.asm.branch(Cond::Eq, T1, ZERO, slow);
+        self.asm.emit(addi(T1, T1, -1));
+        self.asm.emit(slli(T1, T1, shift));
+        self.asm.emit(add(T0, T0, T1));
+        self.ram_offset(shift, mask_align);
+        self.asm.emit(add(T1, T1, T0));
+        self.asm.emit(addi(T1, T1, crate::packed::TABLE as i32));
+        self.asm.jump(read_rom);
 
         self.asm.bind(slow);
         self.slow_call(self.tramps.load[kind as usize][usize::from(seq)], false);
@@ -1865,11 +1886,26 @@ impl<'a> Translator<'a> {
             self.asm.bind(resume);
         }
         self.asm.emit(add(T1, T1, T3));
+        let call = !pop && rlist == 0;
+        if call {
+            self.asm.emit(lw(T0, T1, 0));
+        }
         for (index, &reg) in regs.iter().enumerate() {
             let at = 4 * index as i32;
             self.asm.emit(if pop { lw(reg, T1, at) } else { sw(reg, T1, at) });
         }
-        if !pop {
+        if call {
+            // Loops that wait for an interrupt call small functions (Advance
+            // Wars): a push of LR counts by how it changes the stack, which
+            // over a round of such a loop is not at all. The factor is odd:
+            // any change counts, and not like a few stores.
+            self.asm.emit(sub(T0, host(14), T0));
+            self.asm.li(T2, 0x9e37_79b1);
+            self.asm.emit(mul(T0, T0, T2));
+            self.asm.emit(lw(T2, S0, off::EFFECTS));
+            self.asm.emit(add(T2, T2, T0));
+            self.asm.emit(sw(T2, S0, off::EFFECTS));
+        } else if !pop {
             self.effects();
         }
         let n_cost = u32::from(self.timing[3][1][0]);

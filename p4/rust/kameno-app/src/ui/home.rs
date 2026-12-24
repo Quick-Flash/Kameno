@@ -97,7 +97,7 @@ fn draw(fb: &mut FrameBuffer<'_>, pressed: Option<home::Target>) {
         (n.music, n.playlists)
     });
     let model = home::Model {
-        details: [photo_line.as_str(), "Your library", "Step by step", "Board games"],
+        details: [photo_line.as_str(), "Your library", "Step by step", "Keep score"],
         subtitle: subtitle.as_str(),
         light,
         music,

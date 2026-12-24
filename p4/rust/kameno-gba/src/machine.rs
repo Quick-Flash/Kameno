@@ -248,6 +248,13 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         self.cpu.bus.update_key_irq();
     }
 
+    pub fn attach_tail(&mut self, tail: crate::packed::Tail) {
+        if tail.rtc && self.cpu.bus.rtc.is_none() {
+            self.cpu.bus.rtc = Some(Rtc::new());
+        }
+        self.cpu.bus.tail = Some(tail);
+    }
+
     /// Whether the cartridge has a real-time clock.
     pub fn has_rtc(&self) -> bool {
         self.cpu.bus.rtc.is_some()
@@ -526,6 +533,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
 
 struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     rom: R,
+    tail: Option<crate::packed::Tail>,
     bios: Option<Box<[u8; BIOS_SIZE]>>,
     save: Save,
     rtc: Option<Rtc>,
@@ -597,6 +605,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         Self {
             rtc: Rtc::detect(word_bytes(rom.as_ref())).then(Rtc::new),
             rom,
+            tail: None,
             bios,
             save: Save::new(kind),
             ewram: Ram::new(),
@@ -851,6 +860,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             self.refresh_dma_channel(index);
             return false;
         };
+        if transfer.destination >> 24 == 4 && self.dma_registers(index, &transfer) {
+            return true;
+        }
         loop {
             self.dma_unit(index, &transfer);
             match self.dma[index].transfer() {
@@ -861,8 +873,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 {
                     if self.dma_bulk(index, &next) {
                         match self.dma[index].transfer() {
-                            Some(next) => transfer = next,
-                            None => break,
+                            Some(next) if self.now() < self.next_event() => transfer = next,
+                            _ => break,
                         }
                     } else {
                         transfer = next;
@@ -875,20 +887,92 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         true
     }
 
+    /// Run a whole transfer to [`LINE_REGISTERS`] or a refill of a sound
+    /// FIFO at once, if it ends before the next event: nothing can happen in
+    /// between. Games do hundreds of these a frame. Whether it ran.
+    fn dma_registers(&mut self, index: usize, transfer: &Transfer) -> bool {
+        let units = transfer.remaining;
+        let (source_step, destination_step) = self.dma[index].steps(transfer);
+        let source_last = transfer.source.wrapping_add(source_step.wrapping_mul(units - 1));
+        let last = transfer.destination.wrapping_add(destination_step.wrapping_mul(units - 1));
+        let fifo = matches!(transfer.destination, 0x0400_00a0 | 0x0400_00a4) && destination_step == 0 && transfer.word && units == 4;
+        let word = transfer.word;
+        let most = self.bus_cycles(transfer.source, MemoryAccess::NonSeq, word)
+            + self.bus_cycles(transfer.destination, MemoryAccess::NonSeq, word);
+        if transfer.sequential
+            || !(fifo || LINE_REGISTERS.contains(&transfer.destination) && LINE_REGISTERS.contains(&last))
+            || !matches!(transfer.source >> 24, 2 | 3 | 8..=12)
+            || source_last >> 24 != transfer.source >> 24
+            || self.now() + u64::from(2 + units * most) >= self.next_event()
+        {
+            return false;
+        }
+        if fifo {
+            self.catch_up_audio();
+        }
+        let (mut from, mut to) = (transfer.source, transfer.destination);
+        self.ticks += 2;
+        for unit in 0..units {
+            let access = if unit == 0 { MemoryAccess::NonSeq } else { MemoryAccess::Seq };
+            self.dma_latch = if word {
+                self.load_32(from, access)
+            } else {
+                u32::from(self.load_16(from, access)) * 0x1_0001
+            };
+            self.ticks += self.bus_cycles(to, access, word);
+            let (low, high) = (self.dma_latch as u16, (self.dma_latch >> 16) as u16);
+            if fifo {
+                self.audio.write(to, low);
+                self.audio.write(to + 2, high);
+            } else {
+                self.write_io(to, low);
+                if word {
+                    self.write_io(to + 2, high);
+                }
+            }
+            from = from.wrapping_add(source_step);
+            to = to.wrapping_add(destination_step);
+        }
+        if fifo {
+            self.update_next_timer();
+        }
+        self.effects = self.effects.wrapping_add(units);
+        self.work.dma_units = self.work.dma_units.wrapping_add(units);
+        self.dma[index].retire(units - 1, source_last, last);
+        let end = Transfer { source: source_last, destination: last, word, sequential: true, remaining: 1 };
+        if self.dma[index].finish(&end) {
+            self.irq_flags |= 1 << (8 + index);
+        }
+        self.refresh_dma_channel(index);
+        true
+    }
+
     /// Run the units `dma_step` would run next one at a time, but in one
-    /// go: work RAM to work RAM or VRAM, all before the next event and the
-    /// transfer's last unit (which `dma_unit` retires). Whether it ran any.
+    /// go: work RAM or cartridge to work RAM or video memory, all before the
+    /// next event and the transfer's last unit (which `dma_unit` retires).
+    /// Whether it ran any.
     fn dma_bulk(&mut self, index: usize, transfer: &Transfer) -> bool {
         let (source, destination) = (transfer.source >> 24, transfer.destination >> 24);
-        if !transfer.sequential || !matches!(source, 2 | 3) || !matches!(destination, 2 | 3 | 6) {
+        if !transfer.sequential || !matches!(source, 2 | 3 | 8..=12) || !matches!(destination, 2 | 3 | 5..=7) {
             return false;
         }
         let word = transfer.word;
+        let width = if word { 4 } else { 2 };
+        let mut most = transfer.remaining - 1;
+        if source >= 8 {
+            // Up to the next 128 KiB boundary, where the unit costs more. The
+            // whole run must be plain ROM, past the clock's port at 0xC4.
+            let offset = transfer.source & ROM_MASK;
+            most = most.min((0x2_0000 - offset % 0x2_0000) / width);
+            if offset % 0x2_0000 == 0 || offset < 0x100 || (offset + most * width) as usize > self.rom.as_ref().len() * 4 {
+                return false;
+            }
+        }
         let cost = self.bus_cycles(transfer.source, MemoryAccess::Seq, word)
             + self.bus_cycles(transfer.destination, MemoryAccess::Seq, word);
         // Units start while the time is before the next event.
         let until = self.next_event().saturating_sub(self.now());
-        let units = until.div_ceil(u64::from(cost)).min(u64::from(transfer.remaining - 1)) as u32;
+        let units = until.div_ceil(u64::from(cost)).min(u64::from(most)) as u32;
         let (source_step, destination_step) = self.dma[index].steps(transfer);
         let source_end = transfer.source.wrapping_add(source_step.wrapping_mul(units));
         let destination_end = transfer.destination.wrapping_add(destination_step.wrapping_mul(units));
@@ -897,7 +981,6 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             return false;
         }
         let (from, mut to) = (transfer.source, transfer.destination);
-        let width = if word { 4 } else { 2 };
         // A fill (a fixed source) of VRAM forwards, short of the mirror.
         let offset = to & 0x1_ffff;
         if destination == 6 && source_step == 0 && destination_step == width && offset + units * width <= 0x1_8000 {
@@ -927,7 +1010,11 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         let (mut from, mut to) = (transfer.source, transfer.destination);
         for _ in 0..units {
             if word {
-                let value = if source == 2 { self.ewram.read_32(from) } else { self.iwram.read_32(from) };
+                let value = match source {
+                    2 => self.ewram.read_32(from),
+                    3 => self.iwram.read_32(from),
+                    _ => self.cartridge_word((from & ROM_MASK) as usize).unwrap_or(0),
+                };
                 match destination {
                     2 => self.ewram.write_32(to, value),
                     3 => self.iwram.write_32(to, value),
@@ -938,7 +1025,11 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 }
                 self.dma_latch = value;
             } else {
-                let value = if source == 2 { self.ewram.read_16(from) } else { self.iwram.read_16(from) };
+                let value = match source {
+                    2 => self.ewram.read_16(from),
+                    3 => self.iwram.read_16(from),
+                    _ => (self.cartridge_word((from & ROM_MASK) as usize).unwrap_or(0) >> ((from & 2) * 8)) as u16,
+                };
                 match destination {
                     2 => self.ewram.write_16(to, value),
                     3 => self.iwram.write_16(to, value),
@@ -947,7 +1038,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 self.dma_latch = u32::from(value) | u32::from(value) << 16;
             }
             #[cfg(feature = "jit")]
-            if destination != 6 {
+            if destination <= 3 {
                 self.code.write(to);
             }
             from = from.wrapping_add(source_step);
@@ -1052,12 +1143,14 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     }
 
     /// The value of an aligned `LoadKind::U16` or `Word` read (`kind`) of an
-    /// interrupt register or the line counter, and whether it is a word;
+    /// interrupt register, the buttons or the line counter, and whether it is a word;
     /// `None` for anything else, or if time has to be caught up first.
     #[cfg(feature = "jit")]
     #[inline(always)]
     fn quick_io(&self, addr: Addr, kind: u32) -> Option<(u32, bool)> {
         match (addr, kind) {
+            // Polled by wait loops (Advance Wars: 1500 times a frame).
+            (0x0400_0130, 2) => Some((u32::from(self.keyinput), false)),
             (0x0400_0200, 2) => Some((u32::from(self.enabled_irq), false)),
             (0x0400_0202, 2) => Some((u32::from(self.irq_flags), false)),
             (0x0400_0208, 2) => Some((u32::from(self.irq_master), false)),
@@ -1591,6 +1684,10 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     }
 }
 
+/// BG0CNT to BLDY: a write only changes how lines are drawn. Games send
+/// these by DMA at every HBlank.
+const LINE_REGISTERS: core::ops::Range<u32> = 0x0400_0008..0x0400_0056;
+
 /// Bus cycles for each region and access kind under the `WAITCNT` value.
 const fn access_timing(wait_control: u16) -> [[[u8; 2]; 2]; 16] {
     const NONSEQ: [u8; 4] = [4, 3, 2, 8];
@@ -1623,13 +1720,20 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         if offset & !0xf == 0xc0 {
             return None;
         }
-        self.rom.as_ref().get((offset >> 2) as usize).copied()
+        self.cartridge_word(offset as usize)
+    }
+
+    #[inline(always)]
+    fn cartridge_word(&self, offset: usize) -> Option<u32> {
+        self.rom.as_ref().get(offset >> 2).copied()
+            .or_else(|| self.tail.as_ref()?.word(offset))
     }
 
     fn rom_len(&self) -> usize {
-        self.rom.as_ref().len() * 4
+        self.rom.as_ref().len() * 4 + self.tail.as_ref().map_or(0, |tail| tail.len)
     }
 
+    #[cfg(feature = "jit")]
     /// The ROM as bytes, for the full decoder.
     fn rom_bytes(&self) -> &[u8] {
         word_bytes(self.rom.as_ref())
@@ -1650,10 +1754,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
             5..=7 => self.video.read_8(addr),
             8..=13 => match self.gpio_read(addr) {
                 Some(value) => (value >> (8 * (addr & 1))) as u8,
-                None => self
-                    .rom_bytes()
-                    .get((addr & ROM_MASK) as usize)
-                    .copied()
+                None => self.cartridge_word((addr & ROM_MASK) as usize)
+                    .map(|word| (word >> (8 * (addr & 3))) as u8)
                     .unwrap_or_else(|| ((addr >> 1) >> (8 * (addr & 1))) as u8),
             },
             14 | 15 => self.read_save(addr),
@@ -1677,10 +1779,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                     return value;
                 }
                 let offset = (addr & ROM_MASK & !1) as usize;
-                self.rom_bytes()
-                    .get(offset..)
-                    .and_then(|bytes| bytes.first_chunk::<2>())
-                    .map(|bytes| u16::from_le_bytes(*bytes))
+                self.cartridge_word(offset)
+                    .map(|word| (word >> (8 * (addr & 2))) as u16)
                     .unwrap_or((addr >> 1) as u16)
             }
             _ => self.default_read_16(addr & !1),
@@ -1699,12 +1799,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
                     return u32::from(self.read_16(address))
                         | (u32::from(self.read_16(address + 2)) << 16);
                 }
-                if let Some(bytes) = self
-                    .rom_bytes()
-                    .get(offset..)
-                    .and_then(|bytes| bytes.first_chunk::<4>())
-                {
-                    return u32::from_le_bytes(*bytes);
+                if let Some(word) = self.cartridge_word(offset) {
+                    return word;
                 }
                 u32::from(self.read_16(address)) | (u32::from(self.read_16(address + 2)) << 16)
             }
@@ -1986,6 +2082,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I>
 }
 
 #[cfg(test)]
+mod red_rescue;
+
+#[cfg(test)]
 mod tests {
     extern crate std;
 
@@ -2048,6 +2147,40 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "jit")]
+    #[test]
+    fn translated_cartridge_loads_follow_cache_eviction() {
+        use crate::packed::{PAGE, PREFIX, SLOTS, Tail};
+        let mut rom = alloc::vec![0; PREFIX + PAGE * (SLOTS + 1)];
+        // ldr r1,[r0]; ldrb r2,[r0,#1]; ldrh r3,[r0,#2]; b start
+        for (i, op) in [0xe590_1000u32, 0xe5d0_2001, 0xe1d0_30b2, 0xeaff_fffb].into_iter().enumerate() {
+            rom[4 * i..4 * i + 4].copy_from_slice(&op.to_le_bytes());
+        }
+        let mut tail = Tail::new(&rom[..PREFIX]).unwrap();
+        let mut scratch = alloc::vec![0; Tail::scratch_size()];
+        for i in 0..=SLOTS {
+            let pos = PREFIX + i * PAGE;
+            rom[pos + PAGE - 4..pos + PAGE].copy_from_slice(&(0x1234_5678u32 + i as u32 * 0x10101).to_le_bytes());
+            tail.push(&rom[pos - 16..pos + PAGE], &mut scratch).unwrap();
+        }
+        let mut jit = GameBoyAdvance::new(rom_words(&rom[..PREFIX]), Boot::Cartridge).unwrap();
+        jit.attach_tail(tail);
+        jit.enable_jit(Box::new(crate::jit::code::HeapCode::new(1 << 20, crate::jit::emu::CODE_BASE)));
+        jit.set_jit_exact(true);
+        let mut reference = GameBoyAdvance::new(rom_words(&rom), Boot::Cartridge).unwrap();
+        for i in (0..=SLOTS).chain([0, SLOTS]) {
+            let addr = GAMEPAK + (PREFIX + (i + 1) * PAGE - 4) as u32;
+            for machine in [&mut jit, &mut reference] {
+                machine.cpu.gpr[0] = addr;
+                machine.run(4096);
+            }
+            assert_eq!(jit.cycles(), reference.cycles());
+            assert_eq!(jit.registers(), reference.registers());
+            assert_eq!(jit.registers()[1], 0x1234_5678 + i as u32 * 0x10101);
+        }
+        assert!(jit.work().interpreted < reference.work().interpreted / 2);
+    }
+
     /// Code on the stack (Pokemon's flash routines) must not send every
     /// push to the interpreter, but a push over that code must be seen.
     #[cfg(feature = "jit")]
@@ -2087,6 +2220,42 @@ mod tests {
             assert!(jit.registers()[5] > 1000);
             let share = jit.work().interpreted as f32 / interpreter.work().interpreted as f32;
             assert!(if over { share > 0.1 } else { share < 0.01 }, "sp {sp:#x}: {share}");
+        }
+    }
+
+    /// BIOS calls that only copy or compute run without leaving translated
+    /// code, with the same state and time as stepping through them.
+    #[cfg(feature = "jit")]
+    #[test]
+    fn bios_calls_stay_translated() {
+        // add r4, #1; r0-r2 = r5-r7; bl 0x20; mov r3, r4; b 0
+        let mut rom = [0; 0x100 / 4];
+        rom[..4].copy_from_slice(&[0x1c28_3401, 0x1c3a_1c31, 0xf80a_f000, 0xe7f7_1c23]);
+        for (call, r6, r7) in [(0x0bu32, 0x0200_0100, 16), (0x0c, 0x0600_0000, 8), (0x0b, 0x0300_0000, 1 << 24 | 40), (0x06, 7, 0)] {
+            rom[8] = 0x4770_df00 | call; // svc call; bx lr
+            let make = || {
+                let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+                let cpu = &mut machine.cpu;
+                cpu.cpsr.set(0x3f);
+                cpu.gpr = [0; 15];
+                (cpu.gpr[5], cpu.gpr[6], cpu.gpr[7]) = (GAMEPAK, r6, r7);
+                cpu.pc = GAMEPAK;
+                cpu.reload_pipeline16();
+                cpu.bus.ticks = 0;
+                machine
+            };
+            let (mut jit, mut interpreter) = (make(), make());
+            jit.enable_jit(Box::new(crate::jit::code::HeapCode::new(1 << 20, crate::jit::emu::CODE_BASE)));
+            jit.set_jit_exact(true);
+            for _ in 0..200 {
+                jit.run(5003);
+                interpreter.run(5003);
+                assert_eq!((jit.cycles(), jit.registers()), (interpreter.cycles(), interpreter.registers()), "call {call:#x}");
+            }
+            assert!(jit.registers()[4] > 1000);
+            assert_eq!(jit.work().bios_calls, interpreter.work().bios_calls);
+            let share = jit.work().interpreted as f32 / interpreter.work().interpreted as f32;
+            assert!(share < 0.05, "call {call:#x}: {share}");
         }
     }
 
@@ -2189,6 +2358,53 @@ mod tests {
         // A word: one cycle from IWRAM, two into VRAM (16-bit bus).
         assert_eq!(bus.now() - start, 2 + 3 * 0x6000);
         assert_eq!(bus.work.dma_units, UNITS + 0x6000);
+    }
+
+    /// From the cartridge, across a 128 KiB boundary: the same bytes and
+    /// time as the units add up to, and no unit starts after an event.
+    #[test]
+    fn dma_from_rom_runs_in_bulk() {
+        const FIRST: u32 = 0x1_f000;
+        let mut rom = alloc::vec![0u32; 0x4_0000 / 4];
+        for (i, word) in rom.iter_mut().enumerate() {
+            *word = (i as u32).wrapping_mul(0x9e37_79b1);
+        }
+        for (word, destination) in [(true, 0x0600_0000u32), (false, 0x0600_0000), (true, 0x0200_0000), (false, 0x0300_0000)] {
+            let mut machine = GameBoyAdvance::new(rom.clone(), Boot::Bios(Box::new([0; BIOS_SIZE]))).unwrap();
+            let bus = &mut machine.cpu.bus;
+            let (width, units) = if word { (4, 0x800) } else { (2, 0x1000) };
+            let mut expected = 2;
+            for i in 0..units {
+                let access = if i == 0 { MemoryAccess::NonSeq } else { MemoryAccess::Seq };
+                expected += bus.bus_cycles(GAMEPAK + FIRST + i * width, access, word)
+                    + bus.bus_cycles(destination + i * width, access, word);
+            }
+            bus.sync_clock();
+            let start = bus.now();
+            bus.write_io(0x0400_00d4, FIRST as u16);
+            bus.write_io(0x0400_00d6, ((GAMEPAK + FIRST) >> 16) as u16);
+            bus.write_io(0x0400_00d8, destination as u16);
+            bus.write_io(0x0400_00da, (destination >> 16) as u16);
+            bus.write_io(0x0400_00dc, units as u16);
+            bus.write_io(0x0400_00de, 0x8000 | if word { 0x400 } else { 0 });
+            let mut steps = 0;
+            loop {
+                let due = bus.next_event();
+                if !bus.dma_step() {
+                    break;
+                }
+                assert!(bus.now() < due + 16, "a unit started after the event");
+                bus.advance_timing();
+                steps += 1;
+            }
+            assert!(steps < units / 8, "{steps} steps");
+            assert_eq!(bus.now() - start, u64::from(expected));
+            for i in 0..units * width / 4 {
+                let at = destination + 4 * i;
+                let value = bus.read_32(at);
+                assert_eq!(value, rom[((FIRST + 4 * i) / 4) as usize], "{at:x}");
+            }
+        }
     }
 
     #[test]
@@ -2366,6 +2582,7 @@ mod tests {
         second.jit_prefill(|| true);
         let blocks = second.jit_stats().unwrap().blocks;
         assert!(blocks as usize >= learned.len());
+        assert!(second.jit_stats().unwrap().links > 0, "link to the first block during prefill");
         second.run(5000);
         assert_eq!(second.registers(), first.registers());
         assert!(second.registers()[4] > 10);

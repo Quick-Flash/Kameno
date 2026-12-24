@@ -517,3 +517,10 @@ fn looking_keeps_what_is_cooking() {
     b.tap(Target::Cook, 0);
     assert!(b.open && !b.ticking() && b.recipe().title == "Chili");
 }
+
+#[test]
+fn amounts_are_not_list_marks() {
+    assert_eq!(unmarked("1.5 cups flour"), "1.5 cups flour");
+    assert_eq!(unmarked("1.Mix"), "Mix");
+    assert_eq!(unmarked("- 1.5 cups"), "1.5 cups");
+}

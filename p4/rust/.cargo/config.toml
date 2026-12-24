@@ -13,6 +13,9 @@ target = "riscv32imafc-unknown-none-elf"
 [env]
 # Put the emulator hot paths in RAM: see kameno-p4/rwtext_hook.x.
 ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
+# Core 0's stack is what the statics leave over, and it uses up to 23 KB:
+# with 22.8 KB the frame froze once, likely from this. Fail the build instead.
+ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = "26000"
 # Bounded allocation time: the default searches a list of every free piece,
 # up to 20 us an allocation once games have run. Its table takes 3 KB of
 # internal RAM for each region, and the only one is PSRAM (platform-p4/src/heap.rs).

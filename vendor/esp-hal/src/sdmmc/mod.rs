@@ -1319,7 +1319,7 @@ impl<'d> SdHostController<'d> {
         // dividers from. The clock setup must precede `reset_engine` because
         // the module clock drives the FIFO reset.
         chip_specific::set_module_clock(config.clock_source, config.module_div);
-        this.reset_engine();
+        reset_engine();
 
         SETTINGS.with(|s| s.module = config);
         let r = SDHOST::regs();
@@ -1331,26 +1331,6 @@ impl<'d> SdHostController<'d> {
         r.ctrl().modify(|_, w| w.int_enable().clear_bit());
 
         Ok(this)
-    }
-
-    /// Resets the controller, FIFO and DMA blocks, waiting for self-clear.
-    fn reset_engine(&self) {
-        let r = SDHOST::regs();
-        r.ctrl().modify(|_, w| {
-            w.controller_reset().set_bit();
-            w.fifo_reset().set_bit();
-            w.dma_reset().set_bit()
-        });
-
-        // A reset timeout means the controller never left reset; there is no
-        // matching `ConfigError` and the first card command would surface it
-        // as a timeout regardless, so this is best-effort.
-        let _ = poll_until_timeout(Duration::from_millis(100), || {
-            let c = r.ctrl().read();
-            !c.controller_reset().bit_is_set()
-                && !c.fifo_reset().bit_is_set()
-                && !c.dma_reset().bit_is_set()
-        });
     }
 
     /// Returns a builder for the given slot in blocking mode.
@@ -2050,14 +2030,42 @@ fn wait_command_accepted() -> Result<(), Error> {
     Err(Error::Timeout)
 }
 
+/// Resets the controller, FIFO and DMA blocks, waiting for self-clear.
+fn reset_engine() {
+    let r = SDHOST::regs();
+    r.ctrl().modify(|_, w| {
+        w.controller_reset().set_bit();
+        w.fifo_reset().set_bit();
+        w.dma_reset().set_bit()
+    });
+
+    // A reset timeout means the controller never left reset; there is no
+    // matching `ConfigError` and the first card command would surface it
+    // as a timeout regardless, so this is best-effort.
+    let _ = poll_until_timeout(Duration::from_millis(100), || {
+        let c = r.ctrl().read();
+        !c.controller_reset().bit_is_set()
+            && !c.fifo_reset().bit_is_set()
+            && !c.dma_reset().bit_is_set()
+    });
+}
+
 /// Masks interrupts, tears down the IDMAC and clears transfer state.
+///
+/// The controller itself is reset too: cut off in a data phase it keeps
+/// waiting for the rest, and holds back every later command, even after the
+/// card was reset.
 fn abort_transfer() {
     let r = SDHOST::regs();
     r.intmask().write(|w| unsafe { w.bits(idle_intmask()) });
     r.idinten().write(|w| unsafe { w.bits(0) });
+    r.cardthrctl().modify(|_, w| w.cardclrinten().clear_bit());
     disable_idmac();
+    reset_engine();
     let _ = reset_transfer();
     TRANSFER.with(|ts| *ts = TransferState::IDLE);
+    // The card clocks are set again before the next command.
+    SETTINGS.with(|s| s.slots.iter_mut().for_each(|slot| slot.dirty = true));
 }
 
 /// Awaits the terminal result the interrupt handler records.

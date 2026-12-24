@@ -14,7 +14,11 @@ pub mod link;
 pub mod list;
 pub mod photo;
 pub mod recipe;
+pub mod scan;
+pub mod sort;
 pub mod update;
+pub mod video;
+pub mod web;
 
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -61,6 +65,8 @@ pub enum FileKind {
     Music,
     /// A plain-text recipe.
     Recipe,
+    /// A video, converted for the frame.
+    Video,
 }
 
 impl FileKind {
@@ -72,6 +78,7 @@ impl FileKind {
             "bin" => Some(FileKind::Firmware),
             "mp3" => Some(FileKind::Music),
             "txt" => Some(FileKind::Recipe),
+            "avi" | "mp4" | "m4v" | "mov" | "mkv" | "webm" | "3gp" => Some(FileKind::Video),
             _ => None,
         }
     }
@@ -89,6 +96,7 @@ mod tests {
         assert_eq!(FileKind::of("kameno-update.bin"), Some(FileKind::Firmware));
         assert_eq!(FileKind::of("Song.MP3"), Some(FileKind::Music));
         assert_eq!(FileKind::of("Pancakes.TXT"), Some(FileKind::Recipe));
+        assert_eq!(FileKind::of("Holiday.MP4"), Some(FileKind::Video));
         assert_eq!(FileKind::of("notes.doc"), None);
         assert_eq!(FileKind::of("noext"), None);
     }

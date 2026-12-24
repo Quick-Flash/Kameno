@@ -33,7 +33,7 @@ jobs:
       - name: Host tests
         run: >
           cargo test --locked --target x86_64-unknown-linux-gnu
-          -p app-image -p image-meta -p frame-settings -p frame-ui -p frame-beacon
+          -p app-image -p image-meta -p frame-video -p frame-settings -p frame-ui -p frame-beacon
           -p hid-gamepad -p kameno-gba -p kameno-pico8 -p update-sign -p scaled-jpeg
           -p kameno-protocol -p kameno-settings-macros -p kameno-math -p kameno-no-panic
           -p kameno-settings-model -p kameno-gb -p kameno-nes
@@ -78,6 +78,60 @@ jobs:
           workspaces: p4/companion
       - name: Host tests
         run: cargo test --locked --no-default-features
+
+  # The app for Android and Linux, on the release "app": the files the page
+  # p4/updater/app links to.
+  app:
+    needs: companion
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: p4/companion
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: zgui
+        run: git clone --depth 1 --branch supren/android-wifi-ble https://github.com/Quick-Flash/zgui "$GITHUB_WORKSPACE/../zgui"
+      - name: Rust toolchain
+        run: rustup toolchain install && rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: p4/companion
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358' > /dev/null
+      - name: Android app
+        env:
+          # The key phones know the app by: an update signed with another is refused.
+          KEYSTORE: ${{ secrets.KAMENO_ANDROID_KEYSTORE }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE" || { echo '::error::Set the KAMENO_ANDROID_KEYSTORE secret (base64 of the keystore package.sh signs with)'; exit 1; }
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android.keystore"
+          export KAMENO_ANDROID_KEYSTORE="$RUNNER_TEMP/android.keystore" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          ./package.sh release
+          rm -f "$KAMENO_ANDROID_KEYSTORE"
+          mkdir -p dist
+          cp target/release/apk/kameno-companion.apk dist/kameno.apk
+      - name: Linux app
+        run: |
+          cargo build --release --locked
+          tar -C target/release -czf dist/kameno-linux-x86_64.tar.gz kameno-companion
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view app > /dev/null 2>&1 || gh release create app --title "Kameno app" --prerelease \
+            --notes "The newest app for Android and Linux. How to install: https://quick-flash.github.io/Kameno/app/"
+          gh release upload app dist/* --clobber
 
   release:
     needs: firmware
@@ -165,7 +219,7 @@ jobs:
       - name: Site
         run: |
           set -euo pipefail
-          cp p4/updater/index.html site/
+          cp -r p4/updater/index.html p4/updater/app site/
           printf '{"build": %s, "commit": "%s", "date": "%s"}\n' "$(git rev-list --count HEAD)" "$GITHUB_SHA" "$(date -u +%Y-%m-%d)" > site/build.json
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

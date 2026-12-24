@@ -565,8 +565,9 @@ game). Decoder: `nanomp3-core` (no_std, no allocation, no libm).
 
 The cell on J4 reaches GPIO20 (ADC1 channel 4) through a 200K/100K divider
 (R92/R93). The charger's STAT only drives its LED, so charging isn't
-visible. With no cell it reads the charger's output (~4.19 V), so a frame
-on USB alone never sleeps; under 2.5 V counts as no reading.
+visible. With no cell it reads the charger's output, which swings between
+0.6 and 4.2 V, so a flat cell has to read low for 0.2 s on end; under 2.5 V
+counts as no reading.
 
 - [x] `platform::battery`: averaged, curve-calibrated reading; 4188 mV on USB.
 - [x] Home shows the level, and "Battery low" under 3.45 V.
@@ -960,3 +961,152 @@ other seven levels take 4-9 ms; a level's start takes 35-90 ms once.
 - The companion also runs on a Linux computer, the same app and code
   (`src/main.rs`, `install-desktop.sh`): file dialogs through `rfd`, the wheel
   zooms, the user joins a new frame's hotspot by hand. Windows is not built.
+
+## Red Rescue Team at full speed (2026-12-23)
+
+The game counted 60 fps but showed about 36 pictures a second, then 53 with
+the first two changes below. Now about 98 % of the different pictures of the
+Tiny Woods battles are shown (`tools/emulators/gba/README.md`).
+
+- It keeps windows and an alpha blend on over the whole screen, which took
+  the slow line compositor: 24.6 ms a picture. `cover_scanline` draws front
+  to back and keeps a second layer only where the blend needs it.
+- Code arena: 2 MiB, not 1, and 256 KiB is evicted at a time, not all of it.
+- The 2x enlargement moved from the display task (17-18 ms a picture with
+  the PPA's part, 3 of them spinning on the DMA) to the renderer, which
+  hands rows to the DMA as it draws (`dma::Doubler`): 8-10 ms.
+- Two render tasks: a frame can start on the other core while the one before
+  is still drawn (`Pictures::publish_in_order`).
+- `pc-profile` halted at boot: its 16 KB of sample buffers left core 0 a
+  14 KB stack, and 22 are used. They are 4 KB now. Check `.stack` with
+  `llvm-size -A` before trusting such a build: below 24 KB it can freeze.
+
+## Other GBA games at full speed (2026-12-23)
+
+Board, scripted input, before and after (ms of emulation a frame; 16.74 is
+full speed):
+
+| Game | Before | After | Cause |
+| --- | ---: | ---: | --- |
+| Golden Sun | 37-70 | 9-13 | writes next to its code in work RAM dropped all translations |
+| Final Fantasy VI Advance | 20.5 | 15.5-17 | DMA to display registers on every line, 225 BIOS copies a frame, slow lines |
+| Advance Wars | 17.4 | 15.5 | wait loop that calls a function; button register polled 1,500 times a frame |
+
+- Final Fantasy VI still runs at 57-59 fps in its heaviest scene.
+- WarioWare: single frames of 23-42 ms when a microgame loads.
+- Sonic Advance, Wario Land 4, Zelda and Minish Cap were fine already.
+- 16 MB games did not load after a few others: each network connection put an
+  80 KB buffer in the middle of the hole they need. `platform-p4/src/net.rs`
+  keeps its sockets and queues from the start now.
+- `call_firmware`, `dma_registers` and `dma_bulk` keep every cycle, picture
+  and sound sample as before in eight games of 1,200-3,900 frames.
+
+## Freezes and a stuck Wi-Fi link (2026-12-23)
+
+- **Wi-Fi never came back after "link stuck".** The 5 s limit cancels an SDIO
+  transfer; cut off in the middle of a write, the P4's SDMMC controller kept
+  waiting for the rest and held back every later command, so resetting the C6
+  could not help. `abort_transfer` (`vendor/esp-hal/src/sdmmc`) now resets the
+  controller too. Board, writes cut on purpose: before, `card init: timeout`
+  for good after the first; after, back in 1.8 s each time and joined again.
+- **"Freeze" at boot: the frame was asleep.** Without a battery the charger's
+  output swings between 0.6 and 4.2 V, not a steady 4.19 V. A boot that read
+  2.5-3.3 V (3% of 6,000 readings) took it for a flat cell and slept 5 min.
+  `battery::is_flat` wants 20 readings in a row over 0.2 s; the swing gave at
+  most 8.
+- **Freeze in a game**, once, in a profiling build with 22.8 KB of core 0
+  stack. Not reproduced; the stack is the likely cause. A build with under
+  26,000 bytes now fails to link (`.cargo/config.toml`; normal: 29,092).
+- **Watchdog**: a core that doesn't pass through its executor loop for 30 s
+  restarts the frame, a panic included (`platform_p4::watch_for_freezes`, fed
+  by `heartbeat`). The boot log then says `CHIP_LP_WDT_RESET`.
+
+## Two controllers through a USB hub (2026-12-23)
+
+- The host driver has no split transactions, which controllers (12 Mbit/s)
+  need behind a hub at 480 Mbit/s. `limit_to_full_speed`
+  (`platform-p4/src/gamepad.rs`) holds the port at 12 Mbit/s, so the hub runs
+  at that too and passes everything through.
+- Board, 4-port hub `214b:7250`: PowerA `20d6:a713` and Switch Pro Controller
+  `057e:2009` found within half a second.
+- Player 2 goes to NES and PICO-8 games.
+- [ ] [HUMAN] Play a game for two; unplug and replug one meanwhile.
+- Two-player PICO-8 carts on the card, from the Lexaloffle BBS (CC BY-NC-SA):
+  Bubble Bobble, Bomb Jack, Brutal Pico Race, Cotris, Slime Soccer, Mushroom
+  Rivals, PICO-BALL (with `pico_ball_match`, which it loads). Scripted play
+  for two on the board: full speed, after the changes below. `p8run --keys2`
+  plays the second player on the PC.
+- Bomb Jack draws its background with 2500 one-row `rectfill` calls a frame:
+  now in translated code, without a fill pattern. 18.5 -> 12.0 ms of 16.7.
+- Brutal Pico Race fills polygons through new tables: `rectfill` as above,
+  lists of values (`{x,y}`) and new numbers as keys (`nodes[y]=x`) in
+  translated code, and the key lists of tables that are gone kept for new
+  ones. 32.4 -> 22.5 ms of 33.3.
+- Its collections took 15 ms, now 2: tables stay `watched` after a collection,
+  so storing into any of them had it read again at the end of the next. Only
+  those marked this time are. This is for every cart.
+- Left: stretches of Brutal with twice the polygons take 31-34 ms, and there
+  a collection makes every eighth frame up to 6 ms late; no picture is lost.
+- 42 carts give the same pictures and sound translated, interpreted, and as
+  before the changes.
+
+## Videos (2026-12-23)
+
+- The chip has a JPEG decoder and none for H.264. A video is an AVI of
+  1024x600 JPEGs, each decoded straight into the frame buffer, with 16-bit
+  stereo sound 250 ms ahead of its picture. The pictures are stored turned
+  by 180 degrees, as the panel sits, and 4:2:0: the decoder refuses the
+  sampling ffmpeg writes for 4:2:2.
+- 4:2:0 is decoded in blocks of 16 rows, so 608 of them: each frame buffer has
+  8 spare rows.
+- The companion converts (`p4/companion/src/core/video`): ffmpeg on a
+  computer, `AMediaCodec` on a phone. `frame-cli convert` does it without the
+  app's window.
+- With a video's own sound, the music waits.
+- A video is an item of an album, among its photos: its first picture slides
+  in like a photo, it plays once, and the next item follows. A swipe moves it
+  away. There is no app or folder of its own for videos, on the frame or in
+  the companion.
+- The controls are the same over a photo and over a video of its album
+  (`ui::photos::controls` and `act`): the music, the album, the order
+  (shuffled: another order each round) and whose sound a video has. The
+  track's name opens the songs; playlists are on the Music screen only.
+- Size: 20 to 100 MB a minute, 10 times an MP4. The chip's H.264 hardware
+  only encodes; Espressif gives its software decoder 10 pictures a second at
+  1280x720. ffmpeg's quality 10 with `-trellis 1` is 28 % smaller than 7 and
+  looks the same; 13 shows blocks in fog.
+- Uploads: 0.84 -> 1.0 MB/s, by 8 buffers instead of 2 (the network waited for
+  the card 30 % of the time), a window of 128 KiB and larger Wi-Fi bursts
+  (`rx_ba_win`). The rest is the 2.4 GHz link.
+- An upload is written piece by piece in `photo::run`'s loop
+  (`files::Writing`), so photos, albums, videos and music go on meanwhile;
+  before, it kept the card to itself until it ended.
+- `embedded_fatfs`'s `rename` ignores a folder in the new name and moves the
+  file to the root: `serve_op` opens the folder itself.
+- Freeing a large file takes long: 14 s for 131 MB, when deleted or replaced.
+- [ ] [HUMAN] Convert and send a video from a real phone, best a 10-bit HEVC
+  (HDR) one: the emulator, where the rest was tested, cannot decode those.
+
+## Recipes from links and photos, and where to get the app (2026-12-24)
+
+- The companion's Recipes tab takes a link, a pasted recipe or photos of a
+  card (`ui/recipes.rs`); all end in the editor, to be checked and saved. A
+  phone's browser can share a page or text to it.
+- Links (`core/web.rs`): the page's schema.org `Recipe` (JSON-LD), else the
+  text between its headings. Sites that refuse apps (NYT Cooking) say so:
+  paste the text.
+- Text (`core/sort.rs`) is sorted by its headings, else by how recipes are
+  written. Characters the frame's fonts lack are written out (`1/2`, `e`).
+- Photos (`core/scan.rs`) are read on the device by PP-OCRv6 (Apache-2.0; the
+  small line finder and the medium reader) run by `rten`: 86 MB, downloaded
+  once, 0.5 s a card on a PC. Printed and typed cards come out nearly right;
+  handwriting is a draft, with the photo above it. TrOCR (small and base)
+  wrote fluent nonsense for the same cards; the small PP-OCRv6 reader gets
+  fewer words right. `rten-imageproc`'s `min_area_rect` is wrong for long
+  lines, so `scan::fit` finds the boxes.
+- "1.5 cups" lost its "1." as a list mark, on the frame too: fixed.
+- Settings > App on the frame shows a QR code to `p4/updater/app` on GitHub
+  Pages. The CI job `app` builds the app for Android and Linux and keeps the
+  files on the release `app`.
+- The secret `KAMENO_ANDROID_KEYSTORE` holds `android-debug.keystore`, so a
+  published app installs over one built here.

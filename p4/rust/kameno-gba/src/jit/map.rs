@@ -94,7 +94,10 @@ impl<V> KeyMap<V> {
     }
 
     pub fn remove(&mut self, key: &u32) -> Option<V> {
-        let mut hole = self.find(*key)?;
+        self.remove_at(self.find(*key)?)
+    }
+
+    fn remove_at(&mut self, mut hole: usize) -> Option<V> {
         let (_, value) = self.slots[hole].take()?;
         self.len -= 1;
         // Pull later entries of the run back over the hole when their
@@ -114,11 +117,23 @@ impl<V> KeyMap<V> {
         Some(value)
     }
 
+    /// Remove matches in place. Recheck each hole after backward shifting.
+    /// Entries that wrap around may be visited again, so the predicate must
+    /// give the same result for a retained entry.
+    pub fn remove_matching(&mut self, mut matches: impl FnMut(u32, &V) -> bool) {
+        for i in 0..self.slots.len() {
+            while self.slots[i].as_ref().is_some_and(|(key, value)| matches(*key, value)) {
+                self.remove_at(i);
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         self.slots.iter_mut().for_each(|slot| *slot = None);
         self.len = 0;
     }
 
+    #[cfg(any(test, debug_assertions))]
     pub fn iter(&self) -> impl Iterator<Item = (&u32, &V)> {
         self.slots.iter().filter_map(|slot| slot.as_ref().map(|(key, value)| (key, value)))
     }
@@ -138,6 +153,20 @@ impl<V> KeyMap<V> {
 mod tests {
     use super::*;
     use alloc::collections::BTreeMap;
+
+    #[test]
+    fn remove_matching_handles_wrapped_clusters() {
+        let mut map = KeyMap::with_slots(16);
+        let keys: Vec<_> = (1..500).filter(|&key| map.home(key) == 14).take(10).collect();
+        for (i, &key) in keys.iter().enumerate() {
+            map.insert(key, i);
+        }
+        map.remove_matching(|_, &i| i % 3 != 1);
+        for (i, key) in keys.iter().enumerate() {
+            assert_eq!(map.get(key).copied(), (i % 3 == 1).then_some(i));
+        }
+        assert_eq!(map.len, 3);
+    }
 
     /// Inserts and removes that collide and wrap agree with a B-tree.
     #[test]

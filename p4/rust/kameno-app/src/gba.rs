@@ -80,14 +80,42 @@ pub fn benchmark_buttons(frame: u32) -> u16 {
 /// drawn waits its turn instead of being dropped, so a frame that takes a
 /// little over the refresh interval to draw costs a little, not every
 /// other frame.
-static RENDER_JOB: Channel<CriticalSectionRawMutex, Box<FrameRenderer>, 2> = Channel::new();
-static RENDER_DONE: Channel<CriticalSectionRawMutex, Box<FrameRenderer>, 2> = Channel::new();
-/// Lines drawn per poll, so the render task shares its core with the
-/// display and input tasks.
-const LINES_PER_POLL: usize = 32;
+/// Two render tasks, so that one can start a frame on a free core while the
+/// other still draws the one before. Each has its own renderer and jobs: the
+/// frame's number and the renderer holding it.
+const RENDERERS: usize = 2;
+type Job = (u32, Box<FrameRenderer>);
+static RENDER_JOB: [Channel<CriticalSectionRawMutex, Job, 1>; RENDERERS] = [const { Channel::new() }; RENDERERS];
+static RENDER_DONE: Channel<CriticalSectionRawMutex, (usize, Box<FrameRenderer>), RENDERERS> = Channel::new();
+/// Lines drawn per poll, so the render tasks share the cores with the
+/// emulator, display and input tasks.
+const LINES_PER_POLL: usize = 16;
+/// Lines enlarged at a time: the DMA writes them out while the next are drawn.
+const LINES_PER_COPY: usize = 4;
+/// The renderer's pictures are this many times the GBA's size, each pixel an
+/// exact square. The PPA always smooths, which blurs pixel art enlarged
+/// 2.6-3.75 times: this way it only softens the squares' edges. Not 3x: that
+/// picture (720x480) took the PPA 13 ms a frame, not 9.
+pub const ENLARGED: u32 = 2;
+
+/// Draw [`LINES_PER_POLL`] lines from `first` into `picture`, enlarged.
+#[inline(never)]
+fn draw_lines(job: &mut FrameRenderer, first: usize, picture: &mut platform::gfx::Image) {
+    const LINE: usize = WIDTH as usize;
+    const ENLARGED_LINE: usize = LINE * (ENLARGED * ENLARGED) as usize;
+    let last = first + LINES_PER_POLL;
+    let Some(out) = picture.pixels_mut().get_mut(first * ENLARGED_LINE..last * ENLARGED_LINE) else { return };
+    let mut doubler = platform::dma::Doubler::new(out);
+    let mut lines = [0u32; LINE / 2 * LINES_PER_COPY];
+    for first in (first..last).step_by(LINES_PER_COPY) {
+        job.render_lines_rgb565(first..first + LINES_PER_COPY, &mut lines);
+        doubler.push(&lines, LINE);
+    }
+}
 
 pub fn spawn_renderer(spawner: embassy_executor::Spawner) {
-    crate::task_stats::spawn(spawner, "gba_renderer", renderer().unwrap());
+    crate::task_stats::spawn(spawner, "gba_renderer_0", renderer(0).unwrap());
+    crate::task_stats::spawn(spawner, "gba_renderer_1", renderer(1).unwrap());
     #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
     crate::task_stats::spawn(spawner, "gba_jit_worker", jit_worker().unwrap());
 }
@@ -121,28 +149,28 @@ async fn jit_worker() {
     }
 }
 
-#[embassy_executor::task]
-async fn renderer() {
+#[embassy_executor::task(pool_size = RENDERERS)]
+async fn renderer(id: usize) {
     // SAFETY: the job owns its data and the task holds no core-local driver.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     let mut stats = (0u32, 0u64, 0u64);
     let mut work = (0u64, 0u64);
     loop {
-        let mut job = RENDER_JOB.receive().await;
+        let (number, mut job) = RENDER_JOB[id].receive().await;
         let start = platform::now_us();
         // Draw straight into a free display picture, in the panel's format.
         if let Some(mut drawing) = PICTURES.take_free() {
             for first in (0..HEIGHT as usize).step_by(LINES_PER_POLL) {
                 let chunk = platform::now_us();
                 let (cycles, retired) = counters();
-                job.render_lines_rgb565(first..first + LINES_PER_POLL, drawing.image.pixel_pairs_mut());
+                draw_lines(&mut job, first, &mut drawing.image);
                 let (cycles_after, retired_after) = counters();
                 work.0 += u64::from(cycles_after.wrapping_sub(cycles));
                 work.1 += u64::from(retired_after.wrapping_sub(retired));
                 stats.1 += platform::now_us().wrapping_sub(chunk);
                 yield_now().await;
             }
-            PICTURES.publish(drawing);
+            PICTURES.publish_in_order(drawing, number);
         }
         stats.2 += platform::now_us().wrapping_sub(start);
         stats.0 += 1;
@@ -165,12 +193,12 @@ async fn renderer() {
             stats = (0, 0, 0);
             work = (0, 0);
         }
-        RENDER_DONE.send(job).await;
+        RENDER_DONE.send((id, job)).await;
     }
 }
 
 /// The drawn frames the display shows.
-pub static PICTURES: crate::pictures::Pictures = crate::pictures::Pictures::new();
+pub static PICTURES: crate::pictures::Pictures = crate::pictures::Pictures::with_count(2 + RENDERERS);
 
 struct Rom(PsramBuf);
 
@@ -490,18 +518,20 @@ impl Saver {
 
 pub async fn run(
     rom: PsramBuf,
+    tail: Option<kameno_gba::packed::Tail>,
     boot: Boot,
     output: &mut EmulatorAudio,
     show: bool,
     save: Option<SaveName>,
 ) -> Result<(), StartError> {
-    let size = rom.as_slice().len();
-    let kind = kameno_gba::SaveType::detect(rom.as_slice());
+    let size = tail.as_ref().map_or(rom.as_slice().len(), |t| t.rom_size());
+    let kind = tail.as_ref().map_or_else(|| kameno_gba::SaveType::detect(rom.as_slice()), |t| t.save_type());
     // SAFETY: the emulator task runs one machine at a time, and this one is
     // dropped before `run` returns.
     let iwram = unsafe { crate::session::GbaIwram::take() };
     let mut machine = GameBoyAdvance::with_memory(Rom(rom), boot, kind, iwram).map_err(StartError::InvalidRom)?;
-    if !PICTURES.allocate(WIDTH, HEIGHT) {
+    if let Some(tail) = tail { machine.attach_tail(tail); }
+    if !PICTURES.allocate(WIDTH * ENLARGED, HEIGHT * ENLARGED) {
         return Err(StartError::NoMemory);
     }
     if let Some(name) = &save {
@@ -538,11 +568,12 @@ pub async fn run(
     let mut jit_stats = {
         let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
         info!("gba: PSRAM free {} KiB, largest block {} KiB", free / 1024, largest / 1024);
-        // 1 MiB chunks up to the limit.
-        // The translator's tables take 2 MiB; keep as much again for the
-        // session's own allocations.
+        // 1 MiB chunks up to the limit, as many as leave room for the
+        // translator's tables and 1.5 MiB for the session's own allocations.
         let megabytes = option_env!("KAMENO_GBA_JIT_MB").and_then(|mb| mb.parse::<usize>().ok()).unwrap_or(6);
-        match crate::jit_code::PsramCode::new(megabytes << 20, 4 << 20) {
+        let reserve = |arena: usize| kameno_gba::jit::runtime::table_bytes(arena) + (1500 << 10);
+        let arena = (1..=megabytes).rev().map(|mb| mb << 20).find(|&arena| free >= arena + reserve(arena)).unwrap_or(1 << 20);
+        match crate::jit_code::PsramCode::new(arena, reserve(arena)) {
             Some(code) => {
                 let chunks = kameno_gba::jit::code::CodeMemory::capacity(&code) / crate::jit_code::CHUNK;
                 for (slot, (start, end)) in JIT_RANGES.iter().zip(code.exec_ranges()) {
@@ -568,8 +599,8 @@ pub async fn run(
         machine.jit_stats().unwrap_or_default()
     };
     let mut saver = Saver::new(&mut machine, save.as_ref()).await.ok_or(StartError::NoMemory)?;
-    // Drawing happens on the render task; frames go there at each VBlank.
-    let mut idle_renderers = alloc::vec![Box::new(FrameRenderer::new()), Box::new(FrameRenderer::second())];
+    // Drawing happens on the render tasks; frames go there at each VBlank.
+    let mut idle_renderers = alloc::vec![(0, Box::new(FrameRenderer::new())), (1, Box::new(FrameRenderer::second()))];
     machine.set_render_mode(if option_env!("KAMENO_GBA_NO_RENDER").is_some() {
         RenderMode::Skip
     } else {
@@ -639,19 +670,18 @@ pub async fn run(
         if slices >= MAX_SLICES {
             warn!("gba: frame interval exceeded guest-cycle budget");
         }
-        // The render task draws this frame while the next one is emulated,
+        // A render task draws this frame while the next one is emulated,
         // unless it looks the same as the last one drawn (often more than
         // half the frames): that picture stays on screen.
         if option_env!("KAMENO_GBA_NO_RENDER").is_none() && machine.picture_changed() {
-            // If both renderers are busy (one drawing, one waiting), this
-            // frame is not drawn: emulation never waits for them. Video
+            // If both renderers are busy, this frame is not drawn: emulation never waits for them. Video
             // memory written meanwhile reaches them with their next frames.
-            if let Some(mut job) = idle_renderers.pop().or_else(|| RENDER_DONE.try_receive().ok()) {
+            if let Some((id, mut job)) = idle_renderers.pop().or_else(|| RENDER_DONE.try_receive().ok()) {
                 let handoff_start = platform::now_us();
                 machine.hand_off_frame(&mut job);
                 handoff_us += platform::now_us().wrapping_sub(handoff_start);
-                // Room for both renderers: this never fails.
-                let _ = RENDER_JOB.try_send(job);
+                // Its task waits for it: this never fails.
+                let _ = RENDER_JOB[id].try_send((frame, job));
             } else {
                 waits.0 += 1;
             }
@@ -778,7 +808,7 @@ pub async fn run(
         saver.finish(&mut machine, name, &mut clock).await;
     }
     // Let the frames in flight finish before the renderers are dropped.
-    for _ in idle_renderers.len()..2 {
+    for _ in idle_renderers.len()..RENDERERS {
         drop(RENDER_DONE.receive().await);
     }
     RUNNING.store(false, Ordering::Release);

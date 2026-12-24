@@ -31,8 +31,8 @@ export AR_aarch64_linux_android="$llvm/llvm-ar"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$llvm/x86_64-linux-android29-clang"
 export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
 export AR_x86_64_linux_android="$llvm/llvm-ar"
-args=()
-if [[ "$profile" == release ]]; then args+=(--release); fi
+args=() package=(--debug-mode)
+if [[ "$profile" == release ]]; then args+=(--release) package=(); fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp "$zgui/crates/zgui-platform-winit/android/zgui.dex" "$work/classes.dex"
@@ -43,7 +43,7 @@ for pair in aarch64-linux-android:arm64-v8a x86_64-linux-android:x86_64; do
     cp "target/$target/$profile/libkameno_companion.so" "$work/lib/$abi/"
     "$llvm/llvm-strip" "$work/lib/$abi/libkameno_companion.so"
 done
-"$build_tools/aapt" package -f -M android/AndroidManifest.xml -S android/res -I "$android_jar" -F "$work/app.apk"
+"$build_tools/aapt" package -f "${package[@]}" -M android/AndroidManifest.xml -S android/res -I "$android_jar" -F "$work/app.apk"
 # Uncompressed, 16 KiB-aligned native library for devices with 16 KiB pages.
 python3 - "$work" <<'PY'
 import pathlib, sys, zipfile

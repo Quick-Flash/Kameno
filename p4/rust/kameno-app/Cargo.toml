@@ -39,6 +39,7 @@ frame-ui = { path = "../frame-ui" }
 # version: the player resets it with `__private::init` (`mp3dec_init`).
 nanomp3-core = { version = "=0.2.0", default-features = false }
 frame-beacon = { path = "../frame-beacon" }
+frame-video = { path = "../frame-video" }
 image-meta = { path = "../image-meta" }
 # PNG photos copied to the card by hand (software decode; JPEG is hardware).
 zune-png = { version = "0.5.2", default-features = false }

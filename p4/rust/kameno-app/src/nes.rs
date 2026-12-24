@@ -63,7 +63,7 @@ const MASK_BG_LEFT: u8 = 0x02;
 const MASK_BG: u8 = 0x08;
 
 /// Pressed buttons, NES serial order from bit 15: A, B, Select, Start, Up,
-/// Down, Left, Right.
+/// Down, Left, Right; the second player's from bit 7.
 pub static BUTTONS: AtomicU16 = AtomicU16::new(0);
 pub static RUNNING: AtomicBool = AtomicBool::new(false);
 pub static FRAMES: AtomicU32 = AtomicU32::new(0);

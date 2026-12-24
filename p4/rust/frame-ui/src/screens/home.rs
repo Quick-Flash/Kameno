@@ -239,7 +239,7 @@ mod tests {
 
     fn model(music: Music) -> Model<'static> {
         Model {
-            details: ["7 photos", "12 games", "5 recipes", "Board games"],
+            details: ["7 photos", "12 games", "5 recipes", "Keep score"],
             subtitle: "home network   10.0.0.175",
             light: theme::ACCENT,
             music,

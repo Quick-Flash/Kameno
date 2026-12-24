@@ -7,7 +7,7 @@
 # workspace because it targets riscv32imafc and uses stable Rust.
 [workspace]
 resolver = "2"
-members = ["app-image", "frame-beacon", "frame-settings", "frame-ui", "image-meta", "scaled-jpeg", "hid-gamepad", "kameno-p4", "kameno-rescue", "platform-p4", "kameno-app", "kameno-gba", "kameno-pico8", "update-sign", "kameno-gb", "kameno-math", "kameno-nes", "kameno-no-panic", "kameno-protocol", "kameno-settings-macros", "settings-model"]
+members = ["app-image", "frame-beacon", "frame-settings", "frame-ui", "frame-video", "image-meta", "scaled-jpeg", "hid-gamepad", "kameno-p4", "kameno-rescue", "platform-p4", "kameno-app", "kameno-gba", "kameno-pico8", "update-sign", "kameno-gb", "kameno-math", "kameno-nes", "kameno-no-panic", "kameno-protocol", "kameno-settings-macros", "settings-model"]
 
 [workspace.package]
 license = "MPL-2.0"

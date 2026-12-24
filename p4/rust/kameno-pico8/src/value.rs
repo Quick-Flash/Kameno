@@ -162,10 +162,13 @@ pub fn hash_bytes(bytes: &[u8]) -> u64 {
 }
 
 /// Tables with at most this many hash keys find them by looking at each.
-const FEW_KEYS: usize = 8;
+pub(crate) const FEW_KEYS: usize = 8;
 /// Limits of shared key lists: keys in one, and lists in all.
 const SHARED_KEYS_MAX: usize = 64;
 const SHARED_LISTS_MAX: usize = 2048;
+/// At most this many lists of tables that are gone are kept for others, none
+/// with room for more keys than [`SHARED_KEYS_MAX`].
+const SPARE_LISTS_MAX: usize = 64;
 /// Where a [`Hint`] says that its list does not have the key.
 pub(crate) const ABSENT: u32 = u32::MAX;
 /// [`Keys::index_at`] before anyone asked.
@@ -205,6 +208,8 @@ struct Shared {
     next: RefCell<Vec<Rc<Keys>>>,
     /// The last names of this heap's shared lists: one for each.
     names: Rc<RefCell<Vec<StrId>>>,
+    /// Lists that a table had for its own, empty.
+    spare: Rc<RefCell<Vec<Rc<Keys>>>>,
 }
 
 impl Keys {
@@ -226,13 +231,48 @@ impl Keys {
         Rc::new(Keys::new(Some(Shared {
             next: RefCell::default(),
             names: Rc::default(),
+            spare: Rc::default(),
         })))
+    }
+
+    /// Nothing more uses this list: keep it for its storage, if `root` has
+    /// room for it and tables do not share it.
+    fn retire(mut this: Rc<Self>, root: &Self) {
+        if let Some(keys) = Rc::get_mut(&mut this)
+            && keys.shared.is_none()
+            && keys.keys.capacity() <= SHARED_KEYS_MAX
+            && let Some(Shared { spare, .. }) = &root.shared
+            && let mut spare = spare.borrow_mut()
+            && spare.len() < SPARE_LISTS_MAX
+        {
+            let (mut list, mut index) = (core::mem::take(&mut keys.keys), core::mem::take(&mut keys.index));
+            list.clear();
+            index.clear();
+            *keys = Keys { keys: list, index, ..Keys::new(None) };
+            spare.push(this);
+        }
+    }
+
+    /// A list for one table with the keys of `self` and `key`.
+    fn own(&self, key: Value) -> Rc<Self> {
+        let spare = self.shared.as_ref().and_then(|shared| shared.spare.borrow_mut().pop());
+        if let Some(mut own) = spare
+            && let Some(keys) = Rc::get_mut(&mut own)
+        {
+            for &key in self.keys.iter().chain(&Some(key)) {
+                keys.push(key);
+            }
+            return own;
+        }
+        Rc::new(self.copy(Some(key), None))
     }
 
     /// A list with the keys of `self`, plus `key` if given.
     fn copy(&self, key: Option<Value>, shared: Option<Shared>) -> Self {
+        // A list of a table's own gets more keys.
+        let least = if shared.is_none() { FEW_KEYS } else { 0 };
         let mut copy = Keys::new(shared);
-        copy.keys.reserve_exact(self.keys.len() + 1);
+        copy.keys.reserve_exact((self.keys.len() + 1).max(least));
         for &key in self.keys.iter().chain(&key) {
             copy.push(key);
         }
@@ -262,7 +302,8 @@ impl Keys {
         }
         let mut first = count - 1;
         if count * 2 > self.index.len() {
-            self.index = alloc::vec![0; (count * 2).next_power_of_two()];
+            self.index.clear();
+            self.index.resize((count * 2).next_power_of_two(), 0);
             first = 0;
         }
         let mask = self.index.len() - 1;
@@ -278,7 +319,7 @@ impl Keys {
     /// The shared list with `key` after these, if `self` is shared and
     /// that one can be.
     fn next(&self, key: &Value) -> Option<Rc<Keys>> {
-        let Shared { next, names } = self.shared.as_ref()?;
+        let Shared { next, names, spare } = self.shared.as_ref()?;
         let mut next = next.borrow_mut();
         if let Some(keys) = next.iter().find(|k| k.keys.last().is_some_and(|k| k.raw_eq(key))) {
             return Some(keys.clone());
@@ -288,7 +329,7 @@ impl Keys {
             return None;
         }
         names.borrow_mut().push(name);
-        let shared = Shared { next: RefCell::default(), names: names.clone() };
+        let shared = Shared { next: RefCell::default(), names: names.clone(), spare: spare.clone() };
         let keys = Rc::new(self.copy(Some(*key), Some(shared)));
         next.push(keys.clone());
         Some(keys)
@@ -339,6 +380,7 @@ pub struct Layout {
     pub keys_eq_at: i32,
     pub keys_id: i32,
     pub keys_numbered: i32,
+    pub keys_missed: i32,
     /// The keys themselves.
     pub keys_list: i32,
     pub keys_index: i32,
@@ -449,6 +491,7 @@ impl Layout {
             keys_eq_at: keys_at as i32 + offset_of!(Keys, eq_at) as i32,
             keys_id: keys_at as i32 + offset_of!(Keys, id) as i32,
             keys_numbered: keys_at as i32 + offset_of!(Keys, numbered) as i32,
+            keys_missed: keys_at as i32 + offset_of!(Keys, missed) as i32,
             keys_list: keys_at as i32 + offset_of!(Keys, keys) as i32,
             keys_index: keys_at as i32 + offset_of!(Keys, index) as i32,
             text_size: size_of::<Text>(),
@@ -717,7 +760,7 @@ impl Table {
                                 self.keys_id = keys.id;
                             }
                         }
-                        None => self.set_keys(Rc::new(self.keys.copy(Some(key), None))),
+                        None => self.set_keys(self.keys.own(key)),
                     }
                 }
                 self.values.push(value);
@@ -863,7 +906,8 @@ impl Table {
     fn clear(&mut self, root: &Rc<Keys>) {
         self.array.clear();
         self.values.clear();
-        self.set_keys(root.clone());
+        self.keys_id = root.id;
+        Keys::retire(core::mem::replace(&mut self.keys, root.clone()), root);
         self.dead = 0;
         self.kept = 0;
         self.watched = 0;
@@ -1224,8 +1268,10 @@ impl Heap {
     }
 
     pub fn table_mut(&mut self, id: TableId) -> &mut Table {
+        // Those not marked this time are watched since the last.
+        let marked = self.marking && self.tables.marks[id.0 as usize] == Mark::Seen;
         let table = self.tables.get_mut(id.0);
-        if core::mem::take(&mut table.watched) != 0 && self.marking {
+        if core::mem::take(&mut table.watched) != 0 && marked {
             self.changed.push(id);
         }
         table

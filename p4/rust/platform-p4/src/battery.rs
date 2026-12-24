@@ -73,6 +73,19 @@ pub fn millivolts() -> Option<u32> {
 }
 
 
+/// Whether the cell is below `mv`, and stays there: with no battery the
+/// charger's output swings between 0.6 and 4.2 V, passing through a flat
+/// cell's voltages within 0.1 s. Takes 0.2 s when it is flat.
+pub fn is_flat(mv: u32) -> bool {
+    (0..20).all(|_| {
+        let flat = millivolts().is_some_and(|now| (ABSENT_MV..mv).contains(&now));
+        if flat {
+            esp_hal::delay::Delay::new().delay_millis(10);
+        }
+        flat
+    })
+}
+
 /// Roughly how full a resting 1S Li-ion cell is at `mv`, 0-100.
 pub fn percent(mv: u32) -> u8 {
     // (mV, %), from a typical discharge curve.
@@ -95,6 +108,9 @@ pub fn woke_from_sleep() -> bool {
 /// are already saved as they change.
 pub fn power_off() -> ! {
     log::warn!("battery: low, sleeping for {SLEEP_SECONDS} s");
+    crate::logger::flush();
+    // It would keep counting, and end the sleep.
+    crate::watchdog().disable();
     crate::audio::suspend_codec();
     // The pads keep these levels through the sleep. Each driver takes its
     // pin back at the next boot, which releases the hold.

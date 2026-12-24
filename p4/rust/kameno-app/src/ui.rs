@@ -16,6 +16,7 @@ mod recipes;
 mod scores;
 mod settings;
 mod status;
+mod video;
 mod wifi;
 
 use core::sync::atomic::Ordering::{AcqRel, Relaxed};
@@ -103,6 +104,8 @@ pub enum Mode {
     Music,
     /// The network (`frame_ui::screens::wifi`).
     Wifi,
+    /// The videos (`crate::video`).
+    Video,
 }
 
 /// Upright drawing on the back buffer, stored turned (see `FrameBuffer`).
@@ -146,8 +149,8 @@ fn stays_for(mode: Mode, recipes: &recipes::Screen) -> Option<u32> {
         Mode::Game => 15,
         Mode::Recipes if recipes.browsing() => 5,
         Mode::Wifi if crate::wifi::link(|l| matches!(l, frame_ui::screens::wifi::Link::Connected { .. })) => 5,
-        // Someone cooks, plays a board game, or sets the frame up.
-        Mode::Recipes | Mode::Scores | Mode::Wifi | Mode::Photo => return None,
+        // Someone cooks, plays a board game, sets the frame up, or watches.
+        Mode::Video | Mode::Recipes | Mode::Scores | Mode::Wifi | Mode::Photo => return None,
     };
     Some(minutes * 60_000)
 }
@@ -197,6 +200,7 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut status = status::Screen::default();
     let mut wifi = wifi::Screen::default();
     let mut photos = photos::Screen::new();
+    let mut video = video::Screen::new();
     let mut game = game::Screen::new();
     // The game library re-reads /ROMS each time it is opened.
     let mut library_stale = true;
@@ -256,6 +260,9 @@ async fn render(mut display: Display, spawner: Spawner) {
         if crate::games::SHOW_LIBRARY.swap(false, AcqRel) {
             mode = Mode::Library;
         }
+        if crate::photo::SHOW.swap(false, AcqRel) {
+            mode = Mode::Photo;
+        }
         // A new frame: nothing to look at yet but how to set it up.
         if crate::wifi::NEW_FRAME.swap(false, AcqRel)
             && matches!(mode, Mode::Photo | Mode::Status | Mode::Home)
@@ -273,6 +280,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Wifi => wifi.touch(&input, &mut dirty),
             Mode::Game => game.touch(&input, &mut swallow),
             Mode::Library => library_touch(&input, &mut dirty).await,
+            Mode::Video => video.touch(&input).await,
             // Handled as it draws: a swipe moves the photo.
             Mode::Photo => None,
         };
@@ -297,6 +305,10 @@ async fn render(mut display: Display, spawner: Spawner) {
         game.press(&input, mode == Mode::Game && !swallow);
 
         if mode != shown {
+            if mode == Mode::Video || shown == Mode::Video {
+                video.show(mode == Mode::Video);
+            }
+            let after_video = shown == Mode::Video && mode == Mode::Photo;
             shown = mode;
             info!("render: {:?} mode", mode);
             crate::games::set_game_visible(mode == Mode::Game);
@@ -307,6 +319,9 @@ async fn render(mut display: Display, spawner: Spawner) {
             scores.reset();
             recipes.reset();
             photos.reset();
+            if after_video {
+                photos.after_video(now_ms, video.leave);
+            }
             game.reset();
             match mode {
                 Mode::Music => music.open(),
@@ -314,7 +329,8 @@ async fn render(mut display: Display, spawner: Spawner) {
                 _ => {}
             }
             dirty = true;
-            swallow |= input.held();
+            // A finger that moves a video away moves the next photo in.
+            swallow |= input.held() && !after_video;
             if swallow {
                 continue;
             }
@@ -330,6 +346,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Wifi => wifi.frame(&mut display, &mut dirty).await,
             Mode::Game => game.frame(&mut display).await,
             Mode::Library => library_frame(&mut display, &mut library_stale, &mut dirty).await,
+            Mode::Video => mode = video.frame(&mut display, now_ms).await.unwrap_or(mode),
             Mode::Photo => {
                 if let Some(next) = photos.frame(&mut display, &input).await {
                     mode = next;

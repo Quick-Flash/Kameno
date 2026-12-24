@@ -20,6 +20,8 @@ struct Slots {
     requested_picture_count: usize,
     latest: Option<usize>,
     generation: u32,
+    /// The number of the newest frame [`Pictures::publish_in_order`] took.
+    newest: Option<u32>,
     presented: Option<u32>,
     retain_pending: bool,
     pending_peak: u8,
@@ -33,15 +35,29 @@ pub struct Drawing {
     pub image: Image,
 }
 
+impl Slots {
+    fn publish(&mut self, drawing: Drawing) {
+        self.pictures[drawing.index] = Some(drawing.image);
+        self.latest = Some(drawing.index);
+        self.generation = self.generation.wrapping_add(1);
+        self.generations[drawing.index] = Some(self.generation);
+        let pending = pending_count(&self.generations, self.picture_count, self.presented);
+        self.pending_peak = self.pending_peak.max(pending as u8);
+    }
+}
+
 impl Pictures {
-    pub const fn new() -> Self {
+    /// `count` pictures (at most [`MAX_PICTURES`]): the newest, the one the
+    /// display scales, and one for each that is drawn at a time.
+    pub const fn with_count(count: usize) -> Self {
         Self(Mutex::new(RefCell::new(Slots {
             pictures: [None, None, None, None],
             generations: [None; MAX_PICTURES],
-            picture_count: 3,
-            requested_picture_count: 3,
+            picture_count: count,
+            requested_picture_count: count,
             latest: None,
             generation: 0,
+            newest: None,
             presented: None,
             retain_pending: false,
             pending_peak: 0,
@@ -58,6 +74,7 @@ impl Pictures {
             requested_picture_count: MAX_PICTURES,
             latest: None,
             generation: 0,
+            newest: None,
             presented: None,
             retain_pending: true,
             pending_peak: 0,
@@ -97,6 +114,7 @@ impl Pictures {
         self.0.lock(|slots| {
             let mut slots = slots.borrow_mut();
             slots.latest = None;
+            slots.newest = None;
             slots.generations = [None; MAX_PICTURES];
             slots.pending_peak = 0;
             // A new cart/session establishes a fresh queue boundary. Generation
@@ -138,14 +156,20 @@ impl Pictures {
 
     /// Make a drawn picture the newest frame.
     pub fn publish(&self, drawing: Drawing) {
+        self.0.lock(|slots| slots.borrow_mut().publish(drawing));
+    }
+
+    /// [`Self::publish`] frame `number`, unless a later one was published
+    /// already: then its picture is only given back.
+    pub fn publish_in_order(&self, drawing: Drawing, number: u32) {
         self.0.lock(|slots| {
             let mut slots = slots.borrow_mut();
-            slots.pictures[drawing.index] = Some(drawing.image);
-            slots.latest = Some(drawing.index);
-            slots.generation = slots.generation.wrapping_add(1);
-            slots.generations[drawing.index] = Some(slots.generation);
-            let pending = pending_count(&slots.generations, slots.picture_count, slots.presented);
-            slots.pending_peak = slots.pending_peak.max(pending as u8);
+            if slots.newest.is_none_or(|newest| is_after(number, newest)) {
+                slots.newest = Some(number);
+                slots.publish(drawing);
+            } else {
+                slots.pictures[drawing.index] = Some(drawing.image);
+            }
         });
     }
 
@@ -157,19 +181,14 @@ impl Pictures {
         })
     }
 
-    /// [`Self::blit_latest`], then blend `blends` over it, in one job. The
-    /// PPA always smooths, which blurs pixel art enlarged 2.6-3.75 times, so
-    /// the picture is first enlarged twice (exact squares, by DMA) into
-    /// `sharp`, and the PPA only scales the rest: just the squares' edges
-    /// soften. Without memory for `sharp`, the plain
-    /// scale.
-    pub async fn blit_latest_sharp_blended(
+    /// [`Self::blit_latest`], then blend `blends` over it, in one job.
+    /// False if the scale or a blend was refused.
+    pub async fn blit_latest_blended(
         &self,
         fb: &mut platform::board::FrameBuffer<'_>,
         x: u32,
         y: u32,
         scale: f32,
-        sharp: &mut Option<Image>,
         blends: &[platform::board::Blend],
     ) -> Option<(u32, bool)> {
         let (index, image, generation) = self.0.lock(|slots| {
@@ -177,25 +196,8 @@ impl Pictures {
             let index = slots.latest?;
             Some((index, slots.pictures[index].take()?, slots.generation))
         })?;
-        // Not 3x: that copy (720x480) took the PPA 13 ms a frame, not 9.
-        let (w, h) = (image.width * 2, image.height * 2);
-        if sharp.as_ref().is_none_or(|sharp| sharp.pic_w != w || sharp.pic_h != h) {
-            *sharp = None;
-            *sharp = Image::blank(w, h);
-        }
-        let enlarged = sharp.as_mut().is_some_and(|sharp| sharp.double_from(&image));
-        let success = if enlarged {
-            // The game may reuse its picture while the PPA scales the copy.
-            self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
-            match sharp.as_ref() {
-                Some(sharp) => fb.blit_scaled_blended_offloaded(sharp, x, y, scale / 2.0, blends).await,
-                None => false,
-            }
-        } else {
-            let success = fb.blit_scaled_blended_offloaded(&image, x, y, scale, blends).await;
-            self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
-            success
-        };
+        let success = fb.blit_scaled_blended_offloaded(&image, x, y, scale, blends).await;
+        self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
         Some((generation, success))
     }
 

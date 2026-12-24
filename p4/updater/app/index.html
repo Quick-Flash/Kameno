@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- The frame's "Get the app" code leads here. CI keeps the files on the
+     release "app" (the app job in .github/workflows/ci.yml). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kameno app</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 32rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  a.get { display: block; box-sizing: border-box; font-size: 1.1rem; padding: 0.9rem 1.4rem; margin: 1rem 0; border-radius: 0.5rem; text-align: center; text-decoration: none; background: #1f8f6d; color: #fff; }
+  a.other { background: transparent; color: inherit; border: 1px solid currentColor; }
+  .dim { opacity: 0.7; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<h1>Kameno app</h1>
+<p>Send photos, videos, games, music and recipes to your frame, and change its settings.</p>
+<a class="get" id="android" href="https://github.com/Quick-Flash/Kameno/releases/download/app/kameno.apk">Download for Android</a>
+<a class="get" id="linux" href="https://github.com/Quick-Flash/Kameno/releases/download/app/kameno-linux-x86_64.tar.gz">Download for Linux</a>
+<h2>Android</h2>
+<ol>
+  <li>Open the downloaded file.</li>
+  <li>If Android asks, allow your browser to install apps, then go back and tap <b>Install</b>.</li>
+  <li>Open Kameno on the same Wi-Fi as the frame.</li>
+</ol>
+<p class="dim">Android 10 or newer. There is no iPhone or Windows version.</p>
+<h2>Linux</h2>
+<p>Unpack the file and run <code>kameno-companion</code>. Needs a 64-bit PC; <code>ffmpeg</code> for videos.</p>
+<script>
+"use strict";
+document.getElementById(/Android/.test(navigator.userAgent) ? "linux" : "android").classList.add("other");
+</script>
+</body>
+</html>

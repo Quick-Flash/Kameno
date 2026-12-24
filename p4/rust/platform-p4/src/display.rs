@@ -21,6 +21,9 @@ use esp_hal::time::Duration;
 
 pub const WIDTH: usize = 1024;
 pub const HEIGHT: usize = 600;
+/// Rows after each frame buffer: the JPEG engine writes a picture's rows in
+/// whole blocks of 16.
+const SPARE_ROWS: usize = HEIGHT.next_multiple_of(16) - HEIGHT;
 const FB_BYTES: usize = WIDTH * HEIGHT * 2;
 /// The DMA and the PPA write whole 128-byte cache lines; without this the PPA
 /// refuses every picture and the CPU scales them. (esp-hal needs only 64.)
@@ -128,6 +131,15 @@ impl Display {
         unsafe { core::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<u16>(), bytes.len() / 2) }
     }
 
+    /// [`Self::back_buffer`] with the [`SPARE_ROWS`] after it, which are not
+    /// shown.
+    pub fn back_buffer_in_blocks(&mut self) -> &mut [u16] {
+        let pixels = self.back_buffer();
+        // SAFETY: `alloc_frame_buffer` put the spare rows after each buffer,
+        // and nothing else uses them.
+        unsafe { core::slice::from_raw_parts_mut(pixels.as_mut_ptr(), pixels.len() + SPARE_ROWS * WIDTH) }
+    }
+
     /// Shows the back buffer from the next frame on.
     pub fn present(&mut self) {
         self.dpi.commit();
@@ -152,7 +164,7 @@ impl Display {
 }
 
 fn alloc_frame_buffer() -> Option<&'static mut [u8]> {
-    let layout = Layout::from_size_align(FB_BYTES, FB_ALIGN).ok()?;
+    let layout = Layout::from_size_align(FB_BYTES + SPARE_ROWS * WIDTH * 2, FB_ALIGN).ok()?;
     // SAFETY: the layout has a non-zero size. The heap is in PSRAM
     // (heap::init), which esp-hal requires for frame buffers. The buffer is
     // never freed, so the 'static slice stays valid.

@@ -57,12 +57,12 @@ pub fn size_text(bytes: u32) -> String {
     }
 }
 
-/// The frame takes GBA ROMs up to 16 MiB and the others up to 8 MiB.
+/// The frame takes GBA ROMs up to 32 MiB and the others up to 8 MiB.
 fn check(name: &str, bytes: &[u8]) -> Result<(), String> {
     if FileKind::of(name) != Some(FileKind::Rom) {
         return Err("not a Game Boy, NES or GBA ROM".into());
     }
-    let limit = if extension(name) == "gba" { 16 } else { 8 };
+    let limit = if extension(name) == "gba" { 32 } else { 8 };
     if bytes.len() > limit * 1024 * 1024 {
         return Err(format!("larger than the {limit} MB the frame takes"));
     }

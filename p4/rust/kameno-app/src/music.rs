@@ -147,6 +147,11 @@ pub fn alarm(on: bool) {
     }
 }
 
+/// Have [`play`] look again: a video with sound has come or gone.
+pub fn wake() {
+    WAKE_PLAYER.signal(());
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     PlayPause,
@@ -386,15 +391,9 @@ pub async fn reader() {
 const READ: usize = core::mem::size_of::<ReadBlock>();
 
 fn path(playlist: &Folder, name: &str) -> Option<files::Path> {
-    let mut path = files::Path { bytes: [0; kameno_protocol::file_ops::FILE_PATH_MAX_LEN], len: 0 };
     // A playlist file names paths in `/MUSIC`; a folder holds its songs.
     let folder = if playlist.is_list() { "" } else { playlist.as_str() };
-    let slash: &[u8] = if folder.is_empty() { b"" } else { b"/" };
-    for part in [files::MUSIC_DIR.as_bytes(), b"/", folder.as_bytes(), slash, name.as_bytes()] {
-        path.bytes.get_mut(path.len..path.len + part.len())?.copy_from_slice(part);
-        path.len += part.len();
-    }
-    Some(path)
+    files::Path::join(&[files::MUSIC_DIR, folder, name])
 }
 
 /// Copy `data` into the ring at absolute position `at`.
@@ -458,6 +457,10 @@ pub async fn play(audio: &mut crate::chime::EmulatorAudio) -> core::convert::Inf
     loop {
         if ALARM.load(Ordering::Relaxed) {
             beep(audio, &mut p.buffers.pcm, p.rate).await;
+            continue;
+        }
+        if crate::video::has_sound() {
+            crate::video::play_sound(audio, &mut p.buffers.pcm).await;
             continue;
         }
         let (generation, playing, count) = with(|s| (s.generation, s.playing, s.count()));

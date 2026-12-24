@@ -4,7 +4,8 @@
 
 //! Run a cartridge headless: `p8run CART FRAMES [--dump DIR EVERY]
 //! [--keys FRAME:BITS,...] [--autoplay] [--jit] [--audio FILE]`. Frames are written as PPM;
-//! `--keys` holds the button bits from each listed frame on, `--autoplay`
+//! `--keys` holds the button bits from each listed frame on (`--keys2` the
+//! second player's), `--autoplay`
 //! plays (runs, jumps, dashes), `--jit` runs translated code (a 32-bit build
 //! with that feature), `--exec FRAME:CODE` runs Lua in the cart
 //! before that frame, `--carts DIR` has the carts that this one loads;
@@ -45,12 +46,12 @@ use kameno_pico8::{Cart, Handover, Player};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
-    let usage = "usage: p8run CART FRAMES [--dump DIR EVERY] [--keys FRAME:BITS,...] [--autoplay] [--jit] [--audio FILE]";
+    let usage = "usage: p8run CART FRAMES [--dump DIR EVERY] [--keys FRAME:BITS,...] [--keys2 FRAME:BITS,...] [--autoplay] [--jit] [--audio FILE]";
     let path = args.get(1).ok_or(usage)?;
     let cart = Cart::load(&fs::read(path)?).map_err(|e| format!("{e:?}"))?;
     let frames: u32 = args.get(2).ok_or(usage)?.parse()?;
     let mut dump = None;
-    let mut keys: Vec<(u32, u8)> = Vec::new();
+    let mut keys: [Vec<(u32, u8)>; 2] = Default::default();
     let mut audio_path = None;
     let mut autoplay = false;
     let mut jit = false;
@@ -63,7 +64,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 dump = Some((args[i + 1].clone(), args[i + 2].parse::<u32>()?));
                 i += 3;
             }
-            "--keys" => {
+            option @ ("--keys" | "--keys2") => {
+                let keys = &mut keys[usize::from(option == "--keys2")];
                 for item in args[i + 1].split(',') {
                     let (frame, bits) = item.split_once(':').ok_or("--keys FRAME:BITS")?;
                     keys.push((frame.parse()?, bits.parse()?));
@@ -114,9 +116,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let samples_per_frame = 22050 / player.fps() as usize;
     let mut buttons = 0;
     for frame in 0..frames {
-        if let Some(&(_, bits)) = keys.iter().rev().find(|(f, _)| *f <= frame) {
+        let held = |player: usize| keys[player].iter().rev().find(|(f, _)| *f <= frame).map(|&(_, bits)| bits);
+        if let Some(bits) = held(0) {
             buttons = bits;
         }
+        player.vm.machine.set_buttons(1, held(1).unwrap_or(0));
         if autoplay {
             buttons = kameno_pico8::autoplay::buttons(frame);
         }

@@ -53,7 +53,7 @@ fn stage_counter() -> u64 {
     }
 }
 
-use render::Point;
+use render::{Point, text::vram_words};
 
 mod rgb15;
 mod sfx;
@@ -169,6 +169,13 @@ impl Palette {
     #[inline(always)]
     pub fn color(&self, index: usize) -> u16 {
         self.0[index & 511] & 0x7fff
+    }
+
+    /// The 16 background colors of 4-bit tiles in palette `bank` (0..16),
+    /// with their unused top bits.
+    #[inline(always)]
+    fn bank(&self, bank: usize) -> &[u16; 16] {
+        &self.0.as_chunks().0[bank & 31]
     }
 
     fn read_8(&self, addr: u32) -> u8 {
@@ -404,16 +411,15 @@ impl FrameRenderer {
     }
 
     /// Draw `lines` like [`render_lines`](Self::render_lines) and store
-    /// them in `out` (240×160, row-major, two pixels a word with the left
+    /// them in `out` (240 wide, row-major, two pixels a word with the left
     /// one in the low half) as RGB565 with red in the high bits, the usual
     /// display format, each row converted while it is hot.
     pub fn render_lines_rgb565(&mut self, lines: core::ops::Range<usize>, out: &mut [u32]) {
         const PAIRS: usize = DISPLAY_WIDTH / 2;
         // One row buffer stays in the cache; the full frame buffer is skipped.
         self.renderer.row_only = true;
-        for line in lines {
+        for (line, target) in lines.zip(out.chunks_exact_mut(PAIRS)) {
             self.render_lines(line..line + 1);
-            let Some(target) = out.get_mut(line * PAIRS..(line + 1) * PAIRS) else { break };
             // One store per pair: the target is usually uncached memory.
             for (target, colors) in target.iter_mut().zip(self.renderer.row.chunks_exact(2)) {
                 *target = rgb565_pair(u32::from(colors[0]) | u32::from(colors[1]) << 16);
@@ -903,7 +909,8 @@ impl Renderer {
         match self.regs.dispcnt.mode {
             0 => match self.priority_layers() {
                 Some(layers) => stage!(1, self.paint_scanline(layers)),
-                None => stage!(3, self.blend_scanline()),
+                None if self.horizontal_mosaic() || vram_words(&self.vram).is_none() => stage!(3, self.blend_scanline()),
+                None => stage!(3, self.cover_scanline()),
             },
             1 => {
                 if self.regs.dispcnt.enable_bg[2] {

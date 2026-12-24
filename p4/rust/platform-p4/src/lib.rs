@@ -61,7 +61,7 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
     if let Some(mv) = battery::millivolts() {
         log::info!("battery: {mv} mV");
         let needed = if battery::woke_from_sleep() { 3500 } else { 3300 };
-        if (battery::ABSENT_MV..needed).contains(&mv) {
+        if battery::is_flat(needed) {
             battery::power_off();
         }
     }
@@ -108,20 +108,44 @@ pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
 
 /// Restart the chip (and the app), as a power cycle would.
 pub fn restart() -> ! {
-    use esp_hal::rtc_cntl::{Rtc, RwdtStage, RwdtStageAction};
     use esp_hal::system::Cpu;
     if Cpu::current() == Cpu::ProCpu {
         esp_hal::system::software_reset()
     }
     // esp-hal's reset stalls core 1 first (P4), so on core 1 it would stop
     // here: have the RTC watchdog reset the whole system instead.
-    // SAFETY: nothing returns from here to use the timer again.
-    let mut rtc = Rtc::new(unsafe { esp_hal::peripherals::RTC_TIMER::steal() });
-    rtc.rwdt.set_stage_action(RwdtStage::Stage0, RwdtStageAction::ResetSystem);
-    rtc.rwdt.set_timeout(RwdtStage::Stage0, esp_hal::time::Duration::from_millis(10));
-    rtc.rwdt.enable();
+    start_watchdog(esp_hal::time::Duration::from_millis(10));
     loop {
         core::hint::spin_loop();
+    }
+}
+
+/// How long a core may go without passing through its executor loop.
+const FREEZE_LIMIT: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(30);
+
+fn watchdog() -> esp_hal::rtc_cntl::Rwdt {
+    // SAFETY: only the watchdog is used, and only one task at a time does.
+    esp_hal::rtc_cntl::Rtc::new(unsafe { esp_hal::peripherals::RTC_TIMER::steal() }).rwdt
+}
+
+fn start_watchdog(timeout: esp_hal::time::Duration) {
+    use esp_hal::rtc_cntl::{RwdtStage, RwdtStageAction};
+    let mut rwdt = watchdog();
+    rwdt.set_stage_action(RwdtStage::Stage0, RwdtStageAction::ResetSystem);
+    rwdt.set_timeout(RwdtStage::Stage0, timeout);
+    rwdt.enable();
+}
+
+/// From here on a frozen or panicked core restarts the frame: call
+/// [`feed_watchdog`] every 10 s.
+pub fn watch_for_freezes() {
+    start_watchdog(FREEZE_LIMIT);
+}
+
+/// Hold the watchdog off, if both cores still run their executor.
+pub fn feed_watchdog() {
+    if executor::both_alive() {
+        watchdog().feed();
     }
 }
 

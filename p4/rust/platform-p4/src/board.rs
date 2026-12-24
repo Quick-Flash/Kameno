@@ -192,6 +192,12 @@ impl Display {
         FrameBuffer { pixels: self.panel.back_buffer(), width, height, stride: usize::from(width) }
     }
 
+    /// The free buffer for [`crate::jpeg::decode`]: with room for a
+    /// screen-sized picture's last blocks. Stored turned, like all buffers.
+    pub fn back_buffer_in_blocks(&mut self) -> &mut [u16] {
+        self.panel.back_buffer_in_blocks()
+    }
+
     /// Queue the buffer last returned by [`Display::back_buffer`] to be
     /// scanned out from the next frame. Returns without waiting; if a
     /// frame is already queued, first waits until it is being scanned out.

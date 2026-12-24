@@ -32,11 +32,11 @@ pub fn light(link: &Link<'_>) -> Color {
     }
 }
 
-const CARD: Rect = Rect::new(40, 116, 944, 452);
+pub(super) const CARD: Rect = Rect::new(40, 116, 944, 452);
 /// The code, with the white border readers need.
-const CODE: Rect = Rect::new(72, 176, MODULE * (SIZE + 8), MODULE * (SIZE + 8));
+pub(super) const CODE: Rect = Rect::new(72, 176, MODULE * (SIZE + 8), MODULE * (SIZE + 8));
 const MODULE: i32 = 9;
-const SIZE: i32 = 29;
+pub(super) const SIZE: i32 = 29;
 
 /// "WIFI:T:WPA;S:Kameno;P:kameno-photos;;" as a QR code (`qrencode -l M`):
 /// a phone's camera joins the frame's own network.
@@ -70,7 +70,7 @@ pub fn draw(c: &mut Canvas<'_>, link: &Link<'_>, (ssid, password, page): (&str, 
                 let x = CARD.x + 32 + LABEL.width("Not connected to ") + 4;
                 c.text_fit(&LABEL, x, CARD.y + 40, CARD.right() - 32 - x, theme::TEXT, missed);
             }
-            code(c);
+            code(c, &QR);
             let x = CODE.right() + 40;
             let w = CARD.right() - 32 - x;
             let mut y = CODE.y + 22;
@@ -105,9 +105,10 @@ fn note(c: &mut Canvas<'_>, link: &Link<'_>, small: &str, large: &str, below: &s
     c.text_fit(&BODY, 160, 346, 790, theme::MUTED, below);
 }
 
-fn code(c: &mut Canvas<'_>) {
+/// Draws a QR code: a row of modules in each number, the first highest.
+pub(super) fn code(c: &mut Canvas<'_>, qr: &[u32; SIZE as usize]) {
     c.round_rect(CODE, 14, rgb(255, 255, 255), 255);
-    for (y, row) in (0..).zip(QR) {
+    for (y, row) in (0..).zip(qr) {
         for x in (0..SIZE).filter(|x| row >> (SIZE - 1 - x) & 1 != 0) {
             c.fill_rect(Rect::new(CODE.x + (x + 4) * MODULE, CODE.y + (y + 4) * MODULE, MODULE, MODULE), rgb(0, 0, 0));
         }
